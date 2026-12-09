@@ -1,0 +1,21 @@
+# 架构决策记录（ADR）
+
+本目录按编号顺序汇总 Pamu 的架构决策记录（ADR 0001–ADR 0017）。
+
+- [ADR 0001 · Agent CLI 发现优先与受控原渠道管理](0001-use-user-agent-cli.md)
+- [ADR 0002 · 原生集成 Provider 与通用 ACP 接入](0002-two-track-provider-access.md)
+- [ADR 0003 · 本地数据所有权与版本保护](0003-local-data-ownership.md)
+- [ADR 0004 · 轮次项合批流式持久化与工具输出上界分层](0004-batched-turn-items-and-bounded-tool-output.md)
+- [ADR 0005 · 线程硬删除、FTS5 检索与 1 GiB 历史存储配额](0005-thread-storage-fts5-and-quota.md)
+- [ADR 0006 · 轮次附件受管存储、权限模式与同工作区写租约](0006-composer-attachments-permissions-and-write-lease.md)
+- [ADR 0007 · 工作区文件边界、本机 Git CLI 协同与统一 CodeView 渲染](0007-workspace-browser-and-local-git.md)
+- [ADR 0008 · Rust 托管终端会话、背压重同步与 xterm.js 纯视图边界](0008-integrated-terminal-pty-and-backpressure.md)
+- [ADR 0009 · 离线脱敏诊断包、三平台签名门禁与 Tauri v2 自动更新](0009-diagnostic-bundle-signing-and-updater.md)
+- [ADR 0010 · 桌面 IPC 单源契约、统一命令入口与结构化失败协议](0010-desktop-ipc-contracts-and-failure-protocol.md)
+- [ADR 0011 · 受管 Worktree 单一事实源、执行根目录寻址与并发写隔离](0011-managed-worktree-isolation-and-execution-root.md)
+- [ADR 0012 · 工作区检查点、隐藏 Git Ref 捕获与安全文件恢复](0012-workspace-checkpoints-and-file-restore.md)
+- [ADR 0013 · Git 远端交付、PR 审查检查与关联线程](0013-git-remote-delivery-and-pull-request-review.md)
+- [ADR 0014 · 原生会话进阶操作、多绑定存储与跨 Provider 上下文交接](0014-native-session-operations-and-provider-handoff.md)
+- [ADR 0015 · 工作区规则技能只读发现、两层信任隔离与外部 MCP 统一控制面](0015-workspace-extensions-trust-and-external-mcp.md)
+- [ADR 0016 · 用量统计统一单表归集、动态模型定价与显式运行状态恢复](0016-usage-telemetry-pricing-and-runtime-status.md)
+- [ADR 0017 · 完整退出屏障、SQLite 一致性灾备恢复与最小权限卸载边界](0017-complete-exit-recovery-and-uninstall.md)
