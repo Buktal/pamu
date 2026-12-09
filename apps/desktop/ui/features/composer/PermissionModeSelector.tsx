@@ -1,0 +1,200 @@
+/**
+ * Grouped 1+3 permission mode selector for HomeView and ThreadComposerArea.
+ * Groups Read-only above a hairline divider and Ask / Auto-edit / Full access below,
+ * guards Full access behind `FullAccessConfirmDialog`, and supports `Ctrl+Shift+M` cycling.
+ */
+
+import type { PermissionMode } from "@pamu/contracts";
+import {
+  ChevronDown,
+  Eye,
+  PencilLine,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { useCallback, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  AppDropdownMenuContent,
+  AppDropdownMenuRadioItem,
+} from "@/components/Overlays";
+import {
+  DropdownMenu,
+  DropdownMenuRadioGroup,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { useShortcut } from "@/lib/shortcuts";
+import { cn } from "@/lib/utils";
+import { FullAccessConfirmDialog } from "./FullAccessConfirmDialog";
+import {
+  getNextPermissionMode,
+  getPermissionModeSpec,
+  MUTATING_PERMISSION_SPECS,
+  type PermissionModeSpec,
+  READ_ONLY_PERMISSION_SPEC,
+} from "./permissionModes";
+
+export interface PermissionModeSelectorProps {
+  value: PermissionMode;
+  disabled?: boolean;
+  shortcutEnabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onChange: (nextMode: PermissionMode) => void;
+}
+
+// Renders the semantic icon corresponding to each permission mode.
+function PermissionModeIcon({
+  mode,
+  className,
+}: {
+  mode: PermissionMode;
+  className?: string;
+}) {
+  switch (mode) {
+    case "read_only":
+      return <Eye className={className} />;
+    case "ask":
+      return <ShieldCheck className={className} />;
+    case "auto_edit":
+      return <PencilLine className={className} />;
+    case "full_access":
+      return <ShieldAlert className={className} />;
+  }
+}
+
+// Renders the composer permission selector popover (1+3 layout) and its Full Access confirmation modal.
+export function PermissionModeSelector({
+  value,
+  disabled = false,
+  shortcutEnabled = true,
+  open,
+  onOpenChange,
+  onChange,
+}: PermissionModeSelectorProps) {
+  const { t } = useTranslation();
+  const [confirmFullAccessOpen, setConfirmFullAccessOpen] = useState(false);
+
+  const activeSpec = getPermissionModeSpec(value);
+
+  // Intercepts transitions into full_access so explicit risk confirmation is always required.
+  const requestModeChange = useCallback(
+    (nextMode: PermissionMode) => {
+      if (disabled || nextMode === value) return;
+      if (nextMode === "full_access") {
+        setConfirmFullAccessOpen(true);
+        return;
+      }
+      onChange(nextMode);
+    },
+    [disabled, onChange, value],
+  );
+
+  // Registers scoped Ctrl+Shift+M (Cmd+Shift+M on macOS) via `appShortcutRegistry`, yielding to open modals.
+  useShortcut(
+    "cycle-permission-mode",
+    () => {
+      if (confirmFullAccessOpen) return false;
+      requestModeChange(getNextPermissionMode(value));
+      return true;
+    },
+    {
+      scope: "composer",
+      enabled: shortcutEnabled && !disabled,
+      allowWhenModalOpen: false,
+    },
+  );
+
+  // Renders a single accessible radio option with icon, localized title, and description.
+  const renderOption = (spec: PermissionModeSpec) => (
+    <AppDropdownMenuRadioItem
+      key={spec.id}
+      value={spec.id}
+      data-testid={`permission-option-${spec.id}`}
+      className="items-start gap-2.5 rounded-lg py-2 pr-8 pl-2.5"
+    >
+      <PermissionModeIcon
+        mode={spec.id}
+        className={cn("mt-0.5 size-4 shrink-0", spec.iconClassName)}
+      />
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className={cn("font-medium", spec.titleClassName)}>
+          {t(spec.titleKey)}
+        </span>
+        <span className="text-ui-xs leading-snug text-muted-foreground">
+          {t(spec.descriptionKey)}
+        </span>
+      </div>
+    </AppDropdownMenuRadioItem>
+  );
+
+  return (
+    <>
+      <DropdownMenu open={open} onOpenChange={onOpenChange}>
+        <DropdownMenuTrigger
+          disabled={disabled}
+          render={
+            <button
+              type="button"
+              disabled={disabled}
+              data-testid="permission-mode-trigger"
+              data-permission-mode={value}
+              data-composer-collapse-priority="0"
+              aria-label={`${t("permission.selectorLabel")}: ${t(activeSpec.titleKey)}`}
+              title={t(activeSpec.titleKey)}
+              className={cn(
+                "group/perm inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-ui-sm font-medium transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
+                activeSpec.triggerClassName,
+              )}
+            />
+          }
+        >
+          <PermissionModeIcon mode={value} className="size-3.5 shrink-0" />
+          <span className="whitespace-nowrap group-data-[composer-compact=true]/perm:hidden">
+            {t(activeSpec.titleKey)}
+          </span>
+          <ChevronDown className="size-3 shrink-0 text-subtle-foreground group-data-[composer-compact=true]/perm:hidden" />
+        </DropdownMenuTrigger>
+
+        <AppDropdownMenuContent
+          align="start"
+          side="top"
+          sideOffset={6}
+          data-testid="permission-mode-popover"
+          className="w-72 rounded-xl p-1.5"
+        >
+          <DropdownMenuRadioGroup
+            value={value}
+            onValueChange={(nextValue) => {
+              if (
+                nextValue === "read_only" ||
+                nextValue === "ask" ||
+                nextValue === "auto_edit" ||
+                nextValue === "full_access"
+              ) {
+                requestModeChange(nextValue);
+              }
+            }}
+          >
+            {renderOption(READ_ONLY_PERMISSION_SPEC)}
+            <DropdownMenuSeparator
+              data-testid="permission-mode-divider"
+              className="my-1 bg-border-subtle"
+            />
+            {MUTATING_PERMISSION_SPECS.map(renderOption)}
+          </DropdownMenuRadioGroup>
+        </AppDropdownMenuContent>
+      </DropdownMenu>
+
+      <FullAccessConfirmDialog
+        open={confirmFullAccessOpen}
+        onCancel={() => setConfirmFullAccessOpen(false)}
+        onConfirm={() => {
+          setConfirmFullAccessOpen(false);
+          onChange("full_access");
+        }}
+      />
+    </>
+  );
+}

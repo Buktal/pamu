@@ -1,0 +1,356 @@
+/**
+ * Custom atomic inline Lexical DecoratorNode representing one structured `@` workspace reference.
+ * Supports atomic cursor jump, whole-node backspace, clean Markdown relative-link serialization,
+ * and destructive red error styling with reason hint and one-click `×` removal when invalid.
+ */
+
+import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
+import type {
+  WorkspaceReference,
+  WorkspaceReferenceIssue,
+  WorkspaceReferenceKind,
+} from "@pamu/contracts";
+import {
+  $applyNodeReplacement,
+  $getNodeByKey,
+  $getRoot,
+  $isElementNode,
+  $isLineBreakNode,
+  DecoratorNode,
+  type LexicalNode,
+  type NodeKey,
+  type SerializedLexicalNode,
+  type Spread,
+} from "lexical";
+import { AlertCircle, FileText, Folder, X } from "lucide-react";
+import type { ReactElement } from "react";
+import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
+import {
+  buildWorkspaceReferenceMarkdown,
+  deduplicateWorkspaceReferences,
+  normalizeWorkspaceRelativePath,
+  workspaceReferenceIssueMessageKey,
+  workspaceReferenceLabelFromPath,
+} from "./referenceMarkdown";
+
+export interface WorkspaceReferencePayload {
+  relativePath: string;
+  label: string;
+  kind: WorkspaceReferenceKind;
+  invalidIssue?: WorkspaceReferenceIssue | null;
+}
+
+export type SerializedWorkspaceReferenceNode = Spread<
+  {
+    relativePath: string;
+    label: string;
+    kind: WorkspaceReferenceKind;
+    invalidIssue: WorkspaceReferenceIssue | null;
+  },
+  SerializedLexicalNode
+>;
+
+interface WorkspaceReferenceChipProps {
+  nodeKey: NodeKey;
+  relativePath: string;
+  label: string;
+  kind: WorkspaceReferenceKind;
+  invalidIssue: WorkspaceReferenceIssue | null;
+}
+
+// Inline React chip rendered inside the Lexical editor for one structured workspace reference.
+function WorkspaceReferenceChip({
+  nodeKey,
+  relativePath,
+  label,
+  kind,
+  invalidIssue,
+}: WorkspaceReferenceChipProps) {
+  const [editor] = useLexicalComposerContext();
+  const { t } = useTranslation();
+  const isInvalid = invalidIssue !== null;
+  const reasonText = invalidIssue
+    ? t(workspaceReferenceIssueMessageKey(invalidIssue))
+    : null;
+  const tooltip = reasonText ? `${relativePath} · ${reasonText}` : relativePath;
+
+  // Removes this invalid reference token directly from the Lexical editor on single click.
+  const handleRemove = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    editor.update(() => {
+      const node = $getNodeByKey(nodeKey);
+      if (node) {
+        node.remove();
+      }
+    });
+  };
+
+  return (
+    <span
+      contentEditable={false}
+      title={tooltip}
+      data-testid="workspace-reference-chip"
+      data-workspace-ref={relativePath}
+      data-workspace-ref-kind={kind}
+      data-workspace-ref-invalid={invalidIssue ?? undefined}
+      className={cn(
+        "mx-0.5 inline-flex max-w-full select-none items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-ui-control leading-5 font-medium transition-colors",
+        isInvalid
+          ? "border-destructive bg-destructive-surface text-destructive-surface-foreground"
+          : "border-border-subtle bg-surface text-foreground",
+      )}
+    >
+      {isInvalid ? (
+        <AlertCircle className="size-3.5 shrink-0 text-destructive" />
+      ) : kind === "directory" ? (
+        <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+      ) : (
+        <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+      )}
+      <span className="truncate">{label}</span>
+      {isInvalid && reasonText && (
+        <span className="shrink-0 text-ui-xs font-normal text-destructive-surface-foreground">
+          · {reasonText}
+        </span>
+      )}
+      {isInvalid && (
+        <button
+          type="button"
+          data-testid="workspace-reference-remove"
+          aria-label={t("composer.removeInvalidReference", { label })}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={handleRemove}
+          className="ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-destructive-surface-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X className="size-3" />
+        </button>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Atomic inline Lexical DecoratorNode carrying one structured workspace file or directory reference.
+ */
+export class WorkspaceReferenceNode extends DecoratorNode<ReactElement> {
+  __relativePath: string;
+  __label: string;
+  __kind: WorkspaceReferenceKind;
+  __invalidIssue: WorkspaceReferenceIssue | null;
+
+  // Returns the unique Lexical node type discriminator.
+  static getType(): string {
+    return "workspace-reference";
+  }
+
+  // Clones a WorkspaceReferenceNode preserving its payload and key.
+  static clone(node: WorkspaceReferenceNode): WorkspaceReferenceNode {
+    return new WorkspaceReferenceNode(
+      {
+        relativePath: node.__relativePath,
+        label: node.__label,
+        kind: node.__kind,
+        invalidIssue: node.__invalidIssue,
+      },
+      node.__key,
+    );
+  }
+
+  // Reconstructs a WorkspaceReferenceNode from serialized Lexical editor state JSON.
+  static importJSON(
+    serializedNode: SerializedWorkspaceReferenceNode,
+  ): WorkspaceReferenceNode {
+    return $createWorkspaceReferenceNode({
+      relativePath: serializedNode.relativePath,
+      label: serializedNode.label,
+      kind: serializedNode.kind === "directory" ? "directory" : "file",
+      invalidIssue: serializedNode.invalidIssue ?? null,
+    });
+  }
+
+  constructor(payload: WorkspaceReferencePayload, key?: NodeKey) {
+    super(key);
+    const cleaned = normalizeWorkspaceRelativePath(payload.relativePath);
+    this.__relativePath = cleaned;
+    this.__label =
+      payload.label.trim() || workspaceReferenceLabelFromPath(cleaned);
+    this.__kind = payload.kind;
+    this.__invalidIssue = payload.invalidIssue ?? null;
+  }
+
+  // Exports this node to JSON for bounded in-memory draft retention.
+  exportJSON(): SerializedWorkspaceReferenceNode {
+    return {
+      ...super.exportJSON(),
+      type: "workspace-reference",
+      version: 1,
+      relativePath: this.__relativePath,
+      label: this.__label,
+      kind: this.__kind,
+      invalidIssue: this.__invalidIssue,
+    };
+  }
+
+  // Creates the inline DOM wrapper hosting the React chip decorator.
+  createDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className = "inline-block align-baseline";
+    return span;
+  }
+
+  // Prevents unnecessary DOM replacement since React handles chip updates via `decorate`.
+  updateDOM(): false {
+    return false;
+  }
+
+  // Keeps the reference chip flowing inline inside text paragraphs.
+  isInline(): true {
+    return true;
+  }
+
+  // Allows arrow-key selection and atomic keyboard deletion.
+  isKeyboardSelectable(): true {
+    return true;
+  }
+
+  // Returns the canonical Markdown relative link for plain-text extraction and clipboard serialization.
+  getTextContent(): string {
+    return this.getMarkdown();
+  }
+
+  // Serializes this workspace reference as a canonical Markdown relative link `[label](./relativePath)`.
+  getMarkdown(): string {
+    const latest = this.getLatest();
+    return buildWorkspaceReferenceMarkdown({
+      relativePath: latest.__relativePath,
+      label: latest.__label,
+      kind: latest.__kind,
+    });
+  }
+
+  // Returns the structured `WorkspaceReference` DTO transmitted to Rust Runtime.
+  getReference(): WorkspaceReference {
+    const latest = this.getLatest();
+    return {
+      relativePath: latest.__relativePath,
+      label: latest.__label,
+      kind: latest.__kind,
+    };
+  }
+
+  // Returns the current pre-submit validation issue if this reference is marked invalid.
+  getInvalidIssue(): WorkspaceReferenceIssue | null {
+    return this.getLatest().__invalidIssue;
+  }
+
+  // Updates the node's validation issue in place without disturbing editor selection.
+  setInvalidIssue(issue: WorkspaceReferenceIssue | null): void {
+    const writable = this.getWritable();
+    writable.__invalidIssue = issue;
+  }
+
+  // Renders the inline React chip inside the Lexical decorator container.
+  decorate(): ReactElement {
+    return (
+      <WorkspaceReferenceChip
+        nodeKey={this.__key}
+        relativePath={this.__relativePath}
+        label={this.__label}
+        kind={this.__kind}
+        invalidIssue={this.__invalidIssue}
+      />
+    );
+  }
+}
+
+// Creates a new atomic WorkspaceReferenceNode registered with Lexical node replacement.
+export function $createWorkspaceReferenceNode(
+  payload: WorkspaceReferencePayload,
+): WorkspaceReferenceNode {
+  return $applyNodeReplacement(new WorkspaceReferenceNode(payload));
+}
+
+// Type guard checking whether a Lexical node is a WorkspaceReferenceNode.
+export function $isWorkspaceReferenceNode(
+  node: LexicalNode | null | undefined,
+): node is WorkspaceReferenceNode {
+  return node instanceof WorkspaceReferenceNode;
+}
+
+// Walks a Lexical node subtree and serializes all text and structured tokens to prompt Markdown.
+export function $getComposerPromptMarkdown(
+  node: LexicalNode = $getRoot(),
+): string {
+  if ($isWorkspaceReferenceNode(node)) {
+    return node.getMarkdown();
+  }
+  if ($isLineBreakNode(node)) {
+    return "\n";
+  }
+  if (!$isElementNode(node)) {
+    return node.getTextContent();
+  }
+  const children = node.getChildren();
+  return children
+    .map((child, index) => {
+      const content = $getComposerPromptMarkdown(child);
+      const needsBlockBreak =
+        $isElementNode(child) &&
+        !child.isInline() &&
+        index < children.length - 1;
+      return needsBlockBreak ? `${content}\n` : content;
+    })
+    .join("");
+}
+
+// Collects all WorkspaceReferenceNode instances under the current editor root in document order.
+export function $collectWorkspaceReferenceNodes(
+  node: LexicalNode = $getRoot(),
+): WorkspaceReferenceNode[] {
+  const nodes: WorkspaceReferenceNode[] = [];
+  const visit = (current: LexicalNode) => {
+    if ($isWorkspaceReferenceNode(current)) {
+      nodes.push(current);
+      return;
+    }
+    if ($isElementNode(current)) {
+      for (const child of current.getChildren()) {
+        visit(child);
+      }
+    }
+  };
+  visit(node);
+  return nodes;
+}
+
+// Extracts deduplicated structured `WorkspaceReference[]` DTOs from the current Lexical state.
+export function $collectWorkspaceReferences(): WorkspaceReference[] {
+  const nodes = $collectWorkspaceReferenceNodes();
+  return deduplicateWorkspaceReferences(
+    nodes.map((node) => node.getReference()),
+  );
+}
+
+// Applies pre-submit validation issues to every WorkspaceReferenceNode in the editor, returning the invalid count.
+export function $applyWorkspaceReferenceIssues(
+  issuesByPath: ReadonlyMap<string, WorkspaceReferenceIssue>,
+): number {
+  const nodes = $collectWorkspaceReferenceNodes();
+  let invalidCount = 0;
+  for (const node of nodes) {
+    const ref = node.getReference();
+    const issue =
+      issuesByPath.get(ref.relativePath) ??
+      issuesByPath.get(normalizeWorkspaceRelativePath(ref.relativePath)) ??
+      null;
+    if (node.getInvalidIssue() !== issue) {
+      node.setInvalidIssue(issue);
+    }
+    if (issue !== null) {
+      invalidCount += 1;
+    }
+  }
+  return invalidCount;
+}
