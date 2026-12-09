@@ -13,9 +13,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  frontend:
+    name: Frontend & Static Checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -32,6 +33,24 @@ jobs:
         run: bun run check:design
       - name: Check architecture and structure rules
         run: bun run check:structure
+      - name: Build Claude bridge
+        run: bun run build:claude
+      - name: Type-check the app, scripts, and tests
+        run: |
+          bunx --no-install tsc -b
+          bunx --no-install tsc -p apps/desktop/tsconfig.test.json
+          bunx --no-install tsc -p scripts/tsconfig.json
+      - name: Run TypeScript tests
+        run: bun test
+
+  rust-lint:
+    name: Rust Format, Clippy, Contracts & Licenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Read Rust toolchain version
         id: rust-toolchain
         run: |
@@ -44,25 +63,64 @@ jobs:
           components: rustfmt, clippy
       - name: Check Rust formatting
         run: cargo fmt --all --check
+      - name: Install Ubuntu build dependencies
+        run: bash scripts/release/install-ubuntu-build-dependencies.sh
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
+      - name: Build Claude bridge
+        run: bun run build:claude
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ci-rust-lint
+          cache-on-failure: true
       - name: Verify generated TypeScript contracts
         run: |
           bun run build:contracts
           git diff --exit-code -- packages/contracts
-      - name: Build Claude bridge
-        run: bun run build:claude
       - name: Check third-party licenses and notices
         run: bun run check:licenses
-      - name: Type-check the app, scripts, and tests
-        run: |
-          bunx --no-install tsc -b
-          bunx --no-install tsc -p apps/desktop/tsconfig.test.json
-          bunx --no-install tsc -p scripts/tsconfig.json
-      - name: Run TypeScript tests
-        run: bun test
-      - name: Install Ubuntu build dependencies
-        run: bash scripts/release/install-ubuntu-build-dependencies.sh
       - name: Check Rust lints
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Run Rust tests
-        run: cargo test --locked --workspace --no-fail-fast
+
+  rust-test:
+    name: Rust Workspace & Doc Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu build dependencies
+        run: bash scripts/release/install-ubuntu-build-dependencies.sh
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
+      - name: Build Claude bridge
+        run: bun run build:claude
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        run: |
+          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: ci-rust-test
+          cache-on-failure: true
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: nextest
+      - name: Run Rust workspace tests
+        run: cargo nextest run --locked --workspace --no-fail-fast
+      - name: Run Rust doc tests
+        run: cargo test --locked --workspace --doc

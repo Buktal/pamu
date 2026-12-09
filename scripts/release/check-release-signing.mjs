@@ -6,10 +6,9 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { BASE64_PATTERN, isValidSemVer } from "./release-utils.mjs";
+
 const VALID_MODES = new Set(["release", "preview"]);
-const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
-const SEMVER_PATTERN =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 const WINDOWS_PFX_KEYS = [
   "WINDOWS_CERTIFICATE",
@@ -133,10 +132,7 @@ export function validateReleaseVersionAlignment({
   cargoTomlText,
 }) {
   const errors = [];
-  if (
-    typeof expectedVersion !== "string" ||
-    !SEMVER_PATTERN.test(expectedVersion)
-  ) {
+  if (!isValidSemVer(expectedVersion)) {
     errors.push(
       `Expected release version "${expectedVersion}" is not a valid SemVer string (without leading "v")`,
     );

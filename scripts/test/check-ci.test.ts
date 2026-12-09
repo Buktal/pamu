@@ -1,6 +1,6 @@
 /**
  * Unit tests for `scripts/check-ci.mjs` helper exports covering `cargo-nextest` step selection,
- * `PAMU_CI_NO_NEXTEST` opt-out, and cross-platform command resolution.
+ * `PAMU_CI_NO_NEXTEST` opt-out, parallel stage composition, and cross-platform command resolution.
  */
 import { describe, expect, test } from "bun:test";
 
@@ -8,6 +8,9 @@ import {
   buildRustTestSteps,
   hasCargoNextest,
   resolveCommand,
+  STAGE1_STATIC_STEPS,
+  STAGE3_TS_TEST_STEP,
+  STAGE3_TYPECHECK_STEPS,
 } from "../check-ci.mjs";
 
 describe("check-ci.mjs", () => {
@@ -31,6 +34,21 @@ describe("check-ci.mjs", () => {
 
   test("respects PAMU_CI_NO_NEXTEST=1 opt-out", () => {
     expect(hasCargoNextest({ PAMU_CI_NO_NEXTEST: "1" })).toBe(false);
+  });
+
+  test("exposes fast static gates, 3-way parallel type-checks, and separate TS test step", () => {
+    expect(STAGE1_STATIC_STEPS.slice(0, 3).map((s) => s.index)).toEqual([
+      1, 2, 3,
+    ]);
+    expect(STAGE3_TYPECHECK_STEPS.map((s) => s.index)).toEqual([9, 10, 11]);
+    expect(
+      STAGE3_TYPECHECK_STEPS.some(
+        (s) => s.args.includes("build:claude") || s.args.includes("test"),
+      ),
+    ).toBe(false);
+    expect(STAGE3_TS_TEST_STEP.index).toBe(12);
+    expect(STAGE3_TS_TEST_STEP.command).toBe("bun");
+    expect(STAGE3_TS_TEST_STEP.args).toEqual(["test"]);
   });
 
   test("resolves non-bun commands directly on every platform", () => {

@@ -916,6 +916,24 @@ describe("build-update-manifest.mjs", () => {
       }),
     ).rejects.toThrow(/Malformed SHA256SUMS/);
 
+    // SHA256SUMS omitting the platform updater artifact must fail closed.
+    const missingEntryDir = makeTempDir("pamu-manifest-missing-sum-");
+    const seededMissingSum = seedFourPlatformArtifacts(missingEntryDir);
+    writeFileSync(
+      join(missingEntryDir, "windows-x86_64", "SHA256SUMS"),
+      `${"a".repeat(64)}  Pamu_0.2.0_x64-other.exe\n`,
+    );
+    expect(seededMissingSum["windows-x86_64"].file).toBeTruthy();
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: missingEntryDir,
+      }),
+    ).rejects.toThrow(/Missing SHA256SUMS entry/);
+
     expect(validateMinisignSignature("not-a-signature").valid).toBe(false);
   });
 

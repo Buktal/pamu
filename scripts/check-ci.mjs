@@ -1,9 +1,9 @@
 /**
- * Mirrors `.github/workflows/ci.yml` locally with dependency-safe parallel stages:
+ * Mirrors `.github/workflows/ci.yml` locally with dependency-safe parallel DAG stages:
  * Stage 1 (parallel): Biome lint, design tokens, structure rules, and rustfmt.
  * Stage 2 (sequential): TypeScript contract generation and clean-diff verification.
- * Stage 3 (parallel tracks): Frontend build/typecheck/tests alongside Rust Clippy and workspace tests
- * (automatically using `cargo nextest` when installed, with seamless fallback to `cargo test`).
+ * Stage 3 (parallel DAG): Claude bridge -> license check & TypeScript tests, 3-way TypeScript
+ * type-checks, and Rust Clippy -> workspace tests (`cargo nextest` once Clippy and Claude bridge succeed).
  */
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
@@ -59,7 +59,7 @@ export function buildRustTestSteps(useNextest) {
   ];
 }
 
-const STAGE1_STATIC_STEPS = [
+export const STAGE1_STATIC_STEPS = [
   {
     index: 1,
     name: "Check formatting and lint",
@@ -101,19 +101,21 @@ const STAGE2_CONTRACT_STEPS = [
   },
 ];
 
-const STAGE3_FRONTEND_STEPS = [
-  {
-    index: 7,
-    name: "Build Claude bridge",
-    command: "bun",
-    args: ["run", "build:claude"],
-  },
-  {
-    index: 8,
-    name: "Check third-party licenses and notices",
-    command: "bun",
-    args: ["run", "check:licenses"],
-  },
+const STAGE3_BRIDGE_STEP = {
+  index: 7,
+  name: "Build Claude bridge",
+  command: "bun",
+  args: ["run", "build:claude"],
+};
+
+const STAGE3_LICENSES_STEP = {
+  index: 8,
+  name: "Check third-party licenses and notices",
+  command: "bun",
+  args: ["run", "check:licenses"],
+};
+
+export const STAGE3_TYPECHECK_STEPS = [
   {
     index: 9,
     name: "Type-check the app",
@@ -132,18 +134,34 @@ const STAGE3_FRONTEND_STEPS = [
     command: "bunx",
     args: ["--no-install", "tsc", "-p", "scripts/tsconfig.json"],
   },
-  {
-    index: 12,
-    name: "Run TypeScript tests",
-    command: "bun",
-    args: ["test"],
-  },
 ];
+
+export const STAGE3_TS_TEST_STEP = {
+  index: 12,
+  name: "Run TypeScript tests",
+  command: "bun",
+  args: ["test"],
+};
+
+const RUST_CLIPPY_STEP = {
+  index: 13,
+  name: "Check Rust lints",
+  command: "cargo",
+  args: [
+    "clippy",
+    "--locked",
+    "--workspace",
+    "--all-targets",
+    "--",
+    "-D",
+    "warnings",
+  ],
+};
 
 const TOTAL_LOGICAL_STEPS = 14;
 
 // Runs a single CI step asynchronously, optionally buffering output when running in parallel with another track.
-function runStepAsync(step, { bufferOutput }) {
+export function runStepAsync(step, { bufferOutput = true } = {}) {
   return new Promise((resolve) => {
     const startMs = Date.now();
     const { executable, spawnArgs } = resolveCommand(step.command, step.args);
@@ -198,7 +216,7 @@ async function runTrackSequential(steps, { bufferOutput }) {
   return { ok: true, results, failed: null };
 }
 
-// Prints buffered outcomes for a completed parallel step or track and exits if any step failed.
+// Prints buffered outcomes for a completed parallel batch and exits if any step failed.
 function reportBufferedResults(results) {
   let firstFailure = null;
   for (const result of results) {
@@ -219,6 +237,37 @@ function reportBufferedResults(results) {
   if (firstFailure) {
     process.exit(firstFailure.exitCode || 1);
   }
+}
+
+// Runs Rust Clippy immediately in Stage 3, then awaits the Claude bridge bundle before starting workspace tests.
+async function runRustTrack(useNextest, bridgePromise) {
+  const clippyResult = await runStepAsync(RUST_CLIPPY_STEP, {
+    bufferOutput: false,
+  });
+  if (clippyResult.ok) {
+    console.log(
+      `Passed [${clippyResult.step.index}/${TOTAL_LOGICAL_STEPS}] ${clippyResult.step.name} (${clippyResult.elapsedSec}s)`,
+    );
+  } else {
+    return { ok: false, results: [clippyResult], failed: clippyResult };
+  }
+
+  const bridgeResult = await bridgePromise;
+  if (!bridgeResult.ok) {
+    return { ok: true, results: [clippyResult], failed: null };
+  }
+
+  const testsOutcome = await runTrackSequential(
+    buildRustTestSteps(useNextest),
+    {
+      bufferOutput: false,
+    },
+  );
+  return {
+    ok: testsOutcome.ok,
+    results: [clippyResult, ...testsOutcome.results],
+    failed: testsOutcome.failed,
+  };
 }
 
 // Runs the three-stage CI pipeline and exits non-zero on the first failing stage.
@@ -245,34 +294,48 @@ async function runCli() {
   }
 
   const useNextest = hasCargoNextest();
-  const rustTrackSteps = [
-    {
-      index: 13,
-      name: "Check Rust lints",
-      command: "cargo",
-      args: [
-        "clippy",
-        "--locked",
-        "--workspace",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-      ],
-    },
-    ...buildRustTestSteps(useNextest),
-  ];
-
   console.log(
-    `\nStage 3/3: Running Frontend track and Rust track (${useNextest ? "cargo-nextest" : "cargo test"}) in parallel...`,
+    `\nStage 3/3: Running Bridge -> Licenses/TS tests, 3-way type-checks, and Rust track (${useNextest ? "cargo-nextest" : "cargo test"}) in parallel...`,
   );
-  const [frontendOutcome, rustOutcome] = await Promise.all([
-    runTrackSequential(STAGE3_FRONTEND_STEPS, { bufferOutput: true }),
-    runTrackSequential(rustTrackSteps, { bufferOutput: false }),
+
+  const bridgePromise = runStepAsync(STAGE3_BRIDGE_STEP, {
+    bufferOutput: true,
+  });
+  const licensesPromise = bridgePromise.then((res) =>
+    res.ok ? runStepAsync(STAGE3_LICENSES_STEP, { bufferOutput: true }) : null,
+  );
+  const tsTestPromise = bridgePromise.then((res) =>
+    res.ok ? runStepAsync(STAGE3_TS_TEST_STEP, { bufferOutput: true }) : null,
+  );
+  const typecheckResultsPromise = Promise.all(
+    STAGE3_TYPECHECK_STEPS.map((step) =>
+      runStepAsync(step, { bufferOutput: true }),
+    ),
+  );
+  const rustOutcomePromise = runRustTrack(useNextest, bridgePromise);
+
+  const [
+    bridgeResult,
+    licensesResult,
+    typecheckResults,
+    tsTestResult,
+    rustOutcome,
+  ] = await Promise.all([
+    bridgePromise,
+    licensesPromise,
+    typecheckResultsPromise,
+    tsTestPromise,
+    rustOutcomePromise,
   ]);
 
-  console.log("\nFrontend track summary:");
-  reportBufferedResults(frontendOutcome.results);
+  console.log("\nFrontend & license summary:");
+  reportBufferedResults([
+    bridgeResult,
+    ...(licensesResult ? [licensesResult] : []),
+    ...typecheckResults,
+    ...(tsTestResult ? [tsTestResult] : []),
+  ]);
+
   if (!rustOutcome.ok && rustOutcome.failed) {
     console.error(
       `\nCI check failed at [${rustOutcome.failed.step.index}/${TOTAL_LOGICAL_STEPS}] ${rustOutcome.failed.step.name} (exit code ${rustOutcome.failed.exitCode}).`,

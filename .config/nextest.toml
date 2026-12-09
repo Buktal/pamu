@@ -1,0 +1,26 @@
+# Workspace cargo-nextest configuration.
+# Caps concurrent heavy git/worktree/subprocess integration tests to prevent OS I/O
+# starvation on high-core-count machines while keeping all unit tests at full parallelism.
+
+[test-groups]
+heavy-git-io = { max-threads = 4 }
+
+[profile.default]
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[[profile.default.overrides]]
+filter = """
+  binary(checkpoint_boundary_acceptance)
+  | binary(git_delivery_acceptance)
+  | binary(managed_worktrees)
+  | binary(worktree_boundary_acceptance)
+  | binary(execution_root_isolation)
+  | binary(workspace_git_acceptance)
+  | binary(thread_fork)
+  | binary(session_ops_acceptance)
+  | binary(soak_and_regression)
+  | test(pull_requests::tests::)
+  | package(pamu-adapter-acp)
+"""
+test-group = "heavy-git-io"

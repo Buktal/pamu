@@ -1,14 +1,14 @@
 /**
  * Enforces DESIGN.md static rules across hand-written desktop UI code.
- * Blocks duplicate CSS token declarations, raw color literals, ad-hoc opacity tokens, and built-in text-* sizes.
+ * Uses TypeScript's AST parser to strip TS/JSX comments before scanning so comment examples
+ * never trigger false positives, while catching duplicate CSS token declarations, raw colors,
+ * ad-hoc opacity tokens, and built-in text-* sizes.
  */
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-
-const UI_ROOT = path.resolve("apps/desktop/ui");
-const GENERATED_UI_DIR = path.join(UI_ROOT, "components", "ui");
-const TOKEN_SOURCE = path.join(UI_ROOT, "App.css");
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 const BUILTIN_TEXT_SIZE =
   /(?:^|[\s"'`])(?:[a-z0-9-]+:)*text-(?:xs|sm|base|lg|xl|[2-9]xl|\[[^\]]+\])(?=[\s"'`]|$)/g;
@@ -20,16 +20,21 @@ const RAW_COLOR_LITERAL =
   /#[0-9a-fA-F]{3,8}\b|\b(?:oklch|rgb|rgba|hsl|hsla)\(/g;
 const CSS_TOKEN_DECL = /^\s*(--[a-z0-9-]+)\s*:/gm;
 
-const violations = [];
+const SCRIPT_RULES = [
+  ["text-ui-only", BUILTIN_TEXT_SIZE],
+  ["semantic-token-only", RAW_PALETTE_CLASS],
+  ["no-adhoc-opacity", ADHOC_OPACITY_CLASS],
+  ["no-raw-color", RAW_COLOR_LITERAL],
+];
 
-// Recursively collects source files under a directory while skipping CLI-generated primitives.
-function walkFiles(dir) {
+// Recursively collects source files under `dir` while skipping CLI-generated UI primitives.
+function walkFiles(dir, generatedUiDir) {
   const result = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
-    if (full === GENERATED_UI_DIR) continue;
+    if (full === generatedUiDir) continue;
     if (entry.isDirectory()) {
-      result.push(...walkFiles(full));
+      result.push(...walkFiles(full, generatedUiDir));
     } else if (entry.isFile()) {
       result.push(full);
     }
@@ -37,57 +42,185 @@ function walkFiles(dir) {
   return result;
 }
 
-// Records a formatted design-system violation for final reporting.
-function report(file, line, rule, match) {
-  violations.push(
-    `${path.relative(process.cwd(), file)}:${line} [${rule}] ${match.trim()}`,
-  );
+// Replaces character spans with spaces while preserving newline characters so line numbers remain exact.
+function maskRangesPreservingNewlines(content, ranges) {
+  if (ranges.length === 0) return content;
+  const sorted = [...ranges].sort((a, b) => a.pos - b.pos || a.end - b.end);
+  const parts = [];
+  let cursor = 0;
+
+  for (const range of sorted) {
+    const start = Math.max(cursor, range.pos);
+    const end = Math.max(start, range.end);
+    if (start > cursor) {
+      parts.push(content.slice(cursor, start));
+    }
+    if (end > start) {
+      parts.push(content.slice(start, end).replace(/[^\n]/g, " "));
+    }
+    cursor = Math.max(cursor, end);
+  }
+
+  if (cursor < content.length) {
+    parts.push(content.slice(cursor));
+  }
+  return parts.join("");
 }
 
-// Scans a TSX/TS UI file for disallowed typography and color classes.
-function checkScriptFile(file) {
-  const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+// Strips real TS/TSX/JSX comments via the TypeScript CST while keeping JSX prose and string/regex literals intact.
+export function stripTsAndJsxComments(filePath, content) {
+  if (!content.includes("//") && !content.includes("/*")) {
+    return content;
+  }
+  const sf = ts.createSourceFile(
+    filePath,
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const ranges = [];
+  const stack = [sf];
+
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node) continue;
+    const children = node.getChildren(sf);
+    if (children.length === 0) {
+      for (const range of ts.getLeadingCommentRanges(content, node.pos) ?? []) {
+        ranges.push(range);
+      }
+      for (const range of ts.getTrailingCommentRanges(content, node.end) ??
+        []) {
+        ranges.push(range);
+      }
+      continue;
+    }
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      stack.push(children[i]);
+    }
+  }
+
+  return maskRangesPreservingNewlines(content, ranges);
+}
+
+// Strips CSS block comments while preserving quoted strings and newline positions.
+export function stripCssComments(content) {
+  if (!content.includes("/*")) {
+    return content;
+  }
+  const ranges = [];
+  let i = 0;
+  while (i < content.length) {
+    const ch = content[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < content.length) {
+        if (content[i] === "\\" && i + 1 < content.length) {
+          i += 2;
+          continue;
+        }
+        if (content[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "/" && content[i + 1] === "*") {
+      const pos = i;
+      i += 2;
+      while (
+        i < content.length &&
+        !(content[i] === "*" && content[i + 1] === "/")
+      ) {
+        i += 1;
+      }
+      i = i < content.length ? i + 2 : content.length;
+      ranges.push({ pos, end: i });
+      continue;
+    }
+    i += 1;
+  }
+  return maskRangesPreservingNewlines(content, ranges);
+}
+
+// Formats a single design-system violation relative to `rootDir`.
+function formatViolation(rootDir, file, line, rule, match) {
+  const rel = path.relative(rootDir, file).split(path.sep).join("/");
+  const token = match.replace(/^[\s"'`]+/, "").trim();
+  return `${rel}:${line} [${rule}] ${token}`;
+}
+
+// Scans one comment-stripped TS/TSX UI file for disallowed typography and color classes.
+function checkScriptFile(rootDir, file, violations) {
+  const raw = fs.readFileSync(file, "utf8");
+  const stripped = stripTsAndJsxComments(file, raw);
+  const lines = stripped.split(/\r?\n/);
+
   lines.forEach((line, index) => {
     const lineNo = index + 1;
-    for (const match of line.matchAll(BUILTIN_TEXT_SIZE)) {
-      report(file, lineNo, "text-ui-only", match[0]);
-    }
-    for (const match of line.matchAll(RAW_PALETTE_CLASS)) {
-      report(file, lineNo, "semantic-token-only", match[0]);
-    }
-    for (const match of line.matchAll(ADHOC_OPACITY_CLASS)) {
-      report(file, lineNo, "no-adhoc-opacity", match[0]);
-    }
-    for (const match of line.matchAll(RAW_COLOR_LITERAL)) {
-      report(file, lineNo, "no-raw-color", match[0]);
+    for (const [rule, pattern] of SCRIPT_RULES) {
+      for (const match of line.matchAll(pattern)) {
+        violations.push(formatViolation(rootDir, file, lineNo, rule, match[0]));
+      }
     }
   });
 }
 
-// Verifies no CSS file outside App.css redeclares custom design tokens.
-function checkCssFile(file) {
-  if (file === TOKEN_SOURCE) return;
-  const content = fs.readFileSync(file, "utf8");
-  for (const match of content.matchAll(CSS_TOKEN_DECL)) {
-    const lineNo = content.slice(0, match.index).split(/\r?\n/).length;
-    report(file, lineNo, "single-token-source", match[1]);
+// Verifies no CSS file outside `App.css` redeclares custom design tokens.
+function checkCssFile(rootDir, file, tokenSource, violations) {
+  if (file === tokenSource) return;
+  const stripped = stripCssComments(fs.readFileSync(file, "utf8"));
+  for (const match of stripped.matchAll(CSS_TOKEN_DECL)) {
+    const lineNo = stripped.slice(0, match.index).split(/\r?\n/).length;
+    violations.push(
+      formatViolation(rootDir, file, lineNo, "single-token-source", match[1]),
+    );
   }
 }
 
-for (const file of walkFiles(UI_ROOT)) {
-  if (file.endsWith(".tsx") || file.endsWith(".ts")) {
-    checkScriptFile(file);
-  } else if (file.endsWith(".css")) {
-    checkCssFile(file);
+// Validates all DESIGN.md static rules under `rootDir` and returns a structured result object.
+export function validateDesignTokens(rootDir = process.cwd()) {
+  const resolvedRoot = path.resolve(rootDir);
+  const uiRoot = path.join(resolvedRoot, "apps", "desktop", "ui");
+  if (!fs.existsSync(uiRoot)) {
+    return { ok: true, violations: [], stats: { scannedFiles: 0 } };
   }
+
+  const generatedUiDir = path.join(uiRoot, "components", "ui");
+  const tokenSource = path.join(uiRoot, "App.css");
+  const violations = [];
+  let scannedFiles = 0;
+
+  for (const file of walkFiles(uiRoot, generatedUiDir)) {
+    if (file.endsWith(".tsx") || file.endsWith(".ts")) {
+      scannedFiles += 1;
+      checkScriptFile(resolvedRoot, file, violations);
+    } else if (file.endsWith(".css")) {
+      scannedFiles += 1;
+      checkCssFile(resolvedRoot, file, tokenSource, violations);
+    }
+  }
+
+  return { ok: violations.length === 0, violations, stats: { scannedFiles } };
 }
 
-if (violations.length > 0) {
-  console.error("DESIGN.md static check failed:");
-  for (const violation of violations) {
-    console.error(`  - ${violation}`);
+// Executes the DESIGN.md checker CLI and exits non-zero when violations exist.
+function runCli() {
+  const result = validateDesignTokens(process.cwd());
+  if (!result.ok) {
+    console.error("DESIGN.md static check failed:");
+    for (const violation of result.violations) {
+      console.error(`  - ${violation}`);
+    }
+    process.exit(1);
   }
-  process.exit(1);
+  console.log("DESIGN.md static check passed.");
 }
 
-console.log("DESIGN.md static check passed.");
+const currentFile = fileURLToPath(import.meta.url);
+if (process.argv[1] && path.resolve(process.argv[1]) === currentFile) {
+  runCli();
+}

@@ -6,13 +6,16 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { computeFileSha256 } from "./release-utils.mjs";
+import {
+  BASE64_PATTERN,
+  computeFileSha256,
+  isValidSemVer,
+} from "./release-utils.mjs";
 
-const SEMVER_PATTERN =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+export { isValidSemVer };
+
 const ISO8601_UTC_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
-const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
 const PLATFORM_ARTIFACT_SUFFIXES = new Map([
   ["darwin-aarch64", ".app.tar.gz"],
@@ -25,11 +28,6 @@ const PLATFORM_ARTIFACT_SUFFIXES = new Map([
 export const REQUIRED_PLATFORMS = Object.freeze([
   ...PLATFORM_ARTIFACT_SUFFIXES.keys(),
 ]);
-
-// Validates a SemVer 2.0.0 version string without a leading "v" prefix.
-export function isValidSemVer(version) {
-  return typeof version === "string" && SEMVER_PATTERN.test(version);
-}
 
 // Validates an ISO-8601 UTC timestamp string suitable for Tauri `pub_date`.
 export function isValidIso8601Utc(pubDate) {
@@ -226,7 +224,12 @@ async function collectPlatformEntry(platform, platformDir, normalizedBaseUrl) {
       await readFile(join(platformDir, "SHA256SUMS"), "utf8"),
     );
     const recorded = sums.get(artifactName);
-    if (recorded && recorded !== sha256) {
+    if (!recorded) {
+      throw new Error(
+        `Missing SHA256SUMS entry for "${artifactName}" (${platform})`,
+      );
+    }
+    if (recorded !== sha256) {
       throw new Error(
         `SHA-256 mismatch for "${artifactName}" (${platform}): expected ${recorded}, computed ${sha256}`,
       );
