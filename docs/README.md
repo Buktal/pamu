@@ -1,0 +1,25 @@
+# Pamu 技术文档
+
+## 架构
+
+- [Pamu 系统架构](architecture/overview.md)
+- [架构决策记录（ADR 0001–0017）](adr/README.md)
+
+## 协作
+
+- [GitHub Issues](agents/issue-tracker.md)
+- [Triage 标签](agents/triage-labels.md)
+- [领域文档](agents/domain.md)
+
+## 运维
+
+- [发布、代码签名与坏版本撤回手册](operations/release-and-signing.md)
+- [三平台实机回归矩阵与留档手册](operations/platform-regression-matrix.md)
+
+## 用户指南
+
+- [安装、Provider 配置与排障指南](user/install.md)
+
+## 规划
+
+- [Pamu 桌面端路线图](ROADMAP.md)

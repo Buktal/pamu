@@ -1,0 +1,107 @@
+<p align="center">
+  <img src="./apps/desktop/src-tauri/icons/128x128@2x.png" width="80" height="80" alt="Pamu logo" />
+</p>
+
+<h1 align="center">Pamu</h1>
+
+<p align="center">本地优先的桌面端 AI 编程 Agent 工作台。</p>
+
+<p align="center">
+  <a href="https://github.com/Buktal/pamu/releases/latest"><strong>下载预览版</strong></a> ·
+  <a href="#文档">技术文档</a> ·
+  <a href="https://github.com/Buktal/pamu/discussions/categories/ideas">功能建议</a> ·
+  <a href="https://github.com/Buktal/pamu/issues/new?template=bug_report.yml">遇错反馈</a>
+</p>
+
+<p align="center">
+  <a href="./README.md">English</a> · <strong>简体中文</strong>
+</p>
+
+> **Early Preview**（早期预览版）— Pamu 仍在向 1.0 持续演进。当前预览包已启用 Tauri v2 Ed25519 应用内更新验签，商业 OS 代码签名证书尚未开启；下载校验与首次运行放行步骤见[文档](#文档)中的安装、Provider 配置与排障指南。
+
+Pamu 基于 Tauri 与 Rust 构建，通过统一的本地桌面界面编排与驱动本机已安装的编程 Agent。
+
+内置支持 **Claude Code**、**Codex**、**Google Antigravity**、**OpenCode 2.x**、**Pi** 五家原生集成 Provider，并支持任意符合 **[ACP](https://agentclientprotocol.com/)（Agent Client Protocol）** 协议的本地自定义命令。
+
+## 核心能力
+
+- **复用自有订阅与本地 CLI**：不转售 Token，不经第三方中转提示词，直接运行本机已登录的 Agent CLI。
+- **五家原生集成与通用 ACP**：自动探测本地 CLI，支持在 **智能体市场** 按原渠道安装或升级，并支持多实例配置与独立凭据隔离。
+- **本地数据所有权**：工作区、线程历史、设置与凭据均存储在本地（`agent.sqlite3`、版本化 `settings.json` 与受限 `secrets/`），无需云端账号或遥测后台。
+- **内置文件编辑、Git 与终端**：在统一工作区路径边界内浏览与编辑文件，查看 Diff、切换分支、按文件暂存并本地提交、创建或关联拉取请求，以及运行归属工作区的内置 PTY 终端。
+- **安全退出与重启恢复**：退出或更新前显式确认在途轮次、待审批请求、未保存编辑与活跃宿主任务，干净回收受管子进程树，重启后自动对账中断轮次。
+- **离线脱敏诊断包**：按严格白名单生成 ≤ 10 MiB 的脱敏**诊断包**（`.zip`），预览确认后再离线导出，不包含凭据、线程历史库或工作区源码。
+- **强验签自动更新**：基于 GitHub Releases 静态清单与应用内 Ed25519 密码学验签完成下载与重启升级。
+
+## 下载与安装
+
+前往 [GitHub Releases](https://github.com/Buktal/pamu/releases/latest) 下载对应平台的早期预览安装包：
+
+| 平台                           | 安装包格式                         | 自动更新支持                                        |
+| ------------------------------ | ---------------------------------- | --------------------------------------------------- |
+| Windows x64                    | NSIS `*-setup.exe`                 | 支持应用内验签更新                                  |
+| macOS（Apple Silicon / Intel） | `*_aarch64.dmg` / `*_x64.dmg`      | 支持应用内验签更新                                  |
+| Ubuntu x64                     | `*_amd64.AppImage` / `*_amd64.deb` | `.AppImage` 支持应用内更新；`.deb` 引导手动下载新版 |
+
+### 接入 Agent Provider
+
+使用前需至少就绪一家已安装并完成认证的 Agent（可通过首启引导或 **智能体市场** 配置）：
+
+- **Claude Code**：安装 Claude Code（随包 SDK 桥接依赖本机 Node.js 24+）并执行 `claude auth login`。
+- **Codex**：安装 Codex CLI 并执行 `codex login`。
+- **Google Antigravity**：安装 `agy` CLI，并在 **智能体市场** 选择认证方式完成应用内隔离登录。
+- **OpenCode 2.x**：使用本机 OpenCode 2.x CLI 或连接已有的远端 OpenCode 2.x 服务 URL。
+- **Pi**：安装 Pi 并配置对应模型提供方凭据后即可创建线程。
+- **通用 ACP**：在 **智能体市场** 添加自定义本地 ACP 命令或从官方 ACP Registry 安装，并在会话握手阶段动态协商能力。
+
+`SHA256SUMS` 校验、Windows SmartScreen / macOS Gatekeeper 首次放行与更新说明见[文档](#文档)中的安装、Provider 配置与排障指南。
+
+## 反馈与社区
+
+- **遇错反馈**：通过 [GitHub 遇错反馈表单](https://github.com/Buktal/pamu/issues/new?template=bug_report.yml) 提交（也可在客户端顶栏「帮助与关于 → 反馈问题」或轮次失败卡点击「反馈问题」打开预填表单）。附上 **Pamu 错误编号** 与导出的脱敏**诊断包**（`.zip`）便于快速定位问题。
+- **功能建议**：在 [GitHub Discussions（Ideas）](https://github.com/Buktal/pamu/discussions/categories/ideas) 提出改进建议。
+
+## 本地开发
+
+需要本机已安装 **Rust**（stable）、**Bun** 与 **Node.js 24+**（Claude SDK 桥接所需）。
+
+```sh
+# 安装依赖并启动桌面端开发模式
+bun install
+bun run tauri dev
+```
+
+`bun run tauri dev` 会先构建 Claude 桥（`bun run build:claude`），再启动 Vite 前端开发服务与 Tauri Rust 宿主。
+
+### 测试与校验
+
+```sh
+# 运行本地全量 CI 门禁（代码检查、设计令牌、结构门禁、契约同步、许可校验与 TS/Rust 测试）
+bun run check:ci
+
+# 或按需分项执行：
+bun run build:claude
+cargo test --locked --workspace
+bun run build:contracts
+bun test
+bun run check:design
+bun run lint
+bun run build
+```
+
+- 真实 Claude CLI 端到端测试默认忽略，需手动执行：`cargo test -p pamu-adapter-claude -- --ignored`。
+- 本机打包可在仓库根执行 `bun install --frozen-lockfile && bun run tauri build`；发布、签名与坏版本撤回运维流程见[文档](#文档)中的发布、代码签名与坏版本撤回手册。
+
+## 文档
+
+- [技术文档索引](./docs/README.md) — 统一索引安装与排障指南、系统架构、ADR、协作规范、运维手册与路线图。
+
+## 开源协议
+
+本仓库源码基于 [MIT License](./LICENSE) 开源。
+
+## 致谢
+
+部分设计与工程实践参考了以下开源项目：
+
+[T3Code](https://github.com/pingdotgg/t3code) · [ZCode](https://github.com/zai-org/ZCode) · [LoopForge](https://github.com/Tencent/LoopForge) · [Kettu](https://github.com/kettuAI/kettu)
