@@ -1,15 +1,30 @@
-//! Domain DTOs, aggregation accumulators, retention policy, and pricing resolver trait
-//! for usage telemetry and runtime status (ADR 0016).
+//! Domain DTOs, nanodollar cost accumulators, retention policy, and pricing resolver trait
+//! for Pamu-only usage telemetry and runtime status (ADR 0016).
 
 use pamu_provider_api::{
     CostConfidence, DEFAULT_PRICING_CATALOG_URL, FailureCategory, ProviderUnavailableKind,
-    USAGE_RAW_MAX_ROWS, USAGE_RAW_RETENTION_DAYS, USAGE_THREAD_RANKING_LIMIT, UsageOrigin,
+    USAGE_RAW_MAX_ROWS, USAGE_RAW_RETENTION_DAYS, USAGE_THREAD_RANKING_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::model::CONTRACTS_FILE;
+
+/// Integer scaling factor from USD to nanodollars (`10^-9` USD).
+pub const NANODOLLARS_PER_USD: i64 = 1_000_000_000;
+
+/// Converts a positive, finite USD float amount into integer nanodollars (`None` if non-positive or invalid).
+pub fn usd_to_nanodollars(usd: f64) -> Option<i64> {
+    if !usd.is_finite() || usd <= 0.0 {
+        return None;
+    }
+    let scaled = (usd * (NANODOLLARS_PER_USD as f64)).round();
+    if !scaled.is_finite() || scaled <= 0.0 || scaled > (i64::MAX as f64) {
+        return None;
+    }
+    Some(scaled as i64)
+}
 
 /// Runtime policy bounding raw usage retention, row cap, and thread ranking size.
 /// Production hosts use `Default`; tests may tighten limits through `RuntimeOptions`.
@@ -27,28 +42,6 @@ impl Default for UsagePolicy {
             raw_retention_days: USAGE_RAW_RETENTION_DAYS,
             raw_max_rows: USAGE_RAW_MAX_ROWS,
             thread_ranking_limit: USAGE_THREAD_RANKING_LIMIT,
-        }
-    }
-}
-
-/// Origin filter applied across the unified `usage_records` + `usage_daily_rollups` dataset.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub enum UsageOriginFilter {
-    #[default]
-    All,
-    Pamu,
-    ExternalCli,
-}
-
-impl UsageOriginFilter {
-    /// Returns whether `origin` is included under this filter.
-    pub fn matches(self, origin: UsageOrigin) -> bool {
-        match self {
-            Self::All => true,
-            Self::Pamu => origin == UsageOrigin::Pamu,
-            Self::ExternalCli => origin == UsageOrigin::ExternalCli,
         }
     }
 }
@@ -86,9 +79,10 @@ impl UsageDateRange {
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageDashboardQuery {
     #[serde(default)]
-    pub origin_filter: UsageOriginFilter,
-    #[serde(default)]
     pub date_range: UsageDateRange,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub workspace_id: Option<Uuid>,
     #[serde(default)]
     #[ts(optional = nullable)]
     pub thread_limit: Option<u32>,
@@ -169,16 +163,21 @@ impl UsageTokenBuckets {
     }
 }
 
-/// Three-state cost summary keeping known, estimated, and unknown turn counts explicitly separated.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+/// Three-state cost summary accumulating exact integer nanodollars and keeping known,
+/// estimated, and unknown turn counts explicitly separated.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageCostSummary {
     pub confidence: CostConfidence,
-    pub known_cost_usd: f64,
-    pub estimated_cost_usd: f64,
-    pub total_priced_cost_usd: Option<f64>,
-    pub cache_savings_usd: f64,
+    #[ts(type = "number")]
+    pub known_cost_nanodollars: i64,
+    #[ts(type = "number")]
+    pub estimated_cost_nanodollars: i64,
+    #[ts(type = "number | null")]
+    pub total_priced_cost_nanodollars: Option<i64>,
+    #[ts(type = "number")]
+    pub cache_savings_nanodollars: i64,
     #[ts(type = "number")]
     pub known_cost_turns: u64,
     #[ts(type = "number")]
@@ -188,35 +187,44 @@ pub struct UsageCostSummary {
 }
 
 impl UsageCostSummary {
-    /// Finalizes `confidence` and `total_priced_cost_usd` from accumulated turn counts and amounts.
-    /// Strict three-state honesty: when all turns are unknown (or zero priced turns), returns
-    /// `CostConfidence::Unknown` and `total_priced_cost_usd = None` (never `$0`).
+    /// Finalizes `confidence` and `total_priced_cost_nanodollars` from accumulated counts and nanodollars.
+    /// Strict three-state honesty: when zero priced turns exist, returns `CostConfidence::Unknown`
+    /// and `total_priced_cost_nanodollars = None` (never `$0`).
     pub fn finalize(&mut self) {
         let priced_turns = self
             .known_cost_turns
             .saturating_add(self.estimated_cost_turns);
         if priced_turns == 0 {
             self.confidence = CostConfidence::Unknown;
-            self.total_priced_cost_usd = None;
+            self.total_priced_cost_nanodollars = None;
         } else if self.estimated_cost_turns == 0 && self.unknown_cost_turns == 0 {
             self.confidence = CostConfidence::Known;
-            self.total_priced_cost_usd = Some(self.known_cost_usd);
+            self.total_priced_cost_nanodollars = Some(self.known_cost_nanodollars);
         } else {
             self.confidence = CostConfidence::Estimated;
-            self.total_priced_cost_usd = Some(self.known_cost_usd + self.estimated_cost_usd);
+            self.total_priced_cost_nanodollars = Some(
+                self.known_cost_nanodollars
+                    .saturating_add(self.estimated_cost_nanodollars),
+            );
         }
     }
 
     /// Merges one resolved single-record cost into this summary.
     pub fn add_resolved(&mut self, resolved: ResolvedRecordCost) {
-        self.cache_savings_usd += resolved.cache_savings_usd.max(0.0);
+        self.cache_savings_nanodollars = self
+            .cache_savings_nanodollars
+            .saturating_add(resolved.cache_savings_nanodollars.max(0));
         match resolved.confidence {
             CostConfidence::Known => {
-                self.known_cost_usd += resolved.cost_usd.unwrap_or(0.0).max(0.0);
+                self.known_cost_nanodollars = self
+                    .known_cost_nanodollars
+                    .saturating_add(resolved.cost_nanodollars.unwrap_or(0).max(0));
                 self.known_cost_turns = self.known_cost_turns.saturating_add(1);
             }
             CostConfidence::Estimated => {
-                self.estimated_cost_usd += resolved.cost_usd.unwrap_or(0.0).max(0.0);
+                self.estimated_cost_nanodollars = self
+                    .estimated_cost_nanodollars
+                    .saturating_add(resolved.cost_nanodollars.unwrap_or(0).max(0));
                 self.estimated_cost_turns = self.estimated_cost_turns.saturating_add(1);
             }
             CostConfidence::Unknown => {
@@ -228,16 +236,22 @@ impl UsageCostSummary {
     /// Merges a pre-aggregated rollup cost row into this summary.
     pub fn add_rollup_costs(
         &mut self,
-        known_cost_usd: f64,
-        estimated_cost_usd: f64,
-        cache_savings_usd: f64,
+        known_cost_nanodollars: i64,
+        estimated_cost_nanodollars: i64,
+        cache_savings_nanodollars: i64,
         known_cost_turns: u64,
         estimated_cost_turns: u64,
         unknown_cost_turns: u64,
     ) {
-        self.known_cost_usd += known_cost_usd.max(0.0);
-        self.estimated_cost_usd += estimated_cost_usd.max(0.0);
-        self.cache_savings_usd += cache_savings_usd.max(0.0);
+        self.known_cost_nanodollars = self
+            .known_cost_nanodollars
+            .saturating_add(known_cost_nanodollars.max(0));
+        self.estimated_cost_nanodollars = self
+            .estimated_cost_nanodollars
+            .saturating_add(estimated_cost_nanodollars.max(0));
+        self.cache_savings_nanodollars = self
+            .cache_savings_nanodollars
+            .saturating_add(cache_savings_nanodollars.max(0));
         self.known_cost_turns = self.known_cost_turns.saturating_add(known_cost_turns);
         self.estimated_cost_turns = self
             .estimated_cost_turns
@@ -248,9 +262,9 @@ impl UsageCostSummary {
     /// Merges another accumulated `UsageCostSummary` into `self`.
     pub fn merge_summary(&mut self, other: &Self) {
         self.add_rollup_costs(
-            other.known_cost_usd,
-            other.estimated_cost_usd,
-            other.cache_savings_usd,
+            other.known_cost_nanodollars,
+            other.estimated_cost_nanodollars,
+            other.cache_savings_nanodollars,
             other.known_cost_turns,
             other.estimated_cost_turns,
             other.unknown_cost_turns,
@@ -258,7 +272,7 @@ impl UsageCostSummary {
     }
 }
 
-/// Top-level five-card summary metrics for the selected origin filter and date range.
+/// Top-level five-card summary metrics for the selected date range and optional workspace filter.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
@@ -276,7 +290,7 @@ pub struct UsageSummary {
 }
 
 /// One local calendar day data point in the daily trend chart.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageDailyPoint {
@@ -288,7 +302,7 @@ pub struct UsageDailyPoint {
 }
 
 /// One day cell in the 365-day annual activity heatmap.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageHeatmapDay {
@@ -298,7 +312,8 @@ pub struct UsageHeatmapDay {
     #[ts(type = "number")]
     pub total_tokens: u64,
     pub cost_confidence: CostConfidence,
-    pub total_priced_cost_usd: Option<f64>,
+    #[ts(type = "number | null")]
+    pub total_priced_cost_nanodollars: Option<i64>,
 }
 
 /// Aggregated usage row grouped by provider (and optional instance ID).
@@ -313,10 +328,6 @@ pub struct UsageProviderBreakdown {
     pub tokens: UsageTokenBuckets,
     pub cache_hit_rate: Option<f64>,
     pub cost: UsageCostSummary,
-    #[ts(type = "number")]
-    pub pamu_turns: u64,
-    #[ts(type = "number")]
-    pub external_cli_turns: u64,
 }
 
 /// Aggregated usage row grouped by observed model ID and provider.
@@ -336,7 +347,7 @@ pub struct UsageModelBreakdown {
 
 /// Per-thread usage ranking entry (capped at `USAGE_THREAD_RANKING_LIMIT`), retaining deleted threads
 /// via `thread_title_snapshot` and `thread_deleted = true`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageThreadBreakdown {
@@ -345,7 +356,6 @@ pub struct UsageThreadBreakdown {
     pub thread_deleted: bool,
     pub provider: String,
     pub instance_id: Option<String>,
-    pub origin: UsageOrigin,
     #[ts(type = "number")]
     pub turns: u64,
     pub tokens: UsageTokenBuckets,
@@ -370,7 +380,7 @@ pub struct PricingSyncStatus {
 }
 
 impl Default for PricingSyncStatus {
-    /// Returns an initial unsynced pricing status pointing at the default LiteLLM catalog URL.
+    /// Returns an initial unsynced pricing status pointing at the default pricing catalog URL.
     fn default() -> Self {
         Self {
             synced_at_ms: None,
@@ -383,30 +393,13 @@ impl Default for PricingSyncStatus {
     }
 }
 
-/// Status summary of the incremental external CLI log scanner.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct ExternalScanStatus {
-    #[ts(type = "number | null")]
-    pub last_scanned_at_ms: Option<i64>,
-    pub scanned_files: u32,
-    #[ts(type = "number")]
-    pub imported_records: u64,
-    #[ts(type = "number")]
-    pub skipped_malformed_lines: u64,
-    pub timed_out: bool,
-    pub aborted_fail_closed: bool,
-    pub last_error: Option<String>,
-}
-
 /// Complete Settings Usage Stats payload combining raw `usage_records` and `usage_daily_rollups`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct UsageDashboardSnapshot {
-    pub origin_filter: UsageOriginFilter,
     pub date_range: UsageDateRange,
+    pub workspace_id: Option<Uuid>,
     pub summary: UsageSummary,
     pub daily_series: Vec<UsageDailyPoint>,
     pub heatmap_days: Vec<UsageHeatmapDay>,
@@ -414,7 +407,6 @@ pub struct UsageDashboardSnapshot {
     pub models: Vec<UsageModelBreakdown>,
     pub threads: Vec<UsageThreadBreakdown>,
     pub pricing_status: PricingSyncStatus,
-    pub scan_status: ExternalScanStatus,
     #[ts(type = "number")]
     pub raw_record_count: u64,
     #[ts(type = "number")]
@@ -446,12 +438,9 @@ pub struct UsageResetResult {
     pub deleted_raw_records: u64,
     #[ts(type = "number")]
     pub deleted_rollup_rows: u64,
-    #[ts(type = "number")]
-    pub deleted_scan_cursors: u64,
 }
 
-/// Reserved optional contract slot for future opt-in subscription quota window probing (ADR 0016).
-/// Remains empty while opt-in quota probing is disabled; never populated via unsolicited background network polling.
+/// Reserved optional contract slot for passive in-band subscription quota windows (ADR 0016).
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
@@ -502,7 +491,7 @@ pub struct ProviderRuntimeStatusItem {
 }
 
 /// Runtime status view snapshot listing all enabled provider instances, recent failures,
-/// pricing catalog sync status, and external scan status.
+/// and pricing catalog sync status.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
@@ -511,15 +500,14 @@ pub struct RuntimeStatusSnapshot {
     pub generated_at_ms: i64,
     pub instances: Vec<ProviderRuntimeStatusItem>,
     pub pricing_status: PricingSyncStatus,
-    pub scan_status: ExternalScanStatus,
 }
 
-/// Resolved per-record cost calculation produced by `PricingResolver`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Resolved per-record cost calculation produced by `PricingResolver` in integer nanodollars.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedRecordCost {
     pub confidence: CostConfidence,
-    pub cost_usd: Option<f64>,
-    pub cache_savings_usd: f64,
+    pub cost_nanodollars: Option<i64>,
+    pub cache_savings_nanodollars: i64,
 }
 
 impl ResolvedRecordCost {
@@ -527,44 +515,43 @@ impl ResolvedRecordCost {
     pub fn unknown() -> Self {
         Self {
             confidence: CostConfidence::Unknown,
-            cost_usd: None,
-            cache_savings_usd: 0.0,
+            cost_nanodollars: None,
+            cache_savings_nanodollars: 0,
         }
     }
 }
 
 /// Resolves per-record three-state cost (`known > estimated > unknown`) and cache savings
-/// from provider-reported cost or a dynamic model pricing catalog.
+/// from provider-reported nanodollars or a dynamic model pricing catalog.
 pub trait PricingResolver: Send + Sync {
-    /// Resolves cost confidence, USD amount, and prompt-cache savings for a single usage record.
+    /// Resolves cost confidence, nanodollar amount, and prompt-cache savings for a single usage record.
     fn resolve_record_cost(
         &self,
         provider: &str,
         model_id: Option<&str>,
         tokens: &UsageTokenBuckets,
-        provider_reported_cost_usd: Option<f64>,
+        reported_cost_nanodollars: Option<i64>,
     ) -> ResolvedRecordCost;
 }
 
-/// Baseline resolver honoring provider-reported costs (`known`) and returning `unknown` otherwise.
-/// Used before a remote pricing catalog is synced or in tests without pricing fixtures.
+/// Baseline resolver honoring provider-reported nanodollar costs (`known`) and returning `unknown` otherwise.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoopPricingResolver;
 
 impl PricingResolver for NoopPricingResolver {
-    /// Returns `Known` when a positive/finite provider-reported cost exists, else `Unknown`.
+    /// Returns `Known` when a positive provider-reported cost exists, else `Unknown`.
     fn resolve_record_cost(
         &self,
         _provider: &str,
         _model_id: Option<&str>,
         _tokens: &UsageTokenBuckets,
-        provider_reported_cost_usd: Option<f64>,
+        reported_cost_nanodollars: Option<i64>,
     ) -> ResolvedRecordCost {
-        match provider_reported_cost_usd {
-            Some(cost) if cost.is_finite() && cost > 0.0 => ResolvedRecordCost {
+        match reported_cost_nanodollars {
+            Some(cost) if cost > 0 => ResolvedRecordCost {
                 confidence: CostConfidence::Known,
-                cost_usd: Some(cost),
-                cache_savings_usd: 0.0,
+                cost_nanodollars: Some(cost),
+                cache_savings_nanodollars: 0,
             },
             _ => ResolvedRecordCost::unknown(),
         }

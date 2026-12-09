@@ -1,13 +1,11 @@
 //! Usage telemetry and runtime status four-class boundary acceptance suite (ADR 0016):
-//! 1. `normal`: cross-view reconciliation (`All == Pamu + ExternalCli`), zero double counting across live + external
-//!    CLI + switch/fork/import, 3-state `CostConfidence` (`known`/`estimated`/`unknown`) & historical upgrade,
-//!    deleted-thread survival vs explicit reset, and runtime status (`rate_limit`/`network`/`auth`) with empty `quota_windows`.
-//! 2. `interrupted`: interrupted-turn partial usage persistence, malformed JSONL & invalid UTF-8 isolation,
-//!    offline pricing cache fallback + 60s cooldown, and Fail-Closed `usage_scan_cursors` abort.
-//! 3. `at-cap`: exact `raw_retention_days` & exact `raw_max_rows` (zero premature prune), exact `pricing_max_bytes`
-//!    accepted, and Top `USAGE_THREAD_RANKING_LIMIT` (100) threads cap.
+//! 1. `normal`: cross-view reconciliation, workspace isolation, 3-state `CostConfidence` (`known`/`estimated`/`unknown`)
+//!    & historical upgrade, deleted-thread survival vs explicit reset, and runtime status (`rate_limit`/`auth`).
+//! 2. `interrupted`: interrupted-turn partial usage persistence & offline pricing cache fallback.
+//! 3. `at-cap`: exact `raw_retention_days` & `raw_max_rows` (zero premature prune), exact `pricing_max_bytes`,
+//!    and Top `USAGE_THREAD_RANKING_LIMIT` (100) threads cap.
 //! 4. `over-cap`: `> raw_retention_days` & `> raw_max_rows` atomic backfill + midnight rollup + prune with 100%
-//!    token/turn conservation, post-rollup zero re-import safety, and `pricing_max_bytes + 1 B` rejection preserving prior cache.
+//!    token/turn/nanodollar conservation, plus `pricing_max_bytes + 1 B` rejection preserving prior cache.
 
 use std::{
     fs,
@@ -22,17 +20,15 @@ use pamu_agent_runtime::{
     AgentRuntime, NewUsageRecordInput, RuntimeOptions,
     model::{CreateThread, ProviderSettings, TurnInput, TurnStatus},
     usage::{
-        ExternalScanRoots, MODEL_PRICING_CACHE_FILENAME, PricingCatalogService,
-        UsageDashboardQuery, UsageDateRange, UsageOriginFilter, UsagePolicy,
+        MODEL_PRICING_CACHE_FILENAME, PricingCatalogService, UsageDashboardQuery, UsageDateRange,
+        UsagePolicy,
     },
 };
 use pamu_provider_api::{
     CostConfidence, FailureCategory, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
     ProviderCommand, ProviderDescription, ProviderEvent, ProviderFailure, ProviderFuture,
     ProviderSession, ProviderStatus, SessionContext, TurnUsageReport, USAGE_THREAD_RANKING_LIMIT,
-    UsageOrigin,
 };
-use rusqlite::Connection;
 use tempfile::tempdir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -176,26 +172,25 @@ async fn spawn_pricing_server(
 
 #[allow(clippy::too_many_arguments)]
 fn make_usage_record(
-    dedup_key: &str,
-    origin: UsageOrigin,
     thread_id: Option<Uuid>,
+    workspace_id: Option<Uuid>,
     title: Option<&str>,
     provider: &str,
     model_id: Option<&str>,
     completed_at: i64,
     input_tokens: u64,
     output_tokens: u64,
-    provider_reported_cost_usd: Option<f64>,
+    reported_cost_nanodollars: Option<i64>,
 ) -> NewUsageRecordInput {
+    let turn_id = Uuid::new_v4();
     NewUsageRecordInput {
-        dedup_key: dedup_key.to_string(),
-        origin,
+        turn_id,
         thread_id,
+        workspace_id,
         thread_title_snapshot: title.map(str::to_string),
-        turn_id: None,
-        instance_id: (origin == UsageOrigin::Pamu).then(|| provider.to_string()),
+        instance_id: Some(provider.to_string()),
         provider: provider.to_string(),
-        native_session: Some(format!("ns-{dedup_key}")),
+        native_session: Some(format!("ns-{turn_id}")),
         model_id: model_id.map(str::to_string),
         started_at: completed_at - 1_000,
         completed_at,
@@ -205,7 +200,7 @@ fn make_usage_record(
         cache_read_tokens: 500,
         cache_write_tokens: 100,
         reasoning_tokens: 50,
-        provider_reported_cost_usd,
+        reported_cost_nanodollars,
     }
 }
 
@@ -213,8 +208,10 @@ fn make_usage_record(
 async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_runtime_status() {
     let dir = tempdir().expect("tempdir");
     let db_path = dir.path().join("agent.sqlite3");
-    let ws_dir = dir.path().join("repo");
-    fs::create_dir_all(&ws_dir).expect("mkdir");
+    let ws1_dir = dir.path().join("repo-1");
+    let ws2_dir = dir.path().join("repo-2");
+    fs::create_dir_all(&ws1_dir).expect("mkdir ws1");
+    fs::create_dir_all(&ws2_dir).expect("mkdir ws2");
     let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
 
     let catalog = serde_json::json!({
@@ -251,13 +248,11 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
         Duration::from_secs(5),
     )));
 
-    let ws = runtime
-        .register_workspace(ws_dir.clone())
-        .await
-        .expect("register ws");
+    let ws1 = runtime.register_workspace(ws1_dir).await.expect("ws1");
+    let ws2 = runtime.register_workspace(ws2_dir).await.expect("ws2");
     let live_thread = runtime
         .create_thread(CreateThread {
-            workspace: ws.path.clone(),
+            workspace: ws1.path.clone(),
             worktree_path: None,
             worktree_branch: None,
             provider: ProviderSettings::new("claude"),
@@ -271,7 +266,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
         .expect("live thread");
     let doomed_thread = runtime
         .create_thread(CreateThread {
-            workspace: ws.path.clone(),
+            workspace: ws1.path.clone(),
             worktree_path: None,
             worktree_branch: None,
             provider: ProviderSettings::new("codex"),
@@ -285,30 +280,26 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
         .expect("doomed thread");
 
     let now_ms = 1_765_000_000_000_i64;
-    // 1) Pamu known cost turn on surviving thread.
     let mut rec1 = make_usage_record(
-        "pamu:claude:shared-sess:m1",
-        UsageOrigin::Pamu,
         Some(live_thread.id),
+        Some(ws1.id),
         Some("Surviving Thread"),
         "claude",
         Some("claude-sonnet-4"),
         now_ms - 5_000,
         10_000,
         2_000,
-        Some(0.12),
+        Some(120_000_000),
     );
     rec1.native_session = Some("shared-sess".into());
     assert!(runtime.record_usage(rec1.clone()).await.expect("rec1"));
-    // Duplicate dedup key is idempotent (no double count).
+    // Duplicate `turn_id` is idempotent.
     assert!(!runtime.record_usage(rec1).await.expect("rec1 dup"));
 
-    // 2) Pamu unpriced turn on doomed thread -> starts Unknown, upgrades to Estimated after pricing sync.
     runtime
         .record_usage(make_usage_record(
-            "pamu:claude:doomed:m2",
-            UsageOrigin::Pamu,
             Some(doomed_thread.id),
+            Some(ws1.id),
             Some("Doomed Thread Snapshot"),
             "claude",
             Some("claude-sonnet-4-20250514"),
@@ -320,13 +311,12 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
         .await
         .expect("rec2");
 
-    // 3) External CLI unpriced local model -> remains Unknown (never $0).
+    // Unpriced local model in workspace 2 -> remains Unknown (never $0).
     runtime
         .record_usage(make_usage_record(
-            "ext:pi:local:m3",
-            UsageOrigin::ExternalCli,
             None,
-            Some("External Local"),
+            Some(ws2.id),
+            Some("Local Custom Session"),
             "pi",
             Some("local/custom-llama"),
             now_ms - 3_000,
@@ -337,11 +327,9 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
         .await
         .expect("rec3");
 
-    // Sync pricing catalog -> upgrades rec2 from Unknown -> Estimated while rec3 stays Unknown.
     let sync = runtime.sync_model_pricing().await.expect("sync pricing");
     assert_eq!(sync.model_count, 1);
 
-    // Delete doomed thread -> usage survives with `thread_deleted == true` and preserved title snapshot!
     runtime
         .delete_thread(doomed_thread.id)
         .await
@@ -350,58 +338,76 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
     let all = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::All,
                 date_range: UsageDateRange::All,
+                workspace_id: None,
                 thread_limit: None,
             },
             now_ms,
         )
         .await
         .expect("all");
-    let pamu = runtime
+    let ws1_dash = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::Pamu,
                 date_range: UsageDateRange::All,
+                workspace_id: Some(ws1.id),
                 thread_limit: None,
             },
             now_ms,
         )
         .await
-        .expect("pamu");
-    let ext = runtime
+        .expect("ws1");
+    let ws2_dash = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::ExternalCli,
                 date_range: UsageDateRange::All,
+                workspace_id: Some(ws2.id),
                 thread_limit: None,
             },
             now_ms,
         )
         .await
-        .expect("ext");
+        .expect("ws2");
 
-    // Exact cross-view reconciliation: All == Pamu + ExternalCli.
     assert_eq!(
         all.summary.total_turns,
-        pamu.summary.total_turns + ext.summary.total_turns
+        ws1_dash.summary.total_turns + ws2_dash.summary.total_turns
     );
     assert_eq!(
         all.summary.tokens.total_tokens,
-        pamu.summary.tokens.total_tokens + ext.summary.tokens.total_tokens
+        ws1_dash.summary.tokens.total_tokens + ws2_dash.summary.tokens.total_tokens
     );
     assert_eq!(all.summary.cost.known_cost_turns, 1);
     assert_eq!(all.summary.cost.estimated_cost_turns, 1);
     assert_eq!(all.summary.cost.unknown_cost_turns, 1);
-    assert_eq!(ext.summary.cost.confidence, CostConfidence::Unknown);
-    assert!(ext.summary.cost.total_priced_cost_usd.is_none());
+    assert_eq!(ws2_dash.summary.cost.confidence, CostConfidence::Unknown);
+    assert!(
+        ws2_dash
+            .summary
+            .cost
+            .total_priced_cost_nanodollars
+            .is_none()
+    );
 
-    // Deleted thread survives in Top Threads with `thread_deleted == true` and title snapshot.
     assert!(all.threads.iter().any(|t| {
         t.thread_deleted
             && t.thread_id.is_none()
             && t.thread_title.as_deref() == Some("Doomed Thread Snapshot")
     }));
+
+    // DateRange::Today query hits indexed [start_ms, end_ms) window containing all 3 recent turns.
+    let today_dash = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::Today,
+                workspace_id: None,
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .expect("today dash");
+    assert_eq!(today_dash.summary.total_turns, 3);
 
     // Trigger structured rate_limit failure -> surfaced in Runtime Status with empty `quota_windows`.
     let fail_turn_id = Uuid::new_v4();
@@ -429,7 +435,6 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
     assert_eq!(fail.category, FailureCategory::RateLimit);
     assert_eq!(fail.reset_at_ms, Some(reset_ts));
 
-    // Explicit reset clears raw records/rollups/cursors while keeping surviving thread intact.
     let reset = runtime.reset_usage_stats().await.expect("reset");
     assert_eq!(reset.deleted_raw_records, 3);
     let after_reset = runtime
@@ -446,7 +451,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
 }
 
 #[tokio::test]
-async fn usage_interrupted_partial_usage_malformed_jsonl_offline_fallback_and_fail_closed_cursor() {
+async fn usage_interrupted_partial_usage_and_offline_pricing_fallback() {
     let dir = tempdir().expect("tempdir");
     let db_path = dir.path().join("agent.sqlite3");
     let ws_dir = dir.path().join("repo");
@@ -480,7 +485,6 @@ async fn usage_interrupted_partial_usage_malformed_jsonl_offline_fallback_and_fa
         Duration::from_secs(5),
     )));
 
-    // 1) Interrupted turn still persists partial usage tokens cleanly.
     let ws = runtime.register_workspace(ws_dir).await.expect("ws");
     let thread = runtime
         .create_thread(CreateThread {
@@ -518,47 +522,11 @@ async fn usage_interrupted_partial_usage_malformed_jsonl_offline_fallback_and_fa
     assert_eq!(thread_summary.tokens.input_tokens, 1_200);
     assert_eq!(thread_summary.tokens.output_tokens, 300);
 
-    // 2) Unpriced interrupted turn already triggered background catalog refresh (hit 0 -> 200 OK);
-    //    subsequent explicit sync hitting 503 falls back cleanly to the atomic disk cache without losing models.
+    // Offline 503 preserves previously synced atomic disk cache without losing models.
     let offline_sync = runtime.sync_model_pricing().await.expect("sync offline");
     assert!(offline_sync.using_cached_fallback);
     assert_eq!(offline_sync.model_count, 1);
     assert!(hits.load(Ordering::SeqCst) >= 2);
-
-    // 3) External scanner isolates malformed JSONL + invalid UTF-8 bytes without aborting valid lines.
-    let claude_root = dir.path().join("claude_projects").join("proj-a");
-    fs::create_dir_all(&claude_root).expect("mkdir claude");
-    let mut raw_bytes = Vec::new();
-    raw_bytes.extend_from_slice(b"{\"type\":\"assistant\",\"uuid\":\"ok-1\",\"timestamp\":\"2026-12-07T01:00:00Z\",\"message\":{\"model\":\"claude-sonnet-4\",\"usage\":{\"input_tokens\":500,\"output_tokens\":100}}}\n");
-    raw_bytes.extend_from_slice(b"{broken json\n");
-    raw_bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
-    fs::write(claude_root.join("ext-sess.jsonl"), raw_bytes).expect("write log");
-
-    let roots = ExternalScanRoots {
-        claude_projects_dir: Some(dir.path().join("claude_projects")),
-        codex_sessions_dir: None,
-        opencode_storage_dir: None,
-        pi_sessions_dir: None,
-    };
-    let scan = runtime
-        .scan_external_usage_with_roots(&roots, None)
-        .await
-        .expect("scan");
-    assert!(!scan.aborted_fail_closed);
-    assert_eq!(scan.imported_records, 1);
-    assert!(scan.skipped_malformed_lines >= 2);
-
-    // 4) Fail-Closed: corrupt/missing `usage_scan_cursors` aborts scan without writing duplicate rows.
-    let conn = Connection::open(&db_path).expect("conn");
-    conn.execute_batch("DROP TABLE usage_scan_cursors;")
-        .expect("drop cursor table");
-    drop(conn);
-    let aborted = runtime
-        .scan_external_usage_with_roots(&roots, None)
-        .await
-        .expect("fail-closed scan");
-    assert!(aborted.aborted_fail_closed);
-    assert_eq!(aborted.imported_records, 0);
 }
 
 #[tokio::test]
@@ -567,7 +535,6 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
     let db_path = dir.path().join("agent.sqlite3");
     let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
 
-    // Exact pricing payload size == cap passes cleanly.
     let mut exact_body =
         br#"{"claude-sonnet-4":{"input_cost_per_token":0.000003,"output_cost_per_token":0.000015}}"#
             .to_vec();
@@ -606,8 +573,6 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
     assert_eq!(synced.model_count, 1);
     assert!(synced.last_error.is_none());
 
-    // Record exactly 105 threads (= raw_max_rows) within the 90-day window -> zero premature prune,
-    // and dashboard Top Threads strictly capped at USAGE_THREAD_RANKING_LIMIT (100).
     let ws_dir = dir.path().join("at-cap-ws");
     fs::create_dir_all(&ws_dir).expect("mkdir");
     let ws = runtime.register_workspace(ws_dir).await.expect("ws");
@@ -629,9 +594,8 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
             .expect("thread");
         runtime
             .record_usage(make_usage_record(
-                &format!("pamu:at-cap:{i}"),
-                UsageOrigin::Pamu,
                 Some(thread.id),
+                Some(ws.id),
                 Some(&format!("Thread #{i}")),
                 "claude",
                 Some("claude-sonnet-4"),
@@ -653,8 +617,8 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
     let dash = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::All,
                 date_range: UsageDateRange::All,
+                workspace_id: None,
                 thread_limit: None,
             },
             now_ms,
@@ -668,8 +632,7 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
 }
 
 #[tokio::test]
-async fn usage_over_cap_atomic_rollup_prune_post_rollup_no_reimport_and_oversized_pricing_rejection()
- {
+async fn usage_over_cap_atomic_rollup_prune_workspace_rollup_and_oversized_pricing_rejection() {
     let dir = tempdir().expect("tempdir");
     let db_path = dir.path().join("agent.sqlite3");
     let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
@@ -711,7 +674,6 @@ async fn usage_over_cap_atomic_rollup_prune_post_rollup_no_reimport_and_oversize
         Duration::from_secs(5),
     )));
 
-    // 1) Valid sync then oversized (`cap + 1 B`) -> rejected while preserving prior valid cache!
     let ok_sync = runtime.sync_model_pricing().await.expect("ok sync");
     assert_eq!(ok_sync.model_count, 1);
     let over_sync = runtime.sync_model_pricing().await.expect("oversized sync");
@@ -719,34 +681,38 @@ async fn usage_over_cap_atomic_rollup_prune_post_rollup_no_reimport_and_oversize
     assert_eq!(over_sync.model_count, 1);
     assert!(over_sync.last_error.is_some());
 
-    // 2) Scan an external CLI log file (2 old records from >90d ago) + insert 6 Pamu records (> raw_max_rows=4).
-    let claude_root = dir.path().join("claude_projects").join("old-proj");
-    fs::create_dir_all(&claude_root).expect("mkdir");
-    let old_log = concat!(
-        "{\"type\":\"assistant\",\"uuid\":\"old-1\",\"timestamp\":\"2026-01-01T10:00:00Z\",\"message\":{\"model\":\"claude-sonnet-4\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":200}}}\n",
-        "{\"type\":\"assistant\",\"uuid\":\"old-2\",\"timestamp\":\"2026-01-01T11:00:00Z\",\"message\":{\"model\":\"claude-sonnet-4\",\"usage\":{\"input_tokens\":2000,\"output_tokens\":400}}}\n"
-    );
-    fs::write(claude_root.join("old-sess.jsonl"), old_log).expect("write old log");
-    let roots = ExternalScanRoots {
-        claude_projects_dir: Some(dir.path().join("claude_projects")),
-        codex_sessions_dir: None,
-        opencode_storage_dir: None,
-        pi_sessions_dir: None,
-    };
-    let scan1 = runtime
-        .scan_external_usage_with_roots(&roots, None)
-        .await
-        .expect("scan 1");
-    assert_eq!(scan1.imported_records, 2);
+    let ws_a_dir = dir.path().join("ws-a");
+    let ws_b_dir = dir.path().join("ws-b");
+    fs::create_dir_all(&ws_a_dir).expect("mkdir a");
+    fs::create_dir_all(&ws_b_dir).expect("mkdir b");
+    let ws_a = runtime.register_workspace(ws_a_dir).await.expect("ws a");
+    let ws_b = runtime.register_workspace(ws_b_dir).await.expect("ws b");
 
-    let now_ms = 1_785_000_000_000_i64; // > 90 days after 2026-01-01
+    let now_ms = 1_785_000_000_000_i64;
     let day_ms = 86_400_000_i64;
-    for i in 0..6i64 {
+    // 2 turns older than 90 days in ws_a + 6 recent turns split across ws_a and ws_b (> raw_max_rows = 4).
+    for old_offset in [100_i64, 99] {
         runtime
             .record_usage(make_usage_record(
-                &format!("pamu:over-cap:{i}"),
-                UsageOrigin::Pamu,
                 None,
+                Some(ws_a.id),
+                Some("Old WS A"),
+                "claude",
+                Some("claude-sonnet-4"),
+                now_ms - old_offset * day_ms,
+                1_000,
+                200,
+                None,
+            ))
+            .await
+            .expect("record old");
+    }
+    for i in 0..6i64 {
+        let ws = if i % 2 == 0 { ws_a.id } else { ws_b.id };
+        runtime
+            .record_usage(make_usage_record(
+                None,
+                Some(ws),
                 Some("Over Cap"),
                 "claude",
                 Some("claude-sonnet-4"),
@@ -756,192 +722,79 @@ async fn usage_over_cap_atomic_rollup_prune_post_rollup_no_reimport_and_oversize
                 None,
             ))
             .await
-            .expect("record");
+            .expect("record recent");
     }
 
-    let before_rollup = runtime
+    let before_all = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::All,
                 date_range: UsageDateRange::All,
+                workspace_id: None,
                 thread_limit: None,
             },
             now_ms,
         )
         .await
         .expect("before");
-    assert_eq!(before_rollup.summary.total_turns, 8);
-    let expected_total_tokens = before_rollup.summary.tokens.total_tokens;
+    assert_eq!(before_all.summary.total_turns, 8);
+    let expected_tokens = before_all.summary.tokens.total_tokens;
+    let expected_est_nanos = before_all.summary.cost.estimated_cost_nanodollars;
 
-    // Run rollup -> prunes remaining excess rows (>4) into `usage_daily_rollups` (the 2 old external
-    // rows were already auto-rolled on scan), conserving 100% of totals!
     let outcome = runtime
         .run_usage_rollup_now(now_ms)
         .await
         .expect("rollup over-cap");
-    assert!(outcome.pruned_records >= 2);
-    assert!(outcome.upserted_rollup_buckets >= 1);
+    assert!(outcome.pruned_records >= 4);
+    assert!(outcome.upserted_rollup_buckets >= 2);
 
-    let after_rollup = runtime
+    let after_all = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::All,
                 date_range: UsageDateRange::All,
+                workspace_id: None,
                 thread_limit: None,
             },
             now_ms,
         )
         .await
-        .expect("after");
-    assert!(after_rollup.raw_record_count <= 4);
-    assert!(after_rollup.rollup_row_count >= 1);
-    assert_eq!(after_rollup.summary.total_turns, 8);
+        .expect("after all");
+    assert!(after_all.raw_record_count <= 4);
+    assert!(after_all.rollup_row_count >= 2);
+    assert_eq!(after_all.summary.total_turns, 8);
+    assert_eq!(after_all.summary.tokens.total_tokens, expected_tokens);
     assert_eq!(
-        after_rollup.summary.tokens.total_tokens,
-        expected_total_tokens
+        after_all.summary.cost.estimated_cost_nanodollars,
+        expected_est_nanos
     );
 
-    // 3) Re-running external scan after raw external rows were rolled up & pruned MUST NOT re-import!
-    let scan2 = runtime
-        .scan_external_usage_with_roots(&roots, None)
-        .await
-        .expect("scan 2 post-rollup");
-    assert_eq!(scan2.imported_records, 0);
-    let after_rescan = runtime
+    // Workspace filter stays exact even across rolled-up `usage_daily_rollups` + raw rows.
+    let ws_a_after = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::All,
                 date_range: UsageDateRange::All,
+                workspace_id: Some(ws_a.id),
                 thread_limit: None,
             },
             now_ms,
         )
         .await
-        .expect("after rescan");
-    assert_eq!(after_rescan.summary.total_turns, 8);
+        .expect("ws a after");
+    let ws_b_after = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::All,
+                workspace_id: Some(ws_b.id),
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .expect("ws b after");
+    assert_eq!(ws_a_after.summary.total_turns, 5);
+    assert_eq!(ws_b_after.summary.total_turns, 3);
     assert_eq!(
-        after_rescan.summary.tokens.total_tokens,
-        expected_total_tokens
+        ws_a_after.summary.cost.estimated_cost_nanodollars
+            + ws_b_after.summary.cost.estimated_cost_nanodollars,
+        expected_est_nanos
     );
-}
-
-#[tokio::test]
-async fn usage_opencode_sqlite_scanner_timeout_query_refresh_and_auto_rollup() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("agent.sqlite3");
-    let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
-
-    let catalog = serde_json::json!({
-        "anthropic/claude-sonnet-4": {
-            "input_cost_per_token": 0.000003,
-            "output_cost_per_token": 0.000015
-        }
-    });
-    let valid_bytes = serde_json::to_vec(&catalog).expect("json");
-    let (url, hits) = spawn_pricing_server(move |_| (200, valid_bytes.clone())).await;
-
-    let policy = UsagePolicy {
-        raw_retention_days: 90,
-        raw_max_rows: 3,
-        thread_ranking_limit: USAGE_THREAD_RANKING_LIMIT,
-    };
-    let runtime = AgentRuntime::open_with_options(
-        &db_path,
-        [],
-        RuntimeOptions {
-            usage: policy,
-            ..Default::default()
-        },
-    )
-    .expect("open");
-    runtime.set_pricing_catalog_service(Arc::new(PricingCatalogService::with_config(
-        cache_path,
-        url,
-        64 * 1024,
-        86_400_000,
-        60_000,
-        Duration::from_secs(5),
-    )));
-
-    // 1) OpenCode 2.x local SQLite (`opencode.db`) read-only scanning + automatic post-scan rollup (>3 rows).
-    let opencode_root = dir.path().join("opencode");
-    let opencode_storage = opencode_root.join("storage");
-    fs::create_dir_all(&opencode_storage).expect("mkdir opencode");
-    let oc_db = opencode_root.join("opencode.db");
-    {
-        let conn = Connection::open(&oc_db).expect("create opencode.db");
-        conn.execute_batch(
-            "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, data TEXT NOT NULL);",
-        )
-        .expect("schema");
-        for i in 0..5u64 {
-            let payload = serde_json::json!({
-                "role": "assistant",
-                "providerID": "anthropic",
-                "modelID": "claude-sonnet-4",
-                "tokens": { "input": 1_000 + i * 100, "output": 200, "reasoning": 0, "cache": { "read": 0, "write": 0 } },
-                "time": { "created": 1_760_000_000_000_i64 + (i as i64) * 86_400_000, "completed": 1_760_000_001_000_i64 + (i as i64) * 86_400_000 }
-            });
-            conn.execute(
-                "INSERT INTO message (id, session_id, data) VALUES (?1, ?2, ?3)",
-                rusqlite::params![
-                    format!("oc-m-{i}"),
-                    format!("oc-s-{i}"),
-                    payload.to_string()
-                ],
-            )
-            .expect("insert oc");
-        }
-    }
-
-    let roots = ExternalScanRoots {
-        claude_projects_dir: None,
-        codex_sessions_dir: None,
-        opencode_storage_dir: Some(opencode_storage),
-        pi_sessions_dir: None,
-    };
-    let scan = runtime
-        .scan_external_usage_with_roots(&roots, None)
-        .await
-        .expect("scan opencode.db");
-    assert_eq!(scan.imported_records, 5);
-
-    // Post-scan auto-rollup kept raw_record_count <= 3 while conserving all 5 turns!
-    let dash1 = runtime
-        .get_usage_dashboard(UsageDashboardQuery {
-            origin_filter: UsageOriginFilter::ExternalCli,
-            date_range: UsageDateRange::All,
-            thread_limit: None,
-        })
-        .await
-        .expect("dash1");
-    assert!(dash1.raw_record_count <= 3);
-    assert!(dash1.rollup_row_count >= 1);
-    assert_eq!(dash1.summary.total_turns, 5);
-
-    // 2) Query-path `get_usage_dashboard` triggered cooldown-gated background pricing refresh for unpriced rows.
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    assert!(hits.load(Ordering::SeqCst) >= 1);
-
-    // 3) Bounded scanner timeout (`Duration::ZERO`) sets `timed_out == true` cleanly across multi-file batch.
-    let claude_root = dir.path().join("claude_many");
-    fs::create_dir_all(&claude_root).expect("mkdir");
-    for i in 0..8usize {
-        fs::write(
-            claude_root.join(format!("sess-{i}.jsonl")),
-            "{\"type\":\"assistant\",\"uuid\":\"u1\",\"timestamp\":\"2026-12-07T01:00:00Z\",\"message\":{\"model\":\"claude-sonnet-4\",\"usage\":{\"input_tokens\":100,\"output_tokens\":20}}}\n",
-        )
-        .expect("write");
-    }
-    let timeout_roots = ExternalScanRoots {
-        claude_projects_dir: Some(claude_root),
-        codex_sessions_dir: None,
-        opencode_storage_dir: None,
-        pi_sessions_dir: None,
-    };
-    let timed = runtime
-        .scan_external_usage_with_roots(&timeout_roots, Some(Duration::ZERO))
-        .await
-        .expect("timeout scan");
-    assert!(timed.timed_out);
 }

@@ -30,10 +30,10 @@ import { useNavigationStore } from "@/state";
 function makeCost(overrides: Partial<UsageCostSummary> = {}): UsageCostSummary {
   return {
     confidence: "estimated",
-    knownCostUsd: 0.425,
-    estimatedCostUsd: 1.0,
-    totalPricedCostUsd: 1.425,
-    cacheSavingsUsd: 0.31,
+    knownCostNanodollars: 425_000_000,
+    estimatedCostNanodollars: 1_000_000_000,
+    totalPricedCostNanodollars: 1_425_000_000,
+    cacheSavingsNanodollars: 310_000_000,
     knownCostTurns: 2,
     estimatedCostTurns: 4,
     unknownCostTurns: 1,
@@ -45,8 +45,8 @@ function makeDashboard(
   overrides: Partial<UsageDashboardSnapshot> = {},
 ): UsageDashboardSnapshot {
   return {
-    originFilter: "all",
     dateRange: "30d",
+    workspaceId: null,
     summary: {
       tokens: {
         inputTokens: 120_000,
@@ -68,7 +68,7 @@ function makeDashboard(
       {
         date: "2026-12-07",
         totalTokens: 245_000,
-        totalPricedCostUsd: 1.425,
+        totalPricedCostNanodollars: 1_425_000_000,
         costConfidence: "estimated",
         turns: 7,
       },
@@ -102,16 +102,14 @@ function makeDashboard(
         },
         cost: makeCost({
           confidence: "known",
-          knownCostUsd: 1.425,
-          estimatedCostUsd: 0,
+          knownCostNanodollars: 1_425_000_000,
+          estimatedCostNanodollars: 0,
           knownCostTurns: 5,
           estimatedCostTurns: 0,
           unknownCostTurns: 0,
         }),
         turns: 5,
         cacheHitRate: 0.44,
-        pamuTurns: 5,
-        externalCliTurns: 0,
       },
       {
         provider: "codex",
@@ -126,18 +124,16 @@ function makeDashboard(
         },
         cost: makeCost({
           confidence: "unknown",
-          knownCostUsd: 0,
-          estimatedCostUsd: 0,
-          totalPricedCostUsd: null,
-          cacheSavingsUsd: 0,
+          knownCostNanodollars: 0,
+          estimatedCostNanodollars: 0,
+          totalPricedCostNanodollars: null,
+          cacheSavingsNanodollars: 0,
           knownCostTurns: 0,
           estimatedCostTurns: 0,
           unknownCostTurns: 2,
         }),
         turns: 2,
         cacheHitRate: 0,
-        pamuTurns: 0,
-        externalCliTurns: 2,
       },
     ],
     models: [
@@ -154,8 +150,8 @@ function makeDashboard(
         },
         cost: makeCost({
           confidence: "known",
-          knownCostUsd: 1.425,
-          estimatedCostUsd: 0,
+          knownCostNanodollars: 1_425_000_000,
+          estimatedCostNanodollars: 0,
           knownCostTurns: 5,
           estimatedCostTurns: 0,
           unknownCostTurns: 0,
@@ -169,7 +165,6 @@ function makeDashboard(
       {
         threadId: "thread-live-1",
         threadTitle: "Refactor usage telemetry",
-        origin: "pamu",
         provider: "claude",
         instanceId: "claude",
         threadDeleted: false,
@@ -183,10 +178,10 @@ function makeDashboard(
         },
         cost: makeCost({
           confidence: "known",
-          knownCostUsd: 1.1,
-          estimatedCostUsd: 0,
-          totalPricedCostUsd: 1.1,
-          cacheSavingsUsd: 0.2,
+          knownCostNanodollars: 1_100_000_000,
+          estimatedCostNanodollars: 0,
+          totalPricedCostNanodollars: 1_100_000_000,
+          cacheSavingsNanodollars: 200_000_000,
           knownCostTurns: 4,
           estimatedCostTurns: 0,
           unknownCostTurns: 0,
@@ -197,7 +192,6 @@ function makeDashboard(
       {
         threadId: null,
         threadTitle: "Removed legacy thread",
-        origin: "pamu",
         provider: "claude",
         instanceId: "claude",
         threadDeleted: true,
@@ -211,10 +205,10 @@ function makeDashboard(
         },
         cost: makeCost({
           confidence: "unknown",
-          knownCostUsd: 0,
-          estimatedCostUsd: 0,
-          totalPricedCostUsd: null,
-          cacheSavingsUsd: 0,
+          knownCostNanodollars: 0,
+          estimatedCostNanodollars: 0,
+          totalPricedCostNanodollars: null,
+          cacheSavingsNanodollars: 0,
           knownCostTurns: 0,
           estimatedCostTurns: 0,
           unknownCostTurns: 1,
@@ -229,15 +223,6 @@ function makeDashboard(
       sourceUrl: "https://example.invalid/pricing.json",
       usingCachedFallback: false,
       cooldownUntilMs: null,
-      lastError: null,
-    },
-    scanStatus: {
-      lastScannedAtMs: 1_765_000_000_000,
-      scannedFiles: 4,
-      importedRecords: 12,
-      skippedMalformedLines: 0,
-      timedOut: false,
-      abortedFailClosed: false,
       lastError: null,
     },
     rawRecordCount: 7,
@@ -305,15 +290,6 @@ function makeRuntimeStatus(): RuntimeStatusSnapshot {
       cooldownUntilMs: null,
       lastError: null,
     },
-    scanStatus: {
-      lastScannedAtMs: null,
-      scannedFiles: 0,
-      importedRecords: 0,
-      skippedMalformedLines: 0,
-      timedOut: false,
-      abortedFailClosed: false,
-      lastError: null,
-    },
   };
 }
 
@@ -337,11 +313,11 @@ describe("usage formatters and 3-state cost honesty", () => {
     expect(formatCompactTokens(2_450_000)).toBe("2.45M");
     expect(formatPercent(0.456)).toBe("46%");
 
-    expect(formatUsageUsd(1.2345, "known", "Unknown")).toBe("$1.23");
-    expect(formatUsageUsd(0.0042, "known", "Unknown")).toBe("$0.0042");
-    expect(formatUsageUsd(1.5, "estimated", "Unknown")).toBe("$1.50");
+    expect(formatUsageUsd(1_234_500_000, "known", "Unknown")).toBe("$1.23");
+    expect(formatUsageUsd(4_200_000, "known", "Unknown")).toBe("$0.0042");
+    expect(formatUsageUsd(1_500_000_000, "estimated", "Unknown")).toBe("$1.50");
     expect(formatUsageUsd(0, "unknown", "Unknown")).toBe("Unknown");
-    expect(formatUsageUsd(99, "unknown", "未知")).toBe("未知");
+    expect(formatUsageUsd(99_000_000_000, "unknown", "未知")).toBe("未知");
   });
 
   test("computes rate-limit countdowns (including decrementing retryAfterMs) and 52-week heatmap buckets", () => {
@@ -361,14 +337,14 @@ describe("usage formatters and 3-state cost honesty", () => {
         {
           date: "2026-12-07",
           totalTokens: 100_000,
-          totalPricedCostUsd: 0.5,
+          totalPricedCostNanodollars: 500_000_000,
           costConfidence: "estimated",
           turns: 4,
         },
         {
           date: "2026-12-06",
           totalTokens: 20_000,
-          totalPricedCostUsd: 0.1,
+          totalPricedCostNanodollars: 100_000_000,
           costConfidence: "known",
           turns: 1,
         },
@@ -414,10 +390,10 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
         ...makeDashboard().summary,
         cost: makeCost({
           confidence: "unknown",
-          knownCostUsd: 0,
-          estimatedCostUsd: 0,
-          totalPricedCostUsd: null,
-          cacheSavingsUsd: 0,
+          knownCostNanodollars: 0,
+          estimatedCostNanodollars: 0,
+          totalPricedCostNanodollars: null,
+          cacheSavingsNanodollars: 0,
           knownCostTurns: 0,
           estimatedCostTurns: 0,
           unknownCostTurns: 3,

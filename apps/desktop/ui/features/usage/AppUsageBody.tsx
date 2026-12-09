@@ -53,7 +53,7 @@ const DATE_RANGES: readonly {
 function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
   const { t } = useTranslation();
   const totalCostText = formatUsageUsd(
-    summary.cost.totalPricedCostUsd,
+    summary.cost.totalPricedCostNanodollars,
     summary.cost.confidence,
     t("usage.confidenceUnknown"),
   );
@@ -101,9 +101,11 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
         <span className="truncate text-ui-xs text-subtle-foreground">
           {summary.cost.confidence === "unknown"
             ? t("usage.cardUnknownCostHint")
-            : summary.cost.cacheSavingsUsd > 0
+            : summary.cost.cacheSavingsNanodollars > 0
               ? t("usage.cardCacheSavings", {
-                  amount: formatSavingsUsd(summary.cost.cacheSavingsUsd),
+                  amount: formatSavingsUsd(
+                    summary.cost.cacheSavingsNanodollars,
+                  ),
                 })
               : t("usage.cardMixedConfidenceHint", {
                   known: summary.cost.knownCostTurns,

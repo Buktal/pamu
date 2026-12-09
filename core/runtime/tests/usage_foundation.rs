@@ -1,6 +1,6 @@
-//! Foundation integration tests for usage storage (SQLite v9), idempotent deduplication,
-//! cross-view reconciliation, midnight-aligned rollup/prune, deleted-thread survival, explicit reset,
-//! and runtime status reporting.
+//! Foundation integration tests for Pamu-only usage storage, idempotent `turn_id` dedup,
+//! cross-view reconciliation, `workspace_id` filtering, midnight-aligned nanodollar rollup/prune,
+//! deleted-thread survival, explicit reset, and runtime status reporting (ADR 0016).
 
 use std::sync::Arc;
 
@@ -8,13 +8,13 @@ use pamu_agent_runtime::{
     AgentRuntime, NewUsageRecordInput, RuntimeOptions,
     model::{CreateThread, ProviderSettings},
     usage::{
-        PricingResolver, ResolvedRecordCost, UsageDashboardQuery, UsageDateRange,
-        UsageOriginFilter, UsagePolicy, UsageTokenBuckets,
+        PricingResolver, ResolvedRecordCost, UsageDashboardQuery, UsageDateRange, UsagePolicy,
+        UsageTokenBuckets,
     },
 };
 use pamu_provider_api::{
     CostConfidence, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
-    ProviderFuture, ProviderSession, ProviderStatus, SessionContext, UsageOrigin,
+    ProviderFuture, ProviderSession, ProviderStatus, SessionContext,
 };
 use tempfile::tempdir;
 use uuid::Uuid;
@@ -52,7 +52,7 @@ impl ProviderAdapter for StubProvider {
     }
 }
 
-/// Fixed pricing resolver used to verify dynamic query-time and pre-rollup cost estimation.
+/// Fixed nanodollar/1M pricing resolver used to verify dynamic query-time and pre-rollup estimation.
 struct StaticPricingResolver;
 
 impl PricingResolver for StaticPricingResolver {
@@ -61,31 +61,32 @@ impl PricingResolver for StaticPricingResolver {
         _provider: &str,
         model_id: Option<&str>,
         tokens: &UsageTokenBuckets,
-        provider_reported_cost_usd: Option<f64>,
+        reported_cost_nanodollars: Option<i64>,
     ) -> ResolvedRecordCost {
-        if let Some(cost) = provider_reported_cost_usd
-            && cost.is_finite()
-            && cost > 0.0
+        if let Some(cost) = reported_cost_nanodollars
+            && cost > 0
         {
             return ResolvedRecordCost {
                 confidence: CostConfidence::Known,
-                cost_usd: Some(cost),
-                cache_savings_usd: 0.0,
+                cost_nanodollars: Some(cost),
+                cache_savings_nanodollars: 0,
             };
         }
         match model_id {
             Some("claude-sonnet-4") => {
                 // $3/M input, $15/M output, $0.30/M cache_read (savings $2.70/M), $3.75/M cache_write
-                let cost = (tokens.input_tokens as f64) * 3e-6
-                    + (tokens.output_tokens as f64) * 15e-6
-                    + (tokens.cache_read_tokens as f64) * 0.3e-6
-                    + (tokens.cache_write_tokens as f64) * 3.75e-6
-                    + (tokens.reasoning_tokens as f64) * 15e-6;
-                let savings = (tokens.cache_read_tokens as f64) * (3e-6 - 0.3e-6);
+                let numerator = i128::from(tokens.input_tokens) * 3_000_000_000
+                    + i128::from(tokens.output_tokens.saturating_add(tokens.reasoning_tokens))
+                        * 15_000_000_000
+                    + i128::from(tokens.cache_read_tokens) * 300_000_000
+                    + i128::from(tokens.cache_write_tokens) * 3_750_000_000;
+                let cost = (numerator / 1_000_000) as i64;
+                let savings =
+                    ((i128::from(tokens.cache_read_tokens) * 2_700_000_000) / 1_000_000) as i64;
                 ResolvedRecordCost {
                     confidence: CostConfidence::Estimated,
-                    cost_usd: Some(cost),
-                    cache_savings_usd: savings,
+                    cost_nanodollars: Some(cost),
+                    cache_savings_nanodollars: savings,
                 }
             }
             _ => ResolvedRecordCost::unknown(),
@@ -94,10 +95,19 @@ impl PricingResolver for StaticPricingResolver {
 }
 
 /// Opens a fresh `AgentRuntime` backed by a temporary SQLite database and two stub providers.
-fn open_runtime(usage: UsagePolicy) -> (tempfile::TempDir, AgentRuntime, std::path::PathBuf) {
+fn open_runtime(
+    usage: UsagePolicy,
+) -> (
+    tempfile::TempDir,
+    AgentRuntime,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
     let dir = tempdir().expect("tempdir");
-    let ws = dir.path().join("workspace");
-    std::fs::create_dir_all(&ws).expect("create workspace");
+    let ws1 = dir.path().join("workspace-1");
+    let ws2 = dir.path().join("workspace-2");
+    std::fs::create_dir_all(&ws1).expect("create workspace 1");
+    std::fs::create_dir_all(&ws2).expect("create workspace 2");
     let db_path = dir.path().join("agent.sqlite3");
     let runtime = AgentRuntime::open_with_options(
         &db_path,
@@ -113,17 +123,17 @@ fn open_runtime(usage: UsagePolicy) -> (tempfile::TempDir, AgentRuntime, std::pa
         },
     )
     .expect("open runtime");
-    (dir, runtime, ws)
+    (dir, runtime, ws1, ws2)
 }
 
 #[tokio::test]
-async fn idempotent_dedup_pamu_precedence_and_cross_view_reconciliation() {
-    let (_dir, runtime, ws) = open_runtime(UsagePolicy::default());
+async fn idempotent_turn_dedup_workspace_filter_and_cross_view_reconciliation() {
+    let (_dir, runtime, ws1, ws2) = open_runtime(UsagePolicy::default());
     runtime.set_pricing_resolver(Arc::new(StaticPricingResolver));
 
-    let thread = runtime
+    let thread1 = runtime
         .create_thread(CreateThread {
-            workspace: ws,
+            workspace: ws1,
             worktree_path: None,
             worktree_branch: None,
             worktree_strategy: None,
@@ -134,16 +144,30 @@ async fn idempotent_dedup_pamu_precedence_and_cross_view_reconciliation() {
             reasoning_effort: None,
         })
         .await
-        .expect("create thread");
+        .expect("create thread 1");
+    let thread2 = runtime
+        .create_thread(CreateThread {
+            workspace: ws2,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("codex"),
+            instance_id: None,
+            permission_mode: None,
+            model_id: Some("local-ollama-qwen".into()),
+            reasoning_effort: None,
+        })
+        .await
+        .expect("create thread 2");
 
-    let now_ms = 1_760_000_000_000_i64; // 2025-10-09 UTC
-    // Record 1: Pamu live turn with provider-reported cost (`known`).
+    let now_ms = 1_760_000_000_000_i64;
+    // Record 1: Pamu turn in workspace 1 with provider-reported cost (`known`: $0.05 = 50_000_000 nanodollars).
+    let turn1 = Uuid::new_v4();
     let rec1 = NewUsageRecordInput {
-        dedup_key: "claude:sess-1:turn-1".into(),
-        origin: UsageOrigin::Pamu,
-        thread_id: Some(thread.id),
+        turn_id: turn1,
+        thread_id: Some(thread1.id),
+        workspace_id: thread1.workspace_id,
         thread_title_snapshot: Some("Refactor usage store".into()),
-        turn_id: Some(Uuid::new_v4().to_string()),
         instance_id: Some("claude".into()),
         provider: "claude".into(),
         native_session: Some("sess-1".into()),
@@ -156,32 +180,21 @@ async fn idempotent_dedup_pamu_precedence_and_cross_view_reconciliation() {
         cache_read_tokens: 2_000,
         cache_write_tokens: 400,
         reasoning_tokens: 100,
-        provider_reported_cost_usd: Some(0.05),
+        reported_cost_nanodollars: Some(50_000_000),
     };
     assert!(runtime.record_usage(rec1.clone()).await.expect("insert 1"));
-    // Duplicate replay with identical dedup_key must not double count.
-    assert!(!runtime.record_usage(rec1.clone()).await.expect("replay 1"));
-    // External CLI scan colliding with same dedup_key must NOT overwrite Pamu attribution.
-    let mut external_collision = rec1.clone();
-    external_collision.origin = UsageOrigin::ExternalCli;
-    external_collision.input_tokens = 99_999;
-    assert!(
-        !runtime
-            .record_usage(external_collision)
-            .await
-            .expect("external collision")
-    );
+    // Duplicate replay with identical `turn_id` must report updated/non-new without double counting.
+    assert!(!runtime.record_usage(rec1).await.expect("replay 1"));
 
-    // Record 2: External CLI turn on Codex with unknown local model (`unknown`, never $0).
+    // Record 2: Turn in workspace 2 with unpriced local model (`unknown`, never $0).
     let rec2 = NewUsageRecordInput {
-        dedup_key: "codex:ext-sess-2:msg-1".into(),
-        origin: UsageOrigin::ExternalCli,
-        thread_id: None,
-        thread_title_snapshot: Some("Terminal codex session".into()),
-        turn_id: None,
-        instance_id: None,
+        turn_id: Uuid::new_v4(),
+        thread_id: Some(thread2.id),
+        workspace_id: thread2.workspace_id,
+        thread_title_snapshot: Some("Local codex thread".into()),
+        instance_id: Some("codex".into()),
         provider: "codex".into(),
-        native_session: Some("ext-sess-2".into()),
+        native_session: Some("sess-2".into()),
         model_id: Some("local-ollama-qwen".into()),
         started_at: now_ms - 86_400_000,
         completed_at: now_ms - 86_400_000 + 2_000,
@@ -191,17 +204,16 @@ async fn idempotent_dedup_pamu_precedence_and_cross_view_reconciliation() {
         cache_read_tokens: 0,
         cache_write_tokens: 0,
         reasoning_tokens: 50,
-        provider_reported_cost_usd: None,
+        reported_cost_nanodollars: None,
     };
     assert!(runtime.record_usage(rec2).await.expect("insert 2"));
 
-    // Record 3: Pamu turn with catalog-estimated cost (`estimated` + cache savings).
+    // Record 3: Turn in workspace 1 with catalog-estimated cost (`estimated` + cache savings).
     let rec3 = NewUsageRecordInput {
-        dedup_key: "claude:sess-1:turn-2".into(),
-        origin: UsageOrigin::Pamu,
-        thread_id: Some(thread.id),
+        turn_id: Uuid::new_v4(),
+        thread_id: Some(thread1.id),
+        workspace_id: thread1.workspace_id,
         thread_title_snapshot: Some("Refactor usage store".into()),
-        turn_id: Some(Uuid::new_v4().to_string()),
         instance_id: Some("claude".into()),
         provider: "claude".into(),
         native_session: Some("sess-1".into()),
@@ -214,67 +226,72 @@ async fn idempotent_dedup_pamu_precedence_and_cross_view_reconciliation() {
         cache_read_tokens: 10_000,
         cache_write_tokens: 0,
         reasoning_tokens: 0,
-        provider_reported_cost_usd: None,
+        reported_cost_nanodollars: None,
     };
     assert!(runtime.record_usage(rec3).await.expect("insert 3"));
 
-    // Verify exact cross-view reconciliation for All, Pamu, and ExternalCli.
-    for filter in [
-        UsageOriginFilter::All,
-        UsageOriginFilter::Pamu,
-        UsageOriginFilter::ExternalCli,
-    ] {
-        let dash = runtime
-            .get_usage_dashboard_at(
-                UsageDashboardQuery {
-                    origin_filter: filter,
-                    date_range: UsageDateRange::All,
-                    thread_limit: None,
-                },
-                now_ms,
-            )
-            .await
-            .expect("query dashboard");
+    // Global dashboard reconciles across all views.
+    let all = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::All,
+                workspace_id: None,
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .expect("query all");
+    let daily_tokens: u64 = all.daily_series.iter().map(|d| d.tokens.total_tokens).sum();
+    let provider_tokens: u64 = all.providers.iter().map(|p| p.tokens.total_tokens).sum();
+    let model_tokens: u64 = all.models.iter().map(|m| m.tokens.total_tokens).sum();
+    assert_eq!(all.summary.tokens.total_tokens, daily_tokens);
+    assert_eq!(all.summary.tokens.total_tokens, provider_tokens);
+    assert_eq!(all.summary.tokens.total_tokens, model_tokens);
+    assert_eq!(all.summary.total_turns, 3);
+    assert_eq!(all.summary.tokens.total_tokens, 4_000 + 1_050 + 13_000);
 
-        let daily_tokens: u64 = dash
-            .daily_series
-            .iter()
-            .map(|d| d.tokens.total_tokens)
-            .sum();
-        let provider_tokens: u64 = dash.providers.iter().map(|p| p.tokens.total_tokens).sum();
-        let model_tokens: u64 = dash.models.iter().map(|m| m.tokens.total_tokens).sum();
-        assert_eq!(dash.summary.tokens.total_tokens, daily_tokens);
-        assert_eq!(dash.summary.tokens.total_tokens, provider_tokens);
-        assert_eq!(dash.summary.tokens.total_tokens, model_tokens);
+    // Workspace 1 filter isolates thread1 turns cleanly.
+    let ws1_dash = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::All,
+                workspace_id: thread1.workspace_id,
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .expect("ws1 dash");
+    assert_eq!(ws1_dash.summary.total_turns, 2);
+    assert_eq!(ws1_dash.summary.tokens.total_tokens, 4_000 + 13_000);
+    assert_eq!(ws1_dash.summary.cost.confidence, CostConfidence::Estimated);
+    assert_eq!(ws1_dash.summary.cost.known_cost_turns, 1);
+    assert_eq!(ws1_dash.summary.cost.estimated_cost_turns, 1);
+    assert_eq!(ws1_dash.summary.cost.known_cost_nanodollars, 50_000_000);
+    assert!(ws1_dash.summary.cost.cache_savings_nanodollars > 0);
 
-        let daily_turns: u64 = dash.daily_series.iter().map(|d| d.turns).sum();
-        let provider_turns: u64 = dash.providers.iter().map(|p| p.turns).sum();
-        let model_turns: u64 = dash.models.iter().map(|m| m.turns).sum();
-        assert_eq!(dash.summary.total_turns, daily_turns);
-        assert_eq!(dash.summary.total_turns, provider_turns);
-        assert_eq!(dash.summary.total_turns, model_turns);
+    // Workspace 2 filter reports honest Unknown (`None` nanodollars, never `$0`).
+    let ws2_dash = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::All,
+                workspace_id: thread2.workspace_id,
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .expect("ws2 dash");
+    assert_eq!(ws2_dash.summary.cost.confidence, CostConfidence::Unknown);
+    assert_eq!(ws2_dash.summary.cost.total_priced_cost_nanodollars, None);
+    assert_eq!(ws2_dash.summary.cost.unknown_cost_turns, 1);
+    assert_eq!(ws2_dash.summary.total_turns, 1);
+    assert_eq!(ws2_dash.summary.tokens.total_tokens, 1_050);
 
-        if filter == UsageOriginFilter::ExternalCli {
-            // Unpriced local model must report Unknown confidence and None USD cost, NEVER $0.
-            assert_eq!(dash.summary.cost.confidence, CostConfidence::Unknown);
-            assert_eq!(dash.summary.cost.total_priced_cost_usd, None);
-            assert_eq!(dash.summary.cost.unknown_cost_turns, 1);
-            assert_eq!(dash.summary.total_turns, 1);
-            assert_eq!(dash.summary.tokens.total_tokens, 1_050);
-        }
-        if filter == UsageOriginFilter::Pamu {
-            assert_eq!(dash.summary.total_turns, 2);
-            assert_eq!(dash.summary.tokens.total_tokens, 4_000 + 13_000);
-            assert_eq!(dash.summary.cost.confidence, CostConfidence::Estimated);
-            assert_eq!(dash.summary.cost.known_cost_turns, 1);
-            assert_eq!(dash.summary.cost.estimated_cost_turns, 1);
-            assert!(dash.summary.cost.cache_savings_usd > 0.0);
-        }
-    }
-
-    // Verify single-thread composer popover summary matches Pamu turns on `thread.id`.
+    // Single-thread composer popover summary matches `thread1`.
     let thread_summary = runtime
-        .get_thread_usage_summary(thread.id)
+        .get_thread_usage_summary(thread1.id)
         .await
         .expect("thread summary");
     assert_eq!(thread_summary.turns, 2);
@@ -287,7 +304,7 @@ async fn idempotent_dedup_pamu_precedence_and_cross_view_reconciliation() {
 
 #[tokio::test]
 async fn deleted_thread_preserves_usage_and_explicit_reset_clears_all_tables() {
-    let (_dir, runtime, ws) = open_runtime(UsagePolicy::default());
+    let (_dir, runtime, ws, _) = open_runtime(UsagePolicy::default());
     let thread = runtime
         .create_thread(CreateThread {
             workspace: ws,
@@ -310,11 +327,10 @@ async fn deleted_thread_preserves_usage_and_explicit_reset_clears_all_tables() {
     let now_ms = 1_760_000_000_000_i64;
     runtime
         .record_usage(NewUsageRecordInput {
-            dedup_key: "claude:del:turn-1".into(),
-            origin: UsageOrigin::Pamu,
+            turn_id: Uuid::new_v4(),
             thread_id: Some(thread.id),
-            thread_title_snapshot: None, // auto-captured from `threads.title`
-            turn_id: Some(Uuid::new_v4().to_string()),
+            workspace_id: None, // backfilled from `threads.workspace_id`
+            thread_title_snapshot: None,
             instance_id: Some("claude".into()),
             provider: "claude".into(),
             native_session: None,
@@ -327,7 +343,7 @@ async fn deleted_thread_preserves_usage_and_explicit_reset_clears_all_tables() {
             cache_read_tokens: 0,
             cache_write_tokens: 0,
             reasoning_tokens: 0,
-            provider_reported_cost_usd: Some(0.01),
+            reported_cost_nanodollars: Some(10_000_000),
         })
         .await
         .expect("record usage");
@@ -340,8 +356,8 @@ async fn deleted_thread_preserves_usage_and_explicit_reset_clears_all_tables() {
     let after_delete = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::All,
                 date_range: UsageDateRange::All,
+                workspace_id: thread.workspace_id,
                 thread_limit: None,
             },
             now_ms,
@@ -358,7 +374,6 @@ async fn deleted_thread_preserves_usage_and_explicit_reset_clears_all_tables() {
         Some("Historical billing thread")
     );
 
-    // Explicit reset wipes all usage stats cleanly.
     let reset = runtime.reset_usage_stats().await.expect("reset usage");
     assert_eq!(reset.deleted_raw_records, 1);
     let after_reset = runtime
@@ -371,28 +386,27 @@ async fn deleted_thread_preserves_usage_and_explicit_reset_clears_all_tables() {
 }
 
 #[tokio::test]
-async fn midnight_aligned_rollup_enforces_age_and_row_cap_without_losing_totals() {
+async fn midnight_aligned_rollup_conserves_exact_nanodollars_and_workspace_scope() {
     let policy = UsagePolicy {
         raw_retention_days: 90,
         raw_max_rows: 3,
         thread_ranking_limit: 100,
     };
-    let (_dir, runtime, _ws) = open_runtime(policy);
+    let (_dir, runtime, ws1, _) = open_runtime(policy);
     runtime.set_pricing_resolver(Arc::new(StaticPricingResolver));
+    let workspace = runtime.register_workspace(ws1).await.expect("register ws");
 
     let day_ms = 86_400_000_i64;
     let now_ms = 1_760_000_000_000_i64;
-    // Insert 1 row older than 90 days (95 days ago) + 4 recent rows across distinct days (exceeding raw_max_rows = 3).
     let offsets = [95_i64, 10, 5, 2, 0];
     for (idx, days_ago) in offsets.iter().enumerate() {
         let ts = now_ms - days_ago * day_ms;
         runtime
             .record_usage(NewUsageRecordInput {
-                dedup_key: format!("claude:rollup:{idx}"),
-                origin: UsageOrigin::Pamu,
+                turn_id: Uuid::new_v4(),
                 thread_id: None,
+                workspace_id: Some(workspace.id),
                 thread_title_snapshot: Some(format!("Session {idx}")),
-                turn_id: None,
                 instance_id: Some("claude".into()),
                 provider: "claude".into(),
                 native_session: None,
@@ -405,7 +419,7 @@ async fn midnight_aligned_rollup_enforces_age_and_row_cap_without_losing_totals(
                 cache_read_tokens: 1_000,
                 cache_write_tokens: 0,
                 reasoning_tokens: 0,
-                provider_reported_cost_usd: None,
+                reported_cost_nanodollars: None,
             })
             .await
             .expect("insert");
@@ -414,8 +428,8 @@ async fn midnight_aligned_rollup_enforces_age_and_row_cap_without_losing_totals(
     let before = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::All,
                 date_range: UsageDateRange::All,
+                workspace_id: Some(workspace.id),
                 thread_limit: None,
             },
             now_ms,
@@ -429,7 +443,6 @@ async fn midnight_aligned_rollup_enforces_age_and_row_cap_without_losing_totals(
         .run_usage_rollup_now(now_ms)
         .await
         .expect("run rollup");
-    // 95-days-ago row + 10-days-ago row rolled up so remaining raw rows == 3 (== raw_max_rows).
     assert_eq!(outcome.rolled_up_records, 2);
     assert_eq!(outcome.pruned_records, 2);
     assert_eq!(outcome.upserted_rollup_buckets, 2);
@@ -437,8 +450,8 @@ async fn midnight_aligned_rollup_enforces_age_and_row_cap_without_losing_totals(
     let after = runtime
         .get_usage_dashboard_at(
             UsageDashboardQuery {
-                origin_filter: UsageOriginFilter::All,
                 date_range: UsageDateRange::All,
+                workspace_id: Some(workspace.id),
                 thread_limit: None,
             },
             now_ms,
@@ -449,18 +462,19 @@ async fn midnight_aligned_rollup_enforces_age_and_row_cap_without_losing_totals(
     assert_eq!(after.rollup_row_count, 2);
     assert_eq!(after.summary.total_turns, before.summary.total_turns);
     assert_eq!(after.summary.tokens, before.summary.tokens);
-    assert!(
-        (after.summary.cost.estimated_cost_usd - before.summary.cost.estimated_cost_usd).abs()
-            < 1e-9
+    assert_eq!(
+        after.summary.cost.estimated_cost_nanodollars,
+        before.summary.cost.estimated_cost_nanodollars
     );
-    assert!(
-        (after.summary.cost.cache_savings_usd - before.summary.cost.cache_savings_usd).abs() < 1e-9
+    assert_eq!(
+        after.summary.cost.cache_savings_nanodollars,
+        before.summary.cost.cache_savings_nanodollars
     );
 }
 
 #[tokio::test]
 async fn runtime_status_lists_instances_with_empty_quota_windows_slot() {
-    let (_dir, runtime, _ws) = open_runtime(UsagePolicy::default());
+    let (_dir, runtime, _ws, _) = open_runtime(UsagePolicy::default());
     let status = runtime.get_runtime_status().await.expect("runtime status");
     assert_eq!(status.instances.len(), 2);
     for inst in &status.instances {

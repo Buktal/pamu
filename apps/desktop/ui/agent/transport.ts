@@ -43,7 +43,6 @@ import type {
   DiagnosticBundleExportResult,
   DiagnosticBundlePreview,
   ExternalMcpServerConfig,
-  ExternalScanStatus,
   ForkThreadRequest,
   ForkThreadResult,
   GetWorkspaceExtensionsRequest,
@@ -479,7 +478,6 @@ export interface AgentTransport {
   getRuntimeStatus(): Promise<RuntimeStatusSnapshot>;
   resetUsageStats(): Promise<UsageResetResult>;
   syncModelPricing(): Promise<PricingSyncStatus>;
-  scanExternalUsage(): Promise<ExternalScanStatus>;
 }
 
 /** Host-shell transport seam satisfied by the Tauri desktop adapter and scoped per-test transport stubs. */

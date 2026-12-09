@@ -29,8 +29,8 @@ use crate::{
     SlashCommandInfo, SlashCommandSource, SubagentItemDelta, SubagentItemKind,
     SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus, ToolCallStatus, ToolKind,
     TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
-    TurnUsageReport, UpdateExternalMcpServerInput, UpdateProviderInstanceInput, UsageOrigin,
-    WorkspaceReference, WorkspaceReferenceKind,
+    TurnUsageReport, UpdateExternalMcpServerInput, UpdateProviderInstanceInput, WorkspaceReference,
+    WorkspaceReferenceKind,
 };
 
 /// Collects all `.rs` source files recursively under `dir`.
@@ -166,7 +166,6 @@ fn export_bindings() {
         TurnUsageReport,
         UpdateExternalMcpServerInput,
         UpdateProviderInstanceInput,
-        UsageOrigin,
         WorkspaceReference,
         WorkspaceReferenceKind,
     ];

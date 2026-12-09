@@ -113,7 +113,7 @@ export function ProviderBreakdownTable({
                     <div className="inline-flex items-center justify-end gap-2">
                       <span className="font-mono tabular-nums text-foreground">
                         {formatUsageUsd(
-                          row.cost.totalPricedCostUsd,
+                          row.cost.totalPricedCostNanodollars,
                           row.cost.confidence,
                           unknownLabel,
                         )}
@@ -200,7 +200,7 @@ export function ModelBreakdownTable({
                       <div className="inline-flex items-center justify-end gap-2">
                         <span className="font-mono tabular-nums text-foreground">
                           {formatUsageUsd(
-                            row.cost.totalPricedCostUsd,
+                            row.cost.totalPricedCostNanodollars,
                             row.cost.confidence,
                             unknownLabel,
                           )}
@@ -260,11 +260,6 @@ function ThreadBreakdownRow({
           )}
         </div>
       </td>
-      <td className="py-2.5 px-3 text-ui-xs text-muted-foreground">
-        {row.origin === "pamu"
-          ? t("usage.originPamu")
-          : t("usage.originExternal")}
-      </td>
       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-muted-foreground">
         {row.turns.toLocaleString()}
       </td>
@@ -275,7 +270,7 @@ function ThreadBreakdownRow({
         <div className="inline-flex items-center justify-end gap-2">
           <span className="font-mono tabular-nums text-foreground">
             {formatUsageUsd(
-              row.cost.totalPricedCostUsd,
+              row.cost.totalPricedCostNanodollars,
               row.cost.confidence,
               unknownLabel,
             )}
@@ -315,9 +310,6 @@ export function ThreadBreakdownTable({
                 <th className="py-2 pr-3 font-medium">
                   {t("usage.colThread")}
                 </th>
-                <th className="py-2 px-3 font-medium">
-                  {t("usage.colOrigin")}
-                </th>
                 <th className="py-2 px-3 text-right font-medium">
                   {t("usage.colTurns")}
                 </th>
@@ -332,7 +324,7 @@ export function ThreadBreakdownTable({
             <tbody className="divide-y divide-border-subtle">
               {threads.map((row) => (
                 <ThreadBreakdownRow
-                  key={`${row.threadId ?? row.threadTitle}-${row.provider}-${row.origin}-${row.lastCompletedAt}`}
+                  key={`${row.threadId ?? row.threadTitle}-${row.provider}-${row.lastCompletedAt}`}
                   row={row}
                   unknownLabel={unknownLabel}
                   onOpenThread={onOpenThread}

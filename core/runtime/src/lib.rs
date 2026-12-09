@@ -84,8 +84,7 @@ pub use model::MAX_UNSAVED_EXIT_BUFFERS;
 pub use pamu_provider_api::{
     DEFAULT_PRICING_CATALOG_URL, DefaultExternalMcpResolver, EXTERNAL_MCP_PING_TIMEOUT_MS,
     EXTERNAL_MCP_PROBE_MAX_CONCURRENCY, EXTERNAL_MCP_PROBE_TIMEOUT_MS,
-    EXTERNAL_MCP_STDERR_MAX_BYTES, EXTERNAL_SCAN_CHUNK_BYTES, EXTERNAL_SCAN_CONCURRENCY,
-    EXTERNAL_SCAN_TIMEOUT_SECS, ExternalMcpResolver, MAX_PROJECT_RULE_PREVIEW_BYTES,
+    EXTERNAL_MCP_STDERR_MAX_BYTES, ExternalMcpResolver, MAX_PROJECT_RULE_PREVIEW_BYTES,
     MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS, PRICING_CATALOG_MAX_BYTES,
@@ -134,7 +133,7 @@ pub use storage::{
     SEARCH_CANDIDATE_LIMIT, SEARCH_FTS_MIN_CHARS, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
     SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS, SearchPolicy, StorageFailureKind,
     StorageOpenFailure, SystemDiskSpaceProbe, ThreadSearchHit, ThreadSearchMatchKind,
-    ThreadSearchMode, ThreadSearchQuery, ThreadSearchResponse, UsageRollupOutcome, UsageScanCursor,
+    ThreadSearchMode, ThreadSearchQuery, ThreadSearchResponse, UsageRollupOutcome,
     ValidatedSnapshotInfo, backups_dir_for_data_dir, check_free_space,
     create_database_snapshot_from_conn, create_managed_backup_from_conn, database_footprint_bytes,
     delete_managed_backup, export_database_snapshot_from_path, list_managed_backups, prune_backups,

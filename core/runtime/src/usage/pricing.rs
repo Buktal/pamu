@@ -1,6 +1,6 @@
-//! Dynamic remote LiteLLM model pricing catalog with 16 MiB streamed cap, 15s timeout,
-//! 24h TTL, 60s failure cooldown, atomic local disk cache, offline fallback, and strict
-//! three-state `CostConfidence` (`known > estimated > unknown`) resolution (ADR 0016).
+//! Dynamic remote model pricing catalog with 16 MiB streamed cap, 15s timeout,
+//! 24h TTL, 60s failure cooldown, atomic local disk cache, `i64` nanodollar per-1M-token rates,
+//! and strict three-state `CostConfidence` (`known > estimated > unknown`) resolution (ADR 0016).
 
 use std::{
     collections::HashMap,
@@ -17,29 +17,32 @@ use pamu_provider_api::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::{
     support::{fs_atomic::rename_with_retry, time::now_epoch_millis},
     usage::{PricingResolver, PricingSyncStatus, ResolvedRecordCost, UsageTokenBuckets},
 };
-use uuid::Uuid;
 
 /// Filename of the atomic local disk cache inside `<data_dir>/cache/`.
 pub const MODEL_PRICING_CACHE_FILENAME: &str = "model-pricing.json";
 
-/// Compact per-model USD-per-token pricing entry parsed from the LiteLLM pricing JSON.
+/// Scale multiplier converting per-token USD float rates into nanodollars per 1M tokens (`10^6 * 10^9`).
+const PER_TOKEN_USD_TO_NANODOLLARS_PER_MILLION: f64 = 1_000_000_000_000_000.0;
+
+/// Compact per-model pricing entry storing integer nanodollars per 1M tokens to prevent sub-nanocent truncation.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub struct ModelPricingEntry {
-    pub input_cost_per_token: f64,
-    pub output_cost_per_token: f64,
+    pub input_nanodollars_per_million: i64,
+    pub output_nanodollars_per_million: i64,
     #[serde(default)]
-    pub cache_read_input_token_cost: Option<f64>,
+    pub cache_read_nanodollars_per_million: Option<i64>,
     #[serde(default)]
-    pub cache_creation_input_token_cost: Option<f64>,
+    pub cache_write_nanodollars_per_million: Option<i64>,
     #[serde(default)]
-    pub input_cost_per_token_above_200k: Option<f64>,
+    pub input_above_200k_nanodollars_per_million: Option<i64>,
     #[serde(default)]
-    pub output_cost_per_token_above_200k: Option<f64>,
+    pub output_above_200k_nanodollars_per_million: Option<i64>,
 }
 
 /// On-disk atomic cache envelope persisted to `<data_dir>/cache/model-pricing.json`.
@@ -227,42 +230,41 @@ impl PricingResolver for PricingCatalogService {
         provider: &str,
         model_id: Option<&str>,
         tokens: &UsageTokenBuckets,
-        provider_reported_cost_usd: Option<f64>,
+        reported_cost_nanodollars: Option<i64>,
     ) -> ResolvedRecordCost {
         let guard = self.state.read().expect("lock poisoned");
         let catalog_entry = model_id
             .map(str::trim)
             .filter(|m| !m.is_empty())
             .and_then(|m| lookup_model_pricing(&guard.models, provider, m));
-        let cache_savings_usd = catalog_entry
-            .map(|entry| compute_cache_savings(entry, tokens))
-            .unwrap_or(0.0);
+        let cache_savings_nanodollars = catalog_entry
+            .map(|entry| compute_cache_savings_nanodollars(entry, tokens))
+            .unwrap_or(0);
 
-        if let Some(cost) = provider_reported_cost_usd
-            && cost.is_finite()
-            && cost > 0.0
+        if let Some(cost) = reported_cost_nanodollars
+            && cost > 0
         {
             return ResolvedRecordCost {
                 confidence: CostConfidence::Known,
-                cost_usd: Some(cost),
-                cache_savings_usd,
+                cost_nanodollars: Some(cost),
+                cache_savings_nanodollars,
             };
         }
 
         let Some(entry) = catalog_entry else {
             return ResolvedRecordCost::unknown();
         };
-        let estimated = compute_estimated_cost(entry, tokens);
+        let estimated = compute_estimated_cost_nanodollars(entry, tokens);
         ResolvedRecordCost {
             confidence: CostConfidence::Estimated,
-            cost_usd: Some(estimated),
-            cache_savings_usd,
+            cost_nanodollars: Some(estimated),
+            cache_savings_nanodollars,
         }
     }
 }
 
-/// Computes estimated USD cost from a catalog entry and non-overlapping 5-bucket tokens.
-fn compute_estimated_cost(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> f64 {
+/// Computes estimated integer nanodollars via `i128` accumulation of `(tokens * rate_per_million) / 1_000_000`.
+fn compute_estimated_cost_nanodollars(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> i64 {
     let total_input_context = tokens
         .input_tokens
         .saturating_add(tokens.cache_read_tokens)
@@ -270,45 +272,61 @@ fn compute_estimated_cost(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) 
     let above_200k = total_input_context > 200_000;
     let input_rate = if above_200k {
         entry
-            .input_cost_per_token_above_200k
-            .unwrap_or(entry.input_cost_per_token)
+            .input_above_200k_nanodollars_per_million
+            .unwrap_or(entry.input_nanodollars_per_million)
     } else {
-        entry.input_cost_per_token
+        entry.input_nanodollars_per_million
     };
     let output_rate = if above_200k {
         entry
-            .output_cost_per_token_above_200k
-            .unwrap_or(entry.output_cost_per_token)
+            .output_above_200k_nanodollars_per_million
+            .unwrap_or(entry.output_nanodollars_per_million)
     } else {
-        entry.output_cost_per_token
+        entry.output_nanodollars_per_million
     };
-    let cache_read_rate = entry.cache_read_input_token_cost.unwrap_or(input_rate);
-    let cache_write_rate = entry.cache_creation_input_token_cost.unwrap_or(input_rate);
+    let cache_read_rate = entry
+        .cache_read_nanodollars_per_million
+        .unwrap_or(input_rate);
+    let cache_write_rate = entry
+        .cache_write_nanodollars_per_million
+        .unwrap_or(input_rate);
 
-    let cost = (tokens.input_tokens as f64) * input_rate
-        + (tokens.output_tokens.saturating_add(tokens.reasoning_tokens) as f64) * output_rate
-        + (tokens.cache_read_tokens as f64) * cache_read_rate
-        + (tokens.cache_write_tokens as f64) * cache_write_rate;
-    if cost.is_finite() && cost >= 0.0 {
-        cost
-    } else {
-        0.0
-    }
+    let output_and_reasoning = tokens.output_tokens.saturating_add(tokens.reasoning_tokens);
+    let numerator = i128::from(tokens.input_tokens) * i128::from(input_rate)
+        + i128::from(output_and_reasoning) * i128::from(output_rate)
+        + i128::from(tokens.cache_read_tokens) * i128::from(cache_read_rate)
+        + i128::from(tokens.cache_write_tokens) * i128::from(cache_write_rate);
+    (numerator / 1_000_000).clamp(0, i128::from(i64::MAX)) as i64
 }
 
-/// Computes honest prompt-cache savings `cache_read * (input_rate - cache_read_rate)` when discounted.
-fn compute_cache_savings(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> f64 {
+/// Computes honest prompt-cache savings in integer nanodollars when cache reads are discounted below input rate.
+fn compute_cache_savings_nanodollars(entry: ModelPricingEntry, tokens: &UsageTokenBuckets) -> i64 {
     if tokens.cache_read_tokens == 0 {
-        return 0.0;
+        return 0;
     }
-    let Some(cache_read_rate) = entry.cache_read_input_token_cost else {
-        return 0.0;
+    let Some(cache_read_rate) = entry.cache_read_nanodollars_per_million else {
+        return 0;
     };
-    let diff = entry.input_cost_per_token - cache_read_rate;
-    if diff <= 0.0 || !diff.is_finite() {
-        return 0.0;
+    let diff = entry
+        .input_nanodollars_per_million
+        .saturating_sub(cache_read_rate);
+    if diff <= 0 {
+        return 0;
     }
-    (tokens.cache_read_tokens as f64) * diff
+    let savings = (i128::from(tokens.cache_read_tokens) * i128::from(diff)) / 1_000_000;
+    savings.clamp(0, i128::from(i64::MAX)) as i64
+}
+
+/// Converts a per-token USD float into integer nanodollars per 1M tokens.
+fn usd_per_token_to_nanodollars_per_million(rate: f64) -> Option<i64> {
+    if !rate.is_finite() || rate < 0.0 {
+        return None;
+    }
+    let scaled = (rate * PER_TOKEN_USD_TO_NANODOLLARS_PER_MILLION).round();
+    if !scaled.is_finite() || scaled < 0.0 || scaled > (i64::MAX as f64) {
+        return None;
+    }
+    Some(scaled as i64)
 }
 
 /// Atomically writes `bytes` to `path` via a unique temporary sibling file and retry-hardened rename.
@@ -335,7 +353,7 @@ fn load_cached_pricing(path: &Path) -> Option<CachedPricingFile> {
     (!parsed.models.is_empty()).then_some(parsed)
 }
 
-/// Streams the remote LiteLLM JSON catalog enforcing `max_bytes` (`16 MiB`) and `timeout` (`15s`).
+/// Streams the remote JSON catalog enforcing `max_bytes` (`16 MiB`) and `timeout` (`15s`).
 async fn fetch_and_parse_catalog(
     url: &str,
     max_bytes: usize,
@@ -379,7 +397,7 @@ async fn fetch_and_parse_catalog(
     parse_litellm_pricing_json(&body)
 }
 
-/// Parses a LiteLLM `model_prices_and_context_window.json` payload into a normalized lookup map.
+/// Parses a LiteLLM `model_prices_and_context_window.json` payload into nanodollar/1M lookup entries.
 pub fn parse_litellm_pricing_json(
     bytes: &[u8],
 ) -> Result<HashMap<String, ModelPricingEntry>, String> {
@@ -399,37 +417,36 @@ pub fn parse_litellm_pricing_json(
         let input = obj
             .get("input_cost_per_token")
             .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v >= 0.0);
+            .and_then(usd_per_token_to_nanodollars_per_million);
         let output = obj
             .get("output_cost_per_token")
             .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v >= 0.0);
-        let (Some(input_cost), Some(output_cost)) = (input, output) else {
+            .and_then(usd_per_token_to_nanodollars_per_million);
+        let (Some(input_rate), Some(output_rate)) = (input, output) else {
             continue;
         };
-        // Skip entries where both input and output cost are zero (local/free sentinel entries).
-        if input_cost == 0.0 && output_cost == 0.0 {
+        if input_rate == 0 && output_rate == 0 {
             continue;
         }
         let entry = ModelPricingEntry {
-            input_cost_per_token: input_cost,
-            output_cost_per_token: output_cost,
-            cache_read_input_token_cost: obj
+            input_nanodollars_per_million: input_rate,
+            output_nanodollars_per_million: output_rate,
+            cache_read_nanodollars_per_million: obj
                 .get("cache_read_input_token_cost")
                 .and_then(Value::as_f64)
-                .filter(|v| v.is_finite() && *v >= 0.0),
-            cache_creation_input_token_cost: obj
+                .and_then(usd_per_token_to_nanodollars_per_million),
+            cache_write_nanodollars_per_million: obj
                 .get("cache_creation_input_token_cost")
                 .and_then(Value::as_f64)
-                .filter(|v| v.is_finite() && *v >= 0.0),
-            input_cost_per_token_above_200k: obj
+                .and_then(usd_per_token_to_nanodollars_per_million),
+            input_above_200k_nanodollars_per_million: obj
                 .get("input_cost_per_token_above_200k_tokens")
                 .and_then(Value::as_f64)
-                .filter(|v| v.is_finite() && *v >= 0.0),
-            output_cost_per_token_above_200k: obj
+                .and_then(usd_per_token_to_nanodollars_per_million),
+            output_above_200k_nanodollars_per_million: obj
                 .get("output_cost_per_token_above_200k_tokens")
                 .and_then(Value::as_f64)
-                .filter(|v| v.is_finite() && *v >= 0.0),
+                .and_then(usd_per_token_to_nanodollars_per_million),
         };
         models.insert(raw_key.to_ascii_lowercase(), entry);
     }
@@ -452,12 +469,10 @@ fn lookup_model_pricing(
     if let Some(&entry) = models.get(&lower) {
         return Some(entry);
     }
-    // Strip leading provider prefix (`anthropic/claude-...`, `openai/gpt-...`, `openrouter/anthropic/...`).
     let stripped = lower.rsplit('/').next().unwrap_or(&lower);
     if let Some(&entry) = models.get(stripped) {
         return Some(entry);
     }
-    // Try canonical vendor prefixes when looking up bare model IDs.
     let vendor_prefixes: &[&str] = match provider.to_ascii_lowercase().as_str() {
         "claude" => &["anthropic/", "claude/"],
         "codex" => &["openai/"],
@@ -470,7 +485,6 @@ fn lookup_model_pricing(
             return Some(entry);
         }
     }
-    // Strip trailing `-YYYYMMDD` / `@YYYYMMDD` / `:thinking` / `-latest` suffixes.
     if let Some(base) = strip_model_version_suffix(stripped) {
         if let Some(&entry) = models.get(base) {
             return Some(entry);

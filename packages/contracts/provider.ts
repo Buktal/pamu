@@ -386,12 +386,6 @@ export type UpdateExternalMcpServerInput = { id: string, name?: string | null, e
 export type UpdateProviderInstanceInput = { id: string, displayName?: string | null, accentColor?: ProviderAccentColor | null | null, enabled?: boolean | null, environment?: Array<ProviderEnvVarPatch> | null, config?: ProviderDriverConfig | null, apiKey?: SecretFieldPatch | null, serverPassword?: SecretFieldPatch | null, };
 
 /**
- * Attribution tag identifying whether a usage record was captured live inside Pamu
- * or incrementally scanned from an external local CLI session log.
- */
-export type UsageOrigin = "pamu" | "external_cli";
-
-/**
  * Lightweight structured reference pointing to a validated file or directory inside the thread workspace.
  */
 export type WorkspaceReference = { relativePath: string, label: string, kind: WorkspaceReferenceKind, };

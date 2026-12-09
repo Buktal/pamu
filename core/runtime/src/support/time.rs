@@ -2,6 +2,8 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use jiff::{Timestamp, tz::TimeZone};
+
 /// Decomposed UTC calendar date and wall-clock time computed via Howard Hinnant's civil algorithm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct UtcCivilDateTime {
@@ -64,51 +66,24 @@ pub fn format_utc_iso8601_timestamp(unix_secs: u64) -> String {
     )
 }
 
-/// Converts a civil date `(year, month, day)` to signed days since `1970-01-01`
-/// using Howard Hinnant's algorithm.
-pub(crate) fn days_from_civil(year: i64, month: u64, day: u64) -> i64 {
-    let adjusted_year = year - i64::from(month <= 2);
-    let era = if adjusted_year >= 0 {
-        adjusted_year
-    } else {
-        adjusted_year - 399
-    } / 400;
-    let yoe = (adjusted_year - era * 400) as u64;
-    let mp = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe as i64 - 719_468
+/// Converts a UTC epoch millisecond timestamp into the host's local civil date via `jiff`.
+pub(crate) fn local_civil_date(epoch_ms: i64) -> jiff::civil::Date {
+    let ts = Timestamp::from_millisecond(epoch_ms).unwrap_or(Timestamp::UNIX_EPOCH);
+    TimeZone::system().to_datetime(ts).date()
 }
 
-/// Formats signed days since `1970-01-01` as an ISO civil date `YYYY-MM-DD`.
-pub(crate) fn format_civil_date_from_days(days_since_epoch: i64) -> String {
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
+/// Formats a UTC epoch millisecond timestamp as the host's local ISO date (`YYYY-MM-DD`).
+pub(crate) fn local_date_string(epoch_ms: i64) -> String {
+    let d = local_civil_date(epoch_ms);
+    format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
 }
 
-/// Parses an ISO civil date `YYYY-MM-DD` into signed days since `1970-01-01`.
-pub(crate) fn parse_civil_date_days(date: &str) -> Option<i64> {
-    let mut parts = date.split('-');
-    let year: i64 = parts.next()?.parse().ok()?;
-    let month: u64 = parts.next()?.parse().ok()?;
-    let day: u64 = parts.next()?.parse().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-    Some(days_from_civil(year, month, day))
-}
-
-/// Shifts a `YYYY-MM-DD` civil date by `delta_days` calendar days.
-pub(crate) fn shift_civil_date(date: &str, delta_days: i64) -> Option<String> {
-    let days = parse_civil_date_days(date)?;
-    Some(format_civil_date_from_days(days.saturating_add(delta_days)))
+/// Returns the UTC epoch millisecond boundary at local midnight (`00:00:00.000`) for `date`,
+/// enabling B-Tree index range queries `[start_ms, end_ms)` without SQL `date(...)` functions.
+pub(crate) fn local_day_start_epoch_ms(date: jiff::civil::Date) -> i64 {
+    TimeZone::system()
+        .to_ambiguous_timestamp(date.at(0, 0, 0, 0))
+        .compatible()
+        .map(|ts| ts.as_millisecond())
+        .unwrap_or(0)
 }

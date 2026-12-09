@@ -1,11 +1,11 @@
 //! Runtime Tauri IPC command handlers for usage telemetry, dynamic pricing catalog
-//! synchronization, external CLI log scanning, local usage reset, and runtime status views.
+//! synchronization, local usage reset, and runtime status views.
 
 use pamu_agent_runtime::{
     AgentRuntime,
     usage::{
-        ExternalScanStatus, PricingSyncStatus, RuntimeStatusSnapshot, ThreadUsageSummary,
-        UsageDashboardQuery, UsageDashboardSnapshot, UsageResetResult,
+        PricingSyncStatus, RuntimeStatusSnapshot, ThreadUsageSummary, UsageDashboardQuery,
+        UsageDashboardSnapshot, UsageResetResult,
     },
 };
 use tauri::State;
@@ -75,18 +75,6 @@ pub async fn agent_sync_model_pricing(
         .map_err(HostCommandError::from)
 }
 
-/// Triggers an incremental scan of external local CLI session logs into `usage_records`.
-#[tauri::command]
-pub async fn agent_scan_external_usage(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-) -> HostResult<ExternalScanStatus> {
-    runtime
-        .scan_external_usage()
-        .await
-        .map_err(HostCommandError::from)
-}
-
 crate::define_command_fragment!(
     pub(crate) const COMMAND_FRAGMENT => [
         agent_get_usage_dashboard,
@@ -94,6 +82,5 @@ crate::define_command_fragment!(
         agent_get_runtime_status,
         agent_reset_usage_stats,
         agent_sync_model_pricing,
-        agent_scan_external_usage,
     ]
 );

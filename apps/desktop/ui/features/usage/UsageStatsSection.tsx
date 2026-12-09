@@ -4,14 +4,9 @@
  * date range, dual tabs (`app-usage | runtime-status`), pricing sync, external CLI scanning,
  * instance re-probing, and `ConfirmDialog` + `useModalScope`-protected local usage reset.
  */
-import type {
-  ExternalScanStatus,
-  PricingSyncStatus,
-  UsageDateRange,
-  UsageOriginFilter,
-} from "@pamu/contracts";
+import type { PricingSyncStatus, UsageDateRange } from "@pamu/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, ScanSearch } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
@@ -19,7 +14,6 @@ import {
   getRuntimeStatus,
   getUsageDashboard,
   resetUsageStats,
-  scanExternalUsage,
   syncModelPricing,
 } from "@/agent/usage";
 import { Button } from "@/components/Button";
@@ -33,29 +27,14 @@ import {
 import { AppUsageBody } from "./AppUsageBody";
 import { RuntimeStatusBody } from "./RuntimeStatusBody";
 
-const ORIGIN_OPTIONS: readonly {
-  value: UsageOriginFilter;
-  labelKey: "usage.originAll" | "usage.originPamu" | "usage.originExternal";
-}[] = [
-  { value: "all", labelKey: "usage.originAll" },
-  { value: "pamu", labelKey: "usage.originPamu" },
-  { value: "external_cli", labelKey: "usage.originExternal" },
-];
-
-// Renders the header title, action buttons (external scan + pricing sync), and sync status pills.
+// Renders the header title, pricing sync button, and sync status pill.
 function UsageStatsHeader({
-  scanningExternal,
   syncingPricing,
   pricingStatus,
-  scanStatus,
-  onScanExternal,
   onSyncPricing,
 }: {
-  scanningExternal: boolean;
   syncingPricing: boolean;
   pricingStatus?: PricingSyncStatus;
-  scanStatus?: ExternalScanStatus;
-  onScanExternal: () => void;
   onSyncPricing: () => void;
 }) {
   const { t } = useTranslation();
@@ -77,18 +56,6 @@ function UsageStatsHeader({
             type="button"
             variant="outline"
             size="sm"
-            disabled={scanningExternal}
-            onClick={onScanExternal}
-          >
-            <ScanSearch data-icon="inline-start" />
-            {scanningExternal
-              ? t("usage.scanningExternal")
-              : t("usage.refreshScan")}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
             disabled={syncingPricing}
             onClick={onSyncPricing}
           >
@@ -103,51 +70,31 @@ function UsageStatsHeader({
         </div>
       </div>
 
-      {(pricingStatus || scanStatus) && (
+      {pricingStatus && (
         <div className="flex flex-wrap items-center gap-2 text-ui-xs text-muted-foreground">
-          {pricingStatus && (
-            <span className="rounded-full bg-surface px-2.5 py-1">
-              {pricingStatus.modelCount > 0
-                ? t("usage.pricingSyncedModels", {
-                    count: pricingStatus.modelCount,
-                  })
-                : t("usage.pricingUnsynced")}
-              {pricingStatus.usingCachedFallback
-                ? ` · ${t("usage.pricingCachedFallback")}`
-                : ""}
-            </span>
-          )}
-          {scanStatus?.abortedFailClosed && (
-            <span className="rounded-full bg-destructive-surface px-2.5 py-1 text-destructive-surface-foreground">
-              {t("usage.scanFailClosed")}
-            </span>
-          )}
-          {scanStatus &&
-            !scanStatus.abortedFailClosed &&
-            scanStatus.lastScannedAtMs && (
-              <span className="rounded-full bg-surface px-2.5 py-1">
-                {t("usage.scanSummary", {
-                  imported: scanStatus.importedRecords,
-                })}
-              </span>
-            )}
+          <span className="rounded-full bg-surface px-2.5 py-1">
+            {pricingStatus.modelCount > 0
+              ? t("usage.pricingSyncedModels", {
+                  count: pricingStatus.modelCount,
+                })
+              : t("usage.pricingUnsynced")}
+            {pricingStatus.usingCachedFallback
+              ? ` · ${t("usage.pricingCachedFallback")}`
+              : ""}
+          </span>
         </div>
       )}
     </>
   );
 }
 
-// Renders the dual-view tab bar (`App Usage` / `Runtime Status`) and single-dataset origin filter.
+// Renders the dual-view tab bar (`App Usage` / `Runtime Status`).
 function UsageTabToolbar({
   activeTab,
-  originFilter,
   onTabChange,
-  onOriginChange,
 }: {
   activeTab: UsageSettingsTab;
-  originFilter: UsageOriginFilter;
   onTabChange: (tab: UsageSettingsTab) => void;
-  onOriginChange: (origin: UsageOriginFilter) => void;
 }) {
   const { t } = useTranslation();
 
@@ -186,33 +133,6 @@ function UsageTabToolbar({
           {t("usage.tabRuntimeStatus")}
         </button>
       </div>
-
-      {activeTab === "app-usage" && (
-        <fieldset
-          className="inline-flex items-center gap-1 rounded-lg bg-surface p-1"
-          aria-label={t("usage.colOrigin")}
-        >
-          {ORIGIN_OPTIONS.map((opt) => {
-            const active = originFilter === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onOriginChange(opt.value)}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-ui-xs font-medium transition-colors",
-                  active
-                    ? "bg-panel text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {t(opt.labelKey)}
-              </button>
-            );
-          })}
-        </fieldset>
-      )}
     </div>
   );
 }
@@ -228,11 +148,9 @@ export function UsageStatsSection() {
     (s) => s.openProviderSettings,
   );
 
-  const [originFilter, setOriginFilter] = useState<UsageOriginFilter>("all");
   const [dateRange, setDateRange] = useState<UsageDateRange>("30d");
   const [actionError, setActionError] = useState<string | null>(null);
   const [syncingPricing, setSyncingPricing] = useState(false);
-  const [scanningExternal, setScanningExternal] = useState(false);
   const [probingInstanceId, setProbingInstanceId] = useState<string | null>(
     null,
   );
@@ -242,8 +160,8 @@ export function UsageStatsSection() {
   useModalScope("usage-reset-confirm", resetDialogOpen);
 
   const dashboardQuery = useQuery({
-    queryKey: ["usage", "dashboard", originFilter, dateRange],
-    queryFn: () => getUsageDashboard({ originFilter, dateRange }),
+    queryKey: ["usage", "dashboard", dateRange],
+    queryFn: () => getUsageDashboard({ dateRange }),
   });
   const runtimeStatusQuery = useQuery({
     queryKey: ["usage", "runtime-status"],
@@ -264,19 +182,6 @@ export function UsageStatsSection() {
       setActionError(t("usage.actionError"));
     } finally {
       setSyncingPricing(false);
-    }
-  };
-
-  const handleScanExternal = async () => {
-    setScanningExternal(true);
-    setActionError(null);
-    try {
-      await scanExternalUsage();
-      await invalidateAllUsage();
-    } catch {
-      setActionError(t("usage.actionError"));
-    } finally {
-      setScanningExternal(false);
     }
   };
 
@@ -320,19 +225,14 @@ export function UsageStatsSection() {
   return (
     <div className="flex flex-col gap-5">
       <UsageStatsHeader
-        scanningExternal={scanningExternal}
         syncingPricing={syncingPricing}
         pricingStatus={dashboard?.pricingStatus ?? runtimeStatus?.pricingStatus}
-        scanStatus={dashboard?.scanStatus ?? runtimeStatus?.scanStatus}
-        onScanExternal={() => void handleScanExternal()}
         onSyncPricing={() => void handleSyncPricing()}
       />
 
       <UsageTabToolbar
         activeTab={activeTab}
-        originFilter={originFilter}
         onTabChange={setUsageSettingsTab}
-        onOriginChange={setOriginFilter}
       />
 
       {actionError && (

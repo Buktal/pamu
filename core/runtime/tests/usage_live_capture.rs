@@ -7,7 +7,7 @@ use pamu_agent_runtime::{
     AgentRuntime,
     model::{CreateThread, ProviderSettings, Turn, TurnInput, TurnStatus},
     session_ops::{ForkThreadRequest, ForkThreadTarget},
-    usage::{UsageDashboardQuery, UsageDateRange, UsageOriginFilter},
+    usage::{UsageDashboardQuery, UsageDateRange},
 };
 use pamu_provider_api::{
     CostConfidence, FailureCategory, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
@@ -287,14 +287,15 @@ async fn live_turns_ingest_usage_idempotently_preserve_partial_on_interrupt_and_
 
     let dash = runtime
         .get_usage_dashboard(UsageDashboardQuery {
-            origin_filter: UsageOriginFilter::Pamu,
             date_range: UsageDateRange::All,
+            workspace_id: thread.workspace_id,
             thread_limit: None,
         })
         .await
         .expect("dashboard");
     assert_eq!(dash.summary.total_turns, 2);
     assert_eq!(dash.summary.tokens.total_tokens, 2_430);
+    assert_eq!(dash.summary.cost.known_cost_nanodollars, 25_000_000);
 
     // 4. Rate-limit failure propagates reset_at_ms / retry_after_ms into FailureDetail and Runtime Status.
     let turn3 = Uuid::new_v4();

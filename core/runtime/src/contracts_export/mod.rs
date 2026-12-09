@@ -112,11 +112,11 @@ use crate::{
         TerminalSnapshot, TerminalStatus, TerminalStreamEvent,
     },
     usage::{
-        ExternalScanStatus, PricingSyncStatus, ProviderRuntimeStatusItem, QuotaWindowSlot,
+        PricingSyncStatus, ProviderRuntimeStatusItem, QuotaWindowSlot,
         RuntimeInstanceFailureSummary, RuntimeStatusSnapshot, ThreadUsageSummary, UsageCostSummary,
         UsageDailyPoint, UsageDashboardQuery, UsageDashboardSnapshot, UsageDateRange,
-        UsageHeatmapDay, UsageModelBreakdown, UsageOriginFilter, UsageProviderBreakdown,
-        UsageResetResult, UsageSummary, UsageThreadBreakdown, UsageTokenBuckets,
+        UsageHeatmapDay, UsageModelBreakdown, UsageProviderBreakdown, UsageResetResult,
+        UsageSummary, UsageThreadBreakdown, UsageTokenBuckets,
     },
     workspace_files::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
@@ -454,7 +454,6 @@ fn export_usage_types(cfg: &Config, names: &mut BTreeSet<String>) {
     export_types_into![
         cfg,
         names,
-        ExternalScanStatus,
         PricingSyncStatus,
         ProviderRuntimeStatusItem,
         QuotaWindowSlot,
@@ -468,7 +467,6 @@ fn export_usage_types(cfg: &Config, names: &mut BTreeSet<String>) {
         UsageDateRange,
         UsageHeatmapDay,
         UsageModelBreakdown,
-        UsageOriginFilter,
         UsageProviderBreakdown,
         UsageResetResult,
         UsageSummary,

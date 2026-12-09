@@ -1,26 +1,24 @@
 //! Reconciled usage aggregation queries combining `usage_records` (with dynamic query-time
-//! pricing) and `usage_daily_rollups` across summary, daily trend, annual heatmap,
-//! provider/model breakdowns, Top-N threads, and single-thread composer popover summaries.
+//! nanodollar pricing and `jiff`-bounded `[start_ms, end_ms)` B-Tree index scans) and
+//! `usage_daily_rollups` across summary, daily trend, annual heatmap, provider/model breakdowns,
+//! Top-N threads, and single-thread composer popover summaries (ADR 0016).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use pamu_provider_api::UsageOrigin;
+use jiff::Span;
 use rusqlite::params;
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
     storage::Store,
-    support::time::shift_civil_date,
+    support::time::{local_civil_date, local_date_string, local_day_start_epoch_ms},
     usage::{
-        ExternalScanStatus, PricingResolver, PricingSyncStatus, ThreadUsageSummary,
-        UsageCostSummary, UsageDailyPoint, UsageDashboardQuery, UsageDashboardSnapshot,
-        UsageHeatmapDay, UsageModelBreakdown, UsageOriginFilter, UsagePolicy,
-        UsageProviderBreakdown, UsageSummary, UsageThreadBreakdown, UsageTokenBuckets,
+        PricingResolver, PricingSyncStatus, ThreadUsageSummary, UsageCostSummary, UsageDailyPoint,
+        UsageDashboardQuery, UsageDashboardSnapshot, UsageHeatmapDay, UsageModelBreakdown,
+        UsagePolicy, UsageProviderBreakdown, UsageSummary, UsageThreadBreakdown, UsageTokenBuckets,
     },
 };
-
-use super::sqlite_local_date;
 
 /// Sentinel label rendered when a usage record lacks an observed `model_id`.
 const UNKNOWN_MODEL_LABEL: &str = "unknown";
@@ -39,8 +37,6 @@ struct ProviderAccum {
     turns: u64,
     tokens: UsageTokenBuckets,
     cost: UsageCostSummary,
-    pamu_turns: u64,
-    external_cli_turns: u64,
 }
 
 /// Intermediate accumulator for one `(provider, model_id)` breakdown row.
@@ -51,12 +47,11 @@ struct ModelAccum {
     cost: UsageCostSummary,
 }
 
-/// Grouping key for per-thread usage ranking (preserving deleted Pamu threads & external sessions).
+/// Grouping key for per-thread usage ranking (preserving deleted Pamu threads via snapshots).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ThreadGroupKey {
     LiveThread(Uuid),
-    DeletedOrExternal {
-        origin: UsageOrigin,
+    DeletedThread {
         provider: String,
         instance_id: Option<String>,
         native_session: Option<String>,
@@ -71,7 +66,6 @@ struct ThreadAccum {
     thread_deleted: bool,
     provider: String,
     instance_id: Option<String>,
-    origin: UsageOrigin,
     turns: u64,
     tokens: UsageTokenBuckets,
     cost: UsageCostSummary,
@@ -98,7 +92,6 @@ struct DashboardAccumulator {
 /// Normalized contribution fed uniformly from either a raw row or a rollup row.
 struct UniformFact<'a> {
     date_local: &'a str,
-    origin: UsageOrigin,
     provider: &'a str,
     instance_id: Option<&'a str>,
     model_id: Option<&'a str>,
@@ -111,7 +104,6 @@ struct UniformFact<'a> {
 /// Raw `usage_records` row projected out of SQLite prior to cost resolution and accumulation.
 struct RawUsageRow {
     date_local: String,
-    origin: UsageOrigin,
     thread_id: Option<Uuid>,
     display_title: Option<String>,
     instance_id: Option<String>,
@@ -121,46 +113,48 @@ struct RawUsageRow {
     completed_at: i64,
     duration_ms: u64,
     tokens: UsageTokenBuckets,
-    reported_cost: Option<f64>,
+    reported_cost_nanodollars: Option<i64>,
 }
 
-/// Decodes one `usage_records` query row into `RawUsageRow`.
+/// Decodes one `usage_records` query row into `RawUsageRow`, converting `completed_at` via `jiff`.
 fn read_raw_usage_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawUsageRow> {
-    let origin_raw: String = row.get(1)?;
-    let origin =
-        UsageOrigin::parse(&origin_raw).ok_or(rusqlite::types::FromSqlError::InvalidType)?;
+    let completed_at: i64 = row.get(6)?;
     let tokens = UsageTokenBuckets::new(
+        row.get::<_, i64>(8)?.max(0) as u64,
+        row.get::<_, i64>(9)?.max(0) as u64,
         row.get::<_, i64>(10)?.max(0) as u64,
         row.get::<_, i64>(11)?.max(0) as u64,
         row.get::<_, i64>(12)?.max(0) as u64,
-        row.get::<_, i64>(13)?.max(0) as u64,
-        row.get::<_, i64>(14)?.max(0) as u64,
     );
     Ok(RawUsageRow {
-        date_local: row.get(0)?,
-        origin,
-        thread_id: row.get(2)?,
-        display_title: row.get(3)?,
-        instance_id: row.get(4)?,
-        provider: row.get(5)?,
-        native_session: row.get(6)?,
-        model_id: row.get(7)?,
-        completed_at: row.get(8)?,
-        duration_ms: row.get::<_, Option<i64>>(9)?.unwrap_or(0).max(0) as u64,
+        date_local: local_date_string(completed_at),
+        thread_id: row.get(0)?,
+        display_title: row.get(1)?,
+        instance_id: row.get(2)?,
+        provider: row.get(3)?,
+        native_session: row.get(4)?,
+        model_id: row.get(5)?,
+        completed_at,
+        duration_ms: row.get::<_, Option<i64>>(7)?.unwrap_or(0).max(0) as u64,
         tokens,
-        reported_cost: row.get(15)?,
+        reported_cost_nanodollars: row.get(13)?,
     })
 }
 
 impl DashboardAccumulator {
-    /// Applies one uniform fact to the annual heatmap and (when in date range) all dashboard views.
-    fn ingest(&mut self, fact: &UniformFact<'_>, heatmap_start: &str, range_start: Option<&str>) {
+    /// Records one fact strictly into the 365-day annual heatmap.
+    fn ingest_heatmap_only(&mut self, fact: &UniformFact<'_>, heatmap_start: &str) {
         if fact.date_local >= heatmap_start {
             let hm = self.heatmap.entry(fact.date_local.to_string()).or_default();
             hm.turns = hm.turns.saturating_add(fact.turns);
             hm.tokens.add_assign(&fact.tokens);
             hm.cost.merge_summary(&fact.cost);
         }
+    }
+
+    /// Applies one uniform fact to the annual heatmap and (when in date range) all dashboard views.
+    fn ingest(&mut self, fact: &UniformFact<'_>, heatmap_start: &str, range_start: Option<&str>) {
+        self.ingest_heatmap_only(fact, heatmap_start);
         if let Some(start) = range_start
             && fact.date_local < start
         {
@@ -197,12 +191,6 @@ impl DashboardAccumulator {
         prov.turns = prov.turns.saturating_add(fact.turns);
         prov.tokens.add_assign(&fact.tokens);
         prov.cost.merge_summary(&fact.cost);
-        match fact.origin {
-            UsageOrigin::Pamu => prov.pamu_turns = prov.pamu_turns.saturating_add(fact.turns),
-            UsageOrigin::ExternalCli => {
-                prov.external_cli_turns = prov.external_cli_turns.saturating_add(fact.turns)
-            }
-        }
 
         let model = self
             .models
@@ -217,8 +205,7 @@ impl DashboardAccumulator {
     fn ingest_thread_row(&mut self, row: RawUsageRow, resolved: crate::usage::ResolvedRecordCost) {
         let key = match row.thread_id {
             Some(id) => ThreadGroupKey::LiveThread(id),
-            None => ThreadGroupKey::DeletedOrExternal {
-                origin: row.origin,
+            None => ThreadGroupKey::DeletedThread {
                 provider: row.provider.clone(),
                 instance_id: row.instance_id.clone(),
                 native_session: row.native_session,
@@ -228,10 +215,9 @@ impl DashboardAccumulator {
         let entry = self.threads.entry(key).or_insert_with(|| ThreadAccum {
             thread_id: row.thread_id,
             thread_title: row.display_title.clone(),
-            thread_deleted: row.origin == UsageOrigin::Pamu && row.thread_id.is_none(),
+            thread_deleted: row.thread_id.is_none(),
             provider: row.provider,
             instance_id: row.instance_id,
-            origin: row.origin,
             turns: 0,
             tokens: UsageTokenBuckets::default(),
             cost: UsageCostSummary::default(),
@@ -261,8 +247,6 @@ impl DashboardAccumulator {
                     cache_hit_rate: p.tokens.cache_hit_rate(),
                     tokens: p.tokens,
                     cost: p.cost,
-                    pamu_turns: p.pamu_turns,
-                    external_cli_turns: p.external_cli_turns,
                 }
             })
             .collect();
@@ -325,7 +309,6 @@ impl DashboardAccumulator {
                     thread_deleted: t.thread_deleted,
                     provider: t.provider,
                     instance_id: t.instance_id,
-                    origin: t.origin,
                     turns: t.turns,
                     tokens: t.tokens,
                     cost: t.cost,
@@ -349,7 +332,6 @@ impl DashboardAccumulator {
         query: &UsageDashboardQuery,
         thread_limit: usize,
         pricing_status: PricingSyncStatus,
-        scan_status: ExternalScanStatus,
         raw_record_count: u64,
         rollup_row_count: u64,
     ) -> UsageDashboardSnapshot {
@@ -387,40 +369,39 @@ impl DashboardAccumulator {
                     turns: d.turns,
                     total_tokens: d.tokens.total_tokens,
                     cost_confidence: d.cost.confidence,
-                    total_priced_cost_usd: d.cost.total_priced_cost_usd,
+                    total_priced_cost_nanodollars: d.cost.total_priced_cost_nanodollars,
                 }
             })
             .collect();
 
+        let providers = Self::build_providers(self.providers);
+        let models = Self::build_models(self.models, summary.tokens.total_tokens);
+        let threads = Self::build_threads(self.threads, thread_limit);
+
         UsageDashboardSnapshot {
-            origin_filter: query.origin_filter,
             date_range: query.date_range,
-            providers: Self::build_providers(self.providers),
-            models: Self::build_models(self.models, summary.tokens.total_tokens),
-            threads: Self::build_threads(self.threads, thread_limit),
+            workspace_id: query.workspace_id,
             summary,
             daily_series,
             heatmap_days,
+            providers,
+            models,
+            threads,
             pricing_status,
-            scan_status,
             raw_record_count,
             rollup_row_count,
         }
     }
 }
 
-/// Converts an optional origin filter into a SQL equality filter parameter.
-fn origin_filter_param(filter: UsageOriginFilter) -> Option<&'static str> {
-    match filter {
-        UsageOriginFilter::All => None,
-        UsageOriginFilter::Pamu => Some("pamu"),
-        UsageOriginFilter::ExternalCli => Some("external_cli"),
-    }
+/// Formats `date` as `YYYY-MM-DD`.
+fn format_civil_date(date: jiff::civil::Date) -> String {
+    format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
 }
 
 impl Store {
-    /// Queries reconciled dashboard usage combining `usage_records` and `usage_daily_rollups`.
-    #[allow(clippy::too_many_arguments)]
+    /// Queries reconciled dashboard usage combining `usage_records` and `usage_daily_rollups`,
+    /// using `jiff`-computed `[start_ms, end_ms)` integer bounds on `idx_usage_records_completed_at`.
     pub fn query_usage_dashboard(
         &self,
         query: &UsageDashboardQuery,
@@ -428,67 +409,95 @@ impl Store {
         policy: UsagePolicy,
         pricing: &dyn PricingResolver,
         pricing_status: PricingSyncStatus,
-        scan_status: ExternalScanStatus,
     ) -> Result<UsageDashboardSnapshot, RuntimeError> {
-        let today_local = sqlite_local_date(&self.connection, now_ms)?;
-        let heatmap_start =
-            shift_civil_date(&today_local, -364).unwrap_or_else(|| today_local.clone());
-        let range_start = query
-            .date_range
-            .window_days()
-            .and_then(|days| shift_civil_date(&today_local, -(days - 1)));
+        let today = local_civil_date(now_ms);
+        let heatmap_start_date = today.checked_sub(Span::new().days(364)).unwrap_or(today);
+        let heatmap_start_str = format_civil_date(heatmap_start_date);
+        let heatmap_start_ms = local_day_start_epoch_ms(heatmap_start_date);
+
+        let range_start_date = query.date_range.window_days().map(|days| {
+            today
+                .checked_sub(Span::new().days(days - 1))
+                .unwrap_or(today)
+        });
+        let range_start_str = range_start_date.map(format_civil_date);
+        let range_start_ms = range_start_date.map(local_day_start_epoch_ms);
+        let range_end_ms = local_day_start_epoch_ms(today.tomorrow().unwrap_or(today));
+
         let effective_thread_limit = query
             .thread_limit
             .map(|limit| (limit as usize).min(policy.thread_ranking_limit))
             .unwrap_or(policy.thread_ranking_limit);
-        let origin_param = origin_filter_param(query.origin_filter);
 
         let mut acc = DashboardAccumulator::default();
-        self.ingest_raw_usage_rows(
+        self.ingest_raw_usage_range(
             &mut acc,
-            origin_param,
-            &heatmap_start,
-            range_start.as_deref(),
+            query.workspace_id,
+            range_start_ms,
+            range_start_ms.map(|_| range_end_ms),
+            &heatmap_start_str,
+            range_start_str.as_deref(),
             pricing,
         )?;
+        // Populate annual heatmap days between `heatmap_start_ms` and `range_start_ms` without double-counting.
+        if let Some(start_ms) = range_start_ms
+            && start_ms > heatmap_start_ms
+        {
+            self.ingest_raw_heatmap_tail(
+                &mut acc,
+                query.workspace_id,
+                heatmap_start_ms,
+                start_ms,
+                &heatmap_start_str,
+                pricing,
+            )?;
+        }
+        let rollup_min_date = range_start_str
+            .as_deref()
+            .map(|_| heatmap_start_str.as_str());
+        let workspace_rollup_filter = query.workspace_id.map(|id| id.to_string());
         self.ingest_rollup_rows(
             &mut acc,
-            origin_param,
-            &heatmap_start,
-            range_start.as_deref(),
+            workspace_rollup_filter.as_deref(),
+            rollup_min_date,
+            &heatmap_start_str,
+            range_start_str.as_deref(),
         )?;
         let (raw_record_count, rollup_row_count) = self.usage_table_counts()?;
         Ok(acc.into_snapshot(
             query,
             effective_thread_limit,
             pricing_status,
-            scan_status,
             raw_record_count,
             rollup_row_count,
         ))
     }
 
-    /// Reads raw `usage_records` rows, dynamically resolving costs and populating thread breakdown.
-    fn ingest_raw_usage_rows(
+    /// Reads raw `usage_records` inside `[start_ms, end_ms)` (or all rows when unbounded).
+    #[allow(clippy::too_many_arguments)]
+    fn ingest_raw_usage_range(
         &self,
         acc: &mut DashboardAccumulator,
-        origin_param: Option<&str>,
+        workspace_id: Option<Uuid>,
+        start_ms: Option<i64>,
+        end_ms: Option<i64>,
         heatmap_start: &str,
         range_start: Option<&str>,
         pricing: &dyn PricingResolver,
     ) -> Result<(), RuntimeError> {
         let mut stmt = self.connection.prepare(
-            "SELECT date(u.completed_at / 1000, 'unixepoch', 'localtime') AS date_local,
-                    u.origin, u.thread_id, COALESCE(t.title, u.thread_title_snapshot) AS display_title,
+            "SELECT u.thread_id, COALESCE(t.title, u.thread_title_snapshot) AS display_title,
                     u.instance_id, u.provider, u.native_session, u.model_id,
                     u.completed_at, u.duration_ms,
                     u.input_tokens, u.output_tokens, u.cache_read_tokens,
-                    u.cache_write_tokens, u.reasoning_tokens, u.provider_reported_cost_usd
+                    u.cache_write_tokens, u.reasoning_tokens, u.reported_cost_nanodollars
              FROM usage_records u
              LEFT JOIN threads t ON t.id = u.thread_id
-             WHERE (?1 IS NULL OR u.origin = ?1)",
+             WHERE (?1 IS NULL OR u.workspace_id = ?1)
+               AND (?2 IS NULL OR u.completed_at >= ?2)
+               AND (?3 IS NULL OR u.completed_at < ?3)",
         )?;
-        let rows = stmt.query_map(params![origin_param], read_raw_usage_row)?;
+        let rows = stmt.query_map(params![workspace_id, start_ms, end_ms], read_raw_usage_row)?;
 
         for row in rows {
             let row = row?;
@@ -496,13 +505,12 @@ impl Store {
                 &row.provider,
                 row.model_id.as_deref(),
                 &row.tokens,
-                row.reported_cost,
+                row.reported_cost_nanodollars,
             );
             let mut cost = UsageCostSummary::default();
             cost.add_resolved(resolved);
             let fact = UniformFact {
                 date_local: &row.date_local,
-                origin: row.origin,
                 provider: &row.provider,
                 instance_id: row.instance_id.as_deref(),
                 model_id: row.model_id.as_deref(),
@@ -512,9 +520,67 @@ impl Store {
                 duration_ms_sum: row.duration_ms,
             };
             acc.ingest(&fact, heatmap_start, range_start);
-            if range_start.is_none_or(|start| row.date_local.as_str() >= start) {
-                acc.ingest_thread_row(row, resolved);
-            }
+            acc.ingest_thread_row(row, resolved);
+        }
+        Ok(())
+    }
+
+    /// Reads raw `usage_records` in `[heatmap_start_ms, range_start_ms)` solely for annual heatmap tiles.
+    fn ingest_raw_heatmap_tail(
+        &self,
+        acc: &mut DashboardAccumulator,
+        workspace_id: Option<Uuid>,
+        heatmap_start_ms: i64,
+        range_start_ms: i64,
+        heatmap_start: &str,
+        pricing: &dyn PricingResolver,
+    ) -> Result<(), RuntimeError> {
+        let mut stmt = self.connection.prepare(
+            "SELECT provider, model_id, completed_at, input_tokens, output_tokens,
+                    cache_read_tokens, cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
+             FROM usage_records
+             WHERE (?1 IS NULL OR workspace_id = ?1)
+               AND completed_at >= ?2
+               AND completed_at < ?3",
+        )?;
+        let rows = stmt.query_map(
+            params![workspace_id, heatmap_start_ms, range_start_ms],
+            |row| {
+                let tokens = UsageTokenBuckets::new(
+                    row.get::<_, i64>(3)?.max(0) as u64,
+                    row.get::<_, i64>(4)?.max(0) as u64,
+                    row.get::<_, i64>(5)?.max(0) as u64,
+                    row.get::<_, i64>(6)?.max(0) as u64,
+                    row.get::<_, i64>(7)?.max(0) as u64,
+                );
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, i64>(2)?,
+                    tokens,
+                    row.get::<_, Option<i64>>(8)?,
+                ))
+            },
+        )?;
+
+        for row in rows {
+            let (provider, model_id, completed_at, tokens, reported_cost) = row?;
+            let date_local = local_date_string(completed_at);
+            let resolved =
+                pricing.resolve_record_cost(&provider, model_id.as_deref(), &tokens, reported_cost);
+            let mut cost = UsageCostSummary::default();
+            cost.add_resolved(resolved);
+            let fact = UniformFact {
+                date_local: &date_local,
+                provider: &provider,
+                instance_id: None,
+                model_id: model_id.as_deref(),
+                turns: 1,
+                tokens,
+                cost,
+                duration_ms_sum: 0,
+            };
+            acc.ingest_heatmap_only(&fact, heatmap_start);
         }
         Ok(())
     }
@@ -523,62 +589,59 @@ impl Store {
     fn ingest_rollup_rows(
         &self,
         acc: &mut DashboardAccumulator,
-        origin_param: Option<&str>,
+        workspace_filter: Option<&str>,
+        min_date: Option<&str>,
         heatmap_start: &str,
         range_start: Option<&str>,
     ) -> Result<(), RuntimeError> {
         let mut stmt = self.connection.prepare(
-            "SELECT date_local, origin, provider, instance_id, model_id,
+            "SELECT date_local, provider, instance_id, model_id,
                     turn_count, input_tokens, output_tokens, cache_read_tokens,
-                    cache_write_tokens, reasoning_tokens, known_cost_usd,
-                    estimated_cost_usd, cache_savings_usd, known_cost_turns,
+                    cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
+                    estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
                     estimated_cost_turns, unknown_cost_turns, duration_ms_sum
              FROM usage_daily_rollups
-             WHERE (?1 IS NULL OR origin = ?1)",
+             WHERE (?1 IS NULL OR workspace_id = ?1)
+               AND (?2 IS NULL OR date_local >= ?2)",
         )?;
-        let rows = stmt.query_map(params![origin_param], |row| {
-            let origin_raw: String = row.get(1)?;
-            let origin = UsageOrigin::parse(&origin_raw)
-                .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
-            let instance_raw: String = row.get(3)?;
-            let model_raw: String = row.get(4)?;
+        let rows = stmt.query_map(params![workspace_filter, min_date], |row| {
+            let instance_raw: String = row.get(2)?;
+            let model_raw: String = row.get(3)?;
             let tokens = UsageTokenBuckets::new(
+                row.get::<_, i64>(5)?.max(0) as u64,
                 row.get::<_, i64>(6)?.max(0) as u64,
                 row.get::<_, i64>(7)?.max(0) as u64,
                 row.get::<_, i64>(8)?.max(0) as u64,
                 row.get::<_, i64>(9)?.max(0) as u64,
-                row.get::<_, i64>(10)?.max(0) as u64,
             );
             Ok((
                 row.get::<_, String>(0)?,
-                origin,
-                row.get::<_, String>(2)?,
+                row.get::<_, String>(1)?,
                 (!instance_raw.is_empty()).then_some(instance_raw),
                 (!model_raw.is_empty()).then_some(model_raw),
-                row.get::<_, i64>(5)?.max(0) as u64,
+                row.get::<_, i64>(4)?.max(0) as u64,
                 tokens,
-                row.get::<_, f64>(11)?,
-                row.get::<_, f64>(12)?,
-                row.get::<_, f64>(13)?,
+                row.get::<_, i64>(10)?,
+                row.get::<_, i64>(11)?,
+                row.get::<_, i64>(12)?,
+                row.get::<_, i64>(13)?.max(0) as u64,
                 row.get::<_, i64>(14)?.max(0) as u64,
                 row.get::<_, i64>(15)?.max(0) as u64,
                 row.get::<_, i64>(16)?.max(0) as u64,
-                row.get::<_, i64>(17)?.max(0) as u64,
             ))
         })?;
 
         for row in rows {
             let (
                 date_local,
-                origin,
                 provider,
                 instance_id,
                 model_id,
                 turns,
                 tokens,
-                known_cost_usd,
-                estimated_cost_usd,
-                cache_savings_usd,
+                known_cost_nanodollars,
+                estimated_cost_nanodollars,
+                cache_savings_nanodollars,
                 known_cost_turns,
                 estimated_cost_turns,
                 unknown_cost_turns,
@@ -586,16 +649,15 @@ impl Store {
             ) = row?;
             let mut cost = UsageCostSummary::default();
             cost.add_rollup_costs(
-                known_cost_usd,
-                estimated_cost_usd,
-                cache_savings_usd,
+                known_cost_nanodollars,
+                estimated_cost_nanodollars,
+                cache_savings_nanodollars,
                 known_cost_turns,
                 estimated_cost_turns,
                 unknown_cost_turns,
             );
             let fact = UniformFact {
                 date_local: &date_local,
-                origin,
                 provider: &provider,
                 instance_id: instance_id.as_deref(),
                 model_id: model_id.as_deref(),
@@ -618,7 +680,7 @@ impl Store {
         let mut stmt = self.connection.prepare(
             "SELECT provider, model_id, completed_at,
                     input_tokens, output_tokens, cache_read_tokens,
-                    cache_write_tokens, reasoning_tokens, provider_reported_cost_usd
+                    cache_write_tokens, reasoning_tokens, reported_cost_nanodollars
              FROM usage_records
              WHERE thread_id = ?
              ORDER BY completed_at ASC, rowid ASC",
@@ -636,7 +698,7 @@ impl Store {
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, i64>(2)?,
                 tokens,
-                row.get::<_, Option<f64>>(8)?,
+                row.get::<_, Option<i64>>(8)?,
             ))
         })?;
 

@@ -42,7 +42,7 @@ use crate::{
         SystemDiskSpaceProbe,
     },
     turn::live::StreamingConfig,
-    usage::{ExternalScanStatus, PricingCatalogService, UsagePolicy},
+    usage::{PricingCatalogService, UsagePolicy},
 };
 
 pub use self::catalog::{
@@ -298,7 +298,6 @@ impl AgentRuntime {
             pricing_resolver: StdRwLock::new(initial_pricing_resolver),
             pricing_auto_refresh: std::sync::atomic::AtomicBool::new(true),
             pricing_status: StdRwLock::new(initial_pricing_status),
-            scan_status: StdRwLock::new(ExternalScanStatus::default()),
             instance_probes: StdRwLock::new(HashMap::new()),
             instance_failures: StdRwLock::new(HashMap::new()),
             attachments: attachments.clone(),
@@ -362,7 +361,6 @@ impl AgentRuntime {
                     {
                         let _ = runtime.sync_model_pricing_mode(false).await;
                     }
-                    let _ = runtime.scan_external_usage().await;
                 }
             });
         }

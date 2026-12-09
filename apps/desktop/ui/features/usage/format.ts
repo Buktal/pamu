@@ -13,24 +13,32 @@ export function formatCompactTokens(tokens: number): string {
   return Math.trunc(tokens).toLocaleString();
 }
 
-// Formats a USD amount strictly respecting three-state cost confidence (never faking $0 for unknown).
+const NANODOLLARS_PER_USD = 1_000_000_000;
+
+// Formats integer nanodollars strictly respecting three-state cost confidence (never faking $0 for unknown).
 export function formatUsageUsd(
-  amount: number | null | undefined,
+  nanodollars: number | null | undefined,
   confidence: CostConfidence,
   unknownLabel: string,
 ): string {
-  if (confidence === "unknown" || amount === null || amount === undefined) {
+  if (
+    confidence === "unknown" ||
+    nanodollars === null ||
+    nanodollars === undefined
+  ) {
     return unknownLabel;
   }
-  if (!Number.isFinite(amount) || amount < 0) return unknownLabel;
-  if (amount === 0) return "$0.00";
+  if (!Number.isFinite(nanodollars) || nanodollars < 0) return unknownLabel;
+  if (nanodollars === 0) return "$0.00";
+  const amount = nanodollars / NANODOLLARS_PER_USD;
   if (amount < 0.01) return `$${amount.toFixed(4)}`;
   return `$${amount.toFixed(2)}`;
 }
 
-// Formats a positive USD cache-savings amount.
-export function formatSavingsUsd(amount: number): string {
-  if (!Number.isFinite(amount) || amount <= 0) return "$0.00";
+// Formats a positive nanodollar cache-savings amount as USD.
+export function formatSavingsUsd(nanodollars: number): string {
+  if (!Number.isFinite(nanodollars) || nanodollars <= 0) return "$0.00";
+  const amount = nanodollars / NANODOLLARS_PER_USD;
   if (amount < 0.01) return `$${amount.toFixed(4)}`;
   return `$${amount.toFixed(2)}`;
 }
@@ -96,7 +104,7 @@ export interface HeatmapCell {
   turns: number;
   totalTokens: number;
   costConfidence: CostConfidence;
-  totalPricedCostUsd: number | null;
+  totalPricedCostNanodollars: number | null;
   level: 0 | 1 | 2 | 3 | 4;
 }
 
@@ -141,7 +149,7 @@ export function buildHeatmapGrid(
       turns: found?.turns ?? 0,
       totalTokens: tokens,
       costConfidence: found?.costConfidence ?? "unknown",
-      totalPricedCostUsd: found?.totalPricedCostUsd ?? null,
+      totalPricedCostNanodollars: found?.totalPricedCostNanodollars ?? null,
       level,
     });
   }

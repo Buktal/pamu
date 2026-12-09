@@ -1,9 +1,8 @@
 /**
- * Usage telemetry, dynamic model pricing sync, external CLI log scanning,
- * local usage reset, and runtime status command shard of the Tauri desktop adapter.
+ * Usage telemetry, dynamic model pricing sync, local usage reset, and runtime status
+ * command shard of the Tauri desktop adapter.
  */
 import type {
-  ExternalScanStatus,
   PricingSyncStatus,
   RuntimeStatusSnapshot,
   ThreadUsageSummary,
@@ -13,7 +12,7 @@ import type {
 import type { AgentTransport } from "../../transport";
 import { createBridgeInvoker, type TauriBridge } from "../bridge";
 
-/** Usage telemetry dashboard, thread summary, pricing sync, scan, and runtime status commands. */
+/** Usage telemetry dashboard, thread summary, pricing sync, and runtime status commands. */
 export type RuntimeUsageCommands = Pick<
   AgentTransport,
   | "getUsageDashboard"
@@ -21,7 +20,6 @@ export type RuntimeUsageCommands = Pick<
   | "getRuntimeStatus"
   | "resetUsageStats"
   | "syncModelPricing"
-  | "scanExternalUsage"
 >;
 
 // Creates the Runtime usage telemetry and runtime status command shard bound to `bridge`.
@@ -44,13 +42,10 @@ export function createRuntimeUsageCommands(
     // Returns enabled instance readiness, latest probe status, and recent failures without network polling.
     getRuntimeStatus: () =>
       invoke<RuntimeStatusSnapshot>("agent_get_runtime_status"),
-    // Atomically wipes local usage records, daily rollups, and external scan cursors.
+    // Atomically wipes local usage records and daily rollups.
     resetUsageStats: () => invoke<UsageResetResult>("agent_reset_usage_stats"),
     // Triggers manual remote model pricing catalog synchronization.
     syncModelPricing: () =>
       invoke<PricingSyncStatus>("agent_sync_model_pricing"),
-    // Triggers incremental external local CLI session log scanning.
-    scanExternalUsage: () =>
-      invoke<ExternalScanStatus>("agent_scan_external_usage"),
   };
 }

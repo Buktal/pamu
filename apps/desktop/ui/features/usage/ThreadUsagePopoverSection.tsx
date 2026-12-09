@@ -24,7 +24,7 @@ export function ThreadUsagePopoverSection({
   const hasUsage = summary !== null && summary.turns > 0;
   const costText = summary
     ? formatUsageUsd(
-        summary.cost.totalPricedCostUsd,
+        summary.cost.totalPricedCostNanodollars,
         summary.cost.confidence,
         t("usage.confidenceUnknown"),
       )

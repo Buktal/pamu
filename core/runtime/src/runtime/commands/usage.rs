@@ -1,7 +1,7 @@
-//! Public `AgentRuntime` commands for usage telemetry, rollup execution,
-//! dynamic LiteLLM pricing catalog sync, external CLI log scanning, and runtime status snapshots.
+//! Public `AgentRuntime` commands for Pamu-only usage telemetry, rollup execution,
+//! dynamic pricing catalog sync, and runtime status snapshots (ADR 0016).
 
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use uuid::Uuid;
 
@@ -10,17 +10,16 @@ use crate::{
     storage::{NewUsageRecordInput, UsageRollupOutcome},
     support::now_epoch_millis,
     usage::{
-        ExternalScanRoots, ExternalScanStatus, PricingCatalogService, PricingResolver,
-        PricingSyncStatus, ProviderRuntimeStatusItem, RuntimeStatusSnapshot, ThreadUsageSummary,
-        UsageDashboardQuery, UsageDashboardSnapshot, UsageResetResult, fail_closed_scan_status,
-        scan_external_roots,
+        PricingCatalogService, PricingResolver, PricingSyncStatus, ProviderRuntimeStatusItem,
+        RuntimeStatusSnapshot, ThreadUsageSummary, UsageDashboardQuery, UsageDashboardSnapshot,
+        UsageResetResult, usd_to_nanodollars,
     },
 };
 
 use super::super::AgentRuntime;
 
 impl AgentRuntime {
-    /// Installs a custom pricing resolver supplying dynamic per-model USD cost estimates and cache savings.
+    /// Installs a custom pricing resolver supplying dynamic per-model nanodollar cost estimates.
     pub fn set_pricing_resolver(&self, resolver: Arc<dyn PricingResolver>) {
         self.inner
             .pricing_auto_refresh
@@ -28,8 +27,7 @@ impl AgentRuntime {
         *self.inner.pricing_resolver.write().expect("lock poisoned") = resolver;
     }
 
-    /// Installs an explicit `PricingCatalogService` (e.g. pointing to a deterministic test server)
-    /// and binds it as both the active pricing sync service and pricing resolver.
+    /// Installs an explicit `PricingCatalogService` and binds it as both sync service and resolver.
     pub fn set_pricing_catalog_service(&self, service: Arc<PricingCatalogService>) {
         let initial_status = service.status();
         let resolver: Arc<dyn PricingResolver> = service.clone();
@@ -64,12 +62,7 @@ impl AgentRuntime {
         *self.inner.pricing_status.write().expect("lock poisoned") = status;
     }
 
-    /// Updates cached external CLI scan status metadata surfaced in dashboard and runtime status queries.
-    pub(crate) fn set_external_scan_status(&self, status: ExternalScanStatus) {
-        *self.inner.scan_status.write().expect("lock poisoned") = status;
-    }
-
-    /// Idempotently persists one normalized usage record (`origin = "pamu"` or `"external_cli"`).
+    /// Idempotently persists one normalized Pamu turn usage record into `usage_records`.
     pub async fn record_usage(&self, input: NewUsageRecordInput) -> Result<bool, RuntimeError> {
         let mut state = self.inner.state.lock().await;
         state.ensure_not_shutting_down()?;
@@ -126,12 +119,6 @@ impl AgentRuntime {
             .read()
             .expect("lock poisoned")
             .clone();
-        let scan_status = self
-            .inner
-            .scan_status
-            .read()
-            .expect("lock poisoned")
-            .clone();
         let state = self.inner.state.lock().await;
         state.store.query_usage_dashboard(
             &query,
@@ -139,7 +126,6 @@ impl AgentRuntime {
             self.inner.usage_policy,
             pricing.as_ref(),
             pricing_status,
-            scan_status,
         )
     }
 
@@ -185,12 +171,6 @@ impl AgentRuntime {
             .read()
             .expect("lock poisoned")
             .clone();
-        let scan_status = self
-            .inner
-            .scan_status
-            .read()
-            .expect("lock poisoned")
-            .clone();
 
         let state = self.inner.state.lock().await;
         let mut instances = Vec::with_capacity(descriptors.len());
@@ -211,7 +191,7 @@ impl AgentRuntime {
                 latest_model_id,
                 last_probe_at_ms: probe.map(|p| p.probed_at_ms),
                 last_failure,
-                // Reserved optional contract slot (ADR 0016): stays empty while opt-in quota probing is disabled.
+                // Passive in-band quota windows remain empty until populated by provider events.
                 quota_windows: Vec::new(),
             });
         }
@@ -219,12 +199,10 @@ impl AgentRuntime {
             generated_at_ms,
             instances,
             pricing_status,
-            scan_status,
         })
     }
 
-    /// Explicitly clears all local usage statistics (`usage_records`, `usage_daily_rollups`,
-    /// `usage_scan_cursors`) on user confirmation.
+    /// Explicitly clears all local usage statistics (`usage_records`, `usage_daily_rollups`) on user confirmation.
     pub async fn reset_usage_stats(&self) -> Result<UsageResetResult, RuntimeError> {
         let mut state = self.inner.state.lock().await;
         state.ensure_not_shutting_down()?;
@@ -261,80 +239,6 @@ impl AgentRuntime {
         self.set_pricing_sync_status(status.clone());
         Ok(status)
     }
-
-    /// Incrementally scans default external local CLI session logs (Claude, Codex, OpenCode, Pi)
-    /// into `usage_records` (`origin = "external_cli"`) with Fail-Closed cursor protection.
-    pub async fn scan_external_usage(&self) -> Result<ExternalScanStatus, RuntimeError> {
-        let roots = ExternalScanRoots::discover_default();
-        self.scan_external_usage_with_roots(&roots, None).await
-    }
-
-    /// Incrementally scans explicit external CLI log root directories (used by deterministic tests
-    /// and custom root overrides), enforcing Fail-Closed cursor reads and Pamu ownership dedup.
-    pub async fn scan_external_usage_with_roots(
-        &self,
-        roots: &ExternalScanRoots,
-        timeout_override: Option<Duration>,
-    ) -> Result<ExternalScanStatus, RuntimeError> {
-        let now_ms = now_epoch_millis();
-        let (cursors, pamu_owned) = {
-            let state = self.inner.state.lock().await;
-            state.ensure_not_shutting_down()?;
-            let cursors = match state.store.load_usage_scan_cursors() {
-                Ok(map) => map,
-                Err(err) => {
-                    // Fail-Closed invariant (ADR 0016): never fall back to an empty cursor map.
-                    let status = fail_closed_scan_status(
-                        now_ms,
-                        format!("Fail-Closed abort: unable to read usage_scan_cursors ({err})"),
-                    );
-                    drop(state);
-                    self.set_external_scan_status(status.clone());
-                    return Ok(status);
-                }
-            };
-            let owned = state.store.list_pamu_owned_native_sessions()?;
-            (Arc::new(cursors), Arc::new(owned))
-        };
-
-        let batch = scan_external_roots(roots, cursors, pamu_owned, timeout_override).await;
-
-        let mut imported_records = 0u64;
-        {
-            let mut state = self.inner.state.lock().await;
-            state.ensure_not_shutting_down()?;
-            for rec in &batch.records {
-                if state.store.upsert_usage_record(rec)? {
-                    imported_records = imported_records.saturating_add(1);
-                }
-            }
-            for cursor in &batch.cursors {
-                state.store.upsert_usage_scan_cursor(cursor)?;
-            }
-            if imported_records > 0 {
-                let pricing = self.pricing_resolver();
-                let _ = state.store.rollup_and_prune_usage(
-                    now_epoch_millis(),
-                    self.inner.usage_policy,
-                    pricing.as_ref(),
-                );
-            }
-        }
-
-        let status = ExternalScanStatus {
-            last_scanned_at_ms: Some(now_epoch_millis()),
-            scanned_files: batch.scanned_files,
-            imported_records,
-            skipped_malformed_lines: batch.skipped_malformed_lines,
-            timed_out: batch.timed_out,
-            aborted_fail_closed: false,
-            last_error: batch
-                .timed_out
-                .then(|| "External CLI usage scan reached its timeout budget".to_string()),
-        };
-        self.set_external_scan_status(status.clone());
-        Ok(status)
-    }
 }
 
 impl super::super::state::State {
@@ -361,7 +265,8 @@ impl super::super::state::State {
             .or_else(|| thread.model_id.clone())
     }
 
-    /// Builds a normalized `NewUsageRecordInput` (`origin = "pamu"`) for one live turn report.
+    /// Builds a normalized `NewUsageRecordInput` for one live turn report, converting upstream
+    /// USD floats into integer nanodollars at the runtime boundary.
     fn build_live_usage_record(
         &self,
         thread_id: Uuid,
@@ -387,26 +292,14 @@ impl super::super::state::State {
         let duration_ms = usage
             .duration_ms
             .or_else(|| Some(now_ms.saturating_sub(started_at).max(0) as u64));
-        let dedup_key = match thread
-            .native_session
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(native_session) => {
-                format!(
-                    "pamu:{}:{native_session}:{turn_id}",
-                    thread.provider.provider
-                )
-            }
-            None => format!("pamu:{}:{turn_id}", thread.instance_id),
-        };
+        let reported_cost_nanodollars = usage
+            .provider_reported_cost_usd
+            .and_then(usd_to_nanodollars);
         NewUsageRecordInput {
-            dedup_key,
-            origin: pamu_provider_api::UsageOrigin::Pamu,
+            turn_id,
             thread_id: Some(thread_id),
+            workspace_id: thread.workspace_id,
             thread_title_snapshot: thread.title,
-            turn_id: Some(turn_id.to_string()),
             instance_id: Some(thread.instance_id),
             provider: thread.provider.provider,
             native_session: thread.native_session,
@@ -419,13 +312,13 @@ impl super::super::state::State {
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
             reasoning_tokens: usage.reasoning_tokens,
-            provider_reported_cost_usd: usage.provider_reported_cost_usd,
+            reported_cost_nanodollars,
         }
     }
 
     /// Triggers at most one cooldown-gated background pricing refresh for an unpriced live turn.
     fn trigger_unpriced_live_refresh(&self, record: &NewUsageRecordInput, now_ms: i64) {
-        if record.provider_reported_cost_usd.is_some() {
+        if record.reported_cost_nanodollars.is_some() {
             return;
         }
         let Some(model_id) = record.model_id.as_deref() else {
@@ -453,9 +346,9 @@ impl super::super::state::State {
         });
     }
 
-    /// Persists one live `ProviderEvent::TurnUsageRecorded` idempotently into `usage_records`
-    /// (`origin = "pamu"`), updates `turns.model_id`, enforces raw bounds, and triggers
-    /// cooldown-gated background pricing refresh when an unpriced model is observed.
+    /// Persists one live `ProviderEvent::TurnUsageRecorded` idempotently into `usage_records`,
+    /// updates `turns.model_id`, enforces raw bounds, and triggers cooldown-gated background pricing
+    /// refresh when an unpriced model is observed.
     pub(in crate::runtime) fn record_live_turn_usage(
         &mut self,
         thread_id: Uuid,

@@ -67,7 +67,7 @@ pub(crate) use self::session_ops::{
 pub(crate) use self::threads::normalize_and_validate_title;
 pub use self::threads::{AUTO_THREAD_TITLE_MAX_CHARS, MAX_THREAD_TITLE_CHARS};
 pub(crate) use self::turns::{FullThreadExportRecord, TurnCheckpoint};
-pub use self::usage::{NewUsageRecordInput, UsageRollupOutcome, UsageScanCursor};
+pub use self::usage::{NewUsageRecordInput, UsageRollupOutcome};
 pub(crate) use self::workspaces::StoredWorkspace;
 
 use self::{

@@ -36,8 +36,8 @@ use crate::{
     terminal::TerminalExitSummaryProvider,
     turn::live::{LiveTurnState, StreamingConfig},
     usage::{
-        ExternalScanStatus, PricingCatalogService, PricingResolver, PricingSyncStatus,
-        RuntimeInstanceFailureSummary, UsagePolicy,
+        PricingCatalogService, PricingResolver, PricingSyncStatus, RuntimeInstanceFailureSummary,
+        UsagePolicy,
     },
     worktrees::{WorktreeExitSummaryProvider, WorktreeRemovalGate},
 };
@@ -91,7 +91,6 @@ pub(super) struct RuntimeInner {
     pub pricing_resolver: StdRwLock<Arc<dyn PricingResolver>>,
     pub pricing_auto_refresh: std::sync::atomic::AtomicBool,
     pub pricing_status: StdRwLock<PricingSyncStatus>,
-    pub scan_status: StdRwLock<ExternalScanStatus>,
     pub instance_probes: StdRwLock<HashMap<String, CachedInstanceProbe>>,
     pub instance_failures: StdRwLock<HashMap<String, RuntimeInstanceFailureSummary>>,
     pub attachments: AttachmentManager,

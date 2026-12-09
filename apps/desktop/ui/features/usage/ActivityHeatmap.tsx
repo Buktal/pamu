@@ -75,7 +75,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
               <div key={week[0]?.date ?? "w"} className="flex flex-col gap-1">
                 {week.map((cell) => {
                   const costLabel = formatUsageUsd(
-                    cell.totalPricedCostUsd,
+                    cell.totalPricedCostNanodollars,
                     cell.costConfidence,
                     unknownLabel,
                   );
