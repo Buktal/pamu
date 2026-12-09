@@ -1,0 +1,1174 @@
+//! Integration tests for Pi adapter baseline capabilities, custom launch_args validation,
+//! model catalog & hot-switching, slash commands, attachments, structured tool/reasoning events,
+//! 4-tier permission enforcement via the real embedded extension, and native session file resume.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use pamu_adapter_pi::PiAdapter;
+use pamu_agent_runtime::{
+    AgentRuntime,
+    model::{CreateThread, TurnStatus},
+};
+use pamu_provider_api::{
+    PermissionMode, PiInstanceConfig, ProviderAdapter, ProviderDriverConfig, ProviderSettings,
+    ProviderStatus, ResolvedRuntimeContext,
+};
+use pamu_runtime_testing::{crash_scenarios, protocol_round_trip, reopen_runtime, send_complete};
+use serde_json::Value;
+use uuid::Uuid;
+
+/// Returns the absolute path to the full-featured Pi RPC Node fixture script.
+fn fixture_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pi-rpc.mjs")
+}
+
+/// Builds `ProviderSettings` targeting the Pi fixture with optional `launch_args`, `custom_models`,
+/// and hydrated runtime environment variables.
+fn pi_settings(
+    launch_args: Option<&str>,
+    custom_models: Vec<String>,
+    env_vars: Vec<(&str, &str)>,
+) -> ProviderSettings {
+    let fixture = fixture_path();
+    ProviderSettings {
+        provider: "pi".into(),
+        instance_id: Some("pi-test".into()),
+        executable_path: None,
+        server_url: None,
+        driver_config: Some(ProviderDriverConfig::Pi(PiInstanceConfig {
+            binary_path: Some(fixture.to_string_lossy().into_owned()),
+            launch_args: launch_args.map(str::to_string),
+            custom_models,
+        })),
+        runtime: ResolvedRuntimeContext {
+            environment: env_vars
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..ResolvedRuntimeContext::default()
+        },
+    }
+}
+
+/// Verifies valid custom `launch_args`, `PiInstanceConfig.binary_path`, and instance `environment`
+/// are forwarded to both `probe()` and `connect()`, while reserved flags are rejected upfront.
+#[tokio::test]
+async fn validates_launch_args_and_forwards_custom_args_and_env() {
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+
+    // 1. Valid launch_args + binary_path + environment succeed in probe().
+    let valid_settings = pi_settings(
+        Some("--provider openrouter --model=anthropic/claude-3.7-sonnet --thinking high --verbose"),
+        vec![],
+        vec![("PAMU_TEST_ENV_MARKER", "env-ok")],
+    );
+    let status = adapter.probe(valid_settings.clone()).await;
+    match status {
+        ProviderStatus::Available { version, .. } => {
+            assert_eq!(version, "1.4.0-env-ok");
+        }
+        ProviderStatus::Unavailable { reason, .. } => {
+            panic!("expected Pi probe to succeed, got unavailable: {reason}");
+        }
+    }
+
+    // 2. Reserved and malformed launch_args are rejected in probe() with structured diagnostics
+    //    and in connect() before spawning Pi.
+    for bad_args in [
+        "--mode text",
+        "--mode=json",
+        "--extension /tmp/evil.js",
+        "-e /tmp/evil.js",
+        "--no-extensions",
+        "-ne",
+        "--session /tmp/other.jsonl",
+        "--no-session",
+        "--continue",
+        "-c",
+        "--resume",
+        "-r",
+        "--print",
+        "-p",
+        "--version",
+        "-v",
+        "--help",
+        "-h",
+        "--provider openrouter",
+        "--model",
+        "-- positional",
+        "unexpected-prompt",
+        "--system-prompt \"unterminated",
+    ] {
+        let bad_settings = pi_settings(Some(bad_args), vec![], vec![]);
+        let probe_status = adapter.probe(bad_settings.clone()).await;
+        match probe_status {
+            ProviderStatus::Unavailable {
+                kind: _,
+                reason,
+                diagnostics,
+            } => {
+                assert!(
+                    !reason.is_empty(),
+                    "expected clear error message for bad launch_args `{bad_args}`"
+                );
+                let items =
+                    diagnostics.expect("expected structured diagnostic for bad launch_args");
+                assert!(
+                    items
+                        .iter()
+                        .any(|item| item.code == "pi_invalid_launch_args"),
+                    "expected pi_invalid_launch_args diagnostic for `{bad_args}`, got {items:?}"
+                );
+            }
+            ProviderStatus::Available { .. } => {
+                panic!("expected probe to reject reserved/invalid launch_args `{bad_args}`");
+            }
+        }
+
+        let connect_result = adapter
+            .connect(pamu_provider_api::SessionContext {
+                workspace: std::env::temp_dir(),
+                settings: bad_settings,
+                native_session: None,
+                permission_mode: PermissionMode::ReadOnly,
+                model_id: None,
+                reasoning_effort: None,
+                workspace_trust: Default::default(),
+            })
+            .await;
+        assert!(
+            connect_result.is_err(),
+            "expected connect() to reject bad launch_args `{bad_args}`"
+        );
+    }
+
+    // 3. Real AgentRuntime forwards validated launch_args and hydrated environment into spawned Pi.
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("runtime.sqlite3");
+    let runtime = AgentRuntime::open(&db, [adapter.clone()]).unwrap();
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: valid_settings.clone(),
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+
+    // Note: create_thread strips runtime.environment (since no resolver is attached), so also verify
+    // launch_args forwarding through AgentRuntime AND environment forwarding through direct connect().
+    let turn = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "inspect-launch",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    let parsed: Value = serde_json::from_str(&turn.response).unwrap();
+    let spawned_args: Vec<&str> = parsed["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(spawned_args.windows(2).any(|w| w == ["--mode", "rpc"]));
+    assert!(
+        spawned_args
+            .windows(2)
+            .any(|w| w == ["--provider", "openrouter"])
+    );
+    assert!(
+        spawned_args
+            .windows(2)
+            .any(|w| w == ["--model", "anthropic/claude-3.7-sonnet"])
+    );
+    assert!(spawned_args.windows(2).any(|w| w == ["--thinking", "high"]));
+    assert!(spawned_args.contains(&"--verbose"));
+    assert_eq!(parsed["permissionMode"].as_str(), Some("read_only"));
+
+    runtime.shutdown().await;
+
+    // Verify hydrated `runtime.environment` reaches the spawned Pi process on connect().
+    let mut session = adapter
+        .connect(pamu_provider_api::SessionContext {
+            workspace: dir.path().into(),
+            settings: valid_settings,
+            native_session: None,
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    let turn_id = Uuid::new_v4();
+    session
+        .commands
+        .send(pamu_provider_api::ProviderCommand::Start {
+            turn_id,
+            input: pamu_provider_api::TurnInput {
+                prompt: "inspect-launch".into(),
+                permission_mode: PermissionMode::Ask,
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    let mut response_text = String::new();
+    while let Some(event) = session.events.recv().await {
+        match event {
+            pamu_provider_api::ProviderEvent::TextDelta { text, .. } => {
+                response_text.push_str(&text);
+            }
+            pamu_provider_api::ProviderEvent::TurnFinished { status, .. } => {
+                assert_eq!(status, TurnStatus::Completed);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let direct: Value = serde_json::from_str(&response_text).unwrap();
+    assert_eq!(direct["envMarker"].as_str(), Some("env-ok"));
+    assert_eq!(direct["permissionMode"].as_str(), Some("ask"));
+    let _ = session
+        .commands
+        .send(pamu_provider_api::ProviderCommand::Shutdown)
+        .await;
+}
+
+/// Verifies Pi advertises baseline capabilities, discovers models (including multi-slash
+/// provider/model IDs, thinking levels, vision, and custom models) and non-skill slash commands
+/// plus synthesized `/compact`, and hot-switches models/thinking levels and `/compact` in-session.
+#[tokio::test]
+async fn discovers_catalog_and_hot_switches_models_and_compact() {
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+    let caps = adapter.description().capabilities;
+    assert!(caps.text_streaming);
+    assert!(caps.tool_progress);
+    assert!(caps.interrupt);
+    assert!(caps.approval);
+    assert!(caps.question);
+    assert!(caps.resume);
+    assert!(caps.image_inline);
+    assert!(!caps.pdf_inline);
+    assert!(caps.max_inline_attachment_bytes.is_some());
+    assert!(caps.max_inline_total_bytes.is_some());
+    assert!(caps.model_catalog);
+    assert!(caps.slash_commands);
+    assert!(caps.hot_switch_model);
+    assert!(!caps.hot_switch_permission);
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("runtime.sqlite3");
+    let runtime = AgentRuntime::open(&db, [adapter.clone()]).unwrap();
+    let settings = pi_settings(
+        None,
+        vec![
+            "custom/local-coder".into(),
+            "anthropic/claude-sonnet-4".into(),
+        ],
+        vec![],
+    );
+
+    // 1. Discover catalog via AgentRuntime::list_provider_catalog.
+    let snapshot = runtime
+        .list_provider_catalog(settings.clone(), dir.path().into(), true)
+        .await
+        .unwrap();
+    assert!(snapshot.error.is_none(), "{:?}", snapshot.error);
+    let model_ids: Vec<&str> = snapshot.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        model_ids,
+        vec![
+            "anthropic/claude-sonnet-4",
+            "openrouter/anthropic/claude-3.7-sonnet",
+            "corp/proxy/google/gemini-2.5-pro",
+            "custom/local-coder",
+        ]
+    );
+    let claude = &snapshot.models[0];
+    assert!(claude.supports_vision);
+    assert_eq!(
+        claude.effort_levels,
+        vec!["off", "minimal", "low", "medium", "high", "xhigh"]
+    );
+    assert_eq!(claude.default_effort.as_deref(), Some("medium"));
+
+    let openrouter = &snapshot.models[1];
+    assert_eq!(
+        openrouter.effort_levels,
+        vec!["off", "low", "medium", "high"]
+    );
+
+    let corp_gemini = &snapshot.models[2];
+    assert!(!corp_gemini.supports_vision);
+    assert!(corp_gemini.effort_levels.is_empty());
+
+    let cmd_names: Vec<&str> = snapshot
+        .slash_commands
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(cmd_names, vec!["compact", "review", "fix"]);
+
+    // 2. Create thread and hot-switch across multi-slash models (including slash in provider!)
+    //    and thinking levels on the same live Pi session without restarting.
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: settings,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: Some("openrouter/anthropic/claude-3.7-sonnet".into()),
+            reasoning_effort: Some("high".into()),
+        })
+        .await
+        .unwrap();
+
+    let first = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "inspect-model",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(first.status, TurnStatus::Completed, "{:?}", first.error);
+    let first_json: Value = serde_json::from_str(&first.response).unwrap();
+    assert_eq!(first_json["provider"].as_str(), Some("openrouter"));
+    assert_eq!(
+        first_json["modelId"].as_str(),
+        Some("anthropic/claude-3.7-sonnet")
+    );
+    assert_eq!(first_json["thinking"].as_str(), Some("high"));
+
+    // Hot-switch to a model whose provider ITSELF contains a slash (`corp/proxy` + `google/gemini-2.5-pro`).
+    let second_id = Uuid::new_v4();
+    let mut sub = runtime.subscribe(thread.id).await.unwrap();
+    runtime
+        .send_turn(
+            thread.id,
+            second_id,
+            pamu_provider_api::TurnInput {
+                prompt: "inspect-model".into(),
+                permission_mode: PermissionMode::ReadOnly,
+                model_id: Some("corp/proxy/google/gemini-2.5-pro".into()),
+                reasoning_effort: None,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    pamu_runtime_testing::next_change(&mut sub, Duration::from_secs(15), |change| {
+        matches!(
+            change,
+            pamu_agent_runtime::model::ThreadChange::TurnState {
+                turn_id,
+                status,
+                ..
+            } if *turn_id == second_id && status.is_terminal()
+        )
+    })
+    .await;
+    let second = runtime
+        .snapshot(thread.id)
+        .await
+        .unwrap()
+        .turns
+        .into_iter()
+        .find(|t| t.id == second_id)
+        .unwrap();
+    assert_eq!(second.status, TurnStatus::Completed, "{:?}", second.error);
+    let second_json: Value = serde_json::from_str(&second.response).unwrap();
+    assert_eq!(second_json["provider"].as_str(), Some("corp/proxy"));
+    assert_eq!(
+        second_json["modelId"].as_str(),
+        Some("google/gemini-2.5-pro")
+    );
+
+    // 3. Execute synthesized `/compact keep API notes` slash command -> Pi RPC `compact`.
+    let compact_turn = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "/compact keep API notes",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(
+        compact_turn.status,
+        TurnStatus::Completed,
+        "{:?}",
+        compact_turn.error
+    );
+    assert!(
+        compact_turn.response.is_empty(),
+        "Pi compaction must emit structured events rather than plain text, got: {}",
+        compact_turn.response
+    );
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Pi streams structured reasoning blocks (deduplicated against `message_end`), tool calls
+/// with incremental command output deltas and exit codes, inline image attachments with path-reference
+/// degradation for non-images, and structured `FailureDetail` on model and RPC errors.
+#[tokio::test]
+async fn streams_reasoning_tool_calls_attachments_and_structured_failures() {
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("runtime.sqlite3");
+    let services = pamu_agent_runtime::RuntimeServices::open(&db, [adapter]).unwrap();
+    let runtime = services.runtime;
+    let settings = pi_settings(None, vec![], vec![]);
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: settings,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+
+    // 1. Streaming reasoning + bash tool call with cumulative partialResult -> non-duplicated output.
+    let rich_turn = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "stream-rich",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(
+        rich_turn.status,
+        TurnStatus::Completed,
+        "{:?}",
+        rich_turn.error
+    );
+    assert_eq!(rich_turn.response, "Done!");
+
+    let reasoning_items: Vec<&str> = rich_turn
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            pamu_agent_runtime::model::TurnItem::Reasoning { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reasoning_items,
+        vec!["First thought."],
+        "expected 1 reasoning item, got {:?}",
+        rich_turn.items
+    );
+
+    let tool_items: Vec<_> = rich_turn
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            pamu_agent_runtime::model::TurnItem::ToolCall {
+                tool_name,
+                tool_kind,
+                command,
+                status,
+                exit_code,
+                output,
+                ..
+            } => Some((
+                tool_name.as_str(),
+                *tool_kind,
+                command.as_deref(),
+                *status,
+                *exit_code,
+                output.as_deref(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tool_items.len(),
+        1,
+        "expected 1 tool call item, got {:?}",
+        rich_turn.items
+    );
+    let (tool_name, tool_kind, command, status, exit_code, output) = tool_items[0];
+    assert_eq!(tool_name, "bash");
+    assert_eq!(tool_kind, pamu_provider_api::ToolKind::Command);
+    assert_eq!(command, Some("echo hello"));
+    assert_eq!(status, pamu_provider_api::ToolCallStatus::Completed);
+    assert_eq!(exit_code, Some(0));
+    assert_eq!(output, Some("line1\nline2\n"));
+
+    // 2. Inline image attachment + non-image path reference attachment.
+    let tiny_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    let staged_img = services
+        .attachments
+        .stage(
+            "pi-attach".into(),
+            None,
+            pamu_agent_runtime::attachments::StageAttachmentInput::InlineBytes {
+                file_name: "pixel.png".into(),
+                mime_type: Some("image/png".into()),
+                data_base64: tiny_png_b64.into(),
+                source: pamu_provider_api::TurnAttachmentSource::Paste,
+            },
+        )
+        .await
+        .unwrap();
+    let txt_path = dir.path().join("notes.txt");
+    std::fs::write(&txt_path, "hello text attachment").unwrap();
+    let staged_txt = services
+        .attachments
+        .stage(
+            "pi-attach".into(),
+            None,
+            pamu_agent_runtime::attachments::StageAttachmentInput::LocalFile {
+                path: txt_path.to_string_lossy().into_owned(),
+                source: pamu_provider_api::TurnAttachmentSource::Picker,
+            },
+        )
+        .await
+        .unwrap();
+
+    let attach_turn_id = Uuid::new_v4();
+    let mut sub = runtime.subscribe(thread.id).await.unwrap();
+    runtime
+        .send_turn(
+            thread.id,
+            attach_turn_id,
+            pamu_provider_api::TurnInput {
+                prompt: "inspect-images".into(),
+                attachments: vec![
+                    pamu_provider_api::TurnAttachmentMeta {
+                        id: staged_img.id,
+                        file_name: staged_img.file_name,
+                        mime_type: staged_img.mime_type,
+                        size_bytes: staged_img.size_bytes,
+                        source: staged_img.source,
+                        delivery: pamu_provider_api::TurnAttachmentDelivery::InlineImage,
+                        claimed_path: None,
+                        thumbnail_data_url: None,
+                    },
+                    pamu_provider_api::TurnAttachmentMeta {
+                        id: staged_txt.id,
+                        file_name: staged_txt.file_name,
+                        mime_type: staged_txt.mime_type,
+                        size_bytes: staged_txt.size_bytes,
+                        source: staged_txt.source,
+                        delivery: pamu_provider_api::TurnAttachmentDelivery::PathReference,
+                        claimed_path: None,
+                        thumbnail_data_url: None,
+                    },
+                ],
+                permission_mode: PermissionMode::ReadOnly,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    pamu_runtime_testing::next_change(&mut sub, Duration::from_secs(15), |change| {
+        matches!(
+            change,
+            pamu_agent_runtime::model::ThreadChange::TurnState {
+                turn_id,
+                status,
+                ..
+            } if *turn_id == attach_turn_id && status.is_terminal()
+        )
+    })
+    .await;
+    let attach_turn = runtime
+        .snapshot(thread.id)
+        .await
+        .unwrap()
+        .turns
+        .into_iter()
+        .find(|t| t.id == attach_turn_id)
+        .unwrap();
+    assert_eq!(
+        attach_turn.status,
+        TurnStatus::Completed,
+        "{:?}",
+        attach_turn.error
+    );
+    let attach_payload: Value = serde_json::from_str(&attach_turn.response).unwrap();
+    let images = attach_payload["images"].as_array().unwrap();
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0]["type"].as_str(), Some("image"));
+    assert_eq!(images[0]["mimeType"].as_str(), Some("image/png"));
+    assert_eq!(images[0]["data"].as_str(), Some(tiny_png_b64));
+    let message = attach_payload["message"].as_str().unwrap();
+    assert!(message.contains("pixel.png"));
+    assert!(message.contains("notes.txt"));
+    assert!(message.contains("(path reference)"));
+
+    // 3. Structured failure on assistant `stopReason: "error"` (401 -> Auth, non-retryable).
+    let auth_fail = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "model-error",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(auth_fail.status, TurnStatus::Failed);
+    let auth_detail = auth_fail
+        .failure
+        .expect("expected structured FailureDetail");
+    assert_eq!(
+        auth_detail.category,
+        pamu_provider_api::FailureCategory::Auth
+    );
+    assert!(!auth_detail.retryable);
+
+    // 4. Structured failure on RPC `prompt` rejection (429 -> RateLimit, retryable).
+    let rate_fail = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "rpc-reject",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(rate_fail.status, TurnStatus::Failed);
+    let rate_detail = rate_fail
+        .failure
+        .expect("expected structured FailureDetail");
+    assert_eq!(
+        rate_detail.category,
+        pamu_provider_api::FailureCategory::RateLimit
+    );
+    assert!(rate_detail.retryable);
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Pi `ProviderCommand::Compact` passes `customInstructions` over RPC and translates
+/// `compaction_start` / `compaction_end` into structured compaction + usage events without `TextDelta`.
+#[tokio::test]
+async fn pi_compact_emits_structured_lifecycle_and_supports_custom_instructions() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = PiAdapter;
+    let mut session = adapter
+        .connect(pamu_provider_api::SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: pi_settings(None, vec![], vec![]),
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    session
+        .commands
+        .send(pamu_provider_api::ProviderCommand::Compact {
+            turn_id,
+            custom_instructions: Some("keep API notes".into()),
+        })
+        .await
+        .unwrap();
+
+    let mut events = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let event = tokio::time::timeout(remaining, session.events.recv())
+            .await
+            .expect("pi compact timed out")
+            .expect("pi session closed prematurely");
+        let done = matches!(event, pamu_provider_api::ProviderEvent::TurnFinished { .. });
+        events.push(event);
+        if done {
+            break;
+        }
+    }
+    let _ = session
+        .commands
+        .send(pamu_provider_api::ProviderCommand::Shutdown)
+        .await;
+
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            pamu_provider_api::ProviderEvent::CompactionStarted {
+                turn_id: id,
+                trigger: pamu_provider_api::CompactionTrigger::Manual
+            } if id == &turn_id
+        )),
+        "expected CompactionStarted, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            pamu_provider_api::ProviderEvent::CompactionCompleted {
+                turn_id: id,
+                summary: Some(summary),
+                usage: Some(pamu_provider_api::ContextUsage {
+                    used_tokens: 11_200,
+                    max_tokens: Some(200_000),
+                }),
+            } if id == &turn_id && summary == "compacted:keep API notes"
+        )),
+        "expected CompactionCompleted with customInstructions summary & usage, got {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, pamu_provider_api::ProviderEvent::TextDelta { .. })),
+        "Pi compaction must not emit plain TextDelta"
+    );
+}
+
+/// Sends a tool invocation through `pi-rpc.mjs`'s real loaded `extension.js`, auto-responding to
+/// any `Interaction::Approval` with `allow_if_prompted`, and returns `(prompted, outcome_json)`.
+async fn run_tool_turn(
+    runtime: &AgentRuntime,
+    thread_id: Uuid,
+    permission_mode: PermissionMode,
+    tool_name: &str,
+    input: Value,
+    allow_if_prompted: bool,
+) -> (bool, Value) {
+    let turn_id = Uuid::new_v4();
+    let mut sub = runtime.subscribe(thread_id).await.unwrap();
+    let prompt = format!(
+        "tool:{}",
+        serde_json::json!({
+            "callId": format!("call-{turn_id}"),
+            "toolName": tool_name,
+            "input": input,
+        })
+    );
+    runtime
+        .send_turn(
+            thread_id,
+            turn_id,
+            pamu_provider_api::TurnInput {
+                prompt,
+                permission_mode,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    let mut prompted = false;
+    let deadline = Duration::from_secs(15);
+    loop {
+        let change = pamu_runtime_testing::next_change(&mut sub, deadline, |c| {
+            matches!(
+                c,
+                pamu_agent_runtime::model::ThreadChange::InteractionOpened { .. }
+                    | pamu_agent_runtime::model::ThreadChange::TurnState { .. }
+            )
+        })
+        .await;
+        match change {
+            pamu_agent_runtime::model::ThreadChange::InteractionOpened { request } => {
+                prompted = true;
+                let pamu_provider_api::Interaction::Approval { options, .. } = request.interaction
+                else {
+                    panic!("expected Approval interaction from Pi extension");
+                };
+                let chosen = if allow_if_prompted {
+                    &options[0].id
+                } else {
+                    &options[1].id
+                };
+                runtime
+                    .respond(
+                        thread_id,
+                        request.id,
+                        pamu_provider_api::InteractionReply::Choose {
+                            option_id: chosen.clone(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            pamu_agent_runtime::model::ThreadChange::TurnState {
+                turn_id: id,
+                status,
+                ..
+            } if id == turn_id && status.is_terminal() => {
+                assert_eq!(status, TurnStatus::Completed);
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    let turn = runtime
+        .snapshot(thread_id)
+        .await
+        .unwrap()
+        .turns
+        .into_iter()
+        .find(|t| t.id == turn_id)
+        .unwrap();
+    let outcome: Value = serde_json::from_str(&turn.response).unwrap();
+    (prompted, outcome)
+}
+
+/// Creates a symlink or Windows directory junction inside `workspace` pointing to `outside_dir`.
+fn create_escape_link(workspace: &Path, outside_dir: &Path) -> Option<PathBuf> {
+    let link = workspace.join("escape-link");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside_dir, &link).ok()?;
+        Some(link)
+    }
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(outside_dir, &link).is_ok() {
+            return Some(link);
+        }
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", link.to_str()?, outside_dir.to_str()?])
+            .status()
+            .ok()?;
+        status.success().then_some(link)
+    }
+}
+
+/// Verifies the embedded `extension.js` enforces all four `PermissionMode` tiers faithfully
+/// (`read_only`, `ask`, `auto_edit`, `full_access`), including workspace boundary & symlink checks.
+#[tokio::test]
+async fn embedded_extension_enforces_all_four_permission_modes() {
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+    let outer = tempfile::tempdir().unwrap();
+    let workspace = outer.path().join("workspace");
+    let outside = outer.path().join("outside");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let escape_link = create_escape_link(&workspace, &outside)
+        .expect("expected symlink or Windows junction to outside dir");
+
+    let db = outer.path().join("runtime.sqlite3");
+    let runtime = AgentRuntime::open(&db, [adapter]).unwrap();
+    let settings = pi_settings(None, vec![], vec![]);
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: workspace.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: settings,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+
+    // 1. ReadOnly: read tools allowed; write/edit/bash hard-blocked WITHOUT prompting.
+    let (prompted, out) = run_tool_turn(
+        &runtime,
+        thread.id,
+        PermissionMode::ReadOnly,
+        "read",
+        serde_json::json!({ "path": "README.md" }),
+        false,
+    )
+    .await;
+    assert!(!prompted);
+    assert_eq!(out["blocked"], false);
+
+    for (tool, input) in [
+        (
+            "write",
+            serde_json::json!({ "path": "a.txt", "content": "x" }),
+        ),
+        ("edit", serde_json::json!({ "path": "a.txt" })),
+        ("bash", serde_json::json!({ "command": "echo hi" })),
+    ] {
+        let (prompted, out) = run_tool_turn(
+            &runtime,
+            thread.id,
+            PermissionMode::ReadOnly,
+            tool,
+            input,
+            true,
+        )
+        .await;
+        assert!(
+            !prompted,
+            "ReadOnly must hard-block {tool} without prompting"
+        );
+        assert_eq!(out["blocked"], true, "ReadOnly must block {tool}");
+    }
+
+    // 2. Ask: read allowed without prompt; write & bash prompt; allow succeeds, deny blocks.
+    let (prompted, out) = run_tool_turn(
+        &runtime,
+        thread.id,
+        PermissionMode::Ask,
+        "grep",
+        serde_json::json!({ "pattern": "foo" }),
+        false,
+    )
+    .await;
+    assert!(!prompted);
+    assert_eq!(out["blocked"], false);
+
+    let (prompted, out) = run_tool_turn(
+        &runtime,
+        thread.id,
+        PermissionMode::Ask,
+        "write",
+        serde_json::json!({ "path": "inside.txt", "content": "ok" }),
+        true,
+    )
+    .await;
+    assert!(prompted);
+    assert_eq!(out["blocked"], false);
+
+    let (prompted, out) = run_tool_turn(
+        &runtime,
+        thread.id,
+        PermissionMode::Ask,
+        "bash",
+        serde_json::json!({ "command": "rm -rf /tmp/x" }),
+        false,
+    )
+    .await;
+    assert!(prompted);
+    assert_eq!(out["blocked"], true);
+
+    // 3. AutoEdit: workspace-scoped write/edit auto-allowed; parent traversal, symlink escape, and bash prompt.
+    let (prompted, out) = run_tool_turn(
+        &runtime,
+        thread.id,
+        PermissionMode::AutoEdit,
+        "write",
+        serde_json::json!({ "path": "src/new_file.rs", "content": "fn main() {}" }),
+        false,
+    )
+    .await;
+    assert!(!prompted, "AutoEdit must auto-allow in-workspace write");
+    assert_eq!(out["blocked"], false);
+
+    let (prompted, out) = run_tool_turn(
+        &runtime,
+        thread.id,
+        PermissionMode::AutoEdit,
+        "edit",
+        serde_json::json!({ "path": "../outside/secret.txt" }),
+        false,
+    )
+    .await;
+    assert!(
+        prompted,
+        "AutoEdit must prompt for outside-workspace traversal"
+    );
+    assert_eq!(out["blocked"], true);
+
+    let escaped_target = escape_link.join("escaped.txt");
+    let (prompted, out) = run_tool_turn(
+        &runtime,
+        thread.id,
+        PermissionMode::AutoEdit,
+        "write",
+        serde_json::json!({ "path": escaped_target.to_string_lossy() }),
+        false,
+    )
+    .await;
+    assert!(
+        prompted,
+        "AutoEdit must prompt when symlink/junction escapes workspace"
+    );
+    assert_eq!(out["blocked"], true);
+
+    let (prompted, out) = run_tool_turn(
+        &runtime,
+        thread.id,
+        PermissionMode::AutoEdit,
+        "bash",
+        serde_json::json!({ "command": "ls" }),
+        true,
+    )
+    .await;
+    assert!(prompted, "AutoEdit must still prompt for bash commands");
+    assert_eq!(out["blocked"], false);
+
+    // 4. FullAccess: write, outside-workspace edit, and bash all run without prompting.
+    for (tool, input) in [
+        (
+            "write",
+            serde_json::json!({ "path": "../outside/ok.txt", "content": "x" }),
+        ),
+        ("bash", serde_json::json!({ "command": "echo full" })),
+    ] {
+        let (prompted, out) = run_tool_turn(
+            &runtime,
+            thread.id,
+            PermissionMode::FullAccess,
+            tool,
+            input,
+            false,
+        )
+        .await;
+        assert!(!prompted, "FullAccess must allow {tool} without prompting");
+        assert_eq!(out["blocked"], false);
+    }
+
+    runtime.shutdown().await;
+}
+
+/// Verifies native session file path persists across mode-switch restarts and full runtime restarts,
+/// and fails clearly if the bound native session file was removed from disk.
+#[tokio::test]
+async fn preserves_native_session_file_across_restarts_and_fails_when_missing() {
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("runtime.sqlite3");
+    let settings = pi_settings(None, vec![], vec![]);
+
+    let runtime = AgentRuntime::open(&db, [adapter.clone()]).unwrap();
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: settings,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+
+    // Turn 1 in ReadOnly binds the native session file.
+    let turn1 = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "inspect-launch",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(turn1.status, TurnStatus::Completed, "{:?}", turn1.error);
+    let p1: Value = serde_json::from_str(&turn1.response).unwrap();
+    assert_eq!(p1["permissionMode"].as_str(), Some("read_only"));
+    assert_eq!(p1["historyCount"].as_u64(), Some(1));
+
+    let bound_session_file = runtime
+        .snapshot(thread.id)
+        .await
+        .unwrap()
+        .thread
+        .native_session
+        .expect("expected native_session file path to be persisted");
+    assert!(Path::new(&bound_session_file).is_file());
+
+    // Turn 2 switches permission mode -> runtime restarts Pi passing `--session <bound_session_file>`.
+    let turn2_id = Uuid::new_v4();
+    let mut sub = runtime.subscribe(thread.id).await.unwrap();
+    runtime
+        .send_turn(
+            thread.id,
+            turn2_id,
+            pamu_provider_api::TurnInput {
+                prompt: "inspect-launch".into(),
+                permission_mode: PermissionMode::FullAccess,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    pamu_runtime_testing::next_change(&mut sub, Duration::from_secs(15), |c| {
+        matches!(
+            c,
+            pamu_agent_runtime::model::ThreadChange::TurnState { turn_id, status, .. }
+                if *turn_id == turn2_id && status.is_terminal()
+        )
+    })
+    .await;
+    let turn2 = runtime
+        .snapshot(thread.id)
+        .await
+        .unwrap()
+        .turns
+        .into_iter()
+        .find(|t| t.id == turn2_id)
+        .unwrap();
+    assert_eq!(turn2.status, TurnStatus::Completed, "{:?}", turn2.error);
+    let p2: Value = serde_json::from_str(&turn2.response).unwrap();
+    assert_eq!(p2["permissionMode"].as_str(), Some("full_access"));
+    assert_eq!(p2["historyCount"].as_u64(), Some(2));
+    runtime.shutdown().await;
+    drop(runtime);
+
+    // Turn 3 after full AgentRuntime restart resumes the same session file.
+    let reopened = reopen_runtime(&db, adapter.clone()).await;
+    let turn3 = send_complete(
+        &reopened,
+        thread.id,
+        Uuid::new_v4(),
+        "inspect-launch",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(turn3.status, TurnStatus::Completed, "{:?}", turn3.error);
+    let p3: Value = serde_json::from_str(&turn3.response).unwrap();
+    assert_eq!(p3["historyCount"].as_u64(), Some(3));
+    reopened.shutdown().await;
+    drop(reopened);
+
+    // Delete the bound session file and verify reconnect fails cleanly instead of silently creating a new file.
+    std::fs::remove_file(&bound_session_file).unwrap();
+    let reopened_missing = reopen_runtime(&db, adapter).await;
+    let turn4 = send_complete(
+        &reopened_missing,
+        thread.id,
+        Uuid::new_v4(),
+        "inspect-launch",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(turn4.status, TurnStatus::Failed);
+    assert!(
+        !Path::new(&bound_session_file).exists(),
+        "missing session file must fail clearly instead of recreating an empty file"
+    );
+    reopened_missing.shutdown().await;
+}
+
+/// Verifies Pi RPC protocol round trip, approval extension, native session resume, and crash recovery.
+#[tokio::test]
+async fn pi_round_trips_rpc_and_resumes_the_session_file() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixture = crate_root.join("tests/fixtures/pi.js");
+    protocol_round_trip(Arc::new(PiAdapter), &fixture).await;
+    crash_scenarios(Arc::new(PiAdapter), &fixture).await;
+}

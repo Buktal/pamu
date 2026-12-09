@@ -1,0 +1,129 @@
+//! Unit tests for Pi lightweight read-only subagent card lifecycle translation.
+
+use pamu_provider_api::{ProviderEvent, SubagentStatus};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::turn::Turn;
+
+/// Verifies Pi `subagent` tool events emit lightweight `SubagentLifecycle` (`has_detailed_stream = false`).
+#[test]
+fn maps_pi_subagent_tool_events_to_lightweight_card_lifecycle() {
+    let turn_id = Uuid::new_v4();
+    let mut turn = Turn::new(turn_id, "p-1".into(), false);
+
+    let started = turn.handle_tool_start(&json!({
+        "toolCallId": "pi-sub-1",
+        "toolName": "subagent",
+        "args": {
+            "agent": "planner",
+            "task": "Outline migration plan"
+        }
+    }));
+    assert!(started.iter().any(|ev| matches!(
+        ev,
+        ProviderEvent::SubagentLifecycle { update, .. }
+            if update.native_subagent_id == "pi-sub-1"
+                && update.name == "planner"
+                && !update.has_detailed_stream
+                && !update.can_cancel
+                && update.status == SubagentStatus::Running
+    )));
+
+    let updated = turn.handle_tool_update(&json!({
+        "toolCallId": "pi-sub-1",
+        "toolName": "subagent",
+        "args": { "agent": "planner", "task": "Outline migration plan" },
+        "partialResult": { "content": [{ "type": "text", "text": "Reviewing modules" }] }
+    }));
+    assert!(updated.iter().any(|ev| matches!(
+        ev,
+        ProviderEvent::SubagentLifecycle { update, .. }
+            if update.current_step_summary.as_deref() == Some("Reviewing modules")
+    )));
+
+    let ended = turn.handle_tool_end(&json!({
+        "toolCallId": "pi-sub-1",
+        "toolName": "subagent",
+        "args": { "agent": "planner", "task": "Outline migration plan" },
+        "isError": false,
+        "result": { "content": [{ "type": "text", "text": "Plan ready" }] }
+    }));
+    assert!(ended.iter().any(|ev| matches!(
+        ev,
+        ProviderEvent::SubagentLifecycle { update, .. }
+            if update.status == SubagentStatus::Completed && !update.has_detailed_stream
+    )));
+}
+
+/// Verifies Pi injects `--no-extensions` before Pamu's own `--extension <approval>` on untrusted
+/// workspaces and omits `--no-extensions` once trusted.
+#[test]
+fn injects_no_extensions_for_untrusted_workspace_while_keeping_pamu_approval_extension() {
+    use std::path::Path;
+
+    let ext = Path::new("/tmp/pamu-pi-approval.js");
+    let untrusted_args = crate::build_pi_connect_args(None, &["--verbose".into()], ext, false);
+    let no_ext_pos = untrusted_args
+        .iter()
+        .position(|a| a == "--no-extensions")
+        .expect("untrusted Pi launch must pass --no-extensions");
+    let pamu_ext_pos = untrusted_args
+        .iter()
+        .position(|a| a == "--extension")
+        .expect("Pi launch must retain Pamu approval --extension");
+    assert!(
+        no_ext_pos < pamu_ext_pos,
+        "--no-extensions must precede Pamu's own --extension flag"
+    );
+
+    let trusted_args = crate::build_pi_connect_args(None, &["--verbose".into()], ext, true);
+    assert!(!trusted_args.iter().any(|a| a == "--no-extensions"));
+    assert!(trusted_args.iter().any(|a| a == "--extension"));
+}
+
+#[test]
+fn pi_message_usage_extracts_disjoint_buckets_ignores_zero_cost_and_parses_rate_limit() {
+    use serde_json::json;
+
+    let msg = json!({
+        "model": "anthropic/claude-sonnet-4",
+        "usage": {
+            "input": 900,
+            "output": 350,
+            "cacheRead": 2000,
+            "cacheWrite": 150,
+            "reasoning": 80,
+            "cost": { "total": 0.031 }
+        }
+    });
+    let report = crate::events::parse_pi_message_usage(&msg).expect("pi usage");
+    assert_eq!(
+        report.model_id.as_deref(),
+        Some("anthropic/claude-sonnet-4")
+    );
+    assert_eq!(report.input_tokens, 900);
+    assert_eq!(report.output_tokens, 350);
+    assert_eq!(report.cache_read_tokens, 2000);
+    assert_eq!(report.cache_write_tokens, 150);
+    assert_eq!(report.reasoning_tokens, 80);
+    assert_eq!(report.provider_reported_cost_usd, Some(0.031));
+
+    let msg_zero = json!({
+        "model": "ollama/qwen3",
+        "usage": { "input": 400, "output": 100, "cost": { "total": 0.0 } }
+    });
+    let report_zero = crate::events::parse_pi_message_usage(&msg_zero).expect("pi zero cost");
+    assert_eq!(report_zero.provider_reported_cost_usd, None);
+
+    let failure = crate::events::build_pi_failure(
+        Some("rate_limit_exceeded".into()),
+        "429 Too Many Requests; retry-after: 30",
+        None,
+    );
+    assert_eq!(
+        failure.category,
+        pamu_provider_api::FailureCategory::RateLimit
+    );
+    assert_eq!(failure.retry_after_ms, Some(30_000));
+}

@@ -1,0 +1,348 @@
+//! Standalone Pi native session forking via isolated file copy and short-lived Pi RPC
+//! (`get_entries` + `fork(entryId)`). Guarantees the source session file is never mutated
+//! and cleans up any staging copy if the RPC fails or times out.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+use pamu_adapter_support::{
+    process::{self, JsonProcess},
+    session::NdjsonChannel,
+};
+use pamu_provider_api::{
+    ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, PermissionMode,
+    ProviderSettings,
+};
+
+use crate::{
+    PERMISSION_MODE_ENV, WORKSPACE_ROOT_ENV,
+    catalog::rpc_request,
+    launch_args::{apply_instance_environment, resolve_settings_launch_args},
+    locate, materialize_extension,
+};
+
+/// Bounded timeout for standalone Pi session fork RPC execution.
+const PI_FORK_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Returns a deterministic native session store identity key for a Pi instance.
+pub(crate) fn continuation_identity(settings: &ProviderSettings) -> String {
+    let custom_dir = settings
+        .runtime
+        .environment
+        .iter()
+        .find(|(key, _)| {
+            key.eq_ignore_ascii_case("PI_CODING_AGENT_DIR")
+                || key.eq_ignore_ascii_case("PI_SESSION_DIR")
+        })
+        .map(|(k, v)| format!("{k}={v}"));
+    match custom_dir {
+        Some(dir) => format!("pi:dir:{dir}"),
+        None => "pi:default".to_string(),
+    }
+}
+
+/// Forks a Pi native session file by copying it into a sibling file and running a short-lived
+/// `pi --mode rpc` `get_entries` + `fork(entryId)` sequence, ensuring zero mutation to the source.
+pub(crate) async fn run_fork_native_session(
+    request: ForkNativeSessionRequest,
+    settings: ProviderSettings,
+) -> Result<ForkNativeSessionResult, NativeSessionOpError> {
+    let source_raw = request.source_native_session.trim();
+    if source_raw.is_empty() {
+        return Err(NativeSessionOpError::NotFound(
+            "源线程缺少有效的 Pi 原生会话文件路径".into(),
+        ));
+    }
+    let source_path = PathBuf::from(source_raw);
+    if !source_path.is_file() {
+        return Err(NativeSessionOpError::NotFound(format!(
+            "Pi 源原生会话文件不存在或无法访问：{}",
+            source_path.display()
+        )));
+    }
+
+    let launch_args =
+        resolve_settings_launch_args(&settings).map_err(NativeSessionOpError::Protocol)?;
+    let cli_path = locate(&settings).map_err(|err| NativeSessionOpError::Io(err.message))?;
+    let extension = materialize_extension().map_err(NativeSessionOpError::Io)?;
+
+    // Copy the source session file to an independent sibling path first so the original is never mutated.
+    let copied_path = build_fork_copy_path(&source_path);
+    fs::copy(&source_path, &copied_path)
+        .map_err(|error| NativeSessionOpError::Io(format!("复制 Pi 会话文件失败：{error}")))?;
+
+    let target_workspace = request
+        .target_workspace
+        .as_deref()
+        .unwrap_or(&request.workspace);
+    let outcome = execute_pi_fork_rpc(
+        &cli_path,
+        &extension,
+        &launch_args,
+        &copied_path,
+        target_workspace,
+        &request,
+        &settings,
+    )
+    .await;
+
+    match outcome {
+        Ok(final_path) => {
+            let canonical_source =
+                dunce::canonicalize(&source_path).unwrap_or_else(|_| source_path.clone());
+            let canonical_final =
+                dunce::canonicalize(&final_path).unwrap_or_else(|_| final_path.clone());
+            let canonical_copy =
+                dunce::canonicalize(&copied_path).unwrap_or_else(|_| copied_path.clone());
+            if canonical_final == canonical_source {
+                let _ = fs::remove_file(&copied_path);
+                return Err(NativeSessionOpError::Protocol(
+                    "Pi 分叉未生成独立的会话文件".into(),
+                ));
+            }
+            // If Pi allocated its own distinct session file during `fork`, clean up our staging copy.
+            if canonical_final != canonical_copy {
+                let _ = fs::remove_file(&copied_path);
+            }
+            let native_session = canonical_final
+                .into_os_string()
+                .into_string()
+                .map_err(|_| NativeSessionOpError::Io("Pi 分叉会话路径无法用 UTF-8 表示".into()))?;
+            Ok(ForkNativeSessionResult {
+                native_session,
+                continuation_identity: Some(continuation_identity(&settings)),
+                title: request.title,
+            })
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&copied_path);
+            Err(error)
+        }
+    }
+}
+
+/// Runs the short-lived Pi RPC session against `copied_path` to invoke `get_entries` and `fork`.
+async fn execute_pi_fork_rpc(
+    cli_path: &Path,
+    extension: &Path,
+    launch_args: &[String],
+    copied_path: &Path,
+    target_workspace: &Path,
+    request: &ForkNativeSessionRequest,
+    settings: &ProviderSettings,
+) -> Result<PathBuf, NativeSessionOpError> {
+    let mut command = process::cli_command(cli_path).map_err(NativeSessionOpError::Io)?;
+    command
+        .args(["--mode", "rpc"])
+        .arg("--session")
+        .arg(copied_path)
+        .args(launch_args);
+    if !launch_args.iter().any(|arg| arg == "--offline") {
+        command.arg("--offline");
+    }
+    command
+        .arg("--extension")
+        .arg(extension)
+        .current_dir(target_workspace);
+    apply_instance_environment(&mut command, settings);
+    let canonical_workspace =
+        dunce::canonicalize(target_workspace).unwrap_or_else(|_| target_workspace.to_path_buf());
+    command
+        .env(PERMISSION_MODE_ENV, PermissionMode::ReadOnly.as_str())
+        .env(WORKSPACE_ROOT_ENV, canonical_workspace);
+
+    let mut channel =
+        NdjsonChannel::new(JsonProcess::spawn(command).map_err(NativeSessionOpError::Io)?);
+
+    let result = timeout(PI_FORK_TIMEOUT, async {
+        let entry_id = resolve_pi_entry_id(&mut channel, request).await?;
+        let mut final_path = copied_path.to_path_buf();
+
+        if let Some(entry_id) = entry_id {
+            let fork_res = rpc_request(
+                &mut channel,
+                json!({ "type": "fork", "entryId": entry_id }),
+                PI_FORK_TIMEOUT,
+                "Pi 会话分叉超时",
+            )
+            .await
+            .map_err(classify_pi_rpc_error)?;
+
+            if let Some(returned_file) = extract_session_file(&fork_res, target_workspace) {
+                final_path = returned_file;
+            } else if let Ok(state) = rpc_request(
+                &mut channel,
+                json!({ "type": "get_state" }),
+                Duration::from_secs(5),
+                "Pi 分叉后查询会话状态超时",
+            )
+            .await
+                && let Some(state_file) = extract_session_file(&state, target_workspace)
+            {
+                final_path = state_file;
+            }
+        }
+
+        if !final_path.is_file() {
+            return Err(NativeSessionOpError::Protocol(format!(
+                "Pi 分叉结果会话文件不存在：{}",
+                final_path.display()
+            )));
+        }
+        Ok(final_path)
+    })
+    .await;
+
+    channel.close().await;
+
+    match result {
+        Ok(inner) => inner,
+        Err(_) => Err(NativeSessionOpError::Timeout("Pi 原生会话分叉超时".into())),
+    }
+}
+
+/// Resolves the Pi tree entry ID for `fork(entryId)` using `up_to_native_ref` or `get_entries`.
+async fn resolve_pi_entry_id(
+    channel: &mut NdjsonChannel,
+    request: &ForkNativeSessionRequest,
+) -> Result<Option<String>, NativeSessionOpError> {
+    if let Some(explicit) = request
+        .up_to_native_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return Ok(Some(explicit.to_string()));
+    }
+
+    let entries_payload = rpc_request(
+        channel,
+        json!({ "type": "get_entries" }),
+        PI_FORK_TIMEOUT,
+        "Pi 查询会话节点超时",
+    )
+    .await
+    .map_err(classify_pi_rpc_error)?;
+
+    let entries = entries_payload
+        .get("entries")
+        .and_then(Value::as_array)
+        .or_else(|| entries_payload.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    if let Some(ordinal) = request.up_to_turn_ordinal {
+        return resolve_entry_for_turn_ordinal(entries, ordinal)
+            .ok_or_else(|| {
+                NativeSessionOpError::NotFound(format!(
+                    "Pi 原生会话中未找到第 {ordinal} 轮对应的节点"
+                ))
+            })
+            .map(Some);
+    }
+
+    // Whole-session fork: select the latest message/entry ID if present; empty sessions keep the copy.
+    let last_id = entries.iter().rev().find_map(extract_entry_id);
+    Ok(last_id)
+}
+
+/// Walks ordered Pi entries to locate the inclusive entry ID for 1-based logical turn `ordinal`.
+fn resolve_entry_for_turn_ordinal(entries: &[Value], ordinal: u32) -> Option<String> {
+    if ordinal == 0 {
+        return None;
+    }
+    let mut current_turn = 0u32;
+    let mut cutoff_id: Option<String> = None;
+
+    for entry in entries {
+        let Some(id) = extract_entry_id(entry) else {
+            continue;
+        };
+        let role = entry
+            .get("role")
+            .or_else(|| entry.get("message").and_then(|m| m.get("role")))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if role.eq_ignore_ascii_case("user") {
+            current_turn += 1;
+            if current_turn > ordinal {
+                break;
+            }
+            if current_turn == ordinal {
+                cutoff_id = Some(id);
+            }
+        } else if role.eq_ignore_ascii_case("assistant") && current_turn == ordinal {
+            cutoff_id = Some(id);
+        }
+    }
+
+    cutoff_id
+}
+
+/// Extracts a trimmed entry identifier from one Pi `get_entries` record.
+fn extract_entry_id(entry: &Value) -> Option<String> {
+    entry
+        .get("id")
+        .or_else(|| entry.get("entryId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Extracts a resolved `sessionFile` path from a Pi RPC response payload.
+fn extract_session_file(value: &Value, workspace: &Path) -> Option<PathBuf> {
+    let raw = value
+        .get("sessionFile")
+        .or_else(|| value.get("session_file"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let path = PathBuf::from(raw);
+    if path.is_absolute() {
+        Some(path)
+    } else {
+        Some(workspace.join(path))
+    }
+}
+
+/// Builds a collision-free sibling `.jsonl` path for staging an isolated Pi session fork.
+fn build_fork_copy_path(source: &Path) -> PathBuf {
+    let stem = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("pi-session");
+    let ext = source
+        .extension()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("jsonl");
+    let suffix = &Uuid::new_v4().simple().to_string()[..8];
+    let filename = format!("{stem}-fork-{suffix}.{ext}");
+    match source.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(filename),
+        _ => PathBuf::from(filename),
+    }
+}
+
+/// Maps Pi RPC failure strings onto typed `NativeSessionOpError` variants.
+fn classify_pi_rpc_error(message: String) -> NativeSessionOpError {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("not found") || lower.contains("unknown entry") {
+        NativeSessionOpError::NotFound(message)
+    } else if lower.contains("unsupported") || lower.contains("unknown command") {
+        NativeSessionOpError::Unsupported
+    } else if lower.contains("超时") || lower.contains("timed out") {
+        NativeSessionOpError::Timeout(message)
+    } else {
+        NativeSessionOpError::Protocol(message)
+    }
+}
