@@ -1,0 +1,87 @@
+/**
+ * Pure keyboard shortcut policy and safe external web-link validation for integrated terminal viewports.
+ * Preserves CJK IME composition safety, bubbles shell-level shortcuts out of xterm.js, and maps
+ * Ctrl/Cmd+C (copy vs SIGINT) and Ctrl/Cmd+V (single paste) consistently across platforms.
+ */
+import type { HostPlatform } from "@pamu/contracts";
+import { classifyExternalUrl } from "@/lib/externalUrl";
+import {
+  getTerminalBubbledShortcuts,
+  isImeComposing,
+  isModKeyPressed,
+  matchAppShortcut,
+} from "@/lib/shortcuts";
+
+export interface TerminalKeyDecision {
+  allowXterm: boolean;
+  preventDefault: boolean;
+  action: "none" | "copy" | "paste" | "bubble-app-shortcut";
+}
+
+// Evaluates keyboard events inside xterm.js for IME safety, app shortcut bubbling, Ctrl+C copy/SIGINT, and single Ctrl+V paste.
+export function evaluateTerminalKeyEvent(params: {
+  event: KeyboardEvent;
+  platform: HostPlatform;
+  hasSelection: boolean;
+}): TerminalKeyDecision {
+  const { event, platform, hasSelection } = params;
+  if (isImeComposing(event)) {
+    return { allowXterm: true, preventDefault: false, action: "none" };
+  }
+
+  // Only intercept custom actions on keydown; let keyup/keypress follow without duplicating clipboard calls.
+  const isKeyDown = event.type === "keydown";
+  const matchedAppShortcut = matchAppShortcut(event, platform);
+  if (
+    matchedAppShortcut &&
+    getTerminalBubbledShortcuts().has(matchedAppShortcut)
+  ) {
+    return {
+      allowXterm: false,
+      preventDefault: false,
+      action: "bubble-app-shortcut",
+    };
+  }
+
+  const modPressed = isModKeyPressed(event, platform);
+  const key = event.key.toLowerCase();
+
+  // Ctrl+C (or Cmd+C on macOS, or Ctrl+Shift+C): copy when text is selected, otherwise send SIGINT (\x03).
+  if (modPressed && !event.altKey && key === "c") {
+    if (event.shiftKey || hasSelection) {
+      return {
+        allowXterm: false,
+        preventDefault: true,
+        action: isKeyDown && hasSelection ? "copy" : "none",
+      };
+    }
+    return { allowXterm: true, preventDefault: false, action: "none" };
+  }
+
+  // Ctrl+V (or Cmd+V on macOS, or Ctrl+Shift+V): suppress duplicate native paste and paste once via clipboard API.
+  if (modPressed && !event.altKey && key === "v") {
+    return {
+      allowXterm: false,
+      preventDefault: true,
+      action: isKeyDown ? "paste" : "none",
+    };
+  }
+
+  return { allowXterm: true, preventDefault: false, action: "none" };
+}
+
+// Routes clicked HTTP/HTTPS terminal links strictly through Pamu's validated external URL opener.
+export async function openTerminalWebLink(
+  uri: string,
+  openUrl: (validatedUrl: string) => Promise<void>,
+): Promise<boolean> {
+  const classified = classifyExternalUrl(uri);
+  if (
+    classified.kind !== "allowed" ||
+    (classified.protocol !== "http:" && classified.protocol !== "https:")
+  ) {
+    return false;
+  }
+  await openUrl(classified.url);
+  return true;
+}
