@@ -1,0 +1,768 @@
+//! Integration tests for thread organization operations:
+//! rename validation and title locking, pin/unpin ordering, delete impact previews,
+//! and safe hard deletion of both idle and in-flight/pending-approval threads with page reclamation.
+
+mod common;
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use pamu_agent_runtime::{
+    AgentRuntime, MAX_THREAD_TITLE_CHARS, RuntimeError, ThreadSearchQuery, ThreadSubscription,
+    model::{
+        ArchivedThreadSort, ArchivedThreadsQuery, Interaction, InteractionOption,
+        InteractionRequest, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
+        ProviderSettings, ProviderStatus, ThreadChange, ThreadEvent, TurnStatus,
+    },
+};
+use pamu_provider_api::{
+    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
+    SessionContext,
+};
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+use common::new_thread;
+
+/// Configurable provider fixture recording interrupt/shutdown signals and holding turns open on demand.
+struct OrgFixtureAdapter {
+    id: &'static str,
+    interrupt_signals: Arc<AtomicUsize>,
+    shutdown_signals: Arc<AtomicUsize>,
+}
+
+impl OrgFixtureAdapter {
+    /// Creates a new organization fixture adapter with zeroed lifecycle counters.
+    fn new(id: &'static str) -> Self {
+        Self {
+            id,
+            interrupt_signals: Arc::new(AtomicUsize::new(0)),
+            shutdown_signals: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+}
+
+impl ProviderAdapter for OrgFixtureAdapter {
+    fn description(&self) -> ProviderDescription {
+        ProviderDescription {
+            id: self.id,
+            name: "Org Fixture",
+            supports_server_url: false,
+            capabilities: ProviderCapabilities {
+                text_streaming: true,
+                interrupt: true,
+                approval: true,
+                question: true,
+                resume: true,
+                ..ProviderCapabilities::default()
+            },
+        }
+    }
+
+    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        Box::pin(async {
+            ProviderStatus::available(
+                "1.0.0",
+                None,
+                ProviderAuthStatus::Authenticated {
+                    label: Some("Fixture".into()),
+                    account: None,
+                },
+            )
+        })
+    }
+
+    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+        let interrupt_signals = Arc::clone(&self.interrupt_signals);
+        let shutdown_signals = Arc::clone(&self.shutdown_signals);
+        Box::pin(async move {
+            let (commands, mut input) = mpsc::channel(16);
+            let (output, events) = mpsc::channel(32);
+            tokio::spawn(async move {
+                while let Some(command) = input.recv().await {
+                    match command {
+                        ProviderCommand::Start { turn_id, input } => {
+                            let prompt = input.prompt;
+                            let _ = output
+                                .send(ProviderEvent::SessionBound {
+                                    turn_id,
+                                    native_session: "native-org-session".into(),
+                                })
+                                .await;
+                            let _ = output.send(ProviderEvent::TurnStarted { turn_id }).await;
+                            if prompt == "hold-with-approval" {
+                                let _ = output
+                                    .send(ProviderEvent::InteractionOpened {
+                                        request: InteractionRequest {
+                                            id: Uuid::new_v4(),
+                                            turn_id,
+                                            subagent_origin: None,
+                                            interaction: Interaction::Approval {
+                                                title: "Delete temp files".into(),
+                                                detail: "rm -rf /tmp/demo".into(),
+                                                options: vec![InteractionOption {
+                                                    id: "allow".into(),
+                                                    label: "Allow".into(),
+                                                    description: None,
+                                                }],
+                                            },
+                                        },
+                                    })
+                                    .await;
+                                continue;
+                            }
+                            let reply = if prompt.starts_with("bulk:") {
+                                "payload-block-".repeat(800)
+                            } else {
+                                format!("echo:{prompt}")
+                            };
+                            let _ = output
+                                .send(ProviderEvent::TextDelta {
+                                    turn_id,
+                                    text: reply,
+                                })
+                                .await;
+                            let _ = output
+                                .send(ProviderEvent::TurnFinished {
+                                    turn_id,
+                                    status: TurnStatus::Completed,
+                                    error: None,
+                                    failure: None,
+                                })
+                                .await;
+                        }
+                        ProviderCommand::Interrupt { turn_id } => {
+                            interrupt_signals.fetch_add(1, Ordering::AcqRel);
+                            let _ = output
+                                .send(ProviderEvent::TurnFinished {
+                                    turn_id,
+                                    status: TurnStatus::Interrupted,
+                                    error: None,
+                                    failure: None,
+                                })
+                                .await;
+                        }
+                        ProviderCommand::Respond { .. }
+                        | ProviderCommand::Compact { .. }
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::InjectHistory { .. } => {}
+                        ProviderCommand::Shutdown => {
+                            shutdown_signals.fetch_add(1, Ordering::AcqRel);
+                            break;
+                        }
+                    }
+                }
+            });
+            Ok(ProviderSession { commands, events })
+        })
+    }
+}
+
+/// Receives the next live `ThreadEvent` within a bounded test timeout.
+async fn recv_event(sub: &mut ThreadSubscription) -> ThreadEvent {
+    tokio::time::timeout(Duration::from_secs(3), sub.events.recv())
+        .await
+        .expect("timed out waiting for thread event")
+        .expect("subscription channel closed unexpectedly")
+}
+
+/// Verifies rename validation boundaries (empty, 120-char cap, 121-char rejection) and title lock protection.
+#[tokio::test]
+async fn renames_thread_with_validation_title_lock_and_fts_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("repo");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-rename"));
+    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [adapter]).unwrap();
+
+    let thread_id = new_thread(&runtime, &workspace, "org-rename").await;
+    let mut sub = runtime.subscribe(thread_id).await.unwrap();
+
+    // Blank / whitespace-only titles are rejected cleanly.
+    let err_empty = runtime
+        .rename_thread(thread_id, "   \n\t  ".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_empty,
+        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::EmptyThreadTitle)
+    ));
+
+    // Exact 120-character title succeeds; 121-character title is rejected.
+    let exact_120 = "字".repeat(MAX_THREAD_TITLE_CHARS);
+    let renamed_120 = runtime
+        .rename_thread(thread_id, format!("  {exact_120}  "))
+        .await
+        .unwrap();
+    assert_eq!(renamed_120.title.as_deref(), Some(exact_120.as_str()));
+    assert!(renamed_120.title_locked);
+
+    let over_120 = "字".repeat(MAX_THREAD_TITLE_CHARS + 1);
+    let err_long = runtime
+        .rename_thread(thread_id, over_120)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_long,
+        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::ThreadTitleTooLong)
+    ));
+
+    // Broadcasted metadata event carries updated title and lock state.
+    let event = recv_event(&mut sub).await;
+    assert!(matches!(
+        event.change,
+        ThreadChange::ThreadMetadataUpdated {
+            title: Some(ref t),
+            title_locked: true,
+            pinned_at: None,
+            archived_at: None,
+            ..
+        } if t == &exact_120
+    ));
+
+    // Rename to a distinct custom title, then send a first turn and confirm auto-title does NOT overwrite it.
+    let locked = runtime
+        .rename_thread(thread_id, "自定义核心架构讨论".into())
+        .await
+        .unwrap();
+    assert_eq!(locked.title.as_deref(), Some("自定义核心架构讨论"));
+    assert!(locked.title_locked);
+
+    let turn_id = Uuid::new_v4();
+    runtime
+        .send(thread_id, turn_id, "首条消息不应覆盖手动标题".into())
+        .await
+        .unwrap();
+    loop {
+        if let ThreadChange::TurnState {
+            status: TurnStatus::Completed,
+            ..
+        } = recv_event(&mut sub).await.change
+        {
+            break;
+        }
+    }
+
+    let snapshot = runtime.snapshot(thread_id).await.unwrap();
+    assert_eq!(snapshot.thread.title.as_deref(), Some("自定义核心架构讨论"));
+    assert!(snapshot.thread.title_locked);
+    assert_eq!(
+        snapshot.thread.native_session.as_deref(),
+        Some("native-org-session")
+    );
+
+    // FTS5 index reflects the renamed title and turn content.
+    let fts_res = runtime
+        .search_threads(ThreadSearchQuery {
+            query: "核心架构".into(),
+            workspace_id: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        fts_res.hits.iter().map(|h| h.thread_id).collect::<Vec<_>>(),
+        vec![thread_id]
+    );
+}
+
+/// Verifies pin/unpin ordering (pinned first by most recently pinned, then unpinned by updated_at DESC)
+/// and rejects pinning an archived thread.
+#[tokio::test]
+async fn orders_pinned_threads_first_and_rejects_pinning_archived_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("repo");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-pin"));
+    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [adapter]).unwrap();
+
+    let t1_id = new_thread(&runtime, &workspace, "org-pin").await;
+    let t1_updated = runtime.snapshot(t1_id).await.unwrap().thread.updated_at;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let t2_id = new_thread(&runtime, &workspace, "org-pin").await;
+    let t2_updated = runtime.snapshot(t2_id).await.unwrap().thread.updated_at;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let t3_id = new_thread(&runtime, &workspace, "org-pin").await;
+
+    // Default unpinned order: most recently updated first (t3, t2, t1).
+    let initial: Vec<Uuid> = runtime
+        .threads()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(initial, vec![t3_id, t2_id, t1_id]);
+
+    // Pin t1 first, then pin t2 later -> t2 (most recently pinned) -> t1 -> t3 (unpinned).
+    let pinned_t1 = runtime.set_thread_pinned(t1_id, true).await.unwrap();
+    assert!(pinned_t1.pinned_at.is_some());
+    assert_eq!(pinned_t1.updated_at, t1_updated);
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let pinned_t2 = runtime.set_thread_pinned(t2_id, true).await.unwrap();
+    assert!(pinned_t2.pinned_at.unwrap() >= pinned_t1.pinned_at.unwrap());
+
+    let pinned_order: Vec<Uuid> = runtime
+        .threads()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(pinned_order, vec![t2_id, t1_id, t3_id]);
+
+    // Unpinning t2 returns it below pinned t1 and preserves recency relative to t3 (t1, t3, t2).
+    let unpinned_t2 = runtime.set_thread_pinned(t2_id, false).await.unwrap();
+    assert_eq!(unpinned_t2.pinned_at, None);
+    assert_eq!(unpinned_t2.updated_at, t2_updated);
+    let after_unpin: Vec<Uuid> = runtime
+        .threads()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(after_unpin, vec![t1_id, t3_id, t2_id]);
+
+    // Archive t3 through the public interface and confirm pinning it is rejected.
+    runtime.archive_thread(t3_id).await.unwrap();
+    let pin_err = runtime.set_thread_pinned(t3_id, true).await.unwrap_err();
+    assert!(matches!(
+        pin_err,
+        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::ArchivedThreadCannotPin)
+    ));
+    // Active thread list excludes archived t3.
+    let active_ids: Vec<Uuid> = runtime
+        .threads()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(active_ids, vec![t1_id, t2_id]);
+}
+
+/// Verifies delete preview and hard delete of an idle populated thread cascade-cleans local records,
+/// preserves sibling threads, clears FTS5 entries, and reclaims SQLite pages via `incremental_vacuum`.
+#[tokio::test]
+async fn previews_and_hard_deletes_idle_thread_reclaiming_sqlite_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("repo");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-del"));
+    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [adapter]).unwrap();
+
+    let victim_id = new_thread(&runtime, &workspace, "org-del").await;
+    let survivor_id = new_thread(&runtime, &workspace, "org-del").await;
+    runtime
+        .rename_thread(victim_id, "待删除大型会话".into())
+        .await
+        .unwrap();
+    let mut sub = runtime.subscribe(victim_id).await.unwrap();
+
+    // Populate several bulk turns so SQLite allocates enough pages to measurably reclaim on delete.
+    for index in 0..8 {
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send(victim_id, turn_id, format!("bulk:{index}"))
+            .await
+            .unwrap();
+        loop {
+            if let ThreadChange::TurnState {
+                status: TurnStatus::Completed,
+                ..
+            } = recv_event(&mut sub).await.change
+            {
+                break;
+            }
+        }
+    }
+    drop(sub);
+
+    let preview = runtime.preview_thread_delete(victim_id).await.unwrap();
+    assert_eq!(preview.thread_id, victim_id);
+    assert_eq!(preview.thread_title.as_deref(), Some("待删除大型会话"));
+    assert_eq!(preview.local_turn_count, 8);
+    assert!(!preview.has_active_turn);
+    assert_eq!(preview.pending_interaction_count, 0);
+    assert!(preview.has_native_session);
+    assert!(!preview.is_archived);
+
+    let quota_before = runtime.storage_quota_status().await.unwrap();
+
+    let result = runtime.delete_thread(victim_id).await.unwrap();
+    assert_eq!(result.thread_id, victim_id);
+    assert!(!result.stopped_active_turn);
+    assert_eq!(result.closed_pending_interactions, 0);
+    assert!(
+        result.reclaimed_pages > 0,
+        "expected incremental_vacuum to reclaim freed pages after deleting populated thread"
+    );
+
+    let quota_after = runtime.storage_quota_status().await.unwrap();
+    assert!(quota_after.total_file_bytes < quota_before.total_file_bytes);
+    assert_eq!(quota_after.reclaimable_bytes, 0);
+
+    // Victim is completely gone from threads, turns, turn_items, and FTS5, while survivor remains intact.
+    assert!(matches!(
+        runtime.snapshot(victim_id).await,
+        Err(RuntimeError::Core(
+            pamu_agent_runtime::RuntimeCoreError::ThreadNotFound
+        ))
+    ));
+    let remaining = runtime.threads().await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, survivor_id);
+
+    let title_hits = runtime
+        .search_threads(ThreadSearchQuery {
+            query: "待删除大型会话".into(),
+            workspace_id: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert!(title_hits.hits.is_empty());
+    let body_hits = runtime
+        .search_threads(ThreadSearchQuery {
+            query: "payload-block".into(),
+            workspace_id: None,
+            limit: None,
+        })
+        .await
+        .unwrap();
+    assert!(body_hits.hits.is_empty());
+}
+
+/// Verifies deleting a thread with an active turn and pending approval stops the turn,
+/// shuts down the provider session cleanly, closes interactions, and removes all local records.
+#[tokio::test]
+async fn hard_deletes_running_thread_with_pending_approval_and_reclaims_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("repo");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let adapter = Arc::new(OrgFixtureAdapter::new("org-live"));
+    let interrupt_signals = Arc::clone(&adapter.interrupt_signals);
+    let shutdown_signals = Arc::clone(&adapter.shutdown_signals);
+    let provider: Arc<dyn ProviderAdapter> = adapter;
+    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [provider]).unwrap();
+
+    let thread_id = new_thread(&runtime, &workspace, "org-live").await;
+    let mut sub = runtime.subscribe(thread_id).await.unwrap();
+
+    let turn_id = Uuid::new_v4();
+    runtime
+        .send(thread_id, turn_id, "hold-with-approval".into())
+        .await
+        .unwrap();
+    loop {
+        if matches!(
+            recv_event(&mut sub).await.change,
+            ThreadChange::InteractionOpened { .. }
+        ) {
+            break;
+        }
+    }
+
+    let preview = runtime.preview_thread_delete(thread_id).await.unwrap();
+    assert!(preview.has_active_turn);
+    assert_eq!(preview.pending_interaction_count, 1);
+    assert!(preview.has_native_session);
+    assert_eq!(preview.local_turn_count, 1);
+
+    let result = runtime.delete_thread(thread_id).await.unwrap();
+    assert!(result.stopped_active_turn);
+    assert_eq!(result.closed_pending_interactions, 1);
+    assert!(interrupt_signals.load(Ordering::Acquire) >= 1);
+    assert_eq!(shutdown_signals.load(Ordering::Acquire), 1);
+
+    // Live connection, exit summary, and SQLite records are all completely cleared.
+    let exit_summary = runtime.exit_summary().await;
+    assert!(!exit_summary.has_pending_work());
+    assert!(matches!(
+        runtime.snapshot(thread_id).await,
+        Err(RuntimeError::Core(
+            pamu_agent_runtime::RuntimeCoreError::ThreadNotFound
+        ))
+    ));
+    assert!(runtime.threads().await.unwrap().is_empty());
+}
+
+/// Verifies archive rejects threads with active turns or pending interactions,
+/// auto-unpins idle threads, enforces read-only send protection, and restores cleanly.
+#[tokio::test]
+async fn archives_idle_thread_with_auto_unpin_readonly_guard_and_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("repo");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let adapter = Arc::new(OrgFixtureAdapter::new("org-archive"));
+    let shutdown_signals = Arc::clone(&adapter.shutdown_signals);
+    let provider: Arc<dyn ProviderAdapter> = adapter;
+    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [provider]).unwrap();
+
+    let thread_id = new_thread(&runtime, &workspace, "org-archive").await;
+    runtime
+        .rename_thread(thread_id, "归档生命周期测试".into())
+        .await
+        .unwrap();
+    let pinned = runtime.set_thread_pinned(thread_id, true).await.unwrap();
+    assert!(pinned.pinned_at.is_some());
+
+    let mut sub = runtime.subscribe(thread_id).await.unwrap();
+
+    // Start a turn that pauses on a pending approval interaction.
+    let active_turn_id = Uuid::new_v4();
+    runtime
+        .send(thread_id, active_turn_id, "hold-with-approval".into())
+        .await
+        .unwrap();
+    loop {
+        if matches!(
+            recv_event(&mut sub).await.change,
+            ThreadChange::InteractionOpened { .. }
+        ) {
+            break;
+        }
+    }
+
+    // Archiving while an active turn / pending interaction exists is rejected.
+    let busy_err = runtime.archive_thread(thread_id).await.unwrap_err();
+    assert!(matches!(
+        busy_err,
+        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::ActiveTurnCannotArchive)
+    ));
+
+    // Interrupt the turn and wait until it reaches terminal Interrupted state.
+    runtime.interrupt(thread_id, active_turn_id).await.unwrap();
+    loop {
+        if let ThreadChange::TurnState { status, .. } = recv_event(&mut sub).await.change
+            && status.is_terminal()
+        {
+            break;
+        }
+    }
+
+    // Now archiving succeeds: sets archived_at, clears pinned_at, shuts down idle connection, and broadcasts update.
+    let archived = runtime.archive_thread(thread_id).await.unwrap();
+    assert!(archived.archived_at.is_some());
+    assert_eq!(archived.pinned_at, None);
+    assert!(shutdown_signals.load(Ordering::Acquire) >= 1);
+
+    // Active thread list excludes the archived thread.
+    assert!(runtime.threads().await.unwrap().is_empty());
+
+    // Snapshot remains readable for read-only viewing.
+    let snapshot = runtime.snapshot(thread_id).await.unwrap();
+    assert!(snapshot.thread.archived_at.is_some());
+    assert_eq!(snapshot.turns.len(), 1);
+
+    // Archived thread rejects sending new turns (and retrying failed turns) and rejects pinning.
+    let send_err = runtime
+        .send(thread_id, Uuid::new_v4(), "should fail".into())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        send_err,
+        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::ArchivedThreadReadOnly)
+    ));
+
+    let pin_err = runtime
+        .set_thread_pinned(thread_id, true)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        pin_err,
+        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::ArchivedThreadCannotPin)
+    ));
+
+    // Restoring clears archived_at, returns the thread to active list, and re-enables sending.
+    let restored = runtime.restore_thread(thread_id).await.unwrap();
+    assert_eq!(restored.archived_at, None);
+    assert_eq!(restored.pinned_at, None);
+    let active = runtime.threads().await.unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].id, thread_id);
+
+    let follow_up_id = Uuid::new_v4();
+    runtime
+        .send(thread_id, follow_up_id, "after-restore".into())
+        .await
+        .unwrap();
+    loop {
+        if let ThreadChange::TurnState {
+            turn_id,
+            status: TurnStatus::Completed,
+            ..
+        } = recv_event(&mut sub).await.change
+            && turn_id == follow_up_id
+        {
+            break;
+        }
+    }
+}
+
+/// Verifies archived thread query/sort/filter, workspace removal protection while archived threads remain,
+/// batch delete impact preview, and batch hard deletion with SQLite page reclamation.
+#[tokio::test]
+async fn filters_archived_threads_blocks_workspace_removal_and_batch_deletes_with_reclaim() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws_a = dir.path().join("alpha");
+    let ws_b = dir.path().join("beta");
+    std::fs::create_dir_all(&ws_a).unwrap();
+    std::fs::create_dir_all(&ws_b).unwrap();
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(OrgFixtureAdapter::new("org-batch"));
+    let runtime = AgentRuntime::open(&dir.path().join("agent.sqlite3"), [adapter]).unwrap();
+
+    let t1 = new_thread(&runtime, &ws_a, "org-batch").await;
+    tokio::time::sleep(Duration::from_millis(8)).await;
+    let t2 = new_thread(&runtime, &ws_a, "org-batch").await;
+    tokio::time::sleep(Duration::from_millis(8)).await;
+    let t3 = new_thread(&runtime, &ws_b, "org-batch").await;
+    let t_active = new_thread(&runtime, &ws_b, "org-batch").await;
+
+    runtime
+        .rename_thread(t1, "支付接口排查".into())
+        .await
+        .unwrap();
+    runtime
+        .rename_thread(t2, "前端样式修复".into())
+        .await
+        .unwrap();
+    runtime
+        .rename_thread(t3, "支付回调日志".into())
+        .await
+        .unwrap();
+
+    // Send bulk turns on t1 (newest updatedAt, oldest createdAt) so updatedAt vs createdAt order diverges
+    // and SQLite allocates enough pages to measurably reclaim on batch delete.
+    let mut sub1 = runtime.subscribe(t1).await.unwrap();
+    for idx in 0..6 {
+        let tid = Uuid::new_v4();
+        runtime
+            .send(t1, tid, format!("bulk:archive-{idx}"))
+            .await
+            .unwrap();
+        loop {
+            if let ThreadChange::TurnState {
+                turn_id,
+                status: TurnStatus::Completed,
+                ..
+            } = recv_event(&mut sub1).await.change
+                && turn_id == tid
+            {
+                break;
+            }
+        }
+    }
+    drop(sub1);
+
+    runtime.archive_thread(t1).await.unwrap();
+    runtime.archive_thread(t2).await.unwrap();
+    runtime.archive_thread(t3).await.unwrap();
+
+    let workspaces = runtime.workspaces().await.unwrap();
+    let ws_a_id = workspaces.iter().find(|w| w.name == "alpha").unwrap().id;
+    let ws_b_id = workspaces.iter().find(|w| w.name == "beta").unwrap().id;
+
+    // Workspace alpha has zero active threads, yet still holds archived threads -> removal MUST fail.
+    let remove_err = runtime.remove_workspace(ws_a_id).await.unwrap_err();
+    assert!(matches!(
+        remove_err,
+        RuntimeError::Core(pamu_agent_runtime::RuntimeCoreError::WorkspaceHasThreads)
+    ));
+
+    // Default sort (UpdatedAt DESC): t1 was updated most recently via bulk turns.
+    let by_updated = runtime
+        .list_archived_threads(ArchivedThreadsQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(by_updated.len(), 3);
+    assert_eq!(by_updated[0].id, t1);
+
+    // CreatedAt DESC: t3 was created last, then t2, then t1.
+    let by_created = runtime
+        .list_archived_threads(ArchivedThreadsQuery {
+            workspace_id: None,
+            query: None,
+            sort: ArchivedThreadSort::CreatedAt,
+        })
+        .await
+        .unwrap();
+    let created_ids: Vec<Uuid> = by_created.into_iter().map(|t| t.id).collect();
+    assert_eq!(created_ids, vec![t3, t2, t1]);
+
+    // Filter by workspace alpha.
+    let alpha_only = runtime
+        .list_archived_threads(ArchivedThreadsQuery {
+            workspace_id: Some(ws_a_id),
+            query: None,
+            sort: ArchivedThreadSort::UpdatedAt,
+        })
+        .await
+        .unwrap();
+    let alpha_ids: Vec<Uuid> = alpha_only.into_iter().map(|t| t.id).collect();
+    assert_eq!(alpha_ids, vec![t1, t2]);
+
+    // Filter by CJK keyword across workspaces.
+    let keyword_hits = runtime
+        .list_archived_threads(ArchivedThreadsQuery {
+            workspace_id: None,
+            query: Some("支付".into()),
+            sort: ArchivedThreadSort::CreatedAt,
+        })
+        .await
+        .unwrap();
+    let keyword_ids: Vec<Uuid> = keyword_hits.into_iter().map(|t| t.id).collect();
+    assert_eq!(keyword_ids, vec![t3, t1]);
+
+    // Preview batch delete impact for alpha's archived threads.
+    let preview = runtime
+        .preview_batch_thread_delete(vec![t1, t2, t1])
+        .await
+        .unwrap();
+    assert_eq!(preview.thread_count, 2);
+    assert_eq!(preview.total_local_turn_count, 6);
+    assert_eq!(preview.native_session_count, 1);
+    assert_eq!(preview.active_turn_count, 0);
+    assert_eq!(preview.pending_interaction_count, 0);
+
+    let quota_before = runtime.storage_quota_status().await.unwrap();
+
+    // Batch delete t1, t2, plus an active thread (must be skipped) and unknown ID (must be skipped).
+    let missing_id = Uuid::new_v4();
+    let batch_result = runtime
+        .delete_archived_threads(vec![t1, t2, t_active, missing_id])
+        .await
+        .unwrap();
+    assert_eq!(batch_result.deleted_thread_ids, vec![t1, t2]);
+    assert_eq!(batch_result.skipped_thread_ids, vec![t_active, missing_id]);
+    assert!(
+        batch_result.reclaimed_pages > 0,
+        "expected incremental_vacuum to reclaim pages after batch delete"
+    );
+
+    let quota_after = runtime.storage_quota_status().await.unwrap();
+    assert!(quota_after.total_file_bytes < quota_before.total_file_bytes);
+    assert_eq!(quota_after.reclaimable_bytes, 0);
+
+    // Active sibling in beta and archived t3 in beta remain intact.
+    assert_eq!(runtime.threads().await.unwrap().len(), 1);
+    let remaining_archived = runtime
+        .list_archived_threads(ArchivedThreadsQuery {
+            workspace_id: Some(ws_b_id),
+            query: None,
+            sort: ArchivedThreadSort::UpdatedAt,
+        })
+        .await
+        .unwrap();
+    assert_eq!(remaining_archived.len(), 1);
+    assert_eq!(remaining_archived[0].id, t3);
+
+    // Now workspace alpha has zero threads (active or archived) -> removal succeeds!
+    runtime.remove_workspace(ws_a_id).await.unwrap();
+}

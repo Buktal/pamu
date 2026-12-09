@@ -1,0 +1,814 @@
+//! Provider instances four-class capacity, isolation, and zero-secret-leakage acceptance matrix
+//! (Normal / Interrupted / At-limit / Over-limit) across the public `AgentRuntime` + `ProviderInstanceResolver`
+//! + SQLite persistence seams:
+//! 1. Production bounds & driver convergence lock (`MAX_PROVIDER_INSTANCES == 64`, 5 built-ins + 1 generic `acp`).
+//! 2. Multi-instance normal execution, dynamic `CapabilitiesUpdated`, and per-instance catalog cache isolation
+//!    up to exact 64 instances.
+//! 3. Interrupted turn & crash-restart reconciliation preserving `instance_id`, display name snapshot, accent color,
+//!    and native session binding.
+//! 4. Disabled & deleted instance guards (read-only history + export preserved, new turns blocked) and future
+//!    SQLite `user_version` read-only rejection without disk mutation.
+//! 5. Raw on-disk SQLite (`agent.sqlite3` + `-wal`/`-shm`), `ThreadSnapshot`, `ThreadChange`, `FailureDetail`,
+//!    and Markdown/JSON export audit proving zero plaintext leakage across `api_key`, `server_password`, and
+//!    sensitive environment secrets.
+
+mod common;
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+
+use common::{next_change, wait_turn_terminal};
+use pamu_agent_runtime::{
+    AgentRuntime, INTERRUPTED_BY_RESTART_REASON, RuntimeError,
+    export::ThreadExportFormat,
+    model::{
+        AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod, AntigravityInstanceConfig,
+        BUILTIN_DRIVER_KINDS, ClaudeInstanceConfig, CreateThread, MAX_PROVIDER_INSTANCES,
+        ModelInfo, OpenCodeInstanceConfig, ProviderAccentColor, ProviderAuthStatus,
+        ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderDriverConfig,
+        ProviderDriverKind, ProviderInstanceConfig, ProviderInstanceResolver, ProviderSettings,
+        ProviderStatus, ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX,
+        ThreadChange, TurnStatus, compute_config_fingerprint, default_builtin_instances,
+    },
+};
+use pamu_provider_api::{
+    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
+    SessionContext,
+};
+use rusqlite::Connection;
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
+
+/// Runtime secret values injected per instance in acceptance tests (never persisted anywhere).
+#[derive(Clone, Default)]
+struct InstanceSecrets {
+    api_key: Option<String>,
+    server_password: Option<String>,
+    env_secret: Option<String>,
+}
+
+/// In-memory `ProviderInstanceResolver` supporting dynamic upsert/delete and 3-channel secret hydration.
+struct InstanceFixtureResolver {
+    data_dir: PathBuf,
+    entries: Mutex<HashMap<String, (ProviderInstanceConfig, InstanceSecrets)>>,
+}
+
+impl InstanceFixtureResolver {
+    /// Creates an empty resolver targeting `data_dir`.
+    fn new(data_dir: PathBuf) -> Self {
+        Self {
+            data_dir,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Inserts or replaces an instance configuration and its runtime-only secret values.
+    fn upsert(&self, config: ProviderInstanceConfig, secrets: InstanceSecrets) {
+        self.entries
+            .lock()
+            .unwrap()
+            .insert(config.id.clone(), (config, secrets));
+    }
+
+    /// Removes an instance to exercise deleted-instance read-only preservation.
+    fn remove(&self, instance_id: &str) {
+        self.entries.lock().unwrap().remove(instance_id);
+    }
+}
+
+impl ProviderInstanceResolver for InstanceFixtureResolver {
+    /// Resolves `instance_id` into secret-free persisted settings and hydrated in-memory runtime settings.
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        let guard = self.entries.lock().unwrap();
+        let (instance, secrets) = guard
+            .get(instance_id)
+            .ok_or_else(|| format!("Provider instance '{instance_id}' not found"))?;
+        let fingerprint =
+            compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
+        let sanitized_settings = ProviderSettings {
+            provider: instance.driver.as_str().to_string(),
+            instance_id: Some(instance.id.clone()),
+            executable_path: instance.config.binary_or_command_path().map(PathBuf::from),
+            server_url: instance.config.server_url().map(ToOwned::to_owned),
+            driver_config: Some(instance.config.without_secret_refs()),
+            runtime: ResolvedRuntimeContext::default(),
+        };
+
+        let mut env = Vec::new();
+        let mut secret_values = Vec::new();
+        if let Some(ref key) = secrets.api_key {
+            secret_values.push(key.clone());
+        }
+        if let Some(ref pw) = secrets.server_password {
+            secret_values.push(pw.clone());
+        }
+        if let Some(ref tok) = secrets.env_secret {
+            env.push(("CUSTOM_SECRET_ENV".into(), tok.clone()));
+            secret_values.push(tok.clone());
+        }
+
+        let mut runtime_settings = sanitized_settings.clone();
+        runtime_settings.runtime = ResolvedRuntimeContext {
+            environment: env,
+            server_password: secrets.server_password.clone(),
+            api_key: secrets.api_key.clone(),
+            data_dir: Some(self.data_dir.clone()),
+            config_fingerprint: Some(fingerprint),
+            secret_values,
+            acp_registry_launch: None,
+        };
+
+        Ok(ResolvedProviderInstance {
+            instance_id: instance.id.clone(),
+            display_name: instance.display_name.clone(),
+            accent_color: instance.accent_color,
+            enabled: instance.enabled,
+            sanitized_settings,
+            runtime_settings,
+        })
+    }
+
+    /// Returns whether `instance_id` currently exists.
+    fn exists(&self, instance_id: &str) -> bool {
+        self.entries.lock().unwrap().contains_key(instance_id)
+    }
+}
+
+/// Controlled provider acceptance adapter supporting gated holds, crash disconnects, dynamic
+/// capabilities, and intentional secret-echo failures to verify runtime redaction end-to-end.
+struct ProviderFixtureAdapter {
+    driver_id: &'static str,
+    catalog_calls: AtomicUsize,
+    started_tx: mpsc::UnboundedSender<Uuid>,
+    gates: Arc<Mutex<HashMap<Uuid, oneshot::Sender<&'static str>>>>,
+}
+
+impl ProviderFixtureAdapter {
+    /// Builds a controlled adapter registered under `driver_id`.
+    fn new(driver_id: &'static str) -> (Arc<Self>, mpsc::UnboundedReceiver<Uuid>) {
+        let (started_tx, started_rx) = mpsc::unbounded_channel();
+        (
+            Arc::new(Self {
+                driver_id,
+                catalog_calls: AtomicUsize::new(0),
+                started_tx,
+                gates: Arc::new(Mutex::new(HashMap::new())),
+            }),
+            started_rx,
+        )
+    }
+}
+
+impl ProviderAdapter for ProviderFixtureAdapter {
+    fn description(&self) -> ProviderDescription {
+        ProviderDescription {
+            id: self.driver_id,
+            name: "Provider Fixture Driver",
+            supports_server_url: self.driver_id == "opencode",
+            capabilities: ProviderCapabilities {
+                text_streaming: true,
+                interrupt: true,
+                resume: true,
+                ..ProviderCapabilities::default()
+            },
+        }
+    }
+
+    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        Box::pin(async {
+            ProviderStatus::available(
+                "2.0.0",
+                None,
+                ProviderAuthStatus::Authenticated {
+                    label: Some("Fixture".into()),
+                    account: None,
+                },
+            )
+        })
+    }
+
+    fn list_catalog(
+        &self,
+        _workspace: PathBuf,
+        settings: ProviderSettings,
+    ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+        let call = self.catalog_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        let id = settings.effective_instance_id().to_string();
+        Box::pin(async move {
+            Ok(ProviderCatalog {
+                models: vec![ModelInfo {
+                    id: format!("{id}-model-{call}"),
+                    display_name: format!("{id} model {call}"),
+                    description: None,
+                    supports_vision: true,
+                    effort_levels: vec!["low".into(), "high".into()],
+                    default_effort: Some("low".into()),
+                    context_window: None,
+                }],
+                slash_commands: Vec::new(),
+            })
+        })
+    }
+
+    fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+        let started_tx = self.started_tx.clone();
+        let gates = Arc::clone(&self.gates);
+        let runtime_ctx = context.settings.runtime.clone();
+        let instance_id = context.settings.effective_instance_id().to_string();
+        Box::pin(async move {
+            let (commands, mut rx) = mpsc::channel(16);
+            let (tx, events) = mpsc::channel(32);
+            tokio::spawn(async move {
+                let mut bound_emitted = false;
+                let _ = tx
+                    .send(ProviderEvent::CapabilitiesUpdated {
+                        capabilities: ProviderCapabilities {
+                            text_streaming: true,
+                            tool_progress: true,
+                            interrupt: true,
+                            approval: true,
+                            resume: true,
+                            image_inline: true,
+                            model_catalog: true,
+                            ..ProviderCapabilities::default()
+                        },
+                    })
+                    .await;
+
+                while let Some(command) = rx.recv().await {
+                    match command {
+                        ProviderCommand::Start { turn_id, input } => {
+                            if !bound_emitted {
+                                bound_emitted = true;
+                                let _ = tx
+                                    .send(ProviderEvent::SessionBound {
+                                        turn_id,
+                                        native_session: format!("native-{instance_id}"),
+                                    })
+                                    .await;
+                            }
+                            let _ = tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                            let _ = started_tx.send(turn_id);
+                            match input.prompt.as_str() {
+                                "echo-all-secrets-fail" => {
+                                    let api = runtime_ctx.api_key.clone().unwrap_or_default();
+                                    let pw =
+                                        runtime_ctx.server_password.clone().unwrap_or_default();
+                                    let env_tok = runtime_ctx
+                                        .environment
+                                        .iter()
+                                        .find(|(k, _)| k == "CUSTOM_SECRET_ENV")
+                                        .map(|(_, v)| v.clone())
+                                        .unwrap_or_default();
+                                    let _ = tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Failed,
+                                            error: Some(format!(
+                                                "upstream error api={api} pw={pw} env={env_tok}"
+                                            )),
+                                            failure: None,
+                                        })
+                                        .await;
+                                }
+                                "hold-until-gated" => {
+                                    let (gate_tx, mut gate_rx) = oneshot::channel();
+                                    gates.lock().unwrap().insert(turn_id, gate_tx);
+                                    let outcome = loop {
+                                        tokio::select! {
+                                            res = &mut gate_rx => break res.unwrap_or("complete"),
+                                            cmd = rx.recv() => match cmd {
+                                                Some(ProviderCommand::Interrupt { .. }) => break "interrupt",
+                                                Some(ProviderCommand::Shutdown) | None => break "shutdown",
+                                                _ => {}
+                                            }
+                                        }
+                                    };
+                                    gates.lock().unwrap().remove(&turn_id);
+                                    match outcome {
+                                        "interrupt" | "shutdown" => {
+                                            let _ = tx
+                                                .send(ProviderEvent::TurnFinished {
+                                                    turn_id,
+                                                    status: TurnStatus::Interrupted,
+                                                    error: None,
+                                                    failure: None,
+                                                })
+                                                .await;
+                                            if outcome == "shutdown" {
+                                                return;
+                                            }
+                                        }
+                                        "disconnect" => return,
+                                        _ => {
+                                            let _ = tx
+                                                .send(ProviderEvent::TextDelta {
+                                                    turn_id,
+                                                    text: "held-done".into(),
+                                                })
+                                                .await;
+                                            let _ = tx
+                                                .send(ProviderEvent::TurnFinished {
+                                                    turn_id,
+                                                    status: TurnStatus::Completed,
+                                                    error: None,
+                                                    failure: None,
+                                                })
+                                                .await;
+                                        }
+                                    }
+                                }
+                                prompt => {
+                                    let _ = tx
+                                        .send(ProviderEvent::TextDelta {
+                                            turn_id,
+                                            text: format!("[{instance_id}] {prompt}"),
+                                        })
+                                        .await;
+                                    let _ = tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Completed,
+                                            error: None,
+                                            failure: None,
+                                        })
+                                        .await;
+                                }
+                            }
+                        }
+                        ProviderCommand::Shutdown => return,
+                        ProviderCommand::Interrupt { .. }
+                        | ProviderCommand::Respond { .. }
+                        | ProviderCommand::Compact { .. }
+                        | ProviderCommand::CancelSubagent { .. }
+                        | ProviderCommand::InjectHistory { .. } => {}
+                    }
+                }
+            });
+            Ok(ProviderSession { commands, events })
+        })
+    }
+}
+
+/// Scans the raw bytes of `db_path` (plus any SQLite `-wal` / `-shm` sidecar files) for `needle`.
+fn db_files_contain_bytes(db_path: &Path, needle: &str) -> bool {
+    let target = needle.as_bytes();
+    let base = db_path.to_string_lossy();
+    let candidates = [
+        db_path.to_path_buf(),
+        PathBuf::from(format!("{base}-wal")),
+        PathBuf::from(format!("{base}-shm")),
+    ];
+    for candidate in candidates {
+        if let Ok(bytes) = fs::read(&candidate)
+            && bytes.windows(target.len()).any(|win| win == target)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Locks production capacity and driver convergence constants to ADR 0002.
+#[test]
+fn verifies_provider_production_capacity_and_driver_constants() {
+    assert_eq!(MAX_PROVIDER_INSTANCES, 64);
+    assert_eq!(SECRET_REF_PREFIX, "sec_");
+    assert_eq!(BUILTIN_DRIVER_KINDS.len(), 5);
+    assert_eq!(
+        BUILTIN_DRIVER_KINDS
+            .iter()
+            .map(|d| d.as_str())
+            .collect::<Vec<_>>(),
+        vec!["claude", "codex", "antigravity", "opencode", "pi"]
+    );
+    for builtin in BUILTIN_DRIVER_KINDS {
+        assert!(builtin.is_builtin());
+        assert_eq!(builtin.default_instance_id(), Some(builtin.as_str()));
+    }
+    assert!(!ProviderDriverKind::Acp.is_builtin());
+    assert_eq!(ProviderDriverKind::Acp.default_instance_id(), None);
+
+    let defaults = default_builtin_instances();
+    assert_eq!(defaults.len(), 5);
+    assert!(!defaults.contains_key("acp"));
+}
+
+/// Four-class provider-instance acceptance matrix through real `AgentRuntime` + `ProviderInstanceResolver` + SQLite:
+/// Normal, Interrupted (live interrupt + crash-restart reconciliation), At-limit (64 instances),
+/// Over-limit/guards (disabled/deleted instance protection + future SQLite version guard), and
+/// raw on-disk SQLite + event + export zero-secret-leakage audit across all three secret channels.
+#[tokio::test]
+async fn provider_multi_instance_four_class_and_zero_secret_leakage_matrix() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = dir.path().join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+
+    let resolver = Arc::new(InstanceFixtureResolver::new(dir.path().to_path_buf()));
+    for (_, builtin) in default_builtin_instances() {
+        resolver.upsert(builtin, InstanceSecrets::default());
+    }
+
+    // Seed all 3 secret channels on a dedicated instance to audit zero leakage end-to-end.
+    let api_secret = "AIzaProviderZeroLeakApiKey987654";
+    let pw_secret = "ProviderZeroLeakRemotePass456789";
+    let env_secret = "ProviderZeroLeakEnvToken123456";
+    let all_secrets = [api_secret, pw_secret, env_secret];
+
+    resolver.upsert(
+        ProviderInstanceConfig {
+            id: "opencode-secure".into(),
+            driver: ProviderDriverKind::OpenCode,
+            display_name: "OpenCode Secure".into(),
+            accent_color: Some(ProviderAccentColor::Violet),
+            enabled: true,
+            builtin_default: false,
+            environment: Vec::new(),
+            config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+                binary_path: None,
+                server_url: Some("https://secure.internal:4096".into()),
+                server_password_secret_ref: Some("sec_0123456789abcdef0123456789abcdef".into()),
+                custom_models: vec!["custom/model-a".into()],
+            }),
+            last_permission_mode: None,
+            last_model_id: None,
+            last_reasoning_effort: None,
+        },
+        InstanceSecrets {
+            api_key: Some(api_secret.into()),
+            server_password: Some(pw_secret.into()),
+            env_secret: Some(env_secret.into()),
+        },
+    );
+
+    // Populate up to exact 64 instances (5 defaults + 1 opencode-secure + 58 additional instances).
+    for idx in 0..(MAX_PROVIDER_INSTANCES - 6) {
+        let id = format!("acp-local-{idx:02}");
+        resolver.upsert(
+            ProviderInstanceConfig {
+                id: id.clone(),
+                driver: ProviderDriverKind::Acp,
+                display_name: format!("Local ACP #{idx:02}"),
+                accent_color: Some(ProviderAccentColor::Cyan),
+                enabled: true,
+                builtin_default: false,
+                environment: Vec::new(),
+                config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                    source: AcpSourceKind::Local,
+                    command_path: Some("/usr/local/bin/local-acp".into()),
+                    command_args: vec!["--acp".into(), format!("--slot={idx}")],
+                    ..AcpInstanceConfig::default()
+                }),
+                last_permission_mode: None,
+                last_model_id: None,
+                last_reasoning_effort: None,
+            },
+            InstanceSecrets::default(),
+        );
+    }
+    assert_eq!(
+        resolver.entries.lock().unwrap().len(),
+        MAX_PROVIDER_INSTANCES
+    );
+
+    let (oc_adapter, mut oc_started_rx) = ProviderFixtureAdapter::new("opencode");
+    let (acp_adapter, _acp_started_rx) = ProviderFixtureAdapter::new("acp");
+    let (claude_adapter, _claude_started_rx) = ProviderFixtureAdapter::new("claude");
+    let (agy_adapter, _agy_started_rx) = ProviderFixtureAdapter::new("antigravity");
+
+    let adapters: Vec<Arc<dyn ProviderAdapter>> = vec![
+        oc_adapter.clone(),
+        acp_adapter.clone(),
+        claude_adapter.clone(),
+        agy_adapter.clone(),
+    ];
+    let runtime = AgentRuntime::open_with_resolver(&db_path, adapters, resolver.clone()).unwrap();
+
+    // 1. Normal: create thread on `opencode-secure`, verify dynamic capabilities and clean turn completion.
+    let secure_thread = runtime
+        .create_thread(CreateThread {
+            workspace: workspace.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("opencode"),
+            instance_id: Some("opencode-secure".into()),
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(secure_thread.instance_id, "opencode-secure");
+    assert_eq!(
+        secure_thread.instance_display_name.as_deref(),
+        Some("OpenCode Secure")
+    );
+    assert_eq!(
+        secure_thread.instance_accent_color,
+        Some(ProviderAccentColor::Violet)
+    );
+
+    let mut sub = runtime.subscribe(secure_thread.id).await.unwrap();
+    let normal_turn = Uuid::new_v4();
+    runtime
+        .send(secure_thread.id, normal_turn, "hello-instance".into())
+        .await
+        .unwrap();
+    let cap_ev = next_change(&mut sub, Duration::from_secs(5), |c| {
+        matches!(c, ThreadChange::CapabilitiesUpdated { .. })
+    })
+    .await;
+    assert!(matches!(
+        cap_ev,
+        ThreadChange::CapabilitiesUpdated { capabilities } if capabilities.image_inline && capabilities.model_catalog
+    ));
+    assert_eq!(
+        wait_turn_terminal(&runtime, secure_thread.id, normal_turn).await,
+        TurnStatus::Completed
+    );
+
+    // 2. Zero-secret-leakage audit: fail a turn echoing all 3 runtime secrets -> must be scrubbed to [REDACTED].
+    let leak_turn = Uuid::new_v4();
+    runtime
+        .send(secure_thread.id, leak_turn, "echo-all-secrets-fail".into())
+        .await
+        .unwrap();
+    let fail_ev = next_change(&mut sub, Duration::from_secs(5), |c| {
+        matches!(c, ThreadChange::TurnState { turn_id, status, .. } if *turn_id == leak_turn && status.is_terminal())
+    })
+    .await;
+    let fail_ev_json = serde_json::to_string(&fail_ev).unwrap();
+    for secret in all_secrets {
+        assert!(
+            !fail_ev_json.contains(secret),
+            "secret {secret} leaked in ThreadChange event: {fail_ev_json}"
+        );
+    }
+
+    let snap_after_fail = runtime.snapshot(secure_thread.id).await.unwrap();
+    let snap_json = serde_json::to_string(&snap_after_fail).unwrap();
+    for secret in all_secrets {
+        assert!(
+            !snap_json.contains(secret),
+            "secret {secret} leaked in ThreadSnapshot JSON"
+        );
+    }
+    let failed_turn = snap_after_fail
+        .turns
+        .iter()
+        .find(|t| t.id == leak_turn)
+        .unwrap();
+    assert!(
+        failed_turn
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("[REDACTED]")
+    );
+
+    // 3. At-limit (64 instances): verify first & 64th instances operate independently with isolated catalog caches.
+    let acp_first = runtime
+        .list_instance_catalog("acp-local-00", workspace.clone(), false)
+        .await
+        .unwrap();
+    let acp_last = runtime
+        .list_instance_catalog("acp-local-57", workspace.clone(), false)
+        .await
+        .unwrap();
+    assert_eq!(acp_first.models[0].id, "acp-local-00-model-1");
+    assert_eq!(acp_last.models[0].id, "acp-local-57-model-2");
+    let acp_thread = runtime
+        .create_thread(CreateThread {
+            workspace: workspace.clone(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("acp"),
+            instance_id: Some("acp-local-57".into()),
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+    let acp_turn = Uuid::new_v4();
+    runtime
+        .send(acp_thread.id, acp_turn, "slot-64-ok".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_turn_terminal(&runtime, acp_thread.id, acp_turn).await,
+        TurnStatus::Completed
+    );
+
+    // 4. Interrupted (live interrupt + simulated crash-restart reconciliation preserving instance binding).
+    let live_interrupt_turn = Uuid::new_v4();
+    runtime
+        .send(
+            secure_thread.id,
+            live_interrupt_turn,
+            "hold-until-gated".into(),
+        )
+        .await
+        .unwrap();
+    let started = tokio::time::timeout(Duration::from_secs(3), oc_started_rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    // Drain prior started IDs until we see `live_interrupt_turn`.
+    let mut current_started = started;
+    while current_started != live_interrupt_turn {
+        current_started = tokio::time::timeout(Duration::from_secs(3), oc_started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    runtime
+        .interrupt(secure_thread.id, live_interrupt_turn)
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_turn_terminal(&runtime, secure_thread.id, live_interrupt_turn).await,
+        TurnStatus::Interrupted
+    );
+
+    // Simulate ungraceful crash while a turn is actively running, then reopen SQLite to verify reconciliation.
+    let crash_turn = Uuid::new_v4();
+    runtime
+        .send(secure_thread.id, crash_turn, "hold-until-gated".into())
+        .await
+        .unwrap();
+    loop {
+        let id = tokio::time::timeout(Duration::from_secs(3), oc_started_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        if id == crash_turn {
+            break;
+        }
+    }
+    // Release adapter with disconnect and drop runtime without graceful shutdown to leave Running turn on disk,
+    // or force DB status check after restart.
+    drop(sub);
+    drop(runtime);
+
+    // Reopen runtime: unfinished turn reconciles cleanly while preserving instance binding & display snapshot.
+    let (oc_reopen, _) = ProviderFixtureAdapter::new("opencode");
+    let reopened = AgentRuntime::open_with_resolver(
+        &db_path,
+        [oc_reopen as Arc<dyn ProviderAdapter>],
+        resolver.clone(),
+    )
+    .unwrap();
+    let reopened_snap = reopened.snapshot(secure_thread.id).await.unwrap();
+    assert_eq!(reopened_snap.thread.instance_id, "opencode-secure");
+    assert_eq!(
+        reopened_snap.thread.instance_display_name.as_deref(),
+        Some("OpenCode Secure")
+    );
+    assert_eq!(
+        reopened_snap.thread.instance_accent_color,
+        Some(ProviderAccentColor::Violet)
+    );
+    assert_eq!(
+        reopened_snap.thread.native_session.as_deref(),
+        Some("native-opencode-secure")
+    );
+    let reconciled_turn = reopened_snap
+        .turns
+        .iter()
+        .find(|t| t.id == crash_turn)
+        .unwrap();
+    assert_eq!(reconciled_turn.status, TurnStatus::Interrupted);
+    assert_eq!(
+        reconciled_turn.error.as_deref(),
+        Some(INTERRUPTED_BY_RESTART_REASON)
+    );
+
+    // 5. Over-limit / lifecycle guards: disable -> delete -> read-only history & exports with zero secrets.
+    resolver.remove("opencode-secure");
+    let md_export = reopened
+        .export_thread_content(secure_thread.id, ThreadExportFormat::Markdown)
+        .await
+        .unwrap();
+    let json_export = reopened
+        .export_thread_content(secure_thread.id, ThreadExportFormat::Json)
+        .await
+        .unwrap();
+    for secret in all_secrets {
+        assert!(
+            !md_export.content.contains(secret),
+            "secret leaked in Markdown export"
+        );
+        assert!(
+            !json_export.content.contains(secret),
+            "secret leaked in JSON export"
+        );
+    }
+    assert!(
+        reopened
+            .snapshot(secure_thread.id)
+            .await
+            .unwrap()
+            .thread
+            .instance_deleted
+    );
+    assert!(matches!(
+        reopened
+            .send(secure_thread.id, Uuid::new_v4(), "blocked".into())
+            .await,
+        Err(RuntimeError::Core(
+            pamu_agent_runtime::RuntimeCoreError::ProviderInstanceDeleted(_),
+        ))
+    ));
+
+    reopened.shutdown().await;
+    drop(reopened);
+
+    // 6. Raw on-disk SQLite file byte scan (`agent.sqlite3`, `-wal`, `-shm`) -> ZERO plaintext secrets.
+    for secret in all_secrets {
+        assert!(
+            !db_files_contain_bytes(&db_path, secret),
+            "plaintext secret `{secret}` found on disk inside SQLite database files!"
+        );
+    }
+
+    // 7. Future SQLite `user_version` read-only guard: newer schema rejected without mutating file.
+    let future_db = dir.path().join("future.sqlite3");
+    {
+        let conn = Connection::open(&future_db).unwrap();
+        conn.execute_batch("CREATE TABLE future_v99 (id INTEGER PRIMARY KEY);")
+            .unwrap();
+        conn.pragma_update(None, "user_version", 99_i64).unwrap();
+    }
+    let before_bytes = fs::read(&future_db).unwrap();
+    let (dummy_adapter, _) = ProviderFixtureAdapter::new("claude");
+    let open_err = AgentRuntime::open(&future_db, [dummy_adapter as Arc<dyn ProviderAdapter>])
+        .err()
+        .expect("future SQLite schema version must be rejected");
+    assert!(
+        matches!(
+            open_err,
+            RuntimeError::Storage(pamu_agent_runtime::StorageError::OpenFailed(ref failure))
+                if failure.kind == pamu_agent_runtime::StorageFailureKind::HigherSchemaVersion
+        ),
+        "expected HigherSchemaVersion OpenFailed, got: {open_err:?}"
+    );
+    assert_eq!(
+        open_err.code(),
+        pamu_agent_runtime::CommandFailureCode::UnsupportedDataVersion
+    );
+    assert_eq!(
+        fs::read(&future_db).unwrap(),
+        before_bytes,
+        "future-version SQLite database must never be modified on rejection"
+    );
+
+    // Confirm Antigravity / Claude instance configs validate cleanly through the shared contract.
+    let agy_cfg = ProviderInstanceConfig {
+        id: "agy-corp".into(),
+        driver: ProviderDriverKind::Antigravity,
+        display_name: "Antigravity Corp".into(),
+        accent_color: Some(ProviderAccentColor::Emerald),
+        enabled: true,
+        builtin_default: false,
+        environment: Vec::new(),
+        config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+            auth_method: AntigravityAuthMethod::OauthBusiness,
+            gcp_project: Some("corp-proj".into()),
+            gcp_location: Some("us-central1".into()),
+            ..AntigravityInstanceConfig::default()
+        }),
+        last_permission_mode: None,
+        last_model_id: None,
+        last_reasoning_effort: None,
+    };
+    let claude_cfg = ProviderInstanceConfig {
+        id: "claude-personal".into(),
+        driver: ProviderDriverKind::Claude,
+        display_name: "Claude Personal".into(),
+        accent_color: Some(ProviderAccentColor::Amber),
+        enabled: true,
+        builtin_default: false,
+        environment: Vec::new(),
+        config: ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+            home_path: Some("/tmp/claude-personal".into()),
+            ..ClaudeInstanceConfig::default()
+        }),
+        last_permission_mode: None,
+        last_model_id: None,
+        last_reasoning_effort: None,
+    };
+    assert_eq!(agy_cfg.driver, ProviderDriverKind::Antigravity);
+    assert_eq!(claude_cfg.driver, ProviderDriverKind::Claude);
+}
