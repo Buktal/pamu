@@ -1,0 +1,436 @@
+/**
+ * Restrained Sidebar and TitleBar Worktree indicators and detail popovers:
+ * - `SidebarWorktreeIndicator`: subtle `GitBranch` icon in narrow sidebar rows with hover card
+ *   showing Worktree label, branch, and full execution root path.
+ * - `TitleBarWorkspaceBadge`: `Folder` (main) / `FolderGit2` (worktree) trigger opening a crisp
+ *   popover with Worktree label, full execution root path, branch, Copy path, Reveal in file manager,
+ *   and Manage Worktrees… action.
+ */
+
+import type { Thread } from "@pamu/contracts";
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Folder,
+  FolderGit2,
+  FolderOpen,
+  GitBranch,
+  Settings2,
+} from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { revealWorkspacePath } from "@/agent/shell";
+import { Button } from "@/components/Button";
+import { AppPopoverContent } from "@/components/Overlays";
+import { Badge } from "@/components/ui/badge";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  normalizeWorktreePath,
+  resolveThreadExecutionPath,
+} from "@/lib/executionRoot";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { cn } from "@/lib/utils";
+import { dispatchOpenManageWorktrees, formatWorktreeLabel } from "../shared";
+
+// Renders the structured hover-card body shown when hovering a Worktree indicator in the sidebar.
+export function WorktreeHoverCardBody({ thread }: { thread: Thread }) {
+  const { t } = useTranslation();
+  const worktreePath = normalizeWorktreePath(thread.worktreePath);
+  const label = formatWorktreeLabel(worktreePath);
+  const executionPath = resolveThreadExecutionPath(thread);
+  const missing = worktreePath !== null && !thread.executionRootAvailable;
+
+  return (
+    <div className="flex max-w-72 flex-col gap-1.5 py-0.5 text-left">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-ui-xs font-medium">
+          <FolderGit2 className="size-3.5 shrink-0" />
+          <span className="truncate font-mono">
+            {label ?? t("worktreeFlow.popoverWorktreeBadge")}
+          </span>
+        </span>
+        {missing && (
+          <span className="shrink-0 text-ui-xs text-warning">
+            {t("worktreeFlow.popoverMissingBadge")}
+          </span>
+        )}
+      </div>
+
+      {thread.worktreeBranch && (
+        <div className="flex items-center gap-1.5 text-ui-xs">
+          <GitBranch className="size-3 shrink-0" />
+          <span className="truncate font-mono">{thread.worktreeBranch}</span>
+        </div>
+      )}
+
+      <span className="font-mono text-ui-xs break-all opacity-80">
+        {executionPath}
+      </span>
+    </div>
+  );
+}
+
+// Renders a single restrained `GitBranch` icon in a sidebar thread row with a detailed hover tooltip card.
+export function SidebarWorktreeIndicator({
+  thread,
+  className,
+}: {
+  thread: Thread;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const worktreePath = normalizeWorktreePath(thread.worktreePath);
+  if (!worktreePath) return null;
+
+  const missing = !thread.executionRootAvailable;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            data-testid="sidebar-worktree-indicator"
+            aria-label={
+              missing
+                ? t("worktreeFlow.sidebarMissingIndicatorAria")
+                : t("worktreeFlow.sidebarIndicatorAria")
+            }
+            onClick={(event) => event.stopPropagation()}
+            className={cn(
+              "inline-flex size-4 shrink-0 cursor-default items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              missing ? "text-warning" : "text-subtle-foreground",
+              className,
+            )}
+          />
+        }
+      >
+        <GitBranch className="size-3" />
+      </TooltipTrigger>
+      <TooltipContent side="right" sideOffset={8}>
+        <WorktreeHoverCardBody thread={thread} />
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export interface WorktreeInfoPopoverBodyProps {
+  workspaceId: string | null;
+  workspaceName: string;
+  executionPath: string;
+  worktreePath: string | null;
+  gitBranch: string | null;
+  available: boolean;
+  isGitRepo: boolean;
+  hostActionsAvailable: boolean;
+  copied: boolean;
+  onCopyPath: () => void;
+  onRevealPath: () => void;
+  onManageWorktrees: () => void;
+}
+
+// Renders Copy, Reveal in file manager, and Manage Worktrees actions at the bottom of the info popover.
+function WorktreeInfoPopoverActions({
+  workspaceId,
+  available,
+  isGitRepo,
+  hostActionsAvailable,
+  copied,
+  onCopyPath,
+  onRevealPath,
+  onManageWorktrees,
+}: Pick<
+  WorktreeInfoPopoverBodyProps,
+  | "workspaceId"
+  | "available"
+  | "isGitRepo"
+  | "hostActionsAvailable"
+  | "copied"
+  | "onCopyPath"
+  | "onRevealPath"
+  | "onManageWorktrees"
+>) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 border-t border-border-subtle pt-2.5">
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        data-testid="worktree-popover-copy"
+        onClick={onCopyPath}
+        className="gap-1.5"
+      >
+        {copied ? <Check /> : <Copy />}
+        <span>
+          {copied
+            ? t("worktreeFlow.popoverPathCopied")
+            : t("worktreeFlow.popoverCopyPath")}
+        </span>
+      </Button>
+
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        data-testid="worktree-popover-reveal"
+        disabled={!available || !hostActionsAvailable || !workspaceId}
+        onClick={onRevealPath}
+        className="gap-1.5"
+      >
+        <FolderOpen />
+        <span>{t("worktreeFlow.popoverRevealInManager")}</span>
+      </Button>
+
+      {isGitRepo && workspaceId && (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          data-testid="worktree-popover-manage"
+          onClick={onManageWorktrees}
+          className="gap-1.5"
+        >
+          <Settings2 />
+          <span>{t("worktreeFlow.popoverManageWorktrees")}</span>
+        </Button>
+      )}
+    </div>
+  );
+}
+
+// Renders the popover content inspecting execution root path, branch, copy/reveal, and Manage Worktrees actions.
+export function WorktreeInfoPopoverBody(props: WorktreeInfoPopoverBodyProps) {
+  const { t } = useTranslation();
+  const isWorktree = normalizeWorktreePath(props.worktreePath) !== null;
+  const worktreeLabel = formatWorktreeLabel(props.worktreePath);
+
+  return (
+    <div className="flex flex-col gap-3 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {isWorktree ? (
+            <FolderGit2 className="size-4 shrink-0 text-muted-foreground" />
+          ) : (
+            <Folder className="size-4 shrink-0 text-muted-foreground" />
+          )}
+          <div className="flex min-w-0 flex-col">
+            <span className="truncate text-ui-control font-medium text-foreground">
+              {isWorktree && worktreeLabel
+                ? worktreeLabel
+                : props.workspaceName}
+            </span>
+            <span className="text-ui-xs text-muted-foreground">
+              {isWorktree
+                ? t("worktreeFlow.popoverWorktreeBadge")
+                : t("worktreeFlow.popoverMainBadge")}
+            </span>
+          </div>
+        </div>
+
+        {!props.available && (
+          <Badge
+            variant="secondary"
+            className="shrink-0 gap-1 border border-warning bg-warning-surface text-ui-xs text-warning-surface-foreground"
+          >
+            <AlertTriangle className="size-3" />
+            <span>{t("worktreeFlow.popoverMissingBadge")}</span>
+          </Badge>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <span className="text-ui-xs font-medium text-subtle-foreground">
+          {t("worktreeFlow.popoverPathLabel")}
+        </span>
+        <div className="rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-ui-xs break-all text-foreground select-text">
+          {props.executionPath}
+        </div>
+      </div>
+
+      {(props.gitBranch || isWorktree) && (
+        <div className="flex items-center justify-between gap-2 text-ui-xs">
+          <span className="text-subtle-foreground">
+            {t("worktreeFlow.popoverBranchLabel")}
+          </span>
+          <span className="inline-flex min-w-0 items-center gap-1 font-mono text-foreground">
+            <GitBranch className="size-3 shrink-0 text-subtle-foreground" />
+            <span className="truncate">
+              {props.gitBranch ?? t("worktreeFlow.popoverBranchUnknown")}
+            </span>
+          </span>
+        </div>
+      )}
+
+      <WorktreeInfoPopoverActions
+        workspaceId={props.workspaceId}
+        available={props.available}
+        isGitRepo={props.isGitRepo}
+        hostActionsAvailable={props.hostActionsAvailable}
+        copied={props.copied}
+        onCopyPath={props.onCopyPath}
+        onRevealPath={props.onRevealPath}
+        onManageWorktrees={props.onManageWorktrees}
+      />
+    </div>
+  );
+}
+
+export interface TitleBarWorkspaceBadgeProps {
+  workspaceId: string | null;
+  workspaceName: string;
+  executionPath: string;
+  worktreePath: string | null;
+  gitBranch: string | null;
+  showFallbackBranch?: boolean;
+  available: boolean;
+  isGitRepo: boolean;
+  hostActionsAvailable: boolean;
+  onOpenManageWorktrees?: (workspaceId: string) => void;
+}
+
+// Renders the compact TitleBar button trigger switching between Folder and FolderGit2 icons.
+function TitleBarWorkspaceTrigger({
+  workspaceName,
+  gitBranch,
+  showFallbackBranch,
+  available,
+  isWorktree,
+  tooltipText,
+}: {
+  workspaceName: string;
+  gitBranch: string | null;
+  showFallbackBranch: boolean;
+  available: boolean;
+  isWorktree: boolean;
+  tooltipText: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="hidden sm:inline-flex">
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  data-testid="titlebar-workspace-badge"
+                  data-worktree={isWorktree ? "true" : "false"}
+                  aria-label={t("worktreeFlow.titlebarWorkspaceAria")}
+                  className={cn(
+                    "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 text-ui-xs font-normal text-muted-foreground transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    !available && "border-warning text-warning",
+                  )}
+                />
+              }
+            >
+              {isWorktree ? (
+                <FolderGit2 className="size-3 shrink-0 text-subtle-foreground" />
+              ) : (
+                <Folder className="size-3 shrink-0 text-subtle-foreground" />
+              )}
+              <span className="max-w-32 truncate">{workspaceName}</span>
+              {showFallbackBranch && gitBranch && (
+                <>
+                  <span className="text-subtle-foreground">/</span>
+                  <GitBranch className="size-3 shrink-0" />
+                  <span className="max-w-28 truncate font-mono">
+                    {gitBranch}
+                  </span>
+                </>
+              )}
+            </PopoverTrigger>
+          </span>
+        }
+      />
+      <TooltipContent side="bottom">
+        <span className="font-mono text-ui-xs">{tooltipText}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+// Renders the TitleBar workspace badge switching Folder -> FolderGit2 for Worktrees and hosting the info popover.
+export function TitleBarWorkspaceBadge({
+  workspaceId,
+  workspaceName,
+  executionPath,
+  worktreePath,
+  gitBranch,
+  showFallbackBranch = false,
+  available,
+  isGitRepo,
+  hostActionsAvailable,
+  onOpenManageWorktrees,
+}: TitleBarWorkspaceBadgeProps) {
+  const [open, setOpen] = useState(false);
+  const [copied, copy] = useCopyFeedback();
+  const normalizedWorktree = normalizeWorktreePath(worktreePath);
+  const isWorktree = normalizedWorktree !== null;
+  const worktreeLabel = formatWorktreeLabel(normalizedWorktree);
+
+  const handleRevealPath = () => {
+    if (!workspaceId || !available || !hostActionsAvailable) return;
+    void revealWorkspacePath({
+      workspaceId,
+      worktreePath: normalizedWorktree,
+      relativePath: "",
+    }).catch(() => {});
+  };
+
+  const handleManageWorktrees = () => {
+    if (!workspaceId) return;
+    setOpen(false);
+    if (onOpenManageWorktrees) {
+      onOpenManageWorktrees(workspaceId);
+    } else {
+      dispatchOpenManageWorktrees(workspaceId);
+    }
+  };
+
+  const tooltipText = isWorktree
+    ? [worktreeLabel, gitBranch, executionPath].filter(Boolean).join(" · ")
+    : executionPath;
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <TitleBarWorkspaceTrigger
+        workspaceName={workspaceName}
+        gitBranch={gitBranch}
+        showFallbackBranch={showFallbackBranch}
+        available={available}
+        isWorktree={isWorktree}
+        tooltipText={tooltipText}
+      />
+
+      <AppPopoverContent
+        side="bottom"
+        align="end"
+        sideOffset={6}
+        data-testid="titlebar-workspace-popover"
+        className="w-80 max-w-[calc(100vw-2rem)] gap-0 p-0 shadow-composer-soft"
+      >
+        <WorktreeInfoPopoverBody
+          workspaceId={workspaceId}
+          workspaceName={workspaceName}
+          executionPath={executionPath}
+          worktreePath={normalizedWorktree}
+          gitBranch={gitBranch}
+          available={available}
+          isGitRepo={isGitRepo}
+          hostActionsAvailable={hostActionsAvailable}
+          copied={copied}
+          onCopyPath={() => void copy(executionPath)}
+          onRevealPath={handleRevealPath}
+          onManageWorktrees={handleManageWorktrees}
+        />
+      </AppPopoverContent>
+    </Popover>
+  );
+}

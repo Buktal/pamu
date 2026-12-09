@@ -1,0 +1,240 @@
+/**
+ * Main canvas layout panes for the desktop shell:
+ * - `ShellWorkspaceBody`: routes between Settings, first-launch Onboarding, and the workspace stage + terminal drawer.
+ * - `ShellHorizontalCanvas`: pairs the floating main sheet beside the sibling `WorkspaceSidePane`.
+ */
+import { type ReactNode, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { DiffWorkerPoolProvider } from "@/components/code-view";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable";
+import { Spinner } from "@/components/ui/spinner";
+import type { useWorkspaceGitSync } from "@/features/git";
+import { MarketplacePage } from "@/features/marketplace";
+import { OnboardingView } from "@/features/providers";
+import { SettingsView } from "@/features/settings";
+import { SubagentSidePane, useSubagentStore } from "@/features/subagents";
+import {
+  MAX_TERMINAL_DRAWER_SIZE,
+  TerminalDrawer,
+  useTerminalStore,
+} from "@/features/terminal";
+import {
+  useUnsavedGuardStore,
+  WorkspaceChangesPane,
+  WorkspaceFilesPane,
+  WorkspaceSidePane,
+} from "@/features/workspace-pane";
+import type { ExecutionRootContext } from "@/lib/executionRoot";
+import {
+  type ShellView,
+  useLayoutStore,
+  WORKSPACE_LAYOUT_CONSTRAINTS,
+} from "@/state";
+
+export interface ShellWorkspaceBodyProps {
+  activeView: ShellView;
+  initialProbing: boolean;
+  onboardingEngaged: boolean;
+  showOnboarding: boolean;
+  showTerminalDrawer: boolean;
+  activeExecutionRoot: ExecutionRootContext | null;
+  stageContent: ReactNode;
+}
+
+// Renders the main workspace body: Settings, first-launch Onboarding, or the Home/Thread stage with optional vertical terminal drawer.
+export function ShellWorkspaceBody({
+  activeView,
+  initialProbing,
+  onboardingEngaged,
+  showOnboarding,
+  showTerminalDrawer,
+  activeExecutionRoot,
+  stageContent,
+}: ShellWorkspaceBodyProps) {
+  const { t } = useTranslation();
+  const terminalDrawerOpen = useTerminalStore((state) => state.drawerOpen);
+  const terminalDrawerSize = useTerminalStore((state) => state.drawerSize);
+  const setTerminalDrawerSize = useTerminalStore(
+    (state) => state.setDrawerSize,
+  );
+  const [isDraggingTerminalResize, setIsDraggingTerminalResize] =
+    useState(false);
+
+  // Releases drag-resizing throttle state as soon as the pointer releases anywhere on the window.
+  useEffect(() => {
+    if (!isDraggingTerminalResize) return;
+    const handlePointerUp = () => setIsDraggingTerminalResize(false);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [isDraggingTerminalResize]);
+
+  if (activeView === "settings") {
+    return <SettingsView />;
+  }
+  const showBottomTerminal =
+    showTerminalDrawer || (activeView === "marketplace" && terminalDrawerOpen);
+  const primaryContent =
+    activeView === "marketplace" ? <MarketplacePage /> : stageContent;
+
+  if (activeView !== "marketplace") {
+    if (initialProbing && !onboardingEngaged) {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 pb-12 text-muted-foreground">
+          <Spinner className="size-5" />
+          <span className="text-ui-control">{t("onboarding.checking")}</span>
+        </div>
+      );
+    }
+    if (showOnboarding) {
+      return <OnboardingView />;
+    }
+  }
+  if (!showBottomTerminal) {
+    return primaryContent;
+  }
+
+  return (
+    <ResizablePanelGroup
+      orientation="vertical"
+      defaultLayout={{
+        "workspace-stage": 100 - terminalDrawerSize,
+        "workspace-terminal": terminalDrawerSize,
+      }}
+      onLayoutChanged={(layout, meta) => {
+        const next = layout["workspace-terminal"];
+        if (meta.isUserInteraction && typeof next === "number") {
+          setTerminalDrawerSize(next);
+        }
+      }}
+      className="min-h-0 min-w-0 flex-1"
+    >
+      <ResizablePanel
+        id="workspace-stage"
+        defaultSize={`${100 - terminalDrawerSize}%`}
+        minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minStageHeight}
+        className="flex min-h-0 min-w-0 flex-col"
+      >
+        {primaryContent}
+      </ResizablePanel>
+
+      <ResizableHandle
+        aria-label={t("terminal.resizeHandleLabel")}
+        onPointerDown={() => setIsDraggingTerminalResize(true)}
+        className="group h-1.5 w-full bg-transparent after:h-2 hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <div className="h-0.5 w-8 rounded-full bg-transparent transition-colors group-hover:bg-border-hover group-data-[separator=active]:bg-ring" />
+      </ResizableHandle>
+
+      <ResizablePanel
+        id="workspace-terminal"
+        defaultSize={`${terminalDrawerSize}%`}
+        minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minTerminalHeight}
+        maxSize={`${MAX_TERMINAL_DRAWER_SIZE}%`}
+        className="flex min-h-0 min-w-0 flex-col"
+      >
+        <TerminalDrawer
+          executionRoot={activeExecutionRoot}
+          isResizing={isDraggingTerminalResize}
+        />
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+}
+
+export interface ShellHorizontalCanvasProps {
+  showRightSidePane: boolean;
+  activeThreadId: string | null;
+  activeExecutionRoot: ExecutionRootContext | null;
+  gitStatusByPath: ReturnType<typeof useWorkspaceGitSync>["gitStatusByPath"];
+  mainSheet: ReactNode;
+}
+
+// Renders the floating main sheet optionally paired horizontally beside the sibling WorkspaceSidePane.
+export function ShellHorizontalCanvas({
+  showRightSidePane,
+  activeThreadId,
+  activeExecutionRoot,
+  gitStatusByPath,
+  mainSheet,
+}: ShellHorizontalCanvasProps) {
+  const { t } = useTranslation();
+  const sidePaneSize = useLayoutStore((state) => state.sidePaneSize);
+  const setSidePaneSize = useLayoutStore((state) => state.setSidePaneSize);
+  const openSubagentTabsCount = useSubagentStore((state) =>
+    activeThreadId ? (state.openTabsByThread[activeThreadId]?.length ?? 0) : 0,
+  );
+  const requestCloseFileTab = useUnsavedGuardStore(
+    (state) => state.requestCloseTab,
+  );
+
+  if (!showRightSidePane) {
+    return mainSheet;
+  }
+
+  return (
+    <ResizablePanelGroup
+      orientation="horizontal"
+      defaultLayout={{
+        "workspace-main": 100 - sidePaneSize,
+        "workspace-side-pane": sidePaneSize,
+      }}
+      onLayoutChanged={(layout, meta) => {
+        const next = layout["workspace-side-pane"];
+        if (meta.isUserInteraction && typeof next === "number") {
+          setSidePaneSize(next);
+        }
+      }}
+      className="min-h-0 min-w-0 flex-1"
+    >
+      <ResizablePanel
+        id="workspace-main"
+        defaultSize={`${100 - sidePaneSize}%`}
+        minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minMainWidth}
+        className="flex min-h-0 min-w-0"
+      >
+        {mainSheet}
+      </ResizablePanel>
+
+      <ResizableHandle
+        aria-label={t("sidePane.resizeHandleLabel")}
+        className="group w-1.5 bg-transparent after:w-2 hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring"
+      >
+        <div className="h-7 w-0.5 rounded-full bg-transparent transition-colors group-hover:bg-border-hover group-data-[separator=active]:bg-ring" />
+      </ResizableHandle>
+
+      <ResizablePanel
+        id="workspace-side-pane"
+        defaultSize={`${sidePaneSize}%`}
+        minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minSidePaneWidth}
+        maxSize="65%"
+        className="flex min-h-0 min-w-0"
+      >
+        <DiffWorkerPoolProvider>
+          <WorkspaceSidePane
+            executionRoot={activeExecutionRoot}
+            filesSlot={
+              <WorkspaceFilesPane
+                executionRoot={activeExecutionRoot}
+                gitStatusByPath={gitStatusByPath}
+                onRequestCloseTab={requestCloseFileTab}
+              />
+            }
+            changesSlot={
+              <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
+            }
+            subagentsSlot={<SubagentSidePane threadId={activeThreadId} />}
+            showSubagentsTab={openSubagentTabsCount > 0}
+          />
+        </DiffWorkerPoolProvider>
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+}

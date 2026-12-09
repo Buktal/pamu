@@ -1,0 +1,253 @@
+/**
+ * App-shell runtime controller coordinating startup hydration, host event subscriptions
+ * (auto-updater, exit lifecycle, native menu, OS theme sync), turn-metadata query invalidation,
+ * unified modal-predicate registration, and global shell shortcut bindings.
+ * Keeps `App.tsx` strictly focused on layout composition and view mounting.
+ */
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { threadProjectionStore } from "@/agent/projection";
+import { requestAppExit, subscribeMenuActions } from "@/agent/shell";
+import { notifyMainWindowReady } from "@/agent/startup";
+import { checkpointRestoreDialogStore } from "@/features/checkpoints";
+import { gitWorkflowStore } from "@/features/git";
+import { isPullRequestDialogOpen } from "@/features/pull-requests";
+import { STORAGE_QUOTA_QUERY_KEY } from "@/features/storage";
+import {
+  type TerminalExecutionRootRef,
+  useTerminalStore,
+} from "@/features/terminal/terminalStore";
+import { useUpdaterStore } from "@/features/updater/updaterStore";
+import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard";
+import {
+  ARCHIVED_THREADS_QUERY_KEY,
+  THREADS_QUERY_KEY,
+} from "@/features/workspaces";
+import { useManagedWorktreesDialogStore } from "@/features/worktrees/manage";
+import { applyLanguagePreference, extractErrorMessage } from "@/i18n";
+import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
+import {
+  isBlockingModalOpen,
+  registerModalPredicate,
+  registerNoticeErrorFormatter,
+  subscribeSettingsThemeSync,
+  useDialogStore,
+  useLayoutStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
+import { useLifecycleStore } from "./lifecycleStore";
+
+export interface RegisterGlobalShellShortcutsParams {
+  registry?: ShortcutRegistry;
+  canShowTerminal: () => boolean;
+  getActiveExecutionRoot: () => TerminalExecutionRootRef | null;
+  onRequestExit?: () => Promise<void>;
+}
+
+// Registers all global shell-level shortcut actions on `registry` and returns a single cleanup disposer.
+export function registerGlobalShellShortcuts(
+  params: RegisterGlobalShellShortcutsParams,
+): () => void {
+  const registry = params.registry ?? appShortcutRegistry;
+  const requestExit = params.onRequestExit ?? requestAppExit;
+  const disposers: Array<() => void> = [
+    registry.register("new-task", () => {
+      useNavigationStore.getState().startNewTask();
+    }),
+    registry.register("search-threads", () => {
+      const dialogs = useDialogStore.getState();
+      dialogs.setSearchDialogOpen(!dialogs.searchDialogOpen);
+    }),
+    registry.register("toggle-sidebar", () => {
+      useLayoutStore.getState().toggleSidebar();
+    }),
+    registry.register("toggle-side-pane", () => {
+      useLayoutStore.getState().toggleSidePane();
+    }),
+    registry.register("toggle-terminal", () => {
+      if (!params.canShowTerminal()) return false;
+      void useTerminalStore
+        .getState()
+        .toggleDrawerForRoot(params.getActiveExecutionRoot());
+    }),
+    registry.register("open-settings", () => {
+      useNavigationStore.getState().setActiveView("settings");
+    }),
+    registry.register("quit-app", () => {
+      void requestExit();
+    }),
+    registry.register(
+      "close-view",
+      () => {
+        const nav = useNavigationStore.getState();
+        if (nav.activeView !== "settings" && nav.activeView !== "marketplace") {
+          return false;
+        }
+        nav.setActiveView("home");
+      },
+      { scope: "global", allowWhenModalOpen: false },
+    ),
+  ];
+
+  return () => {
+    for (const dispose of disposers) dispose();
+  };
+}
+
+// Registers store-driven modal predicates so `isBlockingModalOpen()` stays complete without DOM sniffing.
+export function registerShellModalPredicates(): () => void {
+  const disposers: Array<() => void> = [
+    registerModalPredicate(
+      "updater-dialog",
+      () => useUpdaterStore.getState().dialogOpen,
+    ),
+    registerModalPredicate(
+      "exit-confirm-dialog",
+      () => useLifecycleStore.getState().exitPrompt !== null,
+    ),
+    registerModalPredicate(
+      "unsaved-guard-dialog",
+      () => useUnsavedGuardStore.getState().prompt !== null,
+    ),
+    registerModalPredicate("git-workflow-dialogs", () => {
+      const git = gitWorkflowStore.getState();
+      return (
+        git.createBranchOpen ||
+        git.commitDialogOpen ||
+        git.pushDialogOpen ||
+        (git.switchAssistStep !== null && git.switchAssistContext !== null)
+      );
+    }),
+    registerModalPredicate("pull-request-dialog", () =>
+      isPullRequestDialogOpen(),
+    ),
+    registerModalPredicate(
+      "managed-worktrees-dialog",
+      () => useManagedWorktreesDialogStore.getState().open,
+    ),
+    registerModalPredicate(
+      "checkpoint-restore-dialog",
+      () => checkpointRestoreDialogStore.getState().open,
+    ),
+  ];
+  return () => {
+    for (const dispose of disposers) dispose();
+  };
+}
+
+// Subscribes to native desktop menu actions (`open-settings`, `open-about`, `toggle-sidebar`).
+export function subscribeHostMenuActions(): () => void {
+  let active = true;
+  let unlisten: (() => void) | null = null;
+  void subscribeMenuActions((action) => {
+    if (!active) return;
+    if (action === "open-settings") {
+      useNavigationStore.getState().setActiveView("settings");
+    } else if (action === "open-about") {
+      useDialogStore.getState().setAboutOpen(true);
+    } else if (action === "toggle-sidebar") {
+      useLayoutStore.getState().toggleSidebar();
+    }
+  }).then(
+    (dispose) => {
+      if (active) {
+        unlisten = dispose;
+      } else {
+        dispose();
+      }
+    },
+    () => {},
+  );
+  return () => {
+    active = false;
+    unlisten?.();
+  };
+}
+
+// Synchronizes i18next locale and document lang with `useSettingsStore.settings.language` and returns a disposer.
+export function subscribeSettingsLanguageSync(): () => void {
+  applyLanguagePreference(useSettingsStore.getState().settings.language);
+  return useSettingsStore.subscribe((next, prev) => {
+    if (next.settings.language !== prev.settings.language) {
+      applyLanguagePreference(next.settings.language);
+    }
+  });
+}
+
+// Mounts startup hydration, host subscriptions, query invalidation, modal predicates, and the single shortcut listener.
+export function useShellRuntime(params: {
+  activeExecutionRoot: TerminalExecutionRootRef | null;
+  canShowTerminal: boolean;
+}): void {
+  const queryClient = useQueryClient();
+  const activeExecutionRootRef = useRef(params.activeExecutionRoot);
+  activeExecutionRootRef.current = params.activeExecutionRoot;
+  const canShowTerminalRef = useRef(params.canShowTerminal);
+  canShowTerminalRef.current = params.canShowTerminal;
+
+  // Hydrates settings, recovery, and updater once on startup and attaches host event listeners.
+  useEffect(() => {
+    notifyMainWindowReady();
+    void useSettingsStore.getState().bootstrap();
+    void useLifecycleStore.getState().loadStartupRecovery();
+    void useUpdaterStore.getState().hydrate();
+
+    let active = true;
+    const asyncDisposers: Array<() => void> = [];
+    // Tracks each async subscription independently so fast disposers run immediately on unmount.
+    const attachAsync = (subscription: Promise<() => void>) => {
+      void subscription.then(
+        (dispose) => {
+          if (active) {
+            asyncDisposers.push(dispose);
+          } else {
+            dispose();
+          }
+        },
+        () => {},
+      );
+    };
+    attachAsync(useUpdaterStore.getState().subscribe());
+    attachAsync(useLifecycleStore.getState().subscribe());
+
+    const stopThemeSync = subscribeSettingsThemeSync();
+    const stopLanguageSync = subscribeSettingsLanguageSync();
+    const stopErrorFormatter =
+      registerNoticeErrorFormatter(extractErrorMessage);
+    const stopMenu = subscribeHostMenuActions();
+    const stopModalPredicates = registerShellModalPredicates();
+    const stopShortcuts = registerGlobalShellShortcuts({
+      canShowTerminal: () => canShowTerminalRef.current,
+      getActiveExecutionRoot: () => activeExecutionRootRef.current,
+    });
+    const stopWindowKeydown = appShortcutRegistry.attachWindowListener(() => ({
+      platform: useSettingsStore.getState().hostInfo.platform,
+      modalOpen: isBlockingModalOpen(),
+    }));
+
+    return () => {
+      active = false;
+      for (const dispose of asyncDisposers) dispose();
+      stopThemeSync();
+      stopLanguageSync();
+      stopErrorFormatter();
+      stopMenu();
+      stopModalPredicates();
+      stopShortcuts();
+      stopWindowKeydown();
+    };
+  }, []);
+
+  // Refreshes sidebar thread titles, recency order, storage quota, and native session bindings when turns change.
+  useEffect(() => {
+    return threadProjectionStore.getState().subscribeMetadataChanges(() => {
+      void queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });
+      void queryClient.invalidateQueries({
+        queryKey: ARCHIVED_THREADS_QUERY_KEY,
+      });
+      void queryClient.invalidateQueries({ queryKey: STORAGE_QUOTA_QUERY_KEY });
+    });
+  }, [queryClient]);
+}

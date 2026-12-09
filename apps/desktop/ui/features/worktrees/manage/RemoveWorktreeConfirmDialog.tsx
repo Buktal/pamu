@@ -1,0 +1,372 @@
+/**
+ * Safe removal confirmation modal for a Pamu-managed Git worktree.
+ * Clearly lists permanent directory deletion, preserved local Git branch, and read-only session impact,
+ * gates dirty/locked/submodule/crash-leftover removal behind an explicit opt-in checkbox, renders
+ * structured occupancy blockers when rejected, and locks dismissal while removal executes.
+ */
+
+import { AlertTriangle, GitBranch, ShieldAlert, Trash2 } from "lucide-react";
+import { useId } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
+import { StatusAlert } from "@/components/StatusAlert";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Spinner } from "@/components/ui/spinner";
+import type { RemoveWorktreeConfirmState } from "./managedWorktreesDialogStore";
+import {
+  formatManagedWorktreeLabel,
+  requiresWorktreeForceConfirmation,
+  worktreeBlockerTranslationKey,
+} from "./worktreeManageModel";
+
+export interface RemoveWorktreeConfirmDialogBodyProps {
+  target: RemoveWorktreeConfirmState;
+  removing: boolean;
+  onForceConfirmedChange: (checked: boolean) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+export interface RemoveWorktreeConfirmDialogProps {
+  target: RemoveWorktreeConfirmState | null;
+  removing: boolean;
+  onForceConfirmedChange: (checked: boolean) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+// Renders dirty/locked/submodule/crash-leftover destructive warning box with explicit force checkbox.
+function ForceConfirmationSection({
+  target,
+  removing,
+  onForceConfirmedChange,
+}: {
+  target: RemoveWorktreeConfirmState;
+  removing: boolean;
+  onForceConfirmedChange: (checked: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const checkboxId = useId();
+  const dirty = target.dirty;
+  const isDirty = dirty?.isDirty === true;
+
+  return (
+    <div
+      data-testid="remove-worktree-dirty-warning"
+      className="flex flex-col gap-2.5 rounded-xl border border-destructive bg-destructive-surface px-3.5 py-3 text-destructive-surface-foreground"
+    >
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1 text-ui-sm">
+          <span className="font-medium text-foreground">
+            {t("worktreeManage.confirm.dirtyWarningTitle")}
+          </span>
+          {isDirty && dirty && (
+            <p className="text-ui-xs">
+              {t("worktreeManage.confirm.dirtyWarningCounts", {
+                total: dirty.totalCount,
+                staged: dirty.stagedCount,
+                unstaged: dirty.unstagedCount,
+                untracked: dirty.untrackedCount,
+              })}
+            </p>
+          )}
+          {target.worktree.health === "crash_leftover" && (
+            <p className="text-ui-xs">
+              {t("worktreeManage.confirm.crashLeftoverNotice")}
+            </p>
+          )}
+          {target.locked && target.worktree.health !== "crash_leftover" && (
+            <p className="text-ui-xs">
+              {target.lockReason
+                ? t("worktreeManage.confirm.lockedNotice", {
+                    reason: target.lockReason,
+                  })
+                : t("worktreeManage.confirm.lockedNoticeGeneric")}
+            </p>
+          )}
+          {target.hasSubmodules && (
+            <p className="text-ui-xs">
+              {t("worktreeManage.confirm.submodulesNotice")}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-background px-3 py-2 text-foreground">
+        <Checkbox
+          id={checkboxId}
+          data-testid="remove-worktree-force-checkbox"
+          checked={target.forceConfirmed}
+          disabled={removing}
+          onCheckedChange={(next) => onForceConfirmedChange(Boolean(next))}
+          className="mt-0.5"
+        />
+        <label
+          htmlFor={checkboxId}
+          className="cursor-pointer text-ui-control font-medium text-foreground"
+        >
+          {isDirty
+            ? t("worktreeManage.confirm.forceCheckboxDirty")
+            : t("worktreeManage.confirm.forceCheckboxProtected")}
+        </label>
+      </div>
+    </div>
+  );
+}
+
+// Renders structured occupancy blockers returned by the synchronous removal gate.
+function RemovalBlockersAlert({
+  target,
+}: {
+  target: RemoveWorktreeConfirmState;
+}) {
+  const { t } = useTranslation();
+  if (target.blockers.length === 0 && !target.errorMessage) return null;
+
+  return (
+    <StatusAlert
+      tone="destructive"
+      data-testid="remove-worktree-blockers-alert"
+      icon={<ShieldAlert />}
+      title={
+        target.blockers.length > 0
+          ? t("worktreeManage.confirm.blockersTitle")
+          : undefined
+      }
+      description={target.errorMessage ?? undefined}
+      className="rounded-xl"
+    >
+      {target.blockers.length > 0 && (
+        <ul className="list-disc space-y-1 pl-4 text-ui-xs">
+          {target.blockers.map((blocker) => (
+            <li key={blocker.kind}>
+              <span>
+                {t(worktreeBlockerTranslationKey(blocker.kind), {
+                  count: blocker.count,
+                })}
+              </span>
+              {blocker.labels.length > 0 && (
+                <span className="mt-0.5 block break-all font-mono text-muted-foreground">
+                  {blocker.labels.join(", ")}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </StatusAlert>
+  );
+}
+
+// Renders target path, branch, impact bullets, optional force guard, and blockers inside the dialog body.
+function RemoveWorktreeConfirmDetails({
+  target,
+  removing,
+  needsForce,
+  onForceConfirmedChange,
+}: {
+  target: RemoveWorktreeConfirmState;
+  removing: boolean;
+  needsForce: boolean;
+  onForceConfirmedChange: (checked: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const branch = target.worktree.branch;
+
+  return (
+    <div className="flex flex-col gap-3 py-1">
+      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5">
+        {branch && (
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui-xs text-muted-foreground">
+            <GitBranch className="size-3.5 shrink-0" />
+            <span className="truncate">{branch}</span>
+          </div>
+        )}
+        <p className="break-all font-mono text-ui-xs text-subtle-foreground">
+          {target.worktree.path}
+        </p>
+      </div>
+
+      <ul className="list-disc space-y-1.5 pl-5 text-ui-sm text-muted-foreground">
+        <li>{t("worktreeManage.confirm.impactDirectory")}</li>
+        <li className="font-medium text-foreground">
+          {branch
+            ? t("worktreeManage.confirm.impactBranchPreservedNamed", {
+                branch,
+              })
+            : t("worktreeManage.confirm.impactBranchPreservedGeneric")}
+        </li>
+        <li>{t("worktreeManage.confirm.impactThreadsReadOnly")}</li>
+      </ul>
+
+      {needsForce && (
+        <ForceConfirmationSection
+          target={target}
+          removing={removing}
+          onForceConfirmedChange={onForceConfirmedChange}
+        />
+      )}
+
+      <RemovalBlockersAlert target={target} />
+    </div>
+  );
+}
+
+// Renders Cancel and Confirm/Force-Remove buttons for the safe worktree removal footer.
+function RemoveWorktreeConfirmFooter({
+  removing,
+  needsForce,
+  confirmDisabled,
+  onCancel,
+  onConfirm,
+}: {
+  removing: boolean;
+  needsForce: boolean;
+  confirmDisabled: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        data-testid="remove-worktree-cancel-action"
+        disabled={removing}
+        onClick={onCancel}
+      >
+        {t("worktreeManage.confirm.cancel")}
+      </Button>
+      <Button
+        type="button"
+        variant="destructive"
+        data-testid="remove-worktree-confirm-action"
+        disabled={confirmDisabled}
+        onClick={onConfirm}
+      >
+        {removing ? (
+          <>
+            <Spinner className="size-3.5" />
+            <span>{t("worktreeManage.confirm.removing")}</span>
+          </>
+        ) : (
+          <span>
+            {needsForce
+              ? t("worktreeManage.confirm.forceAction")
+              : t("worktreeManage.confirm.action")}
+          </span>
+        )}
+      </Button>
+    </>
+  );
+}
+
+// Pure dialog body shared between RemoveWorktreeConfirmDialog and static-markup tests.
+export function RemoveWorktreeConfirmDialogBody({
+  target,
+  removing,
+  onForceConfirmedChange,
+  onCancel,
+  onConfirm,
+}: RemoveWorktreeConfirmDialogBodyProps) {
+  const { t } = useTranslation();
+  const needsForce = requiresWorktreeForceConfirmation({
+    health: target.worktree.health,
+    dirty: target.dirty,
+    locked: target.locked,
+    hasSubmodules: target.hasSubmodules,
+    serverRequiresForce: target.serverRequiresForce,
+  });
+  const confirmDisabled = removing || (needsForce && !target.forceConfirmed);
+  const name = formatManagedWorktreeLabel(target.worktree);
+
+  return (
+    <ConfirmDialogBody
+      tone="destructive"
+      busy={removing}
+      icon={<Trash2 />}
+      title={t("worktreeManage.confirm.title", { name })}
+      description={t("worktreeManage.confirm.description")}
+      footer={
+        <RemoveWorktreeConfirmFooter
+          removing={removing}
+          needsForce={needsForce}
+          confirmDisabled={confirmDisabled}
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+        />
+      }
+    >
+      <RemoveWorktreeConfirmDetails
+        target={target}
+        removing={removing}
+        needsForce={needsForce}
+        onForceConfirmedChange={onForceConfirmedChange}
+      />
+    </ConfirmDialogBody>
+  );
+}
+
+// Modal AlertDialog locking dismissal during removal and gating dirty/locked removal behind checkbox confirmation.
+export function RemoveWorktreeConfirmDialog({
+  target,
+  removing,
+  onForceConfirmedChange,
+  onCancel,
+  onConfirm,
+}: RemoveWorktreeConfirmDialogProps) {
+  const { t } = useTranslation();
+  const needsForce = target
+    ? requiresWorktreeForceConfirmation({
+        health: target.worktree.health,
+        dirty: target.dirty,
+        locked: target.locked,
+        hasSubmodules: target.hasSubmodules,
+        serverRequiresForce: target.serverRequiresForce,
+      })
+    : false;
+  const confirmDisabled =
+    !target || removing || (needsForce && !target.forceConfirmed);
+  const name = target ? formatManagedWorktreeLabel(target.worktree) : "";
+
+  return (
+    <ConfirmDialog
+      open={target !== null}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && !removing) {
+          onCancel();
+        }
+      }}
+      locked={removing}
+      tone="destructive"
+      busy={removing}
+      icon={<Trash2 />}
+      contentTestId="remove-worktree-confirm-dialog"
+      contentClassName="sm:max-w-lg"
+      title={t("worktreeManage.confirm.title", { name })}
+      description={t("worktreeManage.confirm.description")}
+      footer={
+        <RemoveWorktreeConfirmFooter
+          removing={removing}
+          needsForce={needsForce}
+          confirmDisabled={confirmDisabled}
+          onCancel={onCancel}
+          onConfirm={onConfirm}
+        />
+      }
+    >
+      {target && (
+        <RemoveWorktreeConfirmDetails
+          target={target}
+          removing={removing}
+          needsForce={needsForce}
+          onForceConfirmedChange={onForceConfirmedChange}
+        />
+      )}
+    </ConfirmDialog>
+  );
+}

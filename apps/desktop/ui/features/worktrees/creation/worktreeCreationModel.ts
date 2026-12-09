@@ -1,0 +1,237 @@
+/**
+ * Pure domain model for Home Worktree create/reuse selection, custom Git branch validation,
+ * reusable managed-worktree filtering, display labeling, creation progress state reduction,
+ * and missing-worktree read-only / rebuild predicates.
+ */
+
+import type {
+  CommandFailureCode,
+  ManagedWorktreeInfo,
+  PermissionMode,
+  Thread,
+  ThreadWorktreeStrategy,
+  Workspace,
+  WorktreeCreationRecord,
+} from "@pamu/contracts";
+import type { ComposerRichDraftPayload } from "@/features/composer";
+import { normalizeWorktreePath } from "@/lib/executionRoot";
+import { formatWorktreeLabel } from "../shared";
+
+/** Maximum length permitted for user-entered custom Git branch names in the Home selector. */
+export const MAX_WORKTREE_BRANCH_NAME_CHARS = 120;
+
+/** Discriminated selection state held by one Home draft for managed worktree placement. */
+export type HomeWorktreeSelection =
+  | { enabled: false }
+  | {
+      enabled: true;
+      mode: "new";
+      /** Selected start ref (`null` means current repository HEAD). */
+      startRef: string | null;
+      /** Optional custom branch name entered by the user (blank means auto `pamu/<8-hex>`). */
+      branchName: string;
+    }
+  | {
+      enabled: true;
+      mode: "existing";
+      /** Selected managed worktree path to reuse, or `null` when none chosen yet. */
+      worktreePath: string | null;
+    };
+
+/** Structured validation outcome for optional custom Git branch names. */
+export type WorktreeBranchNameValidation =
+  | { ok: true; branchName: string | null }
+  | {
+      ok: false;
+      reason: "invalid_chars" | "reserved" | "too_long";
+    };
+
+/** Snapshot of execution settings captured when launching a new-worktree thread from Home. */
+export interface PendingCreationExecutionSettings {
+  instanceId: string;
+  permissionMode: PermissionMode;
+  modelId: string | null;
+  reasoningEffort: string | null;
+}
+
+/** UI phase of an in-flight or failed new-worktree thread launch on the Home stage. */
+export type PendingWorktreeCreationPhase =
+  | "creating"
+  | "starting_session"
+  | "failed"
+  | "cancelled";
+
+/** Complete state rendered by `WorktreeCreationStage` during creation and 3-way recovery. */
+export interface PendingWorktreeCreationState {
+  operationId: string;
+  workspace: Workspace;
+  startRef: string | null;
+  branchName: string | null;
+  promptText: string;
+  richDraft: ComposerRichDraftPayload | null;
+  hasDraft: boolean;
+  execution: PendingCreationExecutionSettings;
+  phase: PendingWorktreeCreationPhase;
+  output: string;
+  resolvedBranchName: string | null;
+  errorMessage: string | null;
+  errorId: string | null;
+  failureCode: CommandFailureCode | null;
+  cancelling: boolean;
+}
+
+// Returns the fresh default Home worktree selection (always disabled for every new draft).
+export function createDefaultHomeWorktreeSelection(): HomeWorktreeSelection {
+  return { enabled: false };
+}
+
+// Checks whether the active workspace is an available local Git repository eligible for Worktree controls.
+export function isWorktreeToggleEligible(
+  workspace: Workspace | null,
+): workspace is Workspace {
+  return Boolean(workspace?.available && workspace.isGitRepo);
+}
+
+// Validates an optional custom Git branch name against standard `git check-ref-format --branch` constraints.
+export function validateWorktreeCustomBranchName(
+  raw: string,
+): WorktreeBranchNameValidation {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { ok: true, branchName: null };
+  }
+  if (trimmed.length > MAX_WORKTREE_BRANCH_NAME_CHARS) {
+    return { ok: false, reason: "too_long" };
+  }
+  if (trimmed === "@" || trimmed === "HEAD") {
+    return { ok: false, reason: "reserved" };
+  }
+  if (
+    trimmed.startsWith("/") ||
+    trimmed.endsWith("/") ||
+    trimmed.startsWith("-") ||
+    trimmed.startsWith(".") ||
+    trimmed.endsWith(".") ||
+    trimmed.includes("//") ||
+    trimmed.includes("..") ||
+    trimmed.includes("@{") ||
+    trimmed.endsWith(".lock")
+  ) {
+    return { ok: false, reason: "invalid_chars" };
+  }
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) {
+      return { ok: false, reason: "invalid_chars" };
+    }
+  }
+  if (/[~^:?*[\\]/.test(trimmed)) {
+    return { ok: false, reason: "invalid_chars" };
+  }
+  const segments = trimmed.split("/");
+  if (
+    segments.some(
+      (seg) =>
+        seg.length === 0 ||
+        seg.startsWith(".") ||
+        seg.endsWith(".") ||
+        seg.endsWith(".lock"),
+    )
+  ) {
+    return { ok: false, reason: "invalid_chars" };
+  }
+  return { ok: true, branchName: trimmed };
+}
+
+// Filters reconciled managed worktrees down to healthy entries that can safely host a new thread.
+export function filterReusableWorktrees(
+  worktrees: readonly ManagedWorktreeInfo[],
+): ManagedWorktreeInfo[] {
+  return worktrees.filter(
+    (item) =>
+      !item.prunable && (item.health === "ready" || item.health === "orphan"),
+  );
+}
+
+// Formats a managed worktree path `<root>/<bucket>/<repoName>` into a compact `<repoName> · <bucket>` label.
+export const formatWorktreeDisplayLabel = formatWorktreeLabel;
+
+// Converts the Home worktree selection into the Rust-exported `ThreadWorktreeStrategy` wire payload.
+export function buildThreadWorktreeStrategy(
+  selection: HomeWorktreeSelection,
+  operationId?: string | null,
+): ThreadWorktreeStrategy {
+  if (!selection.enabled) {
+    return { mode: "workspace_root" };
+  }
+  if (selection.mode === "existing") {
+    if (!selection.worktreePath) {
+      return { mode: "workspace_root" };
+    }
+    return {
+      mode: "existing_worktree",
+      worktreePath: selection.worktreePath,
+    };
+  }
+  const validated = validateWorktreeCustomBranchName(selection.branchName);
+  return {
+    mode: "new_worktree",
+    operationId: operationId ?? null,
+    startRef: selection.startRef,
+    branchName: validated.ok ? validated.branchName : null,
+  };
+}
+
+// Merges a live backend `WorktreeCreationRecord` into matching pending creation state without touching foreign ops.
+export function applyCreationProgressRecord(
+  current: PendingWorktreeCreationState,
+  record: WorktreeCreationRecord,
+): PendingWorktreeCreationState {
+  if (record.operationId !== current.operationId) {
+    return current;
+  }
+  const nextBranch = record.branchName?.trim() || current.resolvedBranchName;
+  const nextOutput =
+    record.output.length >= current.output.length
+      ? record.output
+      : current.output;
+
+  if (record.phase === "creating") {
+    return {
+      ...current,
+      resolvedBranchName: nextBranch,
+      output: nextOutput,
+    };
+  }
+  if (record.phase === "completed") {
+    return {
+      ...current,
+      phase: current.phase === "creating" ? "starting_session" : current.phase,
+      resolvedBranchName: nextBranch,
+      output: nextOutput,
+    };
+  }
+  return {
+    ...current,
+    phase: record.phase === "cancelled" ? "cancelled" : "failed",
+    resolvedBranchName: nextBranch,
+    output: nextOutput,
+    failureCode: record.failureCode ?? current.failureCode,
+    cancelling: false,
+  };
+}
+
+// Returns whether a thread is bound to a managed worktree whose directory is currently missing on disk.
+export function isThreadWorktreeMissing(thread: Thread | null): boolean {
+  if (!thread) return false;
+  return (
+    normalizeWorktreePath(thread.worktreePath) !== null &&
+    !thread.executionRootAvailable
+  );
+}
+
+// Returns whether a missing-worktree thread still records a local branch eligible for explicit rebuild recovery.
+export function canRebuildMissingWorktree(thread: Thread | null): boolean {
+  if (!isThreadWorktreeMissing(thread)) return false;
+  return Boolean(thread?.worktreeBranch?.trim());
+}

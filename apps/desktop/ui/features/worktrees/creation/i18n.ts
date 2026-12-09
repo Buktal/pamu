@@ -1,0 +1,152 @@
+/**
+ * Bilingual copy for Home Worktree create/reuse controls, creation progress & 3-way failure recovery,
+ * Sidebar/TitleBar Worktree indicators and popovers, and missing-Worktree read-only/rebuild recovery.
+ * Owned alongside `features/worktrees/creation` and assembled by `i18n/runtime.ts`.
+ */
+import { defineLocaleBundle } from "@/i18n/bundle";
+
+export const worktreeFlowLocale = defineLocaleBundle({
+  "zh-CN": {
+    worktreeFlow: {
+      toggleLabel: "Worktree",
+      toggleTooltip: "在隔离的受管 Worktree 中运行此会话",
+      pickerAria: "选择 Worktree 模式与起点分支",
+      modeNew: "新建独立 Worktree",
+      modeExisting: "复用已有 Worktree",
+      modeExistingCount: "复用已有（{{count}}）",
+      startRefHeading: "从分支或 HEAD 创建",
+      currentHeadOption: "当前 HEAD（{{ref}}）",
+      detachedHeadRef: "分离 HEAD · {{oid}}",
+      localBranchesHeading: "本地分支",
+      remoteBranchesHeading: "远端分支",
+      loadingOptions: "正在读取分支与受管 Worktree…",
+      customBranchLabel: "自定义分支名（可选）",
+      customBranchPlaceholder: "留空自动生成 pamu/<8位标识>",
+      customBranchInvalidChars:
+        "分支名包含不支持的字符或格式（如空格、..、//、.lock）",
+      customBranchReserved: "不能使用 HEAD 或 @ 作为分支名",
+      customBranchTooLong: "分支名不能超过 120 个字符",
+      newWorktreeNote:
+        "将从所选起点创建新 Worktree 与独立分支，不切换主目录分支，不包含未提交改动。",
+      existingWorktreesHeading: "可用受管 Worktree",
+      existingEmptyTitle: "当前工作区暂无可复用的受管 Worktree",
+      existingEmptyAction: "改为新建独立 Worktree",
+      existingSelectPlaceholder: "选择受管 Worktree",
+      existingWorktreeNote:
+        "复用同一受管 Worktree 的多个会话共享该目录，写入轮次将自动按写租约串行排队。",
+      existingDirtyBadge: "{{count}} 处改动",
+      existingRequiredError:
+        "请先选择要复用的受管 Worktree，或切换为新建独立 Worktree。",
+      creationCreatingTitle: "正在创建受管 Worktree…",
+      creationStartingSessionTitle: "Worktree 已就绪，正在启动会话…",
+      creationFailedTitle: "创建受管 Worktree 失败",
+      creationCancelledTitle: "已取消创建受管 Worktree",
+      creationStartRefMeta: "起点：{{ref}}",
+      creationBranchMeta: "分支：{{branch}}",
+      creationCancelAction: "取消创建",
+      creationCancellingAction: "正在取消…",
+      creationShowOutput: "查看 Git 输出",
+      creationHideOutput: "收起 Git 输出",
+      creationErrorIdLabel: "Pamu 错误编号：{{errorId}}",
+      creationRetryAction: "重试",
+      creationContinueMainAction: "不使用 Worktree，在主目录继续",
+      creationDiscardDraftAction: "放弃并恢复草稿",
+      sidebarIndicatorAria: "此会话运行在受管 Worktree 中",
+      sidebarMissingIndicatorAria: "此会话关联的受管 Worktree 目录已丢失",
+      popoverWorktreeBadge: "受管 Worktree",
+      popoverMainBadge: "工作区主目录",
+      popoverMissingBadge: "目录已丢失",
+      popoverPathLabel: "执行根目录",
+      popoverBranchLabel: "当前分支",
+      popoverBranchUnknown: "未记录分支",
+      popoverCopyPath: "复制路径",
+      popoverPathCopied: "已复制路径",
+      popoverRevealInManager: "在文件管理器中显示",
+      popoverManageWorktrees: "管理 Worktrees…",
+      titlebarWorkspaceAria: "查看当前执行根目录与 Worktree 详情",
+      missingBannerTitle: "关联的受管 Worktree 已移除或不可用",
+      missingBannerDescriptionWithBranch:
+        "原目录 {{path}} 当前不存在，此会话已切换为只读模式（仍可浏览和导出历史）。本地分支 {{branch}} 仍记录在案，可显式从该分支重建受管 Worktree 恢复工作。",
+      missingBannerDescriptionNoBranch:
+        "原目录 {{path}} 当前不存在，且未记录可重建的本地分支。此会话保持只读，历史记录与导出功能均正常保留。",
+      missingComposerNotice:
+        "关联的受管 Worktree 目录已移除，当前会话为只读模式，完整历史可正常浏览与导出。",
+      rebuildAction: "从分支重建 Worktree",
+      rebuildingAction: "正在重建 Worktree…",
+      rebuildFailedTitle: "重建受管 Worktree 失败",
+    },
+  },
+  "en-US": {
+    worktreeFlow: {
+      toggleLabel: "Worktree",
+      toggleTooltip: "Run this thread in an isolated managed Worktree",
+      pickerAria: "Select Worktree mode and start ref",
+      modeNew: "New Worktree",
+      modeExisting: "Reuse existing",
+      modeExistingCount: "Reuse ({{count}})",
+      startRefHeading: "Create from branch or HEAD",
+      currentHeadOption: "Current HEAD ({{ref}})",
+      detachedHeadRef: "Detached HEAD · {{oid}}",
+      localBranchesHeading: "Local branches",
+      remoteBranchesHeading: "Remote branches",
+      loadingOptions: "Loading branches and managed Worktrees…",
+      customBranchLabel: "Custom branch name (optional)",
+      customBranchPlaceholder: "Leave blank for auto pamu/<8-hex>",
+      customBranchInvalidChars:
+        "Branch name contains disallowed Git characters or format (spaces, .., //, .lock)",
+      customBranchReserved:
+        "HEAD and @ are reserved and cannot be used as a branch name",
+      customBranchTooLong: "Branch name cannot exceed 120 characters",
+      newWorktreeNote:
+        "Creates a new Worktree and dedicated branch from the selected start point without switching the main branch or copying uncommitted changes.",
+      existingWorktreesHeading: "Available managed Worktrees",
+      existingEmptyTitle: "No reusable managed Worktrees in this workspace",
+      existingEmptyAction: "Switch to New Worktree",
+      existingSelectPlaceholder: "Select Worktree",
+      existingWorktreeNote:
+        "Threads reusing the same managed Worktree share that directory; write turns queue safely via the write lease.",
+      existingDirtyBadge: "{{count}} changed",
+      existingRequiredError:
+        "Select an existing managed Worktree or switch to New Worktree before continuing.",
+      creationCreatingTitle: "Creating managed Worktree…",
+      creationStartingSessionTitle: "Worktree ready — starting thread…",
+      creationFailedTitle: "Failed to create managed Worktree",
+      creationCancelledTitle: "Managed Worktree creation cancelled",
+      creationStartRefMeta: "Start ref: {{ref}}",
+      creationBranchMeta: "Branch: {{branch}}",
+      creationCancelAction: "Cancel",
+      creationCancellingAction: "Cancelling…",
+      creationShowOutput: "Show Git output",
+      creationHideOutput: "Hide Git output",
+      creationErrorIdLabel: "Pamu Error ID: {{errorId}}",
+      creationRetryAction: "Retry",
+      creationContinueMainAction: "Continue in main workspace",
+      creationDiscardDraftAction: "Discard & restore draft",
+      sidebarIndicatorAria: "This thread runs in a managed Worktree",
+      sidebarMissingIndicatorAria:
+        "The managed Worktree bound to this thread is missing",
+      popoverWorktreeBadge: "Managed Worktree",
+      popoverMainBadge: "Main workspace",
+      popoverMissingBadge: "Missing",
+      popoverPathLabel: "Execution root",
+      popoverBranchLabel: "Current branch",
+      popoverBranchUnknown: "No recorded branch",
+      popoverCopyPath: "Copy path",
+      popoverPathCopied: "Copied",
+      popoverRevealInManager: "Reveal in file manager",
+      popoverManageWorktrees: "Manage Worktrees…",
+      titlebarWorkspaceAria: "Inspect execution root and Worktree details",
+      missingBannerTitle:
+        "Bound managed Worktree was removed or is unavailable",
+      missingBannerDescriptionWithBranch:
+        "The original directory {{path}} is no longer on disk, so this thread is now read-only (history and export remain available). Local branch {{branch}} is still recorded and can be used to rebuild a managed Worktree.",
+      missingBannerDescriptionNoBranch:
+        "The original directory {{path}} is no longer on disk and no local branch was recorded for rebuilding. History remains read-only and exportable.",
+      missingComposerNotice:
+        "The bound managed Worktree was removed. This thread is read-only while full history and export remain available.",
+      rebuildAction: "Rebuild Worktree from branch",
+      rebuildingAction: "Rebuilding Worktree…",
+      rebuildFailedTitle: "Could not rebuild managed Worktree",
+    },
+  },
+});
