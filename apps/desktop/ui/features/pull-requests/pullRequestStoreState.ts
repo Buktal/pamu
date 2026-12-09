@@ -1,0 +1,192 @@
+/**
+ * Shared state types, transport interfaces, and initial snapshots for `pullRequestStore`.
+ */
+import type {
+  BranchPullRequestStatus,
+  BranchPullRequestStatusRequest,
+  CommandFailureCode,
+  CreatePullRequestRequest,
+  CreatePullRequestResult,
+  PreparePullRequestRequest,
+  PreparePullRequestResult,
+  PullRequestLinkedThread,
+  PullRequestLinkedThreadsRequest,
+  PullRequestSnapshot,
+} from "@pamu/contracts";
+
+/** Maximum cached execution-root PR slices kept in memory (LRU eviction). */
+export const MAX_CACHED_PR_ROOTS = 32;
+
+export interface PullRequestStoreTransport {
+  getBranchPullRequestStatus: (
+    request: BranchPullRequestStatusRequest,
+  ) => Promise<BranchPullRequestStatus>;
+  preparePullRequest: (
+    request: PreparePullRequestRequest,
+  ) => Promise<PreparePullRequestResult>;
+  createPullRequest: (
+    request: CreatePullRequestRequest,
+  ) => Promise<CreatePullRequestResult>;
+  listPullRequestLinkedThreads: (
+    request: PullRequestLinkedThreadsRequest,
+  ) => Promise<PullRequestLinkedThread[]>;
+}
+
+export interface PullRequestStoreDeps {
+  now?: () => number;
+  onActiveBranchPullRequestChange?: (pr: PullRequestSnapshot | null) => void;
+  onPullRequestCreated?: (result: CreatePullRequestResult) => void;
+}
+
+export interface ExecutionRootPullRequestSlice {
+  branchName: string | null;
+  status: BranchPullRequestStatus | null;
+  loading: boolean;
+  refreshing: boolean;
+  error: string | null;
+  lastFetchedAt: number | null;
+  linkedThreads: PullRequestLinkedThread[];
+  linkedThreadsKey: string | null;
+  linkedThreadsLoading: boolean;
+  linkedThreadsError: string | null;
+}
+
+export interface SyncExecutionRootParams {
+  workspaceId: string | null;
+  worktreePath?: string | null;
+  rootKey: string | null;
+  branchName: string | null;
+  threadId: string | null;
+  gitAvailable: boolean;
+  hasRemotes: boolean;
+  detachedHead: boolean;
+}
+
+export interface PullRequestStoreState {
+  activeRootKey: string | null;
+  activeWorkspaceId: string | null;
+  activeWorktreePath: string | null;
+  activeBranch: string | null;
+  activeThreadId: string | null;
+  gitAvailable: boolean;
+  hasRemotes: boolean;
+  detachedHead: boolean;
+  byRoot: Record<string, ExecutionRootPullRequestSlice>;
+  rootOrder: string[];
+
+  dialogOpen: boolean;
+  statusPopoverOpen: boolean;
+  preparing: boolean;
+  prepareResult: PreparePullRequestResult | null;
+  prepareError: string | null;
+  prepareErrorId: string | null;
+  baseBranch: string;
+  title: string;
+  body: string;
+  draft: boolean;
+  creating: boolean;
+  createResult: CreatePullRequestResult | null;
+  createError: string | null;
+  createErrorCode: CommandFailureCode | null;
+  createErrorId: string | null;
+
+  setCallbacks: (callbacks: {
+    onPullRequestCreated?: (result: CreatePullRequestResult) => void;
+  }) => void;
+  syncExecutionRoot: (params: SyncExecutionRootParams) => void;
+  refreshBranchStatus: (options?: {
+    forceRefresh?: boolean;
+  }) => Promise<BranchPullRequestStatus | null>;
+  loadLinkedThreads: (
+    pr?: PullRequestSnapshot | null,
+  ) => Promise<PullRequestLinkedThread[]>;
+  openCreatePullRequestDialog: () => Promise<void>;
+  recheckPreparePullRequest: () => Promise<void>;
+  closePullRequestDialog: () => void;
+  setStatusPopoverOpen: (open: boolean) => void;
+  openStatusPopover: () => void;
+  setBaseBranch: (baseBranch: string) => void;
+  setTitle: (title: string) => void;
+  setBody: (body: string) => void;
+  setDraft: (draft: boolean) => void;
+  submitCreatePullRequest: () => Promise<boolean>;
+}
+
+export const EMPTY_ROOT_SLICE: ExecutionRootPullRequestSlice = {
+  branchName: null,
+  status: null,
+  loading: false,
+  refreshing: false,
+  error: null,
+  lastFetchedAt: null,
+  linkedThreads: [],
+  linkedThreadsKey: null,
+  linkedThreadsLoading: false,
+  linkedThreadsError: null,
+};
+
+export const EMPTY_DIALOG_STATE = {
+  dialogOpen: false,
+  preparing: false,
+  prepareResult: null as PreparePullRequestResult | null,
+  prepareError: null as string | null,
+  prepareErrorId: null as string | null,
+  baseBranch: "",
+  title: "",
+  body: "",
+  draft: false,
+  creating: false,
+  createResult: null as CreatePullRequestResult | null,
+  createError: null as string | null,
+  createErrorCode: null as CommandFailureCode | null,
+  createErrorId: null as string | null,
+};
+
+export const INITIAL_PR_DATA_STATE = {
+  activeRootKey: null as string | null,
+  activeWorkspaceId: null as string | null,
+  activeWorktreePath: null as string | null,
+  activeBranch: null as string | null,
+  activeThreadId: null as string | null,
+  gitAvailable: false,
+  hasRemotes: false,
+  detachedHead: false,
+  byRoot: {} as Record<string, ExecutionRootPullRequestSlice>,
+  rootOrder: [] as string[],
+  statusPopoverOpen: false,
+  ...EMPTY_DIALOG_STATE,
+};
+
+// Returns the PR state slice for `rootKey`, falling back to an immutable empty slice.
+export function getExecutionRootPullRequestSlice(
+  byRoot: Record<string, ExecutionRootPullRequestSlice>,
+  rootKey: string | null,
+): ExecutionRootPullRequestSlice {
+  if (!rootKey) return EMPTY_ROOT_SLICE;
+  return byRoot[rootKey] ?? EMPTY_ROOT_SLICE;
+}
+
+// Builds a stable identity key for one pull request's reverse linked-threads query.
+export function buildLinkedThreadsKey(pr: PullRequestSnapshot): string {
+  return `${pr.host}|${pr.repositoryKey}|${pr.number}`;
+}
+
+// Builds a fresh `BranchPullRequestStatus` wrapper when a PR is discovered or created locally.
+export function buildStatusFromSnapshot(
+  existing: BranchPullRequestStatus | null,
+  pr: PullRequestSnapshot,
+): BranchPullRequestStatus {
+  return {
+    available: true,
+    unavailableReason: null,
+    message: null,
+    forgeKind: existing?.forgeKind ?? "github",
+    host: pr.host,
+    repositoryKey: pr.repositoryKey,
+    currentBranch: pr.headBranch,
+    pullRequest: pr,
+    compareUrl: existing?.compareUrl ?? null,
+    fromCache: false,
+    retryAfterMs: null,
+  };
+}
