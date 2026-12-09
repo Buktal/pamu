@@ -1,0 +1,36 @@
+/**
+ * Bilingual copy for the shared Markdown renderer (code blocks, external links, images, and tables).
+ * Owned alongside `components/markdown` and assembled by `i18n/index.ts`.
+ */
+import { defineLocaleBundle } from "@/i18n/bundle";
+
+export const markdownLocale = defineLocaleBundle({
+  "zh-CN": {
+    markdown: {
+      copied: "已复制",
+      copyCode: "复制代码",
+      codeEnableWrap: "开启自动换行",
+      codeDisableWrap: "关闭自动换行",
+      copyTableMarkdown: "复制 Markdown 表格",
+      copyLink: "复制链接",
+      externalImageFallbackTitle: "外部图片",
+      externalImageHint: "来自 {{host}} · 为保护隐私未自动加载",
+      openExternalImage: "打开链接",
+      blockedImageLabel: "已拦截不安全的图片地址",
+    },
+  },
+  "en-US": {
+    markdown: {
+      copied: "Copied",
+      copyCode: "Copy code",
+      codeEnableWrap: "Wrap long lines",
+      codeDisableWrap: "Disable line wrap",
+      copyTableMarkdown: "Copy Markdown table",
+      copyLink: "Copy link",
+      externalImageFallbackTitle: "External image",
+      externalImageHint: "From {{host}} · Not fetched automatically",
+      openExternalImage: "Open link",
+      blockedImageLabel: "Blocked unsafe image source",
+    },
+  },
+});

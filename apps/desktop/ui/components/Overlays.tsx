@@ -1,0 +1,207 @@
+/**
+ * Pamu overlay surface wrappers over CLI-owned Dialog, AlertDialog, Popover, DropdownMenu, and ContextMenu primitives.
+ * Centralizes DESIGN.md popover/dialog border, radius, and typography contracts (`border-border bg-popover ring-0`)
+ * so feature overlays do not duplicate surface overrides.
+ */
+
+import type * as React from "react";
+import { AlertDialogContent as UiAlertDialogContent } from "@/components/ui/alert-dialog";
+import { ContextMenuContent as UiContextMenuContent } from "@/components/ui/context-menu";
+import {
+  DialogContent as UiDialogContent,
+  DialogDescription as UiDialogDescription,
+  DialogTitle as UiDialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenuContent as UiDropdownMenuContent,
+  DropdownMenuItem as UiDropdownMenuItem,
+  DropdownMenuLabel as UiDropdownMenuLabel,
+  DropdownMenuRadioItem as UiDropdownMenuRadioItem,
+  DropdownMenuSubContent as UiDropdownMenuSubContent,
+  DropdownMenuSubTrigger as UiDropdownMenuSubTrigger,
+} from "@/components/ui/dropdown-menu";
+import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
+
+// Renders a modal DialogContent styled with DESIGN.md dialog radius, border, and popover surface tokens.
+export function AppDialogContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDialogContent>) {
+  return (
+    <UiDialogContent
+      className={cn(
+        "rounded-2xl border border-border bg-popover p-5 text-ui-base text-popover-foreground ring-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a DialogTitle using Pamu's standard dialog heading scale.
+export function AppDialogTitle({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDialogTitle>) {
+  return (
+    <UiDialogTitle
+      className={cn("text-ui-xl font-semibold text-foreground", className)}
+      {...props}
+    />
+  );
+}
+
+// Renders a DialogDescription using Pamu's secondary metadata scale.
+export function AppDialogDescription({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDialogDescription>) {
+  return (
+    <UiDialogDescription
+      className={cn("text-ui-sm text-muted-foreground", className)}
+      {...props}
+    />
+  );
+}
+
+// Renders an AlertDialogContent styled with DESIGN.md dialog surface tokens.
+export function AppAlertDialogContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiAlertDialogContent>) {
+  return (
+    <UiAlertDialogContent
+      className={cn(
+        "rounded-2xl border border-border bg-popover p-5 text-ui-base text-popover-foreground ring-0 sm:max-w-lg",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a floating PopoverContent styled with DESIGN.md popover surface and border tokens.
+export function AppPopoverContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiPopoverContent>) {
+  return (
+    <UiPopoverContent
+      className={cn(
+        "rounded-xl border border-border bg-popover text-ui-control text-popover-foreground ring-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a DropdownMenuContent styled with DESIGN.md menu shell radius and border tokens.
+export function AppDropdownMenuContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDropdownMenuContent>) {
+  return (
+    <UiDropdownMenuContent
+      className={cn(
+        "rounded-lg border border-border bg-popover p-1 text-ui-control text-popover-foreground ring-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a DropdownMenuLabel scaled to DESIGN.md compact metadata text.
+export function AppDropdownMenuLabel({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDropdownMenuLabel>) {
+  return (
+    <UiDropdownMenuLabel
+      className={cn("text-ui-xs font-medium text-muted-foreground", className)}
+      {...props}
+    />
+  );
+}
+
+// Renders a DropdownMenuItem scaled to DESIGN.md control text and subtle hover fill.
+export function AppDropdownMenuItem({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDropdownMenuItem>) {
+  return (
+    <UiDropdownMenuItem
+      className={cn(
+        "rounded-md text-ui-control focus:bg-surface-hover focus:text-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a DropdownMenuRadioItem scaled to DESIGN.md control text with accessible aria-checked semantics.
+export function AppDropdownMenuRadioItem({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDropdownMenuRadioItem>) {
+  return (
+    <UiDropdownMenuRadioItem
+      className={cn(
+        "rounded-md text-ui-control focus:bg-surface-hover focus:text-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a DropdownMenuSubTrigger scaled to DESIGN.md control text and subtle hover fill.
+export function AppDropdownMenuSubTrigger({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDropdownMenuSubTrigger>) {
+  return (
+    <UiDropdownMenuSubTrigger
+      className={cn(
+        "rounded-md text-ui-control focus:bg-surface-hover focus:text-foreground data-open:bg-surface-hover data-open:text-foreground",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a DropdownMenuSubContent styled with DESIGN.md menu shell radius and border tokens.
+export function AppDropdownMenuSubContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiDropdownMenuSubContent>) {
+  return (
+    <UiDropdownMenuSubContent
+      className={cn(
+        "rounded-lg border border-border bg-popover p-1 text-ui-control text-popover-foreground ring-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a ContextMenuContent styled with DESIGN.md menu shell radius and border tokens.
+export function AppContextMenuContent({
+  className,
+  ...props
+}: React.ComponentProps<typeof UiContextMenuContent>) {
+  return (
+    <UiContextMenuContent
+      className={cn(
+        "rounded-lg border border-border bg-popover p-1 text-ui-control text-popover-foreground ring-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}

@@ -1,0 +1,85 @@
+/**
+ * Renders allowlisted Markdown links as controlled external triggers (host browser opener + copy link)
+ * and downgrades non-allowlisted protocols to inert plain text.
+ */
+import { Check, Copy } from "lucide-react";
+import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { openExternalUrl } from "@/agent/shell";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { cn } from "@/lib/utils";
+import { classifyExternalUrl } from "./markdownSafety";
+
+interface MarkdownExternalLinkProps {
+  href?: string;
+  children?: ReactNode;
+  className?: string;
+}
+
+// Renders an allowlisted external link or downgrades unsafe protocols into non-clickable plain text.
+export function MarkdownExternalLink({
+  href,
+  children,
+  className,
+}: MarkdownExternalLinkProps) {
+  const { t } = useTranslation();
+  const [copied, copyText] = useCopyFeedback();
+  const classified = classifyExternalUrl(href);
+
+  if (classified.kind === "blocked") {
+    return (
+      <span
+        data-markdown-blocked-link=""
+        className={cn("text-foreground", className)}
+      >
+        {children}
+      </span>
+    );
+  }
+
+  const copyLabel = copied ? t("markdown.copied") : t("markdown.copyLink");
+
+  return (
+    <span className="group/md-link inline-flex max-w-full items-baseline gap-1 align-baseline">
+      <a
+        href={classified.url}
+        rel="noopener noreferrer"
+        data-markdown-external-link=""
+        title={classified.url}
+        onClick={(event) => {
+          event.preventDefault();
+          void openExternalUrl(classified.url);
+        }}
+        className={cn(
+          "break-words font-medium text-info no-underline decoration-dotted underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          className,
+        )}
+      >
+        {children}
+      </a>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={copyLabel}
+              onClick={() => void copyText(classified.url)}
+              className={cn(
+                "inline-flex size-4 shrink-0 translate-y-0.5 items-center justify-center rounded-sm text-subtle-foreground opacity-0 transition-opacity group-hover/md-link:opacity-100 hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                copied && "opacity-100 text-success",
+              )}
+            />
+          }
+        >
+          {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+        </TooltipTrigger>
+        <TooltipContent side="top">{copyLabel}</TooltipContent>
+      </Tooltip>
+    </span>
+  );
+}

@@ -1,0 +1,188 @@
+/**
+ * Pure model utilities for the unified `@pierre/diffs` `<CodeView>` wrapper and worker pool.
+ * Handles high-line syntax-highlighting cutoffs, FNV-1a content-version hashing, unified patch parsing
+ * with graceful raw fallback, worker pool sizing, and Light/Dark theme name resolution.
+ */
+import {
+  type CodeViewDiffItem,
+  type CodeViewFileItem,
+  type FileDiffMetadata,
+  parsePatchFiles,
+  type SupportedLanguages,
+} from "@pierre/diffs";
+import type { ResolvedThemeMode } from "@/lib/theme";
+
+/** Line-count ceiling above which syntax highlighting switches off (`tokenizeMaxLength: 0`) to keep virtualization smooth. */
+export const HIGH_LINE_COUNT_THRESHOLD = 5_000;
+
+/** Maximum character length per line tokenized by the `highlights` worker pool. */
+export const CODE_VIEW_TOKENIZE_MAX_LINE_LENGTH = 1_000;
+
+/** Idle teardown timeout (ms) before releasing an unused shared diff worker pool. */
+export const DIFF_WORKER_IDLE_TTL_MS = 30_000;
+
+/** Preferred WASM lexical highlighter validated for fast low-memory code and diff rendering. */
+export const PREFERRED_CODE_HIGHLIGHTER = "highlights" as const;
+
+/** Built-in `@pierre/diffs` theme names paired with Pamu's Light and Dark surfaces. */
+export const CODE_VIEW_THEME_NAMES = {
+  light: "pierre-light",
+  dark: "pierre-dark",
+} as const;
+
+export type CodeViewThemeName =
+  (typeof CODE_VIEW_THEME_NAMES)[keyof typeof CODE_VIEW_THEME_NAMES];
+
+export type ParsedCodeViewPatch =
+  | {
+      kind: "files";
+      files: FileDiffMetadata[];
+    }
+  | {
+      kind: "raw";
+      text: string;
+      reason: "empty" | "unsupported" | "parse-error";
+    };
+
+const FNV_OFFSET_BASIS_32 = 0x811c9dc5;
+const FNV_PRIME_32 = 0x01000193;
+const SECONDARY_HASH_SEED = 0x9e3779b9;
+const SECONDARY_HASH_MULTIPLIER = 0x85ebca6b;
+
+// Resolves the `@pierre/diffs` theme name corresponding to Pamu's active Light or Dark appearance.
+export function resolveCodeViewThemeName(
+  mode: ResolvedThemeMode,
+): CodeViewThemeName {
+  return CODE_VIEW_THEME_NAMES[mode];
+}
+
+// Clamps the worker pool size to `[2, 6]` from half the reported logical CPU count.
+export function resolveDiffWorkerPoolSize(
+  hardwareConcurrency?: number,
+): number {
+  const rawCores =
+    hardwareConcurrency ??
+    (typeof navigator === "undefined" ? 4 : navigator.hardwareConcurrency || 4);
+  const cores = Math.max(1, Math.floor(rawCores));
+  return Math.max(2, Math.min(6, Math.floor(cores / 2)));
+}
+
+// Returns `0` when a file or diff exceeds the high-line threshold so syntax highlighting turns off cleanly.
+export function resolveCodeViewTokenizeMaxLength(
+  lineCount: number,
+  threshold: number = HIGH_LINE_COUNT_THRESHOLD,
+): number | undefined {
+  return lineCount > threshold ? 0 : undefined;
+}
+
+// Counts logical text lines without allocating an intermediate split array.
+export function countTextLines(content: string): number {
+  if (content.length === 0) return 0;
+  let lines = 1;
+  for (let index = 0; index < content.length; index += 1) {
+    if (content.charCodeAt(index) === 10) {
+      lines += 1;
+    }
+  }
+  if (content.charCodeAt(content.length - 1) === 10) {
+    lines -= 1;
+  }
+  return Math.max(1, lines);
+}
+
+// Computes the effective rendered line count of one parsed file diff for high-line threshold checks.
+export function countDiffLines(fileDiff: FileDiffMetadata): number {
+  return Math.max(
+    fileDiff.unifiedLineCount,
+    fileDiff.splitLineCount,
+    fileDiff.additionLines.length + fileDiff.deletionLines.length,
+  );
+}
+
+// Computes a fast deterministic 32-bit FNV-1a hash for content version and cache-key derivation.
+export function fnv1a32(
+  input: string,
+  seed: number = FNV_OFFSET_BASIS_32,
+  multiplier: number = FNV_PRIME_32,
+): number {
+  let hash = seed >>> 0;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, multiplier) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+// Builds a collision-resistant cache key prefix for one raw patch string.
+function buildPatchCacheKey(patch: string, scope: string): string {
+  const primary = fnv1a32(patch, FNV_OFFSET_BASIS_32, FNV_PRIME_32).toString(
+    36,
+  );
+  const secondary = fnv1a32(
+    patch,
+    SECONDARY_HASH_SEED,
+    SECONDARY_HASH_MULTIPLIER,
+  ).toString(36);
+  return `${scope}:${patch.length}:${primary}:${secondary}`;
+}
+
+// Builds one controlled `CodeViewFileItem` with deterministic cache key and version hash.
+export function buildFileCodeViewItem(params: {
+  id?: string;
+  path: string;
+  content: string;
+  lang?: SupportedLanguages;
+}): CodeViewFileItem<undefined> {
+  const version = fnv1a32(`${params.path}\u0000${params.content}`);
+  const cacheKey = `file:${params.path}:${params.content.length}:${version.toString(36)}`;
+  return {
+    id: params.id ?? `file:${params.path}`,
+    type: "file",
+    version,
+    file: {
+      name: params.path,
+      contents: params.content,
+      cacheKey,
+      ...(params.lang ? { lang: params.lang } : {}),
+    },
+  };
+}
+
+// Builds one controlled `CodeViewDiffItem` with a deterministic content version hash.
+export function buildDiffCodeViewItem(
+  fileDiff: FileDiffMetadata,
+  index: number,
+): CodeViewDiffItem<undefined> {
+  const fileName = fileDiff.name || fileDiff.prevName || `diff-${index}`;
+  const version = fnv1a32(
+    `${fileName}\u0000${fileDiff.prevName ?? ""}\u0000${fileDiff.type}\u0000${fileDiff.unifiedLineCount}\u0000${fileDiff.splitLineCount}\u0000${fileDiff.additionCharacterCount}\u0000${fileDiff.deletionCharacterCount}\u0000${fileDiff.cacheKey ?? ""}`,
+  );
+  return {
+    id: `diff:${index}:${fileDiff.prevName ?? ""}:${fileName}`,
+    type: "diff",
+    version,
+    fileDiff,
+  };
+}
+
+// Parses a unified Git patch string into `@pierre/diffs` `FileDiffMetadata[]` or falls back to raw text safely.
+export function parsePatchForCodeView(
+  patch: string,
+  cacheScope = "pamu-diff",
+): ParsedCodeViewPatch {
+  if (!patch.trim()) {
+    return { kind: "raw", text: patch, reason: "empty" };
+  }
+  try {
+    const parsedPatches = parsePatchFiles(patch, {
+      cacheKeyPrefix: buildPatchCacheKey(patch, cacheScope),
+    });
+    const files = parsedPatches.flatMap((entry) => entry.files);
+    if (files.length === 0) {
+      return { kind: "raw", text: patch, reason: "unsupported" };
+    }
+    return { kind: "files", files };
+  } catch {
+    return { kind: "raw", text: patch, reason: "parse-error" };
+  }
+}

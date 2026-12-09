@@ -1,0 +1,229 @@
+/**
+ * Dedicated Zustand store owning top-level workspace/settings view navigation,
+ * active workspace & thread selection, and settings category navigation.
+ */
+
+import { create } from "zustand";
+
+export type ShellView = "home" | "marketplace" | "settings";
+export type MarketplaceView = "store" | "detail" | "manage";
+export type SettingsSection =
+  | "general"
+  | "appearance"
+  | "shortcuts"
+  | "extensions-mcp"
+  | "extensions-rules-skills"
+  | "usage"
+  | "archive"
+  | "data-backup"
+  | "about";
+
+export type UsageSettingsTab = "app-usage" | "runtime-status";
+
+export interface OpenMarketplaceOptions {
+  view?: MarketplaceView;
+  agentId?: string | null;
+  instanceId?: string;
+  availableInstanceIds?: readonly string[];
+}
+
+export interface NavigationStoreState {
+  activeView: ShellView;
+  activeWorkspaceId: string | null;
+  activeThreadId: string | null;
+  marketplaceView: MarketplaceView;
+  selectedMarketplaceAgentId: string | null;
+  settingsSection: SettingsSection;
+  usageSettingsTab: UsageSettingsTab;
+  selectedExtensionsWorkspaceId: string | null;
+  selectedSettingsInstanceId: string;
+  settingsSearch: string;
+  setActiveView: (view: ShellView) => void;
+  openMarketplace: (options?: OpenMarketplaceOptions) => void;
+  setMarketplaceView: (view: MarketplaceView) => void;
+  selectMarketplaceAgent: (agentId: string | null) => void;
+  selectWorkspace: (workspaceId: string | null) => void;
+  selectThread: (threadId: string | null, workspaceId?: string | null) => void;
+  startNewTask: (workspaceId?: string | null) => void;
+  setSettingsSection: (section: SettingsSection) => void;
+  setUsageSettingsTab: (tab: UsageSettingsTab) => void;
+  openUsageSettings: (tab?: UsageSettingsTab) => void;
+  setSelectedExtensionsWorkspaceId: (workspaceId: string | null) => void;
+  openExtensionsSettings: (
+    tab: "mcp" | "rules-skills",
+    workspaceId?: string | null,
+  ) => void;
+  openProviderSettings: (
+    instanceId?: string,
+    availableInstanceIds?: readonly string[],
+  ) => void;
+  openArchiveSettings: () => void;
+  openDataBackupSettings: () => void;
+  setSelectedSettingsInstanceId: (instanceId: string) => void;
+  setSettingsSearch: (query: string) => void;
+  reconcileDeletedInstance: (
+    deletedInstanceId: string,
+    remainingInstanceIds: readonly string[],
+  ) => void;
+  reset: () => void;
+}
+
+const INITIAL_NAVIGATION_STATE = {
+  activeView: "home" as ShellView,
+  activeWorkspaceId: null as string | null,
+  activeThreadId: null as string | null,
+  marketplaceView: "store" as MarketplaceView,
+  selectedMarketplaceAgentId: null as string | null,
+  settingsSection: "appearance" as SettingsSection,
+  usageSettingsTab: "app-usage" as UsageSettingsTab,
+  selectedExtensionsWorkspaceId: null as string | null,
+  selectedSettingsInstanceId: "claude",
+  settingsSearch: "",
+};
+
+// Zustand store managing primary view mode, Agent Marketplace sub-views, workspace/thread selection, and settings navigation.
+export const useNavigationStore = create<NavigationStoreState>((set) => ({
+  ...INITIAL_NAVIGATION_STATE,
+
+  // Switches the shell between workspace, Agent Marketplace, and settings modes.
+  setActiveView: (activeView) => set({ activeView }),
+
+  // Opens the Agent Marketplace on a specific sub-view, optionally targeting an agent or configured instance.
+  openMarketplace: (options) =>
+    set((state) => {
+      const targetView: MarketplaceView =
+        options?.view ??
+        (options?.agentId
+          ? "detail"
+          : options?.instanceId
+            ? "manage"
+            : "store");
+      const canSelectInstance =
+        Boolean(options?.instanceId) &&
+        (!options?.availableInstanceIds ||
+          options.availableInstanceIds.includes(options.instanceId as string));
+      return {
+        activeView: "marketplace",
+        marketplaceView: targetView,
+        selectedMarketplaceAgentId:
+          options?.agentId !== undefined
+            ? options.agentId
+            : state.selectedMarketplaceAgentId,
+        selectedSettingsInstanceId: canSelectInstance
+          ? (options?.instanceId as string)
+          : state.selectedSettingsInstanceId,
+      };
+    }),
+
+  // Switches between the three Agent Marketplace sub-views (`store`, `detail`, `manage`).
+  setMarketplaceView: (marketplaceView) =>
+    set({ activeView: "marketplace", marketplaceView }),
+
+  // Selects an agent inside the Agent Marketplace and opens its detail workbench when non-null.
+  selectMarketplaceAgent: (agentId) =>
+    set({
+      activeView: "marketplace",
+      selectedMarketplaceAgentId: agentId,
+      marketplaceView: agentId ? "detail" : "store",
+    }),
+
+  // Selects the active workspace for new tasks without forcing a view jump from settings.
+  selectWorkspace: (activeWorkspaceId) => set({ activeWorkspaceId }),
+
+  // Opens a persisted thread in the main workspace canvas and aligns the active workspace.
+  selectThread: (activeThreadId, workspaceId) =>
+    set((state) => ({
+      activeView: "home",
+      activeThreadId,
+      activeWorkspaceId:
+        workspaceId !== undefined ? workspaceId : state.activeWorkspaceId,
+    })),
+
+  // Returns to the home composer to start a new thread, optionally targeting a specific workspace.
+  startNewTask: (workspaceId) =>
+    set((state) => ({
+      activeView: "home",
+      activeThreadId: null,
+      activeWorkspaceId:
+        workspaceId !== undefined ? workspaceId : state.activeWorkspaceId,
+    })),
+
+  // Selects the active category inside the settings view.
+  setSettingsSection: (settingsSection) =>
+    set({ activeView: "settings", settingsSection }),
+
+  // Selects the active tab (`app-usage` or `runtime-status`) inside Settings -> Usage Stats.
+  setUsageSettingsTab: (usageSettingsTab) => set({ usageSettingsTab }),
+
+  // Jumps directly to Settings -> Usage Stats on the requested tab (defaulting to App Usage).
+  openUsageSettings: (tab = "app-usage") =>
+    set({
+      activeView: "settings",
+      settingsSection: "usage",
+      usageSettingsTab: tab,
+    }),
+
+  // Selects the active scope (null = User Global, or a registered workspace ID) in Settings -> Extensions.
+  setSelectedExtensionsWorkspaceId: (selectedExtensionsWorkspaceId) =>
+    set({ selectedExtensionsWorkspaceId }),
+
+  // Jumps directly to Settings -> Extensions (External MCP or Rules & Skills) scoped to an optional workspace.
+  openExtensionsSettings: (tab, workspaceId) =>
+    set((state) => ({
+      activeView: "settings",
+      settingsSection:
+        tab === "mcp" ? "extensions-mcp" : "extensions-rules-skills",
+      selectedExtensionsWorkspaceId:
+        workspaceId !== undefined
+          ? workspaceId
+          : state.selectedExtensionsWorkspaceId,
+    })),
+
+  // Jumps directly to Agent Marketplace -> Instance Management, optionally focusing a valid instance identifier.
+  openProviderSettings: (instanceId, availableInstanceIds) =>
+    set((state) => {
+      const canSelect =
+        Boolean(instanceId) &&
+        (!availableInstanceIds ||
+          availableInstanceIds.includes(instanceId as string));
+      return {
+        activeView: "marketplace",
+        marketplaceView: "manage",
+        selectedSettingsInstanceId: canSelect
+          ? (instanceId as string)
+          : state.selectedSettingsInstanceId,
+      };
+    }),
+
+  // Jumps directly to Settings -> Archive Management for storage inspection and cleanup.
+  openArchiveSettings: () =>
+    set({
+      activeView: "settings",
+      settingsSection: "archive",
+    }),
+
+  // Jumps directly to Settings -> Data & Backup for snapshots, storage breakdown, and cleanup.
+  openDataBackupSettings: () =>
+    set({
+      activeView: "settings",
+      settingsSection: "data-backup",
+    }),
+
+  // Selects which provider instance is currently expanded inside Settings -> Providers.
+  setSelectedSettingsInstanceId: (selectedSettingsInstanceId) =>
+    set({ selectedSettingsInstanceId }),
+
+  // Updates the live search filter inside the settings navigation sidebar.
+  setSettingsSearch: (settingsSearch) => set({ settingsSearch }),
+
+  // Adjusts selected settings instance cleanly if the currently viewed provider instance was deleted.
+  reconcileDeletedInstance: (deletedInstanceId, remainingInstanceIds) =>
+    set((state) =>
+      state.selectedSettingsInstanceId === deletedInstanceId
+        ? { selectedSettingsInstanceId: remainingInstanceIds[0] ?? "claude" }
+        : state,
+    ),
+
+  // Resets all navigation state cleanly (primarily for test isolation).
+  reset: () => set({ ...INITIAL_NAVIGATION_STATE }),
+}));

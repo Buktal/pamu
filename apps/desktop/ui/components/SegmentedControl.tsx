@@ -1,0 +1,81 @@
+/**
+ * Single-selection segmented control composition built on CLI-owned `@/components/ui/toggle-group`.
+ * Encapsulates Base UI's array-value ToggleGroup contract and DESIGN.md `bg-surface` / `bg-selected` styling
+ * so callers pass a plain scalar value and option list with roving keyboard navigation out of the box.
+ */
+
+import type * as React from "react";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { cn } from "@/lib/utils";
+
+export interface SegmentedControlOption<T extends string> {
+  value: T;
+  label: React.ReactNode;
+  icon?: React.ReactNode;
+  badge?: React.ReactNode;
+  disabled?: boolean;
+  testId?: string;
+}
+
+export interface SegmentedControlProps<T extends string> {
+  value: T;
+  onValueChange: (value: T) => void;
+  options: readonly SegmentedControlOption<T>[];
+  ariaLabel: string;
+  size?: "xs" | "sm";
+  fullWidth?: boolean;
+  testId?: string;
+  className?: string;
+}
+
+// Renders a keyboard-navigable single-select segmented toggle group with DESIGN.md neutral selected tokens.
+export function SegmentedControl<T extends string>({
+  value,
+  onValueChange,
+  options,
+  ariaLabel,
+  size = "sm",
+  fullWidth = false,
+  testId,
+  className,
+}: SegmentedControlProps<T>) {
+  return (
+    <ToggleGroup
+      value={[value]}
+      onValueChange={(next) => {
+        const selected = next[0];
+        if (typeof selected === "string" && selected !== value) {
+          onValueChange(selected as T);
+        }
+      }}
+      aria-label={ariaLabel}
+      data-testid={testId}
+      spacing={0}
+      className={cn(
+        "inline-flex items-center gap-0.5 rounded-lg border border-border-subtle bg-surface p-0.5",
+        fullWidth && "flex w-full",
+        className,
+      )}
+    >
+      {options.map((option) => (
+        <ToggleGroupItem
+          key={option.value}
+          value={option.value}
+          disabled={option.disabled}
+          data-testid={option.testId}
+          className={cn(
+            "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-selected data-pressed:text-foreground data-pressed:shadow-xs",
+            size === "xs"
+              ? "h-6 px-2 text-ui-xs [&_svg:not([class*='size-'])]:size-3"
+              : "h-7 px-2.5 text-ui-sm [&_svg:not([class*='size-'])]:size-3.5",
+            fullWidth && "min-w-0 flex-1",
+          )}
+        >
+          {option.icon}
+          <span className="truncate">{option.label}</span>
+          {option.badge}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}

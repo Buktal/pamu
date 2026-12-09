@@ -1,0 +1,595 @@
+/**
+ * Single source of truth for Pamu's semantic color tokens, surface roles, and UI typography scale.
+ * Defines Pamu's Light and Dark neutral surface themes.
+ */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@xterm/xterm/css/xterm.css";
+
+/* Bind Tailwind dark: utilities to the explicit .dark class toggled by host and theme store. */
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  color-scheme: light;
+  font-family:
+    "Inter Variable", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui,
+    sans-serif;
+  color: var(--foreground);
+  background: var(--sidebar);
+
+  --ui-font-size: 14px;
+  --code-font-size: 13px;
+  --code-line-height: 20px;
+  --terminal-font-size: 13px;
+  --terminal-line-height: 20px;
+
+  /* Light surface architecture: outer frame/sidebar (#f0f0f0) framing a #f8f8f8 rounded canvas */
+  --sidebar: #f0f0f0;
+  --sidebar-foreground: #171717;
+  --sidebar-accent: rgb(13 13 13 / 6%);
+  --sidebar-accent-foreground: #0d0d0d;
+
+  --background: #f8f8f8;
+  --foreground: #171717;
+  --panel: #ffffff;
+  --composer-tray: #f0f0f0;
+  --shadow-composer: 0 1px 3px rgb(0 0 0 / 4%), 0 6px 18px rgb(0 0 0 / 5%);
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
+
+  /* Interactive neutral translucent surfaces */
+  --surface: rgb(13 13 13 / 3%);
+  --surface-hover: rgb(13 13 13 / 6%);
+  --selected: rgb(13 13 13 / 7%);
+  --watermark: rgb(13 13 13 / 4%);
+
+  /* High-contrast monochrome primary action */
+  --primary: #000000;
+  --primary-hover: #262626;
+  --primary-foreground: #ffffff;
+  --primary-surface: rgb(13 13 13 / 6%);
+  --primary-surface-foreground: #171717;
+
+  --secondary: #e6e6e6;
+  --secondary-foreground: #171717;
+  --muted: rgb(13 13 13 / 4%);
+  --muted-foreground: #595959;
+  --subtle-foreground: #737373;
+  --accent: rgb(13 13 13 / 5%);
+  --accent-foreground: #0d0d0d;
+
+  /* Hairline borders */
+  --border: rgb(13 13 13 / 10%);
+  --border-subtle: rgb(13 13 13 / 6%);
+  --border-hover: rgb(13 13 13 / 18%);
+  --input: #ffffff;
+  --input-border: rgb(13 13 13 / 12%);
+  --ring: #0b7fff;
+
+  /* Semantic runtime states */
+  --info: #0b7fff;
+  --info-surface: #ebf4ff;
+  --info-surface-foreground: #0066dd;
+  --success: #1e8a3e;
+  --success-surface: #eaf7ee;
+  --success-surface-foreground: #166b32;
+  --warning: #e07b00;
+  --warning-surface: #fff4e5;
+  --warning-surface-foreground: #914e00;
+  --destructive: #e03131;
+  --destructive-hover: #c92a2a;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: #fef2f2;
+  --destructive-surface-foreground: #b42020;
+
+  /* Curated semantic provider instance accent presets (Light) */
+  --provider-accent-blue: #2563eb;
+  --provider-accent-emerald: #059669;
+  --provider-accent-amber: #d97706;
+  --provider-accent-rose: #e11d48;
+  --provider-accent-violet: #7c3aed;
+  --provider-accent-cyan: #0891b2;
+  --provider-accent-orange: #ea580c;
+  --provider-accent-slate: #475569;
+
+  /* Conversation & developer content tokens */
+  --message-user: rgb(13 13 13 / 5%);
+  --message-user-foreground: #171717;
+  --find-highlight: #fff4eb;
+  --find-highlight-active: #ffb26b;
+  --diff-added: #eaf7ee;
+  --diff-added-foreground: #166b32;
+  --diff-removed: #fef2f2;
+  --diff-removed-foreground: #b42020;
+  --terminal-bg: #f0f0f0;
+  --terminal-fg: #171717;
+  --terminal-background: var(--terminal-bg);
+  --terminal-foreground: var(--terminal-fg);
+  --terminal-cursor: #171717;
+  --terminal-cursor-accent: #f0f0f0;
+  --terminal-selection-bg: rgb(11 127 255 / 22%);
+  --terminal-selection-fg: #171717;
+  --terminal-ansi-black: #171717;
+  --terminal-ansi-red: #c92a2a;
+  --terminal-ansi-green: #166b32;
+  --terminal-ansi-yellow: #914e00;
+  --terminal-ansi-blue: #0066dd;
+  --terminal-ansi-magenta: #7c3aed;
+  --terminal-ansi-cyan: #087f8c;
+  --terminal-ansi-white: #595959;
+  --terminal-ansi-bright-black: #737373;
+  --terminal-ansi-bright-red: #e03131;
+  --terminal-ansi-bright-green: #1e8a3e;
+  --terminal-ansi-bright-yellow: #b4690e;
+  --terminal-ansi-bright-blue: #0b7fff;
+  --terminal-ansi-bright-magenta: #9333ea;
+  --terminal-ansi-bright-cyan: #0891b2;
+  --terminal-ansi-bright-white: #0d0d0d;
+  --markdown-inline-code: rgb(13 13 13 / 6%);
+  --git-modified: #e07b00;
+  --git-added: #1e8a3e;
+  --git-deleted: #e03131;
+
+  /* CodeMirror 6 editor chrome & syntax highlight semantic tokens (Light) */
+  --editor-gutter-foreground: #737373;
+  --editor-active-line: rgb(13 13 13 / 4%);
+  --editor-selection: rgb(11 127 255 / 20%);
+  --editor-cursor: #171717;
+  --editor-matching-bracket: rgb(13 13 13 / 10%);
+  --syntax-comment: #6b7280;
+  --syntax-keyword: #9d174d;
+  --syntax-string: #166534;
+  --syntax-number: #1d4ed8;
+  --syntax-variable: #171717;
+  --syntax-property: #0f766e;
+  --syntax-function: #6d28d9;
+  --syntax-type: #0369a1;
+  --syntax-operator: #4b5563;
+  --syntax-punctuation: #525252;
+  --syntax-tag: #047857;
+  --syntax-attribute: #9a3412;
+  --syntax-heading: #1d4ed8;
+  --syntax-link: #0066dd;
+  --syntax-invalid: #c92a2a;
+  --canvas-dot: #d4d4d4;
+  --overlay-scrim: rgb(0 0 0 / 32%);
+  --drop-overlay: rgb(255 255 255 / 80%);
+  --table-edge-shadow-left: inset 12px 0 12px -12px rgb(0 0 0 / 16%);
+  --table-edge-shadow-right: inset -12px 0 12px -12px rgb(0 0 0 / 16%);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Dark surface architecture: matte #202020 outer shell/sidebar framing a #161616 rounded canvas */
+  --sidebar: #202020;
+  --sidebar-foreground: #e5e5e5;
+  --sidebar-accent: rgb(255 255 255 / 9%);
+  --sidebar-accent-foreground: #ffffff;
+
+  --background: #161616;
+  --foreground: #e5e5e5;
+  --panel: #202020;
+  --composer-tray: #202020;
+  --shadow-composer: none;
+  --card: #2b2b2b;
+  --card-foreground: #f2f2f2;
+  --popover: #2b2b2b;
+  --popover-foreground: #f5f5f5;
+
+  /* Interactive neutral translucent surfaces */
+  --surface: rgb(255 255 255 / 4%);
+  --surface-hover: rgb(255 255 255 / 9%);
+  --selected: rgb(255 255 255 / 10%);
+  --watermark: rgb(255 255 255 / 4%);
+
+  /* High-contrast monochrome primary action */
+  --primary: #ffffff;
+  --primary-hover: #e5e5e5;
+  --primary-foreground: #161616;
+  --primary-surface: rgb(255 255 255 / 8%);
+  --primary-surface-foreground: #ffffff;
+
+  --secondary: #2b2b2b;
+  --secondary-foreground: #e5e5e5;
+  --muted: rgb(255 255 255 / 5%);
+  --muted-foreground: #a3a3a3;
+  --subtle-foreground: #737373;
+  --accent: rgb(255 255 255 / 7%);
+  --accent-foreground: #ffffff;
+
+  /* Soft hairline borders */
+  --border: rgb(255 255 255 / 10%);
+  --border-subtle: rgb(255 255 255 / 6%);
+  --border-hover: rgb(255 255 255 / 16%);
+  --input: #2b2b2b;
+  --input-border: rgb(255 255 255 / 10%);
+  --ring: #60a5fa;
+
+  /* Semantic runtime states */
+  --info: #60a5fa;
+  --info-surface: rgb(59 130 246 / 16%);
+  --info-surface-foreground: #93c5fd;
+  --success: #4ade80;
+  --success-surface: rgb(34 197 94 / 16%);
+  --success-surface-foreground: #86efac;
+  --warning: #f59e0b;
+  --warning-surface: rgb(245 158 11 / 16%);
+  --warning-surface-foreground: #fcd34d;
+  --destructive: #ef4444;
+  --destructive-hover: #f87171;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: rgb(239 68 68 / 16%);
+  --destructive-surface-foreground: #fca5a5;
+
+  /* Curated semantic provider instance accent presets (Dark) */
+  --provider-accent-blue: #60a5fa;
+  --provider-accent-emerald: #34d399;
+  --provider-accent-amber: #fbbf24;
+  --provider-accent-rose: #fb7185;
+  --provider-accent-violet: #a78bfa;
+  --provider-accent-cyan: #22d3ee;
+  --provider-accent-orange: #fb923c;
+  --provider-accent-slate: #94a3b8;
+
+  /* Conversation & developer content tokens */
+  --message-user: rgb(255 255 255 / 8%);
+  --message-user-foreground: #f2f2f2;
+  --find-highlight: #542500;
+  --find-highlight-active: #ff8a30;
+  --diff-added: rgb(34 197 94 / 16%);
+  --diff-added-foreground: #86efac;
+  --diff-removed: rgb(239 68 68 / 16%);
+  --diff-removed-foreground: #fca5a5;
+  --terminal-bg: #161616;
+  --terminal-fg: #e5e5e5;
+  --terminal-background: var(--terminal-bg);
+  --terminal-foreground: var(--terminal-fg);
+  --terminal-cursor: #e5e5e5;
+  --terminal-cursor-accent: #161616;
+  --terminal-selection-bg: rgb(96 165 250 / 28%);
+  --terminal-selection-fg: #f5f5f5;
+  --terminal-ansi-black: #262626;
+  --terminal-ansi-red: #f87171;
+  --terminal-ansi-green: #4ade80;
+  --terminal-ansi-yellow: #fbbf24;
+  --terminal-ansi-blue: #60a5fa;
+  --terminal-ansi-magenta: #c084fc;
+  --terminal-ansi-cyan: #22d3ee;
+  --terminal-ansi-white: #d4d4d4;
+  --terminal-ansi-bright-black: #737373;
+  --terminal-ansi-bright-red: #fca5a5;
+  --terminal-ansi-bright-green: #86efac;
+  --terminal-ansi-bright-yellow: #fde047;
+  --terminal-ansi-bright-blue: #93c5fd;
+  --terminal-ansi-bright-magenta: #d8b4fe;
+  --terminal-ansi-bright-cyan: #67e8f9;
+  --terminal-ansi-bright-white: #f5f5f5;
+  --markdown-inline-code: rgb(255 255 255 / 8%);
+  --git-modified: #f59e0b;
+  --git-added: #4ade80;
+  --git-deleted: #f87171;
+
+  /* CodeMirror 6 editor chrome & syntax highlight semantic tokens (Dark) */
+  --editor-gutter-foreground: #737373;
+  --editor-active-line: rgb(255 255 255 / 5%);
+  --editor-selection: rgb(96 165 250 / 26%);
+  --editor-cursor: #f5f5f5;
+  --editor-matching-bracket: rgb(255 255 255 / 12%);
+  --syntax-comment: #8b949e;
+  --syntax-keyword: #f472b6;
+  --syntax-string: #86efac;
+  --syntax-number: #93c5fd;
+  --syntax-variable: #e5e5e5;
+  --syntax-property: #5eead4;
+  --syntax-function: #c4b5fd;
+  --syntax-type: #7dd3fc;
+  --syntax-operator: #d4d4d4;
+  --syntax-punctuation: #a3a3a3;
+  --syntax-tag: #6ee7b7;
+  --syntax-attribute: #fdba74;
+  --syntax-heading: #93c5fd;
+  --syntax-link: #60a5fa;
+  --syntax-invalid: #fca5a5;
+  --canvas-dot: #333333;
+  --overlay-scrim: rgb(0 0 0 / 56%);
+  --drop-overlay: rgb(32 32 32 / 82%);
+  --table-edge-shadow-left: inset 12px 0 12px -12px rgb(0 0 0 / 48%);
+  --table-edge-shadow-right: inset -12px 0 12px -12px rgb(0 0 0 / 48%);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-panel: var(--panel);
+  --color-composer-tray: var(--composer-tray);
+  --shadow-composer-soft: var(--shadow-composer);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-surface: var(--surface);
+  --color-surface-hover: var(--surface-hover);
+  --color-selected: var(--selected);
+  --color-watermark: var(--watermark);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-surface: var(--primary-surface);
+  --color-primary-surface-foreground: var(--primary-surface-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-info: var(--info);
+  --color-info-surface: var(--info-surface);
+  --color-info-surface-foreground: var(--info-surface-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-surface: var(--destructive-surface);
+  --color-destructive-surface-foreground: var(--destructive-surface-foreground);
+  --color-success: var(--success);
+  --color-success-surface: var(--success-surface);
+  --color-success-surface-foreground: var(--success-surface-foreground);
+  --color-warning: var(--warning);
+  --color-warning-surface: var(--warning-surface);
+  --color-warning-surface-foreground: var(--warning-surface-foreground);
+  --color-provider-accent-blue: var(--provider-accent-blue);
+  --color-provider-accent-emerald: var(--provider-accent-emerald);
+  --color-provider-accent-amber: var(--provider-accent-amber);
+  --color-provider-accent-rose: var(--provider-accent-rose);
+  --color-provider-accent-violet: var(--provider-accent-violet);
+  --color-provider-accent-cyan: var(--provider-accent-cyan);
+  --color-provider-accent-orange: var(--provider-accent-orange);
+  --color-provider-accent-slate: var(--provider-accent-slate);
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-border-hover: var(--border-hover);
+  --color-input: var(--input);
+  --color-input-border: var(--input-border);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-message-user: var(--message-user);
+  --color-message-user-foreground: var(--message-user-foreground);
+  --color-find-highlight: var(--find-highlight);
+  --color-find-highlight-active: var(--find-highlight-active);
+  --color-diff-added: var(--diff-added);
+  --color-diff-added-foreground: var(--diff-added-foreground);
+  --color-diff-removed: var(--diff-removed);
+  --color-diff-removed-foreground: var(--diff-removed-foreground);
+  --color-terminal-background: var(--terminal-background);
+  --color-terminal-foreground: var(--terminal-foreground);
+  --color-markdown-inline-code: var(--markdown-inline-code);
+  --color-git-modified: var(--git-modified);
+  --color-git-added: var(--git-added);
+  --color-git-deleted: var(--git-deleted);
+  --color-canvas-dot: var(--canvas-dot);
+  --color-overlay-scrim: var(--overlay-scrim);
+  --color-drop-overlay: var(--drop-overlay);
+
+  --font-sans:
+    "Inter Variable", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui,
+    sans-serif;
+  --font-mono:
+    "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+  --font-serif: "Source Serif 4 Variable", Georgia, serif;
+
+  --text-ui-xs: calc(var(--ui-font-size) - 3px);
+  --text-ui-xs--line-height: calc(var(--ui-font-size) + 2px);
+  --text-ui-sm: calc(var(--ui-font-size) - 2px);
+  --text-ui-sm--line-height: calc(var(--ui-font-size) + 4px);
+  --text-ui-control: calc(var(--ui-font-size) - 1px);
+  --text-ui-control--line-height: calc(var(--ui-font-size) + 6px);
+  --text-ui-base: var(--ui-font-size);
+  --text-ui-base--line-height: calc(var(--ui-font-size) + 8px);
+  --text-ui-reading: calc(var(--ui-font-size) + 1px);
+  --text-ui-reading--line-height: calc(var(--ui-font-size) + 10px);
+  --text-ui-lg: calc(var(--ui-font-size) + 2px);
+  --text-ui-lg--line-height: calc(var(--ui-font-size) + 10px);
+  --text-ui-xl: calc(var(--ui-font-size) + 8px);
+  --text-ui-xl--line-height: calc(var(--ui-font-size) + 16px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-size: var(--ui-font-size);
+  line-height: calc(var(--ui-font-size) + 8px);
+  background: var(--sidebar);
+  color: var(--foreground);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Global thin scrollbars styled exclusively with semantic tokens. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+::selection {
+  background: var(--info-surface);
+  color: var(--info-surface-foreground);
+}
+
+/* Numeric developer typography and scroll shadows bound solely to App.css tokens. */
+.pamu-code-body {
+  font-size: var(--code-font-size);
+  line-height: var(--code-line-height);
+}
+
+.pamu-terminal-body {
+  font-size: var(--terminal-font-size);
+  line-height: var(--terminal-line-height);
+}
+
+/* Integrated xterm.js viewport container layout bound strictly to semantic terminal surface tokens. */
+.pamu-xterm-host .xterm {
+  height: 100%;
+  padding: 6px 10px;
+}
+
+.pamu-xterm-host .xterm-viewport {
+  background-color: var(--terminal-bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+/* Semantic surface tokens inherited into @pierre/diffs shadow DOM code and diff viewers. */
+.pamu-code-view-surface {
+  --code-background: var(--background);
+  --code-foreground: var(--foreground);
+  --code-border: var(--border-subtle);
+  --code-diff-addition: var(--diff-added);
+  --code-diff-addition-fg: var(--diff-added-foreground);
+  --code-diff-deletion: var(--diff-removed);
+  --code-diff-deletion-fg: var(--diff-removed-foreground);
+  --code-search-match: var(--find-highlight);
+  --code-search-match-active: var(--find-highlight-active);
+  --diffs-font-family: var(--font-mono);
+  --diffs-header-font-family: var(--font-sans);
+  --diffs-font-size: var(--code-font-size);
+  --diffs-line-height: var(--code-line-height);
+  --code-header-font-size: calc(var(--ui-font-size) - 2px);
+  --code-separator-font-size: calc(var(--ui-font-size) - 3px);
+  --diffs-bg: var(--background);
+  --diffs-light-bg: var(--background);
+  --diffs-dark-bg: var(--background);
+  --diffs-fg: var(--foreground);
+}
+
+/* Disable native scroll anchoring on the virtualized timeline so streaming height growth never hijacks reading position. */
+.pamu-timeline-scroll {
+  overflow-anchor: none;
+}
+
+/* Non-destructive Mod+F highlights painted over mounted Streamdown/Shiki Markdown via CSS Custom Highlight API. */
+::highlight(pamu-find-match) {
+  background-color: var(--find-highlight);
+  color: var(--foreground);
+}
+
+::highlight(pamu-find-match-active) {
+  background-color: var(--find-highlight-active);
+  color: var(--foreground);
+}
+
+@keyframes pamu-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+/* Subtle shimmer sweep for running tool rows and active activity groups without per-row spinners. */
+.pamu-shimmer-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted-foreground) 0%,
+    var(--muted-foreground) 35%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 65%,
+    var(--muted-foreground) 100%
+  );
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: pamu-shimmer 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pamu-shimmer-text {
+    animation: none;
+    background-image: none;
+    color: var(--muted-foreground);
+  }
+}
+
+/* Soft vertical fade mask on expanded scrollable activity group lists. */
+.pamu-activity-scroll-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 10px,
+    black calc(100% - 10px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 10px,
+    black calc(100% - 10px),
+    transparent 100%
+  );
+}
+
+.pamu-table-shadow-left {
+  box-shadow: var(--table-edge-shadow-left);
+}
+
+.pamu-table-shadow-right {
+  box-shadow: var(--table-edge-shadow-right);
+}
+
+.pamu-markdown .katex-display {
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+.pamu-markdown .katex {
+  font-size: 1em;
+}
+
+/* Semantic gradient fill for the discrete reasoning effort slider. */
+.pamu-effort-slider-fill {
+  background-image: linear-gradient(90deg, var(--success) 0%, var(--info) 100%);
+}
+
+.pamu-effort-slider-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pamu-effort-slider-range::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Unlayered reduced-motion rules override Tailwind utility layers without needing !important. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+}
