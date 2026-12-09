@@ -1,0 +1,350 @@
+//! Low-level OS PTY handle ownership (`MasterPty`, stdin writer, killer, and `ManagedProcessGuard`)
+//! plus graceful-stop, force-reclaim, reader-drain synchronization, and Windows ConPTY DSR detection.
+
+use std::{
+    io::{Read, Write},
+    path::Path,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+use pamu_adapter_support::process::ManagedProcessGuard;
+use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use tokio::sync::Notify;
+
+use crate::RuntimeError;
+
+use super::shell::apply_clean_terminal_env;
+
+/// Read chunk buffer size for blocking PTY reads.
+const PTY_READ_CHUNK_BYTES: usize = 4096;
+
+/// Low-level OS handles produced by `open_and_spawn_pty_process` before wiring I/O threads.
+pub(super) struct SpawnedPtyProcess {
+    pub(super) master: Box<dyn MasterPty + Send>,
+    pub(super) reader: Box<dyn Read + Send>,
+    pub(super) writer: Box<dyn Write + Send>,
+    pub(super) child: Box<dyn Child + Send + Sync>,
+    pub(super) killer: Box<dyn ChildKiller + Send + Sync>,
+    pub(super) pid: Option<u32>,
+    pub(super) process_guard: Option<ManagedProcessGuard>,
+}
+
+/// Active OS PTY handles and process-tree ownership for one spawned generation of a session.
+pub(super) struct LivePty {
+    pub(super) generation: u64,
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    writer: Mutex<Option<Box<dyn Write + Send>>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    process_guard: Mutex<Option<ManagedProcessGuard>>,
+    stop_requested: AtomicBool,
+    exited: AtomicBool,
+    exited_notify: Notify,
+    reader_done: Mutex<bool>,
+    reader_done_cv: Condvar,
+}
+
+impl LivePty {
+    /// Constructs a new live PTY handle bundle for `generation`.
+    pub(super) fn new(
+        generation: u64,
+        master: Box<dyn MasterPty + Send>,
+        writer: Box<dyn Write + Send>,
+        killer: Box<dyn ChildKiller + Send + Sync>,
+        process_guard: Option<ManagedProcessGuard>,
+    ) -> Self {
+        Self {
+            generation,
+            master: Mutex::new(Some(master)),
+            writer: Mutex::new(Some(writer)),
+            killer: Mutex::new(killer),
+            process_guard: Mutex::new(process_guard),
+            stop_requested: AtomicBool::new(false),
+            exited: AtomicBool::new(false),
+            exited_notify: Notify::new(),
+            reader_done: Mutex::new(false),
+            reader_done_cv: Condvar::new(),
+        }
+    }
+
+    /// Writes `data` directly to the PTY stdin writer if still open.
+    pub(super) fn write_all(&self, data: &[u8]) -> std::io::Result<bool> {
+        let mut writer_guard = self
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(writer) = writer_guard.as_mut() else {
+            return Ok(false);
+        };
+        writer.write_all(data)?;
+        writer.flush()?;
+        Ok(true)
+    }
+
+    /// Resizes the underlying `MasterPty` grid if still open.
+    pub(super) fn resize(&self, cols: u16, rows: u16) {
+        let master_guard = self
+            .master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(master) = master_guard.as_ref() {
+            let _ = master.resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
+    }
+
+    /// Reports whether this PTY generation has already exited and settled its final state.
+    pub(super) fn is_exited(&self) -> bool {
+        self.exited.load(Ordering::Acquire)
+    }
+
+    /// Signals the reader/coalescer completion condition variable once EOF has been fully flushed.
+    pub(super) fn mark_reader_done(&self) {
+        let mut done = self
+            .reader_done
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *done = true;
+        self.reader_done_cv.notify_all();
+    }
+
+    /// Waits up to `timeout` for the reader/coalescer pipeline to finish draining output after exit.
+    pub(super) fn wait_reader_drained(&self, timeout: Duration) {
+        let mut done = self
+            .reader_done
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let deadline = Instant::now() + timeout;
+        while !*done {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let (guard, result) = self
+                .reader_done_cv
+                .wait_timeout(done, remaining)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            done = guard;
+            if result.timed_out() {
+                break;
+            }
+        }
+    }
+
+    /// Drops the PTY writer and master handles, triggering `ClosePseudoConsole` on Windows and EOF on Unix.
+    pub(super) fn close_pty_handles(&self) {
+        let _ = self
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        let _ = self
+            .master
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+    }
+
+    /// Sends a graceful interrupt (`Ctrl+C` byte, PTY close, and Unix process-group `SIGHUP`/`SIGTERM`).
+    pub(super) fn initiate_graceful_stop(&self) {
+        self.stop_requested.store(true, Ordering::Release);
+        let _ = self.write_all(b"\x03");
+        self.close_pty_handles();
+        let guard = self
+            .process_guard
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(process_guard) = guard.as_ref() {
+            let _ = process_guard.terminate_graceful();
+        }
+    }
+
+    /// Force-terminates the verified OS process tree and underlying child handle, then drops the guard.
+    pub(super) fn force_terminate_tree(&self) {
+        self.stop_requested.store(true, Ordering::Release);
+        self.close_pty_handles();
+        {
+            let mut guard = self
+                .process_guard
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(process_guard) = guard.take() {
+                let _ = process_guard.terminate_tree();
+                process_guard.mark_reaped();
+            }
+        }
+        if let Ok(mut killer) = self.killer.lock() {
+            let _ = killer.kill();
+        }
+    }
+
+    /// Releases OS process-tree tracking after child exit when stop was explicitly requested.
+    /// On natural shell exit (`stop_requested == false`), returns the still-active guard so the
+    /// owning session keeps Unix PGID / Windows Job reclamation alive until stop, restart, close, or shutdown.
+    pub(super) fn release_guard_after_exit(&self) -> Option<ManagedProcessGuard> {
+        let mut guard = self
+            .process_guard
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let process_guard = guard.take()?;
+        if self.stop_requested.load(Ordering::Acquire) {
+            let _ = process_guard.terminate_tree();
+            process_guard.mark_reaped();
+            None
+        } else {
+            Some(process_guard)
+        }
+    }
+
+    /// Waits asynchronously until this PTY generation has exited and flushed its final state.
+    pub(super) async fn wait_exited(&self) {
+        loop {
+            let notified = self.exited_notify.notified();
+            if self.exited.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Marks this PTY generation settled and wakes any callers waiting in `stop()` or `close()`.
+    pub(super) fn mark_exited(&self) {
+        self.exited.store(true, Ordering::Release);
+        self.exited_notify.notify_waiters();
+    }
+}
+
+/// Opens a native OS PTY pair, spawns the target shell with clean environment variables, and binds a process guard.
+pub(super) fn open_and_spawn_pty_process(
+    cols: u16,
+    rows: u16,
+    canonical_cwd: &Path,
+    shell: &str,
+) -> Result<SpawnedPtyProcess, RuntimeError> {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|error| {
+            RuntimeError::Terminal(crate::error::TerminalError::SpawnFailed(error.to_string()))
+        })?;
+
+    let mut cmd = CommandBuilder::new(shell);
+    cmd.cwd(canonical_cwd);
+    apply_clean_terminal_env(&mut cmd);
+
+    let mut child = pair.slave.spawn_command(cmd).map_err(|error| {
+        RuntimeError::Terminal(crate::error::TerminalError::SpawnFailed(error.to_string()))
+    })?;
+    // Drop slave immediately so EOF propagates cleanly on Unix when the shell exits.
+    drop(pair.slave);
+
+    let pid = child.process_id();
+    let process_guard = match pid {
+        Some(pid) => match ManagedProcessGuard::attach_pid(pid) {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(RuntimeError::Terminal(
+                    crate::error::TerminalError::SpawnFailed(error),
+                ));
+            }
+        },
+        None => None,
+    };
+
+    let killer = child.clone_killer();
+    let reader = pair.master.try_clone_reader().map_err(|error| {
+        RuntimeError::Terminal(crate::error::TerminalError::SpawnFailed(error.to_string()))
+    })?;
+    let writer = pair.master.take_writer().map_err(|error| {
+        RuntimeError::Terminal(crate::error::TerminalError::SpawnFailed(error.to_string()))
+    })?;
+
+    Ok(SpawnedPtyProcess {
+        master: pair.master,
+        reader,
+        writer,
+        child,
+        killer,
+        pid,
+        process_guard,
+    })
+}
+
+/// Launches the blocking PTY reader thread forwarding raw bytes (and answering ConPTY's initial DSR probe on Windows).
+pub(super) fn spawn_reader_thread(
+    short_id: &str,
+    live: Arc<LivePty>,
+    mut reader: Box<dyn Read + Send>,
+    raw_tx: mpsc::SyncSender<Vec<u8>>,
+) {
+    let _ = std::thread::Builder::new()
+        .name(format!("pamu-pty-read-{short_id}"))
+        .spawn(move || {
+            let mut buf = [0u8; PTY_READ_CHUNK_BYTES];
+            #[cfg(windows)]
+            let mut answered_initial_dsr = false;
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        #[cfg(windows)]
+                        let chunk =
+                            strip_initial_conpty_dsr(&buf[..n], &mut answered_initial_dsr, &live);
+                        #[cfg(not(windows))]
+                        let chunk = {
+                            let _ = &live;
+                            buf[..n].to_vec()
+                        };
+                        if !chunk.is_empty() && raw_tx.send(chunk).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        });
+}
+
+/// Answers Windows ConPTY's initial `ESC[6n` cursor-position probe once so shells start before any UI attaches.
+#[cfg(windows)]
+fn strip_initial_conpty_dsr(
+    slice: &[u8],
+    answered_initial_dsr: &mut bool,
+    live: &LivePty,
+) -> Vec<u8> {
+    if !*answered_initial_dsr && let Some(pos) = find_subslice(slice, b"\x1b[6n") {
+        *answered_initial_dsr = true;
+        let _ = live.write_all(b"\x1b[1;1R");
+        let mut stripped = Vec::with_capacity(slice.len() - 4);
+        stripped.extend_from_slice(&slice[..pos]);
+        stripped.extend_from_slice(&slice[pos + 4..]);
+        return stripped;
+    }
+    slice.to_vec()
+}
+
+/// Finds the first byte offset of `needle` inside `haystack`.
+#[cfg(windows)]
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}

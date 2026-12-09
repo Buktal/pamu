@@ -1,0 +1,490 @@
+//! Implements thread organization operations on `AgentRuntime`: manual rename with title lock,
+//! pin/unpin toggling, archive/restore lifecycle with read-only protection, delete impact previews,
+//! and safe single or batch hard deletion with active-turn teardown and page reclamation.
+
+use std::collections::HashSet;
+
+use uuid::Uuid;
+
+use crate::{
+    RuntimeError,
+    model::{
+        ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview,
+        DeleteThreadResult, PermissionMode, Thread, ThreadChange, ThreadDeletePreview,
+    },
+    storage::normalize_and_validate_title,
+    support::now_epoch_millis,
+};
+
+use super::{AgentRuntime, connection::teardown_provider_connection};
+
+/// Builds a `ThreadChange::ThreadMetadataUpdated` payload mirroring all live metadata fields of `thread`.
+fn metadata_update_change(thread: &Thread) -> ThreadChange {
+    ThreadChange::ThreadMetadataUpdated {
+        title: thread.title.clone(),
+        title_locked: thread.title_locked,
+        pinned_at: thread.pinned_at,
+        archived_at: thread.archived_at,
+        permission_mode: thread.permission_mode,
+        model_id: thread.model_id.clone(),
+        reasoning_effort: thread.reasoning_effort.clone(),
+    }
+}
+
+impl AgentRuntime {
+    /// Updates a thread's persisted permission mode (taking effect on the next turn) and broadcasts metadata update.
+    pub async fn set_thread_permission_mode(
+        &self,
+        thread_id: Uuid,
+        permission_mode: PermissionMode,
+    ) -> Result<Thread, RuntimeError> {
+        let mut state = self.inner.state.lock().await;
+        state.ensure_thread_mutable(thread_id)?;
+        let existing = state.store.thread(thread_id)?;
+        if existing.archived_at.is_some() {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
+            ));
+        }
+        let next_seq = state.current_seq(thread_id)? + 1;
+        let mut updated = state.store.update_thread_execution_settings(
+            thread_id,
+            permission_mode,
+            existing.model_id.as_deref(),
+            existing.reasoning_effort.as_deref(),
+            next_seq,
+        )?;
+        if let Some(connection) = state.connections.get_mut(&thread_id)
+            && !connection.supports_hot_switch_permission
+            && connection.applied_permission_mode != permission_mode
+        {
+            connection.needs_restart = true;
+        }
+        state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
+        drop(state);
+        self.annotate_thread_instance_status(&mut updated);
+        Ok(updated)
+    }
+
+    /// Updates a thread's persisted execution settings (permission mode, optional model and reasoning effort).
+    /// Applies on the next turn (`apply_on_next_turn`), marking non-hot-switch connections dirty for restart-and-resume.
+    pub async fn set_thread_execution_settings(
+        &self,
+        thread_id: Uuid,
+        permission_mode: Option<PermissionMode>,
+        model_id: Option<Option<String>>,
+        reasoning_effort: Option<Option<String>>,
+    ) -> Result<Thread, RuntimeError> {
+        let mut state = self.inner.state.lock().await;
+        state.ensure_thread_mutable(thread_id)?;
+        let existing = state.store.thread(thread_id)?;
+        if existing.archived_at.is_some() {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
+            ));
+        }
+        let next_mode = permission_mode.unwrap_or(existing.permission_mode);
+        let next_model = match model_id {
+            Some(value) => value
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string),
+            None => existing.model_id,
+        };
+        let next_effort = match reasoning_effort {
+            Some(value) => value
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string),
+            None => existing.reasoning_effort,
+        };
+        let next_seq = state.current_seq(thread_id)? + 1;
+        let mut updated = state.store.update_thread_execution_settings(
+            thread_id,
+            next_mode,
+            next_model.as_deref(),
+            next_effort.as_deref(),
+            next_seq,
+        )?;
+        if let Some(connection) = state.connections.get_mut(&thread_id) {
+            let model_changed = connection.applied_model_id != updated.model_id
+                || connection.applied_reasoning_effort != updated.reasoning_effort;
+            let permission_changed = connection.applied_permission_mode != updated.permission_mode;
+            if (model_changed && !connection.supports_hot_switch_model)
+                || (permission_changed && !connection.supports_hot_switch_permission)
+            {
+                connection.needs_restart = true;
+            }
+        }
+        state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
+        drop(state);
+        self.annotate_thread_instance_status(&mut updated);
+        Ok(updated)
+    }
+
+    /// Renames a thread with a validated non-empty title (<= 120 chars), locks it, and broadcasts metadata update.
+    pub async fn rename_thread(
+        &self,
+        thread_id: Uuid,
+        raw_title: String,
+    ) -> Result<Thread, RuntimeError> {
+        let normalized = normalize_and_validate_title(&raw_title)?;
+        let mut state = self.inner.state.lock().await;
+        state.ensure_thread_mutable(thread_id)?;
+        let _existing = state.store.thread(thread_id)?;
+        let next_seq = state.current_seq(thread_id)? + 1;
+        let mut updated = state
+            .store
+            .rename_thread(thread_id, &normalized, next_seq)?;
+        state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
+        drop(state);
+        self.annotate_thread_instance_status(&mut updated);
+        Ok(updated)
+    }
+
+    /// Pins or unpins a non-archived thread and broadcasts the updated metadata frame to live subscribers.
+    pub async fn set_thread_pinned(
+        &self,
+        thread_id: Uuid,
+        pinned: bool,
+    ) -> Result<Thread, RuntimeError> {
+        let mut state = self.inner.state.lock().await;
+        state.ensure_thread_mutable(thread_id)?;
+        let pinned_at = pinned.then(now_epoch_millis);
+        let next_seq = state.current_seq(thread_id)? + 1;
+        let mut updated = state
+            .store
+            .set_thread_pinned(thread_id, pinned_at, next_seq)?;
+        state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
+        drop(state);
+        self.annotate_thread_instance_status(&mut updated);
+        Ok(updated)
+    }
+
+    /// Archives an idle thread (auto-unpinning it and tearing down any idle provider session)
+    /// while rejecting threads that still have an active/queued turn or pending interaction request.
+    pub async fn archive_thread(&self, thread_id: Uuid) -> Result<Thread, RuntimeError> {
+        let (mut updated, idle_connection) = {
+            let mut state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(thread_id)?;
+            let _ = state.store.thread(thread_id)?;
+
+            let has_live_work = state
+                .connections
+                .get(&thread_id)
+                .is_some_and(|conn| conn.turn.is_some() || !conn.requests.is_empty())
+                || state.live_turns.contains_key(&thread_id)
+                || state.write_leases.has_queued_turn(thread_id);
+            if has_live_work {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ActiveTurnCannotArchive,
+                ));
+            }
+
+            let next_seq = state.current_seq(thread_id)? + 1;
+            let updated = state
+                .store
+                .archive_thread(thread_id, now_epoch_millis(), next_seq)?;
+            state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
+
+            // Detach any idle provider connection so archived threads do not retain live child processes.
+            let idle = state
+                .connections
+                .remove(&thread_id)
+                .map(|conn| (conn.commands, conn.closed));
+            (updated, idle)
+        };
+
+        if let Some((commands, closed)) = idle_connection {
+            teardown_provider_connection(None, commands, closed).await;
+        }
+
+        self.annotate_thread_instance_status(&mut updated);
+        Ok(updated)
+    }
+
+    /// Restores an archived thread back to its workspace's active list and broadcasts updated metadata.
+    pub async fn restore_thread(&self, thread_id: Uuid) -> Result<Thread, RuntimeError> {
+        let mut state = self.inner.state.lock().await;
+        state.ensure_thread_mutable(thread_id)?;
+        let next_seq = state.current_seq(thread_id)? + 1;
+        let mut updated = state.store.restore_thread(thread_id, next_seq)?;
+        state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
+        drop(state);
+        self.annotate_thread_instance_status(&mut updated);
+        Ok(updated)
+    }
+
+    /// Lists archived threads filtered by workspace, keyword, and sort order.
+    pub async fn list_archived_threads(
+        &self,
+        query: ArchivedThreadsQuery,
+    ) -> Result<Vec<Thread>, RuntimeError> {
+        let mut threads = self
+            .inner
+            .state
+            .lock()
+            .await
+            .store
+            .list_archived_threads(&query)?;
+        for thread in &mut threads {
+            self.annotate_thread_instance_status(thread);
+        }
+        Ok(threads)
+    }
+
+    /// Summarizes aggregated local turns, native bindings, and live activity before batch deletion.
+    pub async fn preview_batch_thread_delete(
+        &self,
+        thread_ids: Vec<Uuid>,
+    ) -> Result<BatchThreadDeletePreview, RuntimeError> {
+        let state = self.inner.state.lock().await;
+        let mut seen = HashSet::new();
+        let mut thread_count = 0usize;
+        let mut total_local_turn_count = 0u64;
+        let mut native_session_count = 0usize;
+        let mut active_turn_count = 0usize;
+        let mut pending_interaction_count = 0usize;
+
+        for thread_id in thread_ids {
+            if !seen.insert(thread_id) || state.deleting_threads.contains(&thread_id) {
+                continue;
+            }
+            let Ok(thread) = state.store.thread(thread_id) else {
+                continue;
+            };
+            thread_count += 1;
+            total_local_turn_count =
+                total_local_turn_count.saturating_add(state.store.count_turns(thread_id)?);
+            if thread
+                .native_session
+                .as_deref()
+                .is_some_and(|session| !session.trim().is_empty())
+            {
+                native_session_count += 1;
+            }
+            if state.has_active_or_queued_turn(thread_id) {
+                active_turn_count += 1;
+            }
+            if let Some(conn) = state.connections.get(&thread_id) {
+                pending_interaction_count += conn.requests.len();
+            }
+        }
+
+        Ok(BatchThreadDeletePreview {
+            thread_count,
+            total_local_turn_count,
+            native_session_count,
+            active_turn_count,
+            pending_interaction_count,
+        })
+    }
+
+    /// Permanently deletes a batch of archived threads in one transaction and reclaims SQLite pages.
+    /// Non-archived or missing IDs are reported in `skipped_thread_ids` without aborting the batch.
+    pub async fn delete_archived_threads(
+        &self,
+        thread_ids: Vec<Uuid>,
+    ) -> Result<BatchDeleteThreadsResult, RuntimeError> {
+        let (target_ids, skipped_ids, detached_connections) = {
+            let mut state = self.inner.state.lock().await;
+            if state.shutting_down {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ShuttingDown,
+                ));
+            }
+            let mut seen = HashSet::new();
+            let mut targets = Vec::new();
+            let mut skipped = Vec::new();
+            let mut connections = Vec::new();
+
+            for thread_id in thread_ids {
+                if !seen.insert(thread_id) {
+                    continue;
+                }
+                if state.deleting_threads.contains(&thread_id) {
+                    skipped.push(thread_id);
+                    continue;
+                }
+                let Ok(thread) = state.store.thread(thread_id) else {
+                    skipped.push(thread_id);
+                    continue;
+                };
+                if thread.archived_at.is_none() {
+                    skipped.push(thread_id);
+                    continue;
+                }
+                state.deleting_threads.insert(thread_id);
+                state.live_turns.remove(&thread_id);
+                state.abort_live_turn_timers(thread_id);
+                state.clear_thread_compactions(thread_id);
+                if let Some((_, updates)) = state.write_leases.remove_queued(thread_id, None) {
+                    state.publish_queue_updates(updates);
+                }
+                if let Some(connection) = state.connections.remove(&thread_id) {
+                    connections.push((connection.turn, connection.commands, connection.closed));
+                }
+                targets.push(thread_id);
+            }
+            (targets, skipped, connections)
+        };
+
+        for (active_turn, commands, closed) in detached_connections {
+            teardown_provider_connection(active_turn, commands, closed).await;
+        }
+
+        let (reclaimed_pages, collected_refs) = {
+            let mut state = self.inner.state.lock().await;
+            let mut refs = Vec::new();
+            for &thread_id in &target_ids {
+                if let Ok(thread_refs) = state.store.collect_thread_checkpoint_refs(thread_id) {
+                    refs.extend(thread_refs);
+                }
+                state.deleting_threads.remove(&thread_id);
+                state.thread_seqs.remove(&thread_id);
+                state.subscriptions.remove(&thread_id);
+            }
+            let delete_result = state.store.delete_threads_batch(&target_ids);
+            if delete_result.is_ok() {
+                for &thread_id in &target_ids {
+                    state.attachments.delete_thread_dir(thread_id);
+                }
+                state.publish_quota_if_changed();
+            }
+            // Release any held write leases only after provider teardown completes so promoted writers never overlap.
+            for &thread_id in &target_ids {
+                if state.write_leases.holds_lease(thread_id) {
+                    state.release_write_lease_and_promote(thread_id, None);
+                }
+            }
+            (delete_result?, refs)
+        };
+
+        if let Some(hook) = self.checkpoint_lifecycle_hook()
+            && !target_ids.is_empty()
+        {
+            hook.cleanup_threads(target_ids.clone(), collected_refs)
+                .await;
+        }
+
+        Ok(BatchDeleteThreadsResult {
+            deleted_thread_ids: target_ids,
+            skipped_thread_ids: skipped_ids,
+            reclaimed_pages,
+        })
+    }
+
+    /// Summarizes local turn count, live execution state, and native session binding before thread deletion.
+    pub async fn preview_thread_delete(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<ThreadDeletePreview, RuntimeError> {
+        let state = self.inner.state.lock().await;
+        state.ensure_thread_visible(thread_id)?;
+        let thread = state.store.thread(thread_id)?;
+        let local_turn_count = state.store.count_turns(thread_id)?;
+        let has_active_turn = state.has_active_or_queued_turn(thread_id);
+        let pending_interaction_count = state
+            .connections
+            .get(&thread_id)
+            .map(|conn| conn.requests.len())
+            .unwrap_or(0);
+
+        Ok(ThreadDeletePreview {
+            thread_id,
+            thread_title: thread.title,
+            provider: thread.provider.provider,
+            local_turn_count,
+            has_active_turn,
+            pending_interaction_count,
+            has_native_session: thread
+                .native_session
+                .as_deref()
+                .is_some_and(|session| !session.trim().is_empty()),
+            is_archived: thread.archived_at.is_some(),
+            exclusive_worktree: None,
+        })
+    }
+
+    /// Safely stops any active turn/pending interaction and reclaims its provider subprocess,
+    /// then hard-deletes local SQLite records and runs bounded incremental vacuum.
+    pub async fn delete_thread(&self, thread_id: Uuid) -> Result<DeleteThreadResult, RuntimeError> {
+        let (stopped_active_turn, closed_pending_interactions, active_connection) = {
+            let mut state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(thread_id)?;
+            let _ = state.store.thread(thread_id)?;
+            state.deleting_threads.insert(thread_id);
+
+            // Detach the connection immediately so late provider events cannot write to SQLite during teardown.
+            let detached = state.connections.remove(&thread_id);
+            state.live_turns.remove(&thread_id);
+            state.abort_live_turn_timers(thread_id);
+            state.clear_thread_compactions(thread_id);
+            let mut stopped_queued = false;
+            if let Some((_, updates)) = state.write_leases.remove_queued(thread_id, None) {
+                stopped_queued = true;
+                state.publish_queue_updates(updates);
+            }
+
+            if let Some(connection) = detached {
+                let stopped = connection.turn.is_some() || stopped_queued;
+                let closed_count = connection.requests.len();
+                for request in &connection.requests {
+                    let _ = state.broadcast_change(
+                        thread_id,
+                        ThreadChange::InteractionClosed {
+                            request_id: request.id,
+                        },
+                    );
+                }
+                (
+                    stopped,
+                    closed_count,
+                    Some((connection.turn, connection.commands, connection.closed)),
+                )
+            } else {
+                (stopped_queued, 0, None)
+            }
+        };
+
+        // Shut down the provider session outside the runtime mutex so its subprocess tree exits cleanly
+        // before the write lease is handed off to the next FIFO waiter on the same workspace directory.
+        if let Some((active_turn, commands, closed)) = active_connection {
+            teardown_provider_connection(active_turn, commands, closed).await;
+        }
+
+        let (reclaimed_pages, collected_refs) = {
+            let mut state = self.inner.state.lock().await;
+            let refs = state
+                .store
+                .collect_thread_checkpoint_refs(thread_id)
+                .unwrap_or_default();
+            state.deleting_threads.remove(&thread_id);
+            state.thread_seqs.remove(&thread_id);
+            state.subscriptions.remove(&thread_id);
+            let delete_result = state.store.delete_thread(thread_id);
+            if delete_result.is_ok() {
+                state.attachments.delete_thread_dir(thread_id);
+                state.publish_quota_if_changed();
+            }
+            if state.write_leases.holds_lease(thread_id) {
+                state.release_write_lease_and_promote(thread_id, None);
+            }
+            (delete_result?, refs)
+        };
+
+        if let Some(hook) = self.checkpoint_lifecycle_hook() {
+            hook.cleanup_threads(vec![thread_id], collected_refs).await;
+        }
+
+        Ok(DeleteThreadResult {
+            thread_id,
+            stopped_active_turn,
+            closed_pending_interactions,
+            reclaimed_pages,
+            worktree_removal: None,
+        })
+    }
+}

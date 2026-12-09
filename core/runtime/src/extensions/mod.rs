@@ -1,0 +1,44 @@
+//! Workspace extensions domain facade covering project rules, skills, workspace extension trust
+//! & overrides, external MCP status/probe contracts, declaration digests, and resolver-backed scrubbing.
+
+mod contracts;
+mod digest;
+pub mod mcp_router;
+pub mod rules;
+pub mod skills;
+pub mod workspace_mcp;
+
+#[cfg(test)]
+mod tests;
+
+pub use contracts::{
+    ExtensionDiscoveryDiagnostic, ExternalMcpExitSummaryProvider, GetWorkspaceExtensionsRequest,
+    GrantWorkspaceExtensionTrustRequest, McpConflictState, McpFailureDiagnostic, McpFailureKind,
+    McpFailureStage, McpProbeResult, McpServerSource, McpServerState, McpServerStatus,
+    McpToolSummary, ProbeExternalMcpRequest, ProjectRuleEffectiveness, ProjectRuleEntry,
+    ProjectRuleScope, RevokeWorkspaceExtensionTrustRequest, SetWorkspaceExtensionOverrideRequest,
+    SkillEntry, SkillScope, TrustWorkspaceExtensionItem, WorkspaceExtensionKind,
+    WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
+    WorkspaceExtensionsSnapshot, WorkspaceNativeConfigNotice,
+};
+pub use digest::{
+    compute_declaration_digest, is_valid_declaration_digest, redact_declaration_url,
+    scrub_text_with_external_mcp_resolver,
+};
+pub use mcp_router::{
+    AuthorizedSessionMcpServer, DiagnosticExternalMcpSnapshot, ExternalMcpRouter,
+    native_discovery::{
+        ProviderNativeMcpEntry, discover_provider_native_mcps, fingerprint_user_mcp_config,
+        fingerprint_workspace_mcp, reconcile_conflict_states,
+    },
+    stderr_ring::StderrRingBuffer,
+};
+pub use rules::{DiscoveredProjectRules, discover_project_rules, resolve_user_home_dir};
+pub use skills::{DiscoveredSkills, discover_skills};
+pub(crate) use workspace_mcp::resolve_store_workspace_trust_policy;
+pub use workspace_mcp::{
+    DiscoveredWorkspaceMcp, WorkspaceMcpDeclaration, compute_untrusted_digest,
+    compute_workspace_project_config_digest, discover_native_config_notices,
+    discover_workspace_mcp_declarations, evaluate_declaration_trust_status,
+    evaluate_workspace_session_trust_policy, project_workspace_mcp_states,
+};

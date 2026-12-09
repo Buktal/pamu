@@ -1,0 +1,326 @@
+//! Unit tests for crate-root runtime error code mappings and summary sanitization.
+
+use std::io;
+
+use crate::{
+    AttachmentError, DiagnosticBundleError, GitError, RuntimeCoreError, RuntimeError, StorageError,
+    TerminalError, WorkspaceFileError, host_contracts::CommandFailureCode,
+};
+
+/// Dynamic payload that must never appear in a controlled error summary.
+const SECRET_PATH: &str = "/Users/alice/.ssh/id_ed25519_sk-secret-token-999999999";
+
+/// Asserts every case maps to its expected `CommandFailureCode` and keeps a controlled, sanitized summary.
+fn assert_mappings(cases: &[(RuntimeError, CommandFailureCode)]) {
+    for (error, expected_code) in cases {
+        assert_eq!(error.code(), *expected_code);
+        let summary = error.summary();
+        assert!(!summary.is_empty());
+        assert!(
+            !summary.contains("[PAMU_"),
+            "summary must not contain legacy bracket markers: {summary}"
+        );
+        assert!(
+            !summary.contains(SECRET_PATH),
+            "summary must never leak dynamic payloads: {summary}"
+        );
+    }
+}
+
+/// Verifies workspace file errors map to their stable codes with sanitized summaries.
+#[test]
+fn workspace_file_errors_map_to_stable_codes_and_sanitized_summaries() {
+    assert_mappings(&[
+        (
+            WorkspaceFileError::InvalidReference.into(),
+            CommandFailureCode::InvalidWorkspaceReference,
+        ),
+        (
+            WorkspaceFileError::InvalidPath.into(),
+            CommandFailureCode::InvalidWorkspacePath,
+        ),
+        (
+            WorkspaceFileError::EntryNotFound.into(),
+            CommandFailureCode::WorkspaceEntryNotFound,
+        ),
+        (
+            WorkspaceFileError::PathNotDirectory.into(),
+            CommandFailureCode::WorkspacePathNotDirectory,
+        ),
+        (
+            WorkspaceFileError::PathNotFile.into(),
+            CommandFailureCode::WorkspacePathNotFile,
+        ),
+        (
+            WorkspaceFileError::EntryUnreadable.into(),
+            CommandFailureCode::WorkspaceEntryUnreadable,
+        ),
+        (
+            WorkspaceFileError::FileTooLarge.into(),
+            CommandFailureCode::WorkspaceFileTooLarge,
+        ),
+    ]);
+}
+
+/// Verifies local Git errors map to their stable codes with sanitized summaries.
+#[test]
+fn git_errors_map_to_stable_codes_and_sanitized_summaries() {
+    assert_mappings(&[
+        (
+            GitError::WriteLeaseBusy.into(),
+            CommandFailureCode::GitWriteLeaseBusy,
+        ),
+        (
+            GitError::Unavailable.into(),
+            CommandFailureCode::GitUnavailable,
+        ),
+        (
+            GitError::NotRepository.into(),
+            CommandFailureCode::GitNotRepository,
+        ),
+        (
+            GitError::InvalidPath(SECRET_PATH.into()).into(),
+            CommandFailureCode::GitInvalidPath,
+        ),
+        (
+            GitError::EmptyCommitMessage.into(),
+            CommandFailureCode::GitEmptyCommitMessage,
+        ),
+        (
+            GitError::IndexLocked.into(),
+            CommandFailureCode::GitIndexLocked,
+        ),
+        (
+            GitError::CommandFailed(SECRET_PATH.into()).into(),
+            CommandFailureCode::GitCommandFailed,
+        ),
+    ]);
+}
+
+/// Verifies terminal errors map to their stable codes with sanitized summaries.
+#[test]
+fn terminal_errors_map_to_stable_codes_and_sanitized_summaries() {
+    assert_mappings(&[
+        (
+            TerminalError::NotFound.into(),
+            CommandFailureCode::TerminalNotFound,
+        ),
+        (
+            TerminalError::NotRunning.into(),
+            CommandFailureCode::TerminalNotRunning,
+        ),
+        (
+            TerminalError::WorkspaceLimitReached.into(),
+            CommandFailureCode::TerminalWorkspaceLimitReached,
+        ),
+        (
+            TerminalError::GlobalLimitReached.into(),
+            CommandFailureCode::TerminalGlobalLimitReached,
+        ),
+        (
+            TerminalError::WriteTooLarge.into(),
+            CommandFailureCode::TerminalWriteTooLarge,
+        ),
+        (
+            TerminalError::InvalidSize.into(),
+            CommandFailureCode::TerminalInvalidSize,
+        ),
+        (
+            TerminalError::InvalidShell(SECRET_PATH.into()).into(),
+            CommandFailureCode::TerminalInvalidShell,
+        ),
+        (
+            TerminalError::SpawnFailed(SECRET_PATH.into()).into(),
+            CommandFailureCode::TerminalSpawnFailed,
+        ),
+    ]);
+}
+
+/// Verifies turn attachment errors map to their stable codes with sanitized summaries.
+#[test]
+fn attachment_errors_map_to_stable_codes_and_sanitized_summaries() {
+    assert_mappings(&[
+        (
+            AttachmentError::CountLimitExceeded.into(),
+            CommandFailureCode::AttachmentCountLimitExceeded,
+        ),
+        (
+            AttachmentError::SizeLimitExceeded.into(),
+            CommandFailureCode::AttachmentSizeLimitExceeded,
+        ),
+        (
+            AttachmentError::NotFound.into(),
+            CommandFailureCode::AttachmentNotFound,
+        ),
+        (
+            AttachmentError::Cancelled.into(),
+            CommandFailureCode::AttachmentCancelled,
+        ),
+        (
+            AttachmentError::Invalid(SECRET_PATH.into()).into(),
+            CommandFailureCode::AttachmentInvalid,
+        ),
+    ]);
+}
+
+/// Verifies history storage and low-level I/O or database errors map to their stable codes.
+#[test]
+fn storage_errors_map_to_stable_codes_and_sanitized_summaries() {
+    assert_mappings(&[
+        (
+            StorageError::QuotaExceeded.into(),
+            CommandFailureCode::StorageQuotaExceeded,
+        ),
+        (
+            StorageError::InvalidHistoryCursor.into(),
+            CommandFailureCode::InvalidHistoryCursor,
+        ),
+        (
+            StorageError::DatabaseInUse.into(),
+            CommandFailureCode::DatabaseInUse,
+        ),
+        (
+            StorageError::UnsupportedDatabaseVersion.into(),
+            CommandFailureCode::UnsupportedDataVersion,
+        ),
+        (
+            RuntimeError::from(io::Error::new(io::ErrorKind::PermissionDenied, SECRET_PATH)),
+            CommandFailureCode::IoError,
+        ),
+        (
+            RuntimeError::from(rusqlite::Error::InvalidQuery),
+            CommandFailureCode::DatabaseError,
+        ),
+    ]);
+}
+
+/// Verifies runtime core provider, instance, thread, and turn errors map to their stable codes.
+#[test]
+fn runtime_core_provider_and_turn_errors_map_to_stable_codes_and_sanitized_summaries() {
+    assert_mappings(&[
+        (
+            RuntimeCoreError::UnknownProvider(SECRET_PATH.into()).into(),
+            CommandFailureCode::UnknownProvider,
+        ),
+        (
+            RuntimeCoreError::ProviderInstanceNotFound(SECRET_PATH.into()).into(),
+            CommandFailureCode::ProviderInstanceNotFound,
+        ),
+        (
+            RuntimeCoreError::ProviderInstanceDeleted(SECRET_PATH.into()).into(),
+            CommandFailureCode::ProviderInstanceDeleted,
+        ),
+        (
+            RuntimeCoreError::ProviderInstanceDisabled(SECRET_PATH.into()).into(),
+            CommandFailureCode::ProviderInstanceDisabled,
+        ),
+        (
+            RuntimeCoreError::ThreadNotFound.into(),
+            CommandFailureCode::ThreadNotFound,
+        ),
+        (
+            RuntimeCoreError::TurnInProgress.into(),
+            CommandFailureCode::TurnInProgress,
+        ),
+        (
+            RuntimeCoreError::TurnNotActive.into(),
+            CommandFailureCode::TurnNotActive,
+        ),
+        (
+            RuntimeCoreError::TurnNotFound.into(),
+            CommandFailureCode::TurnNotFound,
+        ),
+        (
+            RuntimeCoreError::TurnItemNotFound.into(),
+            CommandFailureCode::TurnItemNotFound,
+        ),
+        (
+            RuntimeCoreError::RequestClosed.into(),
+            CommandFailureCode::RequestClosed,
+        ),
+        (
+            RuntimeCoreError::InvalidReply.into(),
+            CommandFailureCode::InvalidReply,
+        ),
+        (
+            RuntimeCoreError::EmptyMessage.into(),
+            CommandFailureCode::EmptyMessage,
+        ),
+        (
+            RuntimeCoreError::EmptyThreadTitle.into(),
+            CommandFailureCode::EmptyThreadTitle,
+        ),
+        (
+            RuntimeCoreError::ThreadTitleTooLong.into(),
+            CommandFailureCode::ThreadTitleTooLong,
+        ),
+        (
+            RuntimeCoreError::ArchivedThreadCannotPin.into(),
+            CommandFailureCode::ArchivedThreadCannotPin,
+        ),
+        (
+            RuntimeCoreError::ActiveTurnCannotArchive.into(),
+            CommandFailureCode::ActiveTurnCannotArchive,
+        ),
+    ]);
+}
+
+/// Verifies runtime core workspace, session, and lifecycle errors map to their stable codes.
+#[test]
+fn runtime_core_workspace_and_lifecycle_errors_map_to_stable_codes_and_sanitized_summaries() {
+    assert_mappings(&[
+        (
+            RuntimeCoreError::ArchivedThreadReadOnly.into(),
+            CommandFailureCode::ArchivedThreadReadOnly,
+        ),
+        (
+            RuntimeCoreError::CommandConflict.into(),
+            CommandFailureCode::CommandConflict,
+        ),
+        (
+            RuntimeCoreError::WorkspaceNotFound.into(),
+            CommandFailureCode::WorkspaceNotFound,
+        ),
+        (
+            RuntimeCoreError::WorkspaceHasThreads.into(),
+            CommandFailureCode::WorkspaceHasThreads,
+        ),
+        (
+            RuntimeCoreError::WorkspaceLimitReached.into(),
+            CommandFailureCode::WorkspaceLimitReached,
+        ),
+        (
+            RuntimeCoreError::InvalidServerUrl.into(),
+            CommandFailureCode::InvalidServerUrl,
+        ),
+        (
+            RuntimeCoreError::InvalidPath.into(),
+            CommandFailureCode::InvalidPath,
+        ),
+        (
+            RuntimeCoreError::UnexpectedSession.into(),
+            CommandFailureCode::UnexpectedSession,
+        ),
+        (
+            RuntimeCoreError::ConnectionUnavailable.into(),
+            CommandFailureCode::ConnectionUnavailable,
+        ),
+        (
+            RuntimeCoreError::ShuttingDown.into(),
+            CommandFailureCode::ShuttingDown,
+        ),
+    ]);
+}
+
+/// Verifies diagnostic bundle errors map to their stable codes with sanitized summaries.
+#[test]
+fn diagnostic_bundle_errors_map_to_stable_codes_and_sanitized_summaries() {
+    let diag_io = DiagnosticBundleError::Io(io::Error::other(SECRET_PATH));
+    assert_eq!(diag_io.code(), CommandFailureCode::DiagnosticBundleFailed);
+    assert!(!diag_io.summary().is_empty());
+    assert!(!diag_io.summary().contains(SECRET_PATH));
+    assert_eq!(
+        DiagnosticBundleError::BudgetTooSmall.code(),
+        CommandFailureCode::DiagnosticBundleBudgetTooSmall
+    );
+}

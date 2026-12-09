@@ -1,0 +1,180 @@
+//! Active turn execution state, turn-item preview projection, ANSI terminal normalization,
+//! credential-redacted failure construction, and legacy plain-text turn hydration.
+
+mod delta;
+pub(crate) mod failure;
+pub(crate) mod live;
+pub(crate) mod terminal;
+
+#[cfg(test)]
+mod tests;
+use uuid::Uuid;
+
+use crate::{
+    diagnostics::ERROR_ID_PREFIX,
+    model::{FailureDetail, ToolCallStatus, Turn, TurnItem, TurnItemDetail, TurnStatus},
+    redaction::redact_secrets,
+};
+
+use self::{
+    failure::{DEFAULT_TURN_FAILURE_SUMMARY, build_failure_detail},
+    terminal::{
+        MAX_SNAPSHOT_PREVIEW_BYTES, truncate_ansi_tail, truncate_optional_head, truncate_utf8_head,
+    },
+};
+
+pub use self::live::{STREAM_BATCH_INTERVAL, STREAM_CHECKPOINT_INTERVAL, StreamingConfig};
+pub use self::terminal::{
+    MAX_SNAPSHOT_PREVIEW_BYTES as SNAPSHOT_PREVIEW_BYTES_LIMIT, MAX_STRUCTURED_ITEM_BYTES,
+    MAX_TOOL_OUTPUT_BYTES, truncate_utf8_head as truncate_utf8_head_str,
+};
+
+/// Returns the deterministic item identifier synthesized for a legacy plain-text turn response.
+pub(crate) fn legacy_text_item_id(turn_id: Uuid) -> String {
+    format!("legacy-text-{turn_id}")
+}
+
+/// Hydrates a persisted turn's items with legacy plain-text and failure-detail fallbacks.
+pub(crate) fn hydrate_turn_items(turn: &mut Turn, mut items: Vec<TurnItem>) {
+    if items.is_empty() && !turn.response.is_empty() {
+        items.push(TurnItem::AssistantText {
+            id: legacy_text_item_id(turn.id),
+            text: turn.response.clone(),
+            created_at: turn.started_at,
+        });
+    }
+    if turn.status == TurnStatus::Failed
+        && turn.failure.is_none()
+        && let Some(error_text) = turn.error.as_deref()
+    {
+        turn.failure = Some(synthesize_legacy_failure_detail(turn.id, error_text));
+    }
+    turn.items = items;
+}
+
+/// Projects one `TurnItem` for inclusion in a `ThreadSnapshot`.
+/// Actively running items keep their full live buffer; completed items cap large payloads to `<= 4 KiB` previews.
+pub(crate) fn project_item_for_snapshot(item: &TurnItem, is_live_turn: bool) -> TurnItem {
+    let mut projected = item.clone();
+    match &mut projected {
+        TurnItem::AssistantText { .. }
+        | TurnItem::PlanUpdate { .. }
+        | TurnItem::Failure { .. }
+        | TurnItem::Compaction { .. }
+        | TurnItem::Handoff { .. }
+        | TurnItem::ForkNotice { .. }
+        | TurnItem::SubagentSummary { .. } => {}
+        TurnItem::Reasoning {
+            text,
+            has_more_detail,
+            completed_at,
+            ..
+        } => {
+            if is_live_turn && completed_at.is_none() {
+                *has_more_detail = false;
+            } else {
+                let (preview, more) = truncate_utf8_head(text, MAX_SNAPSHOT_PREVIEW_BYTES);
+                *text = preview;
+                *has_more_detail = more;
+            }
+        }
+        TurnItem::ToolCall {
+            status,
+            input,
+            output,
+            result,
+            error,
+            has_more_detail,
+            ..
+        } => {
+            if is_live_turn && *status == ToolCallStatus::Running {
+                *has_more_detail = false;
+            } else {
+                let (input_preview, input_more) =
+                    truncate_optional_head(input.as_deref(), MAX_SNAPSHOT_PREVIEW_BYTES);
+                let (output_preview, output_more) = preview_optional_ansi_tail(output.as_deref());
+                let (result_preview, result_more) =
+                    truncate_optional_head(result.as_deref(), MAX_SNAPSHOT_PREVIEW_BYTES);
+                let (error_preview, error_more) =
+                    truncate_optional_head(error.as_deref(), MAX_SNAPSHOT_PREVIEW_BYTES);
+                *input = input_preview;
+                *output = output_preview;
+                *result = result_preview;
+                *error = error_preview;
+                *has_more_detail = input_more || output_more || result_more || error_more;
+            }
+        }
+    }
+    projected
+}
+
+/// Extracts the full retained payload from a reasoning or tool-call item for on-demand IPC retrieval.
+pub(crate) fn extract_item_detail(item: &TurnItem) -> Option<TurnItemDetail> {
+    match item {
+        TurnItem::Reasoning {
+            id,
+            text,
+            truncated,
+            ..
+        } => Some(TurnItemDetail::Reasoning {
+            item_id: id.clone(),
+            text: text.clone(),
+            truncated: *truncated,
+        }),
+        TurnItem::ToolCall {
+            id,
+            input,
+            input_truncated,
+            output,
+            output_truncated,
+            result,
+            result_truncated,
+            error,
+            ..
+        } => Some(TurnItemDetail::ToolCall {
+            item_id: id.clone(),
+            input: input.clone(),
+            input_truncated: *input_truncated,
+            output: output.clone(),
+            output_truncated: *output_truncated,
+            result: result.clone(),
+            result_truncated: *result_truncated,
+            error: error.clone(),
+        }),
+        TurnItem::AssistantText { .. }
+        | TurnItem::PlanUpdate { .. }
+        | TurnItem::Failure { .. }
+        | TurnItem::Compaction { .. }
+        | TurnItem::Handoff { .. }
+        | TurnItem::ForkNotice { .. }
+        | TurnItem::SubagentSummary { .. } => None,
+    }
+}
+
+/// Synthesizes a structured `FailureDetail` for legacy failed turns lacking `failure_json`.
+pub(crate) fn synthesize_legacy_failure_detail(turn_id: Uuid, error_text: &str) -> FailureDetail {
+    let (body, error_id) = match error_text.rsplit_once(ERROR_ID_PREFIX) {
+        Some((prefix, id_part)) => match Uuid::parse_str(id_part.trim()) {
+            Ok(parsed) => (prefix, parsed),
+            Err(_) => (error_text, turn_id),
+        },
+        None => (error_text, turn_id),
+    };
+    build_failure_detail(
+        None,
+        Some(&redact_secrets(body)),
+        DEFAULT_TURN_FAILURE_SUMMARY,
+        error_id,
+    )
+}
+
+/// Builds a `<= 4 KiB` ANSI-safe tail preview for an optional terminal output field.
+fn preview_optional_ansi_tail(value: Option<&str>) -> (Option<String>, bool) {
+    match value {
+        Some(text) => {
+            let (preview, more) = truncate_ansi_tail(text, MAX_SNAPSHOT_PREVIEW_BYTES);
+            (Some(preview), more)
+        }
+        None => (None, false),
+    }
+}

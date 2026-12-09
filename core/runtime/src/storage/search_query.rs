@@ -1,0 +1,656 @@
+//! Full-text search query engine over `thread_search_docs` and `thread_search_fts` (ADR 0005).
+//! Enforces active-only scope (`archived_at IS NULL`), FTS5 trigram queries for >= 3 Unicode chars,
+//! bounded newest-doc substring scans for 1-2 char queries, <= 240-char UTF-8 snippets, and hard caps.
+
+use std::collections::HashMap;
+
+use rusqlite::{OptionalExtension, Row, params};
+use uuid::Uuid;
+
+use crate::RuntimeError;
+
+use super::{
+    Store, THREAD_TITLE_SQL,
+    search_index::{
+        DOC_KIND_ASSISTANT, DOC_KIND_PROMPT, DOC_KIND_TITLE, extract_assistant_text_for_turn,
+    },
+    search_types::{
+        ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery,
+        ThreadSearchResponse,
+    },
+};
+
+/// Maximum accepted Unicode scalar character length for a search query.
+pub const SEARCH_MAX_QUERY_CHARS: usize = 200;
+
+/// Minimum trimmed Unicode scalar character length required to query the FTS5 trigram index.
+pub const SEARCH_FTS_MIN_CHARS: usize = 3;
+
+/// Maximum number of candidate matches inspected before truncating results.
+pub const SEARCH_CANDIDATE_LIMIT: usize = 10_000;
+
+/// Maximum number of newest `thread_search_docs` rows scanned for 1-2 character short queries.
+pub const SEARCH_SHORT_SCAN_LIMIT: usize = 20_000;
+
+/// Maximum number of search hits returned in a single response.
+pub const SEARCH_MAX_RESULTS: usize = 50;
+
+/// Maximum Unicode scalar character length of each returned match snippet.
+pub const SEARCH_SNIPPET_MAX_CHARS: usize = 240;
+
+/// Configurable search bounds; production callers use `Default` and tests may supply smaller bounds via `RuntimeOptions`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchPolicy {
+    pub candidate_limit: usize,
+    pub short_scan_limit: usize,
+    pub max_results: usize,
+    pub snippet_max_chars: usize,
+}
+
+impl Default for SearchPolicy {
+    /// Returns ADR 0005 production bounds (10k candidates, 20k short-scan, 50 hits, 240-char snippets).
+    fn default() -> Self {
+        Self {
+            candidate_limit: SEARCH_CANDIDATE_LIMIT,
+            short_scan_limit: SEARCH_SHORT_SCAN_LIMIT,
+            max_results: SEARCH_MAX_RESULTS,
+            snippet_max_chars: SEARCH_SNIPPET_MAX_CHARS,
+        }
+    }
+}
+
+/// Raw joined row read from `thread_search_docs`, `threads`, and `workspaces`.
+struct CandidateDocRow {
+    doc_id: i64,
+    thread_id: Uuid,
+    turn_id: Option<Uuid>,
+    doc_kind: String,
+    workspace_id: Option<Uuid>,
+    workspace_name: Option<String>,
+    workspace_path: String,
+    thread_title: Option<String>,
+    thread_updated_at: i64,
+}
+
+/// Active thread title row inspected during short-query (1-2 char) scans.
+struct ActiveTitleRow {
+    rowid: i64,
+    thread_id: Uuid,
+    workspace_id: Option<Uuid>,
+    workspace_name: Option<String>,
+    workspace_path: String,
+    thread_title: Option<String>,
+    thread_updated_at: i64,
+}
+
+/// Trims outer whitespace and caps the query to `SEARCH_MAX_QUERY_CHARS` Unicode scalar chars.
+pub(super) fn normalize_search_query(raw: &str) -> String {
+    raw.trim().chars().take(SEARCH_MAX_QUERY_CHARS).collect()
+}
+
+/// Quotes one literal phrase safely for FTS5 `MATCH` so operators and punctuation never fail parsing.
+pub(super) fn quote_fts5_literal(raw: &str) -> String {
+    format!("\"{}\"", raw.replace('"', "\"\""))
+}
+
+/// Builds an FTS5 trigram `MATCH` expression from a normalized query with length >= 3 chars.
+pub(super) fn build_fts5_match_expr(trimmed: &str) -> String {
+    let long_tokens: Vec<String> = trimmed
+        .split_whitespace()
+        .filter(|token| token.chars().count() >= SEARCH_FTS_MIN_CHARS)
+        .map(quote_fts5_literal)
+        .collect();
+    if long_tokens.is_empty() {
+        quote_fts5_literal(trimmed)
+    } else {
+        long_tokens.join(" ")
+    }
+}
+
+/// Collapses runs of whitespace into single spaces and trims outer whitespace for snippet generation.
+pub(super) fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Finds the earliest case-insensitive character offset of `needle` inside `haystack`.
+pub(super) fn find_case_insensitive_offset(haystack: &[char], needle: &str) -> Option<usize> {
+    let needle_lower: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if needle_lower.is_empty() {
+        return None;
+    }
+    let mut lower_chars = Vec::with_capacity(haystack.len());
+    let mut orig_indices = Vec::with_capacity(haystack.len());
+    for (index, ch) in haystack.iter().enumerate() {
+        for lower in ch.to_lowercase() {
+            lower_chars.push(lower);
+            orig_indices.push(index);
+        }
+    }
+    if needle_lower.len() > lower_chars.len() {
+        return None;
+    }
+    lower_chars
+        .windows(needle_lower.len())
+        .position(|window| window == needle_lower.as_slice())
+        .map(|pos| orig_indices[pos])
+}
+
+/// Verifies `text` matches `trimmed` (or all whitespace tokens) and builds a <= `max_chars` UTF-8 snippet.
+pub(super) fn match_and_build_snippet(
+    text: &str,
+    trimmed: &str,
+    tokens: &[&str],
+    max_chars: usize,
+) -> Option<String> {
+    if max_chars == 0 {
+        return None;
+    }
+    let collapsed = collapse_whitespace(text);
+    if collapsed.is_empty() {
+        return None;
+    }
+    let chars: Vec<char> = collapsed.chars().collect();
+    let match_offset = match find_case_insensitive_offset(&chars, trimmed) {
+        Some(offset) => offset,
+        None if tokens.len() > 1 => {
+            let mut earliest: Option<usize> = None;
+            for token in tokens {
+                let offset = find_case_insensitive_offset(&chars, token)?;
+                earliest = Some(earliest.map_or(offset, |prev| prev.min(offset)));
+            }
+            earliest?
+        }
+        None => return None,
+    };
+
+    if chars.len() <= max_chars {
+        return Some(collapsed);
+    }
+
+    let lead = (max_chars / 4).min(40);
+    let mut start = match_offset.saturating_sub(lead);
+    if start > 0 {
+        // Nudge start to a nearby word boundary when one sits cleanly before the matched term.
+        let lookahead_end = (start + 12).min(match_offset);
+        if let Some(rel_space) = chars[start..lookahead_end].iter().position(|ch| *ch == ' ')
+            && start + rel_space < match_offset
+        {
+            start += rel_space + 1;
+        }
+    }
+
+    let has_prefix = start > 0;
+    let available_after_prefix = max_chars.saturating_sub(usize::from(has_prefix));
+    // Only emit a trailing ellipsis when at least one character remains in `max_chars` after the prefix.
+    let has_suffix =
+        available_after_prefix > 0 && start.saturating_add(available_after_prefix) < chars.len();
+    let body_len = available_after_prefix.saturating_sub(usize::from(has_suffix));
+    let end = (start + body_len).min(chars.len());
+
+    let mut snippet = String::new();
+    if has_prefix {
+        snippet.push('…');
+    }
+    snippet.extend(chars[start..end].iter());
+    if has_suffix {
+        snippet.push('…');
+    }
+    Some(snippet)
+}
+
+/// Maps a joined `thread_search_docs` SQL row into `CandidateDocRow`.
+fn read_candidate_doc_row(row: &Row<'_>) -> rusqlite::Result<CandidateDocRow> {
+    Ok(CandidateDocRow {
+        doc_id: row.get("doc_id")?,
+        thread_id: row.get("thread_id")?,
+        turn_id: row.get("turn_id")?,
+        doc_kind: row.get("doc_kind")?,
+        workspace_id: row.get("workspace_id")?,
+        workspace_name: row.get("workspace_name")?,
+        workspace_path: row.get("workspace_path")?,
+        thread_title: row.get("thread_title")?,
+        thread_updated_at: row.get("thread_updated_at")?,
+    })
+}
+
+/// Inserts a turn hit into `turn_hits`, preferring user prompts over assistant prose for the same turn.
+pub(super) fn record_turn_hit(
+    turn_hits: &mut HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)>,
+    doc_id: i64,
+    hit: ThreadSearchHit,
+) {
+    let Some(turn_id) = hit.turn_id else {
+        return;
+    };
+    let key = (hit.thread_id, turn_id);
+    match turn_hits.get(&key) {
+        Some((_, existing)) if existing.kind == ThreadSearchMatchKind::User => {}
+        Some((existing_doc_id, existing))
+            if existing.kind == hit.kind && *existing_doc_id >= doc_id => {}
+        _ => {
+            turn_hits.insert(key, (doc_id, hit));
+        }
+    }
+}
+
+/// Matches active thread title rows against short-query tokens and collects deduplicated title hits.
+fn collect_short_title_hits(
+    title_rows: Vec<ActiveTitleRow>,
+    normalized: &str,
+    tokens: &[&str],
+    snippet_max_chars: usize,
+) -> HashMap<Uuid, (i64, ThreadSearchHit)> {
+    let mut title_hits = HashMap::new();
+    for row in title_rows {
+        let Some(title) = row.thread_title.as_deref() else {
+            continue;
+        };
+        let Some(snippet) = match_and_build_snippet(title, normalized, tokens, snippet_max_chars)
+        else {
+            continue;
+        };
+        title_hits.insert(
+            row.thread_id,
+            (
+                row.rowid,
+                ThreadSearchHit {
+                    thread_id: row.thread_id,
+                    workspace_id: row.workspace_id,
+                    workspace_name: row.workspace_name,
+                    workspace_path: row.workspace_path,
+                    thread_title: row.thread_title,
+                    turn_id: None,
+                    kind: ThreadSearchMatchKind::Title,
+                    snippet,
+                    matched_at: row.thread_updated_at,
+                    thread_updated_at: row.thread_updated_at,
+                },
+            ),
+        );
+    }
+    title_hits
+}
+
+/// Sorts title hits ahead of turn hits (newest first within each group) and enforces `limit`.
+pub(super) fn finalize_hits(
+    title_hits: HashMap<Uuid, (i64, ThreadSearchHit)>,
+    turn_hits: HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)>,
+    limit: usize,
+) -> (Vec<ThreadSearchHit>, bool) {
+    let mut titles: Vec<(i64, ThreadSearchHit)> = title_hits.into_values().collect();
+    titles.sort_by(|(a_doc, a), (b_doc, b)| {
+        b.thread_updated_at
+            .cmp(&a.thread_updated_at)
+            .then_with(|| b_doc.cmp(a_doc))
+    });
+
+    let mut turns: Vec<(i64, ThreadSearchHit)> = turn_hits.into_values().collect();
+    turns.sort_by(|(a_doc, a), (b_doc, b)| {
+        b.matched_at
+            .cmp(&a.matched_at)
+            .then_with(|| b_doc.cmp(a_doc))
+    });
+
+    let total_hits = titles.len() + turns.len();
+    let truncated_by_limit = total_hits > limit;
+    let hits = titles
+        .into_iter()
+        .chain(turns)
+        .take(limit)
+        .map(|(_, hit)| hit)
+        .collect();
+    (hits, truncated_by_limit)
+}
+
+impl Store {
+    /// Executes a bounded full-text search with caller-provided policy limits.
+    pub(crate) fn search_threads_with_policy(
+        &self,
+        query: &ThreadSearchQuery,
+        policy: SearchPolicy,
+    ) -> Result<ThreadSearchResponse, RuntimeError> {
+        let normalized = normalize_search_query(&query.query);
+        let char_len = normalized.chars().count();
+        if char_len == 0 {
+            return Ok(ThreadSearchResponse {
+                query: normalized,
+                mode: ThreadSearchMode::Empty,
+                hits: Vec::new(),
+                truncated: false,
+                degraded_short_query: false,
+            });
+        }
+
+        let effective_limit = query
+            .limit
+            .unwrap_or(policy.max_results)
+            .clamp(1, policy.max_results.max(1));
+        let tokens: Vec<&str> = normalized.split_whitespace().collect();
+        // Route any query containing a 1-2 char token through bounded short-scan so multi-word CJK terms match non-adjacent text.
+        let has_short_token = tokens
+            .iter()
+            .any(|token| token.chars().count() < SEARCH_FTS_MIN_CHARS);
+
+        if !has_short_token && char_len >= SEARCH_FTS_MIN_CHARS {
+            self.search_via_fts_trigram(
+                &normalized,
+                &tokens,
+                query.workspace_id,
+                effective_limit,
+                policy,
+            )
+        } else {
+            self.search_via_short_scan(
+                &normalized,
+                &tokens,
+                query.workspace_id,
+                effective_limit,
+                policy,
+            )
+        }
+    }
+
+    /// Queries the contentless FTS5 trigram index for >= 3-char searches with candidate and hit caps.
+    fn search_via_fts_trigram(
+        &self,
+        normalized: &str,
+        tokens: &[&str],
+        workspace_id: Option<Uuid>,
+        limit: usize,
+        policy: SearchPolicy,
+    ) -> Result<ThreadSearchResponse, RuntimeError> {
+        let match_expr = build_fts5_match_expr(normalized);
+        let fetch_limit = policy.candidate_limit.saturating_add(1) as i64;
+        let sql = format!(
+            "SELECT d.doc_id, d.thread_id, d.turn_id, d.doc_kind,
+                    t.workspace_id,
+                    w.name AS workspace_name,
+                    t.workspace AS workspace_path,
+                    {THREAD_TITLE_SQL} AS thread_title,
+                    t.updated_at AS thread_updated_at
+             FROM thread_search_fts f
+             JOIN thread_search_docs d ON d.doc_id = f.rowid
+             JOIN threads t ON t.id = d.thread_id
+             LEFT JOIN workspaces w ON w.id = t.workspace_id
+             WHERE thread_search_fts MATCH ?1
+               AND t.archived_at IS NULL
+               AND (?2 IS NULL OR t.workspace_id = ?2)
+             ORDER BY f.rowid DESC
+             LIMIT ?3"
+        );
+        let mut stmt = self.connection.prepare(&sql)?;
+        let mut candidates: Vec<CandidateDocRow> = stmt
+            .query_map(
+                params![match_expr, workspace_id, fetch_limit],
+                read_candidate_doc_row,
+            )?
+            .collect::<Result<_, _>>()?;
+        drop(stmt);
+
+        let candidate_capped = candidates.len() > policy.candidate_limit;
+        if candidate_capped {
+            candidates.truncate(policy.candidate_limit);
+        }
+
+        let mut title_hits: HashMap<Uuid, (i64, ThreadSearchHit)> = HashMap::new();
+        let mut turn_hits: HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)> = HashMap::new();
+
+        for row in candidates {
+            self.evaluate_candidate_doc(
+                row,
+                normalized,
+                tokens,
+                policy.snippet_max_chars,
+                &mut title_hits,
+                &mut turn_hits,
+            )?;
+        }
+
+        let (hits, hit_capped) = finalize_hits(title_hits, turn_hits, limit);
+        Ok(ThreadSearchResponse {
+            query: normalized.to_string(),
+            mode: ThreadSearchMode::FtsTrigram,
+            hits,
+            truncated: candidate_capped || hit_capped,
+            degraded_short_query: false,
+        })
+    }
+
+    /// Loads up to `limit` newest active thread titles for short-query scanning and reports truncation.
+    fn load_active_title_rows(
+        &self,
+        workspace_id: Option<Uuid>,
+        limit: usize,
+    ) -> Result<(Vec<ActiveTitleRow>, bool), RuntimeError> {
+        let fetch_limit = limit.saturating_add(1) as i64;
+        let sql = format!(
+            "SELECT t.rowid, t.id AS thread_id, t.workspace_id,
+                    w.name AS workspace_name,
+                    t.workspace AS workspace_path,
+                    {THREAD_TITLE_SQL} AS thread_title,
+                    t.updated_at AS thread_updated_at
+             FROM threads t
+             LEFT JOIN workspaces w ON w.id = t.workspace_id
+             WHERE t.archived_at IS NULL
+               AND (?1 IS NULL OR t.workspace_id = ?1)
+             ORDER BY t.updated_at DESC, t.rowid DESC
+             LIMIT ?2"
+        );
+        let mut stmt = self.connection.prepare(&sql)?;
+        let mut rows: Vec<ActiveTitleRow> = stmt
+            .query_map(params![workspace_id, fetch_limit], |row| {
+                Ok(ActiveTitleRow {
+                    rowid: row.get("rowid")?,
+                    thread_id: row.get("thread_id")?,
+                    workspace_id: row.get("workspace_id")?,
+                    workspace_name: row.get("workspace_name")?,
+                    workspace_path: row.get("workspace_path")?,
+                    thread_title: row.get("thread_title")?,
+                    thread_updated_at: row.get("thread_updated_at")?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        drop(stmt);
+
+        let capped = rows.len() > limit;
+        if capped {
+            rows.truncate(limit);
+        }
+        Ok((rows, capped))
+    }
+
+    /// Loads up to `limit` newest active prompt and assistant documents for short-query scanning.
+    fn load_short_scan_doc_rows(
+        &self,
+        workspace_id: Option<Uuid>,
+        limit: usize,
+    ) -> Result<(Vec<CandidateDocRow>, bool), RuntimeError> {
+        let fetch_limit = limit.saturating_add(1) as i64;
+        let sql = format!(
+            "SELECT d.doc_id, d.thread_id, d.turn_id, d.doc_kind,
+                    t.workspace_id,
+                    w.name AS workspace_name,
+                    t.workspace AS workspace_path,
+                    {THREAD_TITLE_SQL} AS thread_title,
+                    t.updated_at AS thread_updated_at
+             FROM thread_search_docs d
+             JOIN threads t ON t.id = d.thread_id
+             LEFT JOIN workspaces w ON w.id = t.workspace_id
+             WHERE d.doc_kind IN ('prompt', 'assistant')
+               AND t.archived_at IS NULL
+               AND (?1 IS NULL OR t.workspace_id = ?1)
+             ORDER BY d.doc_id DESC
+             LIMIT ?2"
+        );
+        let mut stmt = self.connection.prepare(&sql)?;
+        let mut rows: Vec<CandidateDocRow> = stmt
+            .query_map(params![workspace_id, fetch_limit], read_candidate_doc_row)?
+            .collect::<Result<_, _>>()?;
+        drop(stmt);
+
+        let capped = rows.len() > limit;
+        if capped {
+            rows.truncate(limit);
+        }
+        Ok((rows, capped))
+    }
+
+    /// Scans active thread titles and newest `<= short_scan_limit` message docs for queries with 1-2 char tokens.
+    fn search_via_short_scan(
+        &self,
+        normalized: &str,
+        tokens: &[&str],
+        workspace_id: Option<Uuid>,
+        limit: usize,
+        policy: SearchPolicy,
+    ) -> Result<ThreadSearchResponse, RuntimeError> {
+        let (title_rows, title_scan_capped) =
+            self.load_active_title_rows(workspace_id, policy.candidate_limit)?;
+        let mut title_hits =
+            collect_short_title_hits(title_rows, normalized, tokens, policy.snippet_max_chars);
+
+        let (doc_rows, short_scan_capped) =
+            self.load_short_scan_doc_rows(workspace_id, policy.short_scan_limit)?;
+        let mut turn_hits: HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)> = HashMap::new();
+        let mut candidate_capped = title_scan_capped;
+        for row in doc_rows {
+            if title_hits.len() + turn_hits.len() >= policy.candidate_limit {
+                candidate_capped = true;
+                break;
+            }
+            self.evaluate_candidate_doc(
+                row,
+                normalized,
+                tokens,
+                policy.snippet_max_chars,
+                &mut title_hits,
+                &mut turn_hits,
+            )?;
+        }
+
+        let (hits, hit_capped) = finalize_hits(title_hits, turn_hits, limit);
+        Ok(ThreadSearchResponse {
+            query: normalized.to_string(),
+            mode: ThreadSearchMode::ShortScan,
+            hits,
+            truncated: short_scan_capped || candidate_capped || hit_capped,
+            degraded_short_query: true,
+        })
+    }
+
+    /// Loads one indexed document's source text, verifies the match, and records a bounded hit.
+    fn evaluate_candidate_doc(
+        &self,
+        row: CandidateDocRow,
+        normalized: &str,
+        tokens: &[&str],
+        snippet_max_chars: usize,
+        title_hits: &mut HashMap<Uuid, (i64, ThreadSearchHit)>,
+        turn_hits: &mut HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)>,
+    ) -> Result<(), RuntimeError> {
+        match row.doc_kind.as_str() {
+            DOC_KIND_TITLE => {
+                let Some(title) = row.thread_title.as_deref() else {
+                    return Ok(());
+                };
+                let Some(snippet) =
+                    match_and_build_snippet(title, normalized, tokens, snippet_max_chars)
+                else {
+                    return Ok(());
+                };
+                title_hits.entry(row.thread_id).or_insert((
+                    row.doc_id,
+                    ThreadSearchHit {
+                        thread_id: row.thread_id,
+                        workspace_id: row.workspace_id,
+                        workspace_name: row.workspace_name,
+                        workspace_path: row.workspace_path,
+                        thread_title: row.thread_title,
+                        turn_id: None,
+                        kind: ThreadSearchMatchKind::Title,
+                        snippet,
+                        matched_at: row.thread_updated_at,
+                        thread_updated_at: row.thread_updated_at,
+                    },
+                ));
+            }
+            DOC_KIND_PROMPT | DOC_KIND_ASSISTANT => {
+                let Some(turn_id) = row.turn_id else {
+                    return Ok(());
+                };
+                let Some((body, started_at)) =
+                    self.load_indexed_turn_body(row.thread_id, turn_id, &row.doc_kind)?
+                else {
+                    return Ok(());
+                };
+                let Some(snippet) =
+                    match_and_build_snippet(&body, normalized, tokens, snippet_max_chars)
+                else {
+                    return Ok(());
+                };
+                let kind = if row.doc_kind == DOC_KIND_PROMPT {
+                    ThreadSearchMatchKind::User
+                } else {
+                    ThreadSearchMatchKind::Assistant
+                };
+                record_turn_hit(
+                    turn_hits,
+                    row.doc_id,
+                    ThreadSearchHit {
+                        thread_id: row.thread_id,
+                        workspace_id: row.workspace_id,
+                        workspace_name: row.workspace_name,
+                        workspace_path: row.workspace_path,
+                        thread_title: row.thread_title,
+                        turn_id: Some(turn_id),
+                        kind,
+                        snippet,
+                        matched_at: started_at,
+                        thread_updated_at: row.thread_updated_at,
+                    },
+                );
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Loads only user prompt or assistant prose for a turn, excluding tool outputs, reasoning, plans, and failures.
+    fn load_indexed_turn_body(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        doc_kind: &str,
+    ) -> Result<Option<(String, i64)>, RuntimeError> {
+        if doc_kind == DOC_KIND_PROMPT {
+            let found: Option<(String, i64)> = self
+                .connection
+                .query_row(
+                    "SELECT prompt, started_at FROM turns WHERE thread_id = ? AND id = ?",
+                    params![thread_id, turn_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            return Ok(found);
+        }
+
+        let found: Option<(String, i64)> = self
+            .connection
+            .query_row(
+                "SELECT response, started_at FROM turns WHERE thread_id = ? AND id = ?",
+                params![thread_id, turn_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((fallback_response, started_at)) = found else {
+            return Ok(None);
+        };
+        let assistant_text = extract_assistant_text_for_turn(
+            &self.connection,
+            thread_id,
+            turn_id,
+            &fallback_response,
+        )?;
+        Ok(Some((assistant_text, started_at)))
+    }
+}

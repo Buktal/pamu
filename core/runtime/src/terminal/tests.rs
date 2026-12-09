@@ -1,0 +1,500 @@
+//! Unit tests for integrated terminal backpressure, live PTY handling, manager limits, scrollback, and shell resolution.
+
+mod backpressure {
+    use uuid::Uuid;
+
+    use super::super::backpressure::*;
+    use crate::terminal::model::{
+        TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalSessionInfo, TerminalSnapshot,
+        TerminalStatus, TerminalStreamEvent,
+    };
+
+    /// Builds a dummy terminal snapshot for backpressure unit tests.
+    fn sample_snapshot(terminal_id: Uuid) -> TerminalSnapshot {
+        TerminalSnapshot {
+            session: TerminalSessionInfo {
+                terminal_id,
+                workspace_id: Uuid::new_v4(),
+                worktree_path: None,
+                execution_root_key: String::new(),
+                cwd: "/tmp".into(),
+                shell: "sh".into(),
+                label: "term".into(),
+                status: TerminalStatus::Running,
+                pid: Some(1),
+                exit_code: None,
+                exit_signal: None,
+                cols: 80,
+                rows: 24,
+                error: None,
+                created_at: 0,
+                updated_at: 0,
+            },
+            seq: 0,
+            scrollback: String::new(),
+            truncated: false,
+        }
+    }
+
+    /// Verifies exact 256 KiB queued output delivers cleanly without resync, while 256 KiB + 1 byte
+    /// drops stale backlog and emits `ResyncRequired`.
+    #[tokio::test]
+    async fn enforces_exact_256kib_pending_cap_and_triggers_resync_on_overflow() {
+        let terminal_id = Uuid::new_v4();
+        let hub = SubscriberHub::new(TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES);
+
+        // Exact 256 KiB fits without triggering resync.
+        let mut exact_sub = hub.subscribe(sample_snapshot(terminal_id));
+        let half = "x".repeat(TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES / 2);
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 1,
+            data: half.clone(),
+        });
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 2,
+            data: half,
+        });
+        let ev1 = exact_sub.recv().await.unwrap();
+        let ev2 = exact_sub.recv().await.unwrap();
+        assert!(matches!(ev1, TerminalStreamEvent::Output { seq: 1, .. }));
+        assert!(matches!(ev2, TerminalStreamEvent::Output { seq: 2, .. }));
+
+        // 256 KiB + 1 byte overflows and drops stale backlog into a single ResyncRequired frame.
+        let mut slow_sub = hub.subscribe(sample_snapshot(terminal_id));
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 3,
+            data: "y".repeat(TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES),
+        });
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 4,
+            data: "!".into(),
+        });
+        // Subsequent chunks while resync is pending coalesce into dropped_bytes without growing memory.
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 5,
+            data: "more".into(),
+        });
+
+        let overflow = slow_sub.recv().await.unwrap();
+        match overflow {
+            TerminalStreamEvent::ResyncRequired {
+                terminal_id: id,
+                seq,
+                dropped_bytes,
+            } => {
+                assert_eq!(id, terminal_id);
+                assert_eq!(seq, 5);
+                assert_eq!(dropped_bytes, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES + 1 + 4);
+            }
+            other => panic!("expected ResyncRequired, got {other:?}"),
+        }
+    }
+}
+
+mod live_pty {
+    use std::io;
+
+    use pamu_adapter_support::process::ManagedProcessGuard;
+    use portable_pty::{ChildKiller, PtySize, native_pty_system};
+
+    use super::super::live_pty::*;
+
+    /// Inert `ChildKiller` double used solely to exercise `LivePty` process-guard lifecycle transitions.
+    #[derive(Debug)]
+    struct DummyKiller;
+
+    impl ChildKiller for DummyKiller {
+        fn kill(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(DummyKiller)
+        }
+    }
+
+    /// Builds a `LivePty` attached to the provided `ManagedProcessGuard` without spawning a child shell.
+    fn dummy_live_pty(guard: ManagedProcessGuard) -> LivePty {
+        let pair = native_pty_system()
+            .openpty(PtySize::default())
+            .expect("openpty must succeed for LivePty guard lifecycle test");
+        let writer = pair.master.take_writer().expect("take_writer must succeed");
+        LivePty::new(1, pair.master, writer, Box::new(DummyKiller), Some(guard))
+    }
+
+    /// Verifies natural shell exit (`stop_requested == false`) preserves the active process-tree guard
+    /// for later tab-close/restart/shutdown reclamation, whereas explicit stop terminates and reaps it.
+    #[test]
+    fn natural_exit_retains_guard_until_explicit_reclamation_while_stop_reaps_immediately() {
+        // Attach to a non-existent high PID so no live OS process is affected while exercising guard state.
+        let natural_guard = ManagedProcessGuard::attach_pid(u32::MAX - 1).unwrap();
+        let natural_live = dummy_live_pty(natural_guard);
+        let retained = natural_live
+            .release_guard_after_exit()
+            .expect("natural exit must return the active guard for session-level retention");
+        assert!(
+            !retained.is_reaped(),
+            "retained guard must remain unreaped so Unix PGID / Windows Job reclamation still runs on close/shutdown"
+        );
+        retained.mark_reaped();
+        assert!(retained.is_reaped());
+
+        let stopped_guard = ManagedProcessGuard::attach_pid(u32::MAX - 2).unwrap();
+        let stopped_live = dummy_live_pty(stopped_guard);
+        stopped_live.initiate_graceful_stop();
+        assert!(
+            stopped_live.release_guard_after_exit().is_none(),
+            "explicit stop must terminate and reap the guard immediately on exit"
+        );
+    }
+}
+
+mod manager {
+    use std::fs;
+
+    use uuid::Uuid;
+
+    use super::super::manager::*;
+    use crate::{
+        RuntimeError,
+        terminal::model::{
+            CreateTerminalInput, MAX_ACTIVE_TERMINALS_GLOBAL, TerminalPolicy, TerminalStatus,
+        },
+        workspace::WorkspaceRoots,
+    };
+
+    /// Returns a fast deterministic local shell for concurrency regression tests.
+    fn test_shell() -> String {
+        if cfg!(windows) {
+            "cmd.exe".to_string()
+        } else {
+            "/bin/sh".to_string()
+        }
+    }
+
+    /// Verifies concurrent `restart()` + `create()` at 7 active PTYs never exceeds the global 8-PTY cap,
+    /// and concurrent `restart()` calls on the same session serialize cleanly without leaking PTYs.
+    #[tokio::test]
+    async fn concurrent_restart_and_create_enforce_global_cap_and_serialize_same_session() {
+        let root = tempfile::tempdir().unwrap();
+        let ws1_dir = root.path().join("ws1");
+        let ws2_dir = root.path().join("ws2");
+        let ws3_dir = root.path().join("ws3");
+        fs::create_dir_all(&ws1_dir).unwrap();
+        fs::create_dir_all(&ws2_dir).unwrap();
+        fs::create_dir_all(&ws3_dir).unwrap();
+
+        let ws1 = Uuid::new_v4();
+        let ws2 = Uuid::new_v4();
+        let ws3 = Uuid::new_v4();
+        let roots = WorkspaceRoots::in_memory([
+            (ws1, ws1_dir.clone()),
+            (ws2, ws2_dir.clone()),
+            (ws3, ws3_dir.clone()),
+        ]);
+        let manager = TerminalManager::new(TerminalPolicy::default(), roots);
+
+        // Spawn 8 active PTYs across 2 workspaces, then stop 1 so exactly 7 are active and 1 is Exited.
+        let mut ws1_ids = Vec::new();
+        for _ in 0..4 {
+            let info = manager
+                .create(
+                    CreateTerminalInput {
+                        workspace_id: ws1,
+                        worktree_path: None,
+                        cwd: None,
+                        shell: Some(test_shell()),
+                        label: None,
+                        cols: None,
+                        rows: None,
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            ws1_ids.push(info.terminal_id);
+        }
+        for _ in 0..4 {
+            let _ = manager
+                .create(
+                    CreateTerminalInput {
+                        workspace_id: ws2,
+                        worktree_path: None,
+                        cwd: None,
+                        shell: Some(test_shell()),
+                        label: None,
+                        cols: None,
+                        rows: None,
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let stopped = manager.stop(ws1_ids[0]).await.unwrap();
+        assert_eq!(stopped.status, TerminalStatus::Exited);
+
+        // Race `restart(ws1_ids[0])` against `create(ws3)` at 7 active PTYs: strictly 1 succeeds, 1 hits global cap.
+        let (restart_res, create_res) = tokio::join!(
+            manager.restart(ws1_ids[0], None),
+            manager.create(
+                CreateTerminalInput {
+                    workspace_id: ws3,
+                    worktree_path: None,
+                    cwd: None,
+                    shell: Some(test_shell()),
+                    label: None,
+                    cols: None,
+                    rows: None,
+                },
+                None,
+            )
+        );
+        let active_count = manager
+            .list(None)
+            .into_iter()
+            .filter(|info| info.status.is_active_pty())
+            .count();
+        assert_eq!(
+            active_count, MAX_ACTIVE_TERMINALS_GLOBAL,
+            "active PTYs must never exceed global cap of 8"
+        );
+        assert_eq!(
+            usize::from(restart_res.is_ok()) + usize::from(create_res.is_ok()),
+            1,
+            "exactly one of concurrent restart() and create() at 7 active PTYs may succeed"
+        );
+        if let Err(err) = restart_res {
+            assert!(matches!(
+                err,
+                RuntimeError::Terminal(crate::error::TerminalError::GlobalLimitReached)
+            ));
+        }
+        if let Err(err) = create_res {
+            assert!(matches!(
+                err,
+                RuntimeError::Terminal(crate::error::TerminalError::GlobalLimitReached)
+            ));
+        }
+
+        // Now free a slot and fire two concurrent `restart()` calls on the same session:
+        // both must serialize cleanly, leaving a single running PID and no leaked generation.
+        manager.close(ws1_ids[1]).await.unwrap();
+        let target_id = ws1_ids[2];
+        let (r1, r2) = tokio::join!(
+            manager.restart(target_id, None),
+            manager.restart(target_id, None),
+        );
+        let info1 = r1.expect("first serialized restart must succeed");
+        let info2 = r2.expect("second serialized restart must succeed");
+        assert_eq!(info1.status, TerminalStatus::Running);
+        assert_eq!(info2.status, TerminalStatus::Running);
+        assert!(info1.pid.is_some());
+        assert!(info2.pid.is_some());
+
+        manager.shutdown_all().await;
+        assert!(manager.list(None).is_empty());
+    }
+}
+
+mod scrollback {
+    use super::super::scrollback::*;
+
+    /// Verifies exact 10,000-line retention and 10,001-line oldest-line eviction.
+    #[test]
+    fn enforces_exact_line_bound_and_evicts_oldest_on_overflow() {
+        let mut buf = ScrollbackBuffer::new(10_000, 4 * 1024 * 1024);
+        for i in 1..=10_000 {
+            buf.push(&format!("line-{i}\n"));
+        }
+        assert_eq!(buf.line_count(), 10_000);
+        assert!(!buf.truncated());
+        let (exact_snap, exact_trunc) = buf.snapshot();
+        assert!(!exact_trunc);
+        assert!(exact_snap.starts_with("line-1\n"));
+        assert!(exact_snap.ends_with("line-10000\n"));
+
+        // Pushing line 10,001 evicts line 1 and marks truncated.
+        buf.push("line-10001\n");
+        assert_eq!(buf.line_count(), 10_000);
+        assert!(buf.truncated());
+        let (over_snap, over_trunc) = buf.snapshot();
+        assert!(over_trunc);
+        assert!(over_snap.starts_with("line-2\n"));
+        assert!(over_snap.ends_with("line-10001\n"));
+    }
+
+    /// Verifies exact 4 MiB byte retention and +1 byte eviction aligned to multi-byte UTF-8 boundaries.
+    #[test]
+    fn enforces_exact_byte_bound_and_preserves_multibyte_utf8_on_eviction() {
+        let limit = 4 * 1024 * 1024;
+        let mut buf = ScrollbackBuffer::new(10_000, limit);
+        let chunk = "a".repeat(1024);
+        for _ in 0..(limit / 1024) {
+            buf.push(&chunk);
+        }
+        assert_eq!(buf.len_bytes(), limit);
+        assert!(!buf.truncated());
+
+        // Now test tight multi-byte CJK boundary eviction: "中" is 3 bytes.
+        let mut cjk = ScrollbackBuffer::new(100, 10);
+        cjk.push("中文测试"); // 12 bytes -> must drop at least 2 bytes, advancing past the full 3-byte '中'.
+        assert!(cjk.truncated());
+        assert!(cjk.len_bytes() <= 10);
+        let (snap, _) = cjk.snapshot();
+        assert_eq!(snap, "文测试");
+    }
+
+    /// Verifies front eviction skips broken leading CSI and OSC sequences without stripping normal text.
+    #[test]
+    fn skips_broken_leading_csi_and_osc_sequences_on_byte_eviction() {
+        // Cut lands inside `\x1b[38;5;196m` -> entire broken CSI tail must be skipped so replay starts at "hello".
+        let mut csi_buf = ScrollbackBuffer::new(100, 14);
+        csi_buf.push("xxxx\x1b[38;5;196mhello");
+        let (snap, truncated) = csi_buf.snapshot();
+        assert!(truncated);
+        assert_eq!(snap, "hello");
+
+        // Cut lands inside OSC title `\x1b]0;Window Title\x07` -> skips through BEL to "ok".
+        let mut osc_bel = ScrollbackBuffer::new(100, 12);
+        osc_bel.push("aaaa\x1b]0;Window Title\x07ok");
+        let (snap, truncated) = osc_bel.snapshot();
+        assert!(truncated);
+        assert_eq!(snap, "ok");
+
+        // Cut lands inside OSC terminated by ST (`\x1b\\`) -> skips through ST to "done".
+        let mut osc_st = ScrollbackBuffer::new(100, 14);
+        osc_st.push("bbbb\x1b]0;My Title\x1b\\done");
+        let (snap, truncated) = osc_st.snapshot();
+        assert!(truncated);
+        assert_eq!(snap, "done");
+
+        // Normal text starting with `[info]` (not preceded by ESC) must NOT be falsely stripped.
+        let mut plain = ScrollbackBuffer::new(100, 11);
+        plain.push("01234[info] hi");
+        let (snap, _) = plain.snapshot();
+        assert_eq!(snap, "34[info] hi");
+    }
+
+    /// Verifies incremental UTF-8 decoder reassembles multi-byte CJK characters split across raw reads.
+    #[test]
+    fn incremental_utf8_decoder_reassembles_split_multibyte_chars() {
+        let mut decoder = IncrementalUtf8Decoder::default();
+        let bytes = "你好世界".as_bytes();
+        // Split right through the middle of the first and second CJK characters.
+        let p1 = decoder.decode(&bytes[..2]);
+        let p2 = decoder.decode(&bytes[2..5]);
+        let p3 = decoder.decode(&bytes[5..]);
+        assert_eq!(format!("{p1}{p2}{p3}"), "你好世界");
+        assert_eq!(decoder.finish(), "");
+    }
+}
+
+mod shell {
+    use super::super::shell::*;
+    use crate::terminal::model::{
+        MAX_TERMINAL_SHELL_CHARS, TERMINAL_SHELL_ENV_VAR, TerminalShellSource,
+    };
+
+    /// Verifies 3-tier precedence: `PAMU_TERMINAL_SHELL` > `terminalShell` > platform auto-detection.
+    #[test]
+    fn resolves_three_tier_shell_precedence_deterministically() {
+        // 1. Env override beats settings and auto-detect.
+        let env_wins = resolve_terminal_shell_with(
+            Some("/custom/bash"),
+            |key| (key == TERMINAL_SHELL_ENV_VAR).then(|| "/env/zsh".into()),
+            |_| true,
+            false,
+        );
+        assert_eq!(env_wins.effective_shell, "/env/zsh");
+        assert_eq!(env_wins.source, TerminalShellSource::EnvOverride);
+        assert_eq!(env_wins.env_override.as_deref(), Some("/env/zsh"));
+        assert_eq!(env_wins.configured_shell.as_deref(), Some("/custom/bash"));
+
+        // 2. Settings beats auto-detect when env override is absent or blank.
+        let settings_wins = resolve_terminal_shell_with(
+            Some(r"C:\Program Files\Git\bin\bash.exe"),
+            |key| (key == TERMINAL_SHELL_ENV_VAR).then(|| "   ".into()),
+            |candidate| candidate == "pwsh",
+            true,
+        );
+        assert_eq!(
+            settings_wins.effective_shell,
+            r"C:\Program Files\Git\bin\bash.exe"
+        );
+        assert_eq!(settings_wins.source, TerminalShellSource::Settings);
+        assert_eq!(settings_wins.env_override, None);
+        assert_eq!(settings_wins.auto_detected_shell, "pwsh");
+
+        // 3. Windows auto-detect order: pwsh -> powershell.exe -> cmd.exe.
+        let win_ps = resolve_terminal_shell_with(
+            None,
+            |_| None,
+            |candidate| candidate == "powershell.exe" || candidate == "cmd.exe",
+            true,
+        );
+        assert_eq!(win_ps.effective_shell, "powershell.exe");
+        assert_eq!(win_ps.source, TerminalShellSource::AutoDetected);
+
+        let win_cmd = resolve_terminal_shell_with(None, |_| None, |_| false, true);
+        assert_eq!(win_cmd.effective_shell, "cmd.exe");
+
+        // 4. Unix auto-detect order: $SHELL -> /bin/zsh -> /bin/bash.
+        let unix_shell = resolve_terminal_shell_with(
+            None,
+            |key| (key == "SHELL").then(|| "/opt/homebrew/bin/fish".into()),
+            |candidate| candidate == "/opt/homebrew/bin/fish",
+            false,
+        );
+        assert_eq!(unix_shell.effective_shell, "/opt/homebrew/bin/fish");
+
+        let unix_zsh = resolve_terminal_shell_with(
+            None,
+            |key| (key == "SHELL").then(|| "/missing/shell".into()),
+            |candidate| candidate == "/bin/zsh" || candidate == "/bin/bash",
+            false,
+        );
+        assert_eq!(unix_zsh.effective_shell, "/bin/zsh");
+
+        let unix_bash = resolve_terminal_shell_with(
+            None,
+            |_| None,
+            |candidate| candidate == "/bin/bash",
+            false,
+        );
+        assert_eq!(unix_bash.effective_shell, "/bin/bash");
+    }
+
+    /// Verifies terminal shell validation enforces length <= 1,024 and rejects NUL/CR/LF.
+    #[test]
+    fn validates_and_normalizes_terminal_shell_inputs() {
+        assert_eq!(
+            normalize_terminal_shell_input(Some(r#"  "C:\Tools\pwsh.exe"  "#)),
+            Ok(Some(r"C:\Tools\pwsh.exe".into()))
+        );
+        assert_eq!(normalize_terminal_shell_input(Some("   ")), Ok(None));
+        assert_eq!(normalize_terminal_shell_input(None), Ok(None));
+
+        let exact = "a".repeat(MAX_TERMINAL_SHELL_CHARS);
+        assert!(is_valid_terminal_shell(&exact));
+        assert_eq!(
+            normalize_terminal_shell_input(Some(&exact)),
+            Ok(Some(exact))
+        );
+
+        let over = "a".repeat(MAX_TERMINAL_SHELL_CHARS + 1);
+        assert!(!is_valid_terminal_shell(&over));
+        assert!(normalize_terminal_shell_input(Some(&over)).is_err());
+
+        for bad in ["pwsh\0exe", "pwsh\n", "pwsh\r\n", "  \n  "] {
+            assert!(!is_valid_terminal_shell(bad));
+            assert!(normalize_terminal_shell_input(Some(bad)).is_err());
+        }
+        assert!(!is_valid_terminal_shell(""));
+        assert!(!is_valid_terminal_shell(" pwsh "));
+    }
+}

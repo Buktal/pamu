@@ -1,0 +1,617 @@
+//! Manages active turn in-memory lifecycle state, streaming batch configuration,
+//! SQLite checkpoint assembly, settlement, and snapshot/export projection.
+//! High-frequency text, reasoning, and tool delta coalescing live in sibling `delta.rs`.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    time::Duration,
+};
+
+use uuid::Uuid;
+
+use crate::{
+    model::{
+        ExecutionPlan, FailureDetail, PermissionMode, PlanStep, ThreadChange, ToolCallStatus, Turn,
+        TurnAttachmentMeta, TurnItem, TurnItemDetail, TurnQueueSummary, TurnStatus,
+        WorkspaceReference,
+    },
+    session_ops::{CompactionStatus, TurnKind},
+    storage::TurnCheckpoint,
+};
+use pamu_provider_api::{CompactionTrigger, ContextUsage};
+
+use super::{
+    delta::PendingDeltaQueue, extract_item_detail, project_item_for_snapshot,
+    terminal::TerminalNormalizer,
+};
+
+/// Default coalescing interval (~80-100ms) for broadcasting high-frequency streaming deltas.
+pub const STREAM_BATCH_INTERVAL: Duration = Duration::from_millis(90);
+
+/// Default periodic interval (~2s) for checkpointing dirty live turn state to SQLite.
+pub const STREAM_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Timing configuration governing streaming batch broadcasts and periodic SQLite checkpoints.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamingConfig {
+    pub batch_interval: Duration,
+    pub checkpoint_interval: Duration,
+}
+
+impl Default for StreamingConfig {
+    /// Returns the production ADR 0004 intervals (90ms batch push, 2s SQLite checkpoint).
+    fn default() -> Self {
+        Self {
+            batch_interval: STREAM_BATCH_INTERVAL,
+            checkpoint_interval: STREAM_CHECKPOINT_INTERVAL,
+        }
+    }
+}
+
+/// Holds the authoritative live in-memory state of one active turn prior to settlement.
+/// All mutable fields stay encapsulated within `core/runtime/src/turn/` so status transitions and
+/// dirty tracking cannot drift out of sync across callers.
+pub(crate) struct LiveTurnState {
+    pub(super) turn_id: Uuid,
+    kind: TurnKind,
+    ordinal: u32,
+    instance_id: Option<String>,
+    provider: Option<String>,
+    binding_id: Option<Uuid>,
+    model_id: Option<String>,
+    prompt: String,
+    status: TurnStatus,
+    permission_mode: PermissionMode,
+    attachments: Vec<TurnAttachmentMeta>,
+    references: Vec<WorkspaceReference>,
+    queue: Option<TurnQueueSummary>,
+    pub(super) response: String,
+    error: Option<String>,
+    failure: Option<FailureDetail>,
+    started_at: i64,
+    completed_at: Option<i64>,
+    pub(super) items: Vec<TurnItem>,
+    pub(super) item_index_by_id: HashMap<String, usize>,
+    pub(super) call_id_to_item_id: HashMap<String, String>,
+    pub(super) normalizers: HashMap<String, TerminalNormalizer>,
+    pub(super) next_text_seq: usize,
+    pub(super) next_reasoning_seq: usize,
+    next_plan_seq: usize,
+    next_compaction_seq: usize,
+    pub(super) active_reasoning_id: Option<String>,
+    pub(super) pending_deltas: PendingDeltaQueue,
+    pub(super) dirty_item_indices: BTreeSet<usize>,
+    pub(super) dirty_for_disk: bool,
+    latest_plan: Option<ExecutionPlan>,
+}
+
+impl LiveTurnState {
+    /// Initializes live in-memory tracking for a newly created turn.
+    pub fn new(turn: &Turn) -> Self {
+        let mut item_index_by_id = HashMap::with_capacity(turn.items.len());
+        for (idx, item) in turn.items.iter().enumerate() {
+            item_index_by_id.insert(item.id().to_string(), idx);
+        }
+        Self {
+            turn_id: turn.id,
+            kind: turn.kind,
+            ordinal: turn.ordinal,
+            instance_id: turn.instance_id.clone(),
+            provider: turn.provider.clone(),
+            binding_id: turn.binding_id,
+            model_id: turn.model_id.clone(),
+            prompt: turn.prompt.clone(),
+            status: turn.status,
+            permission_mode: turn.permission_mode,
+            attachments: turn.attachments.clone(),
+            references: turn.references.clone(),
+            queue: turn.queue.clone(),
+            response: turn.response.clone(),
+            error: turn.error.clone(),
+            failure: turn.failure.clone(),
+            started_at: turn.started_at,
+            completed_at: turn.completed_at,
+            items: turn.items.clone(),
+            item_index_by_id,
+            call_id_to_item_id: HashMap::new(),
+            normalizers: HashMap::new(),
+            next_text_seq: 0,
+            next_reasoning_seq: 0,
+            next_plan_seq: 0,
+            next_compaction_seq: 0,
+            active_reasoning_id: None,
+            pending_deltas: PendingDeltaQueue::default(),
+            dirty_item_indices: BTreeSet::new(),
+            dirty_for_disk: false,
+            latest_plan: None,
+        }
+    }
+
+    /// Returns the turn identifier tracked by this live state.
+    pub fn turn_id(&self) -> Uuid {
+        self.turn_id
+    }
+
+    /// Returns the structural kind of the tracked turn (`standard`, `compaction`, or `imported`).
+    pub fn kind(&self) -> TurnKind {
+        self.kind
+    }
+
+    /// Returns the current lifecycle status tracked by this live state.
+    pub fn status(&self) -> TurnStatus {
+        self.status
+    }
+
+    /// Updates live queue metadata when the turn is waiting on a workspace write lease.
+    pub fn set_queue(&mut self, queue: Option<TurnQueueSummary>) {
+        self.queue = queue;
+    }
+
+    /// Returns whether any high-frequency deltas are queued waiting for batch broadcast.
+    pub fn has_pending_deltas(&self) -> bool {
+        !self.pending_deltas.is_empty()
+    }
+
+    /// Returns whether this live turn has unpersisted changes awaiting a SQLite checkpoint.
+    pub fn is_dirty_for_disk(&self) -> bool {
+        self.dirty_for_disk
+    }
+
+    /// Returns the latest execution plan recorded during this live turn, if any.
+    pub fn latest_plan(&self) -> Option<&ExecutionPlan> {
+        self.latest_plan.as_ref()
+    }
+
+    /// Updates turn status, queue metadata, and terminal fields while marking the turn dirty for persistence.
+    pub fn apply_status(
+        &mut self,
+        status: TurnStatus,
+        queue: Option<TurnQueueSummary>,
+        error: Option<String>,
+        failure: Option<FailureDetail>,
+        completed_at: Option<i64>,
+    ) {
+        self.status = status;
+        self.queue = queue;
+        self.error = error;
+        self.failure = failure;
+        self.completed_at = completed_at;
+        self.dirty_for_disk = true;
+    }
+
+    /// Records a thread-level execution plan update and appends a corresponding `PlanUpdate` turn item.
+    pub fn record_plan_update(
+        &mut self,
+        explanation: Option<String>,
+        steps: Vec<PlanStep>,
+        now_ms: i64,
+    ) -> (ExecutionPlan, TurnItem) {
+        let plan = ExecutionPlan {
+            explanation: explanation.clone(),
+            steps: steps.clone(),
+            updated_at: now_ms,
+        };
+        let item_id = format!("plan-{}-{}", self.turn_id, self.next_plan_seq);
+        self.next_plan_seq += 1;
+        let item = TurnItem::PlanUpdate {
+            id: item_id,
+            explanation,
+            steps,
+            created_at: now_ms,
+        };
+        let idx = self.push_new_item(item.clone());
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        self.latest_plan = Some(plan.clone());
+        (plan, item)
+    }
+
+    /// Appends a structured `Failure` turn item when a turn reaches `TurnStatus::Failed`.
+    pub fn record_failure_item(&mut self, detail: FailureDetail, now_ms: i64) -> TurnItem {
+        let item = TurnItem::Failure {
+            id: format!("failure-{}", detail.error_id),
+            detail,
+            created_at: now_ms,
+        };
+        let idx = self.push_new_item(item.clone());
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        item
+    }
+
+    /// Upserts one single-line `TurnItem::SubagentSummary` item keyed by `subagent.id`.
+    pub fn upsert_subagent_summary(
+        &mut self,
+        summary: &crate::session_ops::ThreadSubagentSummary,
+    ) -> TurnItem {
+        let item_id = format!("subagent-{}", summary.id);
+        let item = TurnItem::SubagentSummary {
+            id: item_id.clone(),
+            subagent_id: summary.id,
+            native_subagent_id: summary.native_subagent_id.clone(),
+            name: summary.name.clone(),
+            role: summary.role.clone(),
+            task_title: summary.task_title.clone(),
+            status: summary.status,
+            summary: summary.current_step_summary.clone(),
+            started_at: summary.started_at,
+            ended_at: summary.ended_at,
+        };
+        if let Some(&idx) = self.item_index_by_id.get(&item_id) {
+            self.items[idx] = item.clone();
+            self.dirty_item_indices.insert(idx);
+        } else {
+            let idx = self.push_new_item(item.clone());
+            self.dirty_item_indices.insert(idx);
+        }
+        self.dirty_for_disk = true;
+        item
+    }
+
+    /// Starts or updates an active `TurnItem::Compaction` item for manual or mid-turn auto-compaction.
+    pub fn start_compaction_item(
+        &mut self,
+        trigger: CompactionTrigger,
+        custom_instructions: Option<String>,
+        tokens_before: Option<u32>,
+        now_ms: i64,
+    ) -> TurnItem {
+        if let Some((idx, item)) = self.items.iter_mut().enumerate().rev().find(|(_, item)| {
+            matches!(
+                item,
+                TurnItem::Compaction {
+                    status: CompactionStatus::Queued | CompactionStatus::Running,
+                    ..
+                }
+            )
+        }) {
+            if let TurnItem::Compaction {
+                trigger: existing_trigger,
+                status,
+                tokens_before: existing_before,
+                custom_instructions: existing_instructions,
+                ..
+            } = item
+            {
+                *existing_trigger = trigger;
+                *status = CompactionStatus::Running;
+                if existing_before.is_none() {
+                    *existing_before = tokens_before;
+                }
+                if existing_instructions.is_none() {
+                    *existing_instructions = custom_instructions;
+                }
+            }
+            let updated = item.clone();
+            self.dirty_item_indices.insert(idx);
+            self.dirty_for_disk = true;
+            return updated;
+        }
+        let item_id = format!("compaction-{}-{}", self.turn_id, self.next_compaction_seq);
+        self.next_compaction_seq += 1;
+        let item = TurnItem::Compaction {
+            id: item_id,
+            trigger,
+            status: CompactionStatus::Running,
+            summary: None,
+            tokens_before,
+            tokens_after: None,
+            custom_instructions,
+            error: None,
+            created_at: now_ms,
+            completed_at: None,
+        };
+        let idx = self.push_new_item(item.clone());
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        item
+    }
+
+    /// Completes the latest active `TurnItem::Compaction` (or appends one if start was skipped).
+    pub fn complete_compaction_item(
+        &mut self,
+        default_trigger: CompactionTrigger,
+        summary: Option<String>,
+        usage: Option<ContextUsage>,
+        now_ms: i64,
+    ) -> TurnItem {
+        let tokens_after = usage.and_then(|u| u32::try_from(u.used_tokens).ok());
+        if let Some((idx, item)) = self.items.iter_mut().enumerate().rev().find(|(_, item)| {
+            matches!(
+                item,
+                TurnItem::Compaction {
+                    status: CompactionStatus::Queued | CompactionStatus::Running,
+                    ..
+                }
+            )
+        }) {
+            if let TurnItem::Compaction {
+                status,
+                summary: existing_summary,
+                tokens_after: existing_after,
+                completed_at,
+                ..
+            } = item
+            {
+                *status = CompactionStatus::Completed;
+                if summary.is_some() {
+                    *existing_summary = summary;
+                }
+                if tokens_after.is_some() {
+                    *existing_after = tokens_after;
+                }
+                *completed_at = Some(now_ms);
+            }
+            let updated = item.clone();
+            self.dirty_item_indices.insert(idx);
+            self.dirty_for_disk = true;
+            return updated;
+        }
+        let item_id = format!("compaction-{}-{}", self.turn_id, self.next_compaction_seq);
+        self.next_compaction_seq += 1;
+        let item = TurnItem::Compaction {
+            id: item_id,
+            trigger: default_trigger,
+            status: CompactionStatus::Completed,
+            summary,
+            tokens_before: None,
+            tokens_after,
+            custom_instructions: None,
+            error: None,
+            created_at: now_ms,
+            completed_at: Some(now_ms),
+        };
+        let idx = self.push_new_item(item.clone());
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        item
+    }
+
+    /// Marks the latest open `TurnItem::Compaction` as `Failed` or `Cancelled` with an optional error.
+    pub fn fail_compaction_item(
+        &mut self,
+        default_trigger: CompactionTrigger,
+        terminal_status: CompactionStatus,
+        error: Option<String>,
+        now_ms: i64,
+    ) -> TurnItem {
+        if let Some((idx, item)) = self.items.iter_mut().enumerate().rev().find(|(_, item)| {
+            matches!(
+                item,
+                TurnItem::Compaction {
+                    status: CompactionStatus::Queued | CompactionStatus::Running,
+                    ..
+                }
+            )
+        }) {
+            if let TurnItem::Compaction {
+                status,
+                error: existing_error,
+                completed_at,
+                ..
+            } = item
+            {
+                *status = terminal_status;
+                if error.is_some() {
+                    *existing_error = error;
+                }
+                *completed_at = Some(now_ms);
+            }
+            let updated = item.clone();
+            self.dirty_item_indices.insert(idx);
+            self.dirty_for_disk = true;
+            return updated;
+        }
+        let item_id = format!("compaction-{}-{}", self.turn_id, self.next_compaction_seq);
+        self.next_compaction_seq += 1;
+        let item = TurnItem::Compaction {
+            id: item_id,
+            trigger: default_trigger,
+            status: terminal_status,
+            summary: None,
+            tokens_before: None,
+            tokens_after: None,
+            custom_instructions: None,
+            error,
+            created_at: now_ms,
+            completed_at: Some(now_ms),
+        };
+        let idx = self.push_new_item(item.clone());
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        item
+    }
+
+    /// Settles any still-running tool calls, open reasoning blocks, and open compaction items when the turn ends.
+    pub fn settle_open_items(&mut self, terminal_status: TurnStatus, now_ms: i64) -> Vec<TurnItem> {
+        let settled_tool_status = match terminal_status {
+            TurnStatus::Completed => ToolCallStatus::Completed,
+            TurnStatus::Interrupted => ToolCallStatus::Interrupted,
+            _ => ToolCallStatus::Failed,
+        };
+        let settled_compaction_status = match terminal_status {
+            TurnStatus::Completed => CompactionStatus::Completed,
+            TurnStatus::Interrupted => CompactionStatus::Cancelled,
+            _ => CompactionStatus::Failed,
+        };
+        let mut updated = Vec::new();
+        for (idx, item) in self.items.iter_mut().enumerate() {
+            match item {
+                TurnItem::ToolCall {
+                    status,
+                    completed_at,
+                    ..
+                } if *status == ToolCallStatus::Running => {
+                    *status = settled_tool_status;
+                    *completed_at = Some(now_ms);
+                    self.dirty_item_indices.insert(idx);
+                    self.dirty_for_disk = true;
+                    updated.push(item.clone());
+                }
+                TurnItem::Reasoning { completed_at, .. } if completed_at.is_none() => {
+                    *completed_at = Some(now_ms);
+                    self.dirty_item_indices.insert(idx);
+                    self.dirty_for_disk = true;
+                    updated.push(item.clone());
+                }
+                TurnItem::Compaction {
+                    status,
+                    completed_at,
+                    ..
+                } if matches!(
+                    *status,
+                    CompactionStatus::Queued | CompactionStatus::Running
+                ) =>
+                {
+                    *status = settled_compaction_status;
+                    *completed_at = Some(now_ms);
+                    self.dirty_item_indices.insert(idx);
+                    self.dirty_for_disk = true;
+                    updated.push(item.clone());
+                }
+                _ => {}
+            }
+        }
+        updated
+    }
+
+    /// Drains queued high-frequency deltas into ordered, coalesced `ThreadChange` events.
+    pub fn drain_pending_changes(&mut self) -> Vec<ThreadChange> {
+        self.pending_deltas.drain_changes(self.turn_id)
+    }
+
+    /// Collects all items modified since the last SQLite write as `(ordinal, item)` pairs.
+    pub fn collect_dirty_items(&self) -> Vec<(i64, TurnItem)> {
+        self.dirty_item_indices
+            .iter()
+            .filter_map(|&idx| self.items.get(idx).cloned().map(|item| (idx as i64, item)))
+            .collect()
+    }
+
+    /// Builds a `TurnCheckpoint` borrowing this live turn and the provided dirty item slice.
+    pub fn as_checkpoint<'a>(&'a self, dirty_items: &'a [(i64, TurnItem)]) -> TurnCheckpoint<'a> {
+        TurnCheckpoint {
+            turn_id: self.turn_id,
+            response: &self.response,
+            status: self.status,
+            error: self.error.as_deref(),
+            failure: self.failure.as_ref(),
+            completed_at: self.completed_at,
+            items: dirty_items,
+            plan: self.latest_plan.as_ref(),
+        }
+    }
+
+    /// Marks the current live state as flushed to SQLite.
+    pub fn mark_persisted(&mut self) {
+        self.dirty_item_indices.clear();
+        self.dirty_for_disk = false;
+    }
+
+    /// Returns the live turn's original start timestamp in epoch milliseconds.
+    pub fn started_at(&self) -> i64 {
+        self.started_at
+    }
+
+    /// Updates the observed `model_id` recorded on the active turn.
+    pub fn set_model_id(&mut self, model_id: Option<String>) {
+        if let Some(m) = model_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            self.model_id = Some(m);
+        }
+    }
+
+    /// Returns the current observed or requested `model_id` on this live turn.
+    pub fn model_id(&self) -> Option<&str> {
+        self.model_id.as_deref()
+    }
+
+    /// Builds the `Turn` representation overlaid onto `ThreadSnapshot` while this turn is active
+    /// (applying `<= 4 KiB` preview truncation to already-completed items).
+    pub fn to_snapshot_turn(&self) -> Turn {
+        let is_live = !self.status.is_terminal();
+        Turn {
+            id: self.turn_id,
+            kind: self.kind,
+            ordinal: self.ordinal,
+            instance_id: self.instance_id.clone(),
+            provider: self.provider.clone(),
+            binding_id: self.binding_id,
+            model_id: self.model_id.clone(),
+            prompt: self.prompt.clone(),
+            response: self.response.clone(),
+            status: self.status,
+            permission_mode: self.permission_mode,
+            attachments: self.attachments.clone(),
+            references: self.references.clone(),
+            queue: self.queue.clone(),
+            error: self.error.clone(),
+            items: self
+                .items
+                .iter()
+                .map(|item| project_item_for_snapshot(item, is_live))
+                .collect(),
+            failure: self.failure.clone(),
+            checkpoint: None,
+            started_at: self.started_at,
+            completed_at: self.completed_at,
+        }
+    }
+
+    /// Builds the full unprojected `Turn` representation for single-thread export so completed
+    /// tool outputs and reasoning items retain their full payloads rather than 4 KiB previews.
+    pub fn to_full_turn(&self) -> Turn {
+        Turn {
+            id: self.turn_id,
+            kind: self.kind,
+            ordinal: self.ordinal,
+            instance_id: self.instance_id.clone(),
+            provider: self.provider.clone(),
+            binding_id: self.binding_id,
+            model_id: self.model_id.clone(),
+            prompt: self.prompt.clone(),
+            response: self.response.clone(),
+            status: self.status,
+            permission_mode: self.permission_mode,
+            attachments: self.attachments.clone(),
+            references: self.references.clone(),
+            queue: self.queue.clone(),
+            error: self.error.clone(),
+            items: self.items.clone(),
+            failure: self.failure.clone(),
+            checkpoint: None,
+            started_at: self.started_at,
+            completed_at: self.completed_at,
+        }
+    }
+
+    /// Looks up the full in-memory retained payload for an item inside this live turn.
+    pub fn get_item_detail(&self, item_id: &str) -> Option<TurnItemDetail> {
+        let &index = self.item_index_by_id.get(item_id)?;
+        extract_item_detail(&self.items[index])
+    }
+
+    /// Inserts a new `TurnItem` at the end of `items` and indexes it by its stable identifier.
+    pub(super) fn push_new_item(&mut self, item: TurnItem) -> usize {
+        let idx = self.items.len();
+        self.item_index_by_id.insert(item.id().to_string(), idx);
+        self.items.push(item);
+        idx
+    }
+
+    /// Inserts or updates a `TurnItem::Handoff` on this live turn and marks it dirty for disk persistence.
+    pub fn upsert_handoff_item(&mut self, item: TurnItem) -> TurnItem {
+        let item_id = item.id().to_string();
+        let idx = if let Some(&existing_idx) = self.item_index_by_id.get(&item_id) {
+            self.items[existing_idx] = item.clone();
+            existing_idx
+        } else {
+            self.push_new_item(item.clone())
+        };
+        self.dirty_item_indices.insert(idx);
+        self.dirty_for_disk = true;
+        item
+    }
+}

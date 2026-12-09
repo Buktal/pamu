@@ -1,0 +1,30 @@
+[package]
+name = "pamu-agent-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+pamu-adapter-support = { path = "../adapters/support" }
+pamu-provider-api = { path = "../provider-api" }
+dunce = "1"
+log = { version = "0.4", features = ["kv"] }
+notify = "8"
+portable-pty = "0.9"
+reqwest = { version = "0.13", default-features = false, features = ["json", "native-tls"] }
+rusqlite = { version = "0.40", features = ["bundled", "uuid", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+ts-rs = { version = "12.0.1", features = ["uuid-impl"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

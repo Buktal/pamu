@@ -1,0 +1,2521 @@
+//! Unit and seam tests for the workspace checkpoint Git engine:
+//! zero-mutation hidden ref capture, `.gitignore` & uncommitted nested repo handling,
+//! `HEAD` reflog attribution filtering, bounded 8 MiB diff truncation,
+//! scratch capture index LRU/TTL eviction, and atomic batch ref deletion.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+use uuid::Uuid;
+
+use crate::git::cli::{GitBinaryPolicy, GitCli};
+
+use super::{
+    attribution::{TurnChangesInput, compute_turn_changes},
+    capture_index::{
+        CaptureIndexPolicy, locate_capture_index, remove_capture_indexes_for_scopes,
+        save_capture_index, store_root,
+    },
+    diff_ops::{
+        compute_restore_preview_diff, compute_turn_diff, delete_checkpoint_refs,
+        list_checkpoint_refs, resolve_checkpoint_ref,
+    },
+    git_capture::{CaptureOutcome, CaptureSnapshotRequest, capture_checkpoint_snapshot},
+    types::{
+        CHECKPOINT_AUTHOR_EMAIL, CHECKPOINT_AUTHOR_NAME, CHECKPOINT_DIFF_TRUNCATED_MARKER,
+        CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointFileChangeKind, MAX_CAPTURE_INDEXES_PER_REPO,
+        after_ref_name, before_ref_name, thread_ref_prefix,
+    },
+};
+
+/// Builds a `CaptureSnapshotRequest` with the standard 30-second timeout for unit tests.
+fn test_capture_request(
+    cwd: PathBuf,
+    checkpoint_ref: String,
+    scope_key: String,
+) -> CaptureSnapshotRequest {
+    CaptureSnapshotRequest {
+        cwd,
+        checkpoint_ref,
+        scope_key,
+        timeout: Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS),
+    }
+}
+
+/// Runs a local `git` command in `dir` and asserts exit status `0`, returning trimmed stdout.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "User Dev")
+        .env("GIT_AUTHOR_EMAIL", "dev@example.com")
+        .env("GIT_COMMITTER_NAME", "User Dev")
+        .env("GIT_COMMITTER_EMAIL", "dev@example.com")
+        .output()
+        .expect("spawn git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed in {:?}:\nstdout={}\nstderr={}",
+        args,
+        dir,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// Initializes a fresh test Git repository with an initial commit on `main`.
+fn init_repo(dir: &Path) {
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "User Dev"]);
+    git(dir, &["config", "user.email", "dev@example.com"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+    fs::write(dir.join("base.txt"), "line1\nline2\n").unwrap();
+    fs::write(dir.join("keep.txt"), "unchanged\n").unwrap();
+    fs::write(dir.join(".gitignore"), "*.ignored\nignored_dir/\n").unwrap();
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-m", "initial commit"]);
+}
+
+/// Verifies hidden ref capture captures modified, untracked, and deleted files while respecting
+/// `.gitignore`, stamping fixed checkpoint identity, and leaving user's real index/HEAD/reflog untouched.
+#[test]
+fn hidden_ref_capture_is_zero_mutation_and_respects_gitignore() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+    // User stages one edit and leaves another edit unstaged before capture.
+    fs::write(dir.path().join("base.txt"), "staged-by-user\n").unwrap();
+    git(dir.path(), &["add", "base.txt"]);
+    fs::write(
+        dir.path().join("base.txt"),
+        "staged-by-user\nunstaged-by-user\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("new_untracked.txt"), "hello world\n").unwrap();
+    fs::write(dir.path().join("secret.ignored"), "must not be captured\n").unwrap();
+    fs::create_dir_all(dir.path().join("ignored_dir")).unwrap();
+    fs::write(dir.path().join("ignored_dir/a.txt"), "ignored\n").unwrap();
+    fs::remove_file(dir.path().join("keep.txt")).unwrap();
+
+    let head_before = git(dir.path(), &["rev-parse", "HEAD"]);
+    let status_before = git(dir.path(), &["status", "--porcelain=v1", "-uall"]);
+    let staged_before = git(dir.path(), &["diff", "--cached"]);
+    let reflog_before = git(dir.path(), &["reflog", "--format=%H %gs"]);
+
+    let thread_id = Uuid::new_v4();
+    let turn_id = Uuid::new_v4();
+    let ref_name = before_ref_name(thread_id, turn_id);
+    let outcome = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(
+            dir.path().to_path_buf(),
+            ref_name.clone(),
+            thread_id.to_string(),
+        ),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap();
+
+    let CaptureOutcome::Captured(snap) = outcome else {
+        panic!("expected Captured outcome for git repo");
+    };
+    assert_eq!(snap.ref_name, ref_name);
+    assert_eq!(snap.head_oid.as_deref(), Some(head_before.as_str()));
+
+    // Verify user Git state is 100% untouched.
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(
+        git(dir.path(), &["status", "--porcelain=v1", "-uall"]),
+        status_before
+    );
+    assert_eq!(git(dir.path(), &["diff", "--cached"]), staged_before);
+    assert_eq!(
+        git(dir.path(), &["reflog", "--format=%H %gs"]),
+        reflog_before
+    );
+
+    // Verify fixed checkpoint author & committer identity.
+    let ident = git(
+        dir.path(),
+        &["log", "-1", "--format=%an<%ae>|%cn<%ce>", &snap.commit_oid],
+    );
+    assert_eq!(
+        ident,
+        format!(
+            "{CHECKPOINT_AUTHOR_NAME}<{CHECKPOINT_AUTHOR_EMAIL}>|{CHECKPOINT_AUTHOR_NAME}<{CHECKPOINT_AUTHOR_EMAIL}>"
+        )
+    );
+
+    // Verify tree contents include modified/untracked/deleted states and exclude ignored files.
+    let tree_files = git(
+        dir.path(),
+        &["ls-tree", "-r", "--name-only", &snap.commit_oid],
+    );
+    let names: Vec<&str> = tree_files.lines().collect();
+    assert!(names.contains(&"base.txt"));
+    assert!(names.contains(&"new_untracked.txt"));
+    assert!(
+        !names.contains(&"keep.txt"),
+        "deleted file must be absent from snapshot tree"
+    );
+    assert!(
+        !names.contains(&"secret.ignored"),
+        "gitignored file must not be captured"
+    );
+    assert!(
+        !names.contains(&"ignored_dir/a.txt"),
+        "gitignored dir must not be captured"
+    );
+
+    let captured_base = git(
+        dir.path(),
+        &["show", &format!("{}:base.txt", snap.commit_oid)],
+    );
+    assert_eq!(captured_base, "staged-by-user\nunstaged-by-user");
+}
+
+/// Verifies non-Git directories honestly return `CaptureOutcome::NonGit` without creating `.git`.
+#[test]
+fn non_git_directory_returns_non_git_without_initializing_repo() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("notes.txt"), "plain folder\n").unwrap();
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+    let outcome = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(
+            dir.path().to_path_buf(),
+            before_ref_name(Uuid::new_v4(), Uuid::new_v4()),
+            "scope-non-git".into(),
+        ),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap();
+
+    assert_eq!(outcome, CaptureOutcome::NonGit);
+    assert!(!dir.path().join(".git").exists());
+}
+
+/// Verifies capture recovers cleanly when an uncommitted nested Git repository (no HEAD) exists.
+#[test]
+fn capture_recovers_from_uncommitted_nested_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+    // Create an uncommitted nested git repository (unborn HEAD) plus a normal untracked file.
+    let nested = dir.path().join("embedded_empty_repo");
+    fs::create_dir_all(&nested).unwrap();
+    git(&nested, &["init", "-b", "main"]);
+    fs::write(nested.join("inside.txt"), "nested\n").unwrap();
+    fs::write(dir.path().join("outer_agent.txt"), "outer change\n").unwrap();
+
+    let ref_name = before_ref_name(Uuid::new_v4(), Uuid::new_v4());
+    let outcome = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(dir.path().to_path_buf(), ref_name, "scope-nested".into()),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap();
+
+    let CaptureOutcome::Captured(snap) = outcome else {
+        panic!("expected Captured outcome despite uncommitted nested repo");
+    };
+    let tree_files = git(
+        dir.path(),
+        &["ls-tree", "-r", "--name-only", &snap.commit_oid],
+    );
+    assert!(tree_files.lines().any(|line| line == "outer_agent.txt"));
+    assert!(
+        !tree_files
+            .lines()
+            .any(|line| line.starts_with("embedded_empty_repo"))
+    );
+}
+
+/// Verifies `HEAD` reflog attribution filtering excludes upstream files imported via `git pull`
+/// and branch switches via `git checkout` while retaining local working-tree edits and local commits.
+#[test]
+fn head_move_attribution_excludes_pull_and_checkout_imports_while_keeping_local_work() {
+    let root = tempfile::tempdir().unwrap();
+    let remote_dir = root.path().join("remote.git");
+    let local_dir = root.path().join("local");
+    let peer_dir = root.path().join("peer");
+    fs::create_dir_all(&remote_dir).unwrap();
+    fs::create_dir_all(&local_dir).unwrap();
+
+    git(&remote_dir, &["init", "--bare", "-b", "main"]);
+    init_repo(&local_dir);
+    git(
+        &local_dir,
+        &["remote", "add", "origin", remote_dir.to_str().unwrap()],
+    );
+    git(&local_dir, &["push", "-u", "origin", "main"]);
+
+    // Peer pushes an upstream commit touching `upstream.txt` to origin/main.
+    git(
+        root.path(),
+        &[
+            "clone",
+            remote_dir.to_str().unwrap(),
+            peer_dir.to_str().unwrap(),
+        ],
+    );
+    git(&peer_dir, &["config", "user.name", "Upstream Dev"]);
+    git(&peer_dir, &["config", "user.email", "upstream@example.com"]);
+    fs::write(peer_dir.join("upstream.txt"), "from upstream\n").unwrap();
+    git(&peer_dir, &["add", "upstream.txt"]);
+    git(&peer_dir, &["commit", "-m", "upstream commit"]);
+    git(&peer_dir, &["push", "origin", "main"]);
+
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+    let thread_id = Uuid::new_v4();
+    let turn_id = Uuid::new_v4();
+
+    // Capture `before` snapshot on local repo.
+    let CaptureOutcome::Captured(before) = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(
+            local_dir.clone(),
+            before_ref_name(thread_id, turn_id),
+            thread_id.to_string(),
+        ),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap() else {
+        panic!("expected before capture");
+    };
+
+    // During turn: pull upstream (fast-forward), author a local commit, and make a working-tree edit.
+    git(&local_dir, &["pull", "--ff-only", "origin", "main"]);
+    fs::write(local_dir.join("local_committed.txt"), "agent committed\n").unwrap();
+    git(&local_dir, &["add", "local_committed.txt"]);
+    git(&local_dir, &["commit", "-m", "agent local commit"]);
+    fs::write(local_dir.join("agent_worktree.txt"), "agent unstaged\n").unwrap();
+
+    let CaptureOutcome::Captured(after) = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(
+            local_dir.clone(),
+            after_ref_name(thread_id, turn_id),
+            thread_id.to_string(),
+        ),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap() else {
+        panic!("expected after capture");
+    };
+
+    let changes = compute_turn_changes(
+        &cli,
+        &TurnChangesInput {
+            cwd: &local_dir,
+            before_commit: &before.commit_oid,
+            after_commit: &after.commit_oid,
+            before_head: before.head_oid.as_deref(),
+            after_head: after.head_oid.as_deref(),
+            before_captured_at_secs: Some(before.captured_at_secs),
+        },
+    )
+    .unwrap();
+
+    let paths: Vec<&str> = changes.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(
+        paths.contains(&"local_committed.txt"),
+        "local commit must be attributed: {paths:?}"
+    );
+    assert!(
+        paths.contains(&"agent_worktree.txt"),
+        "local worktree edit must be attributed: {paths:?}"
+    );
+    assert!(
+        !paths.contains(&"upstream.txt"),
+        "upstream file imported by git pull must be filtered out: {paths:?}"
+    );
+
+    // Also verify branch switch (`git checkout`) excludes files introduced solely by switching branches.
+    git(&local_dir, &["add", "agent_worktree.txt"]);
+    git(&local_dir, &["commit", "-m", "save worktree"]);
+    git(&local_dir, &["checkout", "-b", "other-branch"]);
+    fs::write(local_dir.join("branch_only.txt"), "from other branch\n").unwrap();
+    git(&local_dir, &["add", "branch_only.txt"]);
+    git(&local_dir, &["commit", "-m", "other branch commit"]);
+    git(&local_dir, &["checkout", "main"]);
+
+    let turn2 = Uuid::new_v4();
+    let CaptureOutcome::Captured(before2) = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(
+            local_dir.clone(),
+            before_ref_name(thread_id, turn2),
+            thread_id.to_string(),
+        ),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap() else {
+        panic!("expected before2");
+    };
+
+    git(&local_dir, &["checkout", "other-branch"]);
+    fs::write(local_dir.join("base.txt"), "edited on other branch\n").unwrap();
+
+    let CaptureOutcome::Captured(after2) = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(
+            local_dir.clone(),
+            after_ref_name(thread_id, turn2),
+            thread_id.to_string(),
+        ),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap() else {
+        panic!("expected after2");
+    };
+
+    let changes2 = compute_turn_changes(
+        &cli,
+        &TurnChangesInput {
+            cwd: &local_dir,
+            before_commit: &before2.commit_oid,
+            after_commit: &after2.commit_oid,
+            before_head: before2.head_oid.as_deref(),
+            after_head: after2.head_oid.as_deref(),
+            before_captured_at_secs: Some(before2.captured_at_secs),
+        },
+    )
+    .unwrap();
+    let paths2: Vec<&str> = changes2.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(paths2, vec!["base.txt"]);
+    assert_eq!(changes2.files[0].kind, CheckpointFileChangeKind::Modified);
+}
+
+/// Verifies diff ceiling enforces exact-fit without truncation, truncates on `limit + 1` with
+/// `\n\n[truncated]`, and supports `restore_preview` diff for both modified and newly created files.
+#[test]
+fn bounded_diff_enforces_exact_fit_truncation_marker_and_restore_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+    let thread_id = Uuid::new_v4();
+    let turn_id = Uuid::new_v4();
+
+    let CaptureOutcome::Captured(before) = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(
+            dir.path().to_path_buf(),
+            before_ref_name(thread_id, turn_id),
+            thread_id.to_string(),
+        ),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap() else {
+        panic!("expected before");
+    };
+
+    let payload = "abcdefghij".repeat(60);
+    fs::write(dir.path().join("base.txt"), format!("{payload}\n")).unwrap();
+    fs::write(dir.path().join("created.txt"), "brand new content\n").unwrap();
+
+    let CaptureOutcome::Captured(after) = capture_checkpoint_snapshot(
+        &cli,
+        &test_capture_request(
+            dir.path().to_path_buf(),
+            after_ref_name(thread_id, turn_id),
+            thread_id.to_string(),
+        ),
+        CaptureIndexPolicy::default(),
+    )
+    .unwrap() else {
+        panic!("expected after");
+    };
+
+    let full = compute_turn_diff(
+        &cli,
+        dir.path(),
+        &before.commit_oid,
+        &after.commit_oid,
+        None,
+        1024 * 1024,
+    )
+    .unwrap();
+    assert!(!full.truncated);
+    assert!(full.diff.contains("base.txt"));
+    assert!(full.diff.contains("created.txt"));
+
+    // Exact byte fit must NOT truncate.
+    let exact_len = full.diff.len();
+    let exact = compute_turn_diff(
+        &cli,
+        dir.path(),
+        &before.commit_oid,
+        &after.commit_oid,
+        None,
+        exact_len,
+    )
+    .unwrap();
+    assert!(!exact.truncated);
+    assert_eq!(exact.diff, full.diff);
+
+    // One byte below full length MUST truncate and append `\n\n[truncated]`.
+    let capped_limit = exact_len - 1;
+    let truncated = compute_turn_diff(
+        &cli,
+        dir.path(),
+        &before.commit_oid,
+        &after.commit_oid,
+        None,
+        capped_limit,
+    )
+    .unwrap();
+    assert!(truncated.truncated);
+    assert!(truncated.diff.ends_with(CHECKPOINT_DIFF_TRUNCATED_MARKER));
+    assert!(truncated.diff.len() <= capped_limit);
+
+    // Restore preview diff shows disk -> before impact including deleting newly created untracked file.
+    let preview = compute_restore_preview_diff(
+        &cli,
+        dir.path(),
+        &before.commit_oid,
+        &["base.txt".to_string(), "created.txt".to_string()],
+        1024 * 1024,
+    )
+    .unwrap();
+    assert!(!preview.truncated);
+    assert!(preview.diff.contains("+++ /dev/null"));
+    assert!(preview.diff.contains("-brand new content"));
+    assert!(preview.diff.contains("+line1"));
+}
+
+/// Verifies scratch capture index cache evicts least-recently-used entries beyond 16 per repo,
+/// sweeps expired TTL entries, and deletes scope-owned indexes on demand.
+#[test]
+fn capture_index_enforces_lru_cap_of_16_ttl_and_scope_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let git_common = dir.path().join(".git");
+    fs::create_dir_all(&git_common).unwrap();
+    let policy = CaptureIndexPolicy::default();
+    assert_eq!(policy.max_indexes, MAX_CAPTURE_INDEXES_PER_REPO);
+
+    let cwd = dir.path().join("workspace");
+    let mut locations = Vec::new();
+    // Save 17 distinct scopes (1 over the 16 cap) with ascending timestamps.
+    for i in 0..17u64 {
+        let scope = format!("thread-{i:02}");
+        let loc = locate_capture_index(&git_common, &scope, &cwd);
+        let temp_idx = dir.path().join(format!("tmp-idx-{i}"));
+        fs::write(&temp_idx, format!("index-{i}")).unwrap();
+        save_capture_index(
+            &loc,
+            &temp_idx,
+            &format!("{i:040x}"),
+            "fp-v1",
+            1_000_000 + i * 1_000,
+            policy,
+        );
+        locations.push((scope, loc));
+    }
+
+    let remaining: Vec<_> = fs::read_dir(store_root(&git_common))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .collect();
+    assert_eq!(
+        remaining.len(),
+        16,
+        "17th save must evict oldest LRU entry to stay at 16"
+    );
+    assert!(
+        !locations[0].1.directory.exists(),
+        "oldest scope thread-00 must be evicted"
+    );
+    assert!(
+        locations[16].1.directory.exists(),
+        "newest scope thread-16 must remain"
+    );
+
+    // Saving a new entry 15 days later must sweep all 14-day-expired slots.
+    let future_ms = 1_000_000 + 15 * 24 * 60 * 60 * 1_000;
+    let fresh_scope = "thread-fresh".to_string();
+    let fresh_loc = locate_capture_index(&git_common, &fresh_scope, &cwd);
+    let fresh_tmp = dir.path().join("tmp-idx-fresh");
+    fs::write(&fresh_tmp, "fresh").unwrap();
+    save_capture_index(
+        &fresh_loc,
+        &fresh_tmp,
+        &format!("{:040x}", 999),
+        "fp-v1",
+        future_ms,
+        policy,
+    );
+
+    let after_ttl: Vec<_> = fs::read_dir(store_root(&git_common))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .collect();
+    assert_eq!(after_ttl.len(), 1, "expired 14d+ entries must be swept");
+    assert!(fresh_loc.directory.exists());
+
+    // Scope cleanup removes the remaining scope cleanly.
+    remove_capture_indexes_for_scopes(&git_common, &[fresh_scope]);
+    assert!(!fresh_loc.directory.exists());
+}
+
+/// Verifies atomic batch deletion via `git update-ref --no-deref -z --stdin` removes all hidden refs
+/// with zero leftovers and tolerates already-deleted refs without failing.
+#[test]
+fn batch_delete_checkpoint_refs_leaves_zero_residuals() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
+    let cli = GitCli::new(GitBinaryPolicy::Auto);
+    let thread_id = Uuid::new_v4();
+    let mut created_refs = Vec::new();
+
+    for i in 0..3 {
+        let turn_id = Uuid::new_v4();
+        let before = before_ref_name(thread_id, turn_id);
+        let after = after_ref_name(thread_id, turn_id);
+        fs::write(dir.path().join("base.txt"), format!("iteration {i}\n")).unwrap();
+        capture_checkpoint_snapshot(
+            &cli,
+            &test_capture_request(
+                dir.path().to_path_buf(),
+                before.clone(),
+                thread_id.to_string(),
+            ),
+            CaptureIndexPolicy::default(),
+        )
+        .unwrap();
+        fs::write(dir.path().join("base.txt"), format!("iteration {i} done\n")).unwrap();
+        capture_checkpoint_snapshot(
+            &cli,
+            &test_capture_request(
+                dir.path().to_path_buf(),
+                after.clone(),
+                thread_id.to_string(),
+            ),
+            CaptureIndexPolicy::default(),
+        )
+        .unwrap();
+        created_refs.push(before);
+        created_refs.push(after);
+    }
+
+    let prefix = thread_ref_prefix(thread_id);
+    assert_eq!(
+        list_checkpoint_refs(&cli, dir.path(), &prefix)
+            .unwrap()
+            .len(),
+        6
+    );
+    assert!(
+        resolve_checkpoint_ref(&cli, dir.path(), &created_refs[0])
+            .unwrap()
+            .is_some()
+    );
+
+    // Include a non-existent ref in the batch to confirm missing refs do not abort deletion.
+    let mut to_delete = created_refs.clone();
+    to_delete.push(before_ref_name(thread_id, Uuid::new_v4()));
+    let deleted = delete_checkpoint_refs(&cli, dir.path(), &to_delete).unwrap();
+    assert_eq!(deleted, 6);
+    assert!(
+        list_checkpoint_refs(&cli, dir.path(), &prefix)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        resolve_checkpoint_ref(&cli, dir.path(), &created_refs[0])
+            .unwrap()
+            .is_none()
+    );
+}
+
+mod service_tests {
+    use std::{
+        collections::HashMap,
+        fs,
+        path::Path,
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
+
+    use pamu_provider_api::{
+        PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+        ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
+        ProviderStatus, SessionContext, TurnStatus,
+    };
+    use tokio::sync::{broadcast, mpsc, oneshot};
+    use uuid::Uuid;
+
+    use crate::{
+        CheckpointError, CheckpointPolicy, RuntimeError, RuntimeServices, RuntimeServicesOptions,
+        checkpoints::{
+            CheckpointDiffMode, CheckpointDiffRequest, CheckpointFileChangeKind,
+            CheckpointFileSummary, CheckpointRestoreBlockedReason,
+            CheckpointRestoreFileClassification, CheckpointRestoreFileReason,
+            CheckpointRestoreScope, CheckpointRestoreTxStatus, CheckpointStatus,
+            MAX_CHECKPOINT_FILES_SUMMARY, MAX_CHECKPOINTS_PER_THREAD,
+            PreviewCheckpointRestoreRequest, RestoreCheckpointRequest, TurnCheckpointSummary,
+            after_ref_name, before_ref_name, pre_restore_ref_name,
+            worktree_apply::safe_delete_worktree_file,
+        },
+        git::cli::{GitBinaryPolicy, GitCli},
+        model::{CreateThread, ThreadChange, ThreadEvent},
+        storage::{StoredCheckpointRef, StoredCheckpointRestoreTx, StoredTurnCheckpoint},
+        support::now_epoch_millis,
+    };
+
+    use super::{
+        CaptureIndexPolicy, CaptureOutcome, capture_checkpoint_snapshot, git, init_repo,
+        list_checkpoint_refs, locate_capture_index, resolve_checkpoint_ref, store_root,
+        test_capture_request, thread_ref_prefix,
+    };
+
+    type TurnMutationFn = Box<dyn FnOnce(&Path) + Send + 'static>;
+
+    /// Scripted fake provider that executes a caller-supplied workspace mutation closure during each turn.
+    struct ScriptedCheckpointProvider {
+        actions: Arc<Mutex<HashMap<Uuid, TurnMutationFn>>>,
+    }
+
+    impl ScriptedCheckpointProvider {
+        /// Creates a new scripted provider with an empty turn action queue.
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                actions: Arc::new(Mutex::new(HashMap::new())),
+            })
+        }
+
+        /// Registers a filesystem mutation closure to execute when `turn_id` runs.
+        fn on_turn(&self, turn_id: Uuid, action: impl FnOnce(&Path) + Send + 'static) {
+            self.actions
+                .lock()
+                .unwrap()
+                .insert(turn_id, Box::new(action));
+        }
+    }
+
+    impl ProviderAdapter for ScriptedCheckpointProvider {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "checkpoint-fixture",
+                name: "Checkpoint Fixture",
+                supports_server_url: false,
+                capabilities: ProviderCapabilities {
+                    text_streaming: true,
+                    interrupt: true,
+                    resume: true,
+                    ..ProviderCapabilities::default()
+                },
+            }
+        }
+
+        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::available(
+                    "1.0.0",
+                    None,
+                    ProviderAuthStatus::Authenticated {
+                        label: Some("Fixture".into()),
+                        account: None,
+                    },
+                )
+            })
+        }
+
+        fn connect(
+            &self,
+            context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, String>> {
+            let actions = Arc::clone(&self.actions);
+            let workspace = context.workspace;
+            Box::pin(async move {
+                let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+                let (evt_tx, evt_rx) = mpsc::channel(32);
+                tokio::spawn(async move {
+                    while let Some(command) = cmd_rx.recv().await {
+                        match command {
+                            ProviderCommand::Start { turn_id, .. } => {
+                                let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                let action = actions.lock().unwrap().remove(&turn_id);
+                                if let Some(run) = action {
+                                    run(&workspace);
+                                }
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Completed,
+                                        error: None,
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            ProviderCommand::Interrupt { turn_id } => {
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Interrupted,
+                                        error: None,
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            ProviderCommand::Shutdown => break,
+                            ProviderCommand::Respond { .. }
+                            | ProviderCommand::Compact { .. }
+                            | ProviderCommand::CancelSubagent { .. }
+                            | ProviderCommand::InjectHistory { .. } => {}
+                        }
+                    }
+                });
+                Ok(ProviderSession {
+                    commands: cmd_tx,
+                    events: evt_rx,
+                })
+            })
+        }
+    }
+
+    /// Opens a fresh `RuntimeServices` bundle backed by `db_path` with custom `CheckpointPolicy`.
+    fn open_test_services(
+        db_path: &Path,
+        provider: Arc<ScriptedCheckpointProvider>,
+        checkpoint: CheckpointPolicy,
+    ) -> RuntimeServices {
+        RuntimeServices::open_with_options(
+            db_path,
+            [provider as Arc<dyn ProviderAdapter>],
+            RuntimeServicesOptions {
+                checkpoint,
+                ..RuntimeServicesOptions::default()
+            },
+        )
+        .unwrap()
+    }
+
+    /// Creates a thread bound to `workspace` with `permission_mode`.
+    async fn create_test_thread(
+        services: &RuntimeServices,
+        workspace: &Path,
+        permission_mode: PermissionMode,
+    ) -> Uuid {
+        let settings = ProviderSettings {
+            provider: "checkpoint-fixture".into(),
+            ..ProviderSettings::default()
+        };
+        services
+            .runtime
+            .create_thread(CreateThread {
+                workspace: workspace.to_path_buf(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: settings,
+                instance_id: None,
+                permission_mode: Some(permission_mode),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// Waits for `ThreadChange::TurnCheckpointUpdated` for `turn_id` within 10 seconds.
+    async fn wait_for_checkpoint_event(
+        events: &mut broadcast::Receiver<ThreadEvent>,
+        turn_id: Uuid,
+    ) -> TurnCheckpointSummary {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match events.recv().await {
+                    Ok(ThreadEvent {
+                        change:
+                            ThreadChange::TurnCheckpointUpdated {
+                                turn_id: id,
+                                checkpoint: Some(cp),
+                            },
+                        ..
+                    }) if id == turn_id => return *cp,
+                    Ok(_) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        panic!("event stream closed before checkpoint update for {turn_id}")
+                    }
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for TurnCheckpointUpdated")
+    }
+
+    /// Waits for `turn_id` to enter a terminal `TurnState`.
+    async fn wait_for_turn_terminal(events: &mut broadcast::Receiver<ThreadEvent>, turn_id: Uuid) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                match events.recv().await {
+                    Ok(ThreadEvent {
+                        change:
+                            ThreadChange::TurnState {
+                                turn_id: id,
+                                status,
+                                ..
+                            },
+                        ..
+                    }) if id == turn_id && status.is_terminal() => return,
+                    Ok(_) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => {
+                        panic!("event stream closed before turn {turn_id} settled")
+                    }
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for turn terminal state");
+    }
+
+    /// Verifies `read_only` skips capture, zero-change turns auto-clean refs & mark `empty`,
+    /// mutating turns broadcast `ready`, non-Git dirs mark `non_git`, and `delete_thread` cleans all refs/indexes.
+    #[tokio::test]
+    async fn auto_capture_skips_read_only_cleans_empty_marks_non_git_and_cleans_on_delete() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let non_git_dir = tempfile::tempdir().unwrap();
+        fs::write(non_git_dir.path().join("plain.txt"), "hello\n").unwrap();
+        let db_dir = tempfile::tempdir().unwrap();
+
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+        // 1. ReadOnly turn must skip checkpoint capture completely.
+        let ro_thread =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::ReadOnly).await;
+        let mut ro_sub = services.runtime.subscribe(ro_thread).await.unwrap();
+        let ro_turn = Uuid::new_v4();
+        services
+            .runtime
+            .send(ro_thread, ro_turn, "inspect code".into())
+            .await
+            .unwrap();
+        wait_for_turn_terminal(&mut ro_sub.events, ro_turn).await;
+        assert!(
+            services
+                .runtime
+                .turn_checkpoint(ro_thread, ro_turn)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(ro_thread))
+                .unwrap()
+                .is_empty()
+        );
+
+        // 2. AutoEdit turn with zero file edits -> auto-deletes refs and marks `empty`.
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+        let empty_turn = Uuid::new_v4();
+        services
+            .runtime
+            .send(thread_id, empty_turn, "no-op edit".into())
+            .await
+            .unwrap();
+        let empty_cp = wait_for_checkpoint_event(&mut sub.events, empty_turn).await;
+        assert_eq!(empty_cp.status, CheckpointStatus::Empty);
+        assert_eq!(empty_cp.total_files, 0);
+        assert!(
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .unwrap()
+                .is_empty()
+        );
+
+        // 3. AutoEdit turn with real file changes -> `ready`, summary hydrated, refs present.
+        let edit_turn = Uuid::new_v4();
+        provider.on_turn(edit_turn, |ws| {
+            fs::write(ws.join("base.txt"), "line1\nline2\nline3\n").unwrap();
+            fs::write(ws.join("created.txt"), "brand new\n").unwrap();
+            fs::remove_file(ws.join("keep.txt")).unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, edit_turn, "apply edits".into())
+            .await
+            .unwrap();
+        let ready_cp = wait_for_checkpoint_event(&mut sub.events, edit_turn).await;
+        assert_eq!(ready_cp.status, CheckpointStatus::Ready);
+        assert_eq!(ready_cp.total_files, 3);
+        assert!(ready_cp.total_additions >= 2);
+        assert!(ready_cp.total_deletions >= 1);
+        assert_eq!(
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let snap = services.runtime.snapshot(thread_id).await.unwrap();
+        let turn_in_snap = snap.turns.iter().find(|t| t.id == edit_turn).unwrap();
+        assert_eq!(
+            turn_in_snap.checkpoint.as_deref().map(|c| c.status),
+            Some(CheckpointStatus::Ready)
+        );
+
+        // 4. Non-Git workspace -> honestly records `non_git` without creating `.git`.
+        let non_git_thread =
+            create_test_thread(&services, non_git_dir.path(), PermissionMode::AutoEdit).await;
+        let mut ng_sub = services.runtime.subscribe(non_git_thread).await.unwrap();
+        let ng_turn = Uuid::new_v4();
+        services
+            .runtime
+            .send(non_git_thread, ng_turn, "edit non-git".into())
+            .await
+            .unwrap();
+        let ng_cp = wait_for_checkpoint_event(&mut ng_sub.events, ng_turn).await;
+        assert_eq!(ng_cp.status, CheckpointStatus::NonGit);
+        assert!(!non_git_dir.path().join(".git").exists());
+
+        // 5. `delete_thread` batch-deletes all hidden refs and scratch capture indexes for the thread.
+        let resolved_repo = cli.resolve_repository(repo_dir.path()).unwrap();
+        services.runtime.delete_thread(thread_id).await.unwrap();
+        assert!(
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .unwrap()
+                .is_empty()
+        );
+        let index_root = store_root(&resolved_repo.git_common_dir);
+        if index_root.exists() {
+            let prefix =
+                super::super::capture_index::scope_directory_prefix(&thread_id.to_string());
+            let remaining: Vec<_> = fs::read_dir(&index_root)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+                .collect();
+            assert!(
+                remaining.is_empty(),
+                "capture indexes for deleted thread must be removed"
+            );
+        }
+    }
+
+    /// Verifies baseline timeout does not block turn startup, marks `skipped_timeout`,
+    /// and enters short backoff after 2 consecutive timeouts in the same execution root.
+    #[tokio::test]
+    async fn baseline_timeout_does_not_block_turn_and_backs_off_after_two_consecutive_timeouts() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy {
+                baseline_timeout: Duration::ZERO,
+                ..CheckpointPolicy::default()
+            },
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        services
+            .runtime
+            .send(thread_id, turn_1, "turn 1".into())
+            .await
+            .unwrap();
+        let cp_1 = wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+        wait_for_turn_terminal(&mut sub.events, turn_1).await;
+        assert_eq!(cp_1.status, CheckpointStatus::SkippedTimeout);
+        assert_eq!(
+            cp_1.error_code.as_deref(),
+            Some("checkpoint_baseline_timeout")
+        );
+
+        let turn_2 = Uuid::new_v4();
+        services
+            .runtime
+            .send(thread_id, turn_2, "turn 2".into())
+            .await
+            .unwrap();
+        let cp_2 = wait_for_checkpoint_event(&mut sub.events, turn_2).await;
+        wait_for_turn_terminal(&mut sub.events, turn_2).await;
+        assert_eq!(cp_2.status, CheckpointStatus::SkippedTimeout);
+        assert_eq!(
+            cp_2.error_code.as_deref(),
+            Some("checkpoint_baseline_timeout")
+        );
+
+        // 3rd turn on the same execution root hits backoff immediately.
+        let turn_3 = Uuid::new_v4();
+        services
+            .runtime
+            .send(thread_id, turn_3, "turn 3".into())
+            .await
+            .unwrap();
+        let cp_3 = wait_for_checkpoint_event(&mut sub.events, turn_3).await;
+        wait_for_turn_terminal(&mut sub.events, turn_3).await;
+        assert_eq!(cp_3.status, CheckpointStatus::SkippedTimeout);
+        assert_eq!(
+            cp_3.error_code.as_deref(),
+            Some("checkpoint_baseline_timeout_backoff")
+        );
+    }
+
+    /// Verifies FIFO pruning at exact retention limit and overflow (deletes oldest hidden refs,
+    /// marks oldest `pruned` while preserving summary, keeps newest N restorable).
+    #[tokio::test]
+    async fn fifo_pruning_enforces_max_checkpoints_per_thread_and_preserves_summary() {
+        assert_eq!(MAX_CHECKPOINTS_PER_THREAD, 64);
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy {
+                max_checkpoints_per_thread: 3,
+                ..CheckpointPolicy::default()
+            },
+        );
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let mut turn_ids = Vec::new();
+        for idx in 1..=3 {
+            let tid = Uuid::new_v4();
+            turn_ids.push(tid);
+            provider.on_turn(tid, move |ws| {
+                fs::write(ws.join("base.txt"), format!("version {idx}\n")).unwrap();
+            });
+            services
+                .runtime
+                .send(thread_id, tid, format!("edit {idx}"))
+                .await
+                .unwrap();
+            let cp = wait_for_checkpoint_event(&mut sub.events, tid).await;
+            assert_eq!(cp.status, CheckpointStatus::Ready);
+        }
+        // At exact bound (3): 6 hidden refs exist (before + after for all 3 turns).
+        assert_eq!(
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .unwrap()
+                .len(),
+            6
+        );
+
+        // 4th turn exceeds bound (3) -> turn 1 is pruned, its refs deleted, turns 2..=4 retained.
+        let turn_4 = Uuid::new_v4();
+        provider.on_turn(turn_4, |ws| {
+            fs::write(ws.join("base.txt"), "version 4\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_4, "edit 4".into())
+            .await
+            .unwrap();
+        let cp_4 = wait_for_checkpoint_event(&mut sub.events, turn_4).await;
+        assert_eq!(cp_4.status, CheckpointStatus::Ready);
+        let pruned_evt = wait_for_checkpoint_event(&mut sub.events, turn_ids[0]).await;
+        assert_eq!(pruned_evt.status, CheckpointStatus::Pruned);
+        assert_eq!(pruned_evt.total_files, 1);
+
+        assert_eq!(
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .unwrap()
+                .len(),
+            6
+        );
+        let pruned_preview = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id: turn_ids[0],
+                scope: CheckpointRestoreScope::Turn,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert!(!pruned_preview.can_apply);
+        assert_eq!(
+            pruned_preview.blocked_reason,
+            Some(CheckpointRestoreBlockedReason::CheckpointUnavailable)
+        );
+    }
+
+    /// Core 3-way coexistence acceptance: user unstaged + user staged + Agent edits + external edits +
+    /// unsaved editor buffer -> verifies classification, diff preview, TOCTOU check, and worktree-only
+    /// selective restore preserving user unstaged, user staging area, and unconfirmed conflicts.
+    #[tokio::test]
+    async fn three_way_coexistence_preview_toctou_and_selective_worktree_only_restore() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        fs::write(repo_dir.path().join("agent_safe.txt"), "safe-before\n").unwrap();
+        fs::write(
+            repo_dir.path().join("agent_conflict.txt"),
+            "conflict-before\n",
+        )
+        .unwrap();
+        fs::write(
+            repo_dir.path().join("agent_unsaved.txt"),
+            "unsaved-before\n",
+        )
+        .unwrap();
+        fs::write(
+            repo_dir.path().join("agent_deleted.txt"),
+            "deleted-before\n",
+        )
+        .unwrap();
+        fs::write(repo_dir.path().join("user_unstaged.txt"), "orig\n").unwrap();
+        fs::write(repo_dir.path().join("user_staged.txt"), "orig\n").unwrap();
+        git(repo_dir.path(), &["add", "-A"]);
+        git(repo_dir.path(), &["commit", "-m", "seed fixtures"]);
+
+        // User's pre-existing unstaged AND staged changes before the turn starts.
+        fs::write(
+            repo_dir.path().join("user_unstaged.txt"),
+            "user-unstaged-work\n",
+        )
+        .unwrap();
+        fs::write(
+            repo_dir.path().join("user_staged.txt"),
+            "user-staged-work\n",
+        )
+        .unwrap();
+        git(repo_dir.path(), &["add", "user_staged.txt"]);
+        let staged_diff_before = git(repo_dir.path(), &["diff", "--cached"]);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_id = Uuid::new_v4();
+        provider.on_turn(turn_id, |ws| {
+            fs::write(ws.join("agent_safe.txt"), "safe-after-agent\n").unwrap();
+            fs::write(ws.join("agent_conflict.txt"), "conflict-after-agent\n").unwrap();
+            fs::write(ws.join("agent_unsaved.txt"), "unsaved-after-agent\n").unwrap();
+            fs::remove_file(ws.join("agent_deleted.txt")).unwrap();
+            fs::create_dir_all(ws.join("nested/deep")).unwrap();
+            fs::write(ws.join("nested/deep/agent_added.txt"), "new-by-agent\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_id, "agent turn".into())
+            .await
+            .unwrap();
+        let cp = wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+        assert_eq!(cp.status, CheckpointStatus::Ready);
+        assert_eq!(cp.total_files, 5);
+
+        // External tool modifies `agent_conflict.txt` after the turn completes.
+        fs::write(
+            repo_dir.path().join("agent_conflict.txt"),
+            "external-later-edit\n",
+        )
+        .unwrap();
+
+        let preview = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                unsaved_paths: vec!["agent_unsaved.txt".into()],
+            })
+            .await
+            .unwrap();
+        assert!(preview.can_apply);
+        assert_eq!(preview.blocked_reason, None);
+        assert_eq!(preview.safe_count, 3);
+        assert_eq!(preview.external_modified_count, 1);
+        assert_eq!(preview.unsaved_in_editor_count, 1);
+        assert_eq!(preview.unavailable_count, 0);
+
+        let class_of = |p: &str| {
+            preview
+                .files
+                .iter()
+                .find(|f| f.path == p)
+                .map(|f| (f.classification, f.default_selected))
+        };
+        assert_eq!(
+            class_of("agent_safe.txt"),
+            Some((CheckpointRestoreFileClassification::Safe, true))
+        );
+        assert_eq!(
+            class_of("nested/deep/agent_added.txt"),
+            Some((CheckpointRestoreFileClassification::Safe, true))
+        );
+        assert_eq!(
+            class_of("agent_deleted.txt"),
+            Some((CheckpointRestoreFileClassification::Safe, true))
+        );
+        assert_eq!(
+            class_of("agent_conflict.txt"),
+            Some((CheckpointRestoreFileClassification::ExternalModified, false))
+        );
+        assert_eq!(
+            class_of("agent_unsaved.txt"),
+            Some((CheckpointRestoreFileClassification::UnsavedInEditor, false))
+        );
+        assert!(class_of("user_unstaged.txt").is_none());
+        assert!(class_of("user_staged.txt").is_none());
+
+        // Verify both diff modes work through CheckpointService.
+        let turn_diff = services
+            .checkpoints
+            .get_checkpoint_diff(CheckpointDiffRequest {
+                thread_id,
+                turn_id,
+                mode: CheckpointDiffMode::Turn,
+                scope: None,
+                path: Some("agent_safe.txt".into()),
+            })
+            .await
+            .unwrap();
+        assert!(turn_diff.diff.contains("-safe-before"));
+        assert!(turn_diff.diff.contains("+safe-after-agent"));
+
+        let restore_diff = services
+            .checkpoints
+            .get_checkpoint_diff(CheckpointDiffRequest {
+                thread_id,
+                turn_id,
+                mode: CheckpointDiffMode::RestorePreview,
+                scope: Some(CheckpointRestoreScope::Turn),
+                path: Some("nested/deep/agent_added.txt".into()),
+            })
+            .await
+            .unwrap();
+        assert!(restore_diff.diff.contains("-new-by-agent"));
+        assert!(restore_diff.diff.contains("+++ /dev/null"));
+
+        // Empty selection is rejected.
+        let empty_err = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: Vec::new(),
+                allow_overwrite_conflicts: false,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            empty_err,
+            RuntimeError::Checkpoint(CheckpointError::SelectionEmpty)
+        ));
+
+        // Selecting a conflicting file without `allow_overwrite_conflicts: true` is rejected.
+        let conflict_err = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["agent_conflict.txt".into()],
+                allow_overwrite_conflicts: false,
+                unsaved_paths: vec!["agent_unsaved.txt".into()],
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            conflict_err,
+            RuntimeError::Checkpoint(CheckpointError::ConflictConfirmationRequired)
+        ));
+
+        // TOCTOU race: `agent_safe.txt` modified on disk AFTER preview must be rejected before write.
+        fs::write(repo_dir.path().join("agent_safe.txt"), "toctou-race-edit\n").unwrap();
+        let toctou_err = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["agent_safe.txt".into()],
+                allow_overwrite_conflicts: false,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            toctou_err,
+            RuntimeError::Checkpoint(CheckpointError::ConflictConfirmationRequired)
+        ));
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("agent_safe.txt")).unwrap(),
+            "toctou-race-edit\n"
+        );
+        // Restore disk back to `after` state to continue safe subset restore.
+        fs::write(repo_dir.path().join("agent_safe.txt"), "safe-after-agent\n").unwrap();
+
+        // Restore ONLY the 3 safe files: user's unstaged/staged work and unconfirmed conflicts stay 100% intact.
+        let res = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec![
+                    "agent_safe.txt".into(),
+                    "nested/deep/agent_added.txt".into(),
+                    "agent_deleted.txt".into(),
+                ],
+                allow_overwrite_conflicts: false,
+                unsaved_paths: vec!["agent_unsaved.txt".into()],
+            })
+            .await
+            .unwrap();
+        assert_eq!(res.status, CheckpointStatus::PartiallyRestored);
+        assert_eq!(res.restored_paths.len(), 3);
+        assert_eq!(res.skipped_paths.len(), 2);
+
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("agent_safe.txt")).unwrap(),
+            "safe-before\n"
+        );
+        assert!(!repo_dir.path().join("nested/deep/agent_added.txt").exists());
+        assert!(
+            !repo_dir.path().join("nested").exists(),
+            "empty parent dirs must be pruned"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("agent_deleted.txt")).unwrap(),
+            "deleted-before\n"
+        );
+        // Untouched user edits, real staging area, and skipped conflicts remain 100% intact.
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("user_unstaged.txt")).unwrap(),
+            "user-unstaged-work\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("user_staged.txt")).unwrap(),
+            "user-staged-work\n"
+        );
+        assert_eq!(
+            git(repo_dir.path(), &["diff", "--cached"]),
+            staged_diff_before
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("agent_conflict.txt")).unwrap(),
+            "external-later-edit\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("agent_unsaved.txt")).unwrap(),
+            "unsaved-after-agent\n"
+        );
+
+        // Explicit confirmation overwrites the conflicting and unsaved files accurately.
+        let overwrite_res = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["agent_conflict.txt".into(), "agent_unsaved.txt".into()],
+                allow_overwrite_conflicts: true,
+                unsaved_paths: vec!["agent_unsaved.txt".into()],
+            })
+            .await
+            .unwrap();
+        assert_eq!(overwrite_res.restored_paths.len(), 2);
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("agent_conflict.txt")).unwrap(),
+            "conflict-before\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("agent_unsaved.txt")).unwrap(),
+            "unsaved-before\n"
+        );
+        assert_eq!(
+            git(repo_dir.path(), &["diff", "--cached"]),
+            staged_diff_before
+        );
+    }
+
+    /// Verifies cumulative preview & restore across multiple turns restores each file to its
+    /// earliest touched turn's `before` state, preserving inter-turn user edits on later-touched files.
+    #[tokio::test]
+    async fn cumulative_preview_and_restore_preserves_inter_turn_user_edits() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        fs::write(repo_dir.path().join("a.txt"), "a-v0\n").unwrap();
+        fs::write(repo_dir.path().join("b.txt"), "b-v0\n").unwrap();
+        git(repo_dir.path(), &["add", "-A"]);
+        git(repo_dir.path(), &["commit", "-m", "seed a and b"]);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        provider.on_turn(turn_1, |ws| {
+            fs::write(ws.join("a.txt"), "a-v1\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_1, "turn 1".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+
+        // User edits `b.txt` between Turn 1 and Turn 2.
+        fs::write(repo_dir.path().join("b.txt"), "b-user-inter-turn\n").unwrap();
+
+        let turn_2 = Uuid::new_v4();
+        provider.on_turn(turn_2, |ws| {
+            fs::write(ws.join("a.txt"), "a-v2\n").unwrap();
+            fs::write(ws.join("b.txt"), "b-agent-v2\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_2, "turn 2".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_2).await;
+
+        let preview = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Cumulative,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(preview.included_turn_ids, vec![turn_1, turn_2]);
+        assert_eq!(preview.safe_count, 2);
+        assert!(preview.can_apply);
+
+        let res = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Cumulative,
+                selected_paths: vec!["a.txt".into(), "b.txt".into()],
+                allow_overwrite_conflicts: false,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(res.status, CheckpointStatus::Restored);
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("a.txt")).unwrap(),
+            "a-v0\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("b.txt")).unwrap(),
+            "b-user-inter-turn\n"
+        );
+    }
+
+    /// Verifies mid-way restore failure automatically rolls back all mutated files via `pre-restore`
+    /// and cleans up the temporary `pre-restore` hidden ref.
+    #[tokio::test]
+    async fn mid_way_restore_failure_automatically_rolls_back_to_pre_restore() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_id = Uuid::new_v4();
+        provider.on_turn(turn_id, |ws| {
+            fs::write(ws.join("base.txt"), "agent-modified\n").unwrap();
+            fs::write(ws.join("added.txt"), "agent-added\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_id, "edit".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+
+        // Inject a failure right after restore writes have already mutated disk.
+        services
+            .checkpoints
+            .set_restore_fault_hook(Some(Arc::new(|repo: &Path| {
+                // Confirm files were actually mutated before the injected fault fires.
+                assert_eq!(
+                    fs::read_to_string(repo.join("base.txt")).unwrap(),
+                    "line1\nline2\n"
+                );
+                assert!(!repo.join("added.txt").exists());
+                Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+                    "injected mid-write I/O error".into(),
+                )))
+            })));
+
+        let err = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["base.txt".into(), "added.txt".into()],
+                allow_overwrite_conflicts: false,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            RuntimeError::Checkpoint(CheckpointError::RestoreFailed(_))
+        ));
+
+        // Automatic `pre-restore` rollback must have restored BOTH files to their exact pre-restore state.
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("base.txt")).unwrap(),
+            "agent-modified\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("added.txt")).unwrap(),
+            "agent-added\n"
+        );
+        // Temporary `pre-restore` ref was cleaned up, leaving only the turn's `before` and `after` refs.
+        let refs =
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
+        assert!(refs.iter().all(|r| !r.contains("/pre-restore/")));
+        assert!(
+            services
+                .runtime
+                .latest_interrupted_restore_for_thread(thread_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// Verifies crash-reconciled `applying -> interrupted` transactions are surfaced on reopen,
+    /// block new restores, and support both one-click `rollback_interrupted_restore` and `dismiss_interrupted_restore`.
+    #[tokio::test]
+    async fn crash_reconciled_interrupted_restore_supports_rollback_and_dismiss() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("agent.sqlite3");
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+        // --- Scenario A: Rollback interrupted restore to `pre-restore` ---
+        let (thread_a, turn_a, tx_a, pre_ref_a) = {
+            let provider = ScriptedCheckpointProvider::new();
+            let services =
+                open_test_services(&db_path, Arc::clone(&provider), CheckpointPolicy::default());
+            let thread_id =
+                create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+            let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+            let turn_id = Uuid::new_v4();
+            provider.on_turn(turn_id, |ws| {
+                fs::write(ws.join("base.txt"), "state-before-restore\n").unwrap();
+            });
+            services
+                .runtime
+                .send(thread_id, turn_id, "edit".into())
+                .await
+                .unwrap();
+            wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+
+            // Capture a real `pre-restore` ref, corrupt disk mid-write, and leave tx in `applying` state.
+            let tx_id = Uuid::new_v4();
+            let pre_ref = pre_restore_ref_name(thread_id, tx_id);
+            let CaptureOutcome::Captured(pre_snap) = capture_checkpoint_snapshot(
+                &cli,
+                &test_capture_request(
+                    repo_dir.path().to_path_buf(),
+                    pre_ref.clone(),
+                    thread_id.to_string(),
+                ),
+                CaptureIndexPolicy::default(),
+            )
+            .unwrap() else {
+                panic!("expected captured pre-restore snapshot");
+            };
+            fs::write(repo_dir.path().join("base.txt"), "half-written-crash\n").unwrap();
+            services
+                .runtime
+                .insert_checkpoint_restore_tx(&StoredCheckpointRestoreTx {
+                    id: tx_id,
+                    thread_id,
+                    target_turn_id: turn_id,
+                    scope: CheckpointRestoreScope::Turn,
+                    execution_root: repo_dir.path().to_string_lossy().into_owned(),
+                    repo_root: pre_snap.repo_root.to_string_lossy().into_owned(),
+                    pre_restore_ref: pre_ref.clone(),
+                    pre_restore_commit: pre_snap.commit_oid,
+                    selected_paths: vec!["base.txt".into()],
+                    status: CheckpointRestoreTxStatus::Applying,
+                    error_code: None,
+                    error_message: None,
+                    started_at: now_epoch_millis(),
+                    finished_at: None,
+                })
+                .await
+                .unwrap();
+            (thread_id, turn_id, tx_id, pre_ref)
+        };
+
+        // Reopen RuntimeServices -> startup reconciliation settles `applying` -> `interrupted`.
+        let reopened = open_test_services(
+            &db_path,
+            ScriptedCheckpointProvider::new(),
+            CheckpointPolicy::default(),
+        );
+        let mut sub = reopened.runtime.subscribe(thread_a).await.unwrap();
+        let interrupted = sub
+            .snapshot
+            .interrupted_restore
+            .expect("snapshot must expose reconciled interrupted restore");
+        assert_eq!(interrupted.tx_id, tx_a);
+        assert!(interrupted.pre_restore_ref_available);
+
+        let blocked_preview = reopened
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id: thread_a,
+                turn_id: turn_a,
+                scope: CheckpointRestoreScope::Turn,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert!(!blocked_preview.can_apply);
+        assert_eq!(
+            blocked_preview.blocked_reason,
+            Some(CheckpointRestoreBlockedReason::InterruptedRestorePending)
+        );
+
+        let rb_result = reopened
+            .checkpoints
+            .rollback_interrupted_restore(thread_a, tx_a)
+            .await
+            .unwrap();
+        assert_eq!(rb_result.tx_id, tx_a);
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("base.txt")).unwrap(),
+            "state-before-restore\n"
+        );
+        assert!(
+            resolve_checkpoint_ref(&cli, repo_dir.path(), &pre_ref_a)
+                .unwrap()
+                .is_none()
+        );
+        let cleared_evt = tokio::time::timeout(Duration::from_secs(5), sub.events.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            cleared_evt.change,
+            ThreadChange::InterruptedRestoreUpdated { restore: None }
+        ));
+
+        // --- Scenario B: Dismiss interrupted restore keeps current disk as-is and deletes `pre-restore` ref ---
+        let tx_b = Uuid::new_v4();
+        let pre_ref_b = pre_restore_ref_name(thread_a, tx_b);
+        let CaptureOutcome::Captured(pre_snap_b) = capture_checkpoint_snapshot(
+            &cli,
+            &test_capture_request(
+                repo_dir.path().to_path_buf(),
+                pre_ref_b.clone(),
+                thread_a.to_string(),
+            ),
+            CaptureIndexPolicy::default(),
+        )
+        .unwrap() else {
+            panic!("expected captured pre-restore snapshot");
+        };
+        fs::write(
+            repo_dir.path().join("base.txt"),
+            "keep-this-current-state\n",
+        )
+        .unwrap();
+        reopened
+            .runtime
+            .insert_checkpoint_restore_tx(&StoredCheckpointRestoreTx {
+                id: tx_b,
+                thread_id: thread_a,
+                target_turn_id: turn_a,
+                scope: CheckpointRestoreScope::Turn,
+                execution_root: repo_dir.path().to_string_lossy().into_owned(),
+                repo_root: pre_snap_b.repo_root.to_string_lossy().into_owned(),
+                pre_restore_ref: pre_ref_b.clone(),
+                pre_restore_commit: pre_snap_b.commit_oid,
+                selected_paths: vec!["base.txt".into()],
+                status: CheckpointRestoreTxStatus::Interrupted,
+                error_code: Some("checkpoint_restore_interrupted".into()),
+                error_message: Some("simulated".into()),
+                started_at: now_epoch_millis(),
+                finished_at: Some(now_epoch_millis()),
+            })
+            .await
+            .unwrap();
+
+        reopened
+            .checkpoints
+            .dismiss_interrupted_restore(thread_a, tx_b)
+            .await
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("base.txt")).unwrap(),
+            "keep-this-current-state\n"
+        );
+        assert!(
+            resolve_checkpoint_ref(&cli, repo_dir.path(), &pre_ref_b)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            reopened
+                .runtime
+                .snapshot(thread_a)
+                .await
+                .unwrap()
+                .interrupted_restore
+                .is_none()
+        );
+    }
+
+    /// Verifies an in-flight checkpoint restore populates `RuntimeExitSummary.active_checkpoint_restores`,
+    /// blocks concurrent restores, and clears cleanly once finished.
+    #[tokio::test]
+    async fn active_restore_populates_exit_summary_and_blocks_concurrent_restore() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_id = Uuid::new_v4();
+        provider.on_turn(turn_id, |ws| {
+            fs::write(ws.join("base.txt"), "edited\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_id, "edit".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let entered_slot = Arc::new(Mutex::new(Some(entered_tx)));
+        let release_slot = Arc::new(Mutex::new(Some(release_rx)));
+        services
+            .checkpoints
+            .set_restore_fault_hook(Some(Arc::new(move |_| {
+                if let Some(tx) = entered_slot.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release_slot.lock().unwrap().take() {
+                    let _ = rx.recv_timeout(Duration::from_secs(5));
+                }
+                Ok(())
+            })));
+
+        let cp_clone = services.checkpoints.clone();
+        let restore_task = tokio::spawn(async move {
+            cp_clone
+                .restore_checkpoint(RestoreCheckpointRequest {
+                    thread_id,
+                    turn_id,
+                    scope: CheckpointRestoreScope::Turn,
+                    selected_paths: vec!["base.txt".into()],
+                    allow_overwrite_conflicts: false,
+                    unsaved_paths: Vec::new(),
+                })
+                .await
+        });
+
+        entered_rx.await.unwrap();
+
+        let summary = services.runtime.exit_summary().await;
+        assert!(summary.has_pending_work());
+        assert_eq!(summary.active_checkpoint_restores.len(), 1);
+        assert_eq!(summary.active_checkpoint_restores[0].thread_id, thread_id);
+        assert_eq!(
+            summary.active_checkpoint_restores[0].target_turn_id,
+            turn_id
+        );
+
+        let blocked = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert!(!blocked.can_apply);
+        assert_eq!(
+            blocked.blocked_reason,
+            Some(CheckpointRestoreBlockedReason::RestoreInProgress)
+        );
+
+        let concurrent_err = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["base.txt".into()],
+                allow_overwrite_conflicts: false,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            concurrent_err,
+            RuntimeError::Checkpoint(CheckpointError::RestoreBlocked)
+        ));
+
+        let _ = release_tx.send(());
+        restore_task.await.unwrap().unwrap();
+
+        let after_summary = services.runtime.exit_summary().await;
+        assert!(after_summary.active_checkpoint_restores.is_empty());
+        assert!(!after_summary.has_pending_work());
+    }
+
+    /// Verifies `safe_delete_worktree_file` refuses traversing through a Windows NTFS junction
+    /// (or POSIX symlink) and only unlinks the link itself without touching the external target.
+    #[test]
+    fn safe_delete_protects_symlink_and_ntfs_junction_targets() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        let external_dir = tempfile::tempdir().unwrap();
+        let precious = external_dir.path().join("precious.txt");
+        fs::write(&precious, "do-not-delete\n").unwrap();
+
+        let link_path = repo_dir.path().join("ext_link");
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args([
+                    "/C",
+                    "mklink",
+                    "/J",
+                    &link_path.to_string_lossy(),
+                    &external_dir.path().to_string_lossy(),
+                ])
+                .status()
+                .expect("create NTFS junction");
+            assert!(status.success(), "mklink /J should succeed on Windows");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(external_dir.path(), &link_path).unwrap();
+        }
+
+        // Refuses deleting through the link/junction into the external directory.
+        let traverse_err =
+            safe_delete_worktree_file(repo_dir.path(), repo_dir.path(), "ext_link/precious.txt")
+                .unwrap_err();
+        assert!(matches!(
+            traverse_err,
+            RuntimeError::Checkpoint(CheckpointError::RestoreFailed(_))
+        ));
+        assert!(precious.exists(), "target file must remain intact");
+
+        // Deleting the link path itself removes only the junction/symlink, leaving target intact.
+        safe_delete_worktree_file(repo_dir.path(), repo_dir.path(), "ext_link").unwrap();
+        assert!(fs::symlink_metadata(&link_path).is_err());
+        assert!(
+            precious.exists(),
+            "target file must remain intact after unlinking junction"
+        );
+        assert_eq!(fs::read_to_string(&precious).unwrap(), "do-not-delete\n");
+
+        // Path traversal escaping the repo is rejected.
+        let escape_err =
+            safe_delete_worktree_file(repo_dir.path(), repo_dir.path(), "../escape.txt")
+                .unwrap_err();
+        assert!(matches!(
+            escape_err,
+            RuntimeError::Checkpoint(CheckpointError::RestoreFailed(_))
+        ));
+    }
+
+    /// Regression test (S1): verifies workspace cleanup deletes both hidden Git refs and scratch
+    /// capture indexes for removed scopes and workspace cwd, without touching unrelated scopes.
+    #[tokio::test]
+    async fn workspace_cleanup_removes_hidden_refs_and_scratch_capture_indexes() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let cli = GitCli::new(GitBinaryPolicy::default());
+        let resolved = cli.resolve_repository(repo_dir.path()).unwrap();
+
+        let removed_thread = Uuid::new_v4();
+        let removed_turn = Uuid::new_v4();
+        let removed_ref = before_ref_name(removed_thread, removed_turn);
+        let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot(
+            &cli,
+            &test_capture_request(
+                repo_dir.path().to_path_buf(),
+                removed_ref.clone(),
+                removed_thread.to_string(),
+            ),
+            CaptureIndexPolicy::default(),
+        )
+        .unwrap() else {
+            panic!("expected removed thread snapshot");
+        };
+
+        // Keep an unrelated thread scope in a sibling subdir so we verify cleanup stays scoped.
+        let sibling_dir = repo_dir.path().join("sibling");
+        fs::create_dir_all(&sibling_dir).unwrap();
+        let sibling_thread = Uuid::new_v4();
+        let sibling_ref = before_ref_name(sibling_thread, Uuid::new_v4());
+        let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot(
+            &cli,
+            &test_capture_request(
+                sibling_dir.clone(),
+                sibling_ref.clone(),
+                sibling_thread.to_string(),
+            ),
+            CaptureIndexPolicy::default(),
+        )
+        .unwrap() else {
+            panic!("expected sibling snapshot");
+        };
+
+        let removed_slot = locate_capture_index(
+            &resolved.git_common_dir,
+            &removed_thread.to_string(),
+            repo_dir.path(),
+        );
+        let sibling_slot = locate_capture_index(
+            &resolved.git_common_dir,
+            &sibling_thread.to_string(),
+            &sibling_dir,
+        );
+        assert!(removed_slot.directory.is_dir());
+        assert!(sibling_slot.directory.is_dir());
+
+        services
+            .checkpoints
+            .handle_cleanup_workspace(
+                repo_dir.path().to_path_buf(),
+                vec![StoredCheckpointRef {
+                    repo_root: resolved.repo_root.to_string_lossy().into_owned(),
+                    ref_name: removed_ref.clone(),
+                }],
+            )
+            .await;
+
+        assert!(
+            resolve_checkpoint_ref(&cli, repo_dir.path(), &removed_ref)
+                .unwrap()
+                .is_none(),
+            "workspace cleanup must delete hidden Git refs"
+        );
+        assert!(
+            !removed_slot.directory.exists(),
+            "workspace cleanup must remove scratch capture index for removed scope"
+        );
+        assert!(
+            sibling_slot.directory.is_dir(),
+            "unrelated sibling scope capture index must remain intact"
+        );
+
+        // Also verify `remove_workspace` cleans up an orphaned capture index for workspace_path
+        // even when `collected_refs` is empty (all threads already deleted).
+        let ws = services
+            .runtime
+            .register_workspace(repo_dir.path().to_path_buf())
+            .await
+            .unwrap();
+        let orphan_scope = Uuid::new_v4().to_string();
+        let orphan_ref = format!("refs/pamu/checkpoints/{orphan_scope}/orphan/before");
+        let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot(
+            &cli,
+            &test_capture_request(ws.path.clone(), orphan_ref, orphan_scope.clone()),
+            CaptureIndexPolicy::default(),
+        )
+        .unwrap() else {
+            panic!("expected orphan snapshot");
+        };
+        let orphan_slot = locate_capture_index(&resolved.git_common_dir, &orphan_scope, &ws.path);
+        assert!(orphan_slot.directory.is_dir());
+
+        services.runtime.remove_workspace(ws.id).await.unwrap();
+        assert!(
+            !orphan_slot.directory.exists(),
+            "remove_workspace must clean up scratch capture index entries for the removed workspace path"
+        );
+    }
+
+    /// Regression test (S2): verifies files beyond the 500-item DB summary cap retain exact
+    /// `old_path`, `kind` (`Renamed`), and line stats during preview and restore.
+    #[tokio::test]
+    async fn renamed_file_beyond_500_summary_cap_retains_metadata_and_restores_cleanly() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        fs::write(
+            repo_dir.path().join("zzz_rename_origin.txt"),
+            "alpha\nbeta\ngamma\ndelta\n",
+        )
+        .unwrap();
+        git(repo_dir.path(), &["add", "zzz_rename_origin.txt"]);
+        git(repo_dir.path(), &["commit", "-m", "add rename origin"]);
+
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_id = Uuid::new_v4();
+        provider.on_turn(turn_id, |cwd: &Path| {
+            // Create 502 alphabetically earlier files so the renamed `zzz_*` entry lands past #500.
+            for idx in 0..502 {
+                fs::write(cwd.join(format!("a_bulk_{idx:04}.txt")), "bulk\n").unwrap();
+            }
+            fs::remove_file(cwd.join("zzz_rename_origin.txt")).unwrap();
+            fs::write(
+                cwd.join("zzz_rename_target.txt"),
+                "alpha\nbeta\ngamma\ndelta\nepsilon\n",
+            )
+            .unwrap();
+        });
+
+        services
+            .runtime
+            .send(thread_id, turn_id, "bulk + rename".into())
+            .await
+            .unwrap();
+        let summary = wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+
+        assert_eq!(summary.status, CheckpointStatus::Ready);
+        assert_eq!(summary.files.len(), MAX_CHECKPOINT_FILES_SUMMARY);
+        assert!(summary.files_truncated);
+        assert_eq!(summary.total_files, 503);
+        assert!(
+            summary
+                .files
+                .iter()
+                .all(|f| f.path != "zzz_rename_target.txt"),
+            "renamed file must sit beyond the persisted 500-item DB summary"
+        );
+
+        let preview = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        let renamed_entry = preview
+            .files
+            .iter()
+            .find(|f| f.path == "zzz_rename_target.txt")
+            .expect("renamed file past #500 must appear in preview");
+        assert_eq!(renamed_entry.kind, CheckpointFileChangeKind::Renamed);
+        assert_eq!(
+            renamed_entry.old_path.as_deref(),
+            Some("zzz_rename_origin.txt")
+        );
+        assert_eq!(renamed_entry.additions, 1);
+        assert_eq!(renamed_entry.deletions, 0);
+        assert_eq!(
+            renamed_entry.classification,
+            CheckpointRestoreFileClassification::Safe
+        );
+
+        let restore_res = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["zzz_rename_target.txt".into()],
+                allow_overwrite_conflicts: false,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(restore_res.status, CheckpointStatus::PartiallyRestored);
+        assert!(!repo_dir.path().join("zzz_rename_target.txt").exists());
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("zzz_rename_origin.txt")).unwrap(),
+            "alpha\nbeta\ngamma\ndelta\n"
+        );
+    }
+
+    /// Regression test (S3): verifies `get_checkpoint_diff` with `mode: Turn` and
+    /// `scope: Cumulative` resolves diffs for files modified in later turns and across multiple turns.
+    #[tokio::test]
+    async fn cumulative_turn_diff_resolves_later_turn_and_multi_turn_files() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        provider.on_turn(turn_1, |cwd: &Path| {
+            fs::write(cwd.join("base.txt"), "turn1-line\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_1, "turn 1".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+
+        let turn_2 = Uuid::new_v4();
+        provider.on_turn(turn_2, |cwd: &Path| {
+            fs::write(cwd.join("base.txt"), "turn2-line\n").unwrap();
+            fs::write(cwd.join("later_only.txt"), "created-in-turn-2\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_2, "turn 2".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_2).await;
+
+        // File created only in Turn 2 must show its real diff when queried from Turn 1 in Cumulative mode.
+        let later_diff = services
+            .checkpoints
+            .get_checkpoint_diff(CheckpointDiffRequest {
+                thread_id,
+                turn_id: turn_1,
+                mode: CheckpointDiffMode::Turn,
+                scope: Some(CheckpointRestoreScope::Cumulative),
+                path: Some("later_only.txt".into()),
+            })
+            .await
+            .unwrap();
+        assert!(
+            later_diff.diff.contains("+created-in-turn-2"),
+            "cumulative turn diff for later-turn file must not be empty: {}",
+            later_diff.diff
+        );
+
+        // File edited in Turn 1 and Turn 2 must show earliest before -> latest after (`line1/line2` -> `turn2-line`).
+        let multi_diff = services
+            .checkpoints
+            .get_checkpoint_diff(CheckpointDiffRequest {
+                thread_id,
+                turn_id: turn_1,
+                mode: CheckpointDiffMode::Turn,
+                scope: Some(CheckpointRestoreScope::Cumulative),
+                path: Some("base.txt".into()),
+            })
+            .await
+            .unwrap();
+        assert!(multi_diff.diff.contains("-line1"));
+        assert!(multi_diff.diff.contains("+turn2-line"));
+
+        // Single-turn scope on Turn 1 still scopes strictly to Turn 1 (`turn1-line`, empty for `later_only.txt`).
+        let turn1_only = services
+            .checkpoints
+            .get_checkpoint_diff(CheckpointDiffRequest {
+                thread_id,
+                turn_id: turn_1,
+                mode: CheckpointDiffMode::Turn,
+                scope: Some(CheckpointRestoreScope::Turn),
+                path: Some("later_only.txt".into()),
+            })
+            .await
+            .unwrap();
+        assert!(turn1_only.diff.is_empty());
+    }
+
+    /// Regression test (S4): verifies cumulative partial restore computes each turn's persisted
+    /// status strictly from THAT turn's own file coverage rather than global skipped paths.
+    #[tokio::test]
+    async fn cumulative_partial_restore_marks_fully_restored_turn_as_restored() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        provider.on_turn(turn_1, |cwd: &Path| {
+            fs::write(cwd.join("t1.txt"), "from turn 1\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_1, "turn 1".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+
+        let turn_2 = Uuid::new_v4();
+        provider.on_turn(turn_2, |cwd: &Path| {
+            fs::write(cwd.join("t2_keep.txt"), "skip me\n").unwrap();
+            fs::write(cwd.join("t2_revert.txt"), "revert me\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_2, "turn 2".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_2).await;
+
+        // Restore 100% of Turn 1 (`t1.txt`) + 50% of Turn 2 (`t2_revert.txt`), skipping `t2_keep.txt`.
+        let result = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Cumulative,
+                selected_paths: vec!["t1.txt".into(), "t2_revert.txt".into()],
+                allow_overwrite_conflicts: false,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(result.status, CheckpointStatus::PartiallyRestored);
+        assert_eq!(result.skipped_paths, vec!["t2_keep.txt"]);
+
+        let cp_1 = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_1)
+            .await
+            .unwrap()
+            .unwrap();
+        let cp_2 = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cp_1.status,
+            CheckpointStatus::Restored,
+            "100%-restored Turn 1 must be marked Restored even when Turn 2 had a skipped file"
+        );
+        assert_eq!(
+            cp_2.status,
+            CheckpointStatus::PartiallyRestored,
+            "Turn 2 with 1 of 2 files restored must be marked PartiallyRestored"
+        );
+    }
+
+    /// Regression test (S5b + T4): verifies `batch_hash_candidate_files` hashes `spec.old_path`
+    /// when `old_path` exists in `after`, avoiding false `external_modified` flags on untouched files.
+    #[tokio::test]
+    async fn rename_with_existing_old_path_in_after_hashes_old_path_accurately() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let cli = GitCli::new(GitBinaryPolicy::default());
+        let turn_id = Uuid::new_v4();
+        // Run a real turn so `turns(id)` satisfies the foreign key on `turn_checkpoints`.
+        services
+            .runtime
+            .send(thread_id, turn_id, "copy scenario".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+
+        let b_ref = before_ref_name(thread_id, turn_id);
+        let a_ref = after_ref_name(thread_id, turn_id);
+
+        let CaptureOutcome::Captured(before) = capture_checkpoint_snapshot(
+            &cli,
+            &test_capture_request(
+                repo_dir.path().to_path_buf(),
+                b_ref.clone(),
+                thread_id.to_string(),
+            ),
+            CaptureIndexPolicy::default(),
+        )
+        .unwrap() else {
+            panic!("expected before snapshot");
+        };
+
+        // Simulate a copy/recreated old_path scenario where both `base.txt` (`old_path`) and `copy.txt` (`path`) exist in `after`.
+        fs::write(repo_dir.path().join("copy.txt"), "line1\nline2\n").unwrap();
+        let CaptureOutcome::Captured(after) = capture_checkpoint_snapshot(
+            &cli,
+            &test_capture_request(
+                repo_dir.path().to_path_buf(),
+                a_ref.clone(),
+                thread_id.to_string(),
+            ),
+            CaptureIndexPolicy::default(),
+        )
+        .unwrap() else {
+            panic!("expected after snapshot");
+        };
+
+        let now_ms = now_epoch_millis();
+        let record = StoredTurnCheckpoint {
+            turn_id,
+            thread_id,
+            workspace_id: None,
+            execution_root: repo_dir.path().to_string_lossy().into_owned(),
+            repo_root: Some(before.repo_root.to_string_lossy().into_owned()),
+            status: CheckpointStatus::Ready,
+            before_ref: Some(b_ref),
+            before_commit: Some(before.commit_oid),
+            before_head: before.head_oid,
+            after_ref: Some(a_ref),
+            after_commit: Some(after.commit_oid),
+            after_head: after.head_oid,
+            files: vec![CheckpointFileSummary {
+                path: "copy.txt".into(),
+                old_path: Some("base.txt".into()),
+                kind: CheckpointFileChangeKind::Added,
+                additions: 2,
+                deletions: 0,
+                is_binary: false,
+                before_blob: None,
+                after_blob: None,
+            }],
+            total_files: 1,
+            total_additions: 2,
+            total_deletions: 0,
+            error_code: None,
+            error_message: None,
+            restored_at: None,
+            created_at: now_ms,
+            updated_at: now_ms,
+        };
+        services
+            .runtime
+            .upsert_turn_checkpoint_and_broadcast(&record, false)
+            .await
+            .unwrap();
+
+        // Both `copy.txt` and `base.txt` match `after` on disk -> must classify as Safe.
+        let preview_clean = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(preview_clean.files.len(), 1);
+        assert_eq!(
+            preview_clean.files[0].classification,
+            CheckpointRestoreFileClassification::Safe
+        );
+        assert_eq!(preview_clean.files[0].reason, None);
+
+        // Externally modifying `base.txt` (`old_path`) must now classify as ExternalModified(ModifiedOnDisk).
+        fs::write(repo_dir.path().join("base.txt"), "user-edited-old-path\n").unwrap();
+        let preview_dirty = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                unsaved_paths: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            preview_dirty.files[0].classification,
+            CheckpointRestoreFileClassification::ExternalModified
+        );
+        assert_eq!(
+            preview_dirty.files[0].reason,
+            Some(CheckpointRestoreFileReason::ModifiedOnDisk)
+        );
+    }
+}

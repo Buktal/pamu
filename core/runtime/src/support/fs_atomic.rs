@@ -1,0 +1,62 @@
+//! Shared atomic file-replacement retry helper absorbing transient Windows antivirus,
+//! search-indexer, and sharing locks (`ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`,
+//! `ERROR_LOCK_VIOLATION`, `PermissionDenied`, and `ResourceBusy`) across core and desktop host.
+
+use std::{
+    fs,
+    io::{self, ErrorKind},
+    path::Path,
+    thread,
+    time::Duration,
+};
+
+/// Bounded exponential retry backoff delays (ms) absorbing transient OS file locks on rename.
+pub const DEFAULT_RENAME_RETRY_DELAYS_MS: &[u64] = &[50, 100, 200, 400];
+
+// Windows ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), and ERROR_LOCK_VIOLATION (33).
+pub(crate) const WIN_ERROR_ACCESS_DENIED: i32 = 5;
+pub(crate) const WIN_ERROR_SHARING_VIOLATION: i32 = 32;
+pub(crate) const WIN_ERROR_LOCK_VIOLATION: i32 = 33;
+
+/// Retries `std::fs::rename` over `DEFAULT_RENAME_RETRY_DELAYS_MS` to absorb transient file locks.
+pub fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    rename_with_retry_fn(from, to, DEFAULT_RENAME_RETRY_DELAYS_MS, &mut |src, dst| {
+        fs::rename(src, dst)
+    })
+}
+
+/// Retries an injectable atomic rename operation over caller-provided backoff delays.
+pub fn rename_with_retry_fn(
+    from: &Path,
+    to: &Path,
+    retry_delays_ms: &[u64],
+    rename_fn: &mut dyn FnMut(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut attempt = 0usize;
+    loop {
+        match rename_fn(from, to) {
+            Ok(()) => return Ok(()),
+            Err(error) if is_retryable_rename_error(&error) => {
+                let Some(&delay_ms) = retry_delays_ms.get(attempt) else {
+                    return Err(error);
+                };
+                attempt += 1;
+                if delay_ms > 0 {
+                    thread::sleep(Duration::from_millis(delay_ms));
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Classifies transient OS errors (`EPERM`/`EACCES`/`EBUSY` and Windows sharing/lock errors) eligible for retry.
+pub fn is_retryable_rename_error(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::PermissionDenied | ErrorKind::ResourceBusy
+    ) || matches!(
+        error.raw_os_error(),
+        Some(WIN_ERROR_ACCESS_DENIED | WIN_ERROR_SHARING_VIOLATION | WIN_ERROR_LOCK_VIOLATION)
+    )
+}
