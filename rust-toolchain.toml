@@ -1,0 +1,4 @@
+# Single source of truth for the Rust toolchain used locally and in GitHub Actions workflows.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

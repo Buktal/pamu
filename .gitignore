@@ -1,0 +1,38 @@
+# Logs
+logs
+*.log
+lerna-debug.log*
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Dependencies
+node_modules
+
+# Build artifacts
+dist
+dist-ssr
+target
+*.tsbuildinfo
+
+# Local configuration
+*.local
+/.local/
+AGENTS.local.md
+.agents/
+.claude/
+
+# Editor and system files
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json
+*.njsproj
+*.ntvs*
+*.sln
+*.suo
+*.sw?
+
+# Temporary directories
+/.scratch/

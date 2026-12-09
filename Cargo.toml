@@ -1,0 +1,16 @@
+[workspace]
+members = [
+    "core/runtime",
+    "core/adapters/registry",
+    "core/adapters/acp",
+    "core/adapters/antigravity",
+    "core/adapters/claude",
+    "core/adapters/codex",
+    "core/adapters/opencode",
+    "core/adapters/pi",
+    "core/adapters/support",
+    "core/provider-api",
+    "core/testing",
+    "apps/desktop/src-tauri",
+]
+resolver = "3"

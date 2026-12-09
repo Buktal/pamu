@@ -1,0 +1,35 @@
+{
+  "workspaces": [
+    "apps/desktop",
+    "packages/contracts"
+  ],
+  "name": "pamu",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run --cwd apps/desktop dev",
+    "preview": "bun run --cwd apps/desktop preview",
+    "tauri:dev": "bun run --cwd apps/desktop tauri dev",
+    "tauri:build": "bun run --cwd apps/desktop tauri build",
+    "tauri": "bun run --cwd apps/desktop tauri",
+    "build": "tsc -b && bun run --cwd apps/desktop build",
+    "build:claude": "cd core/adapters/claude/bridge && bun install --frozen-lockfile --omit=optional --ignore-scripts && bun run build",
+    "build:contracts": "cargo test --locked -p pamu-provider-api -p pamu-agent-runtime --lib export_bindings",
+    "check:ci": "node scripts/check-ci.mjs",
+    "check:fast": "node scripts/check-fast.mjs",
+    "check:design": "node scripts/check-design-tokens.mjs",
+    "check:licenses": "node scripts/check-licenses.mjs --check",
+    "check:structure": "node scripts/check-structure.mjs",
+    "licenses:generate": "node scripts/check-licenses.mjs --write",
+    "lint": "biome check",
+    "lint:fix": "biome check --write",
+    "test": "bun test"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@biomejs/biome": "2.6.8",
+    "@types/bun": "^1.4.4",
+    "typescript": "~6.0.3"
+  }
+}
