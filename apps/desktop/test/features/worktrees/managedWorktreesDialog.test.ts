@@ -1,0 +1,883 @@
+/**
+ * Tests for Managed Worktrees Dialog, safe removal confirmation,
+ * sidebar workspace overflow menu gating, and cross-feature custom event seams:
+ * - Store live loading, stale-response sequence guard, reload after remove/prune, and tab cleanup
+ * - Blocker refusal & `requires_force` dynamic escalation without prematurely closing confirm dialog
+ * - `ManagedWorktreesDialogBody` badges (ready, dirty, creating, crash_leftover, orphan, missing, locked),
+ *   thread jump (0/1/multi with archived), new-thread-in-worktree, prune, empty & error/retry states
+ * - `RemoveWorktreeConfirmDialogBody` clean confirm, dirty force-checkbox gating, blockers alert, removing lock
+ * - `WorkspaceSidebarGroup` `...` menu shows "Manage Worktrees" only for available local Git workspaces
+ * - Custom events `"pamu:open-manage-worktrees"` and `"pamu:start-thread-in-worktree"`
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import type {
+  ManagedWorktreeInfo,
+  ManagedWorktreeListResult,
+  RemoveManagedWorktreeRequest,
+  RemoveManagedWorktreeResult,
+  Workspace,
+} from "@pamu/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import { Dialog } from "@/components/ui/dialog";
+import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
+import { useWorkspaceFileEditorStore } from "@/features/workspace-pane/file-editor";
+import {
+  createManagedWorktreesDialogStore,
+  dispatchOpenManageWorktrees,
+  dispatchStartThreadInWorktree,
+  ManagedWorktreesDialogBody,
+  OPEN_MANAGE_WORKTREES_EVENT,
+  RemoveWorktreeConfirmDialogBody,
+  START_THREAD_IN_WORKTREE_EVENT,
+} from "@/features/worktrees/manage";
+import i18n from "@/i18n";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
+import { resetAppStateForTests } from "../../support/resetAppState";
+
+// Builds one deterministic ManagedWorktreeInfo fixture with targeted overrides.
+function makeWorktree(
+  overrides: Partial<ManagedWorktreeInfo> = {},
+): ManagedWorktreeInfo {
+  const bucket = overrides.bucket ?? "a1b2c3d4";
+  const path = overrides.path ?? `/data/worktrees/${bucket}/pamu`;
+  return {
+    workspaceId: "ws-1",
+    path,
+    executionPath: path,
+    executionRootKey: path,
+    bucket,
+    repoName: "pamu",
+    branch: `pamu/${bucket}`,
+    headOid: "1234567890abcdef",
+    mergeBase: "abcdef1234567890",
+    health: "ready",
+    locked: false,
+    lockReason: null,
+    prunable: false,
+    prunableReason: null,
+    hasSubmodules: false,
+    dirty: {
+      stagedCount: 0,
+      unstagedCount: 0,
+      untrackedCount: 0,
+      totalCount: 0,
+      isDirty: false,
+    },
+    threads: [
+      {
+        threadId: "t-1",
+        title: "Implement worktree UI",
+        archived: false,
+        updatedAt: 1_700_000_000_000,
+      },
+    ],
+    activeOperationId: null,
+    ...overrides,
+  };
+}
+
+// Builds a ManagedWorktreeListResult wrapper around one or more worktree entries.
+function makeListResult(
+  worktrees: ManagedWorktreeInfo[],
+): ManagedWorktreeListResult {
+  return {
+    workspaceId: "ws-1",
+    isGitRepo: true,
+    workspaceCount: worktrees.length,
+    workspaceLimit: 16,
+    globalCount: worktrees.length,
+    globalLimit: 64,
+    worktrees,
+  };
+}
+
+// Builds a Workspace fixture for sidebar menu gating assertions.
+function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: "ws-1",
+    path: "/repo/pamu",
+    name: "Pamu",
+    available: true,
+    isGitRepo: true,
+    gitBranch: "main",
+    lastOpenedAt: 1_700_000_000_000,
+    ...overrides,
+  };
+}
+
+// Renders a React tree in the requested locale wrapped in I18nextProvider and Dialog root.
+async function renderInLocale(
+  locale: "zh-CN" | "en-US",
+  node: ReturnType<typeof createElement>,
+): Promise<string> {
+  await i18n.changeLanguage(locale);
+  return renderToStaticMarkup(
+    createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(Dialog, { open: true }, node),
+    ),
+  );
+}
+
+afterEach(() => {
+  resetAppStateForTests();
+  useWorkspaceFileEditorStore.setState({ byRoot: {} });
+});
+
+describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () => {
+  test("fetches live list on open, reloads after clean removal, and closes removed worktree editor tabs", async () => {
+    const clean = makeWorktree({ bucket: "1111aaaa" });
+    let items = [clean];
+    const removeCalls: RemoveManagedWorktreeRequest[] = [];
+    const closedRootKeys: string[] = [];
+    let invalidatedCount = 0;
+
+    const store = createManagedWorktreesDialogStore({
+      listManagedWorktrees: async () => makeListResult(items),
+      removeManagedWorktree: async (req) => {
+        removeCalls.push(req);
+        items = [];
+        return {
+          status: "removed",
+          worktreePath: req.worktreePath,
+          branchPreserved: clean.branch,
+          failureCode: null,
+          blockers: [],
+          dirty: null,
+          locked: false,
+          lockReason: null,
+          hasSubmodules: false,
+        };
+      },
+      pruneManagedWorktrees: async () => ({
+        workspaceId: "ws-1",
+        prunedCount: 0,
+      }),
+      closeExecutionRootTabs: (rootKey) => {
+        closedRootKeys.push(rootKey);
+      },
+      invalidateWorkspaceQueries: async () => {
+        invalidatedCount += 1;
+      },
+    });
+
+    await store.getState().openDialog("ws-1");
+    expect(store.getState().open).toBe(true);
+    expect(store.getState().list?.worktrees).toHaveLength(1);
+
+    store.getState().requestRemove(clean);
+    expect(store.getState().confirmTarget?.worktree.path).toBe(clean.path);
+
+    const removed = await store.getState().confirmRemove();
+    expect(removed).toBe(true);
+    expect(removeCalls).toEqual([
+      { workspaceId: "ws-1", worktreePath: clean.path, force: false },
+    ]);
+    expect(store.getState().confirmTarget).toBeNull();
+    expect(store.getState().list?.worktrees).toHaveLength(0);
+    expect(closedRootKeys).toEqual([buildExecutionRootKey("ws-1", clean.path)]);
+    expect(invalidatedCount).toBe(1);
+  });
+
+  test("refreshes active thread snapshot immediately after removing a worktree and allows removing missing+locked entries", async () => {
+    const missingLocked = makeWorktree({
+      bucket: "9999ffff",
+      health: "missing",
+      prunable: true,
+      locked: true,
+      lockReason: "hold-me",
+    });
+    const missingUnlocked = makeWorktree({
+      bucket: "8888eeee",
+      health: "missing",
+      prunable: true,
+      locked: false,
+      lockReason: null,
+    });
+
+    // Missing + locked worktree MUST expose Remove action for force-unlock & prune, while missing + unlocked hides Remove.
+    const lockedRowHtml = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "Pamu",
+        list: makeListResult([missingLocked]),
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+    expect(lockedRowHtml).toContain('data-testid="managed-worktree-remove"');
+
+    const unlockedRowHtml = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "Pamu",
+        list: makeListResult([missingUnlocked]),
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+    expect(unlockedRowHtml).not.toContain(
+      'data-testid="managed-worktree-remove"',
+    );
+    expect(unlockedRowHtml).toContain('data-testid="managed-worktree-prune"');
+
+    // Removing a worktree refreshes active thread projection snapshot so ThreadView flips read-only in place.
+    const syncedRoots: Array<{ workspaceId: string; worktreePath: string }> =
+      [];
+    const store = createManagedWorktreesDialogStore({
+      listManagedWorktrees: async () => makeListResult([missingLocked]),
+      removeManagedWorktree: async (req) => ({
+        status: "removed",
+        worktreePath: req.worktreePath,
+        branchPreserved: missingLocked.branch,
+        failureCode: null,
+        blockers: [],
+        dirty: null,
+        locked: false,
+        lockReason: null,
+        hasSubmodules: false,
+      }),
+      pruneManagedWorktrees: async () => ({
+        workspaceId: "ws-1",
+        prunedCount: 0,
+      }),
+      closeExecutionRootTabs: () => {},
+      invalidateWorkspaceQueries: async () => {},
+      syncRemovedWorktreeActiveThread: async (workspaceId, worktreePath) => {
+        syncedRoots.push({ workspaceId, worktreePath });
+      },
+    });
+
+    await store.getState().openDialog("ws-1");
+    store.getState().requestRemove(missingLocked);
+    store.getState().setForceConfirmed(true);
+    const removed = await store.getState().confirmRemove();
+    expect(removed).toBe(true);
+    expect(syncedRoots).toEqual([
+      { workspaceId: "ws-1", worktreePath: missingLocked.path },
+    ]);
+  });
+
+  test("default production store transitions active ThreadView projection to executionRootAvailable=false in place on worktree removal", async () => {
+    const { threadProjectionStore } = await import("@/agent/projection");
+    const { installTestTransports } = await import(
+      "../../support/transportHarness"
+    );
+    const activeWt = makeWorktree({ bucket: "7777dddd" });
+    let available = true;
+    const makeActiveSnapshot = () => ({
+      seq: available ? 1 : 2,
+      thread: {
+        id: "thread-active-wt",
+        workspaceId: "ws-1",
+        workspace: activeWt.path,
+        worktreePath: activeWt.path,
+        worktreeBranch: activeWt.branch,
+        executionRootAvailable: available,
+        provider: {
+          provider: "claude",
+          instanceId: "claude",
+          executablePath: null,
+          serverUrl: null,
+          driverConfig: null,
+        },
+        instanceId: "claude",
+        instanceDisplayName: "Claude Code",
+        instanceAccentColor: null,
+        instanceDeleted: false,
+        title: "Active WT thread",
+        titleLocked: false,
+        nativeSession: null,
+        activeBindingId: null,
+        bindingCount: 1,
+        forkedFromThreadId: null,
+        forkedFromTurnId: null,
+        forkedFromTurnOrdinal: null,
+        importedFromNative: false,
+        importSourceProvider: null,
+        importHistoryTruncated: false,
+        importedAt: null,
+        contextUsage: null,
+        contextUsagePending: false,
+        permissionMode: "read_only" as const,
+        modelId: null,
+        reasoningEffort: null,
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: 1_000,
+        updatedAt: 2_000,
+      },
+      turns: [],
+      capabilities: null,
+      subagents: [],
+      subagentTotalCount: 0,
+      olderCursor: null,
+      hasMoreHistory: false,
+      totalTurnCount: 0,
+      plan: null,
+      requests: [],
+    });
+
+    const restore = installTestTransports({
+      agent: {
+        subscribeThread: async (_threadId, onMessage) => {
+          onMessage({ type: "snapshot", snapshot: makeActiveSnapshot() });
+          return {
+            subscriptionId: "sub-active-wt",
+            unsubscribe: async () => {},
+          };
+        },
+        fetchThreadSnapshot: async () => makeActiveSnapshot(),
+        listManagedWorktrees: async () =>
+          makeListResult(available ? [activeWt] : []),
+        removeManagedWorktree: async (req) => {
+          available = false;
+          return {
+            status: "removed",
+            worktreePath: req.worktreePath,
+            branchPreserved: activeWt.branch,
+            failureCode: null,
+            blockers: [],
+            dirty: null,
+            locked: false,
+            lockReason: null,
+            hasSubmodules: false,
+          };
+        },
+      },
+    });
+
+    try {
+      await threadProjectionStore.getState().activateThread("thread-active-wt");
+      expect(
+        threadProjectionStore.getState().projections["thread-active-wt"]
+          ?.snapshot?.thread.executionRootAvailable,
+      ).toBe(true);
+
+      const store = createManagedWorktreesDialogStore();
+      await store.getState().openDialog("ws-1");
+      store.getState().requestRemove(activeWt);
+      const removed = await store.getState().confirmRemove();
+      expect(removed).toBe(true);
+      expect(
+        threadProjectionStore.getState().projections["thread-active-wt"]
+          ?.snapshot?.thread.executionRootAvailable,
+      ).toBe(false);
+    } finally {
+      await threadProjectionStore.getState().activateThread(null);
+      restore();
+    }
+  });
+
+  test("gates dirty worktree behind forceConfirmed checkbox and handles server requires_force escalation & blockers", async () => {
+    const dirty = makeWorktree({
+      bucket: "2222bbbb",
+      dirty: {
+        stagedCount: 1,
+        unstagedCount: 2,
+        untrackedCount: 1,
+        totalCount: 4,
+        isDirty: true,
+      },
+    });
+    const removeCalls: RemoveManagedWorktreeRequest[] = [];
+    let nextResult: RemoveManagedWorktreeResult = {
+      status: "blocked",
+      worktreePath: dirty.path,
+      branchPreserved: null,
+      failureCode: "worktree_busy",
+      blockers: [
+        { kind: "active_turn", count: 1, labels: ["Refactor"] },
+        { kind: "active_terminal", count: 1, labels: ["pwsh"] },
+      ],
+      dirty: dirty.dirty,
+      locked: false,
+      lockReason: null,
+      hasSubmodules: false,
+    };
+
+    const store = createManagedWorktreesDialogStore({
+      listManagedWorktrees: async () => makeListResult([dirty]),
+      removeManagedWorktree: async (req) => {
+        removeCalls.push(req);
+        return nextResult;
+      },
+      pruneManagedWorktrees: async () => ({
+        workspaceId: "ws-1",
+        prunedCount: 0,
+      }),
+      closeExecutionRootTabs: () => {},
+      invalidateWorkspaceQueries: async () => {},
+    });
+
+    await store.getState().openDialog("ws-1");
+    store.getState().requestRemove(dirty);
+
+    // Without force confirmation checkbox, confirmRemove refuses to fire IPC.
+    expect(await store.getState().confirmRemove()).toBe(false);
+    expect(removeCalls).toHaveLength(0);
+
+    // Checking forceConfirmed submits force: true, receives blocked status, and preserves confirm dialog with blockers.
+    store.getState().setForceConfirmed(true);
+    expect(await store.getState().confirmRemove()).toBe(false);
+    expect(removeCalls).toEqual([
+      { workspaceId: "ws-1", worktreePath: dirty.path, force: true },
+    ]);
+    expect(store.getState().confirmTarget?.blockers).toHaveLength(2);
+    expect(store.getState().rowErrors[dirty.path]).toBeDefined();
+
+    // Server dynamic requires_force escalation on a seemingly clean entry keeps confirm open and unchecks force.
+    const cleanLooking = makeWorktree({ bucket: "3333cccc" });
+    store.getState().requestRemove(cleanLooking);
+    nextResult = {
+      status: "requires_force",
+      worktreePath: cleanLooking.path,
+      branchPreserved: null,
+      failureCode: "worktree_dirty",
+      blockers: [],
+      dirty: {
+        stagedCount: 0,
+        unstagedCount: 1,
+        untrackedCount: 0,
+        totalCount: 1,
+        isDirty: true,
+      },
+      locked: false,
+      lockReason: null,
+      hasSubmodules: false,
+    };
+    expect(await store.getState().confirmRemove()).toBe(false);
+    expect(store.getState().confirmTarget?.serverRequiresForce).toBe(true);
+    expect(store.getState().confirmTarget?.forceConfirmed).toBe(false);
+    expect(store.getState().confirmTarget?.dirty?.totalCount).toBe(1);
+  });
+
+  test("prunes missing worktree records and reloads live list", async () => {
+    const missing = makeWorktree({
+      bucket: "4444dddd",
+      health: "missing",
+      prunable: true,
+      prunableReason: "gitdir file points to non-existent location",
+      threads: [],
+    });
+    let items = [missing];
+    let pruneCount = 0;
+
+    const store = createManagedWorktreesDialogStore({
+      listManagedWorktrees: async () => makeListResult(items),
+      removeManagedWorktree: async () => {
+        throw new Error("unexpected remove");
+      },
+      pruneManagedWorktrees: async (workspaceId) => {
+        pruneCount += 1;
+        items = [];
+        return { workspaceId, prunedCount: 1 };
+      },
+      closeExecutionRootTabs: () => {},
+      invalidateWorkspaceQueries: async () => {},
+    });
+
+    await store.getState().openDialog("ws-1");
+    const pruned = await store.getState().pruneWorktree(missing);
+    expect(pruned).toBe(true);
+    expect(pruneCount).toBe(1);
+    expect(store.getState().list?.worktrees).toHaveLength(0);
+  });
+
+  test("blocks closing dialog or confirm modal while removal is in flight", async () => {
+    const target = makeWorktree({ bucket: "5555eeee" });
+    let resolveRemove!: (result: RemoveManagedWorktreeResult) => void;
+    const store = createManagedWorktreesDialogStore({
+      listManagedWorktrees: async () => makeListResult([target]),
+      removeManagedWorktree: () =>
+        new Promise<RemoveManagedWorktreeResult>((resolve) => {
+          resolveRemove = resolve;
+        }),
+      pruneManagedWorktrees: async () => ({
+        workspaceId: "ws-1",
+        prunedCount: 0,
+      }),
+      closeExecutionRootTabs: () => {},
+      invalidateWorkspaceQueries: async () => {},
+    });
+
+    await store.getState().openDialog("ws-1");
+    store.getState().requestRemove(target);
+    const pending = store.getState().confirmRemove();
+
+    expect(store.getState().removing).toBe(true);
+    store.getState().cancelRemove();
+    store.getState().closeDialog();
+    expect(store.getState().open).toBe(true);
+    expect(store.getState().confirmTarget).not.toBeNull();
+
+    resolveRemove({
+      status: "removed",
+      worktreePath: target.path,
+      branchPreserved: target.branch,
+      failureCode: null,
+      blockers: [],
+      dirty: null,
+      locked: false,
+      lockReason: null,
+      hasSubmodules: false,
+    });
+    await pending;
+    expect(store.getState().removing).toBe(false);
+    expect(store.getState().confirmTarget).toBeNull();
+  });
+});
+
+describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering", () => {
+  test("renders all health/dirty/locked badges, 0/1/multi thread actions, new-thread, prune, empty, and error/retry states", async () => {
+    const worktrees: ManagedWorktreeInfo[] = [
+      makeWorktree({
+        bucket: "11111111",
+        health: "ready",
+        dirty: {
+          stagedCount: 1,
+          unstagedCount: 2,
+          untrackedCount: 1,
+          totalCount: 4,
+          isDirty: true,
+        },
+        locked: true,
+        lockReason: "manual lock",
+        threads: [
+          {
+            threadId: "t-1",
+            title: "Active work",
+            archived: false,
+            updatedAt: 10,
+          },
+          {
+            threadId: "t-2",
+            title: "Archived work",
+            archived: true,
+            updatedAt: 5,
+          },
+        ],
+      }),
+      makeWorktree({
+        bucket: "22222222",
+        health: "creating",
+        activeOperationId: "op-1",
+        threads: [],
+      }),
+      makeWorktree({
+        bucket: "33333333",
+        health: "crash_leftover",
+        locked: true,
+        lockReason: "pamu-create-op-crash",
+        threads: [],
+      }),
+      makeWorktree({
+        bucket: "44444444",
+        health: "orphan",
+        branch: null,
+        headOid: "abcdef987654321",
+        threads: [],
+      }),
+      makeWorktree({
+        bucket: "55555555",
+        health: "missing",
+        prunable: true,
+        threads: [
+          {
+            threadId: "t-3",
+            title: "Single thread",
+            archived: false,
+            updatedAt: 8,
+          },
+        ],
+      }),
+    ];
+
+    const zhHtml = await renderInLocale(
+      "zh-CN",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "Pamu",
+        list: makeListResult(worktrees),
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+
+    expect(zhHtml).toContain("pamu · 11111111");
+    expect(zhHtml).toContain('data-testid="worktree-badge-dirty"');
+    expect(zhHtml).toContain('data-testid="worktree-badge-locked"');
+    expect(zhHtml).toContain('data-testid="worktree-badge-creating"');
+    expect(zhHtml).toContain('data-testid="worktree-badge-crash-leftover"');
+    expect(zhHtml).toContain('data-testid="worktree-badge-orphan"');
+    expect(zhHtml).toContain('data-testid="worktree-badge-missing"');
+    expect(zhHtml).toContain("abcdef9");
+    expect(zhHtml).toContain('data-testid="managed-worktree-open-thread"');
+    expect(zhHtml).toContain('data-testid="managed-worktree-new-thread"');
+    expect(zhHtml).toContain('data-testid="managed-worktree-prune"');
+    expect(zhHtml).toContain('data-testid="managed-worktree-remove"');
+    expect(zhHtml).toContain('data-testid="managed-worktree-no-threads"');
+
+    // Empty state & load-error retry state in en-US.
+    const emptyHtml = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "Pamu",
+        list: makeListResult([]),
+        loading: false,
+        loadError: null,
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+    expect(emptyHtml).toContain('data-testid="managed-worktrees-empty"');
+
+    const errorHtml = await renderInLocale(
+      "en-US",
+      createElement(ManagedWorktreesDialogBody, {
+        workspaceName: "Pamu",
+        list: null,
+        loading: false,
+        loadError: "git unavailable",
+        pruningPath: null,
+        busy: false,
+        rowErrors: {},
+        onReload: () => {},
+        onOpenThread: () => {},
+        onStartThreadInWorktree: () => {},
+        onRevealPath: () => {},
+        onRequestRemove: () => {},
+        onPrune: () => {},
+      }),
+    );
+    expect(errorHtml).toContain('data-testid="managed-worktrees-error"');
+    expect(errorHtml).toContain("git unavailable");
+    expect(errorHtml).toContain("Retry");
+  });
+
+  test("RemoveWorktreeConfirmDialogBody renders clean confirm, dirty force checkbox gating, blockers, and branch preservation notice", async () => {
+    const clean = makeWorktree({ bucket: "clean123" });
+    const cleanHtml = await renderInLocale(
+      "en-US",
+      createElement(RemoveWorktreeConfirmDialogBody, {
+        target: {
+          worktree: clean,
+          dirty: clean.dirty,
+          locked: false,
+          lockReason: null,
+          hasSubmodules: false,
+          serverRequiresForce: false,
+          forceConfirmed: false,
+          blockers: [],
+          errorMessage: null,
+        },
+        removing: false,
+        onForceConfirmedChange: () => {},
+        onCancel: () => {},
+        onConfirm: () => {},
+      }),
+    );
+    expect(cleanHtml).not.toContain(
+      'data-testid="remove-worktree-force-checkbox"',
+    );
+    expect(cleanHtml).toContain("pamu/clean123");
+    expect(cleanHtml).toContain("Preserves the local Git branch");
+    expect(cleanHtml).toContain("read-only history");
+
+    const dirty = makeWorktree({
+      bucket: "dirty456",
+      dirty: {
+        stagedCount: 1,
+        unstagedCount: 2,
+        untrackedCount: 3,
+        totalCount: 6,
+        isDirty: true,
+      },
+    });
+    const dirtyHtml = await renderInLocale(
+      "zh-CN",
+      createElement(RemoveWorktreeConfirmDialogBody, {
+        target: {
+          worktree: dirty,
+          dirty: dirty.dirty,
+          locked: false,
+          lockReason: null,
+          hasSubmodules: false,
+          serverRequiresForce: false,
+          forceConfirmed: false,
+          blockers: [
+            { kind: "unsaved_file", count: 1, labels: ["src/main.ts"] },
+          ],
+          errorMessage: null,
+        },
+        removing: false,
+        onForceConfirmedChange: () => {},
+        onCancel: () => {},
+        onConfirm: () => {},
+      }),
+    );
+    expect(dirtyHtml).toContain('data-testid="remove-worktree-dirty-warning"');
+    expect(dirtyHtml).toContain('data-testid="remove-worktree-force-checkbox"');
+    expect(dirtyHtml).toContain('data-testid="remove-worktree-blockers-alert"');
+    expect(dirtyHtml).toContain("src/main.ts");
+    expect(dirtyHtml).toContain("disabled");
+  });
+});
+
+describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", () => {
+  test("renders workspace overflow menu trigger for available Git workspaces and hides it for non-Git non-empty workspaces", async () => {
+    const baseProps = {
+      threads: [
+        {
+          id: "t-1",
+          workspaceId: "ws-1",
+          workspace: "/repo/pamu",
+          worktreePath: null,
+          worktreeBranch: null,
+          executionRootAvailable: true,
+          provider: {
+            provider: "claude",
+            instanceId: "claude",
+            executablePath: null,
+            serverUrl: null,
+            driverConfig: null,
+          },
+          instanceId: "claude",
+          instanceDisplayName: "Claude",
+          instanceAccentColor: "orange" as const,
+          instanceDeleted: false,
+          title: "Session",
+          titleLocked: false,
+          nativeSession: null,
+          activeBindingId: null,
+          bindingCount: 1,
+          forkedFromThreadId: null,
+          forkedFromTurnId: null,
+          forkedFromTurnOrdinal: null,
+          importedFromNative: false,
+          importSourceProvider: null,
+          importHistoryTruncated: false,
+          importedAt: null,
+          contextUsage: null,
+          contextUsagePending: false,
+          permissionMode: "read_only" as const,
+          modelId: null,
+          reasoningEffort: null,
+          pinnedAt: null,
+          archivedAt: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      activeThreadId: null,
+      isSelectedWorkspace: false,
+      isCollapsed: false,
+      hasArchivedThreads: false,
+      locale: "zh-CN",
+      hostActionsAvailable: true,
+      quotaReadOnly: false,
+      onToggleCollapse: () => {},
+      onSelectWorkspace: () => {},
+      onSelectThread: () => {},
+      onQuickNewThread: () => {},
+      onManageWorktrees: () => {},
+      onRelocate: () => {},
+      onRemoveEmpty: () => {},
+      onRenameThread: async () => true,
+      onTogglePinThread: async () => {},
+      onArchiveThread: async () => {},
+      onExportThread: async () => {},
+      onRequestDeleteThread: () => {},
+    };
+
+    const gitHtml = await renderInLocale(
+      "zh-CN",
+      createElement(WorkspaceSidebarGroup, {
+        ...baseProps,
+        workspace: makeWorkspace({ isGitRepo: true, available: true }),
+      }),
+    );
+    expect(gitHtml).toContain('data-testid="workspace-more-actions"');
+
+    const nonGitHtml = await renderInLocale(
+      "zh-CN",
+      createElement(WorkspaceSidebarGroup, {
+        ...baseProps,
+        workspace: makeWorkspace({ isGitRepo: false, available: true }),
+      }),
+    );
+    expect(nonGitHtml).not.toContain('data-testid="workspace-more-actions"');
+  });
+
+  test("dispatches typed cross-feature custom events with expected detail payloads", () => {
+    const receivedOpen: Array<{ workspaceId: string }> = [];
+    const receivedStart: Array<{ workspaceId: string; worktreePath: string }> =
+      [];
+
+    const target = new EventTarget();
+    const onOpen = (event: Event) => {
+      receivedOpen.push((event as CustomEvent<{ workspaceId: string }>).detail);
+    };
+    const onStart = (event: Event) => {
+      receivedStart.push(
+        (
+          event as CustomEvent<{
+            workspaceId: string;
+            worktreePath: string;
+          }>
+        ).detail,
+      );
+    };
+
+    target.addEventListener(OPEN_MANAGE_WORKTREES_EVENT, onOpen);
+    target.addEventListener(START_THREAD_IN_WORKTREE_EVENT, onStart);
+
+    dispatchOpenManageWorktrees("ws-42", target);
+    dispatchStartThreadInWorktree("ws-42", "/wt/a1b2c3d4/pamu", target);
+
+    expect(OPEN_MANAGE_WORKTREES_EVENT).toBe("pamu:open-manage-worktrees");
+    expect(START_THREAD_IN_WORKTREE_EVENT).toBe(
+      "pamu:start-thread-in-worktree",
+    );
+    expect(receivedOpen).toEqual([{ workspaceId: "ws-42" }]);
+    expect(receivedStart).toEqual([
+      { workspaceId: "ws-42", worktreePath: "/wt/a1b2c3d4/pamu" },
+    ]);
+  });
+});

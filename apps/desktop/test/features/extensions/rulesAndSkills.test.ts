@@ -1,0 +1,281 @@
+/**
+ * Behavior and rendering tests for Rules & Skills discovery UI:
+ * Settings -> Extensions -> Rules & Skills view, jump-to-editor opener,
+ * Settings sidebar search indexing, and composer `$` skill trigger & ranking (currency-safe).
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import type { Workspace, WorkspaceExtensionsSnapshot } from "@pamu/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import {
+  extractActiveComposerTrigger,
+  extractActiveSkillTrigger,
+} from "@/features/composer/editor/tokenTriggers";
+import {
+  filterRulesAndSkills,
+  formatInsertedSkillToken,
+  openWorkspaceFileInEditor,
+  RulesAndSkillsSectionBody,
+  rankComposerSkills,
+  summarizeDiagnostics,
+} from "@/features/extensions";
+import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
+import i18n from "@/i18n";
+import { useLayoutStore, useNavigationStore } from "@/state";
+import { resetAppStateForTests } from "../../support/resetAppState";
+import { installTestTransports } from "../../support/transportHarness";
+
+afterEach(() => {
+  resetAppStateForTests();
+});
+
+const SAMPLE_WORKSPACES: Workspace[] = [
+  {
+    id: "ws-1",
+    name: "pamu-demo",
+    path: "/repo/pamu-demo",
+    lastOpenedAt: 1000,
+    isGitRepo: true,
+    available: true,
+    gitBranch: "main",
+  },
+];
+
+const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
+  workspaceId: "ws-1",
+  executionRoot: "/repo/pamu-demo",
+  isManagedWorktree: false,
+  providerInstanceId: "claude",
+  rules: [
+    {
+      id: "workspace:CLAUDE.md",
+      title: "CLAUDE.md",
+      scope: "repo_root",
+      effectiveness: "active",
+      recognizedBy: ["claude"],
+      displayPath: "CLAUDE.md",
+      relativePath: "CLAUDE.md",
+      workspaceId: "ws-1",
+      sizeBytes: 512,
+      truncated: false,
+      preview: "# Claude Rules",
+      diagnostic: null,
+    },
+    {
+      id: "workspace:AGENTS.md",
+      title: "AGENTS.md",
+      scope: "repo_root",
+      effectiveness: "other_provider",
+      recognizedBy: ["codex", "opencode", "pi"],
+      displayPath: "AGENTS.md",
+      relativePath: "AGENTS.md",
+      workspaceId: "ws-1",
+      sizeBytes: 1024,
+      truncated: true,
+      preview: "# Agents Rules",
+      diagnostic: null,
+    },
+  ],
+  rulesTruncated: false,
+  skills: [
+    {
+      id: "workspace:.agents/skills/deploy/SKILL.md",
+      name: "deploy",
+      description: "Deploy project to staging",
+      descriptionTruncated: false,
+      scope: "workspace",
+      sourceLabel: ".agents/skills",
+      displayPath: ".agents/skills/deploy/SKILL.md",
+      relativePath: ".agents/skills/deploy/SKILL.md",
+      workspaceId: "ws-1",
+      shadowedByWorkspace: false,
+      shadowsUserGlobal: true,
+      recognizedBy: ["codex", "opencode"],
+    },
+    {
+      id: "user:~/.agents/skills/deploy/SKILL.md",
+      name: "deploy",
+      description: "User global deploy",
+      descriptionTruncated: false,
+      scope: "user_global",
+      sourceLabel: "~/.agents/skills",
+      displayPath: "~/.agents/skills/deploy/SKILL.md",
+      relativePath: null,
+      workspaceId: null,
+      shadowedByWorkspace: true,
+      shadowsUserGlobal: false,
+      recognizedBy: ["codex"],
+    },
+    {
+      id: "workspace:.claude/skills/tdd/SKILL.md",
+      name: "tdd",
+      description: "Test driven development workflow",
+      descriptionTruncated: false,
+      scope: "workspace",
+      sourceLabel: ".claude/skills",
+      displayPath: ".claude/skills/tdd/SKILL.md",
+      relativePath: ".claude/skills/tdd/SKILL.md",
+      workspaceId: "ws-1",
+      shadowedByWorkspace: false,
+      shadowsUserGlobal: false,
+      recognizedBy: ["claude"],
+    },
+  ],
+  skillsTruncated: false,
+  mcpServers: [],
+  workspaceMcpTruncated: false,
+  nativeConfigNotices: [],
+  diagnostics: [
+    {
+      code: "skill_frontmatter_invalid",
+      severity: "warning",
+      path: ".agents/skills/broken/SKILL.md",
+      message: "Missing closing frontmatter delimiter",
+    },
+    {
+      code: "rule_unreadable",
+      severity: "error",
+      path: ".claude/rules/locked.md",
+      message: "permission denied (EACCES)",
+    },
+  ],
+  untrustedCount: 0,
+  failedMcpCount: 0,
+  untrustedDigest: "",
+};
+
+describe("composer $ skill trigger and ranking", () => {
+  test("triggers on valid $ skill queries and rejects numeric currency or mid-word $", () => {
+    expect(extractActiveSkillTrigger("$")).toEqual({ trigger: "$", query: "" });
+    expect(extractActiveSkillTrigger("$tdd")).toEqual({
+      trigger: "$",
+      query: "tdd",
+    });
+    expect(extractActiveSkillTrigger("请帮我运行$code-review")).toEqual({
+      trigger: "$",
+      query: "code-review",
+    });
+    expect(
+      extractActiveComposerTrigger("run $my_skill.v2", ["@", "/", "$"]),
+    ).toEqual({
+      trigger: "$",
+      query: "my_skill.v2",
+    });
+
+    // Must NEVER false-trigger on currency amounts or mid-word `$`.
+    expect(extractActiveSkillTrigger("$5")).toBeNull();
+    expect(extractActiveSkillTrigger("costs $100")).toBeNull();
+    expect(extractActiveSkillTrigger("price is $0.99")).toBeNull();
+    expect(extractActiveSkillTrigger("USD$10")).toBeNull();
+    expect(extractActiveSkillTrigger("foo$bar")).toBeNull();
+  });
+
+  test("ranks effective non-shadowed skills and formats inserted $ token", () => {
+    const rankedAll = rankComposerSkills(SAMPLE_SNAPSHOT.skills, "");
+    expect(rankedAll.map((s) => `${s.scope}:${s.name}`)).toEqual([
+      "workspace:deploy",
+      "workspace:tdd",
+    ]);
+
+    const rankedQuery = rankComposerSkills(SAMPLE_SNAPSHOT.skills, "td");
+    expect(rankedQuery.map((s) => s.name)).toEqual(["tdd"]);
+    expect(formatInsertedSkillToken("tdd")).toBe("$tdd");
+  });
+});
+
+describe("Settings Rules & Skills view, diagnostics, and jump-to-editor", () => {
+  test("renders scope switcher, diagnostic banner, rule attribution, and skill shadowing without toggle switches", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(RulesAndSkillsSectionBody, {
+          workspaces: SAMPLE_WORKSPACES,
+          selectedWorkspaceId: "ws-1",
+          onSelectWorkspace: () => {},
+          snapshot: SAMPLE_SNAPSHOT,
+          onRefresh: () => {},
+          onOpenFile: () => {},
+        }),
+      ),
+    );
+
+    expect(html).toContain("规则与技能");
+    expect(html).toContain("pamu-demo");
+    expect(html).toContain("CLAUDE.md");
+    expect(html).toContain("当前生效");
+    expect(html).toContain("仅其他 Provider 识别");
+    expect(html).toContain("覆盖用户全局同名技能");
+    expect(html).toContain("已被工作区同名技能覆盖");
+    expect(html).toContain("发现诊断：1 个错误，1 个警告");
+    // Per-skill disable switches are intentionally disallowed.
+    expect(html).not.toContain('role="switch"');
+
+    expect(summarizeDiagnostics(SAMPLE_SNAPSHOT.diagnostics)).toEqual({
+      errors: 1,
+      warnings: 1,
+      total: 2,
+    });
+    const filtered = filterRulesAndSkills(
+      SAMPLE_SNAPSHOT.rules,
+      SAMPLE_SNAPSHOT.skills,
+      "tdd",
+    );
+    expect(filtered.rules).toHaveLength(0);
+    expect(filtered.skills.map((s) => s.name)).toEqual(["tdd"]);
+  });
+
+  test("openWorkspaceFileInEditor switches to home, opens Files side pane, and loads original file tab", async () => {
+    const requested: Array<{ workspaceId: string; relativePath: string }> = [];
+    installTestTransports({
+      agent: {
+        readWorkspaceFilePreview: async (params) => {
+          requested.push({
+            workspaceId: params.workspaceId,
+            relativePath: params.relativePath,
+          });
+          return {
+            kind: "text",
+            relativePath: params.relativePath,
+            content: "# Rule Body\n",
+            byteLength: 12,
+            lineCount: 1,
+            truncated: false,
+            limitBytes: 8 * 1024 * 1024,
+            extension: "md",
+            revision: "rev-1",
+            modifiedUnixMs: 1234,
+            hasUtf8Bom: false,
+            lineEnding: "lf",
+          };
+        },
+      },
+    });
+
+    useNavigationStore.getState().setSettingsSection("extensions-rules-skills");
+    await openWorkspaceFileInEditor({
+      workspaceId: "ws-1",
+      relativePath: ".claude/skills/tdd/SKILL.md",
+    });
+
+    expect(useNavigationStore.getState().activeView).toBe("home");
+    expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-1");
+    expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
+    expect(useLayoutStore.getState().sidePaneTab).toBe("files");
+    expect(requested).toEqual([
+      { workspaceId: "ws-1", relativePath: ".claude/skills/tdd/SKILL.md" },
+    ]);
+  });
+
+  test("indexes External MCP and Rules & Skills in Settings sidebar search", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const mcpHits = filterSettingsNavItems("mcp", (key) => i18n.t(key));
+    expect(mcpHits.some((item) => item.id === "extensions-mcp")).toBe(true);
+    const rulesHits = filterSettingsNavItems("技能", (key) => i18n.t(key));
+    expect(
+      rulesHits.some((item) => item.id === "extensions-rules-skills"),
+    ).toBe(true);
+  });
+});

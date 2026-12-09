@@ -1,0 +1,213 @@
+import { describe, expect, test } from "bun:test";
+import type { Thread, Workspace } from "@pamu/contracts";
+import {
+  buildExecutionRootKey,
+  createExecutionRootTarget,
+  deriveExecutionRootContext,
+  matchesExecutionRootEvent,
+  normalizeExecutionRootPathKey,
+  resolveThreadExecutionPath,
+} from "@/features/workspaces";
+
+function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: "ws-1",
+    path: "/repos/pamu",
+    name: "pamu",
+    available: true,
+    isGitRepo: true,
+    gitBranch: "main",
+    lastOpenedAt: 1000,
+    ...overrides,
+  };
+}
+
+function makeThread(overrides: Partial<Thread> = {}): Thread {
+  return {
+    id: "thread-1",
+    workspaceId: "ws-1",
+    workspace: "/repos/pamu",
+    worktreePath: null,
+    worktreeBranch: null,
+    executionRootAvailable: true,
+    provider: {
+      provider: "claude",
+      instanceId: "claude",
+      executablePath: null,
+      serverUrl: null,
+      driverConfig: null,
+    },
+    instanceId: "claude",
+    instanceDisplayName: null,
+    instanceAccentColor: null,
+    instanceDeleted: false,
+    title: "Test thread",
+    titleLocked: false,
+    nativeSession: null,
+    activeBindingId: null,
+    bindingCount: 1,
+    forkedFromThreadId: null,
+    forkedFromTurnId: null,
+    forkedFromTurnOrdinal: null,
+    importedFromNative: false,
+    importSourceProvider: null,
+    importHistoryTruncated: false,
+    importedAt: null,
+    contextUsage: null,
+    contextUsagePending: false,
+    permissionMode: "auto_edit",
+    modelId: null,
+    reasoningEffort: null,
+    pinnedAt: null,
+    archivedAt: null,
+    createdAt: 1000,
+    updatedAt: 1000,
+    ...overrides,
+  };
+}
+
+describe("executionRoot", () => {
+  test("normalizes POSIX and Windows paths into deterministic comparable keys", () => {
+    expect(normalizeExecutionRootPathKey("/repos/pamu/")).toBe("/repos/pamu");
+    expect(normalizeExecutionRootPathKey("/")).toBe("/");
+    expect(
+      normalizeExecutionRootPathKey("C:\\Worktrees\\a1b2c3d4\\Pamu\\"),
+    ).toBe("c:/worktrees/a1b2c3d4/pamu");
+    expect(normalizeExecutionRootPathKey("c:/worktrees/a1b2c3d4/pamu")).toBe(
+      "c:/worktrees/a1b2c3d4/pamu",
+    );
+    expect(normalizeExecutionRootPathKey("D:\\")).toBe("d:/");
+  });
+
+  test("builds distinct deterministic rootKeys for main directory and worktrees", () => {
+    const mainKey = buildExecutionRootKey("ws-1", null);
+    const mainEmptyKey = buildExecutionRootKey("ws-1", "   ");
+    const wtAKey = buildExecutionRootKey("ws-1", "C:\\wt\\a1\\pamu\\");
+    const wtASlashKey = buildExecutionRootKey("ws-1", "c:/wt/a1/pamu");
+    const wtBKey = buildExecutionRootKey("ws-1", "C:\\wt\\b2\\pamu");
+
+    expect(mainKey).toBe("ws-1::main");
+    expect(mainEmptyKey).toBe(mainKey);
+    expect(wtAKey).toBe("ws-1::wt::c:/wt/a1/pamu");
+    expect(wtASlashKey).toBe(wtAKey);
+    expect(wtBKey).not.toBe(wtAKey);
+    expect(wtAKey).not.toBe(mainKey);
+  });
+
+  test("derives main ExecutionRootContext on Home draft stage and worktree context on active worktree thread", () => {
+    const workspace = makeWorkspace();
+    const homeRoot = deriveExecutionRootContext({ workspace, thread: null });
+    expect(homeRoot).toEqual({
+      workspaceId: "ws-1",
+      workspaceName: "pamu",
+      workspacePath: "/repos/pamu",
+      worktreePath: null,
+      executionPath: "/repos/pamu",
+      rootKey: "ws-1::main",
+      executionRootKey: "/repos/pamu",
+      isWorktree: false,
+      workspaceAvailable: true,
+      available: true,
+      isGitRepo: true,
+      gitBranch: "main",
+    });
+
+    const wtThread = makeThread({
+      worktreePath: "/wt/abcd1234/pamu",
+      worktreeBranch: "pamu/abcd1234",
+      executionRootAvailable: true,
+    });
+    const wtRoot = deriveExecutionRootContext({ workspace, thread: wtThread });
+    expect(wtRoot).toEqual({
+      workspaceId: "ws-1",
+      workspaceName: "pamu",
+      workspacePath: "/repos/pamu",
+      worktreePath: "/wt/abcd1234/pamu",
+      executionPath: "/wt/abcd1234/pamu",
+      rootKey: "ws-1::wt::/wt/abcd1234/pamu",
+      executionRootKey: "/wt/abcd1234/pamu",
+      isWorktree: true,
+      workspaceAvailable: true,
+      available: true,
+      isGitRepo: true,
+      gitBranch: "pamu/abcd1234",
+    });
+  });
+
+  test("preserves monorepo subdirectory execution path inside a linked worktree", () => {
+    const thread = makeThread({
+      workspace: "/wt/abcd1234/monorepo/apps/desktop",
+      worktreePath: "/wt/abcd1234/monorepo",
+    });
+    expect(resolveThreadExecutionPath(thread)).toBe(
+      "/wt/abcd1234/monorepo/apps/desktop",
+    );
+
+    const workspace = makeWorkspace({ path: "/repos/monorepo/apps/desktop" });
+    const ctx = deriveExecutionRootContext({ workspace, thread });
+    expect(ctx?.executionPath).toBe("/wt/abcd1234/monorepo/apps/desktop");
+    expect(ctx?.executionRootKey).toBe("/wt/abcd1234/monorepo/apps/desktop");
+    expect(ctx?.rootKey).toBe("ws-1::wt::/wt/abcd1234/monorepo");
+  });
+
+  test("matches backend events strictly by workspaceId and execution root identity", () => {
+    const mainRoot = createExecutionRootTarget({
+      workspaceId: "ws-1",
+      workspacePath: "C:\\repos\\pamu",
+      worktreePath: null,
+    });
+    const wtRootA = createExecutionRootTarget({
+      workspaceId: "ws-1",
+      workspacePath: "C:\\repos\\pamu",
+      worktreePath: "C:\\wt\\a\\pamu",
+    });
+    const wtRootB = createExecutionRootTarget({
+      workspaceId: "ws-1",
+      workspacePath: "C:\\repos\\pamu",
+      worktreePath: "C:\\wt\\b\\pamu",
+    });
+
+    expect(
+      matchesExecutionRootEvent(mainRoot, {
+        workspaceId: "ws-1",
+        worktreePath: null,
+        executionRootKey: "c:\\repos\\pamu",
+      }),
+    ).toBe(true);
+    expect(
+      matchesExecutionRootEvent(mainRoot, {
+        workspaceId: "ws-1",
+        worktreePath: "C:\\wt\\a\\pamu",
+        executionRootKey: "c:\\wt\\a\\pamu",
+      }),
+    ).toBe(false);
+    expect(
+      matchesExecutionRootEvent(wtRootA, {
+        workspaceId: "ws-1",
+        worktreePath: "c:/wt/a/pamu/",
+        executionRootKey: "c:\\wt\\a\\pamu",
+      }),
+    ).toBe(true);
+    expect(
+      matchesExecutionRootEvent(wtRootA, {
+        workspaceId: "ws-1",
+        worktreePath: null,
+        executionRootKey: "c:\\repos\\pamu",
+      }),
+    ).toBe(false);
+    expect(
+      matchesExecutionRootEvent(wtRootA, {
+        workspaceId: "ws-1",
+        worktreePath: "C:\\wt\\b\\pamu",
+        executionRootKey: "c:\\wt\\b\\pamu",
+      }),
+    ).toBe(false);
+    expect(
+      matchesExecutionRootEvent(wtRootB, {
+        workspaceId: "ws-2",
+        worktreePath: "C:\\wt\\b\\pamu",
+        executionRootKey: "c:\\wt\\b\\pamu",
+      }),
+    ).toBe(false);
+  });
+});

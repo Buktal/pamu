@@ -1,0 +1,492 @@
+/**
+ * Headless state-machine tests for `createCheckpointRestoreDialogStore` covering preview loading
+ * with dirty-path collection, `turn` <-> `cumulative` scope switching with stale-response
+ * cancellation, conflict overwrite confirmation gating, dismissal locking during submit,
+ * workbench sync on success, TOCTOU automatic preview refresh, structured error retention with
+ * Pamu Error ID, and inline dual-mode diff loading/caching.
+ */
+import { describe, expect, test } from "bun:test";
+import type {
+  CheckpointDiffRequest,
+  CheckpointDiffResult,
+  CheckpointRestorePreview,
+  CheckpointRestorePreviewFile,
+  PreviewCheckpointRestoreRequest,
+  RestoreCheckpointRequest,
+  RestoreCheckpointResult,
+} from "@pamu/contracts";
+import { CommandFailure } from "@/agent/errors";
+import {
+  buildInlineDiffCacheKey,
+  createCheckpointRestoreDialogStore,
+} from "@/features/checkpoints/checkpointRestoreDialogStore";
+
+// Builds a minimal TurnCheckpointSummary fixture for controller tests.
+function makeCheckpoint() {
+  return {
+    turnId: "turn-1",
+    status: "ready" as const,
+    executionRoot: "/repo/pamu",
+    files: [
+      {
+        path: "src/safe.ts",
+        oldPath: null,
+        kind: "modified" as const,
+        additions: 2,
+        deletions: 1,
+        isBinary: false,
+        beforeBlob: "b1",
+        afterBlob: "b2",
+      },
+    ],
+    totalFiles: 1,
+    totalAdditions: 2,
+    totalDeletions: 1,
+    filesTruncated: false,
+    errorCode: null,
+    errorMessage: null,
+    restoredAt: null,
+    updatedAt: 1000,
+  };
+}
+
+// Builds a preview file row with sensible defaults.
+function makeFile(
+  overrides: Partial<CheckpointRestorePreviewFile>,
+): CheckpointRestorePreviewFile {
+  return {
+    path: "src/safe.ts",
+    oldPath: null,
+    kind: "modified",
+    classification: "safe",
+    defaultSelected: true,
+    additions: 2,
+    deletions: 1,
+    isBinary: false,
+    reason: null,
+    sourceTurnId: "turn-1",
+    ...overrides,
+  };
+}
+
+// Builds a CheckpointRestorePreview response.
+function makePreview(
+  files: CheckpointRestorePreviewFile[],
+  overrides: Partial<CheckpointRestorePreview> = {},
+): CheckpointRestorePreview {
+  return {
+    threadId: "thread-1",
+    turnId: "turn-1",
+    scope: "turn",
+    executionRoot: "/repo/pamu",
+    includedTurnIds: ["turn-1"],
+    files,
+    safeCount: files.filter((f) => f.classification === "safe").length,
+    externalModifiedCount: files.filter(
+      (f) => f.classification === "external_modified",
+    ).length,
+    unsavedInEditorCount: files.filter(
+      (f) => f.classification === "unsaved_in_editor",
+    ).length,
+    unavailableCount: files.filter((f) => f.classification === "unavailable")
+      .length,
+    canApply: true,
+    blockedReason: null,
+    ...overrides,
+  };
+}
+
+describe("checkpointRestoreDialogStore async controller", () => {
+  test("loads preview with current dirty paths, switches scope cleanly, and drops stale responses", async () => {
+    const previewRequests: PreviewCheckpointRestoreRequest[] = [];
+    let resolveFirst!: (value: CheckpointRestorePreview) => void;
+    let callCount = 0;
+
+    const store = createCheckpointRestoreDialogStore({
+      collectDirtyPaths: () => ["src/unsaved.ts"],
+      previewCheckpointRestore: (req) => {
+        previewRequests.push(req);
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise<CheckpointRestorePreview>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return Promise.resolve(
+          makePreview(
+            [
+              makeFile({ path: "src/safe.ts", classification: "safe" }),
+              makeFile({
+                path: "src/later.ts",
+                classification: "safe",
+                sourceTurnId: "turn-2",
+              }),
+              makeFile({
+                path: "src/unsaved.ts",
+                classification: "unsaved_in_editor",
+                defaultSelected: false,
+                reason: "unsaved_in_editor",
+              }),
+            ],
+            {
+              scope: "cumulative",
+              includedTurnIds: ["turn-1", "turn-2"],
+            },
+          ),
+        );
+      },
+      restoreCheckpoint: async () => {
+        throw new Error("unused");
+      },
+      getCheckpointDiff: async () => {
+        throw new Error("unused");
+      },
+      syncWorkbench: async () => {},
+    });
+
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+    });
+
+    const firstLoad = store.getState().loadPreview();
+    expect(store.getState().previewLoading).toBe(true);
+
+    // Switch to cumulative before the first `turn` preview resolves.
+    await store.getState().setScope("cumulative");
+    expect(store.getState().request?.scope).toBe("cumulative");
+    expect(store.getState().preview?.scope).toBe("cumulative");
+    expect([...store.getState().selectedPaths]).toEqual([
+      "src/safe.ts",
+      "src/later.ts",
+    ]);
+
+    // Late resolution of first `turn` request must be discarded.
+    resolveFirst(
+      makePreview([makeFile({ path: "src/stale.ts", classification: "safe" })]),
+    );
+    await firstLoad;
+
+    expect(store.getState().preview?.scope).toBe("cumulative");
+    expect([...store.getState().selectedPaths]).toEqual([
+      "src/safe.ts",
+      "src/later.ts",
+    ]);
+    expect(previewRequests).toEqual([
+      {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        scope: "turn",
+        unsavedPaths: ["src/unsaved.ts"],
+      },
+      {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        scope: "cumulative",
+        unsavedPaths: ["src/unsaved.ts"],
+      },
+    ]);
+  });
+
+  test("locks dismissal while submitting, sends allowOverwriteConflicts when conflicts confirmed, and syncs workbench on success", async () => {
+    const restoreCalls: RestoreCheckpointRequest[] = [];
+    const syncCalls: Array<{
+      executionRoot: string;
+      affectedPaths: readonly string[];
+      overwrittenUnsavedPaths?: readonly string[];
+    }> = [];
+    let resolveRestore!: (result: RestoreCheckpointResult) => void;
+
+    const previewData = makePreview([
+      makeFile({
+        path: "src/renamed.ts",
+        oldPath: "src/original.ts",
+        kind: "renamed",
+        classification: "safe",
+      }),
+      makeFile({
+        path: "src/unsaved.ts",
+        classification: "unsaved_in_editor",
+        defaultSelected: false,
+        reason: "unsaved_in_editor",
+      }),
+    ]);
+
+    const store = createCheckpointRestoreDialogStore({
+      collectDirtyPaths: () => ["src/unsaved.ts"],
+      previewCheckpointRestore: async () => previewData,
+      restoreCheckpoint: (req) => {
+        restoreCalls.push(req);
+        return new Promise<RestoreCheckpointResult>((resolve) => {
+          resolveRestore = resolve;
+        });
+      },
+      getCheckpointDiff: async () => {
+        throw new Error("unused");
+      },
+      syncWorkbench: async (params) => {
+        syncCalls.push(params);
+      },
+    });
+
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+    });
+    await store.getState().loadPreview();
+
+    // Check the unsaved conflict file -> submit blocked until overwrite confirmed.
+    store.getState().toggleFileSelection("src/unsaved.ts");
+    expect(await store.getState().submitRestore()).toBeNull();
+    expect(restoreCalls).toHaveLength(0);
+
+    // Confirm overwrite and submit.
+    store.getState().setConfirmOverwriteConflicts(true);
+    const submitPromise = store.getState().submitRestore();
+
+    expect(store.getState().submitting).toBe(true);
+    expect(store.getState().restoreInProgress).toBe(true);
+    // Dismissal must be locked while submitting.
+    store.getState().requestClose();
+    expect(store.getState().open).toBe(true);
+
+    resolveRestore({
+      txId: "tx-1",
+      threadId: "thread-1",
+      turnId: "turn-1",
+      scope: "turn",
+      status: "restored",
+      restoredPaths: ["src/renamed.ts", "src/unsaved.ts"],
+      skippedPaths: [],
+      restoredAt: 2000,
+    });
+    const result = await submitPromise;
+
+    expect(result?.txId).toBe("tx-1");
+    expect(store.getState().open).toBe(false);
+    expect(store.getState().submitting).toBe(false);
+    expect(store.getState().restoreInProgress).toBe(false);
+    expect(restoreCalls).toEqual([
+      {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        scope: "turn",
+        selectedPaths: ["src/renamed.ts", "src/unsaved.ts"],
+        allowOverwriteConflicts: true,
+        unsavedPaths: ["src/unsaved.ts"],
+      },
+    ]);
+    expect(syncCalls).toEqual([
+      {
+        executionRoot: "/repo/pamu",
+        affectedPaths: ["src/renamed.ts", "src/unsaved.ts", "src/original.ts"],
+        overwrittenUnsavedPaths: ["src/unsaved.ts"],
+      },
+    ]);
+  });
+
+  test("refreshes preview automatically on TOCTOU CheckpointConflictConfirmationRequired and retains modal state on generic failure", async () => {
+    let previewCall = 0;
+    let restoreCall = 0;
+    const store = createCheckpointRestoreDialogStore({
+      collectDirtyPaths: () => [],
+      previewCheckpointRestore: async () => {
+        previewCall += 1;
+        if (previewCall === 1) {
+          return makePreview([
+            makeFile({ path: "src/app.ts", classification: "safe" }),
+          ]);
+        }
+        return makePreview([
+          makeFile({
+            path: "src/app.ts",
+            classification: "external_modified",
+            defaultSelected: false,
+            reason: "modified_on_disk",
+          }),
+        ]);
+      },
+      restoreCheckpoint: async () => {
+        restoreCall += 1;
+        if (restoreCall === 1) {
+          throw new CommandFailure({
+            code: "checkpoint_conflict_confirmation_required",
+            errorId: "ERR-TOCTOU-1",
+            message: "conflict detected",
+          });
+        }
+        throw new CommandFailure({
+          code: "checkpoint_restore_failed",
+          errorId: "ERR-IO-42",
+          message: "permission denied",
+        });
+      },
+      getCheckpointDiff: async () => {
+        throw new Error("unused");
+      },
+      syncWorkbench: async () => {},
+    });
+
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+    });
+    await store.getState().loadPreview();
+    expect(store.getState().selectedPaths.has("src/app.ts")).toBe(true);
+
+    // First submit hits TOCTOU -> auto-refreshes preview, unchecks newly conflicted path, sets toctouRefreshed.
+    const toctouRes = await store.getState().submitRestore();
+    expect(toctouRes).toBeNull();
+    expect(store.getState().open).toBe(true);
+    expect(store.getState().toctouRefreshed).toBe(true);
+    expect(store.getState().submitError).toBeNull();
+    expect(previewCall).toBe(2);
+    expect(store.getState().preview?.externalModifiedCount).toBe(1);
+    expect(store.getState().selectedPaths.has("src/app.ts")).toBe(false);
+
+    // User opts into overwriting and retries -> hits generic failure with Pamu Error ID while keeping selection intact.
+    store.getState().toggleFileSelection("src/app.ts");
+    store.getState().setConfirmOverwriteConflicts(true);
+    const failRes = await store.getState().submitRestore();
+    expect(failRes).toBeNull();
+    expect(store.getState().open).toBe(true);
+    expect(store.getState().submitError?.errorId).toBe("ERR-IO-42");
+    expect(store.getState().selectedPaths.has("src/app.ts")).toBe(true);
+    expect(store.getState().confirmOverwriteConflicts).toBe(true);
+  });
+
+  test("loads, caches, and switches inline diff modes between restore_preview and turn", async () => {
+    const diffCalls: CheckpointDiffRequest[] = [];
+    const store = createCheckpointRestoreDialogStore({
+      collectDirtyPaths: () => [],
+      previewCheckpointRestore: async () =>
+        makePreview([makeFile({ path: "src/app.ts", classification: "safe" })]),
+      restoreCheckpoint: async () => {
+        throw new Error("unused");
+      },
+      getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => {
+        diffCalls.push(req);
+        return {
+          threadId: req.threadId,
+          turnId: req.turnId,
+          mode: req.mode,
+          path: req.path ?? null,
+          diff: `diff for ${req.mode}`,
+          truncated: false,
+          totalBytes: 16,
+        };
+      },
+      syncWorkbench: async () => {},
+    });
+
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+    });
+    await store.getState().loadPreview();
+
+    await store.getState().toggleExpandedDiffPath("src/app.ts");
+    expect(store.getState().expandedDiffPath).toBe("src/app.ts");
+    expect(store.getState().inlineDiffMode).toBe("restore_preview");
+    expect(diffCalls).toHaveLength(1);
+    expect(diffCalls[0]).toEqual({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      mode: "restore_preview",
+      scope: "turn",
+      path: "src/app.ts",
+    });
+
+    await store.getState().setInlineDiffMode("turn");
+    expect(diffCalls).toHaveLength(2);
+    expect(diffCalls[1]?.mode).toBe("turn");
+
+    // Switching back to cached mode does not refetch.
+    await store.getState().setInlineDiffMode("restore_preview");
+    expect(diffCalls).toHaveLength(2);
+
+    // Collapsing toggles off.
+    await store.getState().toggleExpandedDiffPath("src/app.ts");
+    expect(store.getState().expandedDiffPath).toBeNull();
+  });
+
+  test("passes cumulative scope and target turnId when inspecting later-turn file in inline turn diff mode", async () => {
+    const diffCalls: CheckpointDiffRequest[] = [];
+    const store = createCheckpointRestoreDialogStore({
+      collectDirtyPaths: () => [],
+      previewCheckpointRestore: async (req) =>
+        makePreview(
+          [
+            makeFile({ path: "src/turn1.ts", sourceTurnId: "turn-1" }),
+            makeFile({ path: "src/turn2.ts", sourceTurnId: "turn-2" }),
+          ],
+          {
+            scope: req.scope,
+            includedTurnIds:
+              req.scope === "cumulative" ? ["turn-1", "turn-2"] : ["turn-1"],
+          },
+        ),
+      restoreCheckpoint: async () => {
+        throw new Error("unused");
+      },
+      getCheckpointDiff: async (req): Promise<CheckpointDiffResult> => {
+        diffCalls.push(req);
+        return {
+          threadId: req.threadId,
+          turnId: req.turnId,
+          mode: req.mode,
+          path: req.path ?? null,
+          diff: `cumulative ${req.mode} diff for ${req.path}`,
+          truncated: false,
+          totalBytes: 32,
+        };
+      },
+      syncWorkbench: async () => {},
+    });
+
+    store.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: makeCheckpoint(),
+      executionRoot: "/repo/pamu",
+      scope: "cumulative",
+    });
+    await store.getState().loadPreview();
+
+    await store.getState().toggleExpandedDiffPath("src/turn2.ts");
+    await store.getState().setInlineDiffMode("turn");
+
+    expect(diffCalls).toEqual([
+      {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        mode: "restore_preview",
+        scope: "cumulative",
+        path: "src/turn2.ts",
+      },
+      {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        mode: "turn",
+        scope: "cumulative",
+        path: "src/turn2.ts",
+      },
+    ]);
+    const cacheKey = buildInlineDiffCacheKey(
+      "cumulative",
+      "turn",
+      "src/turn2.ts",
+    );
+    expect(store.getState().inlineDiffCache[cacheKey]?.diff).toBe(
+      "cumulative turn diff for src/turn2.ts",
+    );
+  });
+});

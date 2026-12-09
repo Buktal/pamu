@@ -1,0 +1,461 @@
+/**
+ * Unit tests for the shared workspace Git Zustand store (`workspaceGitStore`).
+ * Covers source switching, lazy diff loading with stale-generation cancellation,
+ * bounded LRU diff caching & `onGitChanged` invalidation, file/batch stage & unstage,
+ * write-lease busy read-only protection, and non-Git / git-unavailable states.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import type {
+  GitChangeEntry,
+  GitDiffResult,
+  GitDiffScope,
+  GitStatusSnapshot,
+} from "@pamu/contracts";
+import { MAX_CACHED_GIT_DIFFS } from "@/features/git/gitModel";
+import {
+  createWorkspaceGitStore,
+  type WorkspaceGitTransport,
+} from "@/features/git/workspaceGitStore";
+import { createWorkspaceWriteLeaseStore } from "@/features/git/writeLeaseStore";
+import { createExecutionRootTarget } from "@/lib/executionRoot";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "../../support/transportHarness";
+
+// Creates a main execution-root target fixture for Git store tests.
+function mainRoot(workspaceId: string) {
+  return createExecutionRootTarget({
+    workspaceId,
+    workspacePath: `/repo/${workspaceId}`,
+  });
+}
+
+// Creates a minimal GitChangeEntry fixture for store tests.
+function makeEntry(
+  overrides: Partial<GitChangeEntry> & Pick<GitChangeEntry, "path" | "kind">,
+): GitChangeEntry {
+  return {
+    workspaceRelativePath: overrides.path,
+    originalPath: null,
+    additions: 3,
+    deletions: 1,
+    isBinary: false,
+    staged: false,
+    conflicted: overrides.kind === "conflicted",
+    untracked: overrides.kind === "untracked",
+    ...overrides,
+  };
+}
+
+// Creates a minimal GitDiffResult fixture for store tests.
+function makeDiff(
+  path: string,
+  scope: GitDiffScope,
+  patchBody = "@@ -1 +1 @@\n-old\n+new\n",
+): GitDiffResult {
+  return {
+    path,
+    scope,
+    patch: `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${patchBody}`,
+    oldContent: "old\n",
+    newContent: "new\n",
+    isBinary: false,
+    truncated: false,
+    byteLength: 100,
+    limitBytes: 8 * 1024 * 1024,
+  };
+}
+
+// Builds a GitStatusSnapshot fixture from summary/entry overrides for scoped git transport stubs.
+function buildGitSnapshot(
+  workspaceId: string,
+  options?: {
+    summary?: Partial<GitStatusSnapshot["summary"]>;
+    unstaged?: GitChangeEntry[];
+    staged?: GitChangeEntry[];
+  },
+): GitStatusSnapshot {
+  const unstaged = options?.unstaged ?? [];
+  const staged = options?.staged ?? [];
+  return {
+    workspaceId,
+    worktreePath: null,
+    executionRootKey: "",
+    summary: {
+      available: true,
+      reason: null,
+      repoRoot: "/repo",
+      workspacePrefix: null,
+      currentBranch: "main",
+      detachedHead: false,
+      headOid: "abc",
+      upstreamBranch: null,
+      aheadCount: 0,
+      behindCount: 0,
+      defaultBranch: "main",
+      remotes: [],
+      dirty: unstaged.length > 0 || staged.length > 0,
+      unstagedCount: unstaged.length,
+      stagedCount: staged.length,
+      conflictedCount: unstaged.filter((e) => e.conflicted).length,
+      totalAdditions: [...unstaged, ...staged].reduce(
+        (sum, e) => sum + e.additions,
+        0,
+      ),
+      totalDeletions: [...unstaged, ...staged].reduce(
+        (sum, e) => sum + e.deletions,
+        0,
+      ),
+      userName: "Tester",
+      userEmail: "tester@pamu.local",
+      operationInProgress: null,
+      writeLeaseBusy: false,
+      ...options?.summary,
+    },
+    unstaged,
+    staged,
+  };
+}
+
+afterEach(() => {
+  resetTestTransports();
+});
+
+describe("workspaceGitStore", () => {
+  test("binds workspace, switches between unstaged and staged sources, and performs per-file & batch stage/unstage", async () => {
+    let unstaged: GitChangeEntry[] = [
+      makeEntry({ path: "src/a.ts", kind: "modified" }),
+      makeEntry({ path: "src/new.ts", kind: "untracked", untracked: true }),
+    ];
+    let staged: GitChangeEntry[] = [
+      makeEntry({ path: "src/staged.ts", kind: "added", staged: true }),
+    ];
+    const diffs: Record<string, GitDiffResult> = {
+      "unstaged:src/a.ts": makeDiff("src/a.ts", "unstaged"),
+      "unstaged:src/new.ts": makeDiff("src/new.ts", "unstaged"),
+      "staged:src/staged.ts": makeDiff("src/staged.ts", "staged"),
+    };
+
+    installTestTransports({
+      agent: {
+        getGitStatus: async (workspaceId) =>
+          buildGitSnapshot(workspaceId, { unstaged, staged }),
+        getGitDiff: async ({ path, scope }) =>
+          diffs[`${scope}:${path}`] ?? makeDiff(path, scope),
+        stageGitFiles: async ({ workspaceId, paths }) => {
+          const target =
+            paths.length === 0 ? unstaged.map((e) => e.path) : paths;
+          const moving = unstaged.filter((e) => target.includes(e.path));
+          unstaged = unstaged.filter((e) => !target.includes(e.path));
+          staged = [
+            ...staged,
+            ...moving.map((e) => ({ ...e, staged: true, untracked: false })),
+          ];
+          return buildGitSnapshot(workspaceId, { unstaged, staged });
+        },
+        unstageGitFiles: async ({ workspaceId, paths }) => {
+          const target = paths.length === 0 ? staged.map((e) => e.path) : paths;
+          const moving = staged.filter((e) => target.includes(e.path));
+          staged = staged.filter((e) => !target.includes(e.path));
+          unstaged = [
+            ...unstaged,
+            ...moving.map((e) => ({ ...e, staged: false })),
+          ];
+          return buildGitSnapshot(workspaceId, { unstaged, staged });
+        },
+      },
+    });
+
+    const store = createWorkspaceGitStore();
+    await store.getState().bindExecutionRoot(mainRoot("ws-1"));
+
+    expect(store.getState().status?.unstaged.length).toBe(2);
+    expect(store.getState().status?.staged.length).toBe(1);
+    expect(store.getState().activeSource).toBe("unstaged");
+    expect(store.getState().selectedPath).toBe("src/a.ts");
+    expect(store.getState().activeDiff?.path).toBe("src/a.ts");
+
+    // Stage single file src/a.ts -> moves from unstaged to staged and selects remaining unstaged file.
+    const stagedSingle = await store.getState().stageFiles(["src/a.ts"]);
+    expect(stagedSingle).toBe(true);
+    expect(store.getState().status?.unstaged.map((e) => e.path)).toEqual([
+      "src/new.ts",
+    ]);
+    expect(store.getState().status?.staged.map((e) => e.path)).toEqual([
+      "src/staged.ts",
+      "src/a.ts",
+    ]);
+    expect(store.getState().selectedPath).toBe("src/new.ts");
+
+    // Batch stage all remaining unstaged files.
+    const stagedAll = await store.getState().stageAll();
+    expect(stagedAll).toBe(true);
+    expect(store.getState().status?.unstaged.length).toBe(0);
+    expect(store.getState().status?.staged.length).toBe(3);
+
+    // Switch to staged view -> automatically selects first staged file and loads its diff.
+    await store.getState().setActiveSource("staged");
+    expect(store.getState().activeSource).toBe("staged");
+    expect(store.getState().selectedPath).toBe("src/staged.ts");
+    expect(store.getState().activeDiff?.scope).toBe("staged");
+
+    // Unstage one file then unstage all remaining staged files.
+    await store.getState().unstageFiles(["src/staged.ts"]);
+    expect(store.getState().status?.staged.length).toBe(2);
+    await store.getState().unstageAll();
+    expect(store.getState().status?.staged.length).toBe(0);
+    expect(store.getState().status?.unstaged.length).toBe(3);
+  });
+
+  test("cancels stale in-flight diff responses via generation token and invalidates cache on onGitChanged", async () => {
+    const slowDiff: { resolve: ((result: GitDiffResult) => void) | null } = {
+      resolve: null,
+    };
+    let diffFetchCount = 0;
+    let currentPatchVersion = "v1";
+
+    const snapshot: GitStatusSnapshot = {
+      workspaceId: "ws-1",
+      worktreePath: null,
+      executionRootKey: "",
+      summary: {
+        available: true,
+        reason: null,
+        repoRoot: "/repo",
+        workspacePrefix: null,
+        currentBranch: "main",
+        detachedHead: false,
+        headOid: "abc",
+        upstreamBranch: null,
+        aheadCount: 0,
+        behindCount: 0,
+        defaultBranch: "main",
+        remotes: [],
+        dirty: true,
+        unstagedCount: 2,
+        stagedCount: 0,
+        conflictedCount: 0,
+        totalAdditions: 2,
+        totalDeletions: 2,
+        userName: "Tester",
+        userEmail: "tester@pamu.local",
+        operationInProgress: null,
+        writeLeaseBusy: false,
+      },
+      unstaged: [
+        makeEntry({ path: "src/slow.ts", kind: "modified" }),
+        makeEntry({ path: "src/fast.ts", kind: "modified" }),
+      ],
+      staged: [],
+    };
+
+    const transport: WorkspaceGitTransport = {
+      getGitStatus: async () => snapshot,
+      getGitDiff: async ({ path, scope }) => {
+        diffFetchCount += 1;
+        if (path === "src/slow.ts" && !slowDiff.resolve) {
+          return new Promise<GitDiffResult>((resolve) => {
+            slowDiff.resolve = resolve;
+          });
+        }
+        return makeDiff(
+          path,
+          scope,
+          `@@ -1 +1 @@\n-old\n+${currentPatchVersion}-${path}\n`,
+        );
+      },
+      stageGitFiles: async () => snapshot,
+      unstageGitFiles: async () => snapshot,
+    };
+
+    const store = createWorkspaceGitStore(transport);
+    // Start binding (triggers slow diff load for src/slow.ts) without awaiting slow diff completion.
+    const bindPromise = store.getState().bindExecutionRoot(mainRoot("ws-1"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Rapidly switch selection to src/fast.ts while src/slow.ts is still in flight.
+    await store.getState().selectChange("src/fast.ts", "unstaged");
+    expect(store.getState().selectedPath).toBe("src/fast.ts");
+    expect(store.getState().activeDiff?.path).toBe("src/fast.ts");
+
+    // Resolve the stale slow diff late -> MUST be ignored!
+    slowDiff.resolve?.(
+      makeDiff("src/slow.ts", "unstaged", "@@ -1 +1 @@\n-old\n+stale\n"),
+    );
+    await bindPromise;
+    expect(store.getState().selectedPath).toBe("src/fast.ts");
+    expect(store.getState().activeDiff?.path).toBe("src/fast.ts");
+
+    // Re-selecting src/fast.ts in same revision hits cache (no extra fetch).
+    const countBeforeCacheHit = diffFetchCount;
+    await store.getState().selectChange("src/fast.ts", "unstaged");
+    expect(diffFetchCount).toBe(countBeforeCacheHit);
+
+    // External git change event bumps revision, invalidates diff cache, and reloads active diff.
+    currentPatchVersion = "v2";
+    const revisionBefore = store.getState().revision;
+    await store.getState().handleGitChangedEvent({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      executionRootKey: "",
+      repoRoot: "/repo",
+      currentBranch: "main",
+      detachedHead: false,
+      revision: 99,
+    });
+    expect(store.getState().revision).toBeGreaterThan(revisionBefore);
+    expect(store.getState().activeDiff?.patch).toContain("v2-src/fast.ts");
+  });
+
+  test("enforces bounded LRU diff cache capacity", async () => {
+    const entries = Array.from({ length: 6 }, (_, index) =>
+      makeEntry({ path: `src/file-${index}.ts`, kind: "modified" }),
+    );
+    const snapshot: GitStatusSnapshot = {
+      workspaceId: "ws-lru",
+      worktreePath: null,
+      executionRootKey: "",
+      summary: {
+        available: true,
+        reason: null,
+        repoRoot: "/repo",
+        workspacePrefix: null,
+        currentBranch: "main",
+        detachedHead: false,
+        headOid: "abc",
+        upstreamBranch: null,
+        aheadCount: 0,
+        behindCount: 0,
+        defaultBranch: "main",
+        remotes: [],
+        dirty: true,
+        unstagedCount: entries.length,
+        stagedCount: 0,
+        conflictedCount: 0,
+        totalAdditions: 6,
+        totalDeletions: 0,
+        userName: null,
+        userEmail: null,
+        operationInProgress: null,
+        writeLeaseBusy: false,
+      },
+      unstaged: entries,
+      staged: [],
+    };
+
+    const transport: WorkspaceGitTransport = {
+      getGitStatus: async () => snapshot,
+      getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
+      stageGitFiles: async () => snapshot,
+      unstageGitFiles: async () => snapshot,
+    };
+
+    const store = createWorkspaceGitStore(transport, 3);
+    await store.getState().bindExecutionRoot(mainRoot("ws-lru"));
+    for (const entry of entries) {
+      await store.getState().selectChange(entry.path, "unstaged");
+    }
+    expect(store.getState().diffCacheOrder.length).toBe(3);
+    expect(Object.keys(store.getState().diffCache).length).toBe(3);
+  });
+
+  test("allows read-only status & diff inspection while blocking stage/unstage under active write lease", async () => {
+    const busySnapshot = buildGitSnapshot("ws-busy", {
+      summary: { writeLeaseBusy: true },
+      unstaged: [makeEntry({ path: "src/app.ts", kind: "modified" })],
+    });
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => busySnapshot,
+        getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
+        stageGitFiles: async () => {
+          throw createCommandFailure(
+            "git_write_lease_busy",
+            "Active agent turn holds workspace write lease",
+          );
+        },
+      },
+    });
+
+    const writeLease = createWorkspaceWriteLeaseStore();
+    const store = createWorkspaceGitStore(
+      undefined,
+      MAX_CACHED_GIT_DIFFS,
+      writeLease,
+    );
+    await store.getState().bindExecutionRoot(mainRoot("ws-busy"));
+
+    // Read-only status and diff remain fully functional.
+    expect(store.getState().status?.summary.writeLeaseBusy).toBe(true);
+    expect(store.getState().isWriteLeaseBusy()).toBe(true);
+    expect(store.getState().activeDiff?.path).toBe("src/app.ts");
+
+    // Pre-flight stage is blocked without latching `mutationWriteLeaseBlocked` or losing diff.
+    const ok = await store.getState().stageFiles(["src/app.ts"]);
+    expect(ok).toBe(false);
+    expect(writeLease.getState().mutationWriteLeaseBlocked).toBe(false);
+    expect(store.getState().mutationError).toBeTruthy();
+    expect(store.getState().status?.unstaged.length).toBe(1);
+
+    // When host rejects a write with `git_write_lease_busy`, `mutationWriteLeaseBlocked` latches cleanly.
+    writeLease.getState().syncFromSnapshot(false);
+    expect(store.getState().isWriteLeaseBusy()).toBe(false);
+    const hostRejected = await store.getState().stageFiles(["src/app.ts"]);
+    expect(hostRejected).toBe(false);
+    expect(writeLease.getState().mutationWriteLeaseBlocked).toBe(true);
+    expect(store.getState().isWriteLeaseBusy()).toBe(true);
+  });
+
+  test("handles non-Git repository and git_unavailable statuses cleanly without diff fetches", async () => {
+    installTestTransports({
+      agent: {
+        getGitStatus: async (workspaceId) =>
+          buildGitSnapshot(workspaceId, {
+            summary: {
+              available: false,
+              reason:
+                workspaceId === "ws-no-git"
+                  ? "git_unavailable"
+                  : "not_repository",
+              repoRoot: null,
+              currentBranch: null,
+            },
+          }),
+      },
+    });
+    const store = createWorkspaceGitStore();
+    await store.getState().bindExecutionRoot(mainRoot("ws-plain"));
+    expect(store.getState().status?.summary.available).toBe(false);
+    expect(store.getState().status?.summary.reason).toBe("not_repository");
+    expect(store.getState().selectedPath).toBeNull();
+    expect(store.getState().activeDiff).toBeNull();
+
+    await store.getState().bindExecutionRoot(mainRoot("ws-no-git"));
+    expect(store.getState().status?.summary.reason).toBe("git_unavailable");
+  });
+
+  test("selects staged changes cleanly without coupling to shell side-pane state", async () => {
+    const navSnapshot = buildGitSnapshot("ws-nav", {
+      unstaged: [makeEntry({ path: "src/feature.ts", kind: "modified" })],
+      staged: [
+        makeEntry({ path: "src/staged.ts", kind: "added", staged: true }),
+      ],
+    });
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => navSnapshot,
+        getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
+      },
+    });
+    const store = createWorkspaceGitStore();
+    await store.getState().bindExecutionRoot(mainRoot("ws-nav"));
+
+    await store.getState().selectChange("src/staged.ts", "staged");
+    expect(store.getState().activeSource).toBe("staged");
+    expect(store.getState().selectedPath).toBe("src/staged.ts");
+    expect(store.getState().activeDiff?.scope).toBe("staged");
+  });
+});

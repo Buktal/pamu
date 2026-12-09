@@ -1,0 +1,461 @@
+/**
+ * Behavior tests for Model Picker Popover, search filtering, vision badges,
+ * Default fallback, failure + retry banner, discrete reasoning effort slider & Ctrl+T cycling,
+ * per-thread execution settings isolation, and post-submit provider seed inheritance.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import "@/i18n";
+import type {
+  ModelInfo,
+  ProviderCatalogSnapshot,
+  Thread,
+  ThreadSnapshot,
+} from "@pamu/contracts";
+import {
+  createThread,
+  fetchThreadSnapshot,
+  listProviderCatalog,
+  setThreadExecutionSettings,
+} from "@/agent/client";
+import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
+import {
+  ModelPickerContent,
+  ModelPickerPopover,
+} from "@/features/composer/catalog/ModelPickerPopover";
+import {
+  filterCatalogModels,
+  findSelectedCatalogModel,
+  getNextReasoningEffort,
+  matchesDefaultModelOption,
+  resolveEffectiveReasoningEffort,
+  resolveProviderSeedExecutionSettings,
+} from "@/features/composer/catalog/modelCatalogUtils";
+import {
+  buildProviderCatalogQueryKey,
+  clearRendererCatalogCache,
+} from "@/features/composer/catalog/useProviderCatalog";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "../../../support/transportHarness";
+
+const SAMPLE_MODELS: readonly ModelInfo[] = [
+  {
+    id: "claude-sonnet-4-6",
+    displayName: "Claude Sonnet 4.6",
+    description: "Balanced coding model",
+    supportsVision: true,
+    effortLevels: ["low", "medium", "high"],
+    defaultEffort: "medium",
+    contextWindow: null,
+  },
+  {
+    id: "claude-opus-4-6",
+    displayName: "Claude Opus 4.6",
+    description: "Deep reasoning flagship",
+    supportsVision: true,
+    effortLevels: ["low", "medium", "high", "max"],
+    defaultEffort: "high",
+    contextWindow: null,
+  },
+  {
+    id: "text-only-fast",
+    displayName: "Text Fast",
+    description: "Quick text model",
+    supportsVision: false,
+    effortLevels: [],
+    defaultEffort: null,
+    contextWindow: null,
+  },
+];
+
+afterEach(() => {
+  resetTestTransports();
+  clearRendererCatalogCache();
+});
+
+describe("modelCatalogUtils filtering, effort resolution, cycling, and seed inheritance", () => {
+  test("filters models across display name, id, and description while matching default fallback", () => {
+    expect(filterCatalogModels(SAMPLE_MODELS, "")).toHaveLength(3);
+    expect(filterCatalogModels(SAMPLE_MODELS, "opus").map((m) => m.id)).toEqual(
+      ["claude-opus-4-6"],
+    );
+    expect(
+      filterCatalogModels(SAMPLE_MODELS, "balanced").map((m) => m.id),
+    ).toEqual(["claude-sonnet-4-6"]);
+    expect(matchesDefaultModelOption("", "默认（沿用 CLI 配置）")).toBe(true);
+    expect(matchesDefaultModelOption("默认", "默认（沿用 CLI 配置）")).toBe(
+      true,
+    );
+    expect(matchesDefaultModelOption("default", "默认（沿用 CLI 配置）")).toBe(
+      true,
+    );
+    expect(matchesDefaultModelOption("opus", "默认（沿用 CLI 配置）")).toBe(
+      false,
+    );
+  });
+
+  test("resolves effective effort and cycles cleanly for Ctrl+T only when 2+ effort levels exist", () => {
+    const opus = findSelectedCatalogModel(SAMPLE_MODELS, "claude-opus-4-6");
+    expect(resolveEffectiveReasoningEffort(opus, null)).toBe("high");
+    expect(getNextReasoningEffort(opus, "high")).toBe("max");
+    expect(getNextReasoningEffort(opus, "max")).toBe("low");
+    expect(getNextReasoningEffort(opus, "low")).toBe("medium");
+
+    const textOnly = findSelectedCatalogModel(SAMPLE_MODELS, "text-only-fast");
+    expect(resolveEffectiveReasoningEffort(textOnly, "high")).toBeNull();
+    expect(getNextReasoningEffort(textOnly, "high")).toBeNull();
+    expect(getNextReasoningEffort(null, "high")).toBeNull();
+  });
+
+  test("resolves per-provider seed execution defaults only after persistence without cross-provider bleed", () => {
+    expect(
+      resolveProviderSeedExecutionSettings(DEFAULT_DESKTOP_SETTINGS, "claude"),
+    ).toEqual({
+      permissionMode: "read_only",
+      modelId: null,
+      reasoningEffort: null,
+    });
+
+    const saved = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
+      providerDefaults: {
+        provider: "claude",
+        lastPermissionMode: "auto_edit",
+        lastModelId: "claude-opus-4-6",
+        lastReasoningEffort: "max",
+      },
+    });
+    expect(resolveProviderSeedExecutionSettings(saved, "claude")).toEqual({
+      permissionMode: "auto_edit",
+      modelId: "claude-opus-4-6",
+      reasoningEffort: "max",
+    });
+    expect(resolveProviderSeedExecutionSettings(saved, "codex")).toEqual({
+      permissionMode: "read_only",
+      modelId: null,
+      reasoningEffort: null,
+    });
+  });
+});
+
+describe("per-thread model & effort isolation and catalog client transport", () => {
+  test("isolates model and reasoning effort updates to the target thread without mutating other threads", async () => {
+    const threads = new Map<string, Thread>();
+    let seqId = 0;
+
+    installTestTransports({
+      agent: {
+        createThread: async (input) => {
+          seqId += 1;
+          const thread: Thread = {
+            id: `thread-${seqId}`,
+            workspaceId: "ws-1",
+            workspace: input.workspace,
+            worktreePath: input.worktreePath ?? null,
+            worktreeBranch: input.worktreeBranch ?? null,
+            executionRootAvailable: true,
+            provider: input.provider,
+            instanceId: input.provider.instanceId ?? input.provider.provider,
+            instanceDisplayName: "Claude Code",
+            instanceAccentColor: null,
+            instanceDeleted: false,
+            title: null,
+            titleLocked: false,
+            nativeSession: null,
+            activeBindingId: null,
+            bindingCount: 1,
+            forkedFromThreadId: null,
+            forkedFromTurnId: null,
+            forkedFromTurnOrdinal: null,
+            importedFromNative: false,
+            importSourceProvider: null,
+            importHistoryTruncated: false,
+            importedAt: null,
+            contextUsage: null,
+            contextUsagePending: false,
+            permissionMode: input.permissionMode ?? "read_only",
+            modelId: input.modelId ?? null,
+            reasoningEffort: input.reasoningEffort ?? null,
+            pinnedAt: null,
+            archivedAt: null,
+            createdAt: 1_000,
+            updatedAt: 1_000,
+          };
+          threads.set(thread.id, thread);
+          return thread;
+        },
+        setThreadExecutionSettings: async (patch) => {
+          const current = threads.get(patch.threadId);
+          if (!current) throw new Error(`missing thread ${patch.threadId}`);
+          const next: Thread = {
+            ...current,
+            modelId:
+              patch.modelId !== undefined ? patch.modelId : current.modelId,
+            reasoningEffort:
+              patch.reasoningEffort !== undefined
+                ? patch.reasoningEffort
+                : current.reasoningEffort,
+          };
+          threads.set(next.id, next);
+          return next;
+        },
+        fetchThreadSnapshot: async (threadId): Promise<ThreadSnapshot> => {
+          const thread = threads.get(threadId);
+          if (!thread) throw new Error(`missing thread ${threadId}`);
+          return {
+            thread,
+            seq: 1,
+            turns: [],
+            requests: [],
+            plan: null,
+            capabilities: null,
+            subagents: [],
+            subagentTotalCount: 0,
+            olderCursor: null,
+            hasMoreHistory: false,
+            totalTurnCount: 0,
+          };
+        },
+      },
+    });
+
+    const provider = {
+      provider: "claude",
+      executablePath: null,
+      serverUrl: null,
+    };
+    const threadA = await createThread({
+      workspace: "/repo",
+      provider,
+      modelId: "claude-sonnet-4-6",
+      reasoningEffort: "medium",
+    });
+    const threadB = await createThread({
+      workspace: "/repo",
+      provider,
+      modelId: "claude-sonnet-4-6",
+      reasoningEffort: "medium",
+    });
+
+    await setThreadExecutionSettings({
+      threadId: threadA.id,
+      modelId: "claude-opus-4-6",
+      reasoningEffort: "max",
+    });
+    expect((await fetchThreadSnapshot(threadA.id)).thread.modelId).toBe(
+      "claude-opus-4-6",
+    );
+    expect((await fetchThreadSnapshot(threadA.id)).thread.reasoningEffort).toBe(
+      "max",
+    );
+    expect((await fetchThreadSnapshot(threadB.id)).thread.modelId).toBe(
+      "claude-sonnet-4-6",
+    );
+    expect((await fetchThreadSnapshot(threadB.id)).thread.reasoningEffort).toBe(
+      "medium",
+    );
+
+    // Clearing modelId to null resets strictly threadA to Default (use CLI config).
+    await setThreadExecutionSettings({
+      threadId: threadA.id,
+      modelId: null,
+      reasoningEffort: null,
+    });
+    expect((await fetchThreadSnapshot(threadA.id)).thread.modelId).toBeNull();
+    expect(
+      (await fetchThreadSnapshot(threadA.id)).thread.reasoningEffort,
+    ).toBeNull();
+  });
+
+  test("serves provider catalog and supports error/retry refresh responses", async () => {
+    let mode: "seeded" | "fetcher" = "seeded";
+    let calls = 0;
+
+    installTestTransports({
+      agent: {
+        listProviderCatalog: async ({ forceRefresh }) => {
+          if (mode === "seeded") {
+            return {
+              models: [...SAMPLE_MODELS],
+              slashCommands: [],
+              fetchedAt: 123,
+              stale: false,
+              error: null,
+            };
+          }
+          calls += 1;
+          return {
+            models: [...SAMPLE_MODELS],
+            slashCommands: [],
+            fetchedAt: 123,
+            stale: !forceRefresh,
+            error: forceRefresh ? null : "CLI unavailable",
+          };
+        },
+      },
+    });
+
+    const snap = await listProviderCatalog({
+      settings: { provider: "claude", executablePath: null, serverUrl: null },
+      workspacePath: "/repo",
+    });
+    expect(snap.models.map((m) => m.id)).toEqual([
+      "claude-sonnet-4-6",
+      "claude-opus-4-6",
+      "text-only-fast",
+    ]);
+
+    mode = "fetcher";
+    const errored = await listProviderCatalog({
+      settings: { provider: "claude", executablePath: null, serverUrl: null },
+      workspacePath: "/repo",
+      forceRefresh: false,
+    });
+    expect(errored.error).toBe("CLI unavailable");
+    const retried = await listProviderCatalog({
+      settings: { provider: "claude", executablePath: null, serverUrl: null },
+      workspacePath: "/repo",
+      forceRefresh: true,
+    });
+    expect(retried.error).toBeNull();
+    expect(calls).toBe(2);
+  });
+});
+
+describe("ModelPickerContent & ModelPickerPopover rendering", () => {
+  test("renders default fallback, vision badges, search box, error retry banner, and discrete effort slider", () => {
+    const snapshot: ProviderCatalogSnapshot = {
+      models: [...SAMPLE_MODELS],
+      slashCommands: [],
+      fetchedAt: 1_000,
+      stale: true,
+      error: "Failed to refresh CLI catalog",
+    };
+    const html = renderToStaticMarkup(
+      createElement(ModelPickerContent, {
+        providerLabel: "Claude Code",
+        snapshot,
+        isLoading: false,
+        isRefreshing: false,
+        modelId: "claude-opus-4-6",
+        reasoningEffort: "max",
+        effortShortcutLabel: "Ctrl+T",
+        onSelectModel: () => {},
+        onSelectEffort: () => {},
+        onRefresh: () => {},
+      }),
+    );
+
+    expect(html).toContain('data-testid="model-picker-search"');
+    expect(html).toContain('data-slot="input-group"');
+    expect(html).toContain('data-testid="model-picker-refresh"');
+    expect(html).toContain('data-testid="model-picker-error"');
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('data-testid="model-picker-retry"');
+    expect(html).toContain('data-testid="model-option-default"');
+    expect(html).toContain('data-testid="model-option-claude-opus-4-6"');
+    expect(html).toContain('data-testid="model-vision-badge"');
+    expect(html).toContain('data-testid="reasoning-effort-section"');
+    expect(html).toContain('data-testid="reasoning-effort-slider"');
+    expect(html).toContain('data-slot="slider"');
+    expect(html).toContain("aria-valuetext=");
+    // Single-element array value must render exactly one slider thumb (never Base UI's 2-thumb range fallback).
+    expect(html.match(/data-slot="slider-thumb"/g)).toHaveLength(1);
+    expect(html).toContain("Ctrl+T");
+  });
+
+  test("omits reasoning effort slider when selected model has no effort levels or Default is selected", () => {
+    const snapshot: ProviderCatalogSnapshot = {
+      models: [...SAMPLE_MODELS],
+      slashCommands: [],
+      fetchedAt: 1_000,
+      stale: false,
+      error: null,
+    };
+    const defaultHtml = renderToStaticMarkup(
+      createElement(ModelPickerContent, {
+        providerLabel: "Claude Code",
+        snapshot,
+        isLoading: false,
+        isRefreshing: false,
+        modelId: null,
+        reasoningEffort: null,
+        effortShortcutLabel: "Ctrl+T",
+        onSelectModel: () => {},
+        onSelectEffort: () => {},
+        onRefresh: () => {},
+      }),
+    );
+    expect(defaultHtml).not.toContain('data-testid="reasoning-effort-slider"');
+    expect(defaultHtml).toContain('data-testid="model-option-default"');
+
+    const triggerHtml = renderToStaticMarkup(
+      createElement(ModelPickerPopover, {
+        providerSettings: {
+          provider: "claude",
+          executablePath: null,
+          serverUrl: null,
+        },
+        providerLabel: "Claude Code",
+        workspacePath: "/repo",
+        modelId: null,
+        reasoningEffort: null,
+        onChange: () => {},
+      }),
+    );
+    expect(triggerHtml).toContain('data-testid="model-picker-trigger"');
+    expect(triggerHtml).toContain('data-model-id="default"');
+  });
+
+  test("catalog query keys isolate distinct instances of the same driver and driverConfig changes", () => {
+    const keyWork = buildProviderCatalogQueryKey(
+      {
+        provider: "claude",
+        instanceId: "claude-work",
+        executablePath: null,
+        serverUrl: null,
+        driverConfig: {
+          driver: "claude",
+          binaryPath: null,
+          homePath: "/profiles/work",
+          customModels: [],
+        },
+      },
+      "/repo",
+    );
+    const keyPersonal = buildProviderCatalogQueryKey(
+      {
+        provider: "claude",
+        instanceId: "claude-personal",
+        executablePath: null,
+        serverUrl: null,
+        driverConfig: {
+          driver: "claude",
+          binaryPath: null,
+          homePath: "/profiles/work",
+          customModels: [],
+        },
+      },
+      "/repo",
+    );
+    const keyWorkChanged = buildProviderCatalogQueryKey(
+      {
+        provider: "claude",
+        instanceId: "claude-work",
+        executablePath: null,
+        serverUrl: null,
+        driverConfig: {
+          driver: "claude",
+          binaryPath: null,
+          homePath: "/profiles/work-v2",
+          customModels: [],
+        },
+      },
+      "/repo",
+    );
+    expect(keyWork).not.toEqual(keyPersonal);
+    expect(keyWork).not.toEqual(keyWorkChanged);
+  });
+});

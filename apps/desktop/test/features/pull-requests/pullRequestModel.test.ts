@@ -1,0 +1,288 @@
+/**
+ * Unit tests for pure pull-request domain projection helpers (`pullRequestModel.ts`):
+ * state/draft badge mapping, review decision & reviewer verdict badges, grouped CI check
+ * ordering/collapsing, unavailable-reason recovery guidance, and create-PR submit guards.
+ */
+import { describe, expect, test } from "bun:test";
+import {
+  PR_CACHE_TTL_MS,
+  type PreparePullRequestResult,
+  type PullRequestCheck,
+  type PullRequestSnapshot,
+  type PullRequestUnavailableReason,
+} from "@pamu/contracts";
+import {
+  evaluatePullRequestCreateGuard,
+  formatPullRequestBranchRange,
+  groupPullRequestChecks,
+  resolveCheckStatusMeta,
+  resolveChecksStateMeta,
+  resolvePullRequestStateMeta,
+  resolveReviewDecisionMeta,
+  resolveReviewerStateMeta,
+  resolveUnavailableGuidance,
+} from "@/features/pull-requests";
+import i18n from "@/i18n";
+
+// Builds a minimal PullRequestCheck fixture for grouping and status tests.
+function makeCheck(
+  overrides: Partial<PullRequestCheck> &
+    Pick<PullRequestCheck, "name" | "status" | "group">,
+): PullRequestCheck {
+  return {
+    workflowName: null,
+    description: null,
+    detailsUrl: "https://github.com/Buktal/pamu/actions/runs/1",
+    isRequired: false,
+    startedAt: null,
+    completedAt: null,
+    ...overrides,
+  };
+}
+
+// Builds a baseline ready PreparePullRequestResult fixture for guard tests.
+function makePrepareResult(
+  overrides: Partial<PreparePullRequestResult> = {},
+): PreparePullRequestResult {
+  return {
+    ready: true,
+    unavailableReason: null,
+    message: null,
+    forgeKind: "github",
+    host: "github.com",
+    repositoryKey: "Buktal/pamu",
+    headBranch: "feat/pr-panel",
+    defaultBaseBranch: "main",
+    branchPushed: true,
+    aheadCount: 0,
+    behindCount: 0,
+    headEqualsBase: false,
+    existingPullRequest: null,
+    suggestedTitle: "feat: add PR review panel",
+    suggestedBody: "",
+    compareUrl: "https://github.com/Buktal/pamu/compare/main...feat/pr-panel",
+    ghVersion: "2.65.0",
+    ghAccount: "Buktal",
+    ...overrides,
+  };
+}
+
+// Builds a minimal PullRequestSnapshot fixture for guard tests.
+function makePr(
+  overrides: Partial<PullRequestSnapshot> = {},
+): PullRequestSnapshot {
+  return {
+    host: "github.com",
+    repositoryKey: "Buktal/pamu",
+    number: 114,
+    url: "https://github.com/Buktal/pamu/pull/114",
+    title: "feat: PR UI",
+    state: "open",
+    isDraft: false,
+    headBranch: "feat/pr-panel",
+    baseBranch: "main",
+    authorLogin: "Buktal",
+    reviewDecision: "review_required",
+    reviewers: [],
+    checksState: "pending",
+    checks: [],
+    mergeability: "mergeable",
+    mergeStateStatus: "CLEAN",
+    additions: 100,
+    deletions: 12,
+    changedFiles: 6,
+    updatedAt: "2026-12-03T10:00:00Z",
+    fetchedAt: 1700000000,
+    ...overrides,
+  };
+}
+
+describe("pullRequestModel", () => {
+  test("consumes the Rust-sourced 60-second PR cache TTL constant from @pamu/contracts", () => {
+    expect(PR_CACHE_TTL_MS).toBe(60_000);
+  });
+
+  test("maps PR lifecycle states and draft flag to semantic badge tones and valid i18n keys", () => {
+    const open = resolvePullRequestStateMeta("open", false);
+    const openDraft = resolvePullRequestStateMeta("open", true);
+    const draft = resolvePullRequestStateMeta("draft", true);
+    const merged = resolvePullRequestStateMeta("merged", false);
+    const closed = resolvePullRequestStateMeta("closed", false);
+
+    expect(open.tone).toBe("success");
+    expect(openDraft.tone).toBe("neutral");
+    expect(draft.tone).toBe("neutral");
+    expect(merged.tone).toBe("info");
+    expect(closed.tone).toBe("destructive");
+
+    for (const meta of [open, openDraft, draft, merged, closed]) {
+      expect(i18n.exists(meta.labelKey)).toBe(true);
+    }
+  });
+
+  test("maps review decisions, reviewer verdicts, and CI check states to semantic tones", () => {
+    expect(resolveReviewDecisionMeta("approved").tone).toBe("success");
+    expect(resolveReviewDecisionMeta("changes_requested").tone).toBe(
+      "destructive",
+    );
+    expect(resolveReviewDecisionMeta("review_required").tone).toBe("warning");
+    expect(resolveReviewDecisionMeta("none").tone).toBe("neutral");
+
+    expect(resolveReviewerStateMeta("approved").tone).toBe("success");
+    expect(resolveReviewerStateMeta("changes_requested").tone).toBe(
+      "destructive",
+    );
+    expect(resolveReviewerStateMeta("pending").tone).toBe("warning");
+    expect(resolveReviewerStateMeta("commented").tone).toBe("info");
+    expect(resolveReviewerStateMeta("dismissed").tone).toBe("neutral");
+
+    expect(resolveChecksStateMeta("passing").tone).toBe("success");
+    expect(resolveChecksStateMeta("failing").tone).toBe("destructive");
+    expect(resolveChecksStateMeta("pending").tone).toBe("warning");
+    expect(resolveChecksStateMeta("none").tone).toBe("neutral");
+
+    expect(resolveCheckStatusMeta("failure").tone).toBe("destructive");
+    expect(resolveCheckStatusMeta("action_required").tone).toBe("warning");
+    expect(resolveCheckStatusMeta("in_progress").tone).toBe("warning");
+    expect(resolveCheckStatusMeta("success").tone).toBe("success");
+    expect(resolveCheckStatusMeta("skipped").tone).toBe("neutral");
+  });
+
+  test("groups CI checks into attention, running, and collapsible completed with deterministic priority order", () => {
+    const checks: PullRequestCheck[] = [
+      makeCheck({ name: "lint", status: "success", group: "completed" }),
+      makeCheck({ name: "build", status: "queued", group: "running" }),
+      makeCheck({
+        name: "cancel-job",
+        status: "cancelled",
+        group: "attention",
+      }),
+      makeCheck({
+        name: "unit-tests",
+        status: "failure",
+        group: "attention",
+        isRequired: true,
+      }),
+      makeCheck({ name: "e2e", status: "in_progress", group: "running" }),
+      makeCheck({ name: "docs", status: "skipped", group: "completed" }),
+    ];
+
+    const grouped = groupPullRequestChecks(checks);
+    expect(grouped.attention.map((c) => c.name)).toEqual([
+      "unit-tests",
+      "cancel-job",
+    ]);
+    expect(grouped.running.map((c) => c.name)).toEqual(["e2e", "build"]);
+    expect(grouped.completed.map((c) => c.name)).toEqual(["lint", "docs"]);
+    expect(grouped.totalCount).toBe(6);
+    expect(grouped.attentionCount).toBe(2);
+    expect(grouped.runningCount).toBe(2);
+    expect(grouped.completedCount).toBe(2);
+    expect(grouped.canCollapseCompleted).toBe(true);
+  });
+
+  test("provides actionable recovery guidance and local CLI commands for every unavailable reason", () => {
+    const reasons: PullRequestUnavailableReason[] = [
+      "gh_not_installed",
+      "gh_unauthenticated",
+      "gh_permission_denied",
+      "unsupported_host",
+      "no_remote",
+      "detached_head",
+      "not_repository",
+      "gh_timeout",
+      "gh_failed",
+    ];
+
+    for (const reason of reasons) {
+      const guidance = resolveUnavailableGuidance(reason, "github.com");
+      expect(i18n.exists(guidance.titleKey)).toBe(true);
+      expect(i18n.exists(guidance.descriptionKey)).toBe(true);
+    }
+
+    const enterpriseAuth = resolveUnavailableGuidance(
+      "gh_unauthenticated",
+      "github.corp.example",
+    );
+    expect(enterpriseAuth.commandHint).toContain(
+      "--hostname github.corp.example",
+    );
+    expect(enterpriseAuth.canRecheck).toBe(true);
+
+    const unsupported = resolveUnavailableGuidance(
+      "unsupported_host",
+      "gitlab.com",
+    );
+    expect(unsupported.showCompareLink).toBe(true);
+  });
+
+  test("evaluates create-PR submit guard across all blocking and ready states", () => {
+    expect(
+      evaluatePullRequestCreateGuard({
+        prepare: makePrepareResult(),
+        baseBranch: "main",
+        title: "feat: PR UI",
+        preparing: false,
+        creating: false,
+      }),
+    ).toEqual({ canSubmit: true, blockReason: null });
+
+    expect(
+      evaluatePullRequestCreateGuard({
+        prepare: makePrepareResult({ existingPullRequest: makePr() }),
+        baseBranch: "main",
+        title: "feat: PR UI",
+        preparing: false,
+        creating: false,
+      }),
+    ).toEqual({ canSubmit: false, blockReason: "existing_pr" });
+
+    expect(
+      evaluatePullRequestCreateGuard({
+        prepare: makePrepareResult({ branchPushed: false, ready: false }),
+        baseBranch: "main",
+        title: "feat: PR UI",
+        preparing: false,
+        creating: false,
+      }),
+    ).toEqual({ canSubmit: false, blockReason: "branch_not_pushed" });
+
+    expect(
+      evaluatePullRequestCreateGuard({
+        prepare: makePrepareResult({
+          headBranch: "main",
+          headEqualsBase: true,
+        }),
+        baseBranch: "main",
+        title: "feat: PR UI",
+        preparing: false,
+        creating: false,
+      }),
+    ).toEqual({ canSubmit: false, blockReason: "head_equals_base" });
+
+    // Dynamic base-branch edit matching headBranch also blocks immediately.
+    expect(
+      evaluatePullRequestCreateGuard({
+        prepare: makePrepareResult({ headBranch: "feat/pr-panel" }),
+        baseBranch: "feat/pr-panel",
+        title: "feat: PR UI",
+        preparing: false,
+        creating: false,
+      }),
+    ).toEqual({ canSubmit: false, blockReason: "head_equals_base" });
+
+    expect(
+      evaluatePullRequestCreateGuard({
+        prepare: makePrepareResult(),
+        baseBranch: "main",
+        title: "   ",
+        preparing: false,
+        creating: false,
+      }),
+    ).toEqual({ canSubmit: false, blockReason: "empty_title" });
+
+    expect(formatPullRequestBranchRange("feat/pr-panel", "main")).toBe(
+      "feat/pr-panel → main",
+    );
+  });
+});

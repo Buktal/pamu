@@ -1,0 +1,354 @@
+/**
+ * Static-markup unit tests for `GitPullRequestDialogBody`, covering pre-flight loading/error,
+ * existing open PR continuation (preventing duplicates), `gh` CLI/auth/permission blockers,
+ * non-GitHub `unsupported_host` honest downgrade with compare URL, unpushed/ahead "Push branch first"
+ * continuation, `head == base` blocking, Draft PR form, permission-denied retry, and success states.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import type {
+  CreatePullRequestResult,
+  PreparePullRequestResult,
+  PullRequestSnapshot,
+} from "@pamu/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import { Dialog } from "@/components/ui/dialog";
+import {
+  GitPullRequestDialogBody,
+  type GitPullRequestDialogBodyProps,
+} from "@/features/pull-requests";
+import i18n from "@/i18n";
+
+const NOOP = () => {};
+
+// Builds a baseline PullRequestSnapshot fixture.
+function makePr(
+  overrides: Partial<PullRequestSnapshot> = {},
+): PullRequestSnapshot {
+  return {
+    host: "github.com",
+    repositoryKey: "Buktal/pamu",
+    number: 114,
+    url: "https://github.com/Buktal/pamu/pull/114",
+    title: "feat: PR dialog and review panel",
+    state: "open",
+    isDraft: false,
+    headBranch: "feat/pr-panel",
+    baseBranch: "feat/git-remote-delivery",
+    authorLogin: "Buktal",
+    reviewDecision: "approved",
+    reviewers: [],
+    checksState: "passing",
+    checks: [],
+    mergeability: "mergeable",
+    mergeStateStatus: "CLEAN",
+    additions: 320,
+    deletions: 45,
+    changedFiles: 12,
+    updatedAt: "2026-12-03T10:00:00Z",
+    fetchedAt: 1_700_000_000_000,
+    ...overrides,
+  };
+}
+
+// Builds a baseline PreparePullRequestResult fixture.
+function makePrepare(
+  overrides: Partial<PreparePullRequestResult> = {},
+): PreparePullRequestResult {
+  return {
+    ready: true,
+    unavailableReason: null,
+    message: null,
+    forgeKind: "github",
+    host: "github.com",
+    repositoryKey: "Buktal/pamu",
+    headBranch: "feat/pr-panel",
+    defaultBaseBranch: "feat/git-remote-delivery",
+    branchPushed: true,
+    aheadCount: 0,
+    behindCount: 0,
+    headEqualsBase: false,
+    existingPullRequest: null,
+    suggestedTitle: "feat: add pull request UI",
+    suggestedBody: "Summary of changes",
+    compareUrl:
+      "https://github.com/Buktal/pamu/compare/feat/git-remote-delivery...feat/pr-panel",
+    ghVersion: "2.65.0",
+    ghAccount: "Buktal",
+    ...overrides,
+  };
+}
+
+// Builds default props for `GitPullRequestDialogBody` with targeted overrides.
+function makeProps(
+  overrides: Partial<GitPullRequestDialogBodyProps> = {},
+): GitPullRequestDialogBodyProps {
+  return {
+    preparing: false,
+    prepareResult: makePrepare(),
+    prepareError: null,
+    prepareErrorId: null,
+    baseBranch: "feat/git-remote-delivery",
+    title: "feat: add pull request UI",
+    body: "Summary of changes",
+    draft: false,
+    creating: false,
+    createResult: null,
+    createError: null,
+    createErrorCode: null,
+    createErrorId: null,
+    onBaseBranchChange: NOOP,
+    onTitleChange: NOOP,
+    onBodyChange: NOOP,
+    onDraftChange: NOOP,
+    onRecheck: NOOP,
+    onPushBranchFirst: NOOP,
+    onSubmit: NOOP,
+    onViewStatus: NOOP,
+    onOpenInBrowser: NOOP,
+    onClose: NOOP,
+    ...overrides,
+  };
+}
+
+// Renders `GitPullRequestDialogBody` inside I18nextProvider and Dialog root.
+async function renderDialog(
+  locale: "zh-CN" | "en-US",
+  props: GitPullRequestDialogBodyProps,
+): Promise<string> {
+  await i18n.changeLanguage(locale);
+  return renderToStaticMarkup(
+    createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(GitPullRequestDialogBody, props),
+      ),
+    ),
+  );
+}
+
+// Extracts the opening `<button ...>` tag for a given `data-testid`.
+function extractButtonTag(html: string, testId: string): string {
+  const match = html.match(
+    new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`),
+  );
+  if (!match) {
+    throw new Error(`Expected button with data-testid="${testId}"`);
+  }
+  return match[0];
+}
+
+afterEach(async () => {
+  await i18n.changeLanguage("zh-CN");
+});
+
+describe("GitPullRequestDialogBody", () => {
+  test("renders existing open PR continuation card without duplicate create form", async () => {
+    const existingPr = makePr({
+      number: 248,
+      title: "feat: existing delivery PR",
+      reviewDecision: "changes_requested",
+      checksState: "failing",
+    });
+    const html = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({ existingPullRequest: existingPr }),
+      }),
+    );
+
+    expect(html).toContain('data-testid="pr-existing-card"');
+    expect(html).toContain("#248");
+    expect(html).toContain("feat: existing delivery PR");
+    expect(html).toContain(i18n.t("pullRequests.reviewChangesRequested"));
+    expect(html).toContain(i18n.t("pullRequests.checksFailing"));
+    expect(html).toContain('data-testid="pr-existing-view-status"');
+    expect(html).toContain('data-testid="pr-existing-open-browser"');
+    expect(html).not.toContain('data-testid="pr-create-submit"');
+  });
+
+  test("renders gh_not_installed, gh_unauthenticated, gh_permission_denied with Re-check, and unsupported_host downgrade with compare URL", async () => {
+    const ghNotInstalledHtml = await renderDialog(
+      "zh-CN",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          unavailableReason: "gh_not_installed",
+        }),
+      }),
+    );
+    expect(ghNotInstalledHtml).toContain('data-testid="pr-unavailable-alert"');
+    expect(ghNotInstalledHtml).toContain("gh --version");
+    expect(ghNotInstalledHtml).toContain('data-testid="pr-recheck-action"');
+
+    const unauthHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          unavailableReason: "gh_unauthenticated",
+          host: "github.com",
+        }),
+      }),
+    );
+    expect(unauthHtml).toContain("gh auth login");
+    expect(unauthHtml).toContain('data-testid="pr-recheck-action"');
+
+    const permHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          unavailableReason: "gh_permission_denied",
+        }),
+      }),
+    );
+    expect(permHtml).toContain("gh auth refresh -s repo");
+    expect(permHtml).toContain('data-testid="pr-recheck-action"');
+
+    const unsupportedHtml = await renderDialog(
+      "zh-CN",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          unavailableReason: "unsupported_host",
+          forgeKind: "gitlab",
+          host: "gitlab.com",
+          compareUrl: "https://gitlab.com/org/repo/-/compare/main...feat",
+        }),
+      }),
+    );
+    expect(unsupportedHtml).toContain('data-testid="pr-unsupported-host"');
+    expect(unsupportedHtml).toContain('data-testid="pr-open-compare-url"');
+    expect(unsupportedHtml).not.toContain('data-testid="pr-create-submit"');
+  });
+
+  test("renders one-click Push branch first when unpushed or ahead, and blocks when head equals base", async () => {
+    const unpushedHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          branchPushed: false,
+          aheadCount: 2,
+        }),
+      }),
+    );
+    expect(unpushedHtml).toContain('data-testid="pr-branch-not-pushed-alert"');
+    expect(unpushedHtml).toContain('data-testid="pr-push-first-action"');
+    expect(extractButtonTag(unpushedHtml, "pr-create-submit")).toContain(
+      'disabled=""',
+    );
+
+    const aheadHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: true,
+          branchPushed: true,
+          aheadCount: 3,
+        }),
+      }),
+    );
+    expect(aheadHtml).toContain('data-testid="pr-branch-ahead-alert"');
+    expect(aheadHtml).toContain('data-testid="pr-push-first-action"');
+    expect(extractButtonTag(aheadHtml, "pr-create-submit")).not.toContain(
+      'disabled=""',
+    );
+
+    const headEqBaseHtml = await renderDialog(
+      "zh-CN",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: false,
+          headBranch: "main",
+          defaultBaseBranch: "main",
+          headEqualsBase: true,
+        }),
+        baseBranch: "main",
+      }),
+    );
+    expect(headEqBaseHtml).toContain('data-testid="pr-head-equals-base-alert"');
+    expect(extractButtonTag(headEqBaseHtml, "pr-create-submit")).toContain(
+      'disabled=""',
+    );
+  });
+
+  test("surfaces behindCount > 0 with warning-surface banner and sync/push guidance in zh-CN and en-US (S2)", async () => {
+    const enBehindHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: true,
+          branchPushed: true,
+          aheadCount: 0,
+          behindCount: 4,
+        }),
+      }),
+    );
+    expect(enBehindHtml).toContain('data-testid="pr-branch-behind-alert"');
+    expect(enBehindHtml).toContain("bg-warning-surface");
+    expect(enBehindHtml).toContain("text-warning-surface-foreground");
+    expect(enBehindHtml).toContain(
+      i18n.t("pullRequests.branchBehindTitle", { count: 4 }),
+    );
+    expect(enBehindHtml).toContain(
+      i18n.t("pullRequests.branchBehindDescription"),
+    );
+    expect(enBehindHtml).toContain('data-testid="pr-behind-push-action"');
+
+    const zhBehindHtml = await renderDialog(
+      "zh-CN",
+      makeProps({
+        prepareResult: makePrepare({
+          ready: true,
+          branchPushed: true,
+          aheadCount: 0,
+          behindCount: 2,
+        }),
+      }),
+    );
+    expect(zhBehindHtml).toContain('data-testid="pr-branch-behind-alert"');
+    expect(zhBehindHtml).toContain(
+      i18n.t("pullRequests.branchBehindTitle", { count: 2 }),
+    );
+  });
+
+  test("renders Draft create form, permission-denied retry/recheck, and post-create success actions", async () => {
+    const draftFormHtml = await renderDialog(
+      "en-US",
+      makeProps({
+        draft: true,
+        createError: "Insufficient GitHub permissions",
+        createErrorCode: "pull_request_permission_denied",
+        createErrorId: "err-pr-403",
+      }),
+    );
+    expect(draftFormHtml).toContain('data-testid="pr-base-branch-input"');
+    expect(draftFormHtml).toContain("feat/git-remote-delivery");
+    expect(draftFormHtml).toContain('data-testid="pr-title-input"');
+    expect(draftFormHtml).toContain('data-testid="pr-body-input"');
+    expect(draftFormHtml).toContain('data-testid="pr-draft-switch"');
+    expect(draftFormHtml).toContain('data-testid="pr-create-error"');
+    expect(draftFormHtml).toContain("err-pr-403");
+    expect(draftFormHtml).toContain('data-testid="pr-error-recheck-action"');
+    expect(draftFormHtml).toContain(i18n.t("pullRequests.createDraftAction"));
+
+    const successResult: CreatePullRequestResult = {
+      outcome: "created",
+      pullRequest: makePr({ number: 309, isDraft: true, state: "draft" }),
+    };
+    const successHtml = await renderDialog(
+      "zh-CN",
+      makeProps({ createResult: successResult }),
+    );
+    expect(successHtml).toContain('data-testid="pr-create-success"');
+    expect(successHtml).toContain("#309");
+    expect(successHtml).toContain('data-testid="pr-success-view-status"');
+    expect(successHtml).toContain('data-testid="pr-success-open-browser"');
+  });
+});

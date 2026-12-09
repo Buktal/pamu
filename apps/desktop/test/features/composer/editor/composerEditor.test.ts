@@ -1,0 +1,650 @@
+/**
+ * Behavior tests for Lexical rich-token editor, `@` trigger (CJK prefix + email exemption),
+ * virtualized token popover, workspace drag-drop, atomic `WorkspaceReferenceNode` Markdown serialization,
+ * pre-submit invalid-reference blocking, bounded in-memory rich drafts, hide-not-unmount composer, and
+ * UserMessageRow reference rendering with Mod+F search highlighting.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  createEditor,
+} from "lexical";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import "@/i18n";
+import type { Thread, WorkspaceReference } from "@pamu/contracts";
+import { ComposerTokenPopover } from "@/features/composer/editor/ComposerTokenPopover";
+import {
+  buildInvalidReferenceIssueMap,
+  buildWorkspaceReferenceMarkdown,
+  workspaceReferenceIssueMessageKey,
+} from "@/features/composer/editor/referenceMarkdown";
+import {
+  createActiveTokenSnapshot,
+  extractActiveMentionTrigger,
+  getComposerTriggerSignature,
+  getTokenReplacementRange,
+  getWrappedPopoverIndex,
+  reconcileActiveTokenSnapshot,
+  resolveDroppedWorkspacePaths,
+  shouldFreezeTriggerWhileComposing,
+  shouldSubmitComposerEnter,
+} from "@/features/composer/editor/tokenTriggers";
+import { validateReferencesBeforeSubmit } from "@/features/composer/editor/validateReferencesBeforeSubmit";
+import {
+  $applyWorkspaceReferenceIssues,
+  $collectWorkspaceReferenceNodes,
+  $collectWorkspaceReferences,
+  $createWorkspaceReferenceNode,
+  $getComposerPromptMarkdown,
+  WorkspaceReferenceNode,
+} from "@/features/composer/editor/WorkspaceReferenceNode";
+import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
+import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
+import {
+  buildTimelineRows,
+  findTimelineMatches,
+} from "@/features/threads/timeline/timelineModel";
+import { UserMessageRow } from "@/features/threads/turn/TurnMessageRows";
+import { isImeComposing } from "@/lib/shortcuts";
+import {
+  MAX_THREAD_DRAFT_BYTES,
+  MAX_THREAD_DRAFTS,
+  useDraftStore,
+  utf8ByteLength,
+} from "@/state";
+import {
+  installTestTransports,
+  resetTestTransports,
+} from "../../../support/transportHarness";
+
+// Creates a headless Lexical editor registered with WorkspaceReferenceNode for deterministic unit tests.
+function createHeadlessComposerEditor() {
+  return createEditor({
+    namespace: "pamu-composer-test",
+    nodes: [WorkspaceReferenceNode],
+    onError: (error) => {
+      throw error;
+    },
+  });
+}
+
+// Resets scoped transport overrides and ephemeral shell drafts between test cases.
+function cleanupTestState() {
+  resetTestTransports();
+  const state = useDraftStore.getState();
+  const ids = new Set([
+    ...Object.keys(state.threadDrafts),
+    ...Object.keys(state.threadRichDrafts),
+    ...Object.keys(state.threadDraftTruncated),
+    ...Object.keys(state.threadSendErrors),
+  ]);
+  for (const id of ids) {
+    useDraftStore.getState().clearThreadEphemeralState(id);
+  }
+}
+
+afterEach(() => {
+  cleanupTestState();
+});
+
+describe("@ trigger extraction, CJK prefix, email exemption, IME safety, and keyboard navigation", () => {
+  test("triggers at line start, after whitespace, and after CJK characters while exempting email addresses", () => {
+    expect(extractActiveMentionTrigger("@")).toEqual({
+      trigger: "@",
+      query: "",
+    });
+    expect(extractActiveMentionTrigger("@src/main.rs")).toEqual({
+      trigger: "@",
+      query: "src/main.rs",
+    });
+    expect(extractActiveMentionTrigger("inspect @App.tsx")).toEqual({
+      trigger: "@",
+      query: "App.tsx",
+    });
+    expect(extractActiveMentionTrigger("请查看@README.md")).toEqual({
+      trigger: "@",
+      query: "README.md",
+    });
+    expect(extractActiveMentionTrigger("看看，@core/src/lib.rs")).toEqual({
+      trigger: "@",
+      query: "core/src/lib.rs",
+    });
+    expect(extractActiveMentionTrigger("检查@")).toEqual({
+      trigger: "@",
+      query: "",
+    });
+
+    // Email addresses must NEVER trigger `@` mention completion.
+    expect(extractActiveMentionTrigger("foo@example.com")).toBeNull();
+    expect(extractActiveMentionTrigger("user.name+tag@company.io")).toBeNull();
+    expect(extractActiveMentionTrigger("contact dev_1@test.org")).toBeNull();
+    expect(extractActiveMentionTrigger("a-b@sub")).toBeNull();
+  });
+
+  test("preserves active token across selection-only caret moves, tracks Escape signature, and wraps arrow navigation", () => {
+    const initial = createActiveTokenSnapshot({
+      cursorOffset: 9,
+      nodeKey: "n1",
+      text: "open @src/app",
+      textBeforeCursor: "open @src",
+    });
+    expect(initial).toMatchObject({
+      trigger: "@",
+      query: "src",
+      tokenStart: 5,
+      tokenEnd: 9,
+    });
+
+    // Moving caret left inside `@src` without mutating text keeps the snapshot stable.
+    const reconciled = reconcileActiveTokenSnapshot(
+      initial,
+      {
+        cursorOffset: 7,
+        nodeKey: "n1",
+        text: "open @src/app",
+        textBeforeCursor: "open @s",
+      },
+      true,
+    );
+    expect(reconciled).toBe(initial);
+    expect(
+      getTokenReplacementRange(reconciled, {
+        cursorOffset: 7,
+        nodeKey: "n1",
+        text: "open @src/app",
+        textBeforeCursor: "open @s",
+      }),
+    ).toEqual({ start: 5, end: 9 });
+
+    // Escape dismissal signature stays identical until query or token position changes.
+    const sig1 = getComposerTriggerSignature(initial);
+    const changed = createActiveTokenSnapshot({
+      cursorOffset: 10,
+      nodeKey: "n1",
+      text: "open @src/",
+      textBeforeCursor: "open @src/",
+    });
+    expect(sig1).not.toBe(getComposerTriggerSignature(changed));
+
+    // Wrap-around ArrowUp / ArrowDown navigation.
+    expect(getWrappedPopoverIndex(0, -1, 4)).toBe(3);
+    expect(getWrappedPopoverIndex(3, 1, 4)).toBe(0);
+    expect(getWrappedPopoverIndex(1, 1, 4)).toBe(2);
+  });
+
+  test("protects CJK IME composition from Enter submit and @ popover recalculation", () => {
+    expect(shouldFreezeTriggerWhileComposing(true)).toBe(true);
+    expect(shouldFreezeTriggerWhileComposing(false)).toBe(false);
+
+    expect(
+      isImeComposing({
+        isComposing: false,
+        keyCode: 229,
+      } as KeyboardEvent),
+    ).toBe(true);
+    expect(
+      isImeComposing({
+        isComposing: true,
+        keyCode: 13,
+      } as KeyboardEvent),
+    ).toBe(true);
+
+    expect(
+      shouldSubmitComposerEnter({
+        isComposing: true,
+        popoverOpen: false,
+        hasContent: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSubmitComposerEnter({
+        isComposing: false,
+        popoverOpen: true,
+        hasContent: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSubmitComposerEnter({
+        shiftKey: true,
+        isComposing: false,
+        popoverOpen: false,
+        hasContent: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSubmitComposerEnter({
+        isComposing: false,
+        popoverOpen: false,
+        hasContent: true,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("WorkspaceReferenceNode, workspace drag-drop, and pre-submit invalid-reference blocking", () => {
+  test("serializes atomic WorkspaceReferenceNode to clean Markdown relative links and round-trips JSON", () => {
+    const editor = createHeadlessComposerEditor();
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        const paragraph = $createParagraphNode();
+        paragraph.append(
+          $createTextNode("Review "),
+          $createWorkspaceReferenceNode({
+            relativePath: "src/main.rs",
+            label: "main.rs",
+            kind: "file",
+          }),
+          $createTextNode(" and "),
+          $createWorkspaceReferenceNode({
+            relativePath: "core/src",
+            label: "src",
+            kind: "directory",
+          }),
+        );
+        root.append(paragraph);
+      },
+      { discrete: true },
+    );
+
+    let markdown = "";
+    let refs: WorkspaceReference[] = [];
+    editor.getEditorState().read(() => {
+      markdown = $getComposerPromptMarkdown();
+      refs = $collectWorkspaceReferences();
+    });
+
+    expect(markdown).toBe(
+      "Review [main.rs](./src/main.rs) and [src](./core/src/)",
+    );
+    expect(refs).toEqual([
+      { relativePath: "src/main.rs", label: "main.rs", kind: "file" },
+      { relativePath: "core/src", label: "src", kind: "directory" },
+    ]);
+
+    // Round-trip serialized Lexical state JSON (used by pure in-memory per-thread drafts).
+    const serialized = JSON.stringify(editor.getEditorState().toJSON());
+    const restoredEditor = createHeadlessComposerEditor();
+    restoredEditor.setEditorState(restoredEditor.parseEditorState(serialized));
+    restoredEditor.getEditorState().read(() => {
+      expect($getComposerPromptMarkdown()).toBe(markdown);
+      expect($collectWorkspaceReferences()).toEqual(refs);
+    });
+  });
+
+  test("resolves in-workspace dropped paths (Windows, POSIX, file:// URI) and ignores external or .git paths", () => {
+    const winDropped = resolveDroppedWorkspacePaths(
+      [
+        "d:\\project\\pamu\\src\\App.tsx",
+        "file:///D:/Project/Pamu/core/src/",
+        "D:\\OtherRepo\\secret.txt",
+        "D:\\Project\\Pamu\\.git\\HEAD",
+      ],
+      "D:\\Project\\Pamu",
+    );
+    expect(winDropped).toEqual([
+      { relativePath: "src/App.tsx", label: "App.tsx", kind: "file" },
+      { relativePath: "core/src", label: "src", kind: "directory" },
+    ]);
+
+    const posixDropped = resolveDroppedWorkspacePaths(
+      ["/repo/README.md", "/etc/passwd"],
+      "/repo",
+    );
+    expect(posixDropped).toEqual([
+      { relativePath: "README.md", label: "README.md", kind: "file" },
+    ]);
+  });
+
+  test("blocks submit on missing/out_of_workspace/unreadable refs, unblocks after one-click remove, and ignores plain-text @", async () => {
+    installTestTransports({
+      agent: {
+        validateWorkspaceReferences: async ({ references }) =>
+          references.map((reference) => {
+            if (reference.relativePath === "src/valid.ts") {
+              return {
+                relativePath: reference.relativePath,
+                valid: true,
+                kind: reference.kind,
+                issue: null,
+              };
+            }
+            if (reference.relativePath === "src/locked.ts") {
+              return {
+                relativePath: reference.relativePath,
+                valid: false,
+                kind: null,
+                issue: "unreadable",
+              };
+            }
+            return {
+              relativePath: reference.relativePath,
+              valid: false,
+              kind: null,
+              issue: "missing",
+            };
+          }),
+      },
+    });
+
+    const editor = createHeadlessComposerEditor();
+    editor.update(
+      () => {
+        const root = $getRoot();
+        root.clear();
+        const paragraph = $createParagraphNode();
+        paragraph.append(
+          $createTextNode("Check "),
+          $createWorkspaceReferenceNode({
+            relativePath: "src/valid.ts",
+            label: "valid.ts",
+            kind: "file",
+          }),
+          $createTextNode(" "),
+          $createWorkspaceReferenceNode({
+            relativePath: "src/deleted.ts",
+            label: "deleted.ts",
+            kind: "file",
+          }),
+          $createTextNode(" "),
+          $createWorkspaceReferenceNode({
+            relativePath: "src/locked.ts",
+            label: "locked.ts",
+            kind: "file",
+          }),
+        );
+        root.append(paragraph);
+      },
+      { discrete: true },
+    );
+
+    const collectRefs = () => {
+      let refs: WorkspaceReference[] = [];
+      editor.getEditorState().read(() => {
+        refs = $collectWorkspaceReferences();
+      });
+      return refs;
+    };
+
+    const applyValidations = (
+      validations: Parameters<typeof buildInvalidReferenceIssueMap>[0],
+    ) => {
+      let count = 0;
+      editor.update(
+        () => {
+          count = $applyWorkspaceReferenceIssues(
+            buildInvalidReferenceIssueMap(validations),
+          );
+        },
+        { discrete: true },
+      );
+      return count;
+    };
+
+    const blocked = await validateReferencesBeforeSubmit({
+      workspaceId: "ws-editor-test",
+      references: collectRefs(),
+      applyValidations,
+    });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      expect(blocked.invalidCount).toBe(2);
+    }
+
+    // Verify exact per-node invalid issues were applied in-place inside Lexical.
+    editor.getEditorState().read(() => {
+      const nodes = $collectWorkspaceReferenceNodes();
+      expect(nodes[0]?.getInvalidIssue()).toBeNull();
+      expect(nodes[1]?.getInvalidIssue()).toBe("missing");
+      expect(nodes[2]?.getInvalidIssue()).toBe("unreadable");
+    });
+
+    // Simulate clicking the one-click `×` remove button on the two invalid reference chips.
+    editor.update(
+      () => {
+        for (const node of $collectWorkspaceReferenceNodes()) {
+          if (node.getInvalidIssue() !== null) {
+            node.remove();
+          }
+        }
+      },
+      { discrete: true },
+    );
+
+    const unblocked = await validateReferencesBeforeSubmit({
+      workspaceId: "ws-editor-test",
+      references: collectRefs(),
+      applyValidations,
+    });
+    expect(unblocked.ok).toBe(true);
+    if (unblocked.ok) {
+      expect(unblocked.references).toEqual([
+        { relativePath: "src/valid.ts", label: "valid.ts", kind: "file" },
+      ]);
+    }
+
+    // Plain-text `@everyone`, emails, and `@decorator` have no structured references and never block submit.
+    const plainOnly = await validateReferencesBeforeSubmit({
+      workspaceId: "ws-editor-test",
+      references: [],
+      applyValidations,
+    });
+    expect(plainOnly).toEqual({ ok: true, references: [] });
+
+    expect(workspaceReferenceIssueMessageKey("missing")).toBe(
+      "composer.refIssueMissing",
+    );
+    expect(workspaceReferenceIssueMessageKey("out_of_workspace")).toBe(
+      "composer.refIssueOutOfWorkspace",
+    );
+    expect(workspaceReferenceIssueMessageKey("unreadable")).toBe(
+      "composer.refIssueUnreadable",
+    );
+    expect(
+      buildWorkspaceReferenceMarkdown({
+        relativePath: "src/app.ts",
+        label: "app.ts",
+        kind: "file",
+      }),
+    ).toBe("[app.ts](./src/app.ts)");
+  });
+});
+
+describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and UserMessageRow", () => {
+  test("preserves rich Lexical drafts within 64-thread LRU and 256 KiB cap and cleans up on send/archive/delete", () => {
+    const sampleRef: WorkspaceReference = {
+      relativePath: "src/main.rs",
+      label: "main.rs",
+      kind: "file",
+    };
+
+    for (let i = 1; i <= MAX_THREAD_DRAFTS; i += 1) {
+      useDraftStore.getState().setThreadDraft(`rich-${i}`, `Prompt ${i}`, {
+        editorStateJson: JSON.stringify({ id: i }),
+        references: [sampleRef],
+      });
+    }
+    // Refresh rich-1 so rich-2 becomes the LRU eviction candidate on the 65th thread.
+    useDraftStore.getState().setThreadDraft("rich-1", "Updated 1", {
+      editorStateJson: JSON.stringify({ id: "1-updated" }),
+      references: [sampleRef],
+    });
+    useDraftStore
+      .getState()
+      .setThreadDraft(`rich-${MAX_THREAD_DRAFTS + 1}`, "Prompt 65", {
+        editorStateJson: JSON.stringify({ id: 65 }),
+        references: [sampleRef],
+      });
+
+    const state = useDraftStore.getState();
+    expect(Object.keys(state.threadRichDrafts)).toHaveLength(MAX_THREAD_DRAFTS);
+    expect(state.threadRichDrafts["rich-1"]?.references).toEqual([sampleRef]);
+    expect(state.threadRichDrafts["rich-2"]).toBeUndefined();
+
+    // Over-256 KiB draft truncates text and drops oversized rich JSON to honor the memory cap.
+    const oversized = "x".repeat(MAX_THREAD_DRAFT_BYTES + 64);
+    useDraftStore.getState().setThreadDraft("cap-rich", oversized, {
+      editorStateJson: oversized,
+      references: [sampleRef],
+    });
+    expect(
+      utf8ByteLength(useDraftStore.getState().threadDrafts["cap-rich"] ?? ""),
+    ).toBe(MAX_THREAD_DRAFT_BYTES);
+    expect(
+      useDraftStore.getState().threadRichDrafts["cap-rich"],
+    ).toBeUndefined();
+    expect(useDraftStore.getState().threadDraftTruncated["cap-rich"]).toBe(
+      true,
+    );
+
+    // Archive/delete cleanup removes rich draft immediately.
+    useDraftStore.getState().clearThreadEphemeralState("rich-1");
+    expect(useDraftStore.getState().threadRichDrafts["rich-1"]).toBeUndefined();
+  });
+
+  test("hides ThreadComposerArea via CSS hidden instead of unmounting when InteractionDock is active", () => {
+    const thread: Thread = {
+      id: "thread-1",
+      workspaceId: "ws-1",
+      workspace: "/repo",
+      worktreePath: null,
+      worktreeBranch: null,
+      executionRootAvailable: true,
+      provider: { provider: "codex", executablePath: null, serverUrl: null },
+      instanceId: "codex",
+      instanceDisplayName: "Codex",
+      instanceAccentColor: null,
+      instanceDeleted: false,
+      title: "Approval test",
+      titleLocked: false,
+      nativeSession: null,
+      activeBindingId: null,
+      bindingCount: 1,
+      forkedFromThreadId: null,
+      forkedFromTurnId: null,
+      forkedFromTurnOrdinal: null,
+      importedFromNative: false,
+      importSourceProvider: null,
+      importHistoryTruncated: false,
+      importedAt: null,
+      contextUsage: null,
+      contextUsagePending: false,
+      permissionMode: "ask",
+      modelId: null,
+      reasoningEffort: null,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const html = renderToStaticMarkup(
+      createElement(ThreadComposerArea, {
+        thread,
+        workspacePath: "/repo",
+        providerLabel: "Codex",
+        activity: deriveThreadActivity({
+          isArchived: false,
+          isInstanceDeleted: false,
+          activeTurn: null,
+          hasPendingInteraction: true,
+          hasPendingRecovery: false,
+          quotaReadOnly: false,
+          workspaceMissing: false,
+          exitSettling: false,
+          isSubmitting: false,
+          isConfirmingRecovery: false,
+          isInterrupting: false,
+          latestTurnId: null,
+          retriedFailedTurnId: null,
+          hasSubmitContent: true,
+          attachmentsCanSubmit: true,
+        }),
+        isRestoringArchive: false,
+        exitSettling: false,
+        isSubmitting: false,
+        permissionModeUpdating: false,
+        draft: "Keep my unsent draft intact",
+        draftTruncated: false,
+        sendError: null,
+        canRestoreArchived: false,
+        onRestoreArchived: () => {},
+        onOpenArchiveSettings: () => {},
+        onPermissionModeChange: () => {},
+        onDraftChange: () => {},
+        onDismissDraftTruncated: () => {},
+        onDismissSendError: () => {},
+        onInterrupt: () => {},
+        onSend: () => {},
+      }),
+    );
+    expect(html).toContain('data-testid="thread-composer-area"');
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain("hidden");
+    expect(html).toContain('data-testid="composer-editor-container"');
+  });
+
+  test("renders ComposerTokenPopover and UserMessageRow with validated references and Mod+F search highlight", () => {
+    const popoverHtml = renderToStaticMarkup(
+      createElement(ComposerTokenPopover, {
+        open: true,
+        trigger: "@",
+        title: "Workspace files",
+        items: [],
+        selectedIndex: 0,
+        emptyText: "No matches",
+        onSelect: () => {},
+      }),
+    );
+    expect(popoverHtml).toContain('data-testid="composer-token-popover"');
+    expect(popoverHtml).toContain('data-trigger="@"');
+    expect(popoverHtml).toContain("No matches");
+
+    const rows = buildTimelineRows([
+      {
+        id: "turn-ref-1",
+        kind: "standard",
+        ordinal: 1,
+        instanceId: null,
+        provider: null,
+        bindingId: null,
+        prompt: "Inspect [main.rs](./src/main.rs)",
+        response: "Looks good",
+        status: "completed",
+        permissionMode: "read_only",
+        attachments: [],
+        references: [
+          { relativePath: "src/main.rs", label: "main.rs", kind: "file" },
+        ],
+        queue: null,
+        error: null,
+        items: [],
+        failure: null,
+        startedAt: 1,
+        completedAt: 2,
+      },
+    ]);
+    const matches = findTimelineMatches(rows, "main.rs");
+    expect(matches.length).toBeGreaterThan(0);
+
+    const userRow = rows[0];
+    expect(userRow?.kind).toBe("user");
+    if (userRow?.kind === "user") {
+      const userHtml = renderToStaticMarkup(
+        createElement(UserMessageRow, {
+          text: userRow.text,
+          references: userRow.references,
+          searchQuery: "main.rs",
+          matches,
+          activeMatchIndex: 0,
+        }),
+      );
+      expect(userHtml).toContain('data-testid="user-message-references"');
+      expect(userHtml).toContain('data-workspace-ref="src/main.rs"');
+      expect(userHtml).toContain("<mark");
+    }
+  });
+});

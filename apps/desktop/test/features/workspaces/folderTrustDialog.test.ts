@@ -1,0 +1,180 @@
+/**
+ * Layer 1 acceptance tests for the "Trust this folder?" confirmation modal.
+ * Verifies full physical path rendering, Cancel-first default focus, global Enter blocking,
+ * cancel-never-registers guarantee, and confirm-never-persists/never-grants-extension-trust boundary.
+ */
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { Workspace } from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Dialog } from "@/components/ui/dialog";
+import {
+  FolderTrustDialogBody,
+  handleFolderTrustKeyDown,
+  openWorkspaceWithPicker,
+  useFolderTrustStore,
+} from "@/features/workspaces";
+import { resetAppStateForTests } from "../../support/resetAppState";
+import { installTestTransports } from "../../support/transportHarness";
+
+function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: "ws-trust-1",
+    name: "stranger-repo",
+    path: "D:/Projects/untrusted/very-long-nested-folder/stranger-repo",
+    available: true,
+    isGitRepo: true,
+    gitBranch: "main",
+    lastOpenedAt: 1,
+    ...overrides,
+  };
+}
+
+describe("FolderTrustDialog (Layer 1 untrusted workspace confirmation)", () => {
+  beforeEach(() => {
+    resetAppStateForTests();
+  });
+
+  test("renders full physical path in monospace scrollable box with Cancel as default focus", () => {
+    const fullPath =
+      "D:/Users/dev/untrusted-repos/organization/deeply/nested/project-with-mcp";
+    const html = renderToStaticMarkup(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(FolderTrustDialogBody, {
+          folderPath: fullPath,
+          onCancel: () => {},
+          onConfirm: () => {},
+        }),
+      ),
+    );
+
+    expect(html).toContain('data-testid="folder-trust-path"');
+    expect(html).toContain(fullPath);
+    expect(html).toContain("font-mono");
+    expect(html).toContain("overflow-auto");
+    expect(html).toContain('data-testid="folder-trust-cancel"');
+    expect(html).toContain('data-default-focus="true"');
+    expect(html).toContain('data-testid="folder-trust-confirm"');
+    // Confirm button must NOT carry default-focus marker.
+    const confirmIdx = html.indexOf('data-testid="folder-trust-confirm"');
+    const confirmSlice = html.slice(
+      Math.max(0, confirmIdx - 120),
+      confirmIdx + 120,
+    );
+    expect(confirmSlice).not.toContain('data-default-focus="true"');
+  });
+
+  test("blocks global Enter key unless focus is explicitly on an action button", () => {
+    let prevented = false;
+    const blocked = handleFolderTrustKeyDown({
+      key: "Enter",
+      target: {
+        tagName: "DIV",
+        getAttribute: () => null,
+      } as unknown as EventTarget,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    expect(blocked).toBe(true);
+    expect(prevented).toBe(true);
+
+    let confirmPrevented = false;
+    const allowedOnConfirm = handleFolderTrustKeyDown({
+      key: "Enter",
+      target: {
+        tagName: "BUTTON",
+        getAttribute: (name: string) =>
+          name === "data-folder-trust-action" ? "confirm" : null,
+      } as unknown as EventTarget,
+      preventDefault: () => {
+        confirmPrevented = true;
+      },
+    });
+    expect(allowedOnConfirm).toBe(false);
+    expect(confirmPrevented).toBe(false);
+  });
+
+  test("cancelling the modal never registers the workspace or grants any extension trust", async () => {
+    const queryClient = new QueryClient();
+    let registerCalls = 0;
+    let grantTrustCalls = 0;
+    const pickedPath = "D:/stranger/repo-cancel";
+
+    installTestTransports({
+      shell: {
+        pickWorkspaceDirectory: async () => pickedPath,
+      },
+      agent: {
+        registerWorkspace: async (path) => {
+          registerCalls += 1;
+          return makeWorkspace({ path });
+        },
+        grantWorkspaceExtensionTrust: async () => {
+          grantTrustCalls += 1;
+          return [];
+        },
+      },
+    });
+
+    const openPromise = openWorkspaceWithPicker({ queryClient });
+    // Yield microtasks until pickWorkspaceDirectory resolves and opens the modal.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const pending = useFolderTrustStore.getState().pending;
+    expect(pending?.path).toBe(pickedPath);
+    useFolderTrustStore.getState().respond(false);
+
+    const result = await openPromise;
+    expect(result).toBeNull();
+    expect(registerCalls).toBe(0);
+    expect(grantTrustCalls).toBe(0);
+    expect(useFolderTrustStore.getState().pending).toBeNull();
+  });
+
+  test("confirming registers the workspace once without persisting trust or granting extension trust", async () => {
+    const queryClient = new QueryClient();
+    const registeredPaths: string[] = [];
+    let grantTrustCalls = 0;
+    const pickedPath = "D:/stranger/repo-confirm";
+
+    installTestTransports({
+      shell: {
+        pickWorkspaceDirectory: async () => pickedPath,
+      },
+      agent: {
+        registerWorkspace: async (path) => {
+          registeredPaths.push(path);
+          return makeWorkspace({ id: "ws-confirmed", path });
+        },
+        grantWorkspaceExtensionTrust: async () => {
+          grantTrustCalls += 1;
+          return [];
+        },
+      },
+    });
+
+    // First addition prompts and confirms.
+    const firstPromise = openWorkspaceWithPicker({ queryClient });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useFolderTrustStore.getState().pending?.path).toBe(pickedPath);
+    useFolderTrustStore.getState().respond(true);
+    const first = await firstPromise;
+    expect(first?.id).toBe("ws-confirmed");
+    expect(registeredPaths).toEqual([pickedPath]);
+    expect(grantTrustCalls).toBe(0);
+
+    // Adding the same folder again MUST still prompt (confirmation is never persisted).
+    const secondPromise = openWorkspaceWithPicker({ queryClient });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useFolderTrustStore.getState().pending?.path).toBe(pickedPath);
+    useFolderTrustStore.getState().respond(false);
+    const second = await secondPromise;
+    expect(second).toBeNull();
+    expect(registeredPaths).toEqual([pickedPath]);
+    expect(grantTrustCalls).toBe(0);
+  });
+});

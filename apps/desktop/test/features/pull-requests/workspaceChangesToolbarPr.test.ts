@@ -1,0 +1,274 @@
+/**
+ * Unit and static-markup tests for `WorkspaceChangesToolbar` Push & PR controls
+ * and `handleOpenPullRequestEvent` cross-feature dispatch wiring.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import type {
+  BranchPullRequestStatus,
+  PullRequestSnapshot,
+} from "@pamu/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  handleOpenPullRequestEvent,
+  pullRequestStore,
+} from "@/features/pull-requests";
+import {
+  WorkspaceChangesToolbar,
+  type WorkspaceChangesToolbarProps,
+} from "@/features/workspace-pane/changes/WorkspaceChangesToolbar";
+import i18n from "@/i18n";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
+import { useLayoutStore } from "@/state";
+import { resetAppStateForTests } from "../../support/resetAppState";
+import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
+import { installTestTransports } from "../../support/transportHarness";
+
+const NOOP = () => {};
+
+// Builds a baseline PullRequestSnapshot fixture for toolbar pill assertions.
+function makePr(
+  overrides: Partial<PullRequestSnapshot> = {},
+): PullRequestSnapshot {
+  return {
+    host: "github.com",
+    repositoryKey: "Buktal/pamu",
+    number: 114,
+    url: "https://github.com/Buktal/pamu/pull/114",
+    title: "feat: PR toolbar integration",
+    state: "open",
+    isDraft: false,
+    headBranch: "feat/pr-panel",
+    baseBranch: "main",
+    authorLogin: "Buktal",
+    reviewDecision: "approved",
+    reviewers: [],
+    checksState: "passing",
+    checks: [],
+    mergeability: "mergeable",
+    mergeStateStatus: "CLEAN",
+    additions: 50,
+    deletions: 10,
+    changedFiles: 3,
+    updatedAt: "2026-12-03T10:00:00Z",
+    fetchedAt: 1_700_000_000_000,
+    ...overrides,
+  };
+}
+
+// Builds default props for `WorkspaceChangesToolbar`.
+function makeToolbarProps(
+  overrides: Partial<WorkspaceChangesToolbarProps> = {},
+): WorkspaceChangesToolbarProps {
+  return {
+    activeSource: "unstaged",
+    unstagedCount: 2,
+    stagedCount: 1,
+    visibleCount: 2,
+    totalChangeCount: 3,
+    aheadCount: 2,
+    currentBranch: "feat/pr-panel",
+    upstreamBranch: "origin/feat/pr-panel",
+    remotes: ["origin"],
+    hasRemotes: true,
+    detachedHead: false,
+    branchPullRequest: null,
+    writeLeaseBusy: false,
+    mutating: false,
+    refreshing: false,
+    displayedMutationError: null,
+    onSourceChange: NOOP,
+    onBatchStageAction: NOOP,
+    onOpenCommitDialog: NOOP,
+    onOpenPushDialog: NOOP,
+    onOpenCreatePullRequest: NOOP,
+    onManualRefresh: NOOP,
+    onDismissMutationError: NOOP,
+    ...overrides,
+  };
+}
+
+// Renders `WorkspaceChangesToolbar` in the requested locale.
+async function renderToolbar(
+  locale: "zh-CN" | "en-US",
+  props: WorkspaceChangesToolbarProps,
+): Promise<string> {
+  await i18n.changeLanguage(locale);
+  return renderToStaticMarkup(
+    createElement(
+      I18nextProvider,
+      { i18n },
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(WorkspaceChangesToolbar, props),
+      ),
+    ),
+  );
+}
+
+// Extracts the opening `<button ...>` tag for a given `data-testid`.
+function extractButtonTag(html: string, testId: string): string {
+  const match = html.match(
+    new RegExp(`<button[^>]*data-testid="${testId}"[^>]*>`),
+  );
+  if (!match) {
+    throw new Error(`Expected button with data-testid="${testId}"`);
+  }
+  return match[0];
+}
+
+afterEach(async () => {
+  resetPullRequestStoreForTests();
+  resetAppStateForTests();
+  await i18n.changeLanguage("zh-CN");
+});
+
+describe("WorkspaceChangesToolbar Push & PR integration", () => {
+  test("renders Push button with aheadCount badge and Create PR trigger when no branch PR exists", async () => {
+    const html = await renderToolbar("en-US", makeToolbarProps());
+
+    expect(extractButtonTag(html, "git-changes-push-trigger")).not.toContain(
+      'disabled=""',
+    );
+    expect(html).toContain('data-testid="git-changes-push-ahead-badge"');
+    expect(html).toContain("↑2");
+    expect(
+      extractButtonTag(html, "git-changes-create-pr-trigger"),
+    ).not.toContain('disabled=""');
+    expect(html).toContain(i18n.t("pullRequests.createTriggerShort"));
+    expect(html).not.toContain('data-testid="git-changes-pr-status-trigger"');
+  });
+
+  test("disables Push when tracked & up-to-date, allows Publish on alias upstream (origin/main) with aheadCount === 0 (S6), and disables when detached", async () => {
+    const upToDateHtml = await renderToolbar(
+      "en-US",
+      makeToolbarProps({
+        aheadCount: 0,
+        currentBranch: "feat/pr-panel",
+        upstreamBranch: "origin/feat/pr-panel",
+      }),
+    );
+    expect(
+      extractButtonTag(upToDateHtml, "git-changes-push-trigger"),
+    ).toContain('disabled=""');
+    expect(
+      extractButtonTag(upToDateHtml, "git-changes-create-pr-trigger"),
+    ).not.toContain('disabled=""');
+
+    // Alias-upstream feature branch (`feat/foo` tracking `origin/main`) with 0 ahead MUST keep Push enabled.
+    const aliasUpstreamHtml = await renderToolbar(
+      "en-US",
+      makeToolbarProps({
+        aheadCount: 0,
+        currentBranch: "feat/foo",
+        upstreamBranch: "origin/main",
+      }),
+    );
+    expect(
+      extractButtonTag(aliasUpstreamHtml, "git-changes-push-trigger"),
+    ).not.toContain('disabled=""');
+
+    const detachedHtml = await renderToolbar(
+      "en-US",
+      makeToolbarProps({ detachedHead: true, aheadCount: 1 }),
+    );
+    expect(
+      extractButtonTag(detachedHtml, "git-changes-push-trigger"),
+    ).toContain('disabled=""');
+    expect(
+      extractButtonTag(detachedHtml, "git-changes-create-pr-trigger"),
+    ).toContain('disabled=""');
+  });
+
+  test("replaces Create PR with compact #number status pill, review icon, and CI rollup dot when PR exists", async () => {
+    const failingPr = makePr({
+      number: 277,
+      reviewDecision: "approved",
+      checksState: "failing",
+    });
+    const html = await renderToolbar(
+      "zh-CN",
+      makeToolbarProps({ branchPullRequest: failingPr }),
+    );
+
+    expect(html).toContain('data-testid="git-changes-pr-status-trigger"');
+    expect(html).toContain("#277");
+    expect(html).toContain('data-testid="git-changes-pr-checks-dot"');
+    expect(html).toContain("bg-destructive");
+    expect(html).not.toContain('data-testid="git-changes-create-pr-trigger"');
+  });
+
+  test("routes OPEN_PULL_REQUEST_DIALOG_EVENT to create dialog or Changes status popover cleanly", async () => {
+    const existingPr = makePr({ number: 314 });
+    const branchStatus: BranchPullRequestStatus = {
+      available: true,
+      unavailableReason: null,
+      message: null,
+      forgeKind: "github",
+      host: "github.com",
+      repositoryKey: "Buktal/pamu",
+      currentBranch: "feat/pr-panel",
+      pullRequest: existingPr,
+      compareUrl: null,
+      fromCache: false,
+      retryAfterMs: null,
+    };
+
+    installTestTransports({
+      agent: {
+        getBranchPullRequestStatus: async () => branchStatus,
+        listPullRequestLinkedThreads: async () => [],
+        preparePullRequest: async () => ({
+          ready: true,
+          unavailableReason: null,
+          message: null,
+          forgeKind: "github",
+          host: "github.com",
+          repositoryKey: "Buktal/pamu",
+          headBranch: "feat/pr-panel",
+          defaultBaseBranch: "main",
+          branchPushed: true,
+          aheadCount: 0,
+          behindCount: 0,
+          headEqualsBase: false,
+          existingPullRequest: null,
+          suggestedTitle: "feat: PR",
+          suggestedBody: "",
+          compareUrl: null,
+          ghVersion: "2.65.0",
+          ghAccount: "Buktal",
+        }),
+      },
+    });
+
+    const rootKey = buildExecutionRootKey("ws-1", null);
+    pullRequestStore.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey,
+      branchName: "feat/pr-panel",
+      threadId: "t-1",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+
+    // Without cached open PR, opens Create PR dialog.
+    handleOpenPullRequestEvent({ preferStatusPopover: false });
+    expect(pullRequestStore.getState().dialogOpen).toBe(true);
+    pullRequestStore.getState().closePullRequestDialog();
+
+    // With cached open PR and preferStatusPopover, opens Changes side pane & PR status popover.
+    await pullRequestStore
+      .getState()
+      .refreshBranchStatus({ forceRefresh: true });
+    handleOpenPullRequestEvent({ preferStatusPopover: true });
+    expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
+    expect(useLayoutStore.getState().sidePaneTab).toBe("changes");
+    expect(pullRequestStore.getState().statusPopoverOpen).toBe(true);
+    expect(pullRequestStore.getState().dialogOpen).toBe(false);
+  });
+});

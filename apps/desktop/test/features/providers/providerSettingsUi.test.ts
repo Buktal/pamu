@@ -1,0 +1,1055 @@
+/**
+ * Component & integration tests for provider settings multi-instance management:
+ * 1. Multi-instance CRUD (built-in multi-account, OpenCode remote, generic ACP local command),
+ *    enable/disable, clone, delete confirmation, and strict 64-instance ceiling blocking.
+ * 2. One-click Installer/Upgrade queued -> running -> logs -> cancel -> succeeded lifecycle,
+ *    read-only external package manager manual update guidance, Claude/OpenCode 1.x diagnostics,
+ *    and Antigravity 4-method auth + in-app OAuth login/cancel/logout/model-refresh UI.
+ * 3. Secret & sensitive env var zero-plaintext-echo redaction (keep/set/clear) and honest Capability Matrix.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import "@/i18n";
+import type {
+  AntigravityAuthEvent,
+  CreateProviderInstanceInput,
+  InstallerSnapshot,
+  InstallPlan,
+  ProviderAuthChangedEvent,
+  ProviderCapabilities,
+  ProviderDriverConfig,
+  ProviderEnvVarEntry,
+  ProviderEnvVarPatch,
+  ProviderInstanceConfig,
+  SecretFieldPatch,
+  UpdateProviderInstanceInput,
+} from "@pamu/contracts";
+import {
+  logoutAntigravity,
+  refreshAntigravityModels,
+  startAntigravityLogin,
+  subscribeAntigravityAuthEvents,
+} from "@/agent/antigravityAuth";
+import {
+  createDefaultBuiltinInstances,
+  subscribeProviderAuthChanged,
+} from "@/agent/shell";
+import type { ShellTransport } from "@/agent/transport";
+import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
+import {
+  compileCreateInstanceInput,
+  compileUpdateInstanceInput,
+  createInstanceFormDraft,
+  isInstanceDraftDirty,
+  persistDraftBeforeAction,
+  validateAddInstanceDraft,
+} from "@/features/providers/config/providerFormModel";
+import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
+import { DeleteProviderInstanceDialogBody } from "@/features/providers/dialogs/DeleteProviderInstanceDialog";
+import { ProviderSetupPanelView } from "@/features/providers/ProviderSetupPanel";
+import {
+  groupProviderInstances,
+  MAX_PROVIDER_INSTANCES,
+  PROVIDER_DRIVER_CATALOG,
+} from "@/features/providers/providerDrivers";
+import { ProviderAuthSection } from "@/features/providers/status/ProviderAuthSection";
+import { ProviderCapabilityMatrix } from "@/features/providers/status/ProviderCapabilityMatrix";
+import { ProviderStatusInstallSection } from "@/features/providers/status/ProviderStatusInstallSection";
+import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
+import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
+import { applyInstallProgressEvent } from "@/features/providers/status/useProviderInstaller";
+import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
+import { useNoticeStore, useSettingsStore } from "@/state";
+import { resetAppStateForTests } from "../../support/resetAppState";
+import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+} from "../../support/transportHarness";
+
+// Applies a 3-state secret patch (keep/set/clear) to an opaque secret reference without echoing plaintext.
+function applySecretRefPatch(
+  existingRef: string | null,
+  patch: SecretFieldPatch | null | undefined,
+  nextRef: string,
+): string | null {
+  if (!patch || patch.action === "keep") return existingRef;
+  if (patch.action === "clear") return null;
+  return patch.value.trim().length > 0 ? nextRef : null;
+}
+
+// Normalizes environment patches into persisted secret-free ProviderEnvVarEntry rows.
+function normalizeEnvRows(
+  instanceId: string,
+  patches: ProviderEnvVarPatch[],
+  existing: ProviderEnvVarEntry[] = [],
+): ProviderEnvVarEntry[] {
+  return patches.map((row) => {
+    const prev = existing.find((entry) => entry.name === row.name);
+    if (!row.sensitive) {
+      return {
+        name: row.name,
+        sensitive: false,
+        value: row.value ?? null,
+        secretRef: null,
+      };
+    }
+    return {
+      name: row.name,
+      sensitive: true,
+      value: null,
+      secretRef: applySecretRefPatch(
+        prev?.secretRef ?? null,
+        row.secret,
+        `secret:${instanceId}:env:${row.name}`,
+      ),
+    };
+  });
+}
+
+// Applies apiKey and serverPassword secret patches onto a ProviderDriverConfig without retaining plaintext.
+function applyDriverSecrets(
+  instanceId: string,
+  config: ProviderDriverConfig,
+  apiKey: SecretFieldPatch | null | undefined,
+  serverPassword: SecretFieldPatch | null | undefined,
+): ProviderDriverConfig {
+  if (config.driver === "antigravity") {
+    return {
+      ...config,
+      apiKeySecretRef: applySecretRefPatch(
+        config.apiKeySecretRef,
+        apiKey,
+        `secret:${instanceId}:apiKey`,
+      ),
+    };
+  }
+  if (config.driver === "opencode") {
+    return {
+      ...config,
+      serverPasswordSecretRef: applySecretRefPatch(
+        config.serverPasswordSecretRef,
+        serverPassword,
+        `secret:${instanceId}:serverPassword`,
+      ),
+    };
+  }
+  return config;
+}
+
+// Builds a test-local ShellTransport CRUD handler map backed by an isolated per-test Map.
+function createScopedInstanceCrudStub(): Partial<ShellTransport> {
+  const store = new Map<string, ProviderInstanceConfig>(
+    Object.entries(createDefaultBuiltinInstances()),
+  );
+  let seq = 1;
+
+  return {
+    createProviderInstance: async (
+      input: CreateProviderInstanceInput,
+    ): Promise<ProviderInstanceConfig> => {
+      if (store.size >= MAX_PROVIDER_INSTANCES) {
+        throw createCommandFailure(
+          "provider_instance_limit_reached",
+          `Provider instance ceiling of ${MAX_PROVIDER_INSTANCES} reached`,
+        );
+      }
+      const id = input.id?.trim() || `${input.driver}-custom-${seq++}`;
+      const created: ProviderInstanceConfig = {
+        id,
+        driver: input.driver,
+        displayName: input.displayName,
+        accentColor: input.accentColor ?? null,
+        enabled: input.enabled,
+        builtinDefault: false,
+        environment: normalizeEnvRows(id, input.environment),
+        config: applyDriverSecrets(
+          id,
+          input.config,
+          input.apiKey,
+          input.serverPassword,
+        ),
+        lastPermissionMode: null,
+        lastModelId: null,
+        lastReasoningEffort: null,
+      };
+      store.set(id, created);
+      return created;
+    },
+    updateProviderInstance: async (
+      input: UpdateProviderInstanceInput,
+    ): Promise<ProviderInstanceConfig> => {
+      const existing = store.get(input.id);
+      if (!existing) {
+        throw createCommandFailure(
+          "provider_instance_not_found",
+          `Unknown instance: ${input.id}`,
+        );
+      }
+      const nextConfig = applyDriverSecrets(
+        existing.id,
+        input.config ?? existing.config,
+        input.apiKey,
+        input.serverPassword,
+      );
+      const updated: ProviderInstanceConfig = {
+        ...existing,
+        displayName: input.displayName ?? existing.displayName,
+        accentColor:
+          input.accentColor !== undefined
+            ? input.accentColor
+            : existing.accentColor,
+        enabled: input.enabled ?? existing.enabled,
+        environment: input.environment
+          ? normalizeEnvRows(
+              existing.id,
+              input.environment,
+              existing.environment,
+            )
+          : existing.environment,
+        config: nextConfig,
+      };
+      store.set(existing.id, updated);
+      return updated;
+    },
+    deleteProviderInstance: async (instanceId: string): Promise<void> => {
+      const existing = store.get(instanceId);
+      if (!existing) {
+        throw createCommandFailure(
+          "provider_instance_not_found",
+          `Unknown instance: ${instanceId}`,
+        );
+      }
+      if (existing.builtinDefault) {
+        throw createCommandFailure(
+          "provider_instance_invalid",
+          "Built-in default provider instances cannot be deleted",
+        );
+      }
+      store.delete(instanceId);
+    },
+  };
+}
+
+// Builds a ProviderInstanceState test fixture with configurable status and capabilities.
+function makeInstanceState(
+  instance: ProviderInstanceConfig,
+  overrides?: Partial<ProviderInstanceState>,
+): ProviderInstanceState {
+  return {
+    instance,
+    meta: PROVIDER_DRIVER_CATALOG[instance.driver],
+    configuredPath: null,
+    readiness: deriveProviderReadiness({
+      status: {
+        status: "available",
+        version: "2.1.0",
+        executablePath: "/usr/local/bin/cli",
+        auth: {
+          status: "authenticated",
+          label: "Pro",
+          account: "dev@example.com",
+        },
+      },
+      isFetching: false,
+      configuredPath: null,
+      probeError: null,
+    }),
+    capabilities: DEFAULT_DRIVER_CAPABILITIES[instance.driver],
+    capabilitiesNegotiated: false,
+    isProbing: false,
+    isDefault: false,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  resetAppStateForTests();
+});
+
+describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance Cap", () => {
+  test("creates built-in multi-account Claude, remote OpenCode, and generic ACP local command instances, edits, toggles, and deletes cleanly", async () => {
+    resetAppStateForTests();
+    installTestTransports({ shell: createScopedInstanceCrudStub() });
+    const store = useSettingsStore.getState();
+
+    // 1. Create a second Claude work account with isolated homePath
+    const workClaude = await store.createProviderInstance(
+      compileCreateInstanceInput({
+        driver: "claude",
+        displayName: "Claude Work",
+        accentColor: "blue",
+        homePath: "/home/dev/.claude-work",
+        serverUrl: "",
+        commandPath: "",
+        commandArgs: [],
+      }),
+    );
+    expect(workClaude).not.toBeNull();
+    expect(workClaude?.driver).toBe("claude");
+    expect(workClaude?.builtinDefault).toBe(false);
+    expect(workClaude?.config.driver).toBe("claude");
+    if (workClaude?.config.driver === "claude") {
+      expect(workClaude.config.homePath).toBe("/home/dev/.claude-work");
+    }
+
+    // 2. Create a remote OpenCode 2.x instance
+    const remoteOc = await store.createProviderInstance(
+      compileCreateInstanceInput({
+        driver: "opencode",
+        displayName: "OpenCode Staging",
+        accentColor: "violet",
+        homePath: "",
+        serverUrl: "https://opencode.staging.internal:4096",
+        commandPath: "",
+        commandArgs: [],
+      }),
+    );
+    expect(remoteOc).not.toBeNull();
+    if (remoteOc?.config.driver === "opencode") {
+      expect(remoteOc.config.serverUrl).toBe(
+        "https://opencode.staging.internal:4096",
+      );
+    }
+
+    // 3. Create a generic ACP local-command instance with literal args preserving spaces
+    const customAcp = await store.createProviderInstance(
+      compileCreateInstanceInput({
+        driver: "acp",
+        displayName: "DeepSeek Harness",
+        accentColor: "rose",
+        homePath: "",
+        serverUrl: "",
+        commandPath: "/opt/agents/deepseek-acp",
+        commandArgs: ["--profile", "team alpha", "--stdio"],
+      }),
+    );
+    expect(customAcp).not.toBeNull();
+    if (customAcp?.config.driver === "acp") {
+      expect(customAcp.config.commandPath).toBe("/opt/agents/deepseek-acp");
+      expect(customAcp.config.commandArgs).toEqual([
+        "--profile",
+        "team alpha",
+        "--stdio",
+      ]);
+    }
+
+    if (!workClaude || !remoteOc || !customAcp) {
+      throw new Error("expected created provider instances");
+    }
+
+    // Verify ProviderSetupPanelView renders both groups + all newly added instances
+    const allStored = Object.values(
+      useSettingsStore.getState().settings.providerInstances,
+    );
+    const groupedConfigs = groupProviderInstances(allStored);
+    const builtinStates = groupedConfigs.builtin.map((inst) =>
+      makeInstanceState(inst),
+    );
+    const acpStates = groupedConfigs.acp.map((inst) => makeInstanceState(inst));
+    const panelHtml = renderToStaticMarkup(
+      createElement(ProviderSetupPanelView, {
+        grouped: { builtin: builtinStates, acp: acpStates },
+        active: builtinStates[0],
+        instanceCount: allStored.length,
+        atInstanceLimit: false,
+        hostActionsAvailable: true,
+        onSelectInstance: () => {},
+        onToggleEnabled: () => {},
+        onOpenAddDialog: () => {},
+        onRecheck: async () => {},
+        onUpdate: async () => null,
+        onSetDefault: async () => {},
+        onRequestDelete: () => {},
+        onBrowseExecutable: async () => null,
+        onBrowseDirectory: async () => null,
+        onOpenDocs: async () => {},
+      }),
+    );
+    expect(panelHtml).toContain(`provider-instance-row-${workClaude.id}`);
+    expect(panelHtml).toContain(`provider-instance-row-${remoteOc.id}`);
+    expect(panelHtml).toContain(`provider-instance-row-${customAcp.id}`);
+    expect(panelHtml).toContain("Claude Work");
+    expect(panelHtml).toContain("DeepSeek Harness");
+
+    // Disable instance & verify persisted toggle
+    const toggled = await useSettingsStore.getState().updateProviderInstance({
+      id: workClaude.id,
+      enabled: false,
+    });
+    expect(toggled?.enabled).toBe(false);
+
+    // Delete confirmation modal renders calm warning with history preservation copy
+    const deleteHtml = renderToStaticMarkup(
+      createElement(DeleteProviderInstanceDialogBody, {
+        instance: customAcp,
+        deleting: false,
+        onClose: () => {},
+        onConfirm: () => {},
+      }),
+    );
+    expect(deleteHtml).toContain("DeepSeek Harness");
+    expect(deleteHtml).toContain("delete-instance-confirm-button");
+
+    // Built-in default instance cannot be deleted; custom instance deletes cleanly
+    const builtInDeleted = await useSettingsStore
+      .getState()
+      .deleteProviderInstance("claude");
+    expect(builtInDeleted).toBe(false);
+
+    const customDeleted = await useSettingsStore
+      .getState()
+      .deleteProviderInstance(customAcp.id);
+    expect(customDeleted).toBe(true);
+    expect(
+      useSettingsStore.getState().settings.providerInstances[customAcp.id],
+    ).toBeUndefined();
+  });
+
+  test("enforces exact 64-instance ceiling in store and AddProviderInstanceDialog", async () => {
+    resetAppStateForTests();
+    installTestTransports({ shell: createScopedInstanceCrudStub() });
+    const store = useSettingsStore.getState();
+
+    // Seed up to exact 64 instances (5 built-in defaults + 59 custom instances).
+    for (let i = 6; i <= MAX_PROVIDER_INSTANCES; i += 1) {
+      const created = await store.createProviderInstance(
+        compileCreateInstanceInput({
+          driver: "claude",
+          displayName: `Claude #${i}`,
+          accentColor: "slate",
+          homePath: "",
+          serverUrl: "",
+          commandPath: "",
+          commandArgs: [],
+        }),
+      );
+      expect(created).not.toBeNull();
+    }
+    expect(
+      Object.keys(useSettingsStore.getState().settings.providerInstances),
+    ).toHaveLength(MAX_PROVIDER_INSTANCES);
+
+    // Attempting 65th instance is rejected cleanly without mutating the 64 stored instances
+    const rejected = await store.createProviderInstance(
+      compileCreateInstanceInput({
+        driver: "claude",
+        displayName: "Claude #65",
+        accentColor: "rose",
+        homePath: "",
+        serverUrl: "",
+        commandPath: "",
+        commandArgs: [],
+      }),
+    );
+    expect(rejected).toBeNull();
+    expect(
+      Object.keys(useSettingsStore.getState().settings.providerInstances),
+    ).toHaveLength(MAX_PROVIDER_INSTANCES);
+    expect(useNoticeStore.getState().errorMessage).toContain("64");
+
+    // Dialog body renders explicit limit warning and disables submit button at 64 instances
+    const dialogHtml = renderToStaticMarkup(
+      createElement(AddProviderInstanceDialogBody, {
+        existingInstanceCount: MAX_PROVIDER_INSTANCES,
+        draft: {
+          driver: "claude",
+          displayName: "Overflow",
+          accentColor: "blue",
+          homePath: "",
+          serverUrl: "",
+          commandPath: "",
+          commandArgs: [],
+        },
+        argRowIds: [],
+        submitting: false,
+        visibleError: "provider.limitReachedError",
+        onSelectDriver: () => {},
+        onDraftChange: () => {},
+        onAddArg: () => {},
+        onRemoveArg: () => {},
+        onClose: () => {},
+        onSubmit: () => {},
+      }),
+    );
+    expect(dialogHtml).toContain("add-instance-limit-warning");
+    expect(dialogHtml).toContain("64");
+    expect(dialogHtml).toMatch(
+      /data-testid="add-instance-submit-button"[^>]*disabled=""|disabled=""[^>]*data-testid="add-instance-submit-button"/,
+    );
+    expect(
+      validateAddInstanceDraft(
+        {
+          driver: "claude",
+          displayName: "Overflow",
+          accentColor: "blue",
+          homePath: "",
+          serverUrl: "",
+          commandPath: "",
+          commandArgs: [],
+        },
+        MAX_PROVIDER_INSTANCES,
+      ),
+    ).toBe("provider.limitReachedError");
+  });
+});
+
+describe("One-Click Installer Lifecycle, Manual-Only Fallback, Diagnostics & Antigravity 4-Method Auth", () => {
+  test("tracks queued -> running -> log output -> cancel -> succeeded installer transitions and renders manual-only downgrade", () => {
+    const baseSnapshot: InstallerSnapshot = {
+      active: null,
+      queued: [],
+      recent: null,
+      logLines: [],
+      logTruncated: false,
+    };
+
+    const queued = applyInstallProgressEvent(baseSnapshot, {
+      taskId: "t-install-1",
+      driver: "claude",
+      instanceId: "claude",
+      action: "install",
+      stage: "queued",
+      message: "Waiting for active job",
+      error: null,
+      manualFallback: null,
+      refreshedStatus: null,
+      timestampMs: 1000,
+    });
+    expect(queued.queued).toHaveLength(1);
+    expect(queued.queued[0]?.stage).toBe("queued");
+
+    const running = applyInstallProgressEvent(queued, {
+      taskId: "t-install-1",
+      driver: "claude",
+      instanceId: "claude",
+      action: "install",
+      stage: "running",
+      message: "Downloading official installer…",
+      error: null,
+      manualFallback: null,
+      refreshedStatus: null,
+      timestampMs: 1100,
+    });
+    expect(running.active?.stage).toBe("running");
+    expect(running.queued).toHaveLength(0);
+
+    const streaming = applyInstallProgressEvent(running, {
+      taskId: "t-install-1",
+      driver: "claude",
+      instanceId: "claude",
+      action: "install",
+      stage: "output",
+      message: "Installing claude-code v2.1.0",
+      error: null,
+      manualFallback: null,
+      refreshedStatus: null,
+      timestampMs: 1200,
+    });
+    expect(streaming.logLines).toContain("Installing claude-code v2.1.0");
+
+    // Render running state: displays Cancel button + monospace log output + Claude diagnostics
+    const claudeInstance = createDefaultBuiltinInstances().claude;
+    if (!claudeInstance) throw new Error("expected default claude instance");
+    const activeClaude = makeInstanceState(claudeInstance, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "unavailable",
+          kind: "other",
+          reason: "Claude SDK 需要 Node.js 24+",
+          diagnostics: [
+            {
+              code: "claude_node_too_old",
+              severity: "error",
+              summary: "Node.js v20.11.0 detected; Node 24+ required",
+            },
+            {
+              code: "claude_bridge_ok",
+              severity: "info",
+              summary: "Bundled Claude SDK bridge ready",
+            },
+          ],
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+
+    const installPlan: InstallPlan = {
+      driver: "claude",
+      instanceId: "claude",
+      installed: false,
+      binaryPath: null,
+      resolvedPath: null,
+      source: "not_installed",
+      recommendedAction: "install",
+      installChannelLabel: "Official Installer",
+      manualGuidance: null,
+    };
+
+    const runningHtml = renderToStaticMarkup(
+      createElement(ProviderStatusInstallSection, {
+        active: activeClaude,
+        hostActionsAvailable: true,
+        supportsInstaller: true,
+        plan: installPlan,
+        isInspectingPlan: false,
+        currentTask: streaming.active,
+        logLines: streaming.logLines,
+        logTruncated: false,
+        installerError: null,
+        installerSubmitting: false,
+        onRecheck: () => {},
+        onStartInstall: () => {},
+        onStartUpgrade: () => {},
+        onCancelInstall: () => {},
+        onOpenDocs: () => {},
+      }),
+    );
+    expect(runningHtml).toContain("installer-cancel-button");
+    expect(runningHtml).toContain("installer-log-output");
+    expect(runningHtml).toContain("Installing claude-code v2.1.0");
+    expect(runningHtml).toContain("claude_node_too_old");
+    expect(runningHtml).toContain("claude_bridge_ok");
+
+    // Verify terminal cancelled & succeeded state transitions
+    const cancelled = applyInstallProgressEvent(streaming, {
+      taskId: "t-install-1",
+      driver: "claude",
+      instanceId: "claude",
+      action: "install",
+      stage: "cancelled",
+      message: "Cancelled by user",
+      error: null,
+      manualFallback: null,
+      refreshedStatus: null,
+      timestampMs: 1300,
+    });
+    expect(cancelled.active).toBeNull();
+    expect(cancelled.recent?.stage).toBe("cancelled");
+
+    // Verify read-only external package manager (Nix) manual update fallback + OpenCode 1.x upgrade alert
+    const ocInstance = createDefaultBuiltinInstances().opencode;
+    if (!ocInstance) throw new Error("expected default opencode instance");
+    const activeOcV1 = makeInstanceState(ocInstance, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "unavailable",
+          kind: "other",
+          reason: "OpenCode 1.x detected; upgrade to 2.x required",
+          diagnostics: [
+            {
+              code: "opencode_v1_unsupported",
+              severity: "error",
+              summary: "OpenCode 1.x is unsupported; please upgrade to 2.x",
+            },
+          ],
+        },
+        isFetching: false,
+        configuredPath: null,
+        probeError: null,
+      }),
+    });
+    const manualPlan: InstallPlan = {
+      driver: "opencode",
+      instanceId: "opencode",
+      installed: true,
+      binaryPath: "/nix/store/abc-opencode/bin/opencode",
+      resolvedPath: "/nix/store/abc-opencode/bin/opencode",
+      source: "manual_external",
+      recommendedAction: "manual_only",
+      installChannelLabel: "Nix",
+      manualGuidance: {
+        manager: "Nix",
+        command: "nix profile upgrade opencode",
+        reason: "Binary resides in read-only /nix/store.",
+      },
+    };
+    const manualHtml = renderToStaticMarkup(
+      createElement(ProviderStatusInstallSection, {
+        active: activeOcV1,
+        hostActionsAvailable: true,
+        supportsInstaller: true,
+        plan: manualPlan,
+        isInspectingPlan: false,
+        currentTask: null,
+        logLines: [],
+        logTruncated: false,
+        installerError: null,
+        installerSubmitting: false,
+        onRecheck: () => {},
+        onStartInstall: () => {},
+        onStartUpgrade: () => {},
+        onCancelInstall: () => {},
+        onOpenDocs: () => {},
+      }),
+    );
+    expect(manualHtml).toContain("installer-manual-guidance");
+    expect(manualHtml).toContain("nix profile upgrade opencode");
+    expect(manualHtml).toContain("opencode_v1_unsupported");
+    expect(manualHtml).not.toContain("installer-install-button");
+    expect(manualHtml).not.toContain("installer-upgrade-button");
+  });
+
+  test("renders Antigravity 4 auth methods, conditional GCP/API key fields, in-app login/cancel/logout/refresh controls, and handles auth event lifecycle", async () => {
+    const agyInstance = createDefaultBuiltinInstances().antigravity;
+    if (!agyInstance) throw new Error("expected default antigravity instance");
+    const activeAgy = makeInstanceState(agyInstance);
+
+    // 1. OAuth Personal with active browser login + fallback URL
+    const oauthHtml = renderToStaticMarkup(
+      createElement(ProviderAuthSection, {
+        active: activeAgy,
+        authMethod: "oauth-personal",
+        apiKey: { hasStoredSecret: false, mode: "keep", inputValue: "" },
+        gcpProject: "",
+        gcpLocation: "",
+        onAuthMethodChange: () => {},
+        onApiKeyChange: () => {},
+        onGcpProjectChange: () => {},
+        onGcpLocationChange: () => {},
+        antigravityAuth: {
+          phase: "awaiting_browser",
+          isLoginInProgress: true,
+          authUrl: "https://accounts.google.com/o/oauth2/auth?state=xyz",
+          hint: "Complete Google sign-in in your browser",
+          error: null,
+          isLoggingOut: false,
+          isRefreshingModels: false,
+          refreshedModelCount: 4,
+          startLogin: () => {},
+          cancelLogin: () => {},
+          logout: () => {},
+          refreshModels: () => {},
+        },
+      }),
+    );
+    expect(oauthHtml).toContain("agy-auth-method-oauth-personal");
+    expect(oauthHtml).toContain("agy-auth-method-oauth-business");
+    expect(oauthHtml).toContain("agy-auth-method-gemini-api-key");
+    expect(oauthHtml).toContain("agy-auth-method-agent-platform");
+    expect(oauthHtml).toContain("agy-cancel-login-button");
+    expect(oauthHtml).toContain("agy-auth-url-box");
+    expect(oauthHtml).toContain("agy-refresh-models-button");
+    expect(oauthHtml).toContain("agy-refreshed-models-count");
+
+    // 2. Enterprise Agent Platform renders GCP Project/Location + masked API key (never plaintext)
+    const enterpriseHtml = renderToStaticMarkup(
+      createElement(ProviderAuthSection, {
+        active: activeAgy,
+        authMethod: "agent-platform",
+        apiKey: { hasStoredSecret: true, mode: "keep", inputValue: "" },
+        gcpProject: "my-corp-gcp",
+        gcpLocation: "us-central1",
+        onAuthMethodChange: () => {},
+        onApiKeyChange: () => {},
+        onGcpProjectChange: () => {},
+        onGcpLocationChange: () => {},
+        antigravityAuth: {
+          phase: "idle",
+          isLoginInProgress: false,
+          authUrl: null,
+          hint: null,
+          error: null,
+          isLoggingOut: false,
+          isRefreshingModels: false,
+          refreshedModelCount: null,
+          startLogin: () => {},
+          cancelLogin: () => {},
+          logout: () => {},
+          refreshModels: () => {},
+        },
+      }),
+    );
+    expect(enterpriseHtml).toContain("agy-gcp-project-input");
+    expect(enterpriseHtml).toContain("agy-gcp-location-input");
+    expect(enterpriseHtml).toContain("agy-apikey-masked-badge");
+    expect(enterpriseHtml).not.toContain("agy-login-button");
+
+    // 3. Scoped ShellTransport auth event subscription + command handlers round-trip cleanly
+    const authEvents = createEventChannel<AntigravityAuthEvent>();
+    installTestTransports({
+      shell: {
+        subscribeAntigravityAuthEvents: authEvents.subscribe,
+        startAntigravityLogin: async (id) => {
+          authEvents.emit({ type: "started", instanceId: id });
+          authEvents.emit({
+            type: "authUrl",
+            instanceId: id,
+            url: "https://accounts.google.com/test",
+          });
+          authEvents.emit({
+            type: "completed",
+            instanceId: id,
+            auth: {
+              status: "authenticated",
+              label: "Google",
+              account: "u@example.com",
+            },
+          });
+          return { instanceId: id, started: true };
+        },
+        logoutAntigravity: async () => ({
+          status: "unauthenticated",
+          detail: null,
+        }),
+        refreshAntigravityModels: async () => ({
+          models: [
+            {
+              id: "gemini-2.5-pro",
+              displayName: "Gemini 2.5 Pro",
+              description: null,
+              supportsVision: true,
+              effortLevels: ["low", "high"],
+              defaultEffort: "high",
+              contextWindow: null,
+            },
+          ],
+          slashCommands: [],
+          fetchedAt: Date.now(),
+          stale: false,
+          error: null,
+        }),
+      },
+    });
+
+    const seenEvents: string[] = [];
+    const unlisten = await subscribeAntigravityAuthEvents((ev) => {
+      seenEvents.push(ev.type);
+    });
+
+    const startRes = await startAntigravityLogin("antigravity");
+    expect(startRes.started).toBe(true);
+    expect(seenEvents).toEqual(["started", "authUrl", "completed"]);
+
+    const refreshed = await refreshAntigravityModels({
+      instanceId: "antigravity",
+      workspacePath: "/repo",
+    });
+    expect(refreshed.models).toHaveLength(1);
+
+    const loggedOut = await logoutAntigravity("antigravity");
+    expect(loggedOut.status).toBe("unauthenticated");
+    unlisten();
+  });
+});
+
+describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", () => {
+  test("never echoes stored secrets in config form DOM and supports keep/set/clear updates via store", async () => {
+    resetAppStateForTests();
+    installTestTransports({ shell: createScopedInstanceCrudStub() });
+    const secretPlaintext = "SUPER_SECRET_PASSWORD_999";
+    const envSecretPlaintext = "MY_PRIVATE_API_TOKEN_888";
+
+    const created = await useSettingsStore.getState().createProviderInstance({
+      driver: "opencode",
+      displayName: "Remote Secure OC",
+      accentColor: "violet",
+      enabled: true,
+      environment: [
+        {
+          name: "REMOTE_TOKEN",
+          sensitive: true,
+          value: null,
+          secret: { action: "set", value: envSecretPlaintext },
+        },
+      ],
+      config: {
+        driver: "opencode",
+        binaryPath: null,
+        serverUrl: "https://oc.corp.internal",
+        serverPasswordSecretRef: null,
+        customModels: [],
+      },
+      apiKey: null,
+      serverPassword: { action: "set", value: secretPlaintext },
+    });
+    if (!created) throw new Error("expected created opencode instance");
+    // Persisted config holds opaque secret references and ZERO plaintext
+    expect(JSON.stringify(created)).not.toContain(secretPlaintext);
+    expect(JSON.stringify(created)).not.toContain(envSecretPlaintext);
+    expect(
+      created.config.driver === "opencode" &&
+        created.config.serverPasswordSecretRef,
+    ).toBeTruthy();
+    expect(created.environment[0]?.secretRef).toBeTruthy();
+    expect(created.environment[0]?.value).toBeNull();
+
+    // Render config form: masked badges shown, zero plaintext or secretRef echoed into DOM inputs
+    const draft = createInstanceFormDraft(created);
+    const html = renderToStaticMarkup(
+      createElement(ProviderConfigForm, {
+        active: makeInstanceState(created),
+        draft,
+        hostActionsAvailable: true,
+        saving: false,
+        onDraftChange: () => {},
+        onBrowseExecutable: async () => null,
+        onBrowseDirectory: async () => null,
+        onSave: async () => {},
+        onResetDraft: () => {},
+      }),
+    );
+    expect(html).toContain("opencode-password-masked-badge");
+    expect(html).toContain("env-masked-badge-0");
+    expect(html).not.toContain(secretPlaintext);
+    expect(html).not.toContain(envSecretPlaintext);
+
+    // Explicitly clear both secrets and verify opaque refs become null
+    const clearedDraft = {
+      ...draft,
+      serverPassword: { ...draft.serverPassword, mode: "clear" as const },
+      environment: draft.environment.map((row) => ({
+        ...row,
+        secretMode: "clear" as const,
+      })),
+    };
+    const cleared = await useSettingsStore
+      .getState()
+      .updateProviderInstance(
+        compileUpdateInstanceInput(created, clearedDraft),
+      );
+    expect(
+      cleared?.config.driver === "opencode" &&
+        cleared.config.serverPasswordSecretRef,
+    ).toBeNull();
+    expect(cleared?.environment[0]?.secretRef).toBeNull();
+  });
+
+  test("renders accurate Capability Matrix for built-ins and generic ACP baseline vs negotiated capabilities", () => {
+    const claudeHtml = renderToStaticMarkup(
+      createElement(ProviderCapabilityMatrix, {
+        driver: "claude",
+        capabilities: DEFAULT_DRIVER_CAPABILITIES.claude,
+        isNegotiated: false,
+      }),
+    );
+    expect(claudeHtml).toContain(
+      'data-testid="capability-row-pdfInline" data-capability-state="supported"',
+    );
+    expect(claudeHtml).toContain(
+      'data-testid="capability-row-hotSwitchPermission" data-capability-state="supported"',
+    );
+
+    const piHtml = renderToStaticMarkup(
+      createElement(ProviderCapabilityMatrix, {
+        driver: "pi",
+        capabilities: DEFAULT_DRIVER_CAPABILITIES.pi,
+        isNegotiated: false,
+      }),
+    );
+    expect(piHtml).toContain(
+      'data-testid="capability-row-hotSwitchPermission" data-capability-state="unsupported"',
+    );
+
+    const acpBaselineHtml = renderToStaticMarkup(
+      createElement(ProviderCapabilityMatrix, {
+        driver: "acp",
+        capabilities: DEFAULT_DRIVER_CAPABILITIES.acp,
+        isNegotiated: false,
+      }),
+    );
+    expect(acpBaselineHtml).toContain("capability-matrix-acp-badge");
+    expect(acpBaselineHtml).toContain(
+      'data-testid="capability-row-resume" data-capability-state="negotiated-pending"',
+    );
+    expect(acpBaselineHtml).toContain(
+      'data-testid="capability-row-modelCatalog" data-capability-state="negotiated-pending"',
+    );
+
+    const negotiatedCaps: ProviderCapabilities = {
+      ...DEFAULT_DRIVER_CAPABILITIES.acp,
+      resume: true,
+      modelCatalog: true,
+      imageInline: true,
+      slashCommands: false,
+    };
+    const acpNegotiatedHtml = renderToStaticMarkup(
+      createElement(ProviderCapabilityMatrix, {
+        driver: "acp",
+        capabilities: negotiatedCaps,
+        isNegotiated: true,
+      }),
+    );
+    expect(acpNegotiatedHtml).toContain(
+      'data-testid="capability-row-resume" data-capability-state="supported"',
+    );
+    expect(acpNegotiatedHtml).toContain(
+      'data-testid="capability-row-slashCommands" data-capability-state="unsupported"',
+    );
+  });
+
+  test("persists unsaved Antigravity auth draft before Sign In / Refresh Models and aborts on save failure", async () => {
+    resetAppStateForTests();
+    installTestTransports({ shell: createScopedInstanceCrudStub() });
+    const agyInstance = createDefaultBuiltinInstances().antigravity;
+    if (!agyInstance) throw new Error("expected default antigravity instance");
+
+    const cleanDraft = createInstanceFormDraft(agyInstance);
+    expect(isInstanceDraftDirty(agyInstance, cleanDraft)).toBe(false);
+
+    // Switch auth method + GCP project/location locally without clicking Save first.
+    const dirtyDraft = {
+      ...cleanDraft,
+      authMethod: "oauth-business" as const,
+      gcpProject: "corp-prod-gcp",
+      gcpLocation: "us-central1",
+    };
+    expect(isInstanceDraftDirty(agyInstance, dirtyDraft)).toBe(true);
+
+    const callOrder: string[] = [];
+    const savedOk = await persistDraftBeforeAction({
+      existing: agyInstance,
+      draft: dirtyDraft,
+      onUpdate: async (input) => {
+        callOrder.push("save");
+        expect(input.config?.driver).toBe("antigravity");
+        if (input.config?.driver === "antigravity") {
+          expect(input.config.authMethod).toBe("oauth-business");
+          expect(input.config.gcpProject).toBe("corp-prod-gcp");
+          expect(input.config.gcpLocation).toBe("us-central1");
+        }
+        return useSettingsStore.getState().updateProviderInstance(input);
+      },
+      onSaved: () => callOrder.push("synced-draft"),
+    });
+    expect(savedOk).toBe(true);
+    expect(callOrder).toEqual(["save", "synced-draft"]);
+
+    // When persistence fails (returns null), action must abort so stale backend config is never used.
+    const failedSave = await persistDraftBeforeAction({
+      existing: agyInstance,
+      draft: dirtyDraft,
+      onUpdate: async () => null,
+    });
+    expect(failedSave).toBe(false);
+  });
+
+  test("unifies Pi npm package name and routes Codex auth-changed events through ShellTransport", async () => {
+    expect(
+      PROVIDER_DRIVER_CATALOG.pi.installCommands.windows[0]?.command,
+    ).toContain("@earendil-works/pi-coding-agent");
+    expect(
+      PROVIDER_DRIVER_CATALOG.pi.installCommands.macos[0]?.command,
+    ).toContain("@earendil-works/pi-coding-agent");
+
+    const authChanged = createEventChannel<ProviderAuthChangedEvent>();
+    installTestTransports({
+      shell: {
+        subscribeProviderAuthChanged: authChanged.subscribe,
+      },
+    });
+    const received: string[] = [];
+    const unlisten = await subscribeProviderAuthChanged((ev) => {
+      received.push(`${ev.driver}:${ev.instanceId}`);
+    });
+    authChanged.emit({
+      driver: "codex",
+      instanceId: "codex-work",
+    });
+    expect(received).toEqual(["codex:codex-work"]);
+    unlisten();
+  });
+});

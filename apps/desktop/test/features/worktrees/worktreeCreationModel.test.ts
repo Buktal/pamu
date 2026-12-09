@@ -1,0 +1,371 @@
+/**
+ * Unit tests for managed worktree Home selection, Git branch validation, reusable-worktree
+ * filtering, display labeling, creation progress reduction, missing-worktree predicates,
+ * and cross-feature window event handoffs (`pamu:open-manage-worktrees` / `pamu:start-thread-in-worktree`).
+ */
+
+import { describe, expect, test } from "bun:test";
+import type {
+  ManagedWorktreeInfo,
+  Thread,
+  Workspace,
+  WorktreeCreationRecord,
+} from "@pamu/contracts";
+import {
+  consumePendingStartInWorktree,
+  dispatchOpenManageWorktrees,
+  dispatchStartThreadInWorktree,
+  OPEN_MANAGE_WORKTREES_EVENT,
+  START_THREAD_IN_WORKTREE_EVENT,
+} from "@/features/worktrees";
+import {
+  applyCreationProgressRecord,
+  buildThreadWorktreeStrategy,
+  canRebuildMissingWorktree,
+  createDefaultHomeWorktreeSelection,
+  filterReusableWorktrees,
+  formatWorktreeDisplayLabel,
+  isThreadWorktreeMissing,
+  isWorktreeToggleEligible,
+  type PendingWorktreeCreationState,
+  validateWorktreeCustomBranchName,
+} from "@/features/worktrees/creation/worktreeCreationModel";
+
+// Builds a minimal Workspace fixture for eligibility checks.
+function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
+  return {
+    id: "ws-1",
+    path: "/repos/pamu",
+    name: "pamu",
+    available: true,
+    isGitRepo: true,
+    gitBranch: "main",
+    lastOpenedAt: 1_000,
+    ...overrides,
+  };
+}
+
+// Builds a minimal ManagedWorktreeInfo fixture for filtering tests.
+function makeManagedWorktree(
+  overrides: Partial<ManagedWorktreeInfo> = {},
+): ManagedWorktreeInfo {
+  return {
+    workspaceId: "ws-1",
+    path: "/data/worktrees/a1b2c3d4/pamu",
+    executionPath: "/data/worktrees/a1b2c3d4/pamu",
+    executionRootKey: "/data/worktrees/a1b2c3d4/pamu",
+    bucket: "a1b2c3d4",
+    repoName: "pamu",
+    branch: "pamu/a1b2c3d4",
+    headOid: "1234567890abcdef",
+    mergeBase: "main",
+    health: "ready",
+    locked: false,
+    lockReason: null,
+    prunable: false,
+    prunableReason: null,
+    hasSubmodules: false,
+    dirty: null,
+    threads: [],
+    activeOperationId: null,
+    ...overrides,
+  };
+}
+
+// Builds a minimal Thread fixture for missing-worktree and rebuild checks.
+function makeThread(overrides: Partial<Thread> = {}): Thread {
+  return {
+    id: "thread-1",
+    workspaceId: "ws-1",
+    workspace: "/repos/pamu",
+    worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+    worktreeBranch: "pamu/a1b2c3d4",
+    executionRootAvailable: true,
+    provider: {
+      provider: "claude",
+      instanceId: "claude",
+      executablePath: null,
+      serverUrl: null,
+      driverConfig: null,
+    },
+    instanceId: "claude",
+    instanceDisplayName: "Claude Code",
+    instanceAccentColor: null,
+    instanceDeleted: false,
+    title: "Worktree task",
+    titleLocked: false,
+    nativeSession: null,
+    activeBindingId: null,
+    bindingCount: 1,
+    forkedFromThreadId: null,
+    forkedFromTurnId: null,
+    forkedFromTurnOrdinal: null,
+    importedFromNative: false,
+    importSourceProvider: null,
+    importHistoryTruncated: false,
+    importedAt: null,
+    contextUsage: null,
+    contextUsagePending: false,
+    permissionMode: "read_only",
+    modelId: null,
+    reasoningEffort: null,
+    pinnedAt: null,
+    archivedAt: null,
+    createdAt: 1_000,
+    updatedAt: 2_000,
+    ...overrides,
+  };
+}
+
+describe("worktreeCreationModel", () => {
+  test("defaults new Home draft selection to disabled and checks local Git eligibility", () => {
+    expect(createDefaultHomeWorktreeSelection()).toEqual({ enabled: false });
+    expect(isWorktreeToggleEligible(makeWorkspace())).toBe(true);
+    expect(isWorktreeToggleEligible(makeWorkspace({ isGitRepo: false }))).toBe(
+      false,
+    );
+    expect(isWorktreeToggleEligible(makeWorkspace({ available: false }))).toBe(
+      false,
+    );
+    expect(isWorktreeToggleEligible(null)).toBe(false);
+  });
+
+  test("validates optional custom Git branch names cleanly", () => {
+    expect(validateWorktreeCustomBranchName("")).toEqual({
+      ok: true,
+      branchName: null,
+    });
+    expect(validateWorktreeCustomBranchName("   ")).toEqual({
+      ok: true,
+      branchName: null,
+    });
+    expect(validateWorktreeCustomBranchName("feat/worktree-ui")).toEqual({
+      ok: true,
+      branchName: "feat/worktree-ui",
+    });
+
+    for (const bad of [
+      "/leading-slash",
+      "trailing-slash/",
+      "double//slash",
+      "bad..dots",
+      "has space",
+      "bad~tilde",
+      "bad^caret",
+      "bad:colon",
+      "bad?mark",
+      "bad*star",
+      "bad[bracket",
+      "bad\\backslash",
+      "branch.lock",
+      "-leading-dash",
+      ".leading-dot",
+      "ref@{0}",
+      "@",
+    ]) {
+      const result = validateWorktreeCustomBranchName(bad);
+      expect(result.ok).toBe(false);
+    }
+
+    const tooLong = validateWorktreeCustomBranchName("a".repeat(121));
+    expect(tooLong).toEqual({ ok: false, reason: "too_long" });
+  });
+
+  test("filters reusable managed worktrees to ready and orphan entries only", () => {
+    const list: ManagedWorktreeInfo[] = [
+      makeManagedWorktree({ bucket: "11111111", health: "ready" }),
+      makeManagedWorktree({ bucket: "22222222", health: "orphan" }),
+      makeManagedWorktree({ bucket: "33333333", health: "creating" }),
+      makeManagedWorktree({ bucket: "44444444", health: "crash_leftover" }),
+      makeManagedWorktree({
+        bucket: "55555555",
+        health: "missing",
+        prunable: true,
+      }),
+      makeManagedWorktree({
+        bucket: "66666666",
+        health: "ready",
+        prunable: true,
+      }),
+    ];
+    expect(filterReusableWorktrees(list).map((w) => w.bucket)).toEqual([
+      "11111111",
+      "22222222",
+    ]);
+  });
+
+  test("formats short `<repoName> · <bucket>` label across POSIX and Windows paths", () => {
+    expect(formatWorktreeDisplayLabel("/data/worktrees/a1b2c3d4/pamu")).toBe(
+      "pamu · a1b2c3d4",
+    );
+    expect(
+      formatWorktreeDisplayLabel("D:\\Pamu\\worktrees\\deadbeef\\my-repo\\"),
+    ).toBe("my-repo · deadbeef");
+    expect(formatWorktreeDisplayLabel(null)).toBeNull();
+    expect(formatWorktreeDisplayLabel("")).toBeNull();
+  });
+
+  test("builds ThreadWorktreeStrategy accurately for all three modes", () => {
+    expect(buildThreadWorktreeStrategy({ enabled: false })).toEqual({
+      mode: "workspace_root",
+    });
+    expect(
+      buildThreadWorktreeStrategy(
+        {
+          enabled: true,
+          mode: "new",
+          startRef: "origin/main",
+          branchName: "feat/demo",
+        },
+        "op-123",
+      ),
+    ).toEqual({
+      mode: "new_worktree",
+      operationId: "op-123",
+      startRef: "origin/main",
+      branchName: "feat/demo",
+    });
+    expect(
+      buildThreadWorktreeStrategy({
+        enabled: true,
+        mode: "existing",
+        worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+      }),
+    ).toEqual({
+      mode: "existing_worktree",
+      worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+    });
+  });
+
+  test("reduces matching WorktreeCreationProgressEvent records without leaking foreign operations", () => {
+    const initial: PendingWorktreeCreationState = {
+      operationId: "op-1",
+      workspace: makeWorkspace(),
+      startRef: "main",
+      branchName: null,
+      promptText: "Implement feature",
+      richDraft: null,
+      hasDraft: true,
+      execution: {
+        instanceId: "claude",
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+      },
+      phase: "creating",
+      output: "",
+      resolvedBranchName: null,
+      errorMessage: null,
+      errorId: null,
+      failureCode: null,
+      cancelling: false,
+    };
+
+    const foreignRecord: WorktreeCreationRecord = {
+      operationId: "op-other",
+      workspaceId: "ws-1",
+      phase: "failed",
+      startRef: "main",
+      branchName: "pamu/other",
+      worktreePath: null,
+      executionPath: null,
+      output: "foreign",
+      failureCode: "git_command_failed",
+      errorDetail: "nope",
+      startedAt: 1,
+      updatedAt: 2,
+    };
+    expect(applyCreationProgressRecord(initial, foreignRecord)).toBe(initial);
+
+    const progressRecord: WorktreeCreationRecord = {
+      operationId: "op-1",
+      workspaceId: "ws-1",
+      phase: "creating",
+      startRef: "main",
+      branchName: "pamu/a1b2c3d4",
+      worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+      executionPath: "/data/worktrees/a1b2c3d4/pamu",
+      output: "Preparing worktree (new branch 'pamu/a1b2c3d4')\n",
+      failureCode: null,
+      errorDetail: null,
+      startedAt: 1,
+      updatedAt: 3,
+    };
+    const updated = applyCreationProgressRecord(initial, progressRecord);
+    expect(updated.resolvedBranchName).toBe("pamu/a1b2c3d4");
+    expect(updated.output).toContain("Preparing worktree");
+    expect(updated.phase).toBe("creating");
+  });
+
+  test("detects missing worktree and branch-rebuild eligibility accurately", () => {
+    const healthyWt = makeThread({ executionRootAvailable: true });
+    expect(isThreadWorktreeMissing(healthyWt)).toBe(false);
+    expect(canRebuildMissingWorktree(healthyWt)).toBe(false);
+
+    const missingWtWithBranch = makeThread({
+      executionRootAvailable: false,
+      worktreeBranch: "pamu/a1b2c3d4",
+    });
+    expect(isThreadWorktreeMissing(missingWtWithBranch)).toBe(true);
+    expect(canRebuildMissingWorktree(missingWtWithBranch)).toBe(true);
+
+    const missingWtNoBranch = makeThread({
+      executionRootAvailable: false,
+      worktreeBranch: null,
+    });
+    expect(isThreadWorktreeMissing(missingWtNoBranch)).toBe(true);
+    expect(canRebuildMissingWorktree(missingWtNoBranch)).toBe(false);
+
+    const mainThreadMissingWorkspace = makeThread({
+      worktreePath: null,
+      worktreeBranch: null,
+      executionRootAvailable: false,
+    });
+    expect(isThreadWorktreeMissing(mainThreadMissingWorkspace)).toBe(false);
+    expect(canRebuildMissingWorktree(mainThreadMissingWorkspace)).toBe(false);
+  });
+});
+
+describe("worktreeEvents", () => {
+  test("dispatches pamu:open-manage-worktrees with workspaceId detail", () => {
+    const received: Array<string | null> = [];
+    const listener = (event: Event) => {
+      received.push(
+        (event as CustomEvent<{ workspaceId?: string }>).detail?.workspaceId ??
+          null,
+      );
+    };
+    globalThis.addEventListener(OPEN_MANAGE_WORKTREES_EVENT, listener);
+    try {
+      dispatchOpenManageWorktrees("ws-42");
+      expect(received).toEqual(["ws-42"]);
+    } finally {
+      globalThis.removeEventListener(OPEN_MANAGE_WORKTREES_EVENT, listener);
+    }
+  });
+
+  test("buffers and consumes pamu:start-thread-in-worktree handoff for target workspace", () => {
+    globalThis.dispatchEvent(
+      new CustomEvent(START_THREAD_IN_WORKTREE_EVENT, {
+        detail: {
+          workspaceId: "ws-1",
+          worktreePath: "/data/worktrees/a1b2c3d4/pamu",
+        },
+      }),
+    );
+
+    // Non-matching workspace leaves the handoff queued.
+    expect(consumePendingStartInWorktree("ws-other")).toBeNull();
+    // Matching workspace consumes it once.
+    expect(consumePendingStartInWorktree("ws-1")).toBe(
+      "/data/worktrees/a1b2c3d4/pamu",
+    );
+    expect(consumePendingStartInWorktree("ws-1")).toBeNull();
+
+    // Helper dispatch also queues the handoff cleanly.
+    dispatchStartThreadInWorktree("ws-2", "/data/worktrees/bbbbbbbb/repo");
+    expect(consumePendingStartInWorktree("ws-2")).toBe(
+      "/data/worktrees/bbbbbbbb/repo",
+    );
+  });
+});

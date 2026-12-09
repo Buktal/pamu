@@ -1,0 +1,512 @@
+/**
+ * Unit tests for Settings -> Usage Stats & Runtime Status UI (`features/usage`),
+ * covering formatters, 3-state cost honesty, deleted-thread snapshots, 52-week heatmap,
+ * Runtime Status failure cards, navigation wiring, and SettingsSidebar keyword search.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import type {
+  RuntimeStatusSnapshot,
+  UsageCostSummary,
+  UsageDashboardSnapshot,
+} from "@pamu/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
+import { AppUsageBody } from "@/features/usage/AppUsageBody";
+import {
+  buildHeatmapGrid,
+  formatCompactTokens,
+  formatCountdownMs,
+  formatPercent,
+  formatUsageUsd,
+  resolveRemainingRateLimitMs,
+} from "@/features/usage/format";
+import { RuntimeStatusBody } from "@/features/usage/RuntimeStatusBody";
+import { UsageTrendChartSlot } from "@/features/usage/UsageTrendChartSlot";
+import i18n from "@/i18n";
+import { useNavigationStore } from "@/state";
+
+function makeCost(overrides: Partial<UsageCostSummary> = {}): UsageCostSummary {
+  return {
+    confidence: "estimated",
+    knownCostUsd: 0.425,
+    estimatedCostUsd: 1.0,
+    totalPricedCostUsd: 1.425,
+    cacheSavingsUsd: 0.31,
+    knownCostTurns: 2,
+    estimatedCostTurns: 4,
+    unknownCostTurns: 1,
+    ...overrides,
+  };
+}
+
+function makeDashboard(
+  overrides: Partial<UsageDashboardSnapshot> = {},
+): UsageDashboardSnapshot {
+  return {
+    originFilter: "all",
+    dateRange: "30d",
+    summary: {
+      tokens: {
+        inputTokens: 120_000,
+        outputTokens: 30_000,
+        cacheReadTokens: 80_000,
+        cacheWriteTokens: 10_000,
+        reasoningTokens: 5_000,
+        totalTokens: 245_000,
+      },
+      cost: makeCost(),
+      totalTurns: 7,
+      activeDays: 3,
+      cacheHitRate: 0.4,
+      activeModels: 2,
+      activeProviders: 2,
+      durationMsSum: 14_000,
+    },
+    heatmapDays: [
+      {
+        date: "2026-12-07",
+        totalTokens: 245_000,
+        totalPricedCostUsd: 1.425,
+        costConfidence: "estimated",
+        turns: 7,
+      },
+    ],
+    dailySeries: [
+      {
+        date: "2026-12-07",
+        tokens: {
+          inputTokens: 120_000,
+          outputTokens: 30_000,
+          cacheReadTokens: 80_000,
+          cacheWriteTokens: 10_000,
+          reasoningTokens: 5_000,
+          totalTokens: 245_000,
+        },
+        cost: makeCost(),
+        turns: 7,
+      },
+    ],
+    providers: [
+      {
+        provider: "claude",
+        instanceId: "claude",
+        tokens: {
+          inputTokens: 100_000,
+          outputTokens: 20_000,
+          cacheReadTokens: 80_000,
+          cacheWriteTokens: 10_000,
+          reasoningTokens: 0,
+          totalTokens: 210_000,
+        },
+        cost: makeCost({
+          confidence: "known",
+          knownCostUsd: 1.425,
+          estimatedCostUsd: 0,
+          knownCostTurns: 5,
+          estimatedCostTurns: 0,
+          unknownCostTurns: 0,
+        }),
+        turns: 5,
+        cacheHitRate: 0.44,
+        pamuTurns: 5,
+        externalCliTurns: 0,
+      },
+      {
+        provider: "codex",
+        instanceId: null,
+        tokens: {
+          inputTokens: 20_000,
+          outputTokens: 10_000,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 5_000,
+          totalTokens: 35_000,
+        },
+        cost: makeCost({
+          confidence: "unknown",
+          knownCostUsd: 0,
+          estimatedCostUsd: 0,
+          totalPricedCostUsd: null,
+          cacheSavingsUsd: 0,
+          knownCostTurns: 0,
+          estimatedCostTurns: 0,
+          unknownCostTurns: 2,
+        }),
+        turns: 2,
+        cacheHitRate: 0,
+        pamuTurns: 0,
+        externalCliTurns: 2,
+      },
+    ],
+    models: [
+      {
+        modelId: "claude-sonnet-4-6",
+        provider: "claude",
+        tokens: {
+          inputTokens: 100_000,
+          outputTokens: 20_000,
+          cacheReadTokens: 80_000,
+          cacheWriteTokens: 10_000,
+          reasoningTokens: 0,
+          totalTokens: 210_000,
+        },
+        cost: makeCost({
+          confidence: "known",
+          knownCostUsd: 1.425,
+          estimatedCostUsd: 0,
+          knownCostTurns: 5,
+          estimatedCostTurns: 0,
+          unknownCostTurns: 0,
+        }),
+        turns: 5,
+        tokenShare: 0.857,
+        cacheHitRate: 0.44,
+      },
+    ],
+    threads: [
+      {
+        threadId: "thread-live-1",
+        threadTitle: "Refactor usage telemetry",
+        origin: "pamu",
+        provider: "claude",
+        instanceId: "claude",
+        threadDeleted: false,
+        tokens: {
+          inputTokens: 80_000,
+          outputTokens: 15_000,
+          cacheReadTokens: 60_000,
+          cacheWriteTokens: 5_000,
+          reasoningTokens: 0,
+          totalTokens: 160_000,
+        },
+        cost: makeCost({
+          confidence: "known",
+          knownCostUsd: 1.1,
+          estimatedCostUsd: 0,
+          totalPricedCostUsd: 1.1,
+          cacheSavingsUsd: 0.2,
+          knownCostTurns: 4,
+          estimatedCostTurns: 0,
+          unknownCostTurns: 0,
+        }),
+        turns: 4,
+        lastCompletedAt: 1_765_000_000_000,
+      },
+      {
+        threadId: null,
+        threadTitle: "Removed legacy thread",
+        origin: "pamu",
+        provider: "claude",
+        instanceId: "claude",
+        threadDeleted: true,
+        tokens: {
+          inputTokens: 20_000,
+          outputTokens: 5_000,
+          cacheReadTokens: 20_000,
+          cacheWriteTokens: 5_000,
+          reasoningTokens: 0,
+          totalTokens: 50_000,
+        },
+        cost: makeCost({
+          confidence: "unknown",
+          knownCostUsd: 0,
+          estimatedCostUsd: 0,
+          totalPricedCostUsd: null,
+          cacheSavingsUsd: 0,
+          knownCostTurns: 0,
+          estimatedCostTurns: 0,
+          unknownCostTurns: 1,
+        }),
+        turns: 1,
+        lastCompletedAt: 1_764_900_000_000,
+      },
+    ],
+    pricingStatus: {
+      syncedAtMs: 1_765_000_000_000,
+      modelCount: 420,
+      sourceUrl: "https://example.invalid/pricing.json",
+      usingCachedFallback: false,
+      cooldownUntilMs: null,
+      lastError: null,
+    },
+    scanStatus: {
+      lastScannedAtMs: 1_765_000_000_000,
+      scannedFiles: 4,
+      importedRecords: 12,
+      skippedMalformedLines: 0,
+      timedOut: false,
+      abortedFailClosed: false,
+      lastError: null,
+    },
+    rawRecordCount: 7,
+    rollupRowCount: 2,
+    ...overrides,
+  };
+}
+
+function makeRuntimeStatus(): RuntimeStatusSnapshot {
+  return {
+    generatedAtMs: 1_765_000_000_000,
+    instances: [
+      {
+        instanceId: "claude",
+        provider: "claude",
+        displayName: "Claude Code",
+        enabled: true,
+        available: true,
+        unavailableKind: null,
+        statusMessage: null,
+        lastProbeAtMs: 1_765_000_000_000,
+        latestModelId: "claude-sonnet-4-6",
+        lastFailure: {
+          category: "rate_limit",
+          code: "rate_limit_exceeded",
+          summary: "Rate limit exceeded on Claude API",
+          errorId: "PM-RL-4029",
+          retryable: true,
+          occurredAtMs: 1_765_000_000_000,
+          resetAtMs: 1_765_000_180_000,
+          retryAfterMs: null,
+          threadId: null,
+        },
+        quotaWindows: [],
+      },
+      {
+        instanceId: "codex-work",
+        provider: "codex",
+        displayName: "Codex Work",
+        enabled: true,
+        available: false,
+        unavailableKind: "other",
+        statusMessage: "Authentication token expired",
+        lastProbeAtMs: null,
+        latestModelId: null,
+        lastFailure: {
+          category: "auth",
+          code: "unauthorized",
+          summary: "Invalid API key",
+          errorId: "PM-AUTH-1001",
+          retryable: false,
+          occurredAtMs: 1_765_000_000_000,
+          resetAtMs: null,
+          retryAfterMs: null,
+          threadId: null,
+        },
+        quotaWindows: [],
+      },
+    ],
+    pricingStatus: {
+      syncedAtMs: 1_765_000_000_000,
+      modelCount: 420,
+      sourceUrl: "https://example.invalid/pricing.json",
+      usingCachedFallback: false,
+      cooldownUntilMs: null,
+      lastError: null,
+    },
+    scanStatus: {
+      lastScannedAtMs: null,
+      scannedFiles: 0,
+      importedRecords: 0,
+      skippedMalformedLines: 0,
+      timedOut: false,
+      abortedFailClosed: false,
+      lastError: null,
+    },
+  };
+}
+
+async function renderInLocale(
+  locale: "zh-CN" | "en-US",
+  node: ReturnType<typeof createElement>,
+): Promise<string> {
+  await i18n.changeLanguage(locale);
+  return renderToStaticMarkup(createElement(I18nextProvider, { i18n }, node));
+}
+
+afterEach(() => {
+  useNavigationStore.getState().reset();
+});
+
+describe("usage formatters and 3-state cost honesty", () => {
+  test("formats compact tokens, percentages, and 3-state USD without faking $0 on unknown", () => {
+    expect(formatCompactTokens(0)).toBe("0");
+    expect(formatCompactTokens(950)).toBe("950");
+    expect(formatCompactTokens(1_500)).toBe("1.5K");
+    expect(formatCompactTokens(2_450_000)).toBe("2.45M");
+    expect(formatPercent(0.456)).toBe("46%");
+
+    expect(formatUsageUsd(1.2345, "known", "Unknown")).toBe("$1.23");
+    expect(formatUsageUsd(0.0042, "known", "Unknown")).toBe("$0.0042");
+    expect(formatUsageUsd(1.5, "estimated", "Unknown")).toBe("$1.50");
+    expect(formatUsageUsd(0, "unknown", "Unknown")).toBe("Unknown");
+    expect(formatUsageUsd(99, "unknown", "未知")).toBe("未知");
+  });
+
+  test("computes rate-limit countdowns (including decrementing retryAfterMs) and 52-week heatmap buckets", () => {
+    expect(resolveRemainingRateLimitMs(20_000, null, 15_000)).toBe(5_000);
+    expect(resolveRemainingRateLimitMs(10_000, null, 15_000)).toBe(0);
+    expect(resolveRemainingRateLimitMs(null, 90_000, 15_000)).toBe(90_000);
+    expect(resolveRemainingRateLimitMs(null, 90_000, 25_000, 15_000)).toBe(
+      80_000,
+    );
+    expect(resolveRemainingRateLimitMs(null, 90_000, 120_000, 15_000)).toBe(0);
+    expect(formatCountdownMs(45_000)).toBe("45s");
+    expect(formatCountdownMs(185_000)).toBe("3m 5s");
+    expect(formatCountdownMs(3_720_000)).toBe("1h 2m");
+
+    const grid = buildHeatmapGrid(
+      [
+        {
+          date: "2026-12-07",
+          totalTokens: 100_000,
+          totalPricedCostUsd: 0.5,
+          costConfidence: "estimated",
+          turns: 4,
+        },
+        {
+          date: "2026-12-06",
+          totalTokens: 20_000,
+          totalPricedCostUsd: 0.1,
+          costConfidence: "known",
+          turns: 1,
+        },
+      ],
+      new Date(Date.UTC(2026, 11, 7)),
+    );
+    expect(grid.length).toBeGreaterThanOrEqual(52);
+    const flat = grid.flat();
+    expect(flat.find((c) => c.date === "2026-12-07")?.level).toBe(4);
+    expect(flat.find((c) => c.date === "2026-12-06")?.level).toBe(2);
+  });
+});
+
+describe("AppUsageBody and RuntimeStatusBody presentation", () => {
+  test("renders 5-card strip, 3-state cost badges, cache savings, and deleted-thread snapshot", async () => {
+    const html = await renderInLocale(
+      "en-US",
+      createElement(AppUsageBody, {
+        snapshot: makeDashboard(),
+        dateRange: "30d",
+        onDateRangeChange: () => {},
+        onOpenThread: () => {},
+        onRequestReset: () => {},
+        anchorDate: new Date(Date.UTC(2026, 11, 7)),
+      }),
+    );
+
+    expect(html).toContain("245.0K");
+    expect(html).toContain("$1.43");
+    expect(html).toContain("Est. cache savings $0.31");
+    expect(html).toContain("40%");
+    expect(html).toContain("Refactor usage telemetry");
+    expect(html).toContain("Removed legacy thread");
+    expect(html).toContain('data-testid="usage-thread-deleted-badge"');
+    expect(html).toContain('data-confidence="known"');
+    expect(html).toContain('data-confidence="estimated"');
+    expect(html).toContain('data-confidence="unknown"');
+  });
+
+  test("renders honest Unknown cost instead of $0 when all turns are unpriced", async () => {
+    const snapshot = makeDashboard({
+      summary: {
+        ...makeDashboard().summary,
+        cost: makeCost({
+          confidence: "unknown",
+          knownCostUsd: 0,
+          estimatedCostUsd: 0,
+          totalPricedCostUsd: null,
+          cacheSavingsUsd: 0,
+          knownCostTurns: 0,
+          estimatedCostTurns: 0,
+          unknownCostTurns: 3,
+        }),
+      },
+    });
+    const html = await renderInLocale(
+      "en-US",
+      createElement(AppUsageBody, {
+        snapshot,
+        dateRange: "7d",
+        onDateRangeChange: () => {},
+        onRequestReset: () => {},
+      }),
+    );
+
+    expect(html).toContain(">Unknown<");
+    expect(html).not.toContain(">$0.00<");
+  });
+
+  test("renders RuntimeStatusBody with honest Rate Limited / Error / Not Probed badges (never mislabeling as Ready)", async () => {
+    const status = makeRuntimeStatus();
+    status.instances.push({
+      instanceId: "pi-unprobed",
+      provider: "pi",
+      displayName: "Pi Unprobed",
+      enabled: true,
+      available: false,
+      unavailableKind: null,
+      statusMessage: null,
+      lastProbeAtMs: null,
+      latestModelId: null,
+      lastFailure: null,
+      quotaWindows: [],
+    });
+    const html = await renderInLocale(
+      "en-US",
+      createElement(RuntimeStatusBody, {
+        snapshot: status,
+        probingInstanceId: null,
+        onReprobe: () => {},
+        onOpenMarketplace: () => {},
+        nowMs: 1_765_000_000_000,
+      }),
+    );
+
+    expect(html).toContain("Claude Code");
+    expect(html).toContain("claude-sonnet-4-6");
+    expect(html).toContain("Rate Limited");
+    expect(html).toContain("Resets in ~3m");
+    expect(html).toContain("PM-RL-4029");
+    expect(html).toContain("Codex Work");
+    expect(html).toContain(">Error<");
+    expect(html).toContain("PM-AUTH-1001");
+    expect(html).toContain("Pi Unprobed");
+    expect(html).toContain("Not Probed");
+    expect(html).not.toContain(">Ready<");
+    expect(html).toContain("Re-probe");
+    expect(html).toContain("Agent Marketplace");
+  });
+
+  test("renders empty fallback in UsageTrendChartSlot without loading chart library", async () => {
+    const html = await renderInLocale(
+      "en-US",
+      createElement(UsageTrendChartSlot, { points: [] }),
+    );
+    expect(html).toContain("No daily points available in the selected range.");
+  });
+});
+
+describe("Settings navigation and sidebar search for Usage Stats", () => {
+  test("openUsageSettings navigates directly to Settings -> usage on requested tab", () => {
+    useNavigationStore.getState().openUsageSettings("runtime-status");
+    const state = useNavigationStore.getState();
+    expect(state.activeView).toBe("settings");
+    expect(state.settingsSection).toBe("usage");
+    expect(state.usageSettingsTab).toBe("runtime-status");
+
+    useNavigationStore.getState().openUsageSettings();
+    expect(useNavigationStore.getState().usageSettingsTab).toBe("app-usage");
+  });
+
+  test("SettingsSidebar search matches usage and runtime keywords in both locales", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const zhHits = filterSettingsNavItems("用量", (key) => i18n.t(key));
+    expect(zhHits.some((item) => item.id === "usage")).toBe(true);
+
+    await i18n.changeLanguage("en-US");
+    const enHits = filterSettingsNavItems("rate limit", (key) => i18n.t(key));
+    expect(enHits.some((item) => item.id === "usage")).toBe(true);
+  });
+});

@@ -1,0 +1,463 @@
+/**
+ * End-to-end UI rendering & preview-transport acceptance tests for integrated terminal drawer:
+ * verifies TitleBar terminal toggle, TerminalDrawer empty-workspace / running / concurrency-limit /
+ * exited-with-exitCode / start-failure states, and live integration against preview terminal transport.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import "@/i18n";
+import {
+  MAX_TERMINALS_PER_WORKSPACE,
+  type TerminalSessionInfo,
+  type TerminalStreamEvent,
+  type Workspace,
+} from "@pamu/contracts";
+import { attachTerminal, resizeTerminal, writeTerminal } from "@/agent/client";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { TitleBar } from "@/features/shell/titlebar/TitleBar";
+import { TerminalDrawer } from "@/features/terminal/TerminalDrawer";
+import {
+  createTerminalStore,
+  useTerminalStore,
+} from "@/features/terminal/terminalStore";
+import {
+  type TerminalConnectionState,
+  TerminalViewportController,
+  type XtermLike,
+} from "@/features/terminal/terminalViewportController";
+import { deriveExecutionRootContext } from "@/lib/executionRoot";
+import {
+  createCommandFailure,
+  createEventChannel,
+  installTestTransports,
+  resetTestTransports,
+} from "../../support/transportHarness";
+
+const SAMPLE_WORKSPACE: Workspace = {
+  id: "ws-pamu",
+  path: "/workspaces/pamu",
+  name: "Pamu",
+  available: true,
+  isGitRepo: true,
+  gitBranch: "main",
+  lastOpenedAt: 1_700_000_000_000,
+};
+
+const SAMPLE_ROOT = (() => {
+  const ctx = deriveExecutionRootContext({
+    workspace: SAMPLE_WORKSPACE,
+    thread: null,
+  });
+  if (!ctx) throw new Error("Expected execution root for sample workspace");
+  return ctx;
+})();
+
+// Builds a minimal TerminalSessionInfo fixture for static markup verification.
+function makeSession(
+  overrides: Partial<TerminalSessionInfo> = {},
+): TerminalSessionInfo {
+  const now = 1_700_000_000_000;
+  return {
+    terminalId: "term-ui-1",
+    workspaceId: SAMPLE_WORKSPACE.id,
+    worktreePath: null,
+    executionRootKey: "",
+    cwd: SAMPLE_WORKSPACE.path,
+    shell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+    label: "Pamu",
+    status: "running",
+    pid: 1234,
+    exitCode: null,
+    exitSignal: null,
+    cols: 80,
+    rows: 24,
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+// Wraps a rendered element inside TooltipProvider for static HTML inspection.
+function renderMarkup(element: ReturnType<typeof createElement>): string {
+  return renderToStaticMarkup(createElement(TooltipProvider, null, element));
+}
+
+afterEach(() => {
+  useTerminalStore.getState().resetForTests();
+  resetTestTransports();
+});
+
+describe("TitleBar & TerminalDrawer rendered states", () => {
+  test("renders TitleBar terminal toggle button beside the right side-pane toggle with accurate pressed state", () => {
+    const closedHtml = renderMarkup(
+      createElement(TitleBar, {
+        showSidePaneToggle: true,
+        showTerminalToggle: true,
+        terminalOpen: false,
+        onToggleTerminal: () => {},
+      }),
+    );
+    expect(closedHtml).toContain('data-testid="titlebar-toggle-terminal"');
+    expect(closedHtml).toContain('aria-pressed="false"');
+    expect(closedHtml).toContain('data-testid="titlebar-toggle-side-pane"');
+    expect(closedHtml.indexOf("titlebar-toggle-terminal")).toBeLessThan(
+      closedHtml.indexOf("titlebar-toggle-side-pane"),
+    );
+
+    const openHtml = renderMarkup(
+      createElement(TitleBar, {
+        showSidePaneToggle: true,
+        showTerminalToggle: true,
+        terminalOpen: true,
+        onToggleTerminal: () => {},
+      }),
+    );
+    expect(openHtml).toContain('data-testid="titlebar-toggle-terminal"');
+    expect(openHtml).toContain('aria-pressed="true"');
+  });
+
+  test("renders empty-workspace state when no workspace is selected", () => {
+    const html = renderMarkup(
+      createElement(TerminalDrawer, { executionRoot: null }),
+    );
+    expect(html).toContain('data-testid="terminal-drawer"');
+    expect(html).toContain('data-testid="terminal-empty-workspace"');
+    expect(html).not.toContain('data-testid="terminal-new-tab"');
+  });
+
+  test("renders active running tab with shell basename, Stop action, and inline concurrency-limit notice without dropping tabs", () => {
+    const tabs = Array.from({ length: MAX_TERMINALS_PER_WORKSPACE }, (_, idx) =>
+      makeSession({
+        terminalId: `term-${idx + 1}`,
+        label: idx === 0 ? "Pamu" : `Pamu ${idx + 1}`,
+      }),
+    );
+    const store = createTerminalStore(undefined, {
+      drawerOpen: true,
+      byRoot: {
+        [SAMPLE_ROOT.rootKey]: {
+          tabs,
+          activeTerminalId: "term-2",
+          creating: false,
+          notice: {
+            kind: "workspaceLimit",
+            message: "limit reached",
+          },
+          creationError: null,
+        },
+      },
+    });
+
+    const html = renderMarkup(
+      createElement(TerminalDrawer, {
+        executionRoot: SAMPLE_ROOT,
+        terminalStore: store,
+      }),
+    );
+    expect(html).toContain('data-testid="terminal-tab-term-1"');
+    expect(html).toContain('data-testid="terminal-tab-term-4"');
+    expect(html).toContain('data-testid="terminal-inline-notice"');
+    expect(html).toContain('data-testid="terminal-shell-name"');
+    expect(html).toContain(">pwsh<");
+    expect(html).toContain('data-testid="terminal-stop-button"');
+    expect(html).toContain('data-testid="terminal-xterm-host"');
+  });
+
+  test("renders exited status with exact exitCode, Restart/Clear/Close controls, and preserves viewport host", () => {
+    const store = createTerminalStore(undefined, {
+      drawerOpen: true,
+      byRoot: {
+        [SAMPLE_ROOT.rootKey]: {
+          tabs: [
+            makeSession({
+              terminalId: "term-exited",
+              status: "exited",
+              pid: null,
+              exitCode: 42,
+            }),
+          ],
+          activeTerminalId: "term-exited",
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+      },
+    });
+
+    const html = renderMarkup(
+      createElement(TerminalDrawer, {
+        executionRoot: SAMPLE_ROOT,
+        terminalStore: store,
+      }),
+    );
+    expect(html).toContain('data-testid="terminal-xterm-host"');
+    expect(html).toContain('data-testid="terminal-exited-banner"');
+    expect(html).toContain("42");
+    expect(html).toContain('data-testid="terminal-exited-restart"');
+    expect(html).toContain('data-testid="terminal-exited-clear"');
+    expect(html).toContain('data-testid="terminal-exited-close"');
+    expect(html).not.toContain('data-testid="terminal-stop-button"');
+  });
+
+  test("renders start-failure creation error with actionable message and retry entry", () => {
+    const store = createTerminalStore(undefined, {
+      drawerOpen: true,
+      byRoot: {
+        [SAMPLE_ROOT.rootKey]: {
+          tabs: [],
+          activeTerminalId: null,
+          creating: false,
+          notice: null,
+          creationError: "工作区目录不存在或不可访问",
+        },
+      },
+    });
+
+    const html = renderMarkup(
+      createElement(TerminalDrawer, {
+        executionRoot: SAMPLE_ROOT,
+        terminalStore: store,
+      }),
+    );
+    expect(html).toContain('data-testid="terminal-creation-error"');
+    expect(html).toContain("工作区目录不存在或不可访问");
+    expect(html).toContain('data-testid="terminal-retry-start"');
+  });
+
+  test("renders write-too-large notice, retryable create-error notice with existing tabs, and non-nested accessible tab buttons", () => {
+    const store = createTerminalStore(undefined, {
+      drawerOpen: true,
+      byRoot: {
+        [SAMPLE_ROOT.rootKey]: {
+          tabs: [makeSession({ terminalId: "term-1", label: "Pamu" })],
+          activeTerminalId: "term-1",
+          creating: false,
+          notice: {
+            kind: "writeTooLarge",
+            message: "too large",
+          },
+          creationError: null,
+        },
+      },
+    });
+
+    const writeTooLargeHtml = renderMarkup(
+      createElement(TerminalDrawer, {
+        executionRoot: SAMPLE_ROOT,
+        terminalStore: store,
+      }),
+    );
+    expect(writeTooLargeHtml).toContain('data-testid="terminal-inline-notice"');
+    expect(writeTooLargeHtml).toContain("64 KiB");
+    // Tab select `<button role="tab">` and close `<button>` must be siblings, never nested.
+    const tabButtonMatch = writeTooLargeHtml.match(
+      /<button[^>]*role="tab"[^>]*>[\s\S]*?<\/button>/,
+    );
+    expect(tabButtonMatch).not.toBeNull();
+    expect(tabButtonMatch?.[0].slice(1)).not.toContain("<button");
+
+    const retryableStore = createTerminalStore(undefined, {
+      drawerOpen: true,
+      byRoot: {
+        [SAMPLE_ROOT.rootKey]: {
+          tabs: [makeSession({ terminalId: "term-1", label: "Pamu" })],
+          activeTerminalId: "term-1",
+          creating: false,
+          notice: {
+            kind: "error",
+            message: "shell spawn failed",
+            retryable: true,
+          },
+          creationError: null,
+        },
+      },
+    });
+
+    const retryableHtml = renderMarkup(
+      createElement(TerminalDrawer, {
+        executionRoot: SAMPLE_ROOT,
+        terminalStore: retryableStore,
+      }),
+    );
+    expect(retryableHtml).toContain('data-testid="terminal-inline-notice"');
+    expect(retryableHtml).toContain("shell spawn failed");
+    expect(retryableHtml).toContain('data-testid="terminal-notice-retry"');
+  });
+});
+
+describe("scripted transport end-to-end terminal store + viewport controller flow", () => {
+  test("creates, attaches, streams output, handles resyncRequired, exits with exitCode, restarts, and closes via agent transport", async () => {
+    const sessionRef: { current: TerminalSessionInfo | null } = {
+      current: null,
+    };
+    const streamChannel = createEventChannel<TerminalStreamEvent>();
+    let seq = 1;
+
+    installTestTransports({
+      agent: {
+        listTerminals: async (workspaceId) =>
+          sessionRef.current &&
+          (!workspaceId || sessionRef.current.workspaceId === workspaceId)
+            ? [{ ...sessionRef.current }]
+            : [],
+        createTerminal: async (input) => {
+          sessionRef.current = makeSession({
+            terminalId: "term-live-1",
+            workspaceId: input.workspaceId,
+            cwd: input.cwd ?? SAMPLE_WORKSPACE.path,
+            label: input.label ?? "Pamu",
+            cols: input.cols ?? 80,
+            rows: input.rows ?? 24,
+          });
+          return { ...sessionRef.current };
+        },
+        attachTerminal: async (terminalId, onEvent) => {
+          if (
+            !sessionRef.current ||
+            sessionRef.current.terminalId !== terminalId
+          ) {
+            throw createCommandFailure("terminal_not_found", "Not found");
+          }
+          const unlisten = await streamChannel.subscribe(onEvent);
+          const snapshot = {
+            session: { ...sessionRef.current },
+            scrollback: "",
+            truncated: false,
+            cols: sessionRef.current.cols,
+            rows: sessionRef.current.rows,
+            seq,
+          };
+          onEvent({ type: "snapshot", snapshot });
+          return {
+            subscriptionId: `sub-${seq}`,
+            snapshot,
+            detach: async () => {
+              unlisten();
+            },
+          };
+        },
+        writeTerminal: async () => {},
+        resizeTerminal: async ({ cols, rows }) => {
+          if (!sessionRef.current) {
+            throw createCommandFailure("terminal_not_found", "Not found");
+          }
+          sessionRef.current = { ...sessionRef.current, cols, rows };
+          return { ...sessionRef.current };
+        },
+        restartTerminal: async () => {
+          if (!sessionRef.current) {
+            throw createCommandFailure("terminal_not_found", "Not found");
+          }
+          sessionRef.current = {
+            ...sessionRef.current,
+            status: "running",
+            pid: 5678,
+            exitCode: null,
+            exitSignal: null,
+          };
+          return { ...sessionRef.current };
+        },
+        closeTerminal: async () => {
+          sessionRef.current = null;
+        },
+      },
+    });
+
+    await useTerminalStore.getState().openDrawerForRoot(SAMPLE_ROOT);
+
+    const slice = useTerminalStore.getState().byRoot[SAMPLE_ROOT.rootKey];
+    expect(slice?.tabs).toHaveLength(1);
+    const terminalId = slice?.tabs[0]?.terminalId;
+    if (!terminalId) throw new Error("Expected terminalId");
+
+    const writes: string[] = [];
+    const connectionStates: TerminalConnectionState[] = [];
+    const fakeTerm: XtermLike = {
+      write(data, cb) {
+        writes.push(data);
+        cb?.();
+      },
+      reset() {},
+      clear() {},
+      focus() {},
+      hasSelection: () => false,
+      getSelection: () => "",
+      clearSelection() {},
+      onData: () => ({ dispose() {} }),
+    };
+
+    const controller = new TerminalViewportController({
+      term: fakeTerm,
+      transport: { attachTerminal, writeTerminal, resizeTerminal },
+      onSessionChange: (session) =>
+        useTerminalStore.getState().applySessionUpdate(session),
+      onConnectionStateChange: (state) => connectionStates.push(state),
+      onClosed: (closedId) =>
+        useTerminalStore
+          .getState()
+          .handleSessionClosed(SAMPLE_ROOT.rootKey, closedId),
+    });
+
+    await controller.attach(terminalId);
+    seq += 1;
+    streamChannel.emit({
+      type: "output",
+      terminalId,
+      seq,
+      data: "hello preview\r\n",
+    });
+    expect(writes).toContain("hello preview\r\n");
+
+    seq += 1;
+    streamChannel.emit({
+      type: "resyncRequired",
+      terminalId,
+      seq,
+      droppedBytes: 262_144,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(connectionStates).toContain("reconnecting");
+    expect(connectionStates[connectionStates.length - 1]).toBe("connected");
+
+    if (sessionRef.current) {
+      sessionRef.current = {
+        ...sessionRef.current,
+        status: "exited",
+        pid: null,
+        exitCode: 137,
+        exitSignal: null,
+      };
+      seq += 1;
+      streamChannel.emit({
+        type: "stateChanged",
+        seq,
+        session: { ...sessionRef.current },
+      });
+    }
+    expect(
+      useTerminalStore.getState().byRoot[SAMPLE_ROOT.rootKey]?.tabs[0]?.status,
+    ).toBe("exited");
+    expect(
+      useTerminalStore.getState().byRoot[SAMPLE_ROOT.rootKey]?.tabs[0]
+        ?.exitCode,
+    ).toBe(137);
+
+    // Restart transitions back to running in place.
+    const restarted = await useTerminalStore
+      .getState()
+      .restartSession(SAMPLE_ROOT.rootKey, terminalId);
+    expect(restarted?.status).toBe("running");
+    expect(restarted?.exitCode).toBeNull();
+
+    // Closing the last tab terminates PTY and collapses the drawer.
+    await useTerminalStore.getState().closeTab(SAMPLE_ROOT.rootKey, terminalId);
+    expect(useTerminalStore.getState().drawerOpen).toBe(false);
+    expect(
+      useTerminalStore.getState().byRoot[SAMPLE_ROOT.rootKey]?.tabs,
+    ).toHaveLength(0);
+
+    controller.dispose();
+  });
+});

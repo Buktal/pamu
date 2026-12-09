@@ -1,0 +1,1448 @@
+/**
+ * Behavior tests for the read-only thread projection reducer and store.
+ * Verifies snapshot replacement, strict seq continuity, structured TurnItem/plan/failure events,
+ * on-demand item detail caching, gap recovery, 20-thread LRU eviction, and active subscription lifecycle.
+ */
+import { describe, expect, test } from "bun:test";
+import type {
+  ExecutionPlan,
+  HistoryPageDirection,
+  StreamMessage,
+  ThreadHistoryPage,
+  ThreadSnapshot,
+  Turn,
+  TurnItem,
+  TurnItemDetail,
+  TurnStatus,
+} from "@pamu/contracts";
+import {
+  appendHistoryPage,
+  applyStreamMessage,
+  createThreadProjectionStore,
+  MAX_CACHED_THREAD_PROJECTIONS,
+  prependHistoryPage,
+  reconcileIncomingSnapshot,
+  type ThreadStreamTransport,
+  turnItemDetailKey,
+} from "@/agent/projection";
+
+// Builds a minimal deterministic ThreadSnapshot fixture for projection tests.
+function makeSnapshot(
+  threadId: string,
+  seq: number,
+  turns: Turn[] = [],
+  title: string | null = null,
+  plan: ExecutionPlan | null = null,
+  paging?: Partial<
+    Pick<ThreadSnapshot, "olderCursor" | "hasMoreHistory" | "totalTurnCount">
+  >,
+): ThreadSnapshot {
+  return {
+    thread: {
+      id: threadId,
+      workspaceId: "ws-1",
+      workspace: "D:\\Project\\Pamu",
+      worktreePath: null,
+      worktreeBranch: null,
+      executionRootAvailable: true,
+      provider: {
+        provider: "claude",
+        instanceId: "claude",
+        executablePath: null,
+        serverUrl: null,
+      },
+      instanceId: "claude",
+      instanceDisplayName: "Claude Code",
+      instanceAccentColor: "orange",
+      instanceDeleted: false,
+      title,
+      titleLocked: false,
+      nativeSession: null,
+      activeBindingId: null,
+      bindingCount: 1,
+      forkedFromThreadId: null,
+      forkedFromTurnId: null,
+      forkedFromTurnOrdinal: null,
+      importedFromNative: false,
+      importSourceProvider: null,
+      importHistoryTruncated: false,
+      importedAt: null,
+      contextUsage: null,
+      contextUsagePending: false,
+      permissionMode: "read_only",
+      modelId: null,
+      reasoningEffort: null,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: 1_000,
+      updatedAt: 1_000 + seq,
+    },
+    seq,
+    turns,
+    requests: [],
+    plan,
+    capabilities: null,
+    subagents: [],
+    subagentTotalCount: 0,
+    olderCursor: paging?.olderCursor ?? null,
+    hasMoreHistory: paging?.hasMoreHistory ?? false,
+    totalTurnCount: paging?.totalTurnCount ?? turns.length,
+  };
+}
+
+// Builds a minimal Turn fixture with sensible defaults.
+function makeTurn(
+  id: string,
+  prompt: string,
+  response = "",
+  status: TurnStatus = "starting",
+  error: string | null = null,
+  items: TurnItem[] = [],
+): Turn {
+  return {
+    id,
+    kind: "standard",
+    ordinal: 1,
+    instanceId: null,
+    provider: null,
+    bindingId: null,
+    prompt,
+    response,
+    status,
+    permissionMode: "read_only",
+    attachments: [],
+    references: [],
+    queue: null,
+    error,
+    items,
+    failure: null,
+    startedAt: 1_000,
+    completedAt:
+      status === "completed" || status === "interrupted" || status === "failed"
+        ? 1_100
+        : null,
+  };
+}
+
+// Creates a controllable fake stream transport to drive subscription events, snapshots, and item detail fetches.
+function createFakeTransport() {
+  const listeners = new Map<string, (message: StreamMessage) => void>();
+  const subscribeCalls: string[] = [];
+  const unsubscribeCalls: string[] = [];
+  const snapshotCalls: string[] = [];
+  const detailCalls: Array<{
+    threadId: string;
+    turnId: string;
+    itemId: string;
+  }> = [];
+  const snapshots = new Map<string, ThreadSnapshot>();
+  const itemDetails = new Map<string, TurnItemDetail>();
+  const historyPages = new Map<string, ThreadHistoryPage>();
+  const anchorPages = new Map<string, ThreadHistoryPage>();
+  const historyPageCalls: Array<{
+    threadId: string;
+    cursor: string;
+    direction?: HistoryPageDirection;
+  }> = [];
+  const anchorCalls: Array<{ threadId: string; turnId: string }> = [];
+  let failNextSubscribe: Error | null = null;
+  let failNextDetail: Error | null = null;
+
+  const transport: ThreadStreamTransport = {
+    async subscribeThread(threadId, onMessage) {
+      subscribeCalls.push(threadId);
+      if (failNextSubscribe) {
+        const error = failNextSubscribe;
+        failNextSubscribe = null;
+        throw error;
+      }
+      listeners.set(threadId, onMessage);
+      const initial = snapshots.get(threadId);
+      if (initial) {
+        onMessage({ type: "snapshot", snapshot: initial });
+      }
+      return {
+        subscriptionId: `sub-${subscribeCalls.length}`,
+        async unsubscribe() {
+          unsubscribeCalls.push(threadId);
+          if (listeners.get(threadId) === onMessage) {
+            listeners.delete(threadId);
+          }
+        },
+      };
+    },
+    async fetchThreadSnapshot(threadId) {
+      snapshotCalls.push(threadId);
+      const found = snapshots.get(threadId);
+      if (!found) {
+        throw new Error(`Missing snapshot for ${threadId}`);
+      }
+      return found;
+    },
+    async getThreadHistoryPage(params) {
+      historyPageCalls.push(params);
+      const key = `${params.threadId}:${params.direction ?? "older"}:${params.cursor}`;
+      const found = historyPages.get(key);
+      if (!found) {
+        throw new Error(`Missing history page for ${key}`);
+      }
+      return found;
+    },
+    async getThreadHistoryAroundTurn(params) {
+      anchorCalls.push(params);
+      const key = `${params.threadId}:${params.turnId}`;
+      const found = anchorPages.get(key);
+      if (!found) {
+        throw new Error(`Missing anchor page for ${key}`);
+      }
+      return found;
+    },
+    async getTurnItemDetail(params) {
+      detailCalls.push(params);
+      if (failNextDetail) {
+        const error = failNextDetail;
+        failNextDetail = null;
+        throw error;
+      }
+      const key = `${params.threadId}:${params.turnId}:${params.itemId}`;
+      const found = itemDetails.get(key);
+      if (!found) {
+        throw new Error(`Missing detail for ${key}`);
+      }
+      return found;
+    },
+  };
+
+  return {
+    transport,
+    subscribeCalls,
+    unsubscribeCalls,
+    snapshotCalls,
+    detailCalls,
+    historyPageCalls,
+    anchorCalls,
+    snapshots,
+    historyPages,
+    anchorPages,
+    itemDetails,
+    push(threadId: string, message: StreamMessage) {
+      listeners.get(threadId)?.(message);
+    },
+    failNext(error: Error) {
+      failNextSubscribe = error;
+    },
+    failNextDetailFetch(error: Error) {
+      failNextDetail = error;
+    },
+  };
+}
+
+describe("applyStreamMessage", () => {
+  test("replaces state completely on snapshot without merging old turns", () => {
+    const stale = makeSnapshot("t1", 5, [
+      makeTurn("old-turn", "old", "stale", "completed"),
+    ]);
+    const authoritative = makeSnapshot("t1", 2, [
+      makeTurn("new-turn", "fresh", "ok", "completed"),
+    ]);
+
+    const result = applyStreamMessage(stale, {
+      type: "snapshot",
+      snapshot: authoritative,
+    });
+
+    expect(result.kind).toBe("replaced");
+    if (result.kind === "replaced") {
+      expect(result.snapshot).toEqual(authoritative);
+      expect(result.snapshot.turns.map((turn) => turn.id)).toEqual([
+        "new-turn",
+      ]);
+    }
+  });
+
+  test("applies strictly contiguous events, ignores stale seq, and flags gaps without mutating", () => {
+    const base = makeSnapshot("t1", 0);
+
+    const added = applyStreamMessage(base, {
+      type: "event",
+      seq: 1,
+      change: { type: "turnAdded", turn: makeTurn("u1", "Hello Claude") },
+    });
+    expect(added.kind).toBe("applied");
+    if (added.kind !== "applied") return;
+    expect(added.snapshot.seq).toBe(1);
+    expect(added.snapshot.turns).toHaveLength(1);
+    expect(added.snapshot.thread.title).toBe("Hello Claude");
+
+    const delta = applyStreamMessage(added.snapshot, {
+      type: "event",
+      seq: 2,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "text-u1-0",
+        text: "Hi there",
+      },
+    });
+    expect(delta.kind).toBe("applied");
+    if (delta.kind !== "applied") return;
+    expect(delta.snapshot.turns[0]?.response).toBe("Hi there");
+    expect(delta.snapshot.turns[0]?.items).toHaveLength(1);
+
+    // Stale duplicate event must be ignored without changing snapshot.
+    const stale = applyStreamMessage(delta.snapshot, {
+      type: "event",
+      seq: 2,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "text-u1-0",
+        text: " duplicate",
+      },
+    });
+    expect(stale.kind).toBe("ignored-stale");
+    if (stale.kind === "ignored-stale") {
+      expect(stale.snapshot.turns[0]?.response).toBe("Hi there");
+    }
+
+    // Gap event (seq 4 when current is 2) must not guess or mutate.
+    const gap = applyStreamMessage(delta.snapshot, {
+      type: "event",
+      seq: 4,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "text-u1-0",
+        text: " skipped",
+      },
+    });
+    expect(gap).toEqual({
+      kind: "gap-detected",
+      expectedSeq: 3,
+      receivedSeq: 4,
+    });
+    expect(delta.snapshot.turns[0]?.response).toBe("Hi there");
+  });
+
+  test("applies dynamic capabilitiesUpdated events onto ThreadSnapshot.capabilities", () => {
+    const base = makeSnapshot("t-cap", 1, []);
+    expect(base.capabilities).toBeNull();
+
+    const updated = applyStreamMessage(base, {
+      type: "event",
+      seq: 2,
+      change: {
+        type: "capabilitiesUpdated",
+        capabilities: {
+          textStreaming: true,
+          toolProgress: true,
+          interrupt: true,
+          approval: true,
+          question: false,
+          resume: true,
+          imageInline: true,
+          pdfInline: false,
+          maxInlineAttachmentBytes: 1024,
+          maxInlineTotalBytes: 4096,
+          modelCatalog: true,
+          slashCommands: true,
+          hotSwitchModel: false,
+          hotSwitchPermission: false,
+          compact: false,
+          compactCustomInstructions: false,
+          forkSession: false,
+          forkAtTurn: false,
+          listNativeSessions: false,
+          subagents: false,
+          subagentCancel: false,
+          injectHistory: false,
+          contextUsage: false,
+          dynamicCapabilities: false,
+        },
+      },
+    });
+    expect(updated.kind).toBe("applied");
+    if (updated.kind === "applied") {
+      expect(updated.snapshot.capabilities?.toolProgress).toBe(true);
+      expect(updated.snapshot.capabilities?.slashCommands).toBe(true);
+      expect(updated.snapshot.capabilities?.imageInline).toBe(true);
+    }
+  });
+
+  test("projects structured turn items, append/replace deltas, cross-turn plan evolution, and failure details", () => {
+    const base = makeSnapshot("t1", 1, [makeTurn("u1", "Build project")]);
+
+    // 1. Upsert a running command tool call.
+    const started = applyStreamMessage(base, {
+      type: "event",
+      seq: 2,
+      change: {
+        type: "turnItemUpserted",
+        turnId: "u1",
+        item: {
+          kind: "tool_call",
+          id: "tool-1",
+          callId: "c1",
+          toolKind: "command",
+          toolName: "Bash",
+          title: "bun test",
+          status: "running",
+          command: "bun test",
+          input: null,
+          inputTruncated: false,
+          output: null,
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: null,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 1_010,
+          completedAt: null,
+        },
+      },
+    });
+    expect(started.kind).toBe("applied");
+    if (started.kind !== "applied") return;
+
+    // 2. Append streaming output chunk (`replace: false`).
+    const out1 = applyStreamMessage(started.snapshot, {
+      type: "event",
+      seq: 3,
+      change: {
+        type: "turnItemDelta",
+        turnId: "u1",
+        itemId: "tool-1",
+        field: "tool_output",
+        text: "10%",
+        replace: false,
+        truncated: false,
+      },
+    });
+    expect(out1.kind).toBe("applied");
+    if (out1.kind !== "applied") return;
+    expect(out1.snapshot.turns[0]?.items[0]).toMatchObject({
+      kind: "tool_call",
+      output: "10%",
+      outputTruncated: false,
+    });
+
+    // 3. Replace normalized output after `\r` / 64 KiB tail truncation (`replace: true`).
+    const out2 = applyStreamMessage(out1.snapshot, {
+      type: "event",
+      seq: 4,
+      change: {
+        type: "turnItemDelta",
+        turnId: "u1",
+        itemId: "tool-1",
+        field: "tool_output",
+        text: "100% done",
+        replace: true,
+        truncated: true,
+      },
+    });
+    expect(out2.kind).toBe("applied");
+    if (out2.kind !== "applied") return;
+    expect(out2.snapshot.turns[0]?.items[0]).toMatchObject({
+      kind: "tool_call",
+      output: "100% done",
+      outputTruncated: true,
+    });
+
+    // 4. Plan update sets thread-level execution plan and survives into turn 2.
+    const planV1: ExecutionPlan = {
+      explanation: "Phase 1",
+      steps: [
+        { id: "s1", content: "Run tests", status: "in_progress" },
+        { id: "s2", content: "Ship", status: "pending" },
+      ],
+      updatedAt: 1_050,
+    };
+    const withPlan = applyStreamMessage(out2.snapshot, {
+      type: "event",
+      seq: 5,
+      change: { type: "planUpdated", plan: planV1 },
+    });
+    expect(withPlan.kind).toBe("applied");
+    if (withPlan.kind !== "applied") return;
+    expect(withPlan.snapshot.plan).toEqual(planV1);
+
+    // 5. Turn fails with structured FailureDetail + completedAt.
+    const failed = applyStreamMessage(withPlan.snapshot, {
+      type: "event",
+      seq: 6,
+      change: {
+        type: "turnState",
+        turnId: "u1",
+        status: "failed",
+        queue: null,
+        error: "Rate limited\n错误编号：err-1",
+        failure: {
+          category: "rate_limit",
+          code: "HTTP_429",
+          summary: "Rate limited",
+          errorId: "err-1",
+          retryable: true,
+          rawDetail: "Retry-After: 30",
+          rawDetailTruncated: false,
+        },
+        completedAt: 1_200,
+      },
+    });
+    expect(failed.kind).toBe("applied");
+    if (failed.kind !== "applied") return;
+    expect(failed.snapshot.turns[0]?.failure?.errorId).toBe("err-1");
+    expect(failed.snapshot.turns[0]?.completedAt).toBe(1_200);
+
+    // 6. Delta targeting a missing item must report gap-detected rather than corrupting state.
+    const missingItemGap = applyStreamMessage(failed.snapshot, {
+      type: "event",
+      seq: 7,
+      change: {
+        type: "turnItemDelta",
+        turnId: "u1",
+        itemId: "unknown-tool",
+        field: "tool_output",
+        text: "oops",
+        replace: false,
+        truncated: false,
+      },
+    });
+    expect(missingItemGap.kind).toBe("gap-detected");
+  });
+
+  test("preserves ordering and completeness across 200 and 201 turns", () => {
+    const turns200 = Array.from({ length: 200 }, (_, index) =>
+      makeTurn(
+        `turn-${index}`,
+        `prompt-${index}`,
+        `reply-${index}`,
+        "completed",
+      ),
+    );
+    const snap = makeSnapshot("t-long", 200, turns200, "prompt-0");
+    const added201 = applyStreamMessage(snap, {
+      type: "event",
+      seq: 201,
+      change: {
+        type: "turnAdded",
+        turn: makeTurn("turn-200", "prompt-200", "", "running"),
+      },
+    });
+    expect(added201.kind).toBe("applied");
+    if (added201.kind === "applied") {
+      expect(added201.snapshot.turns).toHaveLength(201);
+      expect(added201.snapshot.turns[0]?.id).toBe("turn-0");
+      expect(added201.snapshot.turns[200]?.id).toBe("turn-200");
+    }
+  });
+
+  test("applies threadMetadataUpdated and preserves locked custom titles on subsequent turns", () => {
+    const base = makeSnapshot("t-lock", 1, []);
+    const renamed = applyStreamMessage(base, {
+      type: "event",
+      seq: 2,
+      change: {
+        type: "threadMetadataUpdated",
+        title: "锁定标题",
+        titleLocked: true,
+        pinnedAt: 5_000,
+        archivedAt: null,
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+      },
+    });
+    expect(renamed.kind).toBe("applied");
+    if (renamed.kind !== "applied") return;
+    expect(renamed.snapshot.thread.title).toBe("锁定标题");
+    expect(renamed.snapshot.thread.titleLocked).toBe(true);
+    expect(renamed.snapshot.thread.pinnedAt).toBe(5_000);
+
+    const withTurn = applyStreamMessage(renamed.snapshot, {
+      type: "event",
+      seq: 3,
+      change: {
+        type: "turnAdded",
+        turn: makeTurn("u1", "First prompt must not overwrite locked title"),
+      },
+    });
+    expect(withTurn.kind).toBe("applied");
+    if (withTurn.kind !== "applied") return;
+    expect(withTurn.snapshot.thread.title).toBe("锁定标题");
+    expect(withTurn.snapshot.thread.titleLocked).toBe(true);
+
+    // Archiving via threadMetadataUpdated clears pinnedAt and sets archivedAt; restoring clears archivedAt.
+    const archived = applyStreamMessage(withTurn.snapshot, {
+      type: "event",
+      seq: 4,
+      change: {
+        type: "threadMetadataUpdated",
+        title: "锁定标题",
+        titleLocked: true,
+        pinnedAt: null,
+        archivedAt: 9_000,
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+      },
+    });
+    expect(archived.kind).toBe("applied");
+    if (archived.kind !== "applied") return;
+    expect(archived.snapshot.thread.pinnedAt).toBeNull();
+    expect(archived.snapshot.thread.archivedAt).toBe(9_000);
+
+    const restored = applyStreamMessage(archived.snapshot, {
+      type: "event",
+      seq: 5,
+      change: {
+        type: "threadMetadataUpdated",
+        title: "锁定标题",
+        titleLocked: true,
+        pinnedAt: null,
+        archivedAt: null,
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+      },
+    });
+    expect(restored.kind).toBe("applied");
+    if (restored.kind !== "applied") return;
+    expect(restored.snapshot.thread.archivedAt).toBeNull();
+  });
+});
+
+describe("ThreadProjectionStore", () => {
+  test("recovers from seq gaps by fetching an authoritative snapshot and resumes contiguous deltas", async () => {
+    const fake = createFakeTransport();
+    fake.snapshots.set("t1", makeSnapshot("t1", 1, [makeTurn("u1", "hi")]));
+
+    const store = createThreadProjectionStore(fake.transport);
+    await store.getState().activateThread("t1");
+    expect(store.getState().projections.t1?.status).toBe("live");
+
+    // Prepare authoritative snapshot at seq 5 before pushing a gapped event seq 4.
+    fake.snapshots.set(
+      "t1",
+      makeSnapshot("t1", 5, [makeTurn("u1", "hi", "recovered", "running")]),
+    );
+    fake.push("t1", {
+      type: "event",
+      seq: 4,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "text-u1-0",
+        text: "lost",
+      },
+    });
+
+    // Wait for async snapshot recovery to settle.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fake.snapshotCalls).toEqual(["t1"]);
+    const recovered = store.getState().projections.t1;
+    expect(recovered?.status).toBe("live");
+    expect(recovered?.gapRecoveries).toBe(1);
+    expect(recovered?.snapshot?.seq).toBe(5);
+    expect(recovered?.snapshot?.turns[0]?.response).toBe("recovered");
+
+    // Subsequent contiguous delta seq 6 applies cleanly on top of recovered snapshot.
+    fake.push("t1", {
+      type: "event",
+      seq: 6,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "text-u1-0",
+        text: "!",
+      },
+    });
+    expect(store.getState().projections.t1?.snapshot?.turns[0]?.response).toBe(
+      "recovered!",
+    );
+  });
+
+  test("handles backend lag recovery snapshot replacement seamlessly", async () => {
+    const fake = createFakeTransport();
+    fake.snapshots.set("t1", makeSnapshot("t1", 1, [makeTurn("u1", "hi")]));
+    const store = createThreadProjectionStore(fake.transport);
+    await store.getState().activateThread("t1");
+
+    // Simulate Rust IPC pushing a fresh snapshot after broadcast::RecvError::Lagged.
+    fake.push("t1", {
+      type: "snapshot",
+      snapshot: makeSnapshot("t1", 513, [
+        makeTurn("u1", "hi", "all 513 events folded", "completed"),
+      ]),
+    });
+
+    const entry = store.getState().projections.t1;
+    expect(entry?.snapshot?.seq).toBe(513);
+    expect(entry?.snapshot?.turns[0]?.status).toBe("completed");
+    expect(entry?.snapshot?.turns[0]?.response).toBe("all 513 events folded");
+  });
+
+  test("caches on-demand turn item details, retries failures, enforces per-thread cap, and evolves plan across turns", async () => {
+    const fake = createFakeTransport();
+    fake.snapshots.set(
+      "t1",
+      makeSnapshot("t1", 2, [makeTurn("u1", "check", "done", "completed")]),
+    );
+    const fullDetail: TurnItemDetail = {
+      kind: "tool_call",
+      itemId: "tool-1",
+      input: '{"cmd":"cargo test"}',
+      inputTruncated: false,
+      output: "full 64KiB ANSI tail",
+      outputTruncated: true,
+      result: null,
+      resultTruncated: false,
+      error: null,
+    };
+    fake.itemDetails.set("t1:u1:tool-1", fullDetail);
+
+    const store = createThreadProjectionStore(fake.transport, 20, 2);
+    await store.getState().activateThread("t1");
+
+    // First attempt fails -> error recorded, retry succeeds and caches.
+    fake.failNextDetailFetch(new Error("IPC transient error"));
+    const first = await store
+      .getState()
+      .loadTurnItemDetail("t1", "u1", "tool-1");
+    expect(first).toBeNull();
+    const detailKey = turnItemDetailKey("u1", "tool-1");
+    expect(
+      store.getState().projections.t1?.itemDetails[detailKey]?.status,
+    ).toBe("error");
+
+    const second = await store
+      .getState()
+      .loadTurnItemDetail("t1", "u1", "tool-1");
+    expect(second).toEqual(fullDetail);
+    expect(fake.detailCalls).toHaveLength(2);
+
+    // Repeat call returns cached detail without hitting transport again.
+    const cached = await store
+      .getState()
+      .loadTurnItemDetail("t1", "u1", "tool-1");
+    expect(cached).toEqual(fullDetail);
+    expect(fake.detailCalls).toHaveLength(2);
+
+    // Enforces per-thread detail LRU cap (cap = 2 -> loading 2 more evicts tool-1).
+    fake.itemDetails.set("t1:u1:tool-2", {
+      kind: "reasoning",
+      itemId: "tool-2",
+      text: "r2",
+      truncated: false,
+    });
+    fake.itemDetails.set("t1:u1:tool-3", {
+      kind: "reasoning",
+      itemId: "tool-3",
+      text: "r3",
+      truncated: false,
+    });
+    await store.getState().loadTurnItemDetail("t1", "u1", "tool-2");
+    await store.getState().loadTurnItemDetail("t1", "u1", "tool-3");
+    const keys = Object.keys(
+      store.getState().projections.t1?.itemDetails ?? {},
+    );
+    expect(keys).toHaveLength(2);
+    expect(keys.includes(detailKey)).toBe(false);
+
+    // Cross-turn plan evolution: turn 2 updates the persisted thread plan cleanly.
+    fake.push("t1", {
+      type: "event",
+      seq: 3,
+      change: { type: "turnAdded", turn: makeTurn("u2", "next step") },
+    });
+    const planV2: ExecutionPlan = {
+      explanation: "Phase 2",
+      steps: [
+        { id: "s1", content: "Run tests", status: "completed" },
+        { id: "s2", content: "Ship", status: "completed" },
+      ],
+      updatedAt: 2_000,
+    };
+    fake.push("t1", {
+      type: "event",
+      seq: 4,
+      change: { type: "planUpdated", plan: planV2 },
+    });
+    expect(store.getState().projections.t1?.snapshot?.plan).toEqual(planV2);
+    expect(store.getState().projections.t1?.snapshot?.turns).toHaveLength(2);
+  });
+
+  test("unsubscribes previous thread on switch and evicts LRU entries (including cached item details) beyond 20-thread cap", async () => {
+    const fake = createFakeTransport();
+    const totalThreads = MAX_CACHED_THREAD_PROJECTIONS + 1;
+    for (let i = 1; i <= totalThreads; i += 1) {
+      fake.snapshots.set(
+        `t-${i}`,
+        makeSnapshot(`t-${i}`, 1, [
+          makeTurn(`u-${i}`, "hi", "ok", "completed"),
+        ]),
+      );
+    }
+    fake.itemDetails.set("t-1:u-1:tool-1", {
+      kind: "reasoning",
+      itemId: "tool-1",
+      text: "cached on t-1",
+      truncated: false,
+    });
+
+    const store = createThreadProjectionStore(fake.transport);
+    await store.getState().activateThread("t-1");
+    await store.getState().loadTurnItemDetail("t-1", "u-1", "tool-1");
+    expect(
+      Object.keys(store.getState().projections["t-1"]?.itemDetails ?? {}),
+    ).toHaveLength(1);
+
+    for (let i = 2; i <= MAX_CACHED_THREAD_PROJECTIONS; i += 1) {
+      await store.getState().activateThread(`t-${i}`);
+    }
+    expect(Object.keys(store.getState().projections)).toHaveLength(
+      MAX_CACHED_THREAD_PROJECTIONS,
+    );
+    expect(fake.unsubscribeCalls).toHaveLength(
+      MAX_CACHED_THREAD_PROJECTIONS - 1,
+    );
+
+    // Activating the 21st thread must evict the least-recently-used thread (t-1) and its cached item details.
+    await store.getState().activateThread(`t-${totalThreads}`);
+    const cachedIds = Object.keys(store.getState().projections);
+    expect(cachedIds).toHaveLength(MAX_CACHED_THREAD_PROJECTIONS);
+    expect(cachedIds.includes("t-1")).toBe(false);
+    expect(cachedIds.includes(`t-${totalThreads}`)).toBe(true);
+    expect(fake.unsubscribeCalls[fake.unsubscribeCalls.length - 1]).toBe(
+      `t-${MAX_CACHED_THREAD_PROJECTIONS}`,
+    );
+  });
+
+  test("surfaces subscription errors and recovers via retryActiveSubscription", async () => {
+    const fake = createFakeTransport();
+    fake.snapshots.set("t1", makeSnapshot("t1", 2));
+    fake.failNext(new Error("Runtime unavailable"));
+
+    const store = createThreadProjectionStore(fake.transport);
+    await store.getState().activateThread("t1");
+    expect(store.getState().projections.t1?.status).toBe("error");
+    expect(store.getState().projections.t1?.error).toContain(
+      "Runtime unavailable",
+    );
+
+    await store.getState().retryActiveSubscription();
+    expect(store.getState().projections.t1?.status).toBe("live");
+    expect(store.getState().projections.t1?.snapshot?.seq).toBe(2);
+  });
+
+  test("preserves fresher snapshots and catches trailing events arriving during gap recovery", async () => {
+    const firstFetch: { resolve?: (snap: ThreadSnapshot) => void } = {};
+    let fetchCount = 0;
+    const listeners = new Map<string, (message: StreamMessage) => void>();
+
+    const transport: ThreadStreamTransport = {
+      async subscribeThread(threadId, onMessage) {
+        listeners.set(threadId, onMessage);
+        onMessage({
+          type: "snapshot",
+          snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
+        });
+        return {
+          subscriptionId: "sub-1",
+          async unsubscribe() {
+            listeners.delete(threadId);
+          },
+        };
+      },
+      async fetchThreadSnapshot(threadId) {
+        fetchCount += 1;
+        if (fetchCount === 1) {
+          return new Promise<ThreadSnapshot>((resolve) => {
+            firstFetch.resolve = resolve;
+          });
+        }
+        return makeSnapshot(threadId, 8, [
+          makeTurn("u1", "hi", "done", "completed"),
+        ]);
+      },
+      async getThreadHistoryPage() {
+        throw new Error("unused");
+      },
+      async getThreadHistoryAroundTurn() {
+        throw new Error("unused");
+      },
+      async getTurnItemDetail() {
+        throw new Error("unused");
+      },
+    };
+
+    const store = createThreadProjectionStore(transport);
+    await store.getState().activateThread("t1");
+
+    // Trigger first gap at seq 4, then push a higher trailing event at seq 8 while recovery is in flight.
+    listeners.get("t1")?.({
+      type: "event",
+      seq: 4,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "text-u1-0",
+        text: "mid",
+      },
+    });
+    listeners.get("t1")?.({
+      type: "event",
+      seq: 8,
+      change: {
+        type: "turnState",
+        turnId: "u1",
+        status: "completed",
+        queue: null,
+        error: null,
+        failure: null,
+        completedAt: 1_200,
+      },
+    });
+
+    // First fetch resolves with seq 5 (< observed seq 8) — must trigger a follow-up fetch to seq 8.
+    firstFetch.resolve?.(
+      makeSnapshot("t1", 5, [makeTurn("u1", "hi", "partial", "running")]),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(fetchCount).toBe(2);
+    expect(store.getState().projections.t1?.snapshot?.seq).toBe(8);
+    expect(store.getState().projections.t1?.snapshot?.turns[0]?.status).toBe(
+      "completed",
+    );
+  });
+
+  test("does not overwrite a fresher backend snapshot with a stale in-flight recovery snapshot", async () => {
+    const pendingFetch: { resolve?: (snap: ThreadSnapshot) => void } = {};
+    const listeners = new Map<string, (message: StreamMessage) => void>();
+
+    const transport: ThreadStreamTransport = {
+      async subscribeThread(threadId, onMessage) {
+        listeners.set(threadId, onMessage);
+        onMessage({
+          type: "snapshot",
+          snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
+        });
+        return {
+          subscriptionId: "sub-1",
+          async unsubscribe() {
+            listeners.delete(threadId);
+          },
+        };
+      },
+      async fetchThreadSnapshot() {
+        return new Promise<ThreadSnapshot>((resolve) => {
+          pendingFetch.resolve = resolve;
+        });
+      },
+      async getThreadHistoryPage() {
+        throw new Error("unused");
+      },
+      async getThreadHistoryAroundTurn() {
+        throw new Error("unused");
+      },
+      async getTurnItemDetail() {
+        throw new Error("unused");
+      },
+    };
+
+    const store = createThreadProjectionStore(transport);
+    await store.getState().activateThread("t1");
+
+    // Trigger gap recovery.
+    listeners.get("t1")?.({
+      type: "event",
+      seq: 4,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "text-u1-0",
+        text: "x",
+      },
+    });
+
+    // While recovery is in flight, backend pushes an authoritative seq 10 snapshot.
+    listeners.get("t1")?.({
+      type: "snapshot",
+      snapshot: makeSnapshot("t1", 10, [
+        makeTurn("u1", "hi", "fresher", "completed"),
+      ]),
+    });
+
+    // Stale seq 5 fetch resolves afterwards and must not downgrade seq 10.
+    pendingFetch.resolve?.(
+      makeSnapshot("t1", 5, [makeTurn("u1", "hi", "stale", "running")]),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(store.getState().projections.t1?.snapshot?.seq).toBe(10);
+    expect(store.getState().projections.t1?.snapshot?.turns[0]?.response).toBe(
+      "fresher",
+    );
+  });
+
+  test("syncActiveThreadSnapshot clears closed interaction requests monotonically", async () => {
+    let fetchedSnapshot = makeSnapshot("t1", 3, [
+      makeTurn("u1", "hi", "", "interrupted"),
+    ]);
+    const transport: ThreadStreamTransport = {
+      async subscribeThread(threadId, onMessage) {
+        onMessage({
+          type: "snapshot",
+          snapshot: {
+            ...makeSnapshot(threadId, 2, [makeTurn("u1", "hi", "", "running")]),
+            requests: [
+              {
+                id: "req-stale",
+                turnId: "u1",
+                kind: "approval",
+                title: "Bash",
+                detail: "{}",
+                options: [{ id: "allow", label: "Allow", description: null }],
+              },
+            ],
+          },
+        });
+        return {
+          subscriptionId: "sub-sync",
+          async unsubscribe() {},
+        };
+      },
+      async fetchThreadSnapshot() {
+        return fetchedSnapshot;
+      },
+      async getThreadHistoryPage() {
+        throw new Error("unused");
+      },
+      async getThreadHistoryAroundTurn() {
+        throw new Error("unused");
+      },
+      async getTurnItemDetail() {
+        throw new Error("unused");
+      },
+    };
+
+    const store = createThreadProjectionStore(transport);
+    await store.getState().activateThread("t1");
+    expect(store.getState().projections.t1?.snapshot?.requests).toHaveLength(1);
+
+    await store.getState().syncActiveThreadSnapshot();
+    expect(store.getState().projections.t1?.snapshot?.seq).toBe(3);
+    expect(store.getState().projections.t1?.snapshot?.requests).toHaveLength(0);
+
+    // An older fetched snapshot must never roll back seq 3.
+    fetchedSnapshot = makeSnapshot("t1", 1, [makeTurn("u1", "hi")]);
+    await store.getState().syncActiveThreadSnapshot();
+    expect(store.getState().projections.t1?.snapshot?.seq).toBe(3);
+  });
+
+  test("evictThread unsubscribes active thread and purges cached projection and item details", async () => {
+    const fake = createFakeTransport();
+    fake.snapshots.set("t1", makeSnapshot("t1", 2, [makeTurn("u1", "hi")]));
+    fake.snapshots.set("t2", makeSnapshot("t2", 1, [makeTurn("u2", "keep")]));
+
+    const store = createThreadProjectionStore(fake.transport);
+    await store.getState().activateThread("t2");
+    await store.getState().activateThread("t1");
+    expect(store.getState().activeThreadId).toBe("t1");
+    expect(store.getState().projections.t1).toBeDefined();
+
+    await store.getState().evictThread("t1");
+    expect(store.getState().activeThreadId).toBeNull();
+    expect(store.getState().projections.t1).toBeUndefined();
+    expect(store.getState().projections.t2).toBeDefined();
+    expect(fake.unsubscribeCalls[fake.unsubscribeCalls.length - 1]).toBe("t1");
+  });
+
+  test("prepends older history pages without duplicates/reordering and preserves loaded prefix across 512-event lag snapshot recovery", async () => {
+    const fake = createFakeTransport();
+    const t1 = makeTurn("turn-1", "p1", "r1", "completed");
+    const t2 = makeTurn("turn-2", "p2", "r2", "completed");
+    const t3 = makeTurn("turn-3", "p3", "r3", "completed");
+    const t4 = makeTurn("turn-4", "p4", "r4", "completed");
+    const t5Live = makeTurn("turn-5", "p5", "streaming-done", "running");
+
+    // Initial latest snapshot contains turns 3..4 with olderCursor pointing before turn-3.
+    fake.snapshots.set(
+      "t-paged",
+      makeSnapshot("t-paged", 10, [t3, t4], "Long thread", null, {
+        olderCursor: "v1:3:turn-3",
+        hasMoreHistory: true,
+        totalTurnCount: 4,
+      }),
+    );
+    // Older page includes an intentional overlap on turn-3 to verify deduplication.
+    fake.historyPages.set("t-paged:older:v1:3:turn-3", {
+      threadId: "t-paged",
+      seq: 12,
+      turns: [t1, t2, t3],
+      olderCursor: null,
+      hasMoreHistory: false,
+      newerCursor: "v1:3:turn-3",
+      hasNewerHistory: true,
+      totalTurnCount: 4,
+      anchorTurnId: null,
+    });
+
+    const store = createThreadProjectionStore(fake.transport);
+    await store.getState().activateThread("t-paged");
+    expect(
+      store.getState().projections["t-paged"]?.snapshot?.turns.map((t) => t.id),
+    ).toEqual(["turn-3", "turn-4"]);
+
+    const loaded = await store.getState().loadOlderHistory("t-paged");
+    expect(loaded).toBe(true);
+    const afterPrepend = store.getState().projections["t-paged"]?.snapshot;
+    expect(afterPrepend?.turns.map((t) => t.id)).toEqual([
+      "turn-1",
+      "turn-2",
+      "turn-3",
+      "turn-4",
+    ]);
+    // Out-of-band page load never mutates stream seq.
+    expect(afterPrepend?.seq).toBe(10);
+    expect(afterPrepend?.hasMoreHistory).toBe(false);
+    expect(afterPrepend?.olderCursor).toBeNull();
+
+    // Simulate 512+ event lag: backend pushes a fresh latest-page snapshot (turns 4..5, seq 530).
+    // Reconciliation must preserve turns 1..3 while adopting authoritative turns 4..5 and seq 530.
+    fake.push("t-paged", {
+      type: "snapshot",
+      snapshot: makeSnapshot(
+        "t-paged",
+        530,
+        [t4, t5Live],
+        "Long thread",
+        null,
+        {
+          olderCursor: "v1:4:turn-4",
+          hasMoreHistory: true,
+          totalTurnCount: 5,
+        },
+      ),
+    });
+
+    const reconciled = store.getState().projections["t-paged"]?.snapshot;
+    expect(reconciled?.seq).toBe(530);
+    expect(reconciled?.turns.map((t) => t.id)).toEqual([
+      "turn-1",
+      "turn-2",
+      "turn-3",
+      "turn-4",
+      "turn-5",
+    ]);
+    expect(reconciled?.turns[4]?.response).toBe("streaming-done");
+    expect(reconciled?.hasMoreHistory).toBe(false);
+    expect(reconciled?.totalTurnCount).toBe(5);
+  });
+
+  test("loads anchored history window for cross-page jump, steps newer, and returns cleanly to latest live snapshot", async () => {
+    const fake = createFakeTransport();
+    const turns = Array.from({ length: 6 }, (_, i) =>
+      makeTurn(`turn-${i + 1}`, `p${i + 1}`, `r${i + 1}`, "completed"),
+    );
+
+    fake.snapshots.set(
+      "t-anchor",
+      makeSnapshot("t-anchor", 20, turns.slice(4, 6), "Anchored", null, {
+        olderCursor: "v1:5:turn-5",
+        hasMoreHistory: true,
+        totalTurnCount: 6,
+      }),
+    );
+    fake.anchorPages.set("t-anchor:turn-2", {
+      threadId: "t-anchor",
+      seq: 20,
+      turns: turns.slice(1, 3),
+      olderCursor: "v1:2:turn-2",
+      hasMoreHistory: true,
+      newerCursor: "v1:3:turn-3",
+      hasNewerHistory: true,
+      totalTurnCount: 6,
+      anchorTurnId: "turn-2",
+    });
+    fake.historyPages.set("t-anchor:newer:v1:3:turn-3", {
+      threadId: "t-anchor",
+      seq: 20,
+      turns: turns.slice(3, 5),
+      olderCursor: "v1:4:turn-4",
+      hasMoreHistory: true,
+      newerCursor: "v1:5:turn-5",
+      hasNewerHistory: true,
+      totalTurnCount: 6,
+      anchorTurnId: null,
+    });
+
+    const store = createThreadProjectionStore(fake.transport);
+    await store.getState().activateThread("t-anchor");
+
+    const ok = await store
+      .getState()
+      .loadHistoryAroundTurn("t-anchor", "turn-2");
+    expect(ok).toBe(true);
+    let proj = store.getState().projections["t-anchor"];
+    expect(proj?.snapshot?.turns.map((t) => t.id)).toEqual([
+      "turn-2",
+      "turn-3",
+    ]);
+    expect(proj?.hasNewerHistory).toBe(true);
+    expect(proj?.anchoredTurnId).toBe("turn-2");
+
+    // Live events for turns outside the detached anchored window advance seq without triggering gap recovery.
+    fake.push("t-anchor", {
+      type: "event",
+      seq: 21,
+      change: {
+        type: "turnAdded",
+        turn: makeTurn("turn-7", "live", "", "starting"),
+      },
+    });
+    proj = store.getState().projections["t-anchor"];
+    expect(proj?.snapshot?.seq).toBe(21);
+    expect(proj?.snapshot?.totalTurnCount).toBe(7);
+    expect(proj?.gapRecoveries).toBe(0);
+    expect(proj?.snapshot?.turns.map((t) => t.id)).toEqual([
+      "turn-2",
+      "turn-3",
+    ]);
+
+    // Step forward (newer) from the anchor window.
+    const stepped = await store.getState().loadNewerHistory("t-anchor");
+    expect(stepped).toBe(true);
+    proj = store.getState().projections["t-anchor"];
+    expect(proj?.snapshot?.turns.map((t) => t.id)).toEqual([
+      "turn-2",
+      "turn-3",
+      "turn-4",
+      "turn-5",
+    ]);
+    expect(proj?.hasNewerHistory).toBe(true);
+
+    // Jump back to latest resets anchor state cleanly and re-attaches live turnAdded & deltas.
+    fake.snapshots.set(
+      "t-anchor",
+      makeSnapshot("t-anchor", 22, turns.slice(4, 6), "Anchored", null, {
+        olderCursor: "v1:5:turn-5",
+        hasMoreHistory: true,
+        totalTurnCount: 7,
+      }),
+    );
+    await store.getState().jumpToLatestHistory("t-anchor");
+    proj = store.getState().projections["t-anchor"];
+    expect(proj?.hasNewerHistory).toBe(false);
+    expect(proj?.newerCursor).toBeNull();
+    expect(proj?.anchoredTurnId).toBeNull();
+    expect(proj?.snapshot?.turns.map((t) => t.id)).toEqual([
+      "turn-5",
+      "turn-6",
+    ]);
+
+    // After re-attaching the live tail, newly submitted turns and streaming deltas append visibly.
+    fake.push("t-anchor", {
+      type: "event",
+      seq: 23,
+      change: {
+        type: "turnAdded",
+        turn: makeTurn("turn-8", "follow up", "", "running"),
+      },
+    });
+    fake.push("t-anchor", {
+      type: "event",
+      seq: 24,
+      change: {
+        type: "textDelta",
+        turnId: "turn-8",
+        itemId: "text-turn-8-0",
+        text: "streamed reply",
+      },
+    });
+    proj = store.getState().projections["t-anchor"];
+    expect(proj?.snapshot?.turns.map((t) => t.id)).toEqual([
+      "turn-5",
+      "turn-6",
+      "turn-8",
+    ]);
+    expect(proj?.snapshot?.turns[2]?.response).toBe("streamed reply");
+  });
+
+  test("bumps anchorNonce on repeat jumps to the same turn and clears anchoredTurnId cleanly", async () => {
+    const fake = createFakeTransport();
+    const turns = Array.from({ length: 4 }, (_, i) =>
+      makeTurn(`turn-${i + 1}`, `p${i + 1}`, `r${i + 1}`, "completed"),
+    );
+    fake.snapshots.set("t-repeat", makeSnapshot("t-repeat", 5, turns));
+
+    const store = createThreadProjectionStore(fake.transport);
+    await store.getState().activateThread("t-repeat");
+    expect(store.getState().projections["t-repeat"]?.anchorNonce).toBe(0);
+
+    await store.getState().loadHistoryAroundTurn("t-repeat", "turn-2");
+    expect(store.getState().projections["t-repeat"]?.anchoredTurnId).toBe(
+      "turn-2",
+    );
+    expect(store.getState().projections["t-repeat"]?.anchorNonce).toBe(1);
+
+    store.getState().clearAnchoredTurn("t-repeat");
+    expect(store.getState().projections["t-repeat"]?.anchoredTurnId).toBeNull();
+    expect(store.getState().projections["t-repeat"]?.anchorNonce).toBe(1);
+
+    // Repeat jump to the same turn re-sets anchoredTurnId and increments anchorNonce.
+    await store.getState().loadHistoryAroundTurn("t-repeat", "turn-2");
+    expect(store.getState().projections["t-repeat"]?.anchoredTurnId).toBe(
+      "turn-2",
+    );
+    expect(store.getState().projections["t-repeat"]?.anchorNonce).toBe(2);
+
+    // Repeat jump while still anchored also increments anchorNonce so the timeline re-scrolls.
+    await store.getState().loadHistoryAroundTurn("t-repeat", "turn-2");
+    expect(store.getState().projections["t-repeat"]?.anchorNonce).toBe(3);
+  });
+
+  test("pure prepend/append/reconcile helpers preserve invariants without mutating inputs", () => {
+    const t1 = makeTurn("t1", "a", "1", "completed");
+    const t2 = makeTurn("t2", "b", "2", "completed");
+    const t3 = makeTurn("t3", "c", "3", "completed");
+    const base = makeSnapshot("th", 5, [t2], null, null, {
+      olderCursor: "v1:2:t2",
+      hasMoreHistory: true,
+      totalTurnCount: 3,
+    });
+    const prepended = prependHistoryPage(base, {
+      threadId: "th",
+      seq: 5,
+      turns: [t1],
+      olderCursor: null,
+      hasMoreHistory: false,
+      newerCursor: "v1:1:t1",
+      hasNewerHistory: true,
+      totalTurnCount: 3,
+      anchorTurnId: null,
+    });
+    expect(prepended.turns.map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(base.turns.map((t) => t.id)).toEqual(["t2"]);
+
+    const appended = appendHistoryPage(prepended, {
+      threadId: "th",
+      seq: 5,
+      turns: [t2, t3],
+      olderCursor: "v1:2:t2",
+      hasMoreHistory: true,
+      newerCursor: null,
+      hasNewerHistory: false,
+      totalTurnCount: 3,
+      anchorTurnId: null,
+    });
+    expect(appended.snapshot.turns.map((t) => t.id)).toEqual([
+      "t1",
+      "t2",
+      "t3",
+    ]);
+    expect(appended.hasNewerHistory).toBe(false);
+
+    // Non-overlapping incoming snapshot replaces wholesale without leaving a hidden gap.
+    const disjoint = makeSnapshot(
+      "th",
+      99,
+      [makeTurn("t99", "z", "99", "completed")],
+      null,
+      null,
+      {
+        olderCursor: "v1:99:t99",
+        hasMoreHistory: true,
+        totalTurnCount: 100,
+      },
+    );
+    const replaced = reconcileIncomingSnapshot(
+      appended.snapshot,
+      disjoint,
+      false,
+    );
+    expect(replaced.turns.map((t) => t.id)).toEqual(["t99"]);
+  });
+
+  test("projects turnCheckpointUpdated and interruptedRestoreUpdated events onto snapshot", () => {
+    const base = makeSnapshot("t1", 1, [makeTurn("u1", "Edit app")]);
+
+    const withCheckpoint = applyStreamMessage(base, {
+      type: "event",
+      seq: 2,
+      change: {
+        type: "turnCheckpointUpdated",
+        turnId: "u1",
+        checkpoint: {
+          turnId: "u1",
+          status: "ready",
+          executionRoot: "/virtual/repo",
+          files: [
+            {
+              path: "src/app.ts",
+              oldPath: null,
+              kind: "modified",
+              additions: 4,
+              deletions: 1,
+              isBinary: false,
+              beforeBlob: "1111111111111111111111111111111111111111",
+              afterBlob: "2222222222222222222222222222222222222222",
+            },
+          ],
+          totalFiles: 1,
+          totalAdditions: 4,
+          totalDeletions: 1,
+          filesTruncated: false,
+          errorCode: null,
+          errorMessage: null,
+          restoredAt: null,
+          updatedAt: 2_000,
+        },
+      },
+    });
+    expect(withCheckpoint.kind).toBe("applied");
+    if (withCheckpoint.kind !== "applied") return;
+    expect(withCheckpoint.snapshot.turns[0]?.checkpoint?.status).toBe("ready");
+    expect(withCheckpoint.snapshot.turns[0]?.checkpoint?.totalFiles).toBe(1);
+
+    const withInterrupted = applyStreamMessage(withCheckpoint.snapshot, {
+      type: "event",
+      seq: 3,
+      change: {
+        type: "interruptedRestoreUpdated",
+        restore: {
+          txId: "tx-1",
+          threadId: "t1",
+          targetTurnId: "u1",
+          scope: "turn",
+          executionRoot: "/virtual/repo",
+          selectedPaths: ["src/app.ts"],
+          preRestoreRefAvailable: true,
+          errorCode: "checkpoint_restore_interrupted",
+          errorMessage: "Interrupted",
+          startedAt: 2_100,
+          finishedAt: 2_200,
+        },
+      },
+    });
+    expect(withInterrupted.kind).toBe("applied");
+    if (withInterrupted.kind !== "applied") return;
+    expect(withInterrupted.snapshot.interruptedRestore?.txId).toBe("tx-1");
+
+    const cleared = applyStreamMessage(withInterrupted.snapshot, {
+      type: "event",
+      seq: 4,
+      change: {
+        type: "interruptedRestoreUpdated",
+        restore: null,
+      },
+    });
+    expect(cleared.kind).toBe("applied");
+    if (cleared.kind !== "applied") return;
+    expect(cleared.snapshot.interruptedRestore).toBeNull();
+  });
+});
