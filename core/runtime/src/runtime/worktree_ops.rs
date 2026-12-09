@@ -33,7 +33,10 @@ fn collect_execution_root_thread_activity(
         if exclude_thread_id == Some(thread_id) {
             continue;
         }
-        let Ok(thread) = state.store.thread(thread_id) else {
+        let Ok(thread) = state
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))
+        else {
             continue;
         };
         if normalize_identity_key(&thread.execution_root().to_string_lossy()) != wanted_key {
@@ -53,7 +56,10 @@ fn collect_execution_root_thread_activity(
         if exclude_thread_id == Some(thread_id) {
             continue;
         }
-        let Ok(thread) = state.store.thread(thread_id) else {
+        let Ok(thread) = state
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))
+        else {
             continue;
         };
         if normalize_identity_key(&thread.execution_root().to_string_lossy()) != wanted_key {
@@ -81,13 +87,17 @@ impl AgentRuntime {
         worktree_path: &Path,
         branch: Option<&str>,
     ) -> Result<usize, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        if state.shutting_down {
+        if self.inner.state.lock().await.shutting_down {
             return Ok(0);
         }
-        state
+        let worktree_path = worktree_path.to_path_buf();
+        let branch = branch.map(str::to_string);
+        self.inner
             .store
-            .update_worktree_branch_for_path(worktree_path, branch)
+            .write(move |store| {
+                store.update_worktree_branch_for_path(&worktree_path, branch.as_deref())
+            })
+            .await
     }
 
     /// Rebinds `thread_id` (and any sibling threads still pointing to the same removed `old_worktree_path`)
@@ -106,7 +116,7 @@ impl AgentRuntime {
             state.ensure_thread_mutable(thread_id)?;
             let mut target_ids: Vec<Uuid> = state
                 .store
-                .find_threads_by_worktree_path(old_worktree_path)?
+                .with_reader_sync(|store| store.find_threads_by_worktree_path(old_worktree_path))?
                 .into_iter()
                 .filter(|t| t.workspace_id == Some(workspace_id))
                 .map(|t| t.id)
@@ -118,13 +128,15 @@ impl AgentRuntime {
             let mut stale = Vec::new();
             for id in target_ids {
                 let next_seq = state.current_seq(id)? + 1;
-                let updated = state.store.update_thread_worktree(
-                    id,
-                    new_execution_path,
-                    Some(new_worktree_path),
-                    Some(branch),
-                    next_seq,
-                )?;
+                let updated = state.store.with_writer_sync(|store| {
+                    store.update_thread_worktree(
+                        id,
+                        new_execution_path,
+                        Some(new_worktree_path),
+                        Some(branch),
+                        next_seq,
+                    )
+                })?;
                 if let Some(conn) = state.connections.remove(&id) {
                     stale.push((conn.turn, conn.commands, conn.closed));
                 }
@@ -159,10 +171,14 @@ impl AgentRuntime {
                 .iter()
                 .filter(|(_, conn)| conn.turn.is_none() && conn.requests.is_empty())
                 .filter(|&(&thread_id, _)| {
-                    state.store.thread(thread_id).ok().is_some_and(|thread| {
-                        normalize_identity_key(&thread.execution_root().to_string_lossy())
-                            == wanted_key
-                    })
+                    state
+                        .store
+                        .with_reader_sync(|store| store.thread(thread_id))
+                        .ok()
+                        .is_some_and(|thread| {
+                            normalize_identity_key(&thread.execution_root().to_string_lossy())
+                                == wanted_key
+                        })
                 })
                 .map(|(&thread_id, _)| thread_id)
                 .collect();
@@ -205,13 +221,12 @@ impl AgentRuntime {
         &self,
         worktree_path: &Path,
     ) -> Result<Vec<Thread>, RuntimeError> {
+        let worktree_path = worktree_path.to_path_buf();
         let mut threads = self
             .inner
-            .state
-            .lock()
-            .await
             .store
-            .find_threads_by_worktree_path(worktree_path)?;
+            .read(move |store| store.find_threads_by_worktree_path(&worktree_path))
+            .await?;
         for thread in &mut threads {
             self.annotate_thread_instance_status(thread);
         }

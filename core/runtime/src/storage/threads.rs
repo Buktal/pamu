@@ -100,7 +100,7 @@ impl Store {
         reasoning_effort: Option<&str>,
         seq: i64,
     ) -> Result<Thread, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE threads SET permission_mode = ?, model_id = ?, reasoning_effort = ? WHERE id = ?",
             params![permission_mode.as_str(), model_id, reasoning_effort, thread_id],
@@ -123,7 +123,7 @@ impl Store {
         title: &str,
         seq: i64,
     ) -> Result<Thread, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE threads SET title = ?, title_locked = 1 WHERE id = ?",
             params![title, thread_id],
@@ -147,7 +147,7 @@ impl Store {
         pinned_at: Option<i64>,
         seq: i64,
     ) -> Result<Thread, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let archived_at: Option<Option<i64>> = tx
             .query_row(
                 "SELECT archived_at FROM threads WHERE id = ?",
@@ -182,7 +182,7 @@ impl Store {
         archived_at: i64,
         seq: i64,
     ) -> Result<Thread, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE threads SET archived_at = COALESCE(archived_at, ?), pinned_at = NULL WHERE id = ?",
             params![archived_at, thread_id],
@@ -200,7 +200,7 @@ impl Store {
 
     /// Restores an archived thread back to its workspace's active list by clearing `archived_at`.
     pub fn restore_thread(&mut self, thread_id: Uuid, seq: i64) -> Result<Thread, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE threads SET archived_at = NULL WHERE id = ?",
             [thread_id],
@@ -288,7 +288,7 @@ impl Store {
     /// Hard-deletes a thread, its turns, items, plans, and FTS5 entries in one transaction,
     /// then runs bounded `PRAGMA incremental_vacuum` batches to reclaim freed SQLite pages.
     pub fn delete_thread(&mut self, thread_id: Uuid) -> Result<u64, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let exists: Option<Uuid> = tx
             .query_row("SELECT id FROM threads WHERE id = ?", [thread_id], |row| {
                 row.get(0)
@@ -315,7 +315,7 @@ impl Store {
         if thread_ids.is_empty() {
             return Ok(0);
         }
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         for &thread_id in thread_ids {
             delete_thread_rows_in_tx(&tx, thread_id)?;
         }

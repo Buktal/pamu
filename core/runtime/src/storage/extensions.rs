@@ -99,7 +99,7 @@ impl Store {
             }
         }
 
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         ensure_workspace_exists(&tx, workspace_id)?;
 
         let current_count: i64 = tx.query_row(
@@ -160,7 +160,7 @@ impl Store {
         extension_kind: Option<WorkspaceExtensionKind>,
         item_key: Option<&str>,
     ) -> Result<usize, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         ensure_workspace_exists(&tx, workspace_id)?;
         let deleted = match (
             extension_kind,
@@ -230,7 +230,7 @@ impl Store {
                 "Invalid workspace extension item key".into(),
             )));
         }
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         ensure_workspace_exists(&tx, workspace_id)?;
         tx.execute(
             "INSERT INTO workspace_extension_overrides (workspace_id, extension_kind, item_key, enabled, updated_at)

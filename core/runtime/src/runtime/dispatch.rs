@@ -179,8 +179,9 @@ impl State {
                     pending: false,
                 },
             )?;
-            self.store
-                .update_thread_context_usage(thread_id, Some(&usage), false, seq)?;
+            self.store.with_writer_sync(|store| {
+                store.update_thread_context_usage(thread_id, Some(&usage), false, seq)
+            })?;
             return Ok(());
         }
         if let ProviderEvent::TurnUsageRecorded { turn_id, usage } = event {
@@ -385,8 +386,9 @@ impl State {
                 turn_id,
                 native_session,
             } if turn_id == turn.id => {
-                self.store.bind_session(thread_id, &native_session)?;
-                if let Ok(updated) = self.store.thread(thread_id) {
+                self.store
+                    .with_writer_sync(|store| store.bind_session(thread_id, &native_session))?;
+                if let Ok(updated) = self.store.with_reader_sync(|store| store.thread(thread_id)) {
                     let _ = self.broadcast_change(
                         thread_id,
                         ThreadChange::ProviderBindingUpdated {
@@ -439,7 +441,8 @@ impl State {
                 {
                     self.persist_live_turn(thread_id)?;
                 } else {
-                    self.store.persist_seq_only(thread_id, seq, now_ms)?;
+                    self.store
+                        .with_writer_sync(|store| store.persist_seq_only(thread_id, seq, now_ms))?;
                 }
                 if let Some(connection) = self.connections.get_mut(&thread_id) {
                     connection.requests.push(request);
@@ -520,7 +523,7 @@ impl State {
         };
 
         if let Some(inner) = self.weak_inner.upgrade()
-            && let Ok(thread_record) = self.store.thread(thread_id)
+            && let Ok(thread_record) = self.store.with_reader_sync(|store| store.thread(thread_id))
         {
             let mut failures = inner.instance_failures.write().expect("lock poisoned");
             if let Some(detail) = &failure_detail {
@@ -618,7 +621,11 @@ impl State {
             .read()
             .expect("lock poisoned")
             .clone()?;
-        let record = self.store.turn_checkpoint(thread_id, turn_id).ok()??;
+        let record = self
+            .store
+            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
+            .ok()
+            .flatten()?;
         let should_run = match record.status {
             crate::checkpoints::CheckpointStatus::Capturing => true,
             crate::checkpoints::CheckpointStatus::SkippedTimeout => {
@@ -639,7 +646,11 @@ impl State {
         if self.deleting_threads.contains(&thread_id) {
             return None;
         }
-        let record = self.store.turn_checkpoint(thread_id, turn_id).ok()??;
+        let record = self
+            .store
+            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
+            .ok()
+            .flatten()?;
         if record.status != crate::checkpoints::CheckpointStatus::Capturing {
             return None;
         }
@@ -666,7 +677,9 @@ impl State {
                     checkpoint: Some(Box::new(summary)),
                 },
             ) {
-                let _ = self.store.persist_seq_only(thread_id, seq, now_ms);
+                let _ = self
+                    .store
+                    .with_writer_sync(|store| store.persist_seq_only(thread_id, seq, now_ms));
             }
         }
     }

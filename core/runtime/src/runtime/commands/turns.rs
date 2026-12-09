@@ -31,16 +31,21 @@ impl AgentRuntime {
         turn_id: Uuid,
         prompt: String,
     ) -> Result<(), RuntimeError> {
-        let (permission_mode, model_id, reasoning_effort) = {
-            let state = self.inner.state.lock().await;
-            state.ensure_thread_mutable(thread_id)?;
-            let record = state.store.thread(thread_id)?;
-            (
-                record.permission_mode,
-                record.model_id,
-                record.reasoning_effort,
-            )
+        let record = {
+            {
+                let state = self.inner.state.lock().await;
+                state.ensure_thread_mutable(thread_id)?;
+            }
+            self.inner
+                .store
+                .read(move |store| store.thread(thread_id))
+                .await?
         };
+        let (permission_mode, model_id, reasoning_effort) = (
+            record.permission_mode,
+            record.model_id,
+            record.reasoning_effort,
+        );
         self.send_turn(
             thread_id,
             turn_id,
@@ -177,7 +182,11 @@ impl AgentRuntime {
             _ => (TurnStatus::Starting, None),
         };
 
-        let next_ordinal = (state.store.count_turns(thread_id)? as u32).saturating_add(1);
+        let next_ordinal = (state
+            .store
+            .with_reader_sync(|store| store.count_turns(thread_id))?
+            as u32)
+            .saturating_add(1);
         let turn = Turn {
             id: turn_id,
             kind: crate::session_ops::TurnKind::Standard,
@@ -201,7 +210,10 @@ impl AgentRuntime {
         };
         let seq =
             state.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() })?;
-        if let Err(error) = state.store.insert_turn(thread_id, &turn, seq, now_ms) {
+        if let Err(error) = state
+            .store
+            .with_writer_sync(|store| store.insert_turn(thread_id, &turn, seq, now_ms))
+        {
             // Roll back claimed attachment copies and any acquired/queued write lease if SQLite insert failed.
             state.attachments.rollback_claimed(&claimed_batch);
             if initial_status == TurnStatus::Queued {
@@ -392,7 +404,12 @@ impl AgentRuntime {
     ) -> Result<(), RuntimeError> {
         let mut state = self.inner.state.lock().await;
         state.ensure_thread_mutable(thread_id)?;
-        if state.store.thread(thread_id)?.archived_at.is_some() {
+        if state
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))?
+            .archived_at
+            .is_some()
+        {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
             ));

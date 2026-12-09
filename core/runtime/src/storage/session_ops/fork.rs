@@ -265,7 +265,7 @@ impl Store {
         input: PersistForkedThreadInput,
         now_ms: i64,
     ) -> Result<Thread, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let child = &input.child_thread;
         let native_session = child.native_session.as_deref().ok_or_else(|| {
             RuntimeError::SessionOps(SessionOpsError::ForkFailed(

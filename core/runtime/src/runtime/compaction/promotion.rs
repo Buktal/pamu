@@ -20,11 +20,13 @@ use super::{CompactionDispatchContext, QueuedCompaction, QueuedPostCompactionTur
 
 /// Resolves an unarchived, non-deleting thread record for background promotion tasks.
 async fn load_promotable_thread(inner: &RuntimeInner, thread_id: Uuid) -> Option<Thread> {
-    let state = inner.state.lock().await;
-    if state.shutting_down || state.deleting_threads.contains(&thread_id) {
-        return None;
+    {
+        let state = inner.state.lock().await;
+        if state.shutting_down || state.deleting_threads.contains(&thread_id) {
+            return None;
+        }
     }
-    match state.store.thread(thread_id) {
+    match inner.store.read(move |store| store.thread(thread_id)).await {
         Ok(record) if record.archived_at.is_none() => Some(record),
         _ => None,
     }
@@ -74,7 +76,7 @@ pub(super) async fn finish_promoted_compaction_dispatch(
     };
     let completed_turns = state
         .store
-        .count_completed_conversation_turns(thread_id)
+        .with_reader_sync(|store| store.count_completed_conversation_turns(thread_id))
         .unwrap_or(0);
     if completed_turns == 0 {
         let _ = state.settle_queued_compaction_cancelled(
@@ -85,7 +87,10 @@ pub(super) async fn finish_promoted_compaction_dispatch(
         return;
     }
 
-    let Ok(Some(mut persisted_turn)) = state.store.turn(thread_id, queued.turn_id) else {
+    let Ok(Some(mut persisted_turn)) = state
+        .store
+        .with_reader_sync(|store| store.turn(thread_id, queued.turn_id))
+    else {
         return;
     };
     persisted_turn.status = TurnStatus::Starting;
@@ -208,7 +213,11 @@ async fn prepare_promoted_post_compaction_turn(
     if state.shutting_down || state.deleting_threads.contains(&thread_id) {
         return None;
     }
-    let persisted_turn = state.store.turn(thread_id, next.turn_id).ok().flatten()?;
+    let persisted_turn = state
+        .store
+        .with_reader_sync(|store| store.turn(thread_id, next.turn_id))
+        .ok()
+        .flatten()?;
     if persisted_turn.status != TurnStatus::Queued {
         return None;
     }

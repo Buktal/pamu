@@ -177,37 +177,59 @@ async fn run(
     // defer failure to the disconnect path, avoiding prompts sent to a dead session and
     // disconnects misreported as protocol errors.
     let dead = Arc::new(AtomicBool::new(false));
-    let peer = transport::bridge(stdin, stdout);
+    let peer = transport::bridge_with_eof_flag(stdin, stdout, Some(dead.clone()));
     let session_dead = dead.clone();
     let mut protocol = Box::pin(Client.v1().name("Pamu").connect_with(peer, async |cx| {
         session::conversation(cx, flavor, context, input, events.clone(), session_dead).await
     }));
-    let mut exited = Box::pin(async {
-        let status = child.wait().await;
-        dead.store(true, Ordering::Release);
-        status
-    });
-    // The protocol connection does not terminate on subprocess exit (the outbound side stays
-    // open), so it races the process exit; after death, keep a short window for the session
-    // side to wind down and for messages already in flight through the pipe (such as
-    // approval requests) to still arrive.
-    let reason = tokio::select! {
-        outcome = &mut protocol => match outcome {
-            Ok(()) => "ACP 会话已关闭".to_string(),
-            Err(error) => format!("ACP 连接中断：{error}"),
-        },
-        status = &mut exited => {
-            let _ = timeout(Duration::from_secs(1), &mut protocol).await;
-            match status {
-                Ok(status) => format!("ACP 进程已退出：{status}"),
-                Err(error) => format!("ACP 进程状态未知：{error}"),
+    enum RunEvent {
+        Protocol(Result<(), agent_client_protocol::Error>),
+        Exited(std::io::Result<std::process::ExitStatus>),
+    }
+    let event = {
+        let mut exited = Box::pin(async {
+            let status = child.wait().await;
+            dead.store(true, Ordering::Release);
+            status
+        });
+        // The protocol connection does not terminate on subprocess exit (the outbound side stays
+        // open), so it races the process exit; after death, keep a short window for the session
+        // side to wind down and for messages already in flight through the pipe (such as
+        // approval requests) to still arrive.
+        tokio::select! {
+            outcome = &mut protocol => RunEvent::Protocol(outcome),
+            status = &mut exited => {
+                let _ = timeout(Duration::from_secs(1), &mut protocol).await;
+                RunEvent::Exited(status)
             }
         }
     };
-    drop(exited);
-    if timeout(Duration::from_secs(4), child.wait()).await.is_err() {
-        let _ = child.kill_tree().await;
-    }
+    let reason = match event {
+        RunEvent::Exited(status) => match status {
+            Ok(status) => format!("ACP 进程已退出：{status}"),
+            Err(error) => format!("ACP 进程状态未知：{error}"),
+        },
+        RunEvent::Protocol(outcome) => {
+            let pipe_eof = dead.load(Ordering::Acquire);
+            match timeout(Duration::from_secs(4), child.wait()).await {
+                Ok(status) if pipe_eof => match status {
+                    Ok(status) => format!("ACP 进程已退出：{status}"),
+                    Err(error) => format!("ACP 进程状态未知：{error}"),
+                },
+                Ok(_) => match outcome {
+                    Ok(()) => "ACP 会话已关闭".to_string(),
+                    Err(error) => format!("ACP 连接中断：{error}"),
+                },
+                Err(_) => {
+                    let _ = child.kill_tree().await;
+                    match outcome {
+                        Ok(()) => "ACP 会话已关闭".to_string(),
+                        Err(error) => format!("ACP 连接中断：{error}"),
+                    }
+                }
+            }
+        }
+    };
     drop(temp_guard);
 
     let _ = events.send(ProviderEvent::Disconnected { reason }).await;

@@ -38,7 +38,7 @@ use crate::{
         ProviderDescription, ProviderSettings, ReconciledTurn, Thread, ThreadEvent, ThreadSnapshot,
     },
     storage::{
-        DiskSpaceProbe, HistoryPagePolicy, RuntimeDiskFullStatus, SearchPolicy, Store,
+        DiskSpaceProbe, HistoryPagePolicy, RuntimeDiskFullStatus, SearchPolicy, StoreHandle,
         SystemDiskSpaceProbe,
     },
     turn::live::StreamingConfig,
@@ -239,7 +239,7 @@ impl AgentRuntime {
         instance_resolver: Arc<dyn RuntimeInstanceResolver>,
         probe: &dyn DiskSpaceProbe,
     ) -> Result<Self, RuntimeError> {
-        let (mut store, reconciled_turns) = Store::open_with_probe(database_path, probe)?;
+        let (store, reconciled_turns) = StoreHandle::open_with_probe(database_path, probe)?;
         let attachments = AttachmentManager::for_database(database_path);
         // Perform a non-fatal startup sweep of expired `.part` (>1h) and unclaimed staged (>24h) files.
         let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
@@ -254,11 +254,13 @@ impl AgentRuntime {
         let initial_pricing_resolver: Arc<dyn crate::usage::PricingResolver> =
             pricing_service.clone();
         // Run a non-fatal local rollup & pruning pass on startup to enforce the 90d / 200k-row bound.
-        let _ = store.rollup_and_prune_usage(
-            crate::support::now_epoch_millis(),
-            options.usage,
-            initial_pricing_resolver.as_ref(),
-        );
+        store.with_writer_sync(|store| {
+            let _ = store.rollup_and_prune_usage(
+                crate::support::now_epoch_millis(),
+                options.usage,
+                initial_pricing_resolver.as_ref(),
+            );
+        });
         let default_worktree_roots: Arc<dyn crate::workspace::ManagedWorktreeRootsProvider> =
             Arc::new(crate::workspace::StaticManagedWorktreeRoots::new(
                 database_path
@@ -300,6 +302,10 @@ impl AgentRuntime {
             pricing_status: StdRwLock::new(initial_pricing_status),
             instance_probes: StdRwLock::new(HashMap::new()),
             instance_failures: StdRwLock::new(HashMap::new()),
+            store: store.clone(),
+            quota: options.quota,
+            history_page: options.history_page,
+            search: options.search,
             attachments: attachments.clone(),
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
             quota_events: quota_events.clone(),
@@ -313,7 +319,6 @@ impl AgentRuntime {
                 attachments,
                 quota: options.quota,
                 history_page: options.history_page,
-                search: options.search,
                 quota_events,
                 last_quota_status: None,
                 connections: HashMap::new(),
@@ -369,7 +374,10 @@ impl AgentRuntime {
     /// Returns the number of committed SQLite write transactions executed by this runtime.
     #[cfg(test)]
     pub(crate) async fn store_write_tx_count(&self) -> usize {
-        self.inner.state.lock().await.store.write_tx_count()
+        let store = self.inner.store.clone();
+        tokio::task::spawn_blocking(move || store.with_writer_sync(|s| s.write_tx_count()))
+            .await
+            .unwrap_or(0)
     }
 
     /// Returns turns reconciled from unfinished states to `interrupted` when this runtime opened SQLite.
@@ -515,26 +523,28 @@ impl AgentRuntime {
         &self,
         workspace_id: uuid::Uuid,
     ) -> Result<PathBuf, RuntimeError> {
-        Ok(self
-            .inner
-            .state
-            .lock()
-            .await
+        self.inner
             .store
-            .workspace(workspace_id)?
-            .path)
+            .read(move |store| Ok(store.workspace(workspace_id)?.path))
+            .await
     }
 
     /// Best-effort non-blocking workspace name lookup used when building exit-barrier summaries.
     pub(crate) fn cached_workspace_name_sync(&self, workspace_id: uuid::Uuid) -> Option<String> {
-        let state = self.inner.state.try_lock().ok()?;
-        state.store.workspace(workspace_id).ok().map(|ws| ws.name)
+        self.inner
+            .store
+            .with_reader_sync(|store| Ok(store.workspace(workspace_id).ok().map(|ws| ws.name)))
+            .ok()
+            .flatten()
     }
 
     /// Best-effort non-blocking thread title lookup used when building exit-barrier summaries.
     pub(crate) fn cached_thread_title_sync(&self, thread_id: uuid::Uuid) -> Option<String> {
-        let state = self.inner.state.try_lock().ok()?;
-        state.store.thread(thread_id).ok().and_then(|t| t.title)
+        self.inner
+            .store
+            .with_reader_sync(|store| Ok(store.thread(thread_id).ok().and_then(|t| t.title)))
+            .ok()
+            .flatten()
     }
 
     /// Loads one persisted thread record annotated with live instance and execution-root availability.
@@ -542,11 +552,15 @@ impl AgentRuntime {
         &self,
         thread_id: uuid::Uuid,
     ) -> Result<Thread, RuntimeError> {
-        let mut thread = {
+        {
             let state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
-            state.store.thread(thread_id)?
-        };
+        }
+        let mut thread = self
+            .inner
+            .store
+            .read(move |store| store.thread(thread_id))
+            .await?;
         self.annotate_thread_instance_status(&mut thread);
         Ok(thread)
     }
@@ -612,25 +626,30 @@ impl AgentRuntime {
         &self,
         reason: crate::storage::DatabaseBackupReason,
     ) -> Result<crate::storage::DatabaseBackupEntry, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state
+        let data_dir = self.inner.data_dir.clone();
+        self.inner
             .store
-            .create_managed_backup(&self.inner.data_dir, reason)
+            .read(move |store| store.create_managed_backup(&data_dir, reason))
+            .await
     }
 
     /// Exports a verified atomic binary snapshot of `agent.sqlite3` to `target_path`.
     pub async fn export_database_snapshot(&self, target_path: &Path) -> Result<u64, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.store.export_snapshot(target_path)
+        let target_path = target_path.to_path_buf();
+        self.inner
+            .store
+            .read(move |store| store.export_snapshot(&target_path))
+            .await
     }
 
-    /// Releases OS handles to `agent.sqlite3` after shutdown by swapping in a
-    /// dormant in-memory store, enabling Windows-safe cold database replacement and cleanup.
+    /// Releases OS handles to `agent.sqlite3` after shutdown by dropping the read pool and
+    /// swapping in a dormant in-memory writer store for Windows-safe cold replacement and cleanup.
     pub async fn release_storage_handles(&self) -> Result<(), RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.shutting_down = true;
-        state.store = Store::open_in_memory()?;
-        Ok(())
+        {
+            let mut state = self.inner.state.lock().await;
+            state.shutting_down = true;
+        }
+        self.inner.store.release_handles().await
     }
 
     /// Resolves a registered provider adapter by identifier.

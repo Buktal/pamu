@@ -100,7 +100,7 @@ impl Store {
         &mut self,
         input: &ApplyProviderSwitchInput<'_>,
     ) -> Result<Thread, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let sanitized_snapshot = input
             .target_settings
             .driver_config
@@ -175,7 +175,7 @@ impl Store {
         let max_tokens = usage
             .and_then(|u| u.max_tokens)
             .map(|m| m.min(i64::MAX as u64) as i64);
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let updated = tx
             .prepare_cached(
                 "UPDATE threads SET context_used_tokens = ?, context_max_tokens = ?, context_usage_pending = ? WHERE id = ?",

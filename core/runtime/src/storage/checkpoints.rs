@@ -86,7 +86,7 @@ impl Store {
     ) -> Result<(), RuntimeError> {
         let files_json = serde_json::to_string(&record.files)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         tx.prepare_cached(
             "INSERT INTO turn_checkpoints (
                  turn_id, thread_id, execution_root, repo_root, status,
@@ -217,7 +217,7 @@ impl Store {
         error_message: Option<&str>,
         updated_at: i64,
     ) -> Result<bool, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let changed = tx
             .prepare_cached(
                 "UPDATE turn_checkpoints
@@ -247,7 +247,7 @@ impl Store {
         if turn_ids.is_empty() {
             return Ok(0);
         }
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let mut total = 0usize;
         {
             let mut stmt = tx.prepare_cached(

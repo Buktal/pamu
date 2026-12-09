@@ -263,12 +263,22 @@ impl AgentRuntime {
         resolved: &ResolvedProviderInstance,
         summaries: Vec<NativeSessionSummary>,
     ) -> Result<Vec<NativeSessionImportCandidate>, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        let mut candidates = Vec::with_capacity(summaries.len());
-        for summary in summaries {
-            let owner = state
-                .store
-                .find_native_session_owner(&resolved.instance_id, &summary.native_session)?;
+        let instance_id = resolved.instance_id.clone();
+        let owners = self
+            .inner
+            .store
+            .read(move |store| {
+                let mut found = Vec::with_capacity(summaries.len());
+                for summary in summaries {
+                    let owner =
+                        store.find_native_session_owner(&instance_id, &summary.native_session)?;
+                    found.push((summary, owner));
+                }
+                Ok(found)
+            })
+            .await?;
+        let mut candidates = Vec::with_capacity(owners.len());
+        for (summary, owner) in owners {
             let external_lock = match summary.external_lock_pid {
                 Some(pid) => ExternalSessionLockStatus::Held {
                     pid: Some(pid),
@@ -440,12 +450,13 @@ impl AgentRuntime {
         if item.import_as_copy {
             return Ok(None);
         }
-        let existing = {
-            let state = self.inner.state.lock().await;
-            state
-                .store
-                .find_native_session_owner(&resolved.instance_id, native_session)?
-        };
+        let instance_id = resolved.instance_id.clone();
+        let session_id = native_session.to_string();
+        let existing = self
+            .inner
+            .store
+            .read(move |store| store.find_native_session_owner(&instance_id, &session_id))
+            .await?;
         if let Some(owner) = existing {
             return Ok(Some(ImportNativeSessionOutcome {
                 native_session: native_session.to_string(),
@@ -640,17 +651,19 @@ impl AgentRuntime {
             if let Err(err) = state.ensure_writable_quota() {
                 return Ok(failed_outcome(native_session, err.code(), err.to_string()));
             }
-            let outcome = state.store.persist_imported_thread(
-                PersistImportedThreadInput {
-                    thread,
-                    canonical_workspace: target_workspace.canonical_workspace,
-                    imported_turns: history.turns,
-                    adapter_truncated: history.truncated,
-                    max_turns: self.inner.import.max_import_turns,
-                    max_bytes: self.inner.import.max_import_bytes,
-                },
-                now_ms,
-            )?;
+            let outcome = state.store.with_writer_sync(|store| {
+                store.persist_imported_thread(
+                    PersistImportedThreadInput {
+                        thread,
+                        canonical_workspace: target_workspace.canonical_workspace,
+                        imported_turns: history.turns,
+                        adapter_truncated: history.truncated,
+                        max_turns: self.inner.import.max_import_turns,
+                        max_bytes: self.inner.import.max_import_bytes,
+                    },
+                    now_ms,
+                )
+            })?;
             if matches!(outcome, PersistImportedThreadOutcome::Imported { .. }) {
                 state.publish_quota_if_changed();
             }
@@ -728,11 +741,9 @@ impl AgentRuntime {
                 if let Some(workspace_id) = item.workspace_id {
                     let stored = self
                         .inner
-                        .state
-                        .lock()
-                        .await
                         .store
-                        .workspace(workspace_id)?;
+                        .read(move |store| store.workspace(workspace_id))
+                        .await?;
                     return Ok(ResolvedImportWorkspace {
                         workspace_id: Some(stored.id),
                         workspace_path: stored.path,

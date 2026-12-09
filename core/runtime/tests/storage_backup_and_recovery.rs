@@ -217,3 +217,66 @@ fn runtime_disk_full_status_broadcasts_and_clears_cleanly() {
     assert!(!cleared.disk_full);
     assert!(!rt.disk_full_status().disk_full);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_wal_reads_succeed_during_active_write_lock_and_release_frees_windows_handles() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("agent.sqlite3");
+    let ws1 = dir.path().join("ws-1");
+    let ws2 = dir.path().join("ws-2");
+    fs::create_dir_all(&ws1).unwrap();
+    fs::create_dir_all(&ws2).unwrap();
+
+    let runtime = std::sync::Arc::new(
+        pamu_agent_runtime::AgentRuntime::open(&db_path, std::iter::empty()).expect("open runtime"),
+    );
+    let first = runtime.register_workspace(ws1).await.expect("register ws1");
+
+    // Hold SQLite's exclusive WAL writer lock externally while queuing a runtime write task.
+    let blocker_conn = Connection::open(&db_path).expect("open external writer");
+    blocker_conn
+        .execute_batch("BEGIN IMMEDIATE; UPDATE workspaces SET last_opened_at = last_opened_at;")
+        .expect("acquire external SQLite write lock");
+
+    let rt_for_write = std::sync::Arc::clone(&runtime);
+    let ws2_for_write = ws2.clone();
+    let pending_write =
+        tokio::spawn(async move { rt_for_write.register_workspace(ws2_for_write).await });
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    // Pooled WAL readers bypass both the stalled writer mutex and SQLite write lock cleanly.
+    let (workspaces_res, threads_res) = tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(runtime.workspaces(), runtime.threads())
+    })
+    .await
+    .expect("runtime reads must not wait for stalled writer");
+    assert_eq!(workspaces_res.expect("workspaces read").len(), 1);
+    assert!(threads_res.expect("threads read").is_empty());
+
+    blocker_conn
+        .execute_batch("ROLLBACK;")
+        .expect("release lock");
+    drop(blocker_conn);
+
+    let second = pending_write
+        .await
+        .expect("write task join")
+        .expect("queued register_workspace succeeds once lock clears");
+    assert_ne!(second.id, first.id);
+    assert_eq!(
+        runtime
+            .workspaces()
+            .await
+            .expect("updated workspaces")
+            .len(),
+        2
+    );
+
+    let _ = runtime.shutdown().await;
+    runtime
+        .release_storage_handles()
+        .await
+        .expect("release handles");
+    fs::remove_file(&db_path).expect("db file removable after releasing pool + writer handles");
+    drop(runtime);
+}

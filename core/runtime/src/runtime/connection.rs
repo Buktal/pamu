@@ -406,7 +406,9 @@ impl State {
             return self.upsert_turn_item_and_persist(thread_id, turn_id, item);
         }
         let (_, item_id) = subagent_item_identity(turn_id, &update.native_subagent_id);
-        let existing = self.store.load_turn_item(thread_id, turn_id, &item_id)?;
+        let existing = self
+            .store
+            .with_reader_sync(|store| store.load_turn_item(thread_id, turn_id, &item_id))?;
         let item = merge_subagent_lifecycle_item(existing.as_ref(), turn_id, &update, now_ms);
         self.flush_pending_deltas(thread_id)?;
         let seq = self.broadcast_change(
@@ -416,8 +418,9 @@ impl State {
                 item: item.clone(),
             },
         )?;
-        self.store
-            .upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
+        self.store.with_writer_sync(|store| {
+            store.upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
+        })
     }
 
     /// Projects one incoming `SubagentItemDelta` onto its parent `TurnItem::SubagentSummary` card.
@@ -442,7 +445,9 @@ impl State {
             return self.upsert_turn_item_and_persist(thread_id, turn_id, item);
         }
         let (_, item_id) = subagent_item_identity(turn_id, &delta.native_subagent_id);
-        let existing = self.store.load_turn_item(thread_id, turn_id, &item_id)?;
+        let existing = self
+            .store
+            .with_reader_sync(|store| store.load_turn_item(thread_id, turn_id, &item_id))?;
         let item = merge_subagent_delta_item(existing.as_ref(), turn_id, &delta, now_ms);
         self.flush_pending_deltas(thread_id)?;
         let seq = self.broadcast_change(
@@ -452,8 +457,9 @@ impl State {
                 item: item.clone(),
             },
         )?;
-        self.store
-            .upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
+        self.store.with_writer_sync(|store| {
+            store.upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
+        })
     }
 
     /// Synchronizes connection subagent keep-alive entries after a parent turn settles.
@@ -489,7 +495,10 @@ impl State {
             .unwrap_or_default();
         for (turn_id, native_subagent_id) in entries {
             let (_, item_id) = subagent_item_identity(turn_id, &native_subagent_id);
-            let Some(mut item) = self.store.load_turn_item(thread_id, turn_id, &item_id)? else {
+            let Some(mut item) = self
+                .store
+                .with_reader_sync(|store| store.load_turn_item(thread_id, turn_id, &item_id))?
+            else {
                 continue;
             };
             if let crate::model::TurnItem::SubagentSummary {
@@ -511,8 +520,9 @@ impl State {
                     item: item.clone(),
                 },
             )?;
-            self.store
-                .upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)?;
+            self.store.with_writer_sync(|store| {
+                store.upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
+            })?;
         }
         Ok(())
     }

@@ -3,6 +3,10 @@
 use std::{
     io,
     pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll},
 };
 
@@ -42,6 +46,16 @@ pub(crate) fn should_drop_unknown_session_update(line: &str) -> bool {
 // line transport. Read-side EOF and write-side failure both surface as stream end, and the
 // protocol layer declares the disconnect.
 pub fn bridge(stdin: ChildStdin, stdout: ChildStdout) -> impl ConnectTo<Client> {
+    bridge_with_eof_flag(stdin, stdout, None)
+}
+
+/// Bridges `stdin`/`stdout` while flagging `eof` before closing the incoming line channel
+/// so `AcpConversation` reliably observes pipe EOF before `child.wait()` wakes up.
+pub(crate) fn bridge_with_eof_flag(
+    stdin: ChildStdin,
+    stdout: ChildStdout,
+    eof: Option<Arc<AtomicBool>>,
+) -> impl ConnectTo<Client> {
     let (incoming_tx, incoming_rx) = mpsc::unbounded();
     tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
@@ -61,6 +75,9 @@ pub fn bridge(stdin: ChildStdin, stdout: ChildStdout) -> impl ConnectTo<Client> 
                     break;
                 }
             }
+        }
+        if let Some(flag) = eof {
+            flag.store(true, Ordering::Release);
         }
     });
 

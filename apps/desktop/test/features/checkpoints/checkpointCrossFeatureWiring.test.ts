@@ -448,7 +448,6 @@ describe("Cross-feature Checkpoint UI wiring", () => {
           writeLeaseBusy: false,
           workspaceMissing: false,
           worktreeMissing: false,
-          hasInterruptedRestore: false,
         },
       }),
     );

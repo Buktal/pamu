@@ -62,7 +62,10 @@ fn insert_compaction_turn(
     item: TurnItem,
     now_ms: i64,
 ) -> Result<Turn, RuntimeError> {
-    let next_ordinal = (state.store.count_turns(thread_id)? as u32).saturating_add(1);
+    let next_ordinal = (state
+        .store
+        .with_reader_sync(|store| store.count_turns(thread_id))? as u32)
+        .saturating_add(1);
     let turn = Turn {
         id: turn_id,
         kind: TurnKind::Compaction,
@@ -85,7 +88,9 @@ fn insert_compaction_turn(
         completed_at: None,
     };
     let seq = state.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() })?;
-    state.store.insert_turn(thread_id, &turn, seq, now_ms)?;
+    state
+        .store
+        .with_writer_sync(|store| store.insert_turn(thread_id, &turn, seq, now_ms))?;
     let persisted_items = vec![(0_i64, item)];
     let checkpoint = TurnCheckpoint {
         turn_id,
@@ -97,9 +102,9 @@ fn insert_compaction_turn(
         items: &persisted_items,
         plan: None,
     };
-    state
-        .store
-        .persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)?;
+    state.store.with_writer_sync(|store| {
+        store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+    })?;
     state.publish_quota_if_changed();
     Ok(turn)
 }
@@ -110,7 +115,9 @@ fn validate_compact_preconditions(
     thread_id: Uuid,
 ) -> Result<Thread, RuntimeError> {
     state.ensure_thread_mutable(thread_id)?;
-    let record = state.store.thread(thread_id)?;
+    let record = state
+        .store
+        .with_reader_sync(|store| store.thread(thread_id))?;
     if record.archived_at.is_some() {
         return Err(RuntimeError::Core(RuntimeCoreError::ArchivedThreadReadOnly));
     }
@@ -242,7 +249,9 @@ impl AgentRuntime {
         }
 
         let has_busy_turn = state.has_active_or_queued_turn(thread_id);
-        let completed_turns = state.store.count_completed_conversation_turns(thread_id)?;
+        let completed_turns = state
+            .store
+            .with_reader_sync(|store| store.count_completed_conversation_turns(thread_id))?;
         if !has_busy_turn && completed_turns == 0 {
             return Err(RuntimeError::SessionOps(
                 SessionOpsError::CompactionEmptyThread,

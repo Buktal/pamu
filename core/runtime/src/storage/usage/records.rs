@@ -79,7 +79,7 @@ impl Store {
         if trimmed.is_empty() {
             return Ok(());
         }
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "UPDATE turns SET model_id = ? WHERE thread_id = ? AND id = ?",
             params![trimmed, thread_id, turn_id],
@@ -99,7 +99,7 @@ impl Store {
         if provider.is_empty() {
             return Ok(false);
         }
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let existed = tx
             .query_row(
                 "SELECT 1 FROM usage_records WHERE turn_id = ?",
@@ -160,7 +160,7 @@ impl Store {
     /// Atomically clears all local usage telemetry tables (`usage_records`, `usage_daily_rollups`)
     /// on explicit user confirmation.
     pub fn reset_local_usage_stats(&mut self) -> Result<UsageResetResult, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let deleted_raw_records = tx.execute("DELETE FROM usage_records", [])? as u64;
         let deleted_rollup_rows = tx.execute("DELETE FROM usage_daily_rollups", [])? as u64;
         tx.commit()?;

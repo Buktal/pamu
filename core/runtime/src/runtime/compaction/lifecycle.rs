@@ -72,8 +72,9 @@ impl State {
             items: &items,
             plan: None,
         };
-        self.store
-            .persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)?;
+        self.store.with_writer_sync(|store| {
+            store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+        })?;
         self.publish_quota_if_changed();
         Ok(())
     }
@@ -122,7 +123,11 @@ impl State {
         input: TurnInput,
     ) -> Result<(), RuntimeError> {
         let now_ms = now_epoch_millis();
-        let next_ordinal = (self.store.count_turns(thread_id)? as u32).saturating_add(1);
+        let next_ordinal = (self
+            .store
+            .with_reader_sync(|store| store.count_turns(thread_id))?
+            as u32)
+            .saturating_add(1);
         let turn = Turn {
             id: turn_id,
             kind: TurnKind::Standard,
@@ -146,7 +151,8 @@ impl State {
         };
         let seq =
             self.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() })?;
-        self.store.insert_turn(thread_id, &turn, seq, now_ms)?;
+        self.store
+            .with_writer_sync(|store| store.insert_turn(thread_id, &turn, seq, now_ms))?;
         self.publish_quota_if_changed();
         self.compactions
             .post_compaction_turns
@@ -190,8 +196,9 @@ impl State {
             items: &[],
             plan: None,
         };
-        self.store
-            .persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)?;
+        self.store.with_writer_sync(|store| {
+            store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+        })?;
         self.publish_quota_if_changed();
         Ok(true)
     }
@@ -205,7 +212,10 @@ impl State {
             let Some(active) = self.compactions.active.get(&thread_id) else {
                 continue;
             };
-            let thread = self.store.thread(thread_id).ok();
+            let thread = self
+                .store
+                .with_reader_sync(|store| store.thread(thread_id))
+                .ok();
             summaries.push(ActiveCompactionSummary {
                 thread_id,
                 thread_title: thread.as_ref().and_then(|record| record.title.clone()),
@@ -223,7 +233,10 @@ impl State {
             let Some(queued) = self.compactions.queued.get(&thread_id) else {
                 continue;
             };
-            let thread = self.store.thread(thread_id).ok();
+            let thread = self
+                .store
+                .with_reader_sync(|store| store.thread(thread_id))
+                .ok();
             summaries.push(ActiveCompactionSummary {
                 thread_id,
                 thread_title: thread.as_ref().and_then(|record| record.title.clone()),

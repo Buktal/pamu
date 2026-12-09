@@ -20,6 +20,15 @@ use super::{AgentRuntime, RUNTIME_SHUTDOWN_DEADLINE, ShutdownOutcome};
 impl AgentRuntime {
     /// Summarizes all currently active/queued turns and pending interaction requests across live connections.
     pub async fn exit_summary(&self) -> RuntimeExitSummary {
+        let workspace_names: std::collections::HashMap<Uuid, String> = self
+            .inner
+            .store
+            .read(|store| store.list_workspaces())
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|ws| (ws.id, ws.name))
+            .collect();
         let state = self.inner.state.lock().await;
         let mut active_turns = Vec::new();
         let mut pending_interactions = Vec::new();
@@ -30,7 +39,10 @@ impl AgentRuntime {
             let Some(connection) = state.connections.get(&thread_id) else {
                 continue;
             };
-            let thread = state.store.thread(thread_id).ok();
+            let thread = state
+                .store
+                .with_reader_sync(|store| store.thread(thread_id))
+                .ok();
             let thread_title = thread.as_ref().and_then(|record| record.title.clone());
             let provider = thread
                 .as_ref()
@@ -74,7 +86,10 @@ impl AgentRuntime {
             .into_iter()
             .chain(state.compactions.all_queued_post_compaction_turns())
         {
-            let thread = state.store.thread(thread_id).ok();
+            let thread = state
+                .store
+                .with_reader_sync(|store| store.thread(thread_id))
+                .ok();
             let thread_title = thread.as_ref().and_then(|record| record.title.clone());
             let provider = thread
                 .as_ref()
@@ -92,13 +107,6 @@ impl AgentRuntime {
 
         let active_compactions = state.active_compaction_summaries();
         let shutting_down = state.shutting_down;
-        let workspace_names: std::collections::HashMap<Uuid, String> = state
-            .store
-            .list_workspaces()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|ws| (ws.id, ws.name))
-            .collect();
         drop(state);
 
         let active_worktree_creations = self

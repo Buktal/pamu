@@ -22,8 +22,7 @@ use crate::{
     RuntimeError,
     attachments::AttachmentManager,
     extensions::{
-        DiscoveredProjectRules, DiscoveredSkills, ExternalMcpExitSummaryProvider,
-        ExternalMcpRouter, resolve_store_workspace_trust_policy,
+        DiscoveredProjectRules, DiscoveredSkills, ExternalMcpExitSummaryProvider, ExternalMcpRouter,
     },
     git::LocalGitWriteExitSummaryProvider,
     model::{
@@ -31,7 +30,9 @@ use crate::{
         ThreadSnapshot, TurnQueueSummary, TurnStatus,
     },
     pull_requests::GitDeliveryExitSummaryProvider,
-    storage::{HistoryPagePolicy, RuntimeDiskFullStatus, SearchPolicy, Store, TurnCheckpoint},
+    storage::{
+        HistoryPagePolicy, RuntimeDiskFullStatus, SearchPolicy, StoreHandle, TurnCheckpoint,
+    },
     support::now_epoch_millis,
     terminal::TerminalExitSummaryProvider,
     turn::live::{LiveTurnState, StreamingConfig},
@@ -93,6 +94,10 @@ pub(super) struct RuntimeInner {
     pub pricing_status: StdRwLock<PricingSyncStatus>,
     pub instance_probes: StdRwLock<HashMap<String, CachedInstanceProbe>>,
     pub instance_failures: StdRwLock<HashMap<String, RuntimeInstanceFailureSummary>>,
+    pub store: StoreHandle,
+    pub quota: StorageQuotaConfig,
+    pub history_page: HistoryPagePolicy,
+    pub search: SearchPolicy,
     pub attachments: AttachmentManager,
     pub probe_coordinator: Arc<ProbePreemptionCoordinator>,
     pub quota_events: broadcast::Sender<StorageQuotaStatus>,
@@ -106,11 +111,10 @@ pub(super) struct RuntimeInner {
 /// Mutable runtime state guarded by `RuntimeInner::state`.
 pub(super) struct State {
     pub weak_inner: Weak<RuntimeInner>,
-    pub store: Store,
+    pub store: StoreHandle,
     pub attachments: AttachmentManager,
     pub quota: StorageQuotaConfig,
     pub history_page: HistoryPagePolicy,
-    pub search: SearchPolicy,
     pub quota_events: broadcast::Sender<StorageQuotaStatus>,
     pub last_quota_status: Option<StorageQuotaStatus>,
     pub connections: HashMap<Uuid, Connection>,
@@ -244,7 +248,9 @@ impl State {
         if let Some(&seq) = self.thread_seqs.get(&thread_id) {
             return Ok(seq);
         }
-        let seq = self.store.thread_seq(thread_id)?;
+        let seq = self
+            .store
+            .with_reader_sync(|store| store.thread_seq(thread_id))?;
         self.thread_seqs.insert(thread_id, seq);
         Ok(seq)
     }
@@ -306,8 +312,9 @@ impl State {
         }
         let dirty_items = live.collect_dirty_items();
         let checkpoint = live.as_checkpoint(&dirty_items);
-        self.store
-            .persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)?;
+        self.store.with_writer_sync(|store| {
+            store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+        })?;
         live.mark_persisted();
         self.publish_quota_if_changed();
         Ok(())
@@ -325,9 +332,9 @@ impl State {
             .live_turns
             .get(&thread_id)
             .map(LiveTurnState::to_snapshot_turn);
-        let mut snapshot =
-            self.store
-                .snapshot_page(thread_id, requests, live_turn.as_ref(), self.history_page)?;
+        let mut snapshot = self.store.with_reader_sync(|store| {
+            store.snapshot_page(thread_id, requests, live_turn.as_ref(), self.history_page)
+        })?;
         if let Some(&mem_seq) = self.thread_seqs.get(&thread_id) {
             snapshot.seq = snapshot.seq.max(mem_seq);
         }
@@ -390,8 +397,9 @@ impl State {
                 items: &[],
                 plan: None,
             };
-            self.store
-                .persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)?;
+            self.store.with_writer_sync(|store| {
+                store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+            })?;
             self.publish_quota_if_changed();
         }
         if status.is_terminal() {
@@ -424,7 +432,7 @@ impl State {
     ) -> TurnQueueSummary {
         let holder_thread_title = self
             .store
-            .thread(holder_thread_id)
+            .with_reader_sync(|store| store.thread(holder_thread_id))
             .ok()
             .and_then(|thread| thread.title);
         TurnQueueSummary {
@@ -474,11 +482,8 @@ impl State {
         suppressed_native_mcp_names: Vec<String>,
     ) -> Result<bool, RuntimeError> {
         self.consume_pending_handoff_for_dispatch(thread_id, turn_id, &mut input);
-        let mut workspace_trust = resolve_store_workspace_trust_policy(
-            &self.store,
-            record.workspace_id,
-            record.execution_root(),
-        );
+        let mut workspace_trust =
+            self.resolve_workspace_trust_policy(record.workspace_id, record.execution_root());
         for name in suppressed_native_mcp_names {
             if !workspace_trust.disabled_workspace_mcp_names.contains(&name) {
                 workspace_trust.disabled_workspace_mcp_names.push(name);
@@ -637,13 +642,18 @@ impl State {
         prompt: &str,
     ) -> Result<Option<Thread>, RuntimeError> {
         self.ensure_thread_mutable(thread_id)?;
-        let record = self.store.thread(thread_id)?;
+        let record = self
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))?;
         if record.archived_at.is_some() {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
             ));
         }
-        if let Some(previous) = self.store.turn(thread_id, turn_id)? {
+        if let Some(previous) = self
+            .store
+            .with_reader_sync(|store| store.turn(thread_id, turn_id))?
+        {
             return (previous.prompt == prompt)
                 .then_some(None)
                 .ok_or(RuntimeError::Core(
@@ -677,7 +687,10 @@ impl State {
                 next = following;
                 continue;
             }
-            let record = match self.store.thread(next.thread_id) {
+            let record = match self
+                .store
+                .with_reader_sync(|store| store.thread(next.thread_id))
+            {
                 Ok(record) if record.archived_at.is_none() => record,
                 _ => {
                     let Some(following) = self.release_and_advance_queued_turn(&next) else {
@@ -737,8 +750,9 @@ impl State {
             {
                 self.persist_live_turn(thread_id)?;
             } else {
-                self.store
-                    .persist_seq_only(thread_id, seq, now_epoch_millis())?;
+                self.store.with_writer_sync(|store| {
+                    store.persist_seq_only(thread_id, seq, now_epoch_millis())
+                })?;
             }
         }
         Ok(())

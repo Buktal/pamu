@@ -73,7 +73,7 @@ impl Store {
         input: &NewContextHandoffInput<'_>,
     ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
         let _ = self.thread(input.thread_id)?;
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         tx.execute(
             "INSERT INTO thread_context_handoffs (
                  id, thread_id, turn_id, from_instance_id, from_provider, from_model_id,
@@ -116,7 +116,7 @@ impl Store {
         turn_id: Option<Uuid>,
         completed_at: Option<i64>,
     ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE thread_context_handoffs
              SET status = ?,

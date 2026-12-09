@@ -40,20 +40,24 @@ impl AgentRuntime {
     ) -> Result<Thread, RuntimeError> {
         let mut state = self.inner.state.lock().await;
         state.ensure_thread_mutable(thread_id)?;
-        let existing = state.store.thread(thread_id)?;
+        let existing = state
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))?;
         if existing.archived_at.is_some() {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
             ));
         }
         let next_seq = state.current_seq(thread_id)? + 1;
-        let mut updated = state.store.update_thread_execution_settings(
-            thread_id,
-            permission_mode,
-            existing.model_id.as_deref(),
-            existing.reasoning_effort.as_deref(),
-            next_seq,
-        )?;
+        let mut updated = state.store.with_writer_sync(|store| {
+            store.update_thread_execution_settings(
+                thread_id,
+                permission_mode,
+                existing.model_id.as_deref(),
+                existing.reasoning_effort.as_deref(),
+                next_seq,
+            )
+        })?;
         if let Some(connection) = state.connections.get_mut(&thread_id)
             && !connection.supports_hot_switch_permission
             && connection.applied_permission_mode != permission_mode
@@ -77,7 +81,9 @@ impl AgentRuntime {
     ) -> Result<Thread, RuntimeError> {
         let mut state = self.inner.state.lock().await;
         state.ensure_thread_mutable(thread_id)?;
-        let existing = state.store.thread(thread_id)?;
+        let existing = state
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))?;
         if existing.archived_at.is_some() {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
@@ -101,13 +107,15 @@ impl AgentRuntime {
             None => existing.reasoning_effort,
         };
         let next_seq = state.current_seq(thread_id)? + 1;
-        let mut updated = state.store.update_thread_execution_settings(
-            thread_id,
-            next_mode,
-            next_model.as_deref(),
-            next_effort.as_deref(),
-            next_seq,
-        )?;
+        let mut updated = state.store.with_writer_sync(|store| {
+            store.update_thread_execution_settings(
+                thread_id,
+                next_mode,
+                next_model.as_deref(),
+                next_effort.as_deref(),
+                next_seq,
+            )
+        })?;
         if let Some(connection) = state.connections.get_mut(&thread_id) {
             let model_changed = connection.applied_model_id != updated.model_id
                 || connection.applied_reasoning_effort != updated.reasoning_effort;
@@ -133,11 +141,13 @@ impl AgentRuntime {
         let normalized = normalize_and_validate_title(&raw_title)?;
         let mut state = self.inner.state.lock().await;
         state.ensure_thread_mutable(thread_id)?;
-        let _existing = state.store.thread(thread_id)?;
+        let _existing = state
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))?;
         let next_seq = state.current_seq(thread_id)? + 1;
         let mut updated = state
             .store
-            .rename_thread(thread_id, &normalized, next_seq)?;
+            .with_writer_sync(|store| store.rename_thread(thread_id, &normalized, next_seq))?;
         state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
         drop(state);
         self.annotate_thread_instance_status(&mut updated);
@@ -156,7 +166,7 @@ impl AgentRuntime {
         let next_seq = state.current_seq(thread_id)? + 1;
         let mut updated = state
             .store
-            .set_thread_pinned(thread_id, pinned_at, next_seq)?;
+            .with_writer_sync(|store| store.set_thread_pinned(thread_id, pinned_at, next_seq))?;
         state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
         drop(state);
         self.annotate_thread_instance_status(&mut updated);
@@ -169,7 +179,9 @@ impl AgentRuntime {
         let (mut updated, idle_connection) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
-            let _ = state.store.thread(thread_id)?;
+            let _ = state
+                .store
+                .with_reader_sync(|store| store.thread(thread_id))?;
 
             let has_live_work = state
                 .connections
@@ -184,9 +196,9 @@ impl AgentRuntime {
             }
 
             let next_seq = state.current_seq(thread_id)? + 1;
-            let updated = state
-                .store
-                .archive_thread(thread_id, now_epoch_millis(), next_seq)?;
+            let updated = state.store.with_writer_sync(|store| {
+                store.archive_thread(thread_id, now_epoch_millis(), next_seq)
+            })?;
             state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
 
             // Detach any idle provider connection so archived threads do not retain live child processes.
@@ -210,7 +222,9 @@ impl AgentRuntime {
         let mut state = self.inner.state.lock().await;
         state.ensure_thread_mutable(thread_id)?;
         let next_seq = state.current_seq(thread_id)? + 1;
-        let mut updated = state.store.restore_thread(thread_id, next_seq)?;
+        let mut updated = state
+            .store
+            .with_writer_sync(|store| store.restore_thread(thread_id, next_seq))?;
         state.publish_metadata_update(thread_id, next_seq, metadata_update_change(&updated));
         drop(state);
         self.annotate_thread_instance_status(&mut updated);
@@ -224,11 +238,9 @@ impl AgentRuntime {
     ) -> Result<Vec<Thread>, RuntimeError> {
         let mut threads = self
             .inner
-            .state
-            .lock()
-            .await
             .store
-            .list_archived_threads(&query)?;
+            .read(move |store| store.list_archived_threads(&query))
+            .await?;
         for thread in &mut threads {
             self.annotate_thread_instance_status(thread);
         }
@@ -240,26 +252,40 @@ impl AgentRuntime {
         &self,
         thread_ids: Vec<Uuid>,
     ) -> Result<BatchThreadDeletePreview, RuntimeError> {
-        let state = self.inner.state.lock().await;
         let mut seen = HashSet::new();
+        let unique_ids: Vec<Uuid> = thread_ids
+            .into_iter()
+            .filter(|id| seen.insert(*id))
+            .collect();
+        let records = self
+            .inner
+            .store
+            .read(move |store| {
+                let mut rows = Vec::with_capacity(unique_ids.len());
+                for thread_id in unique_ids {
+                    let Ok(thread) = store.thread(thread_id) else {
+                        continue;
+                    };
+                    let turns = store.count_turns(thread_id)?;
+                    rows.push((thread_id, thread.native_session, turns));
+                }
+                Ok(rows)
+            })
+            .await?;
+        let state = self.inner.state.lock().await;
         let mut thread_count = 0usize;
         let mut total_local_turn_count = 0u64;
         let mut native_session_count = 0usize;
         let mut active_turn_count = 0usize;
         let mut pending_interaction_count = 0usize;
 
-        for thread_id in thread_ids {
-            if !seen.insert(thread_id) || state.deleting_threads.contains(&thread_id) {
+        for (thread_id, native_session, turn_count) in records {
+            if state.deleting_threads.contains(&thread_id) {
                 continue;
             }
-            let Ok(thread) = state.store.thread(thread_id) else {
-                continue;
-            };
             thread_count += 1;
-            total_local_turn_count =
-                total_local_turn_count.saturating_add(state.store.count_turns(thread_id)?);
-            if thread
-                .native_session
+            total_local_turn_count = total_local_turn_count.saturating_add(turn_count);
+            if native_session
                 .as_deref()
                 .is_some_and(|session| !session.trim().is_empty())
             {
@@ -308,7 +334,10 @@ impl AgentRuntime {
                     skipped.push(thread_id);
                     continue;
                 }
-                let Ok(thread) = state.store.thread(thread_id) else {
+                let Ok(thread) = state
+                    .store
+                    .with_reader_sync(|store| store.thread(thread_id))
+                else {
                     skipped.push(thread_id);
                     continue;
                 };
@@ -339,14 +368,19 @@ impl AgentRuntime {
             let mut state = self.inner.state.lock().await;
             let mut refs = Vec::new();
             for &thread_id in &target_ids {
-                if let Ok(thread_refs) = state.store.collect_thread_checkpoint_refs(thread_id) {
+                if let Ok(thread_refs) = state
+                    .store
+                    .with_reader_sync(|store| store.collect_thread_checkpoint_refs(thread_id))
+                {
                     refs.extend(thread_refs);
                 }
                 state.deleting_threads.remove(&thread_id);
                 state.thread_seqs.remove(&thread_id);
                 state.subscriptions.remove(&thread_id);
             }
-            let delete_result = state.store.delete_threads_batch(&target_ids);
+            let delete_result = state
+                .store
+                .with_writer_sync(|store| store.delete_threads_batch(&target_ids));
             if delete_result.is_ok() {
                 for &thread_id in &target_ids {
                     state.attachments.delete_thread_dir(thread_id);
@@ -381,10 +415,21 @@ impl AgentRuntime {
         &self,
         thread_id: Uuid,
     ) -> Result<ThreadDeletePreview, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        let (thread, local_turn_count) = self
+            .inner
+            .store
+            .read(move |store| {
+                let thread = store.thread(thread_id)?;
+                let count = store.count_turns(thread_id)?;
+                Ok((thread, count))
+            })
+            .await?;
         let state = self.inner.state.lock().await;
         state.ensure_thread_visible(thread_id)?;
-        let thread = state.store.thread(thread_id)?;
-        let local_turn_count = state.store.count_turns(thread_id)?;
         let has_active_turn = state.has_active_or_queued_turn(thread_id);
         let pending_interaction_count = state
             .connections
@@ -414,7 +459,9 @@ impl AgentRuntime {
         let (stopped_active_turn, closed_pending_interactions, active_connection) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
-            let _ = state.store.thread(thread_id)?;
+            let _ = state
+                .store
+                .with_reader_sync(|store| store.thread(thread_id))?;
             state.deleting_threads.insert(thread_id);
 
             // Detach the connection immediately so late provider events cannot write to SQLite during teardown.
@@ -459,12 +506,14 @@ impl AgentRuntime {
             let mut state = self.inner.state.lock().await;
             let refs = state
                 .store
-                .collect_thread_checkpoint_refs(thread_id)
+                .with_reader_sync(|store| store.collect_thread_checkpoint_refs(thread_id))
                 .unwrap_or_default();
             state.deleting_threads.remove(&thread_id);
             state.thread_seqs.remove(&thread_id);
             state.subscriptions.remove(&thread_id);
-            let delete_result = state.store.delete_thread(thread_id);
+            let delete_result = state
+                .store
+                .with_writer_sync(|store| store.delete_thread(thread_id));
             if delete_result.is_ok() {
                 state.attachments.delete_thread_dir(thread_id);
                 state.publish_quota_if_changed();

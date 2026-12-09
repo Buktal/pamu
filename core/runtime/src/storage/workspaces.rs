@@ -62,7 +62,7 @@ impl Store {
         default_model_id: Option<&str>,
         default_permission_mode: Option<PermissionMode>,
     ) -> Result<StoredWorkspace, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let updated = {
             let mut stmt = tx.prepare_cached(
                 "UPDATE workspaces
@@ -95,7 +95,7 @@ impl Store {
         canonical: &CanonicalWorkspace,
         now_ms: i64,
     ) -> Result<StoredWorkspace, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let stored = upsert_workspace_in_tx(&tx, canonical, now_ms)?;
         tx.commit()?;
         self.record_write_tx();
@@ -109,7 +109,7 @@ impl Store {
         target: &CanonicalWorkspace,
         now_ms: i64,
     ) -> Result<StoredWorkspace, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let exists: Option<Uuid> = tx
             .query_row(
                 "SELECT id FROM workspaces WHERE id = ?",
@@ -178,7 +178,7 @@ impl Store {
 
     /// Removes a registered workspace when it has no associated threads.
     pub fn remove_workspace(&mut self, workspace_id: Uuid) -> Result<(), RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let thread_count: i64 = tx.query_row(
             "SELECT COUNT(*) FROM threads WHERE workspace_id = ?",
             [workspace_id],

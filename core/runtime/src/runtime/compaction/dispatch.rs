@@ -17,7 +17,6 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    extensions::resolve_store_workspace_trust_policy,
     model::{Thread, ThreadChange, TurnStatus},
     runtime::{
         connection::{
@@ -40,11 +39,8 @@ impl State {
         runtime_settings: ProviderSettings,
         provider: Arc<dyn ProviderAdapter>,
     ) -> Uuid {
-        let workspace_trust = resolve_store_workspace_trust_policy(
-            &self.store,
-            record.workspace_id,
-            record.execution_root(),
-        );
+        let workspace_trust =
+            self.resolve_workspace_trust_policy(record.workspace_id, record.execution_root());
         let should_restart = self.connections.get(&thread_id).is_some_and(|conn| {
             let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
                 != runtime_settings.runtime.config_fingerprint;

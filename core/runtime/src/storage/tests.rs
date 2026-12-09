@@ -2079,3 +2079,90 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
         TurnItem::SubagentSummary { .. }
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_frees_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("concurrent.sqlite3");
+    let ws_a = dir.path().join("ws-a");
+    let ws_b = dir.path().join("ws-b");
+    std::fs::create_dir_all(&ws_a).unwrap();
+    std::fs::create_dir_all(&ws_b).unwrap();
+    let canonical_a = canonicalize_local_workspace(&ws_a).unwrap();
+    let canonical_b = canonicalize_local_workspace(&ws_b).unwrap();
+
+    let (handle, _) = StoreHandle::open_with_probe(&db_path, &SystemDiskSpaceProbe).unwrap();
+    handle
+        .write(move |store| {
+            store.upsert_workspace(&canonical_a, 100)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // Hold the exclusive writer mutex & active WAL write transaction across a blocking thread.
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let writer_handle = handle.clone();
+    let writer_thread = std::thread::spawn(move || {
+        writer_handle.with_writer_sync(|store| {
+            let tx = store.connection.transaction().unwrap();
+            tx.execute(
+                "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?1, ?2, ?3, ?4, 200)",
+                params![
+                    Uuid::new_v4(),
+                    canonical_b.path_str,
+                    canonical_b.identity_key,
+                    "ws-b"
+                ],
+            )
+            .unwrap();
+            entered_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            tx.commit().unwrap();
+        });
+    });
+
+    entered_rx.recv().unwrap();
+
+    // Concurrent pooled reads complete immediately without blocking on the active writer mutex.
+    let (res_a, res_b) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        tokio::join!(
+            handle.read(|store| store.list_workspaces()),
+            handle.read(|store| store.list_workspaces()),
+        )
+    })
+    .await
+    .expect("pooled WAL reads must not block behind active writer");
+    assert_eq!(res_a.unwrap().len(), 1);
+    assert_eq!(res_b.unwrap().len(), 1);
+
+    // Pooled read-only connection enforces query_only = ON.
+    let ro_err = handle
+        .read(|store| {
+            store
+                .connection
+                .execute("DELETE FROM workspaces", [])
+                .map_err(RuntimeError::from)
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            ro_err,
+            RuntimeError::Storage(crate::error::StorageError::Database(_))
+        ),
+        "expected query_only SQLite error, got {ro_err:?}"
+    );
+
+    release_tx.send(()).unwrap();
+    writer_thread.join().unwrap();
+
+    let after_commit = handle.read(|store| store.list_workspaces()).await.unwrap();
+    assert_eq!(after_commit.len(), 2);
+
+    // Releasing handles drops both the read pool and writer file handles while `handle` remains alive.
+    handle.release_handles().await.unwrap();
+    std::fs::remove_file(&db_path).expect("database file must be removable after release_handles");
+    drop(handle);
+}

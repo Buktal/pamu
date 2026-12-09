@@ -84,8 +84,10 @@ impl WorkspaceRootResolver for RuntimeWorkspaceRoots {
     fn resolve(&self, workspace_id: Uuid) -> WorkspaceRootFuture<'_> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let state = inner.state.lock().await;
-            Ok(state.store.workspace(workspace_id)?.path)
+            inner
+                .store
+                .read(move |store| Ok(store.workspace(workspace_id)?.path))
+                .await
         })
     }
 
@@ -93,9 +95,14 @@ impl WorkspaceRootResolver for RuntimeWorkspaceRoots {
     fn resolve_for_write(&self, workspace_id: Uuid) -> WorkspaceRootFuture<'_> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let state = inner.state.lock().await;
-            state.ensure_not_shutting_down()?;
-            Ok(state.store.workspace(workspace_id)?.path)
+            {
+                let state = inner.state.lock().await;
+                state.ensure_not_shutting_down()?;
+            }
+            inner
+                .store
+                .read(move |store| Ok(store.workspace(workspace_id)?.path))
+                .await
         })
     }
 
@@ -119,20 +126,24 @@ async fn resolve_runtime_execution_root(
     target: ExecutionRoot,
     for_write: bool,
 ) -> Result<crate::workspace::ResolvedExecutionRoot, RuntimeError> {
-    let (workspace_main_path, is_known_thread_worktree) = {
+    if for_write {
         let state = inner.state.lock().await;
-        if for_write {
-            state.ensure_not_shutting_down()?;
-        }
-        let main_path = state.store.workspace(target.workspace_id)?.path;
-        let is_known = match target.worktree_path.as_deref() {
-            Some(wt) if !wt.trim().is_empty() => state
-                .store
-                .has_thread_for_workspace_worktree(target.workspace_id, std::path::Path::new(wt))?,
-            _ => false,
-        };
-        (main_path, is_known)
-    };
+        state.ensure_not_shutting_down()?;
+    }
+    let workspace_id = target.workspace_id;
+    let worktree_probe = target.worktree_path.clone();
+    let (workspace_main_path, is_known_thread_worktree) = inner
+        .store
+        .read(move |store| {
+            let main_path = store.workspace(workspace_id)?.path;
+            let is_known = match worktree_probe.as_deref() {
+                Some(wt) if !wt.trim().is_empty() => store
+                    .has_thread_for_workspace_worktree(workspace_id, std::path::Path::new(wt))?,
+                _ => false,
+            };
+            Ok((main_path, is_known))
+        })
+        .await?;
     let managed_roots = inner
         .worktree_roots_provider
         .read()
@@ -387,10 +398,18 @@ impl AgentRuntime {
         &self,
         record: &ThreadPullRequestLink,
     ) -> Result<ThreadPullRequestLink, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.ensure_thread_visible(record.thread_id)?;
-        let _ = state.store.thread(record.thread_id)?;
-        state.store.upsert_thread_pull_request(record)
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(record.thread_id)?;
+        }
+        let record = record.clone();
+        self.inner
+            .store
+            .write(move |store| {
+                let _ = store.thread(record.thread_id)?;
+                store.upsert_thread_pull_request(&record)
+            })
+            .await
     }
 
     /// Lists all persisted pull requests associated with a visible local thread.
@@ -398,10 +417,17 @@ impl AgentRuntime {
         &self,
         thread_id: Uuid,
     ) -> Result<Vec<ThreadPullRequestLink>, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        let _ = state.store.thread(thread_id)?;
-        state.store.list_thread_pull_requests(thread_id)
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner
+            .store
+            .read(move |store| {
+                let _ = store.thread(thread_id)?;
+                store.list_thread_pull_requests(thread_id)
+            })
+            .await
     }
 
     /// Reverse-looks up all visible non-deleted local threads linked to `(host, repository_key, pr_number)`.
@@ -412,13 +438,21 @@ impl AgentRuntime {
         repository_key: &str,
         pr_number: u64,
     ) -> Result<Vec<PullRequestLinkedThread>, RuntimeError> {
+        let host = host.to_string();
+        let repository_key = repository_key.to_string();
+        let mut linked = self
+            .inner
+            .store
+            .read(move |store| {
+                store.list_pull_request_linked_threads(
+                    workspace_id,
+                    &host,
+                    &repository_key,
+                    pr_number,
+                )
+            })
+            .await?;
         let state = self.inner.state.lock().await;
-        let mut linked = state.store.list_pull_request_linked_threads(
-            workspace_id,
-            host,
-            repository_key,
-            pr_number,
-        )?;
         linked.retain(|entry| !state.deleting_threads.contains(&entry.thread_id));
         Ok(linked)
     }
@@ -449,7 +483,9 @@ impl AgentRuntime {
         if state.deleting_threads.contains(&record.thread_id) {
             return Ok(());
         }
-        state.store.upsert_turn_checkpoint(record)?;
+        state
+            .store
+            .with_writer_sync(|store| store.upsert_turn_checkpoint(record))?;
         if broadcast {
             let summary = record.to_summary();
             let seq = state.broadcast_change(
@@ -459,9 +495,9 @@ impl AgentRuntime {
                     checkpoint: Some(Box::new(summary)),
                 },
             )?;
-            let _ = state
-                .store
-                .persist_seq_only(record.thread_id, seq, now_epoch_millis());
+            let _ = state.store.with_writer_sync(|store| {
+                store.persist_seq_only(record.thread_id, seq, now_epoch_millis())
+            });
         }
         Ok(())
     }
@@ -482,21 +518,23 @@ impl AgentRuntime {
         if state.deleting_threads.contains(&thread_id) {
             return Ok(None);
         }
-        let changed = state.store.update_turn_checkpoint_status(
-            thread_id,
-            turn_id,
-            status,
-            restored_at,
-            error_code,
-            error_message,
-            updated_at,
-        )?;
+        let changed = state.store.with_writer_sync(|store| {
+            store.update_turn_checkpoint_status(
+                thread_id,
+                turn_id,
+                status,
+                restored_at,
+                error_code,
+                error_message,
+                updated_at,
+            )
+        })?;
         if !changed {
             return Ok(None);
         }
         let summary = state
             .store
-            .turn_checkpoint(thread_id, turn_id)?
+            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))?
             .map(|row| row.to_summary());
         if let Some(ref cp) = summary {
             let seq = state.broadcast_change(
@@ -506,9 +544,9 @@ impl AgentRuntime {
                     checkpoint: Some(Box::new(cp.clone())),
                 },
             )?;
-            let _ = state
-                .store
-                .persist_seq_only(thread_id, seq, now_epoch_millis());
+            let _ = state.store.with_writer_sync(|store| {
+                store.persist_seq_only(thread_id, seq, now_epoch_millis())
+            });
         }
         Ok(summary)
     }
@@ -519,9 +557,14 @@ impl AgentRuntime {
         thread_id: Uuid,
         turn_id: Uuid,
     ) -> Result<Option<StoredTurnCheckpoint>, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        state.store.turn_checkpoint(thread_id, turn_id)
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner
+            .store
+            .read(move |store| store.turn_checkpoint(thread_id, turn_id))
+            .await
     }
 
     /// Lists all persisted checkpoints for `thread_id`, ordered newest-first.
@@ -529,9 +572,14 @@ impl AgentRuntime {
         &self,
         thread_id: Uuid,
     ) -> Result<Vec<StoredTurnCheckpoint>, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        state.store.list_thread_checkpoints(thread_id)
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner
+            .store
+            .read(move |store| store.list_thread_checkpoints(thread_id))
+            .await
     }
 
     /// Marks pruned checkpoints as `pruned` in SQLite and returns updated summaries for deferred broadcast.
@@ -541,16 +589,19 @@ impl AgentRuntime {
         turn_ids: &[Uuid],
         updated_at: i64,
     ) -> Result<Vec<(Uuid, TurnCheckpointSummary)>, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
+        let state = self.inner.state.lock().await;
         if state.deleting_threads.contains(&thread_id) || turn_ids.is_empty() {
             return Ok(Vec::new());
         }
         let _ = state
             .store
-            .mark_turn_checkpoints_pruned(turn_ids, updated_at)?;
+            .with_writer_sync(|store| store.mark_turn_checkpoints_pruned(turn_ids, updated_at))?;
         let mut summaries = Vec::with_capacity(turn_ids.len());
         for &turn_id in turn_ids {
-            if let Ok(Some(row)) = state.store.turn_checkpoint(thread_id, turn_id) {
+            if let Ok(Some(row)) = state
+                .store
+                .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))
+            {
                 summaries.push((turn_id, row.to_summary()));
             }
         }
@@ -562,10 +613,18 @@ impl AgentRuntime {
         &self,
         thread_id: Uuid,
     ) -> Result<ThreadCheckpointGuards, RuntimeError> {
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        let thread = self
+            .inner
+            .store
+            .read(move |store| store.thread(thread_id))
+            .await?;
+        let lease_key = lease_key_for_thread(&thread);
         let state = self.inner.state.lock().await;
         state.ensure_thread_visible(thread_id)?;
-        let thread = state.store.thread(thread_id)?;
-        let lease_key = lease_key_for_thread(&thread);
         let has_pending_interaction = state
             .connections
             .get(&thread_id)

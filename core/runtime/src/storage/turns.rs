@@ -168,7 +168,7 @@ impl Store {
         seq: i64,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let attachments_json = (!turn.attachments.is_empty())
             .then(|| serde_json::to_string(&turn.attachments))
             .transpose()
@@ -246,7 +246,7 @@ impl Store {
         seq: i64,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let failure_json = match checkpoint.failure {
             Some(detail) => Some(
                 serde_json::to_string(detail)
@@ -346,7 +346,7 @@ impl Store {
         seq: i64,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         advance_thread_seq(&tx, thread_id, seq, now_ms)?;
         tx.commit()?;
         self.record_write_tx();
@@ -391,7 +391,7 @@ impl Store {
         seq: i64,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let existing_ordinal: Option<i64> = tx
             .prepare_cached(
                 "SELECT ordinal FROM turn_items WHERE thread_id = ? AND turn_id = ? AND item_id = ?",

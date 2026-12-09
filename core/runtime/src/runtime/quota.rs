@@ -145,7 +145,9 @@ impl StorageQuotaConfig {
 impl State {
     /// Computes the current storage quota snapshot combining SQLite active pages and claimed attachment disk bytes.
     pub(super) fn current_quota_status(&self) -> Result<StorageQuotaStatus, RuntimeError> {
-        let metrics = self.store.storage_page_metrics()?;
+        let metrics = self
+            .store
+            .with_reader_sync(|store| store.storage_page_metrics())?;
         let claimed_bytes = self.attachments.claimed_bytes();
         Ok(self.quota.evaluate_with_attachments(metrics, claimed_bytes))
     }
@@ -181,8 +183,16 @@ impl State {
 impl AgentRuntime {
     /// Queries real-time SQLite history storage consumption and read-only quota gate status.
     pub async fn storage_quota_status(&self) -> Result<StorageQuotaStatus, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.current_quota_status()
+        let metrics = self
+            .inner
+            .store
+            .read(|store| store.storage_page_metrics())
+            .await?;
+        let claimed_bytes = self.inner.attachments.claimed_bytes();
+        Ok(self
+            .inner
+            .quota
+            .evaluate_with_attachments(metrics, claimed_bytes))
     }
 
     /// Subscribes to live storage quota status updates published after writes and deletions.

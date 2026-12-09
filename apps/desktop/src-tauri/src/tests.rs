@@ -5,7 +5,7 @@ mod command_registry_tests {
 
     use crate::{COMMAND_FRAGMENTS, commands, providers};
 
-    /// Verifies all domain command fragments are non-empty, conflict-free, and register all 178 IPC commands.
+    /// Verifies all domain command fragments are non-empty, conflict-free, and register all 171 IPC commands.
     #[test]
     fn modular_command_fragments_cover_all_desktop_commands_without_duplicates() {
         let mut seen_commands = HashSet::new();
@@ -29,7 +29,7 @@ mod command_registry_tests {
             }
         }
 
-        assert_eq!(seen_commands.len(), 178);
+        assert_eq!(seen_commands.len(), 171);
         let data_recovery_owner =
             commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_restore_database_snapshot")
                 .expect("shell_restore_database_snapshot must be registered");

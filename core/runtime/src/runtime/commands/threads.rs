@@ -172,18 +172,16 @@ impl AgentRuntime {
         let mut state = self.inner.state.lock().await;
         state.ensure_not_shutting_down()?;
         state.ensure_writable_quota()?;
-        state.store.insert_thread_with_workspace(
-            canonical_workspace.as_ref(),
-            &mut thread,
-            now_ms,
-        )?;
+        state.store.with_writer_sync(|store| {
+            store.insert_thread_with_workspace(canonical_workspace.as_ref(), &mut thread, now_ms)
+        })?;
         state.publish_quota_if_changed();
         Ok(thread)
     }
 
     /// Lists all persisted threads ordered by most recently updated first.
     pub async fn threads(&self) -> Result<Vec<Thread>, RuntimeError> {
-        let mut threads = self.inner.state.lock().await.store.list_threads()?;
+        let mut threads = self.inner.store.read(|store| store.list_threads()).await?;
         for thread in &mut threads {
             self.annotate_thread_instance_status(thread);
         }
@@ -196,17 +194,54 @@ impl AgentRuntime {
         &self,
         query: ThreadSearchQuery,
     ) -> Result<ThreadSearchResponse, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.store.search_threads_with_policy(&query, state.search)
+        let policy = self.inner.search;
+        self.inner
+            .store
+            .read(move |store| store.search_threads_with_policy(&query, policy))
+            .await
     }
 
     /// Returns a sequenced snapshot merging SQLite history with any live in-memory active turn state.
     pub async fn snapshot(&self, thread_id: Uuid) -> Result<ThreadSnapshot, RuntimeError> {
-        let mut snapshot = {
+        let (requests, live_turn, mem_seq, live_plan, capabilities) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
-            state.snapshot(thread_id)?
+            state.flush_pending_deltas(thread_id)?;
+            let requests = state
+                .connections
+                .get(&thread_id)
+                .map(|connection| connection.requests.clone())
+                .unwrap_or_default();
+            let live_turn = state
+                .live_turns
+                .get(&thread_id)
+                .map(LiveTurnState::to_snapshot_turn);
+            let mem_seq = state.thread_seqs.get(&thread_id).copied();
+            let live_plan = state
+                .live_turns
+                .get(&thread_id)
+                .and_then(|live| live.latest_plan().cloned());
+            let capabilities = state
+                .connections
+                .get(&thread_id)
+                .and_then(|connection| connection.negotiated_capabilities);
+            (requests, live_turn, mem_seq, live_plan, capabilities)
         };
+        let policy = self.inner.history_page;
+        let mut snapshot = self
+            .inner
+            .store
+            .read(move |store| store.snapshot_page(thread_id, requests, live_turn.as_ref(), policy))
+            .await?;
+        if let Some(seq) = mem_seq {
+            snapshot.seq = snapshot.seq.max(seq);
+        }
+        if let Some(plan) = live_plan {
+            snapshot.plan = Some(plan);
+        }
+        if capabilities.is_some() {
+            snapshot.capabilities = capabilities;
+        }
         self.annotate_thread_instance_status(&mut snapshot.thread);
         Ok(snapshot)
     }
@@ -218,23 +253,31 @@ impl AgentRuntime {
         cursor: String,
         direction: HistoryPageDirection,
     ) -> Result<ThreadHistoryPage, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        state.flush_pending_deltas(thread_id)?;
-        let seq = state.current_seq(thread_id)?;
-        let live_turn = state
-            .live_turns
-            .get(&thread_id)
-            .map(LiveTurnState::to_snapshot_turn);
-        let policy = state.history_page;
-        state.store.history_page(
-            thread_id,
-            &cursor,
-            direction,
-            seq,
-            live_turn.as_ref(),
-            policy,
-        )
+        let (seq, live_turn) = {
+            let mut state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+            state.flush_pending_deltas(thread_id)?;
+            let seq = state.current_seq(thread_id)?;
+            let live_turn = state
+                .live_turns
+                .get(&thread_id)
+                .map(LiveTurnState::to_snapshot_turn);
+            (seq, live_turn)
+        };
+        let policy = self.inner.history_page;
+        self.inner
+            .store
+            .read(move |store| {
+                store.history_page(
+                    thread_id,
+                    &cursor,
+                    direction,
+                    seq,
+                    live_turn.as_ref(),
+                    policy,
+                )
+            })
+            .await
     }
 
     /// Loads a bounded contiguous history window anchored on `turn_id` for cross-page search jumps.
@@ -243,18 +286,24 @@ impl AgentRuntime {
         thread_id: Uuid,
         turn_id: Uuid,
     ) -> Result<ThreadHistoryPage, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        state.flush_pending_deltas(thread_id)?;
-        let seq = state.current_seq(thread_id)?;
-        let live_turn = state
-            .live_turns
-            .get(&thread_id)
-            .map(LiveTurnState::to_snapshot_turn);
-        let policy = state.history_page;
-        state
+        let (seq, live_turn) = {
+            let mut state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+            state.flush_pending_deltas(thread_id)?;
+            let seq = state.current_seq(thread_id)?;
+            let live_turn = state
+                .live_turns
+                .get(&thread_id)
+                .map(LiveTurnState::to_snapshot_turn);
+            (seq, live_turn)
+        };
+        let policy = self.inner.history_page;
+        self.inner
             .store
-            .history_around_turn(thread_id, turn_id, seq, live_turn.as_ref(), policy)
+            .read(move |store| {
+                store.history_around_turn(thread_id, turn_id, seq, live_turn.as_ref(), policy)
+            })
+            .await
     }
 
     /// Loads the full retained payload (up to 64 KiB / 32 KiB) of one reasoning or tool item on demand.
@@ -264,17 +313,25 @@ impl AgentRuntime {
         turn_id: Uuid,
         item_id: &str,
     ) -> Result<TurnItemDetail, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        let _ = state.store.thread(thread_id)?;
-        if let Some(live) = state.live_turns.get(&thread_id)
-            && live.turn_id() == turn_id
-            && let Some(detail) = live.get_item_detail(item_id)
-        {
-            return Ok(detail);
-        }
-        state
+        let _ = self
+            .inner
             .store
-            .get_turn_item_detail(thread_id, turn_id, item_id)?
+            .read(move |store| store.thread(thread_id))
+            .await?;
+        {
+            let state = self.inner.state.lock().await;
+            if let Some(live) = state.live_turns.get(&thread_id)
+                && live.turn_id() == turn_id
+                && let Some(detail) = live.get_item_detail(item_id)
+            {
+                return Ok(detail);
+            }
+        }
+        let item_id = item_id.to_string();
+        self.inner
+            .store
+            .read(move |store| store.get_turn_item_detail(thread_id, turn_id, &item_id))
+            .await?
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::TurnItemNotFound,
             ))
@@ -287,23 +344,30 @@ impl AgentRuntime {
         thread_id: Uuid,
         format: ThreadExportFormat,
     ) -> Result<ExportedThreadContent, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        state.flush_pending_deltas(thread_id)?;
-        let mut record = state.store.load_full_thread_for_export(thread_id)?;
-        if let Some(live) = state.live_turns.get(&thread_id) {
-            // Use unprojected `to_full_turn` so completed tool calls/reasoning in a live turn are not capped to 4 KiB previews.
-            let live_turn = live.to_full_turn();
+        let live_overlay = {
+            let mut state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+            state.flush_pending_deltas(thread_id)?;
+            state.live_turns.get(&thread_id).map(|live| {
+                // Use unprojected `to_full_turn` so completed tool calls/reasoning in a live turn are not capped to 4 KiB previews.
+                (live.to_full_turn(), live.latest_plan().cloned())
+            })
+        };
+        let mut record = self
+            .inner
+            .store
+            .read(move |store| store.load_full_thread_for_export(thread_id))
+            .await?;
+        if let Some((live_turn, live_plan)) = live_overlay {
             if let Some(slot) = record.turns.iter_mut().find(|turn| turn.id == live_turn.id) {
                 *slot = live_turn;
             } else {
                 record.turns.push(live_turn);
             }
-            if let Some(plan) = live.latest_plan() {
-                record.plan = Some(plan.clone());
+            if let Some(plan) = live_plan {
+                record.plan = Some(plan);
             }
         }
-        drop(state);
 
         let exported_at = now_epoch_millis();
         let content = match format {

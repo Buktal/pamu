@@ -95,7 +95,7 @@ impl Store {
     ) -> Result<StoredComposerDraft, RuntimeError> {
         let (bounded_text, kept_rich, kept_refs, truncated) =
             sanitize_draft_payload(text, rich_doc_json, references_json);
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let exists: Option<Uuid> = {
             let mut stmt = tx.prepare_cached("SELECT id FROM threads WHERE id = ?")?;
             stmt.query_row([thread_id], |row| row.get(0)).optional()?
@@ -141,7 +141,7 @@ impl Store {
 
     /// Deletes any persisted composer draft for `thread_id`, returning whether a row was removed.
     pub fn delete_composer_draft(&mut self, thread_id: Uuid) -> Result<bool, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let removed = {
             let mut stmt = tx.prepare_cached("DELETE FROM composer_drafts WHERE thread_id = ?")?;
             stmt.execute([thread_id])?

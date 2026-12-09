@@ -35,7 +35,7 @@ impl Store {
             ))
         })?;
 
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let existing: Option<(String, i64)> = tx
             .prepare_cached(
                 "SELECT source, linked_at FROM thread_pull_requests

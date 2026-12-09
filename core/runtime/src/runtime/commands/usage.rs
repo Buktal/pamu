@@ -64,9 +64,11 @@ impl AgentRuntime {
 
     /// Idempotently persists one normalized Pamu turn usage record into `usage_records`.
     pub async fn record_usage(&self, input: NewUsageRecordInput) -> Result<bool, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.ensure_not_shutting_down()?;
-        state.store.upsert_usage_record(&input)
+        self.ensure_not_shutting_down().await?;
+        self.inner
+            .store
+            .write(move |store| store.upsert_usage_record(&input))
+            .await
     }
 
     /// Queries the reconciled Settings Usage Stats dashboard across `usage_records` and `usage_daily_rollups`.
@@ -119,14 +121,19 @@ impl AgentRuntime {
             .read()
             .expect("lock poisoned")
             .clone();
-        let state = self.inner.state.lock().await;
-        state.store.query_usage_dashboard(
-            &query,
-            now_ms,
-            self.inner.usage_policy,
-            pricing.as_ref(),
-            pricing_status,
-        )
+        let usage_policy = self.inner.usage_policy;
+        self.inner
+            .store
+            .read(move |store| {
+                store.query_usage_dashboard(
+                    &query,
+                    now_ms,
+                    usage_policy,
+                    pricing.as_ref(),
+                    pricing_status,
+                )
+            })
+            .await
     }
 
     /// Queries cumulative token, cache-hit, and three-state cost metrics for a single active thread.
@@ -134,14 +141,16 @@ impl AgentRuntime {
         &self,
         thread_id: Uuid,
     ) -> Result<ThreadUsageSummary, RuntimeError> {
-        let pricing = self.pricing_resolver();
-        let summary = {
+        {
             let state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
-            state
-                .store
-                .query_thread_usage_summary(thread_id, pricing.as_ref())?
-        };
+        }
+        let pricing = self.pricing_resolver();
+        let summary = self
+            .inner
+            .store
+            .read(move |store| store.query_thread_usage_summary(thread_id, pricing.as_ref()))
+            .await?;
         if summary.cost.unknown_cost_turns > 0 {
             self.maybe_spawn_query_pricing_refresh(true, now_epoch_millis());
         }
@@ -172,14 +181,27 @@ impl AgentRuntime {
             .expect("lock poisoned")
             .clone();
 
-        let state = self.inner.state.lock().await;
+        let instance_ids: Vec<String> = descriptors
+            .iter()
+            .map(|desc| desc.instance_id.clone())
+            .collect();
+        let latest_models: std::collections::HashMap<String, Option<String>> = self
+            .inner
+            .store
+            .read(move |store| {
+                let mut models = std::collections::HashMap::with_capacity(instance_ids.len());
+                for instance_id in instance_ids {
+                    let latest = store.latest_observed_model_for_instance(&instance_id)?;
+                    models.insert(instance_id, latest);
+                }
+                Ok(models)
+            })
+            .await?;
         let mut instances = Vec::with_capacity(descriptors.len());
         for desc in descriptors {
             let probe = probes.get(&desc.instance_id);
             let last_failure = failures.get(&desc.instance_id).cloned();
-            let latest_model_id = state
-                .store
-                .latest_observed_model_for_instance(&desc.instance_id)?;
+            let latest_model_id = latest_models.get(&desc.instance_id).cloned().flatten();
             instances.push(ProviderRuntimeStatusItem {
                 instance_id: desc.instance_id,
                 display_name: desc.display_name,
@@ -204,9 +226,11 @@ impl AgentRuntime {
 
     /// Explicitly clears all local usage statistics (`usage_records`, `usage_daily_rollups`) on user confirmation.
     pub async fn reset_usage_stats(&self) -> Result<UsageResetResult, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.ensure_not_shutting_down()?;
-        state.store.reset_local_usage_stats()
+        self.ensure_not_shutting_down().await?;
+        self.inner
+            .store
+            .write(|store| store.reset_local_usage_stats())
+            .await
     }
 
     /// Runs one atomic midnight-aligned rollup-and-prune pass anchored to `now_ms`.
@@ -214,12 +238,15 @@ impl AgentRuntime {
         &self,
         now_ms: i64,
     ) -> Result<UsageRollupOutcome, RuntimeError> {
+        self.ensure_not_shutting_down().await?;
         let pricing = self.pricing_resolver();
-        let mut state = self.inner.state.lock().await;
-        state.ensure_not_shutting_down()?;
-        state
+        let usage_policy = self.inner.usage_policy;
+        self.inner
             .store
-            .rollup_and_prune_usage(now_ms, self.inner.usage_policy, pricing.as_ref())
+            .write(move |store| {
+                store.rollup_and_prune_usage(now_ms, usage_policy, pricing.as_ref())
+            })
+            .await
     }
 
     /// Triggers manual remote model pricing catalog sync (`force = true`), preserving the last valid
@@ -283,7 +310,7 @@ impl super::super::state::State {
             .map(|live| live.started_at())
             .or_else(|| {
                 self.store
-                    .turn(thread_id, turn_id)
+                    .with_reader_sync(|store| store.turn(thread_id, turn_id))
                     .ok()
                     .flatten()
                     .map(|turn| turn.started_at)
@@ -359,10 +386,14 @@ impl super::super::state::State {
         if usage.is_empty() || self.deleting_threads.contains(&thread_id) {
             return Ok(());
         }
-        let thread = self.store.thread(thread_id)?;
+        let thread = self
+            .store
+            .with_reader_sync(|store| store.thread(thread_id))?;
         let observed_model = self.resolve_live_turn_model_id(thread_id, turn_id, &usage, &thread);
         if let Some(model_id) = observed_model.as_deref() {
-            let _ = self.store.set_turn_model_id(thread_id, turn_id, model_id);
+            let _ = self
+                .store
+                .with_writer_sync(|store| store.set_turn_model_id(thread_id, turn_id, model_id));
             if let Some(live) = self
                 .live_turns
                 .get_mut(&thread_id)
@@ -373,10 +404,14 @@ impl super::super::state::State {
         }
         let record =
             self.build_live_usage_record(thread_id, turn_id, thread, observed_model, usage, now_ms);
-        let inserted = self.store.upsert_usage_record(&record)?;
+        let inserted = self
+            .store
+            .with_writer_sync(|store| store.upsert_usage_record(&record))?;
         if inserted
             && let Some(inner) = self.weak_inner.upgrade()
-            && let Ok((raw_count, _)) = self.store.usage_table_counts()
+            && let Ok((raw_count, _)) = self
+                .store
+                .with_reader_sync(|store| store.usage_table_counts())
             && (raw_count as usize) > inner.usage_policy.raw_max_rows
         {
             let pricing = inner
@@ -384,9 +419,9 @@ impl super::super::state::State {
                 .read()
                 .expect("lock poisoned")
                 .clone();
-            let _ = self
-                .store
-                .rollup_and_prune_usage(now_ms, inner.usage_policy, pricing.as_ref());
+            let _ = self.store.with_writer_sync(|store| {
+                store.rollup_and_prune_usage(now_ms, inner.usage_policy, pricing.as_ref())
+            });
         }
         self.trigger_unpriced_live_refresh(&record, now_ms);
         Ok(())

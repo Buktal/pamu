@@ -122,7 +122,9 @@ fn compute_switch_plan(
     carry_context: bool,
 ) -> Result<SwitchPlan, RuntimeError> {
     state.ensure_thread_mutable(thread_id)?;
-    let record = state.store.thread(thread_id)?;
+    let record = state
+        .store
+        .with_reader_sync(|store| store.thread(thread_id))?;
     if record.archived_at.is_some() {
         return Err(RuntimeError::Core(RuntimeCoreError::ArchivedThreadReadOnly));
     }
@@ -150,7 +152,9 @@ fn compute_switch_plan(
         };
 
     let payload = if should_carry {
-        let export = state.store.load_full_thread_for_export(thread_id)?;
+        let export = state
+            .store
+            .with_reader_sync(|store| store.load_full_thread_for_export(thread_id))?;
         let catalog_key =
             build_catalog_cache_key(&target_resolved.runtime_settings, &record.workspace);
         let target_context_window = state
@@ -237,9 +241,8 @@ fn persist_and_stage_handoff(
 ) -> Result<crate::session_ops::ThreadContextHandoffRecord, RuntimeError> {
     let (status, completed_at) = initial_handoff_status(&plan, now_ms);
     let handoff_id = Uuid::new_v4();
-    let handoff_record = state
-        .store
-        .insert_context_handoff(&NewContextHandoffInput {
+    let handoff_record = state.store.with_writer_sync(|store| {
+        store.insert_context_handoff(&NewContextHandoffInput {
             id: handoff_id,
             thread_id: updated_thread.id,
             turn_id: None,
@@ -256,7 +259,8 @@ fn persist_and_stage_handoff(
             carried_text: &plan.payload.carried_text,
             created_at: now_ms,
             completed_at,
-        })?;
+        })
+    })?;
     state.pending_handoffs.insert(
         updated_thread.id,
         PendingHandoff {
@@ -355,9 +359,8 @@ impl AgentRuntime {
         let target_model_id = normalize_optional_field(request.target_model_id.as_deref());
         let target_effort = normalize_optional_field(request.target_reasoning_effort.as_deref());
         let next_seq = state.current_seq(request.thread_id)? + 1;
-        let mut updated_thread = state
-            .store
-            .apply_provider_switch(&ApplyProviderSwitchInput {
+        let mut updated_thread = state.store.with_writer_sync(|store| {
+            store.apply_provider_switch(&ApplyProviderSwitchInput {
                 thread_id: request.thread_id,
                 target_instance_id: &target_resolved.instance_id,
                 target_display_name: &target_resolved.display_name,
@@ -368,7 +371,8 @@ impl AgentRuntime {
                 strategy: plan.strategy,
                 source_native_session: plan.record.native_session.as_deref(),
                 seq: next_seq,
-            })?;
+            })
+        })?;
         updated_thread.instance_deleted = false;
 
         let handoff_record = persist_and_stage_handoff(&mut state, plan, &updated_thread, now_ms)?;
@@ -424,12 +428,14 @@ impl State {
         {
             input.prompt = prepend_handoff_to_prompt(&pending.carried_text, &input.prompt);
         }
-        let _ = self.store.update_context_handoff_status(
-            thread_id,
-            pending.handoff_id,
-            ContextHandoffStatus::Delivered,
-            Some(turn_id),
-            Some(now_ms),
-        );
+        let _ = self.store.with_writer_sync(|store| {
+            store.update_context_handoff_status(
+                thread_id,
+                pending.handoff_id,
+                ContextHandoffStatus::Delivered,
+                Some(turn_id),
+                Some(now_ms),
+            )
+        });
     }
 }

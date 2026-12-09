@@ -361,7 +361,7 @@ impl Store {
         input: PersistImportedThreadInput,
         now_ms: i64,
     ) -> Result<PersistImportedThreadOutcome, RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let thread = &input.thread;
         let native_session = thread.native_session.as_deref().ok_or_else(|| {
             RuntimeError::SessionOps(SessionOpsError::NativeSessionImportFailed(

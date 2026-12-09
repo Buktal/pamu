@@ -119,7 +119,11 @@ impl AgentRuntime {
 
     /// Lists all registered local workspaces enriched with live availability and Git branch metadata.
     pub async fn workspaces(&self) -> Result<Vec<Workspace>, RuntimeError> {
-        let stored = self.inner.state.lock().await.store.list_workspaces()?;
+        let stored = self
+            .inner
+            .store
+            .read(|store| store.list_workspaces())
+            .await?;
         Ok(stored.into_iter().map(hydrate_workspace).collect())
     }
 
@@ -129,11 +133,9 @@ impl AgentRuntime {
         let now_ms = now_epoch_millis();
         let stored = self
             .inner
-            .state
-            .lock()
-            .await
             .store
-            .upsert_workspace(&canonical, now_ms)?;
+            .write(move |store| store.upsert_workspace(&canonical, now_ms))
+            .await?;
         Ok(hydrate_workspace(stored))
     }
 
@@ -145,26 +147,28 @@ impl AgentRuntime {
     ) -> Result<Workspace, RuntimeError> {
         let canonical = canonicalize_local_workspace(&path)?;
         let now_ms = now_epoch_millis();
-        let stored = self.inner.state.lock().await.store.relocate_workspace(
-            workspace_id,
-            &canonical,
-            now_ms,
-        )?;
+        let stored = self
+            .inner
+            .store
+            .write(move |store| store.relocate_workspace(workspace_id, &canonical, now_ms))
+            .await?;
         Ok(hydrate_workspace(stored))
     }
 
     /// Removes a registered workspace from the recent list when it has no bound threads.
     pub async fn remove_workspace(&self, workspace_id: Uuid) -> Result<(), RuntimeError> {
-        let (workspace_path, collected_refs) = {
-            let mut state = self.inner.state.lock().await;
-            let ws_path = state.store.workspace(workspace_id).ok().map(|ws| ws.path);
-            let refs = state
-                .store
-                .collect_workspace_checkpoint_refs(workspace_id)
-                .unwrap_or_default();
-            state.store.remove_workspace(workspace_id)?;
-            (ws_path, refs)
-        };
+        let (workspace_path, collected_refs) = self
+            .inner
+            .store
+            .write(move |store| {
+                let ws_path = store.workspace(workspace_id).ok().map(|ws| ws.path);
+                let refs = store
+                    .collect_workspace_checkpoint_refs(workspace_id)
+                    .unwrap_or_default();
+                store.remove_workspace(workspace_id)?;
+                Ok((ws_path, refs))
+            })
+            .await?;
         if let Some(hook) = self.checkpoint_lifecycle_hook()
             && let Some(path) = workspace_path
         {

@@ -8,6 +8,7 @@ mod checkpoints;
 #[cfg_attr(not(test), allow(dead_code))]
 mod drafts;
 mod extensions;
+mod handle;
 mod history;
 mod migrations;
 mod pull_requests;
@@ -42,6 +43,7 @@ pub use self::backup::{
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
 #[allow(dead_code, unused_imports)]
 pub use self::drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS, StoredComposerDraft};
+pub(crate) use self::handle::StoreHandle;
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
 pub use self::migrations::{
     CURRENT_SCHEMA_VERSION, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
@@ -93,6 +95,7 @@ pub(crate) struct SqlitePageMetrics {
 pub(crate) struct Store {
     pub(super) connection: Connection,
     write_tx_count: usize,
+    read_only: bool,
 }
 
 impl Store {
@@ -196,6 +199,7 @@ impl Store {
             Self {
                 connection,
                 write_tx_count: 0,
+                read_only: false,
             },
             reconciled,
         ))
@@ -213,7 +217,17 @@ impl Store {
         Ok(Self {
             connection,
             write_tx_count: 0,
+            read_only: false,
         })
+    }
+
+    /// Wraps a pooled read-only SQLite connection without owning write transactions or shutdown `optimize`.
+    pub(super) fn from_read_only_connection(connection: Connection) -> Self {
+        Self {
+            connection,
+            write_tx_count: 0,
+            read_only: true,
+        }
     }
 
     /// Exports a verified atomic binary snapshot of the live database to `target_path`.
@@ -237,6 +251,13 @@ impl Store {
             &[],
         )
         .map_err(RuntimeError::Storage)
+    }
+
+    /// Starts a SQLite `BEGIN IMMEDIATE` write transaction so `busy_timeout = 5000`
+    /// waits cleanly under WAL contention instead of failing deferred read-to-write upgrades.
+    pub(super) fn write_tx(&mut self) -> Result<Transaction<'_>, rusqlite::Error> {
+        self.connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
     }
 
     /// Increments the committed write transaction counter from sibling storage submodules.
@@ -272,7 +293,9 @@ impl Store {
 impl Drop for Store {
     /// Refreshes SQLite planner statistics cleanly before closing the exclusive write connection.
     fn drop(&mut self) {
-        let _ = self.connection.execute_batch("PRAGMA optimize;");
+        if !self.read_only {
+            let _ = self.connection.execute_batch("PRAGMA optimize;");
+        }
     }
 }
 

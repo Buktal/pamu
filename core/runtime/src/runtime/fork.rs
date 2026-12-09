@@ -329,9 +329,9 @@ impl AgentRuntime {
                     SessionOpsError::ForkActiveTurnBlocked,
                 ));
             }
-            let full = state
-                .store
-                .load_full_thread_for_export(request.source_thread_id)?;
+            let full = state.store.with_reader_sync(|store| {
+                store.load_full_thread_for_export(request.source_thread_id)
+            })?;
             let negotiated = state
                 .connections
                 .get(&request.source_thread_id)
@@ -446,14 +446,16 @@ impl AgentRuntime {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_mutable(plan.source_thread.id)?;
             state.ensure_writable_quota()?;
-            let thread = state.store.persist_forked_thread(
-                PersistForkedThreadInput {
-                    child_thread,
-                    copied_turns: plan.copied_turns,
-                    fork_notice,
-                },
-                now_ms,
-            )?;
+            let thread = state.store.with_writer_sync(|store| {
+                store.persist_forked_thread(
+                    PersistForkedThreadInput {
+                        child_thread,
+                        copied_turns: plan.copied_turns,
+                        fork_notice,
+                    },
+                    now_ms,
+                )
+            })?;
             state.publish_quota_if_changed();
             thread
         };

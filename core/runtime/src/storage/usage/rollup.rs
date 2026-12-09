@@ -278,7 +278,7 @@ impl Store {
         let today_start_ms = local_day_start_epoch_ms(today);
         let cutoff_start_ms = local_day_start_epoch_ms(cutoff_date);
 
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let candidates =
             select_rows_for_rollup(&tx, today_start_ms, cutoff_start_ms, policy.raw_max_rows)?;
         if candidates.is_empty() {

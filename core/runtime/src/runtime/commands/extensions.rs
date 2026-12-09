@@ -69,15 +69,16 @@ impl AgentRuntime {
         let user_configs = self.external_mcp_resolver().list_configs();
         let (trusts, overrides) = match &resolved_root {
             Some(root) => {
-                let state = self.inner.state.lock().await;
-                // Validate persisted trust rows eagerly so corrupt trust state fails closed.
-                let trusts = state
+                let workspace_id = root.workspace_id;
+                self.inner
                     .store
-                    .list_workspace_extension_trusts(root.workspace_id)?;
-                let overrides = state
-                    .store
-                    .list_workspace_extension_overrides(root.workspace_id)?;
-                (trusts, overrides)
+                    .read(move |store| {
+                        // Validate persisted trust rows eagerly so corrupt trust state fails closed.
+                        let trusts = store.list_workspace_extension_trusts(workspace_id)?;
+                        let overrides = store.list_workspace_extension_overrides(workspace_id)?;
+                        Ok((trusts, overrides))
+                    })
+                    .await?
             }
             None => (Vec::new(), Vec::new()),
         };
@@ -210,10 +211,13 @@ impl AgentRuntime {
             .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
             .await?;
         let now_ms = now_epoch_millis();
-        let mut state = self.inner.state.lock().await;
-        state
+        let items = request.items;
+        self.inner
             .store
-            .grant_workspace_extension_trusts(parent_workspace_id, &request.items, now_ms)
+            .write(move |store| {
+                store.grant_workspace_extension_trusts(parent_workspace_id, &items, now_ms)
+            })
+            .await
     }
 
     /// Revokes one extension trust grant or all grants for the parent workspace (`item_key == None`)
@@ -226,14 +230,19 @@ impl AgentRuntime {
         let parent_workspace_id = self
             .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
             .await?;
-        {
-            let mut state = self.inner.state.lock().await;
-            let _ = state.store.revoke_workspace_extension_trust(
-                parent_workspace_id,
-                request.extension_kind,
-                request.item_key.as_deref(),
-            )?;
-        }
+        let kind = request.extension_kind;
+        let item_key_for_store = request.item_key.clone();
+        self.inner
+            .store
+            .write(move |store| {
+                let _ = store.revoke_workspace_extension_trust(
+                    parent_workspace_id,
+                    kind,
+                    item_key_for_store.as_deref(),
+                )?;
+                Ok(())
+            })
+            .await?;
         self.inner
             .external_mcp_router
             .revoke_workspace_servers(parent_workspace_id, request.item_key.as_deref())
@@ -250,10 +259,10 @@ impl AgentRuntime {
         let parent_workspace_id = self
             .resolve_parent_workspace_id(workspace_id, worktree_path)
             .await?;
-        let state = self.inner.state.lock().await;
-        state
+        self.inner
             .store
-            .list_workspace_extension_trusts(parent_workspace_id)
+            .read(move |store| store.list_workspace_extension_trusts(parent_workspace_id))
+            .await
     }
 
     /// Sets a workspace-level enable/disable override normalized to the parent workspace ID and
@@ -267,16 +276,22 @@ impl AgentRuntime {
             .resolve_parent_workspace_id(request.workspace_id, request.worktree_path.as_deref())
             .await?;
         let now_ms = now_epoch_millis();
-        let saved = {
-            let mut state = self.inner.state.lock().await;
-            state.store.set_workspace_extension_override(
-                parent_workspace_id,
-                request.extension_kind,
-                &request.item_key,
-                request.enabled,
-                now_ms,
-            )?
-        };
+        let kind = request.extension_kind;
+        let item_key_for_store = request.item_key.clone();
+        let enabled = request.enabled;
+        let saved = self
+            .inner
+            .store
+            .write(move |store| {
+                store.set_workspace_extension_override(
+                    parent_workspace_id,
+                    kind,
+                    &item_key_for_store,
+                    enabled,
+                    now_ms,
+                )
+            })
+            .await?;
         if !request.enabled && request.extension_kind == WorkspaceExtensionKind::McpServer {
             self.inner
                 .external_mcp_router
@@ -312,14 +327,15 @@ impl AgentRuntime {
         };
         let (trusts, overrides) = match &resolved_root {
             Some(root) => {
-                let state = self.inner.state.lock().await;
-                let trusts = state
+                let workspace_id = root.workspace_id;
+                self.inner
                     .store
-                    .list_workspace_extension_trusts(root.workspace_id)?;
-                let overrides = state
-                    .store
-                    .list_workspace_extension_overrides(root.workspace_id)?;
-                (trusts, overrides)
+                    .read(move |store| {
+                        let trusts = store.list_workspace_extension_trusts(workspace_id)?;
+                        let overrides = store.list_workspace_extension_overrides(workspace_id)?;
+                        Ok((trusts, overrides))
+                    })
+                    .await?
             }
             None => (Vec::new(), Vec::new()),
         };
@@ -494,18 +510,19 @@ pub(in crate::runtime) async fn prepare_session_mcp_endpoint_inner(
         .list_configs();
 
     let (trusts, overrides) = match record.workspace_id {
-        Some(ws_id) => {
-            let state = inner.state.lock().await;
-            let trusts = state
-                .store
-                .list_workspace_extension_trusts(ws_id)
-                .unwrap_or_default();
-            let overrides = state
-                .store
-                .list_workspace_extension_overrides(ws_id)
-                .unwrap_or_default();
-            (trusts, overrides)
-        }
+        Some(ws_id) => inner
+            .store
+            .read(move |store| {
+                let trusts = store
+                    .list_workspace_extension_trusts(ws_id)
+                    .unwrap_or_default();
+                let overrides = store
+                    .list_workspace_extension_overrides(ws_id)
+                    .unwrap_or_default();
+                Ok((trusts, overrides))
+            })
+            .await
+            .unwrap_or_default(),
         None => (Vec::new(), Vec::new()),
     };
 
@@ -631,5 +648,30 @@ fn project_user_mcp_state(
         tool_count: None,
         tools: Vec::new(),
         last_diagnostic: None,
+    }
+}
+
+impl super::super::state::State {
+    /// Resolves Fail-Closed workspace extension trust policy via the pooled SQLite reader.
+    pub(in crate::runtime) fn resolve_workspace_trust_policy(
+        &self,
+        workspace_id: Option<Uuid>,
+        execution_root: &std::path::Path,
+    ) -> pamu_provider_api::WorkspaceSessionTrustPolicy {
+        self.store
+            .with_reader_sync(|store| {
+                Ok(crate::extensions::resolve_store_workspace_trust_policy(
+                    store,
+                    workspace_id,
+                    execution_root,
+                ))
+            })
+            .unwrap_or_else(|_| {
+                crate::extensions::evaluate_workspace_session_trust_policy(
+                    execution_root,
+                    Err(()),
+                    Err(()),
+                )
+            })
     }
 }

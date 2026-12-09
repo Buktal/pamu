@@ -77,7 +77,7 @@ impl Store {
         thread: &mut Thread,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         if let Some(canonical) = canonical_workspace {
             let stored = upsert_workspace_in_tx(&tx, canonical, now_ms)?;
             thread.workspace_id = Some(stored.id);
@@ -226,7 +226,7 @@ impl Store {
                 ))
             })
             .transpose()?;
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let updated = tx.execute(
             "UPDATE threads SET workspace = ?, worktree_path = ?, worktree_branch = ? WHERE id = ?",
             params![exec_str, wt_str, worktree_branch, thread_id],
@@ -256,7 +256,7 @@ impl Store {
         if matching_ids.is_empty() {
             return Ok(0);
         }
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let mut updated = 0usize;
         for id in matching_ids {
             updated += tx.execute(
@@ -311,7 +311,7 @@ impl Store {
         thread_id: Uuid,
         native_session: &str,
     ) -> Result<(), RuntimeError> {
-        let tx = self.connection.transaction()?;
+        let tx = self.write_tx()?;
         let row: Option<(Option<String>, String)> = tx
             .query_row(
                 "SELECT native_session, COALESCE(instance_id, provider) FROM threads WHERE id = ?",

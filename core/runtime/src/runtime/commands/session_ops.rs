@@ -22,9 +22,14 @@ impl AgentRuntime {
         &self,
         thread_id: Uuid,
     ) -> Result<Vec<ThreadContextHandoffRecord>, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        state.store.list_thread_context_handoffs(thread_id)
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner
+            .store
+            .read(move |store| store.list_thread_context_handoffs(thread_id))
+            .await
     }
 
     /// Loads one persisted cross-provider context handoff record including its verbatim carried text.
@@ -33,11 +38,14 @@ impl AgentRuntime {
         thread_id: Uuid,
         handoff_id: Uuid,
     ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        state
+        {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_visible(thread_id)?;
+        }
+        self.inner
             .store
-            .get_thread_context_handoff(thread_id, handoff_id)
+            .read(move |store| store.get_thread_context_handoff(thread_id, handoff_id))
+            .await
     }
 
     /// Triggers manual or queued context compaction on a thread.

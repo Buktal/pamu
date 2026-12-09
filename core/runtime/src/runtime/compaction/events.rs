@@ -62,7 +62,7 @@ impl State {
         }
         let tokens_before = self
             .store
-            .thread(thread_id)
+            .with_reader_sync(|store| store.thread(thread_id))
             .ok()
             .and_then(|thread| thread.context_usage)
             .and_then(|usage| u32::try_from(usage.used_tokens).ok());
@@ -128,12 +128,13 @@ impl State {
                     pending: false,
                 },
             )?;
-            self.store
-                .update_thread_context_usage(thread_id, Some(&new_usage), false, seq)?;
+            self.store.with_writer_sync(|store| {
+                store.update_thread_context_usage(thread_id, Some(&new_usage), false, seq)
+            })?;
         } else if !self.compactions.saw_usage_update(thread_id) {
             let existing_usage = self
                 .store
-                .thread(thread_id)
+                .with_reader_sync(|store| store.thread(thread_id))
                 .ok()
                 .and_then(|thread| thread.context_usage);
             let seq = self.broadcast_change(
@@ -143,12 +144,9 @@ impl State {
                     pending: true,
                 },
             )?;
-            self.store.update_thread_context_usage(
-                thread_id,
-                existing_usage.as_ref(),
-                true,
-                seq,
-            )?;
+            self.store.with_writer_sync(|store| {
+                store.update_thread_context_usage(thread_id, existing_usage.as_ref(), true, seq)
+            })?;
         }
         if self
             .compactions
