@@ -1,0 +1,104 @@
+name: Desktop packages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            format: nsis
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            format: dmg
+            architecture: arm64
+          - platform: macos-x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            format: dmg
+            architecture: x86_64
+          - platform: ubuntu-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            format: deb,appimage
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu build dependencies
+        if: runner.os == 'Linux'
+        run: bash scripts/release/install-ubuntu-build-dependencies.sh
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: package-${{ matrix.target }}
+          cache-on-failure: true
+      - run: bun install --frozen-lockfile
+      - name: Build native package
+        working-directory: apps/desktop
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npm run tauri build -- --config src-tauri/tauri.ci.conf.json --target ${{ matrix.target }} -- --locked
+      - name: Verify locked dependencies
+        run: git diff --exit-code -- Cargo.lock bun.lock core/adapters/claude/bridge/bun.lock
+      - name: Record package and checksum
+        run: node scripts/release/collect-desktop-package.mjs ${{ matrix.target }} ${{ matrix.format }}
+      - name: Install and start on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $build = Get-Content -LiteralPath desktop-package/build.json -Raw | ConvertFrom-Json
+          & scripts/release/smoke-windows-package.ps1 -SetupPath (Join-Path desktop-package $build.artifact)
+      - name: Open the installed macOS app
+        if: runner.os == 'macOS'
+        run: bash scripts/release/smoke-macos-package.sh ${{ matrix.architecture }}
+      - name: Install and start on Ubuntu 24.04 and 26.04
+        if: runner.os == 'Linux'
+        run: |
+          node scripts/release/seed-legacy-smoke-db.mjs "$RUNNER_TEMP/legacy-agent.sqlite3"
+          for release in 24.04 26.04; do
+            docker run --rm \
+              --mount "type=bind,src=$PWD/desktop-package,dst=/package,readonly" \
+              --mount "type=bind,src=$PWD/scripts/release/smoke-ubuntu-package.sh,dst=/smoke.sh,readonly" \
+              --mount "type=bind,src=$RUNNER_TEMP/legacy-agent.sqlite3,dst=/legacy-agent.sqlite3,readonly" \
+              "ubuntu:$release" bash /smoke.sh
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: pamu-${{ matrix.platform }}-${{ github.sha }}
+          path: desktop-package/
+          if-no-files-found: error
+          compression-level: 0

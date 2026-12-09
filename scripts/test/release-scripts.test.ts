@@ -1,0 +1,1168 @@
+/**
+ * Unit tests for desktop packaging, signing preflight, update manifest generation,
+ * and release workflow invariants under `scripts/release/` and `.github/`.
+ */
+import { afterEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+import {
+  buildUpdateManifest,
+  REQUIRED_PLATFORMS,
+  validateMinisignSignature,
+  writeUpdateManifest,
+} from "../release/build-update-manifest.mjs";
+import {
+  parseExplicitBooleanFlag,
+  validateReleaseSigning,
+  validateReleaseVersionAlignment,
+  validateTauriPubkey,
+} from "../release/check-release-signing.mjs";
+import {
+  collectDesktopPackage,
+  parseBundleFormats,
+} from "../release/collect-desktop-package.mjs";
+
+const REPO_ROOT = resolve(import.meta.dir, "..", "..");
+const REPO_TAURI_CONFIG_PATH = join(
+  REPO_ROOT,
+  "apps",
+  "desktop",
+  "src-tauri",
+  "tauri.conf.json",
+);
+const REPO_TAURI_CONFIG = JSON.parse(
+  readFileSync(REPO_TAURI_CONFIG_PATH, "utf8"),
+);
+
+const tempDirs: string[] = [];
+
+// Creates an isolated temporary directory cleaned up after each test.
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+// Writes a fixture file and returns its SHA-256 hex digest.
+function writeFixture(path: string, content: string | Buffer): string {
+  writeFileSync(path, content);
+  return createHash("sha256").update(content).digest("hex");
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+describe("collect-desktop-package.mjs", () => {
+  test("collects Ubuntu .deb and .AppImage together with combined SHA256SUMS and metadata", async () => {
+    const root = makeTempDir("pamu-collect-ubuntu-");
+    const target = "x86_64-unknown-linux-gnu";
+    const debDir = join(root, "target", target, "release", "bundle", "deb");
+    const appImageDir = join(
+      root,
+      "target",
+      target,
+      "release",
+      "bundle",
+      "appimage",
+    );
+    const configPath = join(root, "tauri.conf.json");
+    const destination = join(root, "desktop-package");
+
+    mkdirSync(debDir, { recursive: true });
+    mkdirSync(appImageDir, { recursive: true });
+
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        productName: "Pamu",
+        identifier: "win.buktal.pamu",
+        version: "0.1.0",
+      }),
+    );
+
+    const debName = "Pamu_0.1.0_amd64.deb";
+    const appImageName = "Pamu_0.1.0_amd64.AppImage";
+    const debHash = writeFixture(join(debDir, debName), "synthetic-deb-bytes");
+    const appImageHash = writeFixture(
+      join(appImageDir, appImageName),
+      Buffer.concat([
+        Buffer.from([0x7f, 0x45, 0x4c, 0x46]),
+        Buffer.from("appimage"),
+      ]),
+    );
+    // Updater sidecar signature must not trigger duplicate artifact errors.
+    writeFixture(join(appImageDir, `${appImageName}.sig`), "sig-payload");
+
+    const metadata = await collectDesktopPackage({
+      target,
+      formats: parseBundleFormats("deb,appimage"),
+      revision: "5340cb9d9c13999c75e96f9e4c5802c3d9ca868a",
+      cargoTargetDir: join(root, "target"),
+      tauriConfigPath: configPath,
+      destination,
+    });
+
+    expect(metadata.artifact).toBe(debName);
+    expect(metadata.sha256).toBe(debHash);
+    expect(metadata.artifacts).toEqual([
+      {
+        format: "deb",
+        artifact: debName,
+        bytes: Buffer.byteLength("synthetic-deb-bytes"),
+        sha256: debHash,
+      },
+      {
+        format: "appimage",
+        artifact: appImageName,
+        bytes: 12,
+        sha256: appImageHash,
+      },
+    ]);
+
+    const sums = readFileSync(join(destination, "SHA256SUMS"), "utf8");
+    expect(sums).toBe(
+      `${debHash}  ${debName}\n${appImageHash}  ${appImageName}\n`,
+    );
+
+    const buildJson = JSON.parse(
+      readFileSync(join(destination, "build.json"), "utf8"),
+    );
+    expect(buildJson.artifact).toBe(debName);
+    expect(buildJson.artifacts).toHaveLength(2);
+    expect(readFileSync(join(destination, debName), "utf8")).toBe(
+      "synthetic-deb-bytes",
+    );
+    expect(
+      readFileSync(join(destination, appImageName)).subarray(0, 4),
+    ).toEqual(Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
+  });
+
+  test("fails closed when a requested bundle format is missing or duplicated", async () => {
+    const root = makeTempDir("pamu-collect-fail-");
+    const target = "x86_64-unknown-linux-gnu";
+    const debDir = join(root, "target", target, "release", "bundle", "deb");
+    const appImageDir = join(
+      root,
+      "target",
+      target,
+      "release",
+      "bundle",
+      "appimage",
+    );
+    const configPath = join(root, "tauri.conf.json");
+
+    mkdirSync(debDir, { recursive: true });
+    mkdirSync(appImageDir, { recursive: true });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        productName: "Pamu",
+        identifier: "win.buktal.pamu",
+        version: "0.1.0",
+      }),
+    );
+    writeFixture(join(debDir, "Pamu_0.1.0_amd64.deb"), "deb");
+
+    await expect(
+      collectDesktopPackage({
+        target,
+        formats: parseBundleFormats("deb,appimage"),
+        revision: "5340cb9d9c13999c75e96f9e4c5802c3d9ca868a",
+        cargoTargetDir: join(root, "target"),
+        tauriConfigPath: configPath,
+        destination: join(root, "out-missing"),
+      }),
+    ).rejects.toThrow(/Expected one \.AppImage installer/);
+
+    writeFixture(join(appImageDir, "Pamu_0.1.0_amd64.AppImage"), "a");
+    writeFixture(join(appImageDir, "Pamu_0.2.0_amd64.AppImage"), "b");
+
+    await expect(
+      collectDesktopPackage({
+        target,
+        formats: parseBundleFormats("deb,appimage"),
+        revision: "5340cb9d9c13999c75e96f9e4c5802c3d9ca868a",
+        cargoTargetDir: join(root, "target"),
+        tauriConfigPath: configPath,
+        destination: join(root, "out-dup"),
+      }),
+    ).rejects.toThrow(/Expected one \.AppImage installer.*found 2/);
+
+    expect(() => parseBundleFormats("deb,unknown")).toThrow(
+      /Unsupported bundle format/,
+    );
+    expect(() => parseBundleFormats("deb,deb")).toThrow(
+      /Duplicate bundle format/,
+    );
+    expect(() => parseBundleFormats("")).toThrow(
+      /Expected at least one bundle format/,
+    );
+    await expect(
+      collectDesktopPackage({
+        target: "",
+        formats: ["nsis"],
+        revision: "5340cb9d9c13999c75e96f9e4c5802c3d9ca868a",
+      }),
+    ).rejects.toThrow(/Expected a Rust target/);
+  });
+
+  test("collects single-format Windows NSIS installer cleanly at exact count 1", async () => {
+    const root = makeTempDir("pamu-collect-win-");
+    const target = "x86_64-pc-windows-msvc";
+    const nsisDir = join(root, "target", target, "release", "bundle", "nsis");
+    const configPath = join(root, "tauri.conf.json");
+    const destination = join(root, "desktop-package");
+    mkdirSync(nsisDir, { recursive: true });
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        productName: "Pamu",
+        identifier: "win.buktal.pamu",
+        version: "0.1.0",
+      }),
+    );
+    const exeName = "Pamu_0.1.0_x64-setup.exe";
+    const exeHash = writeFixture(join(nsisDir, exeName), "nsis-binary");
+    writeFixture(join(nsisDir, `${exeName}.sig`), "sidecar-sig");
+
+    const meta = await collectDesktopPackage({
+      target,
+      formats: parseBundleFormats("nsis"),
+      revision: "5340cb9d9c13999c75e96f9e4c5802c3d9ca868a",
+      cargoTargetDir: join(root, "target"),
+      tauriConfigPath: configPath,
+      destination,
+    });
+    expect(meta.artifact).toBe(exeName);
+    expect(meta.sha256).toBe(exeHash);
+    expect(meta.artifacts).toHaveLength(1);
+  });
+});
+
+describe("check-release-signing.mjs", () => {
+  const validPubkey: string = REPO_TAURI_CONFIG.plugins.updater.pubkey;
+  const baseReleaseEnv = {
+    TAURI_SIGNING_PRIVATE_KEY:
+      "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIGVuY3J5cHRlZCBzZWNyZXQga2V5",
+  };
+
+  test("validates minisign public key structure and rejects malformed or wrong-length keys", () => {
+    expect(validateTauriPubkey(validPubkey).valid).toBe(true);
+    expect(validateTauriPubkey("").valid).toBe(false);
+    expect(validateTauriPubkey("not-base64!!!").valid).toBe(false);
+    expect(
+      validateTauriPubkey(
+        Buffer.from("plain text without header", "utf8").toString("base64"),
+      ).valid,
+    ).toBe(false);
+
+    // Exact 42-byte Ed25519 minisign pubkey passes; 41-byte or 43-byte keys fail closed.
+    const makeKeyOfLen = (len: number): string => {
+      const raw = Buffer.alloc(len, 0x22);
+      raw[0] = 0x45; // 'E'
+      raw[1] = 0x64; // 'd'
+      const block = `untrusted comment: minisign public key\n${raw.toString("base64")}\n`;
+      return Buffer.from(block, "utf8").toString("base64");
+    };
+    expect(validateTauriPubkey(makeKeyOfLen(42)).valid).toBe(true);
+    expect(validateTauriPubkey(makeKeyOfLen(41)).valid).toBe(false);
+    expect(validateTauriPubkey(makeKeyOfLen(43)).valid).toBe(false);
+  });
+
+  test("allows preview mode without TAURI_SIGNING_PRIVATE_KEY and rejects unknown modes", () => {
+    const previewOk = validateReleaseSigning({
+      mode: "preview",
+      env: {},
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(previewOk.ok).toBe(true);
+    expect(previewOk.summary.updater.enabled).toBe(false);
+
+    const invalidMode = validateReleaseSigning({
+      mode: "nightly",
+      env: baseReleaseEnv,
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(invalidMode.ok).toBe(false);
+    expect(
+      invalidMode.errors.some((e) => e.includes("Invalid signing check mode")),
+    ).toBe(true);
+  });
+
+  test("fails closed in release mode when TAURI_SIGNING_PRIVATE_KEY or pubkey is missing", () => {
+    const missingKey = validateReleaseSigning({
+      mode: "release",
+      env: {},
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(missingKey.ok).toBe(false);
+    expect(
+      missingKey.errors.some((e) => e.includes("TAURI_SIGNING_PRIVATE_KEY")),
+    ).toBe(true);
+
+    const missingPubkey = validateReleaseSigning({
+      mode: "release",
+      env: baseReleaseEnv,
+      tauriConfig: { plugins: { updater: { pubkey: "" } } },
+    });
+    expect(missingPubkey.ok).toBe(false);
+    expect(
+      missingPubkey.errors.some((e) => e.includes("plugins.updater.pubkey")),
+    ).toBe(true);
+  });
+
+  test("allows unsigned OS preview mode when Windows and macOS flags are unset or 0", () => {
+    const result = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_WINDOWS_SIGN: "0",
+        PAMU_ENABLE_MAC_SIGN: "",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.errors).toEqual([]);
+    expect(result.summary.updater.enabled).toBe(true);
+    expect(result.summary.windows).toEqual({
+      enabled: false,
+      mode: "unsigned-preview",
+      provider: null,
+    });
+    expect(result.summary.macos).toEqual({
+      enabled: false,
+      mode: "unsigned-preview",
+      notarizationProvider: null,
+    });
+  });
+
+  test("rejects ambiguous boolean flag values fail-closed", () => {
+    for (const bad of ["true", "false", "yes", "no", "2", "on"]) {
+      expect(() =>
+        parseExplicitBooleanFlag(
+          { PAMU_ENABLE_WINDOWS_SIGN: bad },
+          "PAMU_ENABLE_WINDOWS_SIGN",
+        ),
+      ).toThrow(/Invalid value/);
+    }
+
+    const result = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_WINDOWS_SIGN: "true",
+        PAMU_ENABLE_MAC_SIGN: "yes",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(result.ok).toBe(false);
+    expect(
+      result.errors.some((e) => e.includes("PAMU_ENABLE_WINDOWS_SIGN")),
+    ).toBe(true);
+    expect(result.errors.some((e) => e.includes("PAMU_ENABLE_MAC_SIGN"))).toBe(
+      true,
+    );
+  });
+
+  test("enforces Windows Authenticode credentials when PAMU_ENABLE_WINDOWS_SIGN=1", () => {
+    const missing = validateReleaseSigning({
+      mode: "release",
+      env: { ...baseReleaseEnv, PAMU_ENABLE_WINDOWS_SIGN: "1" },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(missing.ok).toBe(false);
+    expect(
+      missing.errors.some((e) => e.includes("PAMU_ENABLE_WINDOWS_SIGN=1")),
+    ).toBe(true);
+
+    const partialPfx = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_WINDOWS_SIGN: "1",
+        WINDOWS_CERTIFICATE: "base64-pfx",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(partialPfx.ok).toBe(false);
+
+    const completePfx = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_WINDOWS_SIGN: "1",
+        WINDOWS_CERTIFICATE: "base64-pfx",
+        WINDOWS_CERTIFICATE_PASSWORD: "secret",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(completePfx.ok).toBe(true);
+    expect(completePfx.summary.windows).toEqual({
+      enabled: true,
+      mode: "signed",
+      provider: "pfx",
+    });
+
+    const completeThumbprint = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_WINDOWS_SIGN: "1",
+        WINDOWS_CERT_THUMBPRINT: "ABCDEF1234567890",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(completeThumbprint.ok).toBe(true);
+    expect(completeThumbprint.summary.windows.provider).toBe("thumbprint");
+
+    const partialAzure = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_WINDOWS_SIGN: "1",
+        AZURE_TENANT_ID: "t",
+        AZURE_CLIENT_ID: "c",
+        AZURE_CLIENT_SECRET: "s",
+        AZURE_TRUSTED_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net/",
+        AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: "pamu-acct",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(partialAzure.ok).toBe(false);
+
+    const completeAzure = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_WINDOWS_SIGN: "1",
+        AZURE_TENANT_ID: "t",
+        AZURE_CLIENT_ID: "c",
+        AZURE_CLIENT_SECRET: "s",
+        AZURE_TRUSTED_SIGNING_ENDPOINT: "https://eus.codesigning.azure.net/",
+        AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: "pamu-acct",
+        AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: "pamu-profile",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(completeAzure.ok).toBe(true);
+    expect(completeAzure.summary.windows.provider).toBe(
+      "azure-trusted-signing",
+    );
+  });
+
+  test("enforces macOS signing and notarization credentials when PAMU_ENABLE_MAC_SIGN=1", () => {
+    const missingAll = validateReleaseSigning({
+      mode: "release",
+      env: { ...baseReleaseEnv, PAMU_ENABLE_MAC_SIGN: "1" },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(missingAll.ok).toBe(false);
+    expect(missingAll.errors.some((e) => e.includes("APPLE_CERTIFICATE"))).toBe(
+      true,
+    );
+
+    const certOnly = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_MAC_SIGN: "1",
+        APPLE_CERTIFICATE: "base64-p12",
+        APPLE_CERTIFICATE_PASSWORD: "pass",
+        APPLE_SIGNING_IDENTITY: "Developer ID Application: Buktal (TEAM123456)",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(certOnly.ok).toBe(false);
+    expect(certOnly.errors.some((e) => e.includes("notarization"))).toBe(true);
+
+    const withAscApi = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_MAC_SIGN: "1",
+        APPLE_CERTIFICATE: "base64-p12",
+        APPLE_CERTIFICATE_PASSWORD: "pass",
+        APPLE_SIGNING_IDENTITY: "Developer ID Application: Buktal (TEAM123456)",
+        APPLE_API_KEY: "-----BEGIN PRIVATE KEY-----",
+        APPLE_API_KEY_ID: "KEY1234567",
+        APPLE_API_ISSUER: "00000000-0000-0000-0000-000000000000",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(withAscApi.ok).toBe(true);
+    expect(withAscApi.summary.macos).toEqual({
+      enabled: true,
+      mode: "signed-and-notarized",
+      notarizationProvider: "app-store-connect-api",
+    });
+
+    const withAppleId = validateReleaseSigning({
+      mode: "release",
+      env: {
+        ...baseReleaseEnv,
+        PAMU_ENABLE_MAC_SIGN: "1",
+        APPLE_CERTIFICATE: "base64-p12",
+        APPLE_CERTIFICATE_PASSWORD: "pass",
+        APPLE_SIGNING_IDENTITY: "Developer ID Application: Buktal (TEAM123456)",
+        APPLE_ID: "release@buktal.win",
+        APPLE_PASSWORD: "app-specific-password",
+        APPLE_TEAM_ID: "TEAM123456",
+      },
+      tauriConfig: REPO_TAURI_CONFIG,
+    });
+    expect(withAppleId.ok).toBe(true);
+    expect(withAppleId.summary.macos.notarizationProvider).toBe("apple-id");
+  });
+
+  test("validates version alignment across workspace manifests and CLI exit codes", () => {
+    const aligned = validateReleaseVersionAlignment({
+      expectedVersion: "0.1.0",
+      rootPackageVersion: "0.1.0",
+      desktopPackageVersion: "0.1.0",
+      tauriConfigVersion: "0.1.0",
+      cargoTomlText: '[package]\nname = "pamu"\nversion = "0.1.0"\n',
+    });
+    expect(aligned.ok).toBe(true);
+
+    const mismatched = validateReleaseVersionAlignment({
+      expectedVersion: "0.2.0",
+      rootPackageVersion: "0.1.0",
+      desktopPackageVersion: "0.2.0",
+      tauriConfigVersion: "0.2.0",
+      cargoTomlText: '[package]\nname = "pamu"\nversion = "0.1.0"\n',
+    });
+    expect(mismatched.ok).toBe(false);
+    expect(mismatched.errors).toHaveLength(2);
+
+    const cliFail = spawnSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, "scripts", "release", "check-release-signing.mjs"),
+        "--mode",
+        "release",
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: { PATH: process.env.PATH ?? "" },
+        encoding: "utf8",
+      },
+    );
+    expect(cliFail.status).toBe(1);
+    expect(cliFail.stderr).toContain("TAURI_SIGNING_PRIVATE_KEY");
+
+    const cliPass = spawnSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, "scripts", "release", "check-release-signing.mjs"),
+        "--mode",
+        "release",
+        "--expected-version",
+        REPO_TAURI_CONFIG.version,
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: {
+          PATH: process.env.PATH ?? "",
+          TAURI_SIGNING_PRIVATE_KEY: baseReleaseEnv.TAURI_SIGNING_PRIVATE_KEY,
+        },
+        encoding: "utf8",
+      },
+    );
+    expect(cliPass.status).toBe(0);
+    expect(cliPass.stdout).toContain("unsigned-preview");
+  });
+});
+
+// Synthesizes a structurally valid Tauri v2 base64-encoded minisign signature payload.
+function makeMinisignSignature(filename: string, fillByte = 0xab): string {
+  const sigBytes = Buffer.alloc(74, fillByte);
+  sigBytes[0] = 0x45; // 'E'
+  sigBytes[1] = 0x44; // 'D' (prehashed Ed25519)
+  const globalSigBytes = Buffer.alloc(64, fillByte ^ 0x11);
+  const box = [
+    "untrusted comment: signature from tauri secret key",
+    sigBytes.toString("base64"),
+    `trusted comment: timestamp:1700000000\tfile:${filename}`,
+    globalSigBytes.toString("base64"),
+  ].join("\n");
+  return Buffer.from(`${box}\n`, "utf8").toString("base64");
+}
+
+// Populates a 4-platform release artifacts directory for manifest builder tests.
+function seedFourPlatformArtifacts(
+  root: string,
+): Record<string, { file: string; sha256: string; sig: string }> {
+  const entries = {
+    "windows-x86_64": {
+      file: "Pamu_0.2.0_x64-setup.exe",
+      payload: "win-installer-bytes",
+      byte: 0x11,
+    },
+    "darwin-aarch64": {
+      file: "Pamu_0.2.0_aarch64.app.tar.gz",
+      payload: "mac-arm64-bytes",
+      byte: 0x22,
+    },
+    "darwin-x86_64": {
+      file: "Pamu_0.2.0_x64.app.tar.gz",
+      payload: "mac-x64-bytes",
+      byte: 0x33,
+    },
+    "linux-x86_64": {
+      file: "Pamu_0.2.0_amd64.AppImage",
+      payload: "linux-appimage-bytes",
+      byte: 0x44,
+    },
+  };
+  const seeded: Record<string, { file: string; sha256: string; sig: string }> =
+    {};
+
+  for (const [platform, info] of Object.entries(entries)) {
+    const dir = join(root, platform);
+    mkdirSync(dir, { recursive: true });
+    const sha256 = writeFixture(join(dir, info.file), info.payload);
+    const sig = makeMinisignSignature(info.file, info.byte);
+    writeFileSync(join(dir, `${info.file}.sig`), `${sig}\n`, "utf8");
+    writeFileSync(join(dir, "SHA256SUMS"), `${sha256}  ${info.file}\n`, "utf8");
+    seeded[platform] = { file: info.file, sha256, sig };
+  }
+
+  return seeded;
+}
+
+describe("build-update-manifest.mjs", () => {
+  const baseUrl = "https://github.com/Buktal/pamu/releases/download/v0.2.0";
+  const pubDate = "2026-11-28T00:00:00Z";
+
+  test("generates deterministic Tauri v2 latest.json for all four required platforms", async () => {
+    const root = makeTempDir("pamu-manifest-ok-");
+    const seeded = seedFourPlatformArtifacts(root);
+
+    const first = await buildUpdateManifest({
+      version: "0.2.0",
+      notes: "## Highlights\n- Added diagnostics bundle and signed updater.",
+      pubDate,
+      baseUrl: `${baseUrl}/`,
+      artifactsDir: root,
+    });
+    const second = await buildUpdateManifest({
+      version: "0.2.0",
+      notes: "## Highlights\n- Added diagnostics bundle and signed updater.",
+      pubDate,
+      baseUrl,
+      artifactsDir: root,
+    });
+
+    expect(first.json).toBe(second.json);
+    expect(Object.keys(first.manifest.platforms)).toEqual([
+      ...REQUIRED_PLATFORMS,
+    ]);
+    expect(first.manifest.version).toBe("0.2.0");
+    expect(first.manifest.pub_date).toBe(pubDate);
+
+    for (const platform of REQUIRED_PLATFORMS) {
+      expect(first.manifest.platforms[platform]).toEqual({
+        signature: seeded[platform].sig,
+        url: `${baseUrl}/${seeded[platform].file}`,
+      });
+    }
+
+    const outPath = join(root, "out", "latest.json");
+    const sumsPath = join(root, "out", "SHA256SUMS");
+    await writeUpdateManifest({
+      version: "0.2.0",
+      notes: "Release 0.2.0",
+      pubDate,
+      baseUrl,
+      artifactsDir: root,
+      outputPath: outPath,
+      checksumsOutputPath: sumsPath,
+    });
+
+    const parsed = JSON.parse(readFileSync(outPath, "utf8"));
+    expect(parsed.version).toBe("0.2.0");
+    expect(Object.keys(parsed.platforms)).toHaveLength(4);
+    const sumsText = readFileSync(sumsPath, "utf8");
+    for (const platform of REQUIRED_PLATFORMS) {
+      expect(sumsText).toContain(
+        `${seeded[platform].sha256}  ${seeded[platform].file}`,
+      );
+    }
+  });
+
+  test("fails closed on missing platform, missing or invalid .sig, duplicate artifact, or checksum mismatch", async () => {
+    const missingPlatformDir = makeTempDir("pamu-manifest-missing-platform-");
+    seedFourPlatformArtifacts(missingPlatformDir);
+    rmSync(join(missingPlatformDir, "linux-x86_64"), {
+      recursive: true,
+      force: true,
+    });
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: missingPlatformDir,
+      }),
+    ).rejects.toThrow(/linux-x86_64/);
+
+    const missingSigDir = makeTempDir("pamu-manifest-missing-sig-");
+    const seededSig = seedFourPlatformArtifacts(missingSigDir);
+    rmSync(
+      join(
+        missingSigDir,
+        "windows-x86_64",
+        `${seededSig["windows-x86_64"].file}.sig`,
+      ),
+    );
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: missingSigDir,
+      }),
+    ).rejects.toThrow(/Missing signature file/);
+
+    const emptySigDir = makeTempDir("pamu-manifest-empty-sig-");
+    const seededEmpty = seedFourPlatformArtifacts(emptySigDir);
+    writeFileSync(
+      join(
+        emptySigDir,
+        "darwin-aarch64",
+        `${seededEmpty["darwin-aarch64"].file}.sig`,
+      ),
+      "   \n",
+    );
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: emptySigDir,
+      }),
+    ).rejects.toThrow(/Invalid minisign signature/);
+
+    const duplicateDir = makeTempDir("pamu-manifest-dup-");
+    seedFourPlatformArtifacts(duplicateDir);
+    writeFixture(
+      join(duplicateDir, "linux-x86_64", "Pamu_0.2.1_amd64.AppImage"),
+      "dup",
+    );
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: duplicateDir,
+      }),
+    ).rejects.toThrow(/Expected exactly one .*AppImage.*found 2/);
+
+    const badChecksumDir = makeTempDir("pamu-manifest-bad-sha-");
+    const seededBadSha = seedFourPlatformArtifacts(badChecksumDir);
+    writeFileSync(
+      join(badChecksumDir, "windows-x86_64", "SHA256SUMS"),
+      `${"0".repeat(64)}  ${seededBadSha["windows-x86_64"].file}\n`,
+    );
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: badChecksumDir,
+      }),
+    ).rejects.toThrow(/SHA-256 mismatch/);
+  });
+
+  test("fails closed on colliding asset filenames, invalid SemVer, invalid pub_date, or non-HTTPS URLs", async () => {
+    const collidingDir = makeTempDir("pamu-manifest-collide-");
+    seedFourPlatformArtifacts(collidingDir);
+    // Overwrite both macOS platform dirs with identical tarball name to simulate un-suffixed collision.
+    for (const platform of ["darwin-aarch64", "darwin-x86_64"]) {
+      const dir = join(collidingDir, platform);
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      writeFixture(join(dir, "Pamu.app.tar.gz"), `${platform}-bytes`);
+      writeFileSync(
+        join(dir, "Pamu.app.tar.gz.sig"),
+        makeMinisignSignature("Pamu.app.tar.gz"),
+      );
+    }
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: collidingDir,
+      }),
+    ).rejects.toThrow(/Duplicate release asset filename/);
+
+    const validDir = makeTempDir("pamu-manifest-meta-");
+    seedFourPlatformArtifacts(validDir);
+
+    await expect(
+      buildUpdateManifest({
+        version: "v0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: validDir,
+      }),
+    ).rejects.toThrow(/Invalid SemVer/);
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate: "2026-11-28",
+        baseUrl,
+        artifactsDir: validDir,
+      }),
+    ).rejects.toThrow(/ISO-8601/);
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl: "http://github.com/Buktal/pamu/releases/download/v0.2.0",
+        artifactsDir: validDir,
+      }),
+    ).rejects.toThrow(/HTTPS/);
+
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl:
+          "https://user:pass@github.com/Buktal/pamu/releases/download/v0.2.0",
+        artifactsDir: validDir,
+      }),
+    ).rejects.toThrow(/embedded credentials/);
+
+    // Prerelease SemVer and millisecond UTC ISO-8601 timestamps are accepted cleanly.
+    const prerelease = await buildUpdateManifest({
+      version: "0.2.0-preview.1",
+      notes: "Early Preview",
+      pubDate: "2026-11-28T00:00:00.000Z",
+      baseUrl,
+      artifactsDir: validDir,
+    });
+    expect(prerelease.manifest.version).toBe("0.2.0-preview.1");
+    expect(prerelease.manifest.pub_date).toBe("2026-11-28T00:00:00.000Z");
+
+    // Zero-byte (truncated/interrupted) artifact fails closed.
+    const zeroByteDir = makeTempDir("pamu-manifest-zero-byte-");
+    const seededZero = seedFourPlatformArtifacts(zeroByteDir);
+    writeFileSync(
+      join(zeroByteDir, "linux-x86_64", seededZero["linux-x86_64"].file),
+      "",
+    );
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: zeroByteDir,
+      }),
+    ).rejects.toThrow(/Updater artifact is empty/);
+
+    // Malformed SHA256SUMS line fails closed.
+    const badSumsDir = makeTempDir("pamu-manifest-bad-sums-");
+    seedFourPlatformArtifacts(badSumsDir);
+    writeFileSync(
+      join(badSumsDir, "windows-x86_64", "SHA256SUMS"),
+      "not-a-valid-sha256-line\n",
+    );
+    await expect(
+      buildUpdateManifest({
+        version: "0.2.0",
+        notes: "",
+        pubDate,
+        baseUrl,
+        artifactsDir: badSumsDir,
+      }),
+    ).rejects.toThrow(/Malformed SHA256SUMS/);
+
+    expect(validateMinisignSignature("not-a-signature").valid).toBe(false);
+  });
+
+  test("CLI entrypoint writes validated latest.json and SHA256SUMS", () => {
+    const root = makeTempDir("pamu-manifest-cli-");
+    seedFourPlatformArtifacts(root);
+    const outPath = join(root, "dist", "latest.json");
+    const sumsPath = join(root, "dist", "SHA256SUMS");
+
+    const run = spawnSync(
+      process.execPath,
+      [
+        join(REPO_ROOT, "scripts", "release", "build-update-manifest.mjs"),
+        "--version",
+        "0.2.0",
+        "--pub-date",
+        pubDate,
+        "--base-url",
+        baseUrl,
+        "--artifacts-dir",
+        root,
+        "--output",
+        outPath,
+        "--checksums-output",
+        sumsPath,
+        "--notes",
+        "CLI test release",
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+
+    expect(run.status).toBe(0);
+    expect(existsSync(outPath)).toBe(true);
+    expect(existsSync(sumsPath)).toBe(true);
+    const manifest = JSON.parse(readFileSync(outPath, "utf8"));
+    expect(manifest.notes).toBe("CLI test release");
+    expect(Object.keys(manifest.platforms)).toEqual([...REQUIRED_PLATFORMS]);
+  });
+});
+
+describe("workflows, packaging config, and release docs invariants", () => {
+  test("Ubuntu config, deps script, and smoke script support dual .deb + .AppImage distribution", () => {
+    const linuxConf = JSON.parse(
+      readFileSync(
+        join(
+          REPO_ROOT,
+          "apps",
+          "desktop",
+          "src-tauri",
+          "tauri.linux.conf.json",
+        ),
+        "utf8",
+      ),
+    );
+    expect(linuxConf.bundle.targets).toEqual(["deb", "appimage"]);
+
+    const depsScript = readFileSync(
+      join(
+        REPO_ROOT,
+        "scripts",
+        "release",
+        "install-ubuntu-build-dependencies.sh",
+      ),
+      "utf8",
+    );
+    expect(depsScript).toContain("patchelf");
+    expect(depsScript).toContain("xdg-utils");
+
+    const smokeScript = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "smoke-ubuntu-package.sh"),
+      "utf8",
+    );
+    expect(smokeScript).toContain(".AppImage");
+    expect(smokeScript).toContain("7f454c46");
+  });
+
+  test("macOS config enables both .app and .dmg targets so Tauri emits updater tarballs and signatures", () => {
+    const macosConf = JSON.parse(
+      readFileSync(
+        join(
+          REPO_ROOT,
+          "apps",
+          "desktop",
+          "src-tauri",
+          "tauri.macos.conf.json",
+        ),
+        "utf8",
+      ),
+    );
+    expect(macosConf.bundle.targets).toEqual(["app", "dmg"]);
+  });
+
+  test("release.yml and desktop-packages.yml pin all Actions by commit SHA and reference existing scripts", () => {
+    const pinnedActionPattern =
+      /^\s*-?\s*uses:\s*([^@\s]+)@([0-9a-f]{40})(?:\s+#.*)?$/;
+    const scriptRefPattern = /scripts\/release\/[A-Za-z0-9._-]+/g;
+
+    for (const workflowName of [
+      "ci.yml",
+      "desktop-packages.yml",
+      "release.yml",
+    ]) {
+      const workflowPath = join(
+        REPO_ROOT,
+        ".github",
+        "workflows",
+        workflowName,
+      );
+      const content = readFileSync(workflowPath, "utf8");
+      const parsed = Bun.YAML.parse(content) as {
+        name?: string;
+        jobs?: Record<string, unknown>;
+      };
+      expect(typeof parsed.name).toBe("string");
+      expect(Object.keys(parsed.jobs ?? {}).length).toBeGreaterThan(0);
+
+      const usesLines = content
+        .split(/\r?\n/)
+        .filter((line) => /^\s*-?\s*uses:\s*/.test(line));
+      expect(usesLines.length).toBeGreaterThan(0);
+
+      for (const line of usesLines) {
+        expect(pinnedActionPattern.test(line)).toBe(true);
+      }
+
+      expect(content).not.toContain(".github/scripts/");
+      for (const match of content.matchAll(scriptRefPattern)) {
+        expect(existsSync(join(REPO_ROOT, match[0]))).toBe(true);
+      }
+    }
+
+    const releaseWorkflow = readFileSync(
+      join(REPO_ROOT, ".github", "workflows", "release.yml"),
+      "utf8",
+    );
+    expect(releaseWorkflow).toContain("PAMU_ENABLE_WINDOWS_SIGN");
+    expect(releaseWorkflow).toContain("PAMU_ENABLE_MAC_SIGN");
+    expect(releaseWorkflow).toContain("TAURI_SIGNING_PRIVATE_KEY");
+    expect(releaseWorkflow).toContain("Get-AuthenticodeSignature");
+    expect(releaseWorkflow).toContain("doctor-macos-release.sh");
+    expect(releaseWorkflow).toContain("build-update-manifest.mjs");
+    expect(releaseWorkflow).toContain("check-release-signing.mjs");
+    expect(releaseWorkflow).toContain(
+      "cargo install --locked trusted-signing-cli",
+    );
+    expect(releaseWorkflow).toContain("--notes-file release-notes.md");
+    expect(releaseWorkflow).not.toContain('--notes "Pamu ');
+  });
+
+  test("doctor-macos-release.sh enforces codesign, spctl, and stapler validate", () => {
+    const doctorPath = join(
+      REPO_ROOT,
+      "scripts",
+      "release",
+      "doctor-macos-release.sh",
+    );
+    const content = readFileSync(doctorPath, "utf8");
+    expect(content).toContain("codesign --verify --deep --strict");
+    expect(content).toContain("spctl -a -vv -t exec");
+    expect(content).toContain("xcrun stapler validate");
+    expect(content).toContain("PAMU_ENABLE_MAC_SIGN");
+  });
+
+  test("release operations doc is indexed in docs/README.md with no broken relative links", () => {
+    const readmePath = join(REPO_ROOT, "docs", "README.md");
+    const docPath = join(
+      REPO_ROOT,
+      "docs",
+      "operations",
+      "release-and-signing.md",
+    );
+    expect(existsSync(docPath)).toBe(true);
+
+    const readme = readFileSync(readmePath, "utf8");
+    expect(readme).toContain("(operations/release-and-signing.md)");
+
+    const doc = readFileSync(docPath, "utf8");
+    const linkPattern = /\[[^\]]+\]\(([^)]+)\)/g;
+    for (const match of doc.matchAll(linkPattern)) {
+      const target = match[1].split("#")[0];
+      if (!target || /^https?:\/\//.test(target)) {
+        continue;
+      }
+      const resolved = resolve(dirname(docPath), target);
+      expect(existsSync(resolved)).toBe(true);
+    }
+  });
+
+  test("seed-legacy-smoke-db.mjs creates a valid v1 SQLite database and all three platform smoke scripts verify legacy upgrade", () => {
+    const dir = makeTempDir("pamu-legacy-smoke-");
+    const dbPath = join(dir, "agent.sqlite3");
+    const seedScript = join(
+      REPO_ROOT,
+      "scripts",
+      "release",
+      "seed-legacy-smoke-db.mjs",
+    );
+    const seeded = spawnSync("node", [seedScript, dbPath], {
+      encoding: "utf8",
+    });
+    expect(seeded.status).toBe(0);
+    expect(existsSync(dbPath)).toBe(true);
+
+    // Inspect the seeded database via Node's built-in node:sqlite to verify schema v1 and fixture row.
+    const inspect = spawnSync(
+      "node",
+      [
+        "-e",
+        `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(process.argv[1]); const v = db.prepare("PRAGMA user_version").get().user_version; const t = db.prepare("SELECT COUNT(*) AS c FROM threads").get().c; const u = db.prepare("SELECT COUNT(*) AS c FROM turns").get().c; db.close(); console.log(JSON.stringify({ v, t, u }));`,
+        dbPath,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(inspect.status).toBe(0);
+    expect(JSON.parse(inspect.stdout.trim())).toEqual({ v: 1, t: 1, u: 1 });
+
+    // Confirm all three platform smoke scripts and desktop-packages.yml wire legacy migration & Windows worktrees protection.
+    const winSmoke = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "smoke-windows-package.ps1"),
+      "utf8",
+    );
+    expect(winSmoke).toContain("seed-legacy-smoke-db.mjs");
+    expect(winSmoke).toContain("pre-migration-v1-to-v*.sqlite3");
+    expect(winSmoke).toContain("'/S /R'");
+    expect(winSmoke).toContain("Wait-UninstallComplete");
+    expect(winSmoke).toContain("worktrees\\smoke-guard");
+
+    const macSmoke = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "smoke-macos-package.sh"),
+      "utf8",
+    );
+    expect(macSmoke).toContain("seed-legacy-smoke-db.mjs");
+    expect(macSmoke).toContain("pre-migration-v1-to-v*.sqlite3");
+    expect(macSmoke).toContain("kill -9");
+
+    const ubuntuSmoke = readFileSync(
+      join(REPO_ROOT, "scripts", "release", "smoke-ubuntu-package.sh"),
+      "utf8",
+    );
+    expect(ubuntuSmoke).toContain("/legacy-agent.sqlite3");
+    expect(ubuntuSmoke).toContain("pre-migration-v1-to-v*.sqlite3");
+
+    const pkgWorkflow = readFileSync(
+      join(REPO_ROOT, ".github", "workflows", "desktop-packages.yml"),
+      "utf8",
+    );
+    expect(pkgWorkflow).toContain("seed-legacy-smoke-db.mjs");
+    expect(pkgWorkflow).toContain("/legacy-agent.sqlite3");
+  });
+});

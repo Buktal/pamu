@@ -1,0 +1,128 @@
+/**
+ * Unit tests for `scripts/check-licenses.mjs` covering SPDX expression evaluation,
+ * reviewed non-SPDX exception staleness detection, deterministic notice generation,
+ * and repository compliance doc existence (`PRIVACY.md` + `THIRD-PARTY-NOTICES.md`).
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import {
+  isAllowedLicenseExpression,
+  NOTICES_FILENAME,
+  renderThirdPartyNotices,
+  validateDependencies,
+} from "../check-licenses.mjs";
+
+const REPO_ROOT = resolve(import.meta.dir, "..", "..");
+
+describe("check-licenses.mjs", () => {
+  test("evaluates single, OR/slash, AND, WITH, and parenthesized SPDX expressions accurately", () => {
+    expect(isAllowedLicenseExpression("MIT")).toBe(true);
+    expect(isAllowedLicenseExpression("apache-2.0")).toBe(true);
+    expect(isAllowedLicenseExpression("MIT OR Apache-2.0")).toBe(true);
+    expect(isAllowedLicenseExpression("MIT/Apache-2.0")).toBe(true);
+    expect(
+      isAllowedLicenseExpression("MIT OR Apache-2.0 OR LGPL-2.1-or-later"),
+    ).toBe(true);
+    expect(
+      isAllowedLicenseExpression("(MIT OR Apache-2.0) AND Unicode-3.0"),
+    ).toBe(true);
+    expect(isAllowedLicenseExpression("Apache-2.0 WITH LLVM-exception")).toBe(
+      true,
+    );
+    expect(isAllowedLicenseExpression("MPL-2.0")).toBe(true);
+
+    // Reject strong copyleft, missing, malformed, and mixed disallowed AND clauses.
+    expect(isAllowedLicenseExpression("")).toBe(false);
+    expect(isAllowedLicenseExpression("GPL-3.0-only")).toBe(false);
+    expect(isAllowedLicenseExpression("AGPL-3.0-or-later")).toBe(false);
+    expect(isAllowedLicenseExpression("MIT AND GPL-3.0-only")).toBe(false);
+    expect(isAllowedLicenseExpression("(MIT OR Apache-2.0")).toBe(false);
+    expect(isAllowedLicenseExpression("SEE LICENSE IN README.md")).toBe(false);
+  });
+
+  test("validates reviewed exceptions and rejects stale or mutated exceptions", () => {
+    const validEntries = [
+      {
+        ecosystem: "rust",
+        name: "serde",
+        version: "1.0.0",
+        license: "MIT OR Apache-2.0",
+        source: "https://github.com/serde-rs/serde",
+      },
+      {
+        ecosystem: "js",
+        name: "@anthropic-ai/claude-agent-sdk",
+        version: "0.3.321",
+        license: "SEE LICENSE IN README.md",
+        source: "https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk",
+      },
+    ];
+    expect(validateDependencies(validEntries)).toEqual({
+      ok: true,
+      violations: [],
+    });
+
+    // Missing reviewed package must trigger staleness violation.
+    const missingException = validateDependencies([validEntries[0]]);
+    expect(missingException.ok).toBe(false);
+    expect(missingException.violations[0]).toContain("Stale reviewed license");
+
+    // Disallowed license must be flagged.
+    const disallowed = validateDependencies([
+      ...validEntries,
+      {
+        ecosystem: "rust",
+        name: "bad-crate",
+        version: "0.1.0",
+        license: "AGPL-3.0-only",
+        source: "https://crates.io/crates/bad-crate",
+      },
+    ]);
+    expect(disallowed.ok).toBe(false);
+    expect(disallowed.violations[0]).toContain("bad-crate@0.1.0");
+  });
+
+  test("renders deterministic THIRD-PARTY-NOTICES.md with normalized SPDX labels", () => {
+    const output = renderThirdPartyNotices(
+      [
+        {
+          ecosystem: "rust",
+          name: "alpha",
+          version: "1.0.0",
+          license: "MIT/Apache-2.0",
+          source: "https://crates.io/crates/alpha",
+        },
+      ],
+      [
+        {
+          ecosystem: "js",
+          name: "beta",
+          version: "2.0.0",
+          license: "apache-2.0",
+          source: "https://www.npmjs.com/package/beta",
+        },
+      ],
+    );
+
+    expect(output).toContain("- **Rust production crates**: 1");
+    expect(output).toContain("- **JavaScript production packages**: 1");
+    expect(output).toContain("| `alpha` | `1.0.0` | MIT OR Apache-2.0 |");
+    expect(output).toContain("| `beta` | `2.0.0` | Apache-2.0 |");
+    expect(output.includes("\r\n")).toBe(false);
+  });
+
+  test("PRIVACY.md and THIRD-PARTY-NOTICES.md exist at repository root with required sections", () => {
+    const privacyPath = join(REPO_ROOT, "PRIVACY.md");
+    const noticesPath = join(REPO_ROOT, NOTICES_FILENAME);
+    expect(existsSync(privacyPath)).toBe(true);
+    expect(existsSync(noticesPath)).toBe(true);
+
+    const privacy = readFileSync(privacyPath, "utf8");
+    expect(privacy).toContain("零遥测");
+    expect(privacy).toContain("agent.sqlite3");
+    expect(privacy).toContain("THIRD-PARTY-NOTICES.md");
+    expect(privacy).toContain("worktrees/");
+  });
+});

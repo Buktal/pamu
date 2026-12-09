@@ -1,0 +1,445 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (for example, v0.1.0)"
+        required: true
+        type: string
+      draft:
+        description: "Create GitHub Release as a draft"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Signing & version preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+      draft: ${{ steps.resolve.outputs.draft }}
+      pub_date: ${{ steps.resolve.outputs.pub_date }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Resolve release tag and metadata
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            tag="${{ inputs.tag }}"
+            draft="${{ inputs.draft }}"
+          else
+            tag="${{ github.ref_name }}"
+            draft="false"
+          fi
+
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag must match v<semver>, received: $tag" >&2
+            exit 1
+          fi
+
+          version="${tag#v}"
+          pub_date="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "draft=$draft"
+            echo "pub_date=$pub_date"
+          } >> "$GITHUB_OUTPUT"
+      - name: Validate release signing credentials and version alignment
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PAMU_ENABLE_WINDOWS_SIGN: ${{ vars.PAMU_ENABLE_WINDOWS_SIGN }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          PAMU_ENABLE_MAC_SIGN: ${{ vars.PAMU_ENABLE_MAC_SIGN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          node scripts/release/check-release-signing.mjs \
+            --mode release \
+            --expected-version "${{ steps.resolve.outputs.version }}"
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            updater_platform: windows-x86_64
+            arch_label: x64
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            updater_platform: darwin-aarch64
+            arch_label: aarch64
+          - platform: macos-x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            updater_platform: darwin-x86_64
+            arch_label: x64
+          - platform: ubuntu-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            updater_platform: linux-x86_64
+            arch_label: amd64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu build dependencies
+        if: runner.os == 'Linux'
+        run: bash scripts/release/install-ubuntu-build-dependencies.sh
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Read Rust toolchain version
+        id: rust-toolchain
+        shell: bash
+        run: |
+          channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')
+          test -n "$channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: release-${{ matrix.target }}
+          cache-on-failure: true
+      - run: bun install --frozen-lockfile
+
+      - name: Build and sign Windows release artifacts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PAMU_ENABLE_WINDOWS_SIGN: ${{ vars.PAMU_ENABLE_WINDOWS_SIGN }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERT_THUMBPRINT: ${{ secrets.WINDOWS_CERT_THUMBPRINT }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ secrets.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ secrets.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $signEnabled = $env:PAMU_ENABLE_WINDOWS_SIGN -eq '1'
+          $pfxPath = $null
+          $signConfigPath = $null
+
+          try {
+            $tauriArgs = @('run', 'tauri', 'build', '--', '--target', '${{ matrix.target }}')
+            if ($signEnabled) {
+              $windowsConfig = @{
+                digestAlgorithm = 'sha256'
+                timestampUrl = 'http://timestamp.digicert.com'
+              }
+
+              if ($env:WINDOWS_CERTIFICATE -and $env:WINDOWS_CERTIFICATE_PASSWORD) {
+                $pfxPath = Join-Path $env:RUNNER_TEMP 'pamu-codesign.pfx'
+                [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+                $securePassword = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+                $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation 'Cert:\CurrentUser\My' -Password $securePassword
+                $windowsConfig.certificateThumbprint = $cert.Thumbprint
+              } elseif ($env:WINDOWS_CERT_THUMBPRINT) {
+                $windowsConfig.certificateThumbprint = $env:WINDOWS_CERT_THUMBPRINT.Trim()
+              } else {
+                if (-not (Get-Command trusted-signing-cli -ErrorAction SilentlyContinue)) {
+                  cargo install --locked trusted-signing-cli
+                  if ($LASTEXITCODE -ne 0) {
+                    throw "Failed to install trusted-signing-cli (exit code $LASTEXITCODE)"
+                  }
+                }
+                $windowsConfig.signCommand = "trusted-signing-cli -e `"$($env:AZURE_TRUSTED_SIGNING_ENDPOINT)`" -a `"$($env:AZURE_TRUSTED_SIGNING_ACCOUNT_NAME)`" -c `"$($env:AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME)`" %1"
+              }
+
+              $signConfigPath = Join-Path $env:RUNNER_TEMP 'tauri-windows-sign.json'
+              $signConfigJson = @{ bundle = @{ windows = $windowsConfig } } | ConvertTo-Json -Depth 5
+              [IO.File]::WriteAllText($signConfigPath, "$signConfigJson`n", [Text.UTF8Encoding]::new($false))
+              $tauriArgs += @('--config', $signConfigPath)
+            }
+
+            $tauriArgs += @('--', '--locked')
+            Push-Location apps/desktop
+            try {
+              & npm @tauriArgs
+              if ($LASTEXITCODE -ne 0) {
+                throw "tauri build failed with exit code $LASTEXITCODE"
+              }
+            } finally {
+              Pop-Location
+            }
+
+            $nsisDir = 'target/x86_64-pc-windows-msvc/release/bundle/nsis'
+            $setups = @(Get-ChildItem -LiteralPath $nsisDir -Filter '*-setup.exe' -File)
+            if ($setups.Count -ne 1) {
+              throw "Expected 1 Windows NSIS setup installer in $nsisDir, found $($setups.Count)"
+            }
+            $setupFile = $setups[0]
+            $sigFile = "$($setupFile.FullName).sig"
+            if (-not (Test-Path -LiteralPath $sigFile -PathType Leaf)) {
+              throw "Missing Ed25519 signature file: $sigFile"
+            }
+
+            if ($signEnabled) {
+              foreach ($binaryPath in @('target/x86_64-pc-windows-msvc/release/pamu.exe', $setupFile.FullName)) {
+                $signature = Get-AuthenticodeSignature -LiteralPath $binaryPath
+                if ($signature.Status -ne 'Valid') {
+                  throw "Authenticode verification failed for ${binaryPath}: $($signature.Status) ($($signature.StatusMessage))"
+                }
+              }
+            }
+
+            $stageDir = 'release-bundle/windows-x86_64'
+            New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+            Copy-Item -LiteralPath $setupFile.FullName -Destination (Join-Path $stageDir $setupFile.Name)
+            Copy-Item -LiteralPath $sigFile -Destination (Join-Path $stageDir "$($setupFile.Name).sig")
+            $hash = (Get-FileHash -LiteralPath (Join-Path $stageDir $setupFile.Name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            [IO.File]::WriteAllText((Join-Path $stageDir 'SHA256SUMS'), "$hash  $($setupFile.Name)`n", [Text.UTF8Encoding]::new($false))
+          } finally {
+            if ($pfxPath -and (Test-Path -LiteralPath $pfxPath)) {
+              Remove-Item -LiteralPath $pfxPath -Force
+            }
+            if ($signConfigPath -and (Test-Path -LiteralPath $signConfigPath)) {
+              Remove-Item -LiteralPath $signConfigPath -Force
+            }
+          }
+
+      - name: Build, sign, notarize, and verify macOS release artifacts
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          PAMU_ENABLE_MAC_SIGN: ${{ vars.PAMU_ENABLE_MAC_SIGN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "${PAMU_ENABLE_MAC_SIGN:-}" != "1" ]]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY
+            unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+
+          (cd apps/desktop && npm run tauri build -- --target "${{ matrix.target }}" -- --locked)
+
+          bundle_root="target/${{ matrix.target }}/release/bundle"
+          apps=("$bundle_root"/macos/*.app)
+          dmgs=("$bundle_root"/dmg/*.dmg)
+          tarballs=("$bundle_root"/macos/*.app.tar.gz)
+          test "${#apps[@]}" -eq 1
+          test "${#dmgs[@]}" -eq 1
+          test "${#tarballs[@]}" -eq 1
+          test -f "${tarballs[0]}.sig"
+
+          bash scripts/release/doctor-macos-release.sh "${apps[0]}" "${dmgs[0]}"
+
+          stage_dir="release-bundle/${{ matrix.updater_platform }}"
+          mkdir -p "$stage_dir"
+          version="${{ needs.preflight.outputs.version }}"
+          arch_label="${{ matrix.arch_label }}"
+          tarball_name="Pamu_${version}_${arch_label}.app.tar.gz"
+          dmg_name="$(basename "${dmgs[0]}")"
+
+          cp "${dmgs[0]}" "$stage_dir/$dmg_name"
+          cp "${tarballs[0]}" "$stage_dir/$tarball_name"
+          cp "${tarballs[0]}.sig" "$stage_dir/${tarball_name}.sig"
+          (cd "$stage_dir" && shasum -a 256 "$dmg_name" "$tarball_name" > SHA256SUMS)
+
+      - name: Build Ubuntu .deb and signed .AppImage release artifacts
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          set -euo pipefail
+          (cd apps/desktop && npm run tauri build -- --target "${{ matrix.target }}" -- --locked)
+
+          bundle_root="target/${{ matrix.target }}/release/bundle"
+          debs=("$bundle_root"/deb/*.deb)
+          appimages=("$bundle_root"/appimage/*.AppImage)
+          test "${#debs[@]}" -eq 1
+          test "${#appimages[@]}" -eq 1
+          test -f "${appimages[0]}.sig"
+
+          stage_dir="release-bundle/linux-x86_64"
+          mkdir -p "$stage_dir"
+          deb_name="$(basename "${debs[0]}")"
+          appimage_name="$(basename "${appimages[0]}")"
+
+          cp "${debs[0]}" "$stage_dir/$deb_name"
+          cp "${appimages[0]}" "$stage_dir/$appimage_name"
+          cp "${appimages[0]}.sig" "$stage_dir/${appimage_name}.sig"
+          (cd "$stage_dir" && sha256sum "$deb_name" "$appimage_name" > SHA256SUMS)
+
+      - name: Verify locked dependencies
+        run: git diff --exit-code -- Cargo.lock bun.lock core/adapters/claude/bridge/bun.lock
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ matrix.updater_platform }}
+          path: release-bundle/${{ matrix.updater_platform }}/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Generate latest.json & publish GitHub Release
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Download platform release bundles
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-artifacts
+          gh run download "${{ github.run_id }}" --dir release-artifacts
+      - name: Verify per-platform checksums and generate latest.json
+        run: |
+          set -euo pipefail
+          tag="${{ needs.preflight.outputs.tag }}"
+          for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
+            (cd "release-artifacts/$platform" && sha256sum -c SHA256SUMS)
+          done
+
+          # Build structured Markdown release notes shared between `latest.json` and the GitHub Release body.
+          if [[ "$(git cat-file -t "refs/tags/$tag" 2>/dev/null || true)" == "tag" ]]; then
+            git tag -l --format='%(contents)' "$tag" > release-tag-notes.txt || true
+          else
+            : > release-tag-notes.txt
+          fi
+          prev_tag="$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "$tag" | head -n 1 || true)"
+          if [[ -n "$prev_tag" ]]; then
+            git log "${prev_tag}..HEAD" --no-merges --pretty=format:'%s%x09%h' > release-commits.txt || true
+          else
+            git log -n 50 --no-merges --pretty=format:'%s%x09%h' > release-commits.txt || true
+          fi
+
+          release_notes_args=(
+            scripts/release/build-release-notes.mjs
+            --tag "$tag"
+            --version "${{ needs.preflight.outputs.version }}"
+            --tag-notes-file release-tag-notes.txt
+            --commits-file release-commits.txt
+            --repo-url "https://github.com/${{ github.repository }}"
+            --output release-notes.md
+          )
+          if [[ -n "$prev_tag" ]]; then
+            release_notes_args+=(--previous-tag "$prev_tag")
+          fi
+          node "${release_notes_args[@]}"
+
+          mkdir -p release-publish
+          node scripts/release/build-update-manifest.mjs \
+            --version "${{ needs.preflight.outputs.version }}" \
+            --pub-date "${{ needs.preflight.outputs.pub_date }}" \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/${tag}" \
+            --artifacts-dir release-artifacts \
+            --output release-publish/latest.json \
+            --notes-file release-notes.md
+
+          for platform in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
+            for file in "release-artifacts/$platform"/*; do
+              base="$(basename "$file")"
+              if [[ "$base" == "SHA256SUMS" ]]; then
+                continue
+              fi
+              if [[ -e "release-publish/$base" ]]; then
+                echo "Duplicate release asset detected: $base" >&2
+                exit 1
+              fi
+              cp "$file" "release-publish/$base"
+            done
+          done
+
+          (cd release-publish && LC_ALL=C sha256sum -- * > ../SHA256SUMS.combined)
+          mv SHA256SUMS.combined release-publish/SHA256SUMS
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="${{ needs.preflight.outputs.tag }}"
+          version="${{ needs.preflight.outputs.version }}"
+          args=(
+            release create "$tag"
+            release-publish/*
+            --title "Pamu $tag"
+            --notes-file release-notes.md
+          )
+          if [[ "${{ needs.preflight.outputs.draft }}" == "true" ]]; then
+            args+=(--draft)
+          fi
+          if [[ "$version" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"
