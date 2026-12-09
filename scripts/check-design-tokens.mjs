@@ -30,7 +30,10 @@ const SCRIPT_RULES = [
 // Recursively collects source files under `dir` while skipping CLI-generated UI primitives.
 function walkFiles(dir, generatedUiDir) {
   const result = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+  const entries = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (full === generatedUiDir) continue;
     if (entry.isDirectory()) {
