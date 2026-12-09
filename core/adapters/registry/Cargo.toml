@@ -18,5 +18,5 @@ pamu-provider-api = { path = "../../provider-api" }
 [dev-dependencies]
 pamu-agent-runtime = { path = "../../runtime" }
 pamu-runtime-testing = { path = "../../testing" }
-tempfile = "3"
-tokio = { version = "1", features = ["macros", "rt"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

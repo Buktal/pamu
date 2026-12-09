@@ -345,12 +345,10 @@ async fn fetch_and_parse_catalog(
     max_bytes: usize,
     timeout: Duration,
 ) -> Result<HashMap<String, ModelPricingEntry>, String> {
-    let client = reqwest::Client::builder()
-        .timeout(timeout)
-        .build()
-        .map_err(|e| format!("Failed to initialize pricing HTTP client: {e}"))?;
+    let client = pamu_adapter_support::http::shared_http_client();
     let mut response = client
         .get(url)
+        .timeout(timeout)
         .send()
         .await
         .map_err(|e| format!("Failed to fetch pricing catalog: {e}"))?;

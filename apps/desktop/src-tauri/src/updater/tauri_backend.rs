@@ -201,13 +201,9 @@ async fn fetch_loopback_release_update(
     app: &AppHandle,
     endpoint: &ResolvedEndpoint,
 ) -> Result<Option<tauri_plugin_updater::Update>, UpdaterBackendError> {
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(UPDATE_CHECK_TIMEOUT)
-        .build()
-        .map_err(|error| UpdaterBackendError::Check(error.to_string()))?;
-    let response = client
+    let response = pamu_adapter_support::http::shared_loopback_http_client()
         .get(endpoint.url.as_str())
+        .timeout(UPDATE_CHECK_TIMEOUT)
         .send()
         .await
         .map_err(|error| UpdaterBackendError::Check(error.to_string()))?;

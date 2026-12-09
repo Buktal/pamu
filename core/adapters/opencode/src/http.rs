@@ -7,7 +7,10 @@ use std::{path::PathBuf, time::Duration};
 use reqwest::{Client, Method, Response, StatusCode, Url};
 use serde_json::Value;
 
-use pamu_adapter_support::process;
+use pamu_adapter_support::{
+    http::{shared_loopback_http_client, shared_no_redirect_http_client},
+    process,
+};
 use pamu_provider_api::{
     ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderSettings,
     ProviderUnavailableKind, util::encode_base64,
@@ -109,13 +112,11 @@ impl Endpoint {
 
     /// Constructs a local or external OpenCode 2.x endpoint with UTF-8 Basic auth when configured.
     pub(crate) fn new(url: Url, password: Option<&str>, is_external: bool) -> Result<Self, String> {
-        let mut builder = Client::builder()
-            .connect_timeout(Duration::from_secs(3))
-            .redirect(reqwest::redirect::Policy::none());
-        if !is_external || is_loopback_url(&url) {
-            builder = builder.no_proxy();
-        }
-        let client = builder.build().map_err(|error| error.to_string())?;
+        let client = if !is_external || is_loopback_url(&url) {
+            shared_loopback_http_client()
+        } else {
+            shared_no_redirect_http_client()
+        };
         let authorization = password
             .filter(|value| !value.is_empty())
             .map(utf8_basic_auth);

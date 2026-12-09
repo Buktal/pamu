@@ -57,26 +57,11 @@ pub(crate) const BUILTIN_MARKETPLACE_DRIVERS: &[BuiltinDriver] = &[
     BuiltinDriver::Pi,
 ];
 
-/// Tauri managed state holding the shared 10-minute probe cache, 6-concurrency semaphore,
-/// and reusable HTTP client for marketplace operations.
-#[derive(Clone)]
+/// Tauri managed state holding the shared 10-minute probe cache and 6-concurrency semaphore
+/// for marketplace operations.
+#[derive(Clone, Default)]
 pub struct MarketplaceManager {
     coordinator: MarketplaceProbeCoordinator,
-    http_client: reqwest::Client,
-}
-
-impl Default for MarketplaceManager {
-    fn default() -> Self {
-        let http_client = reqwest::Client::builder()
-            .timeout(Duration::from_millis(ACP_REGISTRY_FETCH_TIMEOUT_MS))
-            .user_agent(concat!("Pamu/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        Self {
-            coordinator: MarketplaceProbeCoordinator::default(),
-            http_client,
-        }
-    }
 }
 
 impl MarketplaceManager {
@@ -87,9 +72,9 @@ impl MarketplaceManager {
 
     /// Fetches the official ACP Registry bytes with a 15-second timeout and strict 1 MiB streaming cap.
     pub async fn fetch_registry_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
-        let mut response = self
-            .http_client
+        let mut response = pamu_adapter_support::http::shared_http_client()
             .get(url)
+            .timeout(Duration::from_millis(ACP_REGISTRY_FETCH_TIMEOUT_MS))
             .send()
             .await
             .map_err(|err| format!("拉取官方 ACP Registry 失败：{err}"))?;
@@ -507,7 +492,7 @@ impl MarketplaceManager {
             None => {
                 let bin_path = discovery.primary_bin_path.clone();
                 let dir = data_dir.to_path_buf();
-                let client = self.http_client.clone();
+                let client = pamu_adapter_support::http::shared_http_client();
                 let fresh = self
                     .coordinator
                     .run_bounded(async move {

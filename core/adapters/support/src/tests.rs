@@ -477,3 +477,116 @@ mod tools {
         assert_eq!(compacted.chars().count(), MAX_TITLE_CHARS + 3);
     }
 }
+
+mod http {
+    use crate::http::{
+        OutboundProxyConfig, OutboundProxyMode, configure_outbound_proxy, current_outbound_proxy,
+        shared_http_client, shared_loopback_http_client, shared_no_redirect_http_client,
+    };
+
+    /// Verifies custom proxy validation enforces supported schemes, non-empty host, and clean inputs.
+    #[test]
+    fn validates_outbound_proxy_configurations() {
+        assert!(OutboundProxyConfig::default().validate().is_ok());
+        assert!(
+            OutboundProxyConfig {
+                mode: OutboundProxyMode::Direct,
+                custom_url: None,
+                no_proxy: Some("localhost,127.0.0.1".into()),
+            }
+            .validate()
+            .is_ok()
+        );
+        for valid_url in [
+            "http://127.0.0.1:7890",
+            "https://proxy.corp.local:8443",
+            "socks5://127.0.0.1:1080",
+            "socks5h://127.0.0.1:1080",
+        ] {
+            assert!(
+                OutboundProxyConfig {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some(valid_url.into()),
+                    no_proxy: None,
+                }
+                .validate()
+                .is_ok(),
+                "expected {valid_url} to validate"
+            );
+        }
+        assert!(
+            OutboundProxyConfig {
+                mode: OutboundProxyMode::Custom,
+                custom_url: Some("   ".into()),
+                no_proxy: None,
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            OutboundProxyConfig {
+                mode: OutboundProxyMode::Custom,
+                custom_url: Some("ftp://127.0.0.1:21".into()),
+                no_proxy: None,
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            OutboundProxyConfig {
+                mode: OutboundProxyMode::Custom,
+                custom_url: Some("http://127.0.0.1:7890\r\nX-Test: 1".into()),
+                no_proxy: None,
+            }
+            .validate()
+            .is_err()
+        );
+    }
+
+    /// Verifies child process environment variable overrides for system, direct, and custom proxy modes.
+    #[test]
+    fn builds_child_proxy_env_overrides() {
+        let system = OutboundProxyConfig::default();
+        assert!(system.child_env_overrides().is_empty());
+
+        let direct = OutboundProxyConfig {
+            mode: OutboundProxyMode::Direct,
+            custom_url: None,
+            no_proxy: None,
+        };
+        let direct_env = direct.child_env_overrides();
+        assert_eq!(direct_env.len(), 6);
+        assert!(direct_env.iter().all(|(_, value)| value.is_none()));
+
+        let custom = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some(" http://127.0.0.1:7890 ".into()),
+            no_proxy: Some(" localhost,127.0.0.1 ".into()),
+        };
+        let custom_env = custom.child_env_overrides();
+        assert!(custom_env.contains(&("HTTPS_PROXY", Some("http://127.0.0.1:7890".into()))));
+        assert!(custom_env.contains(&("NO_PROXY", Some("localhost,127.0.0.1".into()))));
+    }
+
+    /// Verifies shared pool reconfiguration applies normalized settings and restores defaults cleanly.
+    #[test]
+    fn configures_and_restores_shared_http_pool() {
+        let custom = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some(" http://127.0.0.1:7890 ".into()),
+            no_proxy: Some("localhost".into()),
+        };
+        configure_outbound_proxy(custom).expect("valid proxy should apply");
+        assert_eq!(current_outbound_proxy().mode, OutboundProxyMode::Custom);
+        assert_eq!(
+            current_outbound_proxy().custom_url.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        let _ = shared_http_client();
+        let _ = shared_no_redirect_http_client();
+        let _ = shared_loopback_http_client();
+
+        configure_outbound_proxy(OutboundProxyConfig::default()).expect("default should restore");
+        assert_eq!(current_outbound_proxy(), OutboundProxyConfig::default());
+    }
+}

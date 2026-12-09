@@ -40,7 +40,6 @@ const COMMAND_FRAGMENTS: &[&commands::CommandFragment] = &[
 ];
 
 /// Builds the desktop host with the single-instance plugin registered before other plugins.
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(lifecycle::startup::Startup::default())

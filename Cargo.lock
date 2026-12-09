@@ -2968,7 +2968,6 @@ dependencies = [
  "pamu-agent-runtime",
  "pamu-provider-api",
  "reqwest",
- "rfd",
  "serde",
  "serde_json",
  "tauri",
@@ -2981,6 +2980,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3085,6 +3085,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "pamu-provider-api",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",

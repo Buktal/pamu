@@ -5,6 +5,7 @@
 
 pub mod attachments;
 pub mod failure;
+pub mod http;
 pub mod process;
 mod process_tree;
 pub mod session;

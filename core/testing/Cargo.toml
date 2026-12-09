@@ -8,6 +8,6 @@ publish = false
 [dependencies]
 pamu-agent-runtime = { path = "../runtime" }
 pamu-provider-api = { path = "../provider-api" }
-tempfile = "3"
-tokio = { version = "1", features = ["time"] }
-uuid = { version = "1", features = ["v4"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+uuid = { workspace = true }

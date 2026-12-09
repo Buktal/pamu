@@ -37,19 +37,9 @@ impl RemoteUpstream {
         secret_values: Vec<String>,
         is_sse: bool,
         budget: Duration,
-        resolver: &dyn ExternalMcpResolver,
+        _resolver: &dyn ExternalMcpResolver,
     ) -> Result<Self, McpFailureDiagnostic> {
-        let client = reqwest::Client::builder().build().map_err(|err| {
-            make_failure(
-                McpFailureKind::InternalError,
-                McpFailureStage::TransportConnect,
-                format!("Failed to build HTTP client: {err}"),
-                Vec::new(),
-                None,
-                &secret_values,
-                resolver,
-            )
-        })?;
+        let client = pamu_adapter_support::http::shared_http_client();
         let resolved_url = if is_sse {
             discover_sse_post_endpoint(
                 &client,

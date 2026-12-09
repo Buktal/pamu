@@ -3,11 +3,13 @@
  * `core/adapters/claude/bridge`) dependency licenses, enforces an explicit SPDX allowlist, and
  * generates or verifies the root `THIRD-PARTY-NOTICES.md` file deterministically.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+
+import spdxSatisfies from "spdx-satisfies";
 
 export const NOTICES_FILENAME = "THIRD-PARTY-NOTICES.md";
 
@@ -58,57 +60,32 @@ export function normalizeSpdxToken(rawToken) {
   return NORMALIZED_TOKEN_MAP.get(trimmed.toLowerCase()) ?? trimmed;
 }
 
-// Tokenizes an SPDX expression into parentheses, `AND`/`OR` operators (treating Cargo `/` as `OR`), and license IDs.
-function tokenizeSpdxExpression(expression) {
-  const tokens = [];
-  let index = 0;
-  while (index < expression.length) {
-    const ch = expression[index];
-    if (/\s/.test(ch)) {
-      index += 1;
-      continue;
-    }
-    if (ch === "(" || ch === ")") {
-      tokens.push({ kind: ch, value: ch });
-      index += 1;
-      continue;
-    }
-    if (ch === "/") {
-      tokens.push({ kind: "OR", value: "OR" });
-      index += 1;
-      continue;
-    }
-    const start = index;
-    while (index < expression.length && !/[\s()/]/.test(expression[index])) {
-      index += 1;
-    }
-    const word = expression.slice(start, index);
-    if (word === "OR" || word === "AND") {
-      tokens.push({ kind: word, value: word });
-    } else if (word === "WITH" && tokens.length > 0) {
-      // Combine `<id> WITH <exception>` into a single license token.
-      const prev = tokens[tokens.length - 1];
-      while (index < expression.length && /\s/.test(expression[index])) {
-        index += 1;
+// Normalizes Cargo `/` syntax and casing variants inside an SPDX expression.
+function normalizeLicenseExpression(expression) {
+  return expression
+    .split(/(\s+(?:OR|AND)\s+|\s*\/\s*|[()])/)
+    .map((part) => {
+      const trimmed = part.trim();
+      if (
+        !trimmed ||
+        trimmed === "OR" ||
+        trimmed === "AND" ||
+        trimmed === "/" ||
+        trimmed === "(" ||
+        trimmed === ")"
+      ) {
+        return trimmed === "/" ? " OR " : part;
       }
-      const excStart = index;
-      while (index < expression.length && !/[\s()/]/.test(expression[index])) {
-        index += 1;
-      }
-      const exception = expression.slice(excStart, index);
-      if (prev && prev.kind === "ID" && exception) {
-        prev.value = `${prev.value} WITH ${exception}`;
-      } else {
-        tokens.push({ kind: "ID", value: `${word} ${exception}`.trim() });
-      }
-    } else {
-      tokens.push({ kind: "ID", value: word });
-    }
-  }
-  return tokens;
+      return normalizeSpdxToken(part);
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .trim();
 }
 
-// Evaluates a parsed SPDX expression against `allowedSet` (`OR` succeeds if any branch passes; `AND` requires all).
+// Evaluates an SPDX expression against `allowedSet` using `spdx-satisfies`.
 export function isAllowedLicenseExpression(
   expression,
   allowedSet = ALLOWED_SPDX_IDENTIFIERS,
@@ -116,65 +93,13 @@ export function isAllowedLicenseExpression(
   if (typeof expression !== "string" || expression.trim().length === 0) {
     return false;
   }
-  const tokens = tokenizeSpdxExpression(expression.trim());
-  if (tokens.length === 0) return false;
-  const normalizedAllowed = new Set(
-    [...allowedSet].map((id) => id.toLowerCase()),
-  );
-  let pos = 0;
-
-  // Parses `OR`-separated license clauses, succeeding if any branch is permitted.
-  function parseOr() {
-    let left = parseAnd();
-    while (pos < tokens.length && tokens[pos].kind === "OR") {
-      pos += 1;
-      const right = parseAnd();
-      left = left || right;
-    }
-    return left;
+  const normalizedExpression = normalizeLicenseExpression(expression);
+  if (normalizedExpression.length === 0) {
+    return false;
   }
-
-  // Parses `AND`-separated license clauses, requiring every branch to be permitted.
-  function parseAnd() {
-    let left = parsePrimary();
-    while (pos < tokens.length && tokens[pos].kind === "AND") {
-      pos += 1;
-      const right = parsePrimary();
-      left = left && right;
-    }
-    return left;
-  }
-
-  // Parses a single parenthesized group or SPDX license identifier token.
-  function parsePrimary() {
-    const token = tokens[pos];
-    if (!token)
-      throw new Error(`Unexpected end of license expression: ${expression}`);
-    if (token.kind === "(") {
-      pos += 1;
-      const inner = parseOr();
-      if (tokens[pos]?.kind !== ")") {
-        throw new Error(
-          `Unclosed parenthesis in license expression: ${expression}`,
-        );
-      }
-      pos += 1;
-      return inner;
-    }
-    if (token.kind === "ID") {
-      pos += 1;
-      return normalizedAllowed.has(
-        normalizeSpdxToken(token.value).toLowerCase(),
-      );
-    }
-    throw new Error(
-      `Unexpected token "${token.value}" in license expression: ${expression}`,
-    );
-  }
-
+  const normalizedAllowed = [...allowedSet].map((id) => normalizeSpdxToken(id));
   try {
-    const allowed = parseOr();
-    return pos === tokens.length && allowed;
+    return spdxSatisfies(normalizedExpression, normalizedAllowed);
   } catch {
     return false;
   }
@@ -382,27 +307,7 @@ function formatEntryLicense(entry) {
   const exception =
     REVIEWED_PACKAGE_LICENSES[`${entry.ecosystem}:${entry.name}`];
   if (exception) return exception.label;
-  return entry.license
-    .split(/(\s+(?:OR|AND)\s+|\s*\/\s*|[()])/)
-    .map((part) => {
-      const trimmed = part.trim();
-      if (
-        !trimmed ||
-        trimmed === "OR" ||
-        trimmed === "AND" ||
-        trimmed === "/" ||
-        trimmed === "(" ||
-        trimmed === ")"
-      ) {
-        return trimmed === "/" ? " OR " : part;
-      }
-      return normalizeSpdxToken(part);
-    })
-    .join("")
-    .replace(/\s+/g, " ")
-    .replace(/\(\s+/g, "(")
-    .replace(/\s+\)/g, ")")
-    .trim();
+  return normalizeLicenseExpression(entry.license);
 }
 
 // Renders deterministic LF-normalized `THIRD-PARTY-NOTICES.md` content from sorted dependency lists.
@@ -457,10 +362,28 @@ export function renderThirdPartyNotices(rustDeps, jsDeps) {
   return lines.join("\n");
 }
 
+// Runs `cargo deny check licenses` when `cargo-deny` is installed locally or in CI.
+function runCargoDenyLicenses(rootDir) {
+  const probe = spawnSync("cargo", ["deny", "--version"], {
+    cwd: rootDir,
+    stdio: "ignore",
+  });
+  if (probe.error || probe.status !== 0) {
+    return;
+  }
+  execFileSync("cargo", ["deny", "--locked", "check", "licenses"], {
+    cwd: rootDir,
+    stdio: "inherit",
+  });
+}
+
 // Executes `--write` (regenerate notices) or `--check` (policy + drift verification).
 function runCli() {
   const rootDir = process.cwd();
   const mode = process.argv.includes("--write") ? "write" : "check";
+  if (mode === "check") {
+    runCargoDenyLicenses(rootDir);
+  }
   const rustDeps = collectRustProductionDeps(rootDir);
   const jsDeps = collectJsProductionDeps(rootDir);
   const allDeps = [...rustDeps, ...jsDeps];

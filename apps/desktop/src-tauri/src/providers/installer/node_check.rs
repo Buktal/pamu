@@ -135,12 +135,12 @@ pub fn evaluate_node_requirement(
 async fn fetch_latest_engines_node(package: &str) -> Option<(Option<String>, String)> {
     let encoded_pkg = package.replace('/', "%2f");
     let url = format!("https://registry.npmjs.org/{encoded_pkg}/latest");
-    let client = reqwest::Client::builder()
+    let response = pamu_adapter_support::http::shared_http_client()
+        .get(url)
         .timeout(REGISTRY_TIMEOUT)
-        .user_agent("pamu-desktop-installer")
-        .build()
+        .send()
+        .await
         .ok()?;
-    let response = client.get(url).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }

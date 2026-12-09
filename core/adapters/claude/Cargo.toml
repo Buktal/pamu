@@ -7,13 +7,13 @@ publish = false
 [dependencies]
 pamu-adapter-support = { path = "../support" }
 pamu-provider-api = { path = "../../provider-api" }
-dunce = "1"
-serde_json = "1"
-tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+dunce = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
 pamu-agent-runtime = { path = "../../runtime" }
 pamu-runtime-testing = { path = "../../testing" }
-tempfile = "3"
-tokio = { version = "1", features = ["macros", "process", "rt", "sync", "time"] }
-uuid = { version = "1", features = ["v4"] }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
+uuid = { workspace = true }

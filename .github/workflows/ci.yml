@@ -81,8 +81,13 @@ jobs:
         run: |
           bun run build:contracts
           git diff --exit-code -- packages/contracts
+      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-deny
       - name: Check third-party licenses and notices
-        run: bun run check:licenses
+        run: |
+          cargo deny --locked check licenses
+          bun run check:licenses
       - name: Check Rust lints
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 

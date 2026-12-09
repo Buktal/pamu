@@ -465,17 +465,28 @@ fn spawn_worktree_creation_progress_forwarder(app: AppHandle, worktrees: Managed
     });
 }
 
-/// Uses the dialog plugin's native backend when an AppHandle could not be built.
+/// Presents a last-resort native failure summary when an `AppHandle` could not be constructed.
 pub fn show_host_initialization_failure() -> ! {
     let id = Uuid::new_v4();
     let message =
         diagnostics::numbered_message("阶段：初始化桌面宿主\n无法初始化 Pamu 桌面宿主", id);
     eprintln!("{message}");
-    rfd::MessageDialog::new()
-        .set_title("Pamu 启动失败")
-        .set_description(message)
-        .set_level(rfd::MessageLevel::Error)
-        .show();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+
+        let title: Vec<u16> = "Pamu 启动失败\0".encode_utf16().collect();
+        let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: Both pointers reference valid null-terminated UTF-16 buffers for the call duration.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                body.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
     std::process::exit(1);
 }
 
