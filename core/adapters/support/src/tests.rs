@@ -1,0 +1,479 @@
+//! Unit tests for shared adapter failure sanitization, process spawning, process trees, and tool helpers.
+
+mod failure {
+    use pamu_provider_api::FailureCategory;
+
+    use crate::failure::*;
+
+    /// Verifies HTTP status, structured codes, and message fallbacks classify accurately.
+    #[test]
+    fn classifies_http_codes_and_messages() {
+        assert_eq!(
+            classify_provider_failure(None, Some(401), "Unauthorized"),
+            (FailureCategory::Auth, false)
+        );
+        assert_eq!(
+            classify_provider_failure(None, Some(429), "Too many requests"),
+            (FailureCategory::RateLimit, true)
+        );
+        assert_eq!(
+            classify_provider_failure(Some("usageLimitExceeded"), None, "Usage limit"),
+            (FailureCategory::RateLimit, true)
+        );
+        assert_eq!(
+            classify_provider_failure(Some("-32000"), None, "Authentication required"),
+            (FailureCategory::Auth, false)
+        );
+        assert_eq!(
+            classify_provider_failure(Some("-32603"), None, "Internal error"),
+            (FailureCategory::Internal, false)
+        );
+        assert_eq!(
+            classify_provider_failure(Some("contextWindowExceeded"), None, "Too long"),
+            (FailureCategory::Provider, false)
+        );
+        assert_eq!(
+            classify_provider_failure(None, None, "ECONNRESET while streaming"),
+            (FailureCategory::Network, true)
+        );
+        assert_eq!(
+            classify_provider_failure(None, None, ""),
+            (FailureCategory::Unknown, true)
+        );
+    }
+
+    /// Verifies `build_provider_failure` suppresses redundant detail matching the summary.
+    #[test]
+    fn builds_failure_payload_without_duplicate_detail() {
+        let same = build_provider_failure(
+            Some("rate_limit".into()),
+            Some(429),
+            "Rate limited",
+            Some("Rate limited".into()),
+        );
+        assert_eq!(same.category, FailureCategory::RateLimit);
+        assert!(same.retryable);
+        assert_eq!(same.code.as_deref(), Some("rate_limit"));
+        assert_eq!(same.detail, None);
+
+        let distinct = build_provider_failure(
+            Some("server_error".into()),
+            Some(500),
+            "Upstream failure",
+            Some("HTTP 500 internal server error".into()),
+        );
+        assert_eq!(distinct.category, FailureCategory::Provider);
+        assert!(distinct.retryable);
+        assert_eq!(
+            distinct.detail.as_deref(),
+            Some("HTTP 500 internal server error")
+        );
+    }
+}
+
+mod process {
+    use std::path::{Path, PathBuf};
+
+    use pamu_provider_api::ProviderUnavailableKind;
+
+    use crate::process::*;
+
+    /// Verifies typed CLI resolution failures carry the structured unavailability kinds
+    /// matching their formatted messages.
+    #[test]
+    fn resolve_failures_carry_structured_unavailable_kinds() {
+        // A configured-but-missing executable classifies as `ExecutableNotFound`.
+        let missing = resolve_executable(
+            "claude",
+            Some(Path::new(r"Z:\definitely-missing\claude.exe")),
+            |_| None,
+        )
+        .unwrap_err();
+        assert_eq!(missing.kind, ProviderUnavailableKind::ExecutableNotFound);
+        assert!(missing.message.contains("找不到可执行的 claude"));
+
+        // A `PATH` lookup miss for an unset override classifies as `NotOnPath`.
+        let not_on_path = resolve_executable("pamu-no-such-cli-xyz", None, |_| None).unwrap_err();
+        assert_eq!(not_on_path.kind, ProviderUnavailableKind::NotOnPath);
+        assert!(not_on_path.message.contains("在 PATH 中找不到"));
+    }
+
+    /// Verifies spawn launch failures classify as `LaunchFailed` with the readable message.
+    #[tokio::test]
+    async fn launch_failures_carry_launch_failed_kind() {
+        let error = read_version(
+            command(Path::new(r"Z:\definitely-missing-tool.exe")),
+            "Tool",
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind, ProviderUnavailableKind::LaunchFailed);
+        assert!(error.message.contains("无法启动"));
+    }
+
+    /// Verifies pasted paths strip surrounding whitespace and one matching quote pair.
+    #[test]
+    fn sanitizes_quoted_and_blank_paths() {
+        assert_eq!(sanitize_configured_path(None), None);
+        assert_eq!(sanitize_configured_path(Some(Path::new("   "))), None);
+        assert_eq!(
+            sanitize_configured_path(Some(Path::new(r#"  "C:\Tools\agy.exe"  "#))),
+            Some(PathBuf::from(r#"C:\Tools\agy.exe"#))
+        );
+        assert_eq!(
+            sanitize_configured_path(Some(Path::new("'/usr/local/bin/claude'"))),
+            Some(PathBuf::from("/usr/local/bin/claude"))
+        );
+    }
+
+    /// Verifies Windows `.cmd`/`.bat` shim parsing handles both `%dp0%\...` and `%~dp0...` formats.
+    #[test]
+    fn parses_npm_cmd_shim_target() {
+        let dir = Path::new("/npm");
+        let shim = dir.join("agy.cmd");
+        let text =
+            "@ECHO off\r\n\"%dp0%\\node.exe\"  \"%dp0%\\node_modules\\agy\\bin\\agy.js\" %*\r\n";
+        assert_eq!(
+            parse_cmd_shim_target(text, &shim),
+            Some(dir.join(r"node_modules\agy\bin\agy.js"))
+        );
+        let direct_bat = "@ECHO off\r\n\"%~dp0agy.exe\" %*\r\n";
+        assert_eq!(
+            parse_cmd_shim_target(direct_bat, &shim),
+            Some(dir.join("agy.exe"))
+        );
+    }
+}
+
+mod process_tree {
+    use std::{
+        process::Stdio,
+        sync::{Arc, OnceLock, atomic::AtomicBool},
+        time::Duration,
+    };
+
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    use crate::process;
+    use crate::process_tree::*;
+
+    // Serializes tests that interact with the process-wide managed-process registry so bulk
+    // reclamation never terminates another concurrent test's live child process.
+    fn global_registry_test_lock() -> &'static tokio::sync::Mutex<()> {
+        static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+    }
+
+    // Verifies the process registry accepts up to MAX_MANAGED_PROCESSES, rejects overflow, and reclaims pruned slots.
+    #[test]
+    fn registry_enforces_upper_bound_and_prunes_reaped_entries() {
+        let mut registry = ProcessRegistry::default();
+        let mut owners = Vec::with_capacity(MAX_MANAGED_PROCESSES);
+
+        for _ in 0..MAX_MANAGED_PROCESSES {
+            let owner = Arc::new(ProcessOwner {
+                reaped: AtomicBool::new(false),
+                platform: PlatformOwner::empty_for_test(),
+            });
+            let id = registry.register(Arc::clone(&owner)).unwrap();
+            owners.push((id, owner));
+        }
+
+        let overflow_owner = Arc::new(ProcessOwner {
+            reaped: AtomicBool::new(false),
+            platform: PlatformOwner::empty_for_test(),
+        });
+        assert!(registry.register(Arc::clone(&overflow_owner)).is_err());
+
+        owners[0].1.mark_reaped();
+        assert!(registry.register(overflow_owner).is_ok());
+        assert_eq!(registry.entries.len(), MAX_MANAGED_PROCESSES);
+    }
+
+    // Checks whether an OS process with the given PID is currently alive.
+    fn is_pid_alive(pid: u32) -> bool {
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::{
+                Foundation::{CloseHandle, STILL_ACTIVE},
+                System::Threading::{
+                    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+                },
+            };
+            // SAFETY: Standard Win32 query handle opened and closed within this helper.
+            unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if handle.is_null() {
+                    return false;
+                }
+                let mut exit_code: u32 = 0;
+                let ok = GetExitCodeProcess(handle, &raw mut exit_code) != 0;
+                CloseHandle(handle);
+                ok && exit_code == STILL_ACTIVE as u32
+            }
+        }
+        #[cfg(unix)]
+        {
+            // SAFETY: Signal 0 only tests process existence without delivering a signal.
+            unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+        }
+    }
+
+    // Verifies reclaiming managed processes kills both the direct child and its grandchild while leaving external processes untouched.
+    #[tokio::test]
+    async fn reclaims_managed_child_and_grandchild_without_touching_external_process() {
+        let _registry_lock = global_registry_test_lock().lock().await;
+        let Ok(node) = process::resolve_executable("node", None, process::native_entry) else {
+            return;
+        };
+
+        // Spawn an independent external process NOT managed by ManagedChild.
+        let mut external_cmd = process::command(&node);
+        external_cmd
+            .args(["-e", "setInterval(() => {}, 10000);"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut external_child = external_cmd.spawn().unwrap();
+        let external_pid = external_child.id().unwrap();
+
+        // Spawn a managed child that immediately spawns a sleeping grandchild and prints its PID.
+        let script = r#"
+const { spawn } = require("node:child_process");
+const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 10000);"], { stdio: "ignore" });
+console.log(String(grand.pid));
+setInterval(() => {}, 10000);
+"#;
+        let mut managed_cmd = process::command(&node);
+        managed_cmd
+            .args(["-e", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut managed = ManagedChild::spawn(managed_cmd).unwrap();
+        let managed_pid = managed.id().unwrap();
+        let stdout = managed.take_stdout().unwrap();
+        let mut lines = BufReader::new(stdout).lines();
+        let grandchild_pid: u32 = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .expect("timed out waiting for grandchild pid")
+            .expect("failed reading grandchild pid from child stdout")
+            .expect("child closed stdout before printing grandchild pid")
+            .trim()
+            .parse()
+            .unwrap();
+
+        assert!(is_pid_alive(managed_pid));
+        assert!(is_pid_alive(grandchild_pid));
+        assert!(is_pid_alive(external_pid));
+
+        let reclaimed = reclaim_all_managed_processes();
+        assert!(reclaimed >= 1);
+
+        // Wait briefly for OS termination to complete on both managed child and grandchild.
+        let _ = tokio::time::timeout(Duration::from_secs(3), managed.wait()).await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while is_pid_alive(grandchild_pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+
+        assert!(
+            !is_pid_alive(managed_pid),
+            "managed child {managed_pid} should be terminated"
+        );
+        assert!(
+            !is_pid_alive(grandchild_pid),
+            "managed grandchild {grandchild_pid} should be terminated"
+        );
+        assert!(
+            is_pid_alive(external_pid),
+            "unowned external process {external_pid} must not be terminated"
+        );
+
+        let _ = external_child.kill().await;
+        let _ = external_child.wait().await;
+    }
+
+    // Verifies ManagedProcessGuard::attach_pid reclaims an externally spawned child and its grandchild via the global registry.
+    #[tokio::test]
+    async fn managed_process_guard_attaches_pid_and_reclaims_subtree() {
+        let _registry_lock = global_registry_test_lock().lock().await;
+        let Ok(node) = process::resolve_executable("node", None, process::native_entry) else {
+            return;
+        };
+
+        let script = r#"
+const { spawn } = require("node:child_process");
+const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 10000);"], { stdio: "ignore" });
+console.log(String(grand.pid));
+setInterval(() => {}, 10000);
+"#;
+        let mut cmd = process::command(&node);
+        cmd.args(["-e", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        cmd.process_group(0);
+
+        let mut child = cmd.spawn().unwrap();
+        let child_pid = child.id().unwrap();
+        let guard = ManagedProcessGuard::attach_pid(child_pid).unwrap();
+
+        let stdout = child.stdout.take().unwrap();
+        let mut lines = BufReader::new(stdout).lines();
+        let grandchild_pid: u32 = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .expect("timed out waiting for grandchild pid")
+            .expect("failed reading grandchild pid from child stdout")
+            .expect("child closed stdout before printing grandchild pid")
+            .trim()
+            .parse()
+            .unwrap();
+
+        assert!(is_pid_alive(child_pid));
+        assert!(is_pid_alive(grandchild_pid));
+
+        assert!(guard.terminate_tree());
+        let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+        guard.mark_reaped();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while is_pid_alive(grandchild_pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!is_pid_alive(child_pid));
+        assert!(!is_pid_alive(grandchild_pid));
+    }
+}
+
+mod tools {
+    use pamu_provider_api::ToolKind;
+
+    use crate::tools::*;
+
+    /// Verifies that representative tools from all three providers map into the 7 `ToolKind` values.
+    #[test]
+    fn classifies_all_seven_tool_kinds_consistently() {
+        for name in [
+            "Bash",
+            "shell",
+            "execute_command",
+            "commandExecution",
+            "terminal",
+            "run_command",
+        ] {
+            assert_eq!(
+                classify_tool_kind(name),
+                ToolKind::Command,
+                "failed on {name}"
+            );
+        }
+        for name in ["Read", "View", "NotebookRead", "file_read", "read_file"] {
+            assert_eq!(
+                classify_tool_kind(name),
+                ToolKind::FileRead,
+                "failed on {name}"
+            );
+        }
+        for name in [
+            "Edit",
+            "Write",
+            "MultiEdit",
+            "NotebookEdit",
+            "fileChange",
+            "apply_patch",
+            "write_file",
+            "edit_file",
+            "delete",
+            "move",
+        ] {
+            assert_eq!(
+                classify_tool_kind(name),
+                ToolKind::FileChange,
+                "failed on {name}"
+            );
+        }
+        for name in [
+            "Grep",
+            "Glob",
+            "LS",
+            "Find",
+            "Ripgrep",
+            "search",
+            "find_files",
+            "list_dir",
+        ] {
+            assert_eq!(
+                classify_tool_kind(name),
+                ToolKind::Search,
+                "failed on {name}"
+            );
+        }
+        for name in [
+            "WebSearch",
+            "WebFetch",
+            "webSearch",
+            "fetch",
+            "fetch_url",
+            "search_web",
+        ] {
+            assert_eq!(classify_tool_kind(name), ToolKind::Web, "failed on {name}");
+        }
+        for name in [
+            "mcp__github__search_code",
+            "mcp_t3_read",
+            "mcpToolCall",
+            "call_mcp_tool",
+        ] {
+            assert_eq!(classify_tool_kind(name), ToolKind::Mcp, "failed on {name}");
+        }
+        for name in [
+            "Agent",
+            "Task",
+            "TodoWrite",
+            "Skill",
+            "think",
+            "switch_mode",
+            "unknown_tool",
+            "",
+        ] {
+            assert_eq!(
+                classify_tool_kind(name),
+                ToolKind::Other,
+                "failed on {name}"
+            );
+        }
+    }
+
+    /// Verifies hint resolution prefers MCP and specific tool names over generic protocol kinds.
+    #[test]
+    fn resolves_kind_with_name_and_protocol_hint() {
+        assert_eq!(
+            classify_tool_kind_with_hint(Some("mcp__linear__list_issues"), Some("execute")),
+            ToolKind::Mcp
+        );
+        assert_eq!(
+            classify_tool_kind_with_hint(Some("custom_tool"), Some("execute")),
+            ToolKind::Command
+        );
+        assert_eq!(
+            classify_tool_kind_with_hint(Some("read_file"), Some("other")),
+            ToolKind::FileRead
+        );
+        assert_eq!(
+            classify_tool_kind_with_hint(None, Some("fetch")),
+            ToolKind::Web
+        );
+    }
+
+    /// Verifies single-line title compaction collapses newlines and appends an ellipsis past the cap.
+    #[test]
+    fn compacts_multiline_and_long_titles() {
+        assert_eq!(compact_title("echo\n  hello\tworld"), "echo hello world");
+        let long = "a".repeat(MAX_TITLE_CHARS + 10);
+        let compacted = compact_title(&long);
+        assert!(compacted.ends_with("..."));
+        assert_eq!(compacted.chars().count(), MAX_TITLE_CHARS + 3);
+    }
+}

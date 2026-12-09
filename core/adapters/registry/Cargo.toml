@@ -1,0 +1,22 @@
+[package]
+name = "pamu-adapters"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Built-in adapter assembly crate: centralizes provider selection and ACP launch declarations; the host only supplies resource paths.
+[dependencies]
+pamu-adapter-acp = { path = "../acp" }
+pamu-adapter-antigravity = { path = "../antigravity" }
+pamu-adapter-claude = { path = "../claude" }
+pamu-adapter-codex = { path = "../codex" }
+pamu-adapter-opencode = { path = "../opencode" }
+pamu-adapter-pi = { path = "../pi" }
+pamu-adapter-support = { path = "../support" }
+pamu-provider-api = { path = "../../provider-api" }
+
+[dev-dependencies]
+pamu-agent-runtime = { path = "../../runtime" }
+pamu-runtime-testing = { path = "../../testing" }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }

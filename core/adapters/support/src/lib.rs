@@ -1,0 +1,16 @@
+//! Shared process supervision and adapter support: CLI discovery and OS-verified process-tree
+//! reclamation (`process`), session sharing helpers (`session`), turn state machine skeleton
+//! (`turn`), unified tool classification (`tools`), and structured provider failure classification
+//! (`failure`).
+
+pub mod attachments;
+pub mod failure;
+pub mod process;
+mod process_tree;
+pub mod session;
+pub mod sessions;
+pub mod tools;
+pub mod turn;
+
+#[cfg(test)]
+mod tests;
