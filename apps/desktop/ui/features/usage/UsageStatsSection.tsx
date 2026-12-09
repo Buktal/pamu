@@ -1,0 +1,408 @@
+/**
+ * Stateful container for Settings -> Data & Stats -> Usage Stats.
+ * Uses `@tanstack/react-query` for dashboard & runtime-status queries, manages origin filtering,
+ * date range, dual tabs (`app-usage | runtime-status`), pricing sync, external CLI scanning,
+ * instance re-probing, and `ConfirmDialog` + `useModalScope`-protected local usage reset.
+ */
+import type {
+  ExternalScanStatus,
+  PricingSyncStatus,
+  UsageDateRange,
+  UsageOriginFilter,
+} from "@pamu/contracts";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw, ScanSearch } from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { probeProviderInstance } from "@/agent/client";
+import {
+  getRuntimeStatus,
+  getUsageDashboard,
+  resetUsageStats,
+  scanExternalUsage,
+  syncModelPricing,
+} from "@/agent/usage";
+import { Button } from "@/components/Button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { cn } from "@/lib/utils";
+import {
+  type UsageSettingsTab,
+  useModalScope,
+  useNavigationStore,
+} from "@/state";
+import { AppUsageBody } from "./AppUsageBody";
+import { RuntimeStatusBody } from "./RuntimeStatusBody";
+
+const ORIGIN_OPTIONS: readonly {
+  value: UsageOriginFilter;
+  labelKey: "usage.originAll" | "usage.originPamu" | "usage.originExternal";
+}[] = [
+  { value: "all", labelKey: "usage.originAll" },
+  { value: "pamu", labelKey: "usage.originPamu" },
+  { value: "external_cli", labelKey: "usage.originExternal" },
+];
+
+// Renders the header title, action buttons (external scan + pricing sync), and sync status pills.
+function UsageStatsHeader({
+  scanningExternal,
+  syncingPricing,
+  pricingStatus,
+  scanStatus,
+  onScanExternal,
+  onSyncPricing,
+}: {
+  scanningExternal: boolean;
+  syncingPricing: boolean;
+  pricingStatus?: PricingSyncStatus;
+  scanStatus?: ExternalScanStatus;
+  onScanExternal: () => void;
+  onSyncPricing: () => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+            {t("usage.pageTitle")}
+          </h1>
+          <p className="text-ui-sm text-muted-foreground">
+            {t("usage.pageDescription")}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={scanningExternal}
+            onClick={onScanExternal}
+          >
+            <ScanSearch data-icon="inline-start" />
+            {scanningExternal
+              ? t("usage.scanningExternal")
+              : t("usage.refreshScan")}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={syncingPricing}
+            onClick={onSyncPricing}
+          >
+            <RefreshCw
+              data-icon="inline-start"
+              className={cn(syncingPricing && "animate-spin")}
+            />
+            {syncingPricing
+              ? t("usage.syncingPricing")
+              : t("usage.syncPricing")}
+          </Button>
+        </div>
+      </div>
+
+      {(pricingStatus || scanStatus) && (
+        <div className="flex flex-wrap items-center gap-2 text-ui-xs text-muted-foreground">
+          {pricingStatus && (
+            <span className="rounded-full bg-surface px-2.5 py-1">
+              {pricingStatus.modelCount > 0
+                ? t("usage.pricingSyncedModels", {
+                    count: pricingStatus.modelCount,
+                  })
+                : t("usage.pricingUnsynced")}
+              {pricingStatus.usingCachedFallback
+                ? ` · ${t("usage.pricingCachedFallback")}`
+                : ""}
+            </span>
+          )}
+          {scanStatus?.abortedFailClosed && (
+            <span className="rounded-full bg-destructive-surface px-2.5 py-1 text-destructive-surface-foreground">
+              {t("usage.scanFailClosed")}
+            </span>
+          )}
+          {scanStatus &&
+            !scanStatus.abortedFailClosed &&
+            scanStatus.lastScannedAtMs && (
+              <span className="rounded-full bg-surface px-2.5 py-1">
+                {t("usage.scanSummary", {
+                  imported: scanStatus.importedRecords,
+                })}
+              </span>
+            )}
+        </div>
+      )}
+    </>
+  );
+}
+
+// Renders the dual-view tab bar (`App Usage` / `Runtime Status`) and single-dataset origin filter.
+function UsageTabToolbar({
+  activeTab,
+  originFilter,
+  onTabChange,
+  onOriginChange,
+}: {
+  activeTab: UsageSettingsTab;
+  originFilter: UsageOriginFilter;
+  onTabChange: (tab: UsageSettingsTab) => void;
+  onOriginChange: (origin: UsageOriginFilter) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
+      <div
+        className="inline-flex items-center gap-1 rounded-lg bg-surface p-1"
+        role="tablist"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "app-usage"}
+          onClick={() => onTabChange("app-usage")}
+          className={cn(
+            "rounded-md px-3 py-1.5 text-ui-control font-medium transition-colors",
+            activeTab === "app-usage"
+              ? "bg-panel text-foreground shadow-xs"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {t("usage.tabAppUsage")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "runtime-status"}
+          onClick={() => onTabChange("runtime-status")}
+          className={cn(
+            "rounded-md px-3 py-1.5 text-ui-control font-medium transition-colors",
+            activeTab === "runtime-status"
+              ? "bg-panel text-foreground shadow-xs"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {t("usage.tabRuntimeStatus")}
+        </button>
+      </div>
+
+      {activeTab === "app-usage" && (
+        <fieldset
+          className="inline-flex items-center gap-1 rounded-lg bg-surface p-1"
+          aria-label={t("usage.colOrigin")}
+        >
+          {ORIGIN_OPTIONS.map((opt) => {
+            const active = originFilter === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onOriginChange(opt.value)}
+                className={cn(
+                  "rounded-md px-2.5 py-1 text-ui-xs font-medium transition-colors",
+                  active
+                    ? "bg-panel text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {t(opt.labelKey)}
+              </button>
+            );
+          })}
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
+// Top-level Settings -> Usage Stats section wiring react-query and backend IPC commands to AppUsageBody & RuntimeStatusBody.
+export function UsageStatsSection() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const activeTab = useNavigationStore((s) => s.usageSettingsTab);
+  const setUsageSettingsTab = useNavigationStore((s) => s.setUsageSettingsTab);
+  const selectThread = useNavigationStore((s) => s.selectThread);
+  const openProviderSettings = useNavigationStore(
+    (s) => s.openProviderSettings,
+  );
+
+  const [originFilter, setOriginFilter] = useState<UsageOriginFilter>("all");
+  const [dateRange, setDateRange] = useState<UsageDateRange>("30d");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [syncingPricing, setSyncingPricing] = useState(false);
+  const [scanningExternal, setScanningExternal] = useState(false);
+  const [probingInstanceId, setProbingInstanceId] = useState<string | null>(
+    null,
+  );
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  useModalScope("usage-reset-confirm", resetDialogOpen);
+
+  const dashboardQuery = useQuery({
+    queryKey: ["usage", "dashboard", originFilter, dateRange],
+    queryFn: () => getUsageDashboard({ originFilter, dateRange }),
+  });
+  const runtimeStatusQuery = useQuery({
+    queryKey: ["usage", "runtime-status"],
+    queryFn: () => getRuntimeStatus(),
+  });
+
+  const invalidateAllUsage = async () => {
+    await queryClient.invalidateQueries({ queryKey: ["usage"] });
+  };
+
+  const handleSyncPricing = async () => {
+    setSyncingPricing(true);
+    setActionError(null);
+    try {
+      await syncModelPricing();
+      await invalidateAllUsage();
+    } catch {
+      setActionError(t("usage.actionError"));
+    } finally {
+      setSyncingPricing(false);
+    }
+  };
+
+  const handleScanExternal = async () => {
+    setScanningExternal(true);
+    setActionError(null);
+    try {
+      await scanExternalUsage();
+      await invalidateAllUsage();
+    } catch {
+      setActionError(t("usage.actionError"));
+    } finally {
+      setScanningExternal(false);
+    }
+  };
+
+  const handleReprobe = async (instanceId: string) => {
+    setProbingInstanceId(instanceId);
+    setActionError(null);
+    try {
+      await probeProviderInstance(instanceId);
+      await queryClient.invalidateQueries({
+        queryKey: ["usage", "runtime-status"],
+      });
+    } catch {
+      setActionError(t("usage.actionError"));
+    } finally {
+      setProbingInstanceId(null);
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    setResetting(true);
+    setActionError(null);
+    try {
+      await resetUsageStats();
+      setResetDialogOpen(false);
+      await invalidateAllUsage();
+    } catch {
+      setActionError(t("usage.actionError"));
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  const dashboard = dashboardQuery.data ?? null;
+  const runtimeStatus = runtimeStatusQuery.data ?? null;
+  const queryError =
+    dashboardQuery.isError || runtimeStatusQuery.isError
+      ? t("usage.loadError")
+      : null;
+  const loading = dashboardQuery.isLoading || runtimeStatusQuery.isLoading;
+
+  return (
+    <div className="flex flex-col gap-5">
+      <UsageStatsHeader
+        scanningExternal={scanningExternal}
+        syncingPricing={syncingPricing}
+        pricingStatus={dashboard?.pricingStatus ?? runtimeStatus?.pricingStatus}
+        scanStatus={dashboard?.scanStatus ?? runtimeStatus?.scanStatus}
+        onScanExternal={() => void handleScanExternal()}
+        onSyncPricing={() => void handleSyncPricing()}
+      />
+
+      <UsageTabToolbar
+        activeTab={activeTab}
+        originFilter={originFilter}
+        onTabChange={setUsageSettingsTab}
+        onOriginChange={setOriginFilter}
+      />
+
+      {actionError && (
+        <div className="rounded-xl border border-destructive bg-destructive-surface px-4 py-2.5 text-ui-sm text-destructive-surface-foreground">
+          {actionError}
+        </div>
+      )}
+
+      {queryError ? (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel p-4 text-ui-sm text-destructive">
+          <span>{queryError}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void invalidateAllUsage()}
+          >
+            {t("usage.retry")}
+          </Button>
+        </div>
+      ) : loading && !dashboard && !runtimeStatus ? (
+        <div className="rounded-xl border border-border-subtle bg-panel p-8 text-center text-ui-sm text-muted-foreground">
+          {t("usage.loading")}
+        </div>
+      ) : activeTab === "app-usage" && dashboard ? (
+        <AppUsageBody
+          snapshot={dashboard}
+          dateRange={dateRange}
+          onDateRangeChange={setDateRange}
+          onOpenThread={(threadId) => selectThread(threadId)}
+          onRequestReset={() => setResetDialogOpen(true)}
+        />
+      ) : activeTab === "runtime-status" && runtimeStatus ? (
+        <RuntimeStatusBody
+          snapshot={runtimeStatus}
+          probingInstanceId={probingInstanceId}
+          onReprobe={(id) => void handleReprobe(id)}
+          onOpenMarketplace={(id) => openProviderSettings(id)}
+        />
+      ) : null}
+
+      <ConfirmDialog
+        open={resetDialogOpen}
+        onOpenChange={setResetDialogOpen}
+        tone="destructive"
+        busy={resetting}
+        locked={resetting}
+        title={t("usage.resetDialogTitle")}
+        description={t("usage.resetDialogDescription")}
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={resetting}
+              onClick={() => setResetDialogOpen(false)}
+            >
+              {t("usage.resetCancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={resetting}
+              onClick={() => void handleConfirmReset()}
+            >
+              {resetting ? t("usage.resetting") : t("usage.resetConfirm")}
+            </Button>
+          </>
+        }
+      />
+    </div>
+  );
+}
