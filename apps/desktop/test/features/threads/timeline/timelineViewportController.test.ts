@@ -33,7 +33,6 @@ function makeTurn(
     ordinal: 1,
     instanceId: null,
     provider: null,
-    bindingId: null,
     prompt,
     response,
     status,

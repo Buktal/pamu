@@ -322,7 +322,6 @@ impl AgentRuntime {
                 write_leases: WriteLeaseRegistry::default(),
                 compactions: CompactionRegistry::default(),
                 pending_handoffs: HashMap::new(),
-                in_flight_native_handoffs: HashMap::new(),
                 catalog_cache: ProviderCatalogCache::new(options.catalog),
                 extensions_discovery_cache: HashMap::new(),
                 thread_seqs: HashMap::new(),

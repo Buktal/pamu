@@ -117,7 +117,7 @@ describe("provider switch & transparent handoff UI", () => {
     expect(instancesHtml).toContain("Codex Local");
   });
 
-  test("SwitchStrip and PendingHandoffPreviewDivider display route, strategy, toggle, undo, and active subagent warning", () => {
+  test("SwitchStrip and PendingHandoffPreviewDivider display route, strategy, toggle, and undo", () => {
     const draft: PendingProviderSwitchDraft = {
       targetInstanceId: "codex-a",
       targetDisplayName: "Codex Local",
@@ -133,8 +133,6 @@ describe("provider switch & transparent handoff UI", () => {
         toInstanceId: "codex-a",
         toProvider: "codex",
         strategy: "full_summary",
-        willReuseExistingBinding: false,
-        activeSubagentCount: 2,
         estimatedCarriedTurns: 5,
         estimatedOmittedTurns: 3,
         sameContinuationIdentity: false,
@@ -143,7 +141,6 @@ describe("provider switch & transparent handoff UI", () => {
       previewError: null,
       committing: false,
       commitError: null,
-      subagentConfirmOpen: false,
     };
 
     const stripHtml = renderWithI18n(
@@ -160,7 +157,6 @@ describe("provider switch & transparent handoff UI", () => {
     expect(stripHtml).toContain("gpt-5-codex");
     expect(stripHtml).toContain('data-testid="switch-strip-carry-toggle"');
     expect(stripHtml).toContain('data-testid="switch-strip-undo"');
-    expect(stripHtml).toContain('data-testid="switch-strip-subagent-warning"');
     expect(stripHtml).toContain("5");
     expect(stripHtml).toContain("3");
 
@@ -185,7 +181,7 @@ describe("provider switch & transparent handoff UI", () => {
     expect(previewHtml).toContain("Claude Work → Codex Local");
   });
 
-  test("HandoffDividerBody renders route, strategy, delivery badge, and expandable verbatim handoff text", () => {
+  test("HandoffDividerBody renders route, strategy, and expandable verbatim handoff text", () => {
     const record: ThreadContextHandoffRecord = {
       id: "h-1",
       threadId: "t-1",
@@ -197,8 +193,7 @@ describe("provider switch & transparent handoff UI", () => {
       toProvider: "codex",
       toModelId: "gpt-5-codex",
       strategy: "full_summary",
-      deliveryMode: "native_inject",
-      deliveryStatus: "injected",
+      status: "delivered",
       carriedTurnCount: 4,
       omittedTurnCount: 1,
       carriedText:
@@ -218,7 +213,6 @@ describe("provider switch & transparent handoff UI", () => {
           toInstanceId: "codex-a",
           toProvider: "codex",
           strategy: "full_summary",
-          deliveryMode: "native_inject",
           carriedTurnCount: 4,
           omittedTurnCount: 1,
           createdAt: 100,
@@ -232,7 +226,6 @@ describe("provider switch & transparent handoff UI", () => {
     );
     expect(html).toContain('data-testid="handoff-divider"');
     expect(html).toContain("claude-a → codex-a");
-    expect(html).toContain("原生注入");
     expect(html).toContain('data-testid="handoff-verbatim-panel"');
     expect(html).toContain("Build session ops");
   });
@@ -243,7 +236,6 @@ describe("provider switch & transparent handoff UI", () => {
       targetInstanceId: string;
     }> = [];
     const commitCalls: Array<{
-      forceCancelSubagents: boolean;
       targetModelId?: string | null;
     }> = [];
 
@@ -261,8 +253,6 @@ describe("provider switch & transparent handoff UI", () => {
             toInstanceId: req.targetInstanceId,
             toProvider: "codex",
             strategy: req.carryContext ? "full_summary" : "fresh_start",
-            willReuseExistingBinding: false,
-            activeSubagentCount: 1,
             estimatedCarriedTurns: req.carryContext ? 3 : 0,
             estimatedOmittedTurns: 0,
             sameContinuationIdentity: false,
@@ -271,7 +261,6 @@ describe("provider switch & transparent handoff UI", () => {
         },
         commitProviderSwitch: async (req) => {
           commitCalls.push({
-            forceCancelSubagents: req.forceCancelSubagents,
             targetModelId: req.targetModelId,
           });
           return {
@@ -296,8 +285,6 @@ describe("provider switch & transparent handoff UI", () => {
               title: "Switched",
               titleLocked: false,
               nativeSession: null,
-              activeBindingId: null,
-              bindingCount: 1,
               forkedFromThreadId: null,
               forkedFromTurnId: null,
               forkedFromTurnOrdinal: null,
@@ -315,7 +302,6 @@ describe("provider switch & transparent handoff UI", () => {
               createdAt: 1,
               updatedAt: 2,
             },
-            binding: null,
             handoff: null,
           } satisfies CommitProviderSwitchResult;
         },
@@ -347,13 +333,9 @@ describe("provider switch & transparent handoff UI", () => {
         modelId: "gpt-5-codex",
         reasoningEffort: "high",
       });
-      await useProviderSwitchStore
-        .getState()
-        .commitSwitch("thread-1", { forceCancelSubagents: true });
+      await useProviderSwitchStore.getState().commitSwitch("thread-1");
 
-      expect(commitCalls).toEqual([
-        { forceCancelSubagents: true, targetModelId: "gpt-5-codex" },
-      ]);
+      expect(commitCalls).toEqual([{ targetModelId: "gpt-5-codex" }]);
       expect(
         useProviderSwitchStore.getState().draftsByThread["thread-1"],
       ).toBeUndefined();
@@ -369,7 +351,6 @@ describe("provider switch & transparent handoff UI", () => {
       ordinal: 9,
       instanceId: "codex-a",
       provider: "codex",
-      bindingId: null,
       prompt: "Continue work",
       response: "Continuing",
       status: "completed",
@@ -391,8 +372,7 @@ describe("provider switch & transparent handoff UI", () => {
           fromProvider: "claude",
           toInstanceId: "codex-a",
           toProvider: "codex",
-          strategy: "delta_since_last_seen",
-          deliveryMode: "native_inject",
+          strategy: "full_summary",
           carriedTurnCount: 2,
           omittedTurnCount: 0,
           createdAt: 100,

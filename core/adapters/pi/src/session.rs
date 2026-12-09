@@ -158,8 +158,7 @@ impl Session {
                         turn_id,
                         custom_instructions,
                     }) => self.compact(turn_id, custom_instructions).await?,
-                    Some(ProviderCommand::CancelSubagent { .. })
-                    | Some(ProviderCommand::InjectHistory { .. }) => {}
+                    Some(ProviderCommand::CancelSubagent { .. }) => {}
                     Some(ProviderCommand::Shutdown) | None => return Ok(()),
                 },
                 event = self.channel.next_frame() => self.receive(event?.ok_or("Pi 进程已退出")?).await?,

@@ -52,13 +52,6 @@ pub enum SessionOpsError {
     #[error("Native session import failed: {0}")]
     NativeSessionImportFailed(String),
 
-    #[error("Subagent record not found")]
-    SubagentNotFound,
-    #[error("Provider does not support cancelling individual subagents")]
-    SubagentCancelUnsupported,
-    #[error("Subagent is no longer running")]
-    SubagentNotRunning,
-
     #[error("Cannot switch provider instance while a turn or interaction request is active")]
     ProviderSwitchActiveTurnBlocked,
     #[error("Target provider instance is unavailable or disabled")]
@@ -100,9 +93,6 @@ impl SessionOpsError {
             Self::NativeSessionNotFound(_) => CommandFailureCode::NativeSessionNotFound,
             Self::NativeSessionAlreadyBound { .. } => CommandFailureCode::NativeSessionAlreadyBound,
             Self::NativeSessionImportFailed(_) => CommandFailureCode::NativeSessionImportFailed,
-            Self::SubagentNotFound => CommandFailureCode::SubagentNotFound,
-            Self::SubagentCancelUnsupported => CommandFailureCode::SubagentCancelUnsupported,
-            Self::SubagentNotRunning => CommandFailureCode::SubagentNotRunning,
             Self::ProviderSwitchActiveTurnBlocked => {
                 CommandFailureCode::ProviderSwitchActiveTurnBlocked
             }
@@ -149,11 +139,6 @@ impl SessionOpsError {
                 "Native session is already bound to another thread"
             }
             Self::NativeSessionImportFailed(_) => "Failed to import external native session",
-            Self::SubagentNotFound => "Subagent record not found",
-            Self::SubagentCancelUnsupported => {
-                "Provider does not support cancelling individual subagents"
-            }
-            Self::SubagentNotRunning => "Subagent is no longer running",
             Self::ProviderSwitchActiveTurnBlocked => {
                 "Cannot switch provider while a turn or interaction is active"
             }

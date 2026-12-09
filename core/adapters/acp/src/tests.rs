@@ -60,7 +60,6 @@ mod flavor {
         assert!(!bare.list_native_sessions);
         assert!(!bare.subagents);
         assert!(!bare.subagent_cancel);
-        assert!(!bare.inject_history);
         assert!(!bare.context_usage);
 
         // Advertising `session.list` without `load_session`/`resume` must NOT claim `list_native_sessions`.

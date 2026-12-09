@@ -8,17 +8,16 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeError,
+    error::SessionOpsError,
     model::{
         ContextUsage, PermissionMode, ProviderAccentColor, ProviderDriverConfig, ProviderSettings,
         ResolvedRuntimeContext, Thread,
     },
-    session_ops::SessionBindingOrigin,
-    support::now_epoch_millis,
     workspace::{CanonicalWorkspace, normalize_identity_key},
 };
 
 use super::{
-    Store, advance_thread_seq_preserving_recency, session_ops::UpsertSessionBindingInput,
+    Store, advance_thread_seq_preserving_recency, session_ops::find_owner_in_tx,
     workspaces::upsert_workspace_in_tx,
 };
 
@@ -35,8 +34,7 @@ END";
 
 /// Shared SQL projection selecting all `Thread` columns from `threads t`.
 pub(super) const THREAD_SELECT: &str = "SELECT t.id, t.workspace_id, t.workspace, t.worktree_path, t.worktree_branch,
-     t.provider, t.executable_path, t.native_session, t.active_binding_id,
-     (SELECT COUNT(*) FROM thread_session_bindings b WHERE b.thread_id = t.id) AS binding_count,
+     t.provider, t.executable_path, t.native_session,
      t.forked_from_thread_id, t.forked_from_turn_id, t.forked_from_turn_ordinal,
      t.imported_from_native, t.import_source_provider, t.import_history_truncated, t.imported_at, t.context_usage_json, t.context_usage_pending,
      t.server_url, t.instance_id, t.instance_display_name, t.instance_accent_color, t.instance_config_snapshot,
@@ -110,11 +108,11 @@ impl Store {
                  id, workspace_id, workspace, worktree_path, worktree_branch,
                  provider, executable_path, server_url, instance_id, instance_display_name,
                  instance_accent_color, instance_config_snapshot, title, title_locked,
-                 native_session, active_binding_id, forked_from_thread_id, forked_from_turn_id,
+                 native_session, forked_from_thread_id, forked_from_turn_id,
                  forked_from_turn_ordinal, imported_from_native, import_source_provider, import_history_truncated, imported_at, context_usage_json,
                  context_usage_pending, permission_mode, model_id, reasoning_effort, created_at, updated_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 thread.id,
                 thread.workspace_id,
@@ -141,7 +139,6 @@ impl Store {
                 thread.title,
                 thread.title_locked as i64,
                 thread.native_session,
-                thread.active_binding_id,
                 thread.forked_from_thread_id,
                 thread.forked_from_turn_id,
                 thread.forked_from_turn_ordinal.map(i64::from),
@@ -303,34 +300,21 @@ impl Store {
     }
 
     /// Binds a provider's native session identifier to a thread, rejecting conflicting rebinds
-    /// and syncing the active `thread_session_bindings` row atomically.
-    #[allow(dead_code)]
-    pub fn bind_session(
+    /// or sessions already claimed by another thread.
+    pub(crate) fn bind_session(
         &mut self,
         thread_id: Uuid,
         native_session: &str,
     ) -> Result<(), RuntimeError> {
-        self.bind_session_with_identity(thread_id, native_session, None)?;
-        Ok(())
-    }
-
-    /// Binds a provider's native session identifier with optional continuation identity, marking the
-    /// binding origin `Switched` when the thread already carries prior historical bindings.
-    pub(crate) fn bind_session_with_identity(
-        &mut self,
-        thread_id: Uuid,
-        native_session: &str,
-        continuation_identity: Option<&str>,
-    ) -> Result<crate::session_ops::ThreadSessionBinding, RuntimeError> {
         let tx = self.connection.transaction()?;
-        let row: Option<(Option<String>, String, String)> = tx
+        let row: Option<(Option<String>, String)> = tx
             .query_row(
-                "SELECT native_session, COALESCE(instance_id, provider), provider FROM threads WHERE id = ?",
+                "SELECT native_session, COALESCE(instance_id, provider) FROM threads WHERE id = ?",
                 [thread_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let Some((current_session, instance_id, provider)) = row else {
+        let Some((current_session, instance_id)) = row else {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::UnexpectedSession,
             ));
@@ -342,42 +326,22 @@ impl Store {
                 crate::error::RuntimeCoreError::UnexpectedSession,
             ));
         }
-        let prior_bindings: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM thread_session_bindings WHERE thread_id = ?",
-            [thread_id],
-            |row| row.get(0),
-        )?;
-        let origin = if prior_bindings > 0 {
-            SessionBindingOrigin::Switched
-        } else {
-            SessionBindingOrigin::Created
-        };
-        let last_ordinal: i64 = tx.query_row(
-            "SELECT COALESCE(MAX(ordinal), 0) FROM turns WHERE thread_id = ?",
-            [thread_id],
-            |row| row.get(0),
-        )?;
-        let binding = super::session_ops::activate_binding_in_tx(
-            &tx,
-            &UpsertSessionBindingInput {
-                thread_id,
-                instance_id: &instance_id,
-                provider: &provider,
-                continuation_identity,
-                native_session,
-                origin,
-                last_seen_turn_ordinal: last_ordinal.max(0) as u32,
-                sync_thread_provider: false,
-            },
-            now_epoch_millis(),
-        )?;
+        if let Some(owner) = find_owner_in_tx(&tx, &instance_id, native_session)?
+            && owner.thread_id != thread_id
+        {
+            return Err(RuntimeError::SessionOps(
+                SessionOpsError::NativeSessionAlreadyBound {
+                    thread_id: owner.thread_id,
+                },
+            ));
+        }
         tx.execute(
-            "UPDATE turns SET binding_id = ? WHERE thread_id = ? AND binding_id IS NULL",
-            params![binding.id, thread_id],
+            "UPDATE threads SET native_session = ? WHERE id = ?",
+            params![native_session, thread_id],
         )?;
         tx.commit()?;
         self.record_write_tx();
-        Ok(binding)
+        Ok(())
     }
 }
 
@@ -430,8 +394,6 @@ pub(super) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         title: row.get("title")?,
         title_locked: row.get::<_, i64>("title_locked")? != 0,
         native_session: row.get("native_session")?,
-        active_binding_id: row.get("active_binding_id")?,
-        binding_count: row.get::<_, i64>("binding_count")?.max(0) as u32,
         forked_from_thread_id: row.get("forked_from_thread_id")?,
         forked_from_turn_id: row.get("forked_from_turn_id")?,
         forked_from_turn_ordinal: row

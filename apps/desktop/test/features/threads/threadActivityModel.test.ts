@@ -18,7 +18,6 @@ function makeTurn(status: Turn["status"]): Turn {
     ordinal: 1,
     instanceId: null,
     provider: null,
-    bindingId: null,
     prompt: "hello",
     status,
     response: "",

@@ -13,11 +13,9 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useThreadProjection } from "@/agent/projection";
 import { Button } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
 import { HandoffDivider } from "@/features/provider-switch";
-import { SubagentSummaryRow } from "@/features/subagents";
 import type { TranslationKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { ForkNoticeDivider } from "../fork";
@@ -27,6 +25,7 @@ import {
   type TimelineSearchMatch,
 } from "../timeline/timelineModel";
 import { CompactionDivider } from "./CompactionDivider";
+import { SubagentSummaryRow } from "./SubagentSummaryRow";
 import { TOOL_KIND_LABEL_KEYS, ToolCallRow, ToolKindIcon } from "./ToolCallRow";
 import {
   type CompletedWorkFold,
@@ -380,8 +379,6 @@ export function TurnSegmentsList({
   onCancelCompaction,
   onJumpToParentThread,
 }: TurnSegmentsListProps) {
-  const projection = useThreadProjection(threadId);
-  const subagents = projection?.snapshot?.subagents ?? [];
   return (
     <div className="flex flex-col gap-2">
       {segments.map((segment, index) => {
@@ -464,17 +461,7 @@ export function TurnSegmentsList({
           );
         }
         if (segment.kind === "subagent_summary") {
-          const liveSummary =
-            subagents.find((entry) => entry.id === segment.item.subagentId) ??
-            null;
-          return (
-            <SubagentSummaryRow
-              key={segment.id}
-              threadId={threadId}
-              item={segment.item}
-              liveSummary={liveSummary}
-            />
-          );
+          return <SubagentSummaryRow key={segment.id} item={segment.item} />;
         }
         return <PlanUpdateWorkRow key={segment.id} item={segment.item} />;
       })}

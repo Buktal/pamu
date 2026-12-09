@@ -75,8 +75,6 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     title: "Refactor runtime",
     titleLocked: false,
     nativeSession: "sess-parent-1",
-    activeBindingId: "bind-1",
-    bindingCount: 1,
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,
@@ -105,7 +103,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     ordinal: 1,
     instanceId: "claude-default",
     provider: "claude",
-    bindingId: "bind-1",
     prompt: "Design fork engine",
     response: "Fork plan ready.",
     status: "completed",
@@ -238,21 +235,18 @@ describe("fork availability gating", () => {
     const turn1 = makeTurn({
       id: "t1",
       ordinal: 1,
-      bindingId: "bind-acp",
       instanceId: "acp-1",
       provider: "acp",
     });
     const turn2 = makeTurn({
       id: "t2",
       ordinal: 2,
-      bindingId: "bind-acp",
       instanceId: "acp-1",
       provider: "acp",
     });
     const turn3 = makeTurn({
       id: "t3",
       ordinal: 3,
-      bindingId: "bind-claude",
       instanceId: "claude-default",
       provider: "claude",
     });
@@ -262,7 +256,7 @@ describe("fork availability gating", () => {
     expect(isEarlierTurnInBinding(turns, turn2)).toBe(false);
     expect(isEarlierTurnInBinding(turns, turn3)).toBe(false);
 
-    const thread = makeThread({ activeBindingId: "bind-claude" });
+    const thread = makeThread();
     const acpWithFork: ProviderCapabilities = {
       ...getDefaultDriverCapabilities("acp"),
       forkSession: true,

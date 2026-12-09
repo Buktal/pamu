@@ -69,7 +69,6 @@ fn insert_compaction_turn(
         ordinal: next_ordinal,
         instance_id: Some(record.instance_id.clone()),
         provider: Some(record.provider.provider.clone()),
-        binding_id: record.active_binding_id,
         model_id: record.model_id.clone(),
         prompt: String::new(),
         response: String::new(),

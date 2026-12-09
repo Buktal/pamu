@@ -161,7 +161,6 @@ pub fn negotiate_initialize_capabilities(
         list_native_sessions,
         subagents: baseline.subagents || ext_subagents,
         subagent_cancel: baseline.subagent_cancel || ext_subagent_cancel,
-        inject_history: baseline.inject_history,
         context_usage: baseline.context_usage,
         dynamic_capabilities: baseline.dynamic_capabilities,
     }
@@ -261,7 +260,6 @@ pub const GENERIC_ACP_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapa
     list_native_sessions: false,
     subagents: false,
     subagent_cancel: false,
-    inject_history: false,
     context_usage: false,
     dynamic_capabilities: true,
 };

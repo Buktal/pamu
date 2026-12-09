@@ -5,7 +5,6 @@
  */
 
 import type {
-  ContextHandoffDeliveryMode,
   ContextHandoffStrategy,
   ThreadContextHandoffRecord,
   TurnItem,
@@ -26,24 +25,11 @@ function strategyLabelKey(strategy: ContextHandoffStrategy) {
   switch (strategy) {
     case "same_identity_resume":
       return "providerSwitch.dividerStrategySameIdentity" as const;
-    case "delta_since_last_seen":
-      return "providerSwitch.dividerStrategyDelta" as const;
     case "fresh_start":
       return "providerSwitch.dividerStrategyFresh" as const;
     default:
       return "providerSwitch.dividerStrategyFull" as const;
   }
-}
-
-// Maps a non-empty `ContextHandoffDeliveryMode` to its localized delivery badge key.
-function deliveryLabelKey(mode: ContextHandoffDeliveryMode) {
-  if (mode === "native_inject") {
-    return "providerSwitch.dividerDeliveryNative" as const;
-  }
-  if (mode === "inline_prepend") {
-    return "providerSwitch.dividerDeliveryInline" as const;
-  }
-  return null;
 }
 
 export interface PendingHandoffPreviewDividerProps {
@@ -116,7 +102,6 @@ export function HandoffDividerBody({
   onToggleExpand,
 }: HandoffDividerBodyProps) {
   const { t } = useTranslation();
-  const deliveryKey = deliveryLabelKey(item.deliveryMode);
 
   return (
     <div data-testid="handoff-divider" className="my-1.5 flex flex-col gap-1.5">
@@ -160,11 +145,6 @@ export function HandoffDividerBody({
                 count: item.omittedTurnCount,
               })}
               )
-            </span>
-          )}
-          {deliveryKey && (
-            <span className="shrink-0 rounded-sm bg-panel px-1 py-0 text-ui-xs text-subtle-foreground">
-              {t(deliveryKey)}
             </span>
           )}
           <ChevronRight

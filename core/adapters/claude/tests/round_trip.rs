@@ -14,7 +14,7 @@ use pamu_agent_runtime::{
 };
 use pamu_provider_api::{
     FailureCategory, PermissionMode, PlanStepStatus, ProviderAdapter, ProviderSettings,
-    ToolCallStatus, ToolKind, TurnStatus,
+    SubagentStatus, ToolCallStatus, ToolKind, TurnStatus,
 };
 use pamu_runtime_testing::{new_thread, protocol_round_trip, reopen_runtime, send_complete};
 use tokio::time::timeout;
@@ -175,42 +175,28 @@ async fn claude_replays_structured_events_subagent_filtering_and_failures() {
     assert_eq!(plan.steps[2].content, "Verify build");
     assert_eq!(plan.steps[2].status, PlanStepStatus::Completed);
 
-    // Verify nested `parent_tool_use_id: "tool-agent-1"` frames projected into `thread_subagents`
-    // and `thread_subagent_items` instead of being discarded or leaking into main thread prose.
-    let subagents = runtime.list_thread_subagents(thread).await.unwrap();
-    assert_eq!(subagents.total_count, 1);
-    let subagent = &subagents.subagents[0];
-    assert_eq!(subagent.native_subagent_id, "tool-agent-1");
-    assert_eq!(
-        subagent.status,
-        pamu_provider_api::SubagentStatus::Completed
+    // Verify nested `parent_tool_use_id: "tool-agent-1"` frames projected onto `TurnItem::SubagentSummary`
+    // inside the parent turn instead of leaking into main thread prose.
+    let subagent_card = snap.turns[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            TurnItem::SubagentSummary {
+                native_subagent_id,
+                status,
+                summary,
+                ..
+            } if native_subagent_id == "tool-agent-1" => Some((*status, summary.clone())),
+            _ => None,
+        })
+        .expect("Expected TurnItem::SubagentSummary for tool-agent-1");
+    assert_eq!(subagent_card.0, SubagentStatus::Completed);
+    let _ = subagent_card.1;
+    assert!(
+        !snap.turns[0].response.contains("CHILD_SECRET_THINKING")
+            && !snap.turns[0].response.contains("CHILD_SECRET_TEXT"),
+        "nested subagent output must not leak into main thread prose"
     );
-    assert!(subagent.has_detailed_stream);
-    let detail = runtime
-        .get_thread_subagent_detail(thread, subagent.id)
-        .await
-        .unwrap();
-    assert!(detail.items.iter().any(|item| {
-        item.kind == pamu_provider_api::SubagentItemKind::Reasoning
-            && item
-                .text
-                .as_deref()
-                .unwrap_or("")
-                .contains("CHILD_SECRET_THINKING")
-    }));
-    assert!(detail.items.iter().any(|item| {
-        item.kind == pamu_provider_api::SubagentItemKind::ToolCall
-            && item.item_id == "tool:child-tool-1"
-            && item.status == Some(ToolCallStatus::Completed)
-    }));
-    assert!(detail.items.iter().any(|item| {
-        item.kind == pamu_provider_api::SubagentItemKind::AssistantText
-            && item
-                .text
-                .as_deref()
-                .unwrap_or("")
-                .contains("CHILD_SECRET_TEXT")
-    }));
 
     // Verify structured turn failure classification (`rate_limit` -> RateLimit, retryable).
     let failed = send_complete(&runtime, thread, Uuid::new_v4(), "fail", limit).await;

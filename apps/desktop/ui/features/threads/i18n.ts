@@ -229,6 +229,20 @@ export const threadsLocale = defineLocaleBundle({
         "当前工作区目录不可用，请先重新定位目录后再分叉",
       forkDisabledQuotaReadOnly: "本地历史存储已达上限，请先清理后再分叉",
     },
+    subagents: {
+      statusPending: "排队中",
+      statusRunning: "运行中",
+      statusWaiting: "等待审批",
+      statusIdle: "空闲可复用",
+      statusCompleted: "已完成",
+      statusFailed: "失败",
+      statusCancelled: "已取消",
+      statusInterrupted: "已中断",
+      originBadge: "来自子 Agent：{{name}}",
+      promptLabel: "任务指令",
+      failureLabel: "执行失败",
+      noDetailsHint: "暂无更多过程摘要。",
+    },
   },
   "en-US": {
     recovery: {
@@ -466,6 +480,20 @@ export const threadsLocale = defineLocaleBundle({
         "Workspace folder is unavailable; relocate it before forking",
       forkDisabledQuotaReadOnly:
         "Local history storage is full; free space before forking",
+    },
+    subagents: {
+      statusPending: "Pending",
+      statusRunning: "Running",
+      statusWaiting: "Waiting",
+      statusIdle: "Idle",
+      statusCompleted: "Completed",
+      statusFailed: "Failed",
+      statusCancelled: "Cancelled",
+      statusInterrupted: "Interrupted",
+      originBadge: "From subagent: {{name}}",
+      promptLabel: "Task Prompt",
+      failureLabel: "Failure",
+      noDetailsHint: "No additional summary recorded.",
     },
   },
 });

@@ -142,7 +142,6 @@ impl Store {
         let interrupted_restore = self
             .latest_interrupted_restore_for_thread(thread_id)?
             .map(|tx| tx.to_interrupted_summary(true));
-        let subagents_result = self.list_thread_subagents(thread_id)?;
 
         Ok(ThreadSnapshot {
             thread,
@@ -151,8 +150,6 @@ impl Store {
             requests,
             plan,
             capabilities: None,
-            subagents: subagents_result.subagents,
-            subagent_total_count: subagents_result.total_count,
             interrupted_restore,
             older_cursor,
             has_more_history,

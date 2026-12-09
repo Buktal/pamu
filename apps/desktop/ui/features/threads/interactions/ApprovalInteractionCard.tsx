@@ -31,7 +31,6 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
-import { SubagentOriginBadge } from "@/features/subagents";
 import type { TranslationKey } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -40,6 +39,7 @@ import {
   classifyApprovalOptionTone,
   summarizeApprovalRequest,
 } from "./interactionModel";
+import { SubagentOriginBadge } from "./SubagentOriginBadge";
 
 type ApprovalRequest = Extract<InteractionRequest, { kind: "approval" }>;
 

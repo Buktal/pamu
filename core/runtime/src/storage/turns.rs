@@ -26,7 +26,7 @@ use super::{
 };
 
 /// Shared SQL column list selecting all persisted `Turn` columns from `turns`.
-pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider, binding_id, model_id, prompt, response, status, permission_mode, attachments_json, references_json, error, started_at, completed_at, failure_json";
+pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider, model_id, prompt, response, status, permission_mode, attachments_json, references_json, error, started_at, completed_at, failure_json";
 
 /// Batched turn state persisted atomically on item boundaries, periodic checkpoints, and turn settlement.
 pub(crate) struct TurnCheckpoint<'a> {
@@ -191,24 +191,19 @@ impl Store {
             )?;
             max_ordinal + 1
         };
-        let (fallback_instance, fallback_provider, fallback_binding): (
-            Option<String>,
-            Option<String>,
-            Option<Uuid>,
-        ) = tx
+        let (fallback_instance, fallback_provider): (Option<String>, Option<String>) = tx
             .query_row(
-                "SELECT COALESCE(instance_id, provider), provider, active_binding_id FROM threads WHERE id = ?",
+                "SELECT COALESCE(instance_id, provider), provider FROM threads WHERE id = ?",
                 [thread_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?
-            .unwrap_or((None, None, None));
+            .unwrap_or((None, None));
         let instance_id = turn.instance_id.as_deref().or(fallback_instance.as_deref());
         let provider = turn.provider.as_deref().or(fallback_provider.as_deref());
-        let binding_id = turn.binding_id.or(fallback_binding);
         tx.execute(
-            "INSERT INTO turns (thread_id, id, kind, ordinal, instance_id, provider, binding_id, model_id, prompt, status, permission_mode, attachments_json, references_json, started_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO turns (thread_id, id, kind, ordinal, instance_id, provider, model_id, prompt, status, permission_mode, attachments_json, references_json, started_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 thread_id,
                 turn.id,
@@ -216,7 +211,6 @@ impl Store {
                 ordinal,
                 instance_id,
                 provider,
-                binding_id,
                 turn.model_id,
                 turn.prompt,
                 turn.status.as_str(),
@@ -226,14 +220,6 @@ impl Store {
                 turn.started_at,
             ],
         )?;
-        if let Some(active_binding_id) = binding_id {
-            tx.execute(
-                "UPDATE thread_session_bindings
-                 SET last_seen_turn_ordinal = MAX(last_seen_turn_ordinal, ?), updated_at = ?
-                 WHERE id = ?",
-                params![ordinal, now_ms, active_binding_id],
-            )?;
-        }
         let auto_title = if turn.prompt.trim().is_empty() {
             turn.attachments
                 .first()
@@ -362,6 +348,94 @@ impl Store {
         self.record_write_tx();
         Ok(())
     }
+
+    /// Reads one `TurnItem::SubagentSummary` item from `turn_items`, if present.
+    pub(crate) fn load_turn_item(
+        &self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        item_id: &str,
+    ) -> Result<Option<TurnItem>, RuntimeError> {
+        let payload_json: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT payload_json FROM turn_items WHERE thread_id = ? AND turn_id = ? AND item_id = ?",
+                params![thread_id, turn_id, item_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        payload_json
+            .map(|json| {
+                serde_json::from_str::<TurnItem>(&json).map_err(|_| {
+                    RuntimeError::Storage(crate::error::StorageError::Database(
+                        rusqlite::Error::FromSqlConversionFailure(
+                            0,
+                            rusqlite::types::Type::Text,
+                            "invalid turn_item json".into(),
+                        ),
+                    ))
+                })
+            })
+            .transpose()
+    }
+
+    /// Inserts or updates a single `turn_items` row outside a full live-turn checkpoint (e.g., idle subagent updates).
+    pub(crate) fn upsert_turn_item(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        item: &TurnItem,
+        seq: i64,
+        now_ms: i64,
+    ) -> Result<(), RuntimeError> {
+        let tx = self.connection.transaction()?;
+        let existing_ordinal: Option<i64> = tx
+            .query_row(
+                "SELECT ordinal FROM turn_items WHERE thread_id = ? AND turn_id = ? AND item_id = ?",
+                params![thread_id, turn_id, item.id()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let ordinal = match existing_ordinal {
+            Some(ord) => ord,
+            None => {
+                let max_ord: Option<i64> = tx.query_row(
+                    "SELECT MAX(ordinal) FROM turn_items WHERE thread_id = ? AND turn_id = ?",
+                    params![thread_id, turn_id],
+                    |row| row.get(0),
+                )?;
+                max_ord.map_or(0, |v| v + 1)
+            }
+        };
+        let payload_json = serde_json::to_string(item)
+            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        tx.execute(
+            "INSERT INTO turn_items (thread_id, turn_id, item_id, ordinal, kind, status, payload_json, created_at, completed_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET
+                 ordinal = excluded.ordinal,
+                 kind = excluded.kind,
+                 status = excluded.status,
+                 payload_json = excluded.payload_json,
+                 created_at = excluded.created_at,
+                 completed_at = excluded.completed_at",
+            params![
+                thread_id,
+                turn_id,
+                item.id(),
+                ordinal,
+                item.kind_str(),
+                item.status_str(),
+                payload_json,
+                item.created_at(),
+                item.completed_at(),
+            ],
+        )?;
+        advance_thread_seq(&tx, thread_id, seq, now_ms)?;
+        tx.commit()?;
+        self.record_write_tx();
+        Ok(())
+    }
 }
 
 /// Maps a `turns` query row into the public `Turn` model (without hydrating `items`).
@@ -402,7 +476,6 @@ pub(super) fn read_turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
         ordinal: row.get::<_, i64>("ordinal")?.max(0) as u32,
         instance_id: row.get("instance_id")?,
         provider: row.get("provider")?,
-        binding_id: row.get("binding_id")?,
         model_id: row.get("model_id")?,
         prompt: row.get("prompt")?,
         response: row.get("response")?,

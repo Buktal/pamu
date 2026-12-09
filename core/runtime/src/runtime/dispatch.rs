@@ -121,7 +121,7 @@ impl State {
     }
 
     /// Flushes queued streaming deltas, broadcasts one `TurnItemUpserted` event, and checkpoints to SQLite.
-    fn upsert_turn_item_and_persist(
+    pub(super) fn upsert_turn_item_and_persist(
         &mut self,
         thread_id: Uuid,
         turn_id: Uuid,
@@ -169,13 +169,6 @@ impl State {
                 ThreadChange::CapabilitiesUpdated { capabilities },
             )?;
             return Ok(());
-        }
-        if let ProviderEvent::HistoryInjectionResult {
-            handoff_id,
-            outcome,
-        } = event
-        {
-            return self.receive_history_injection_result(thread_id, handoff_id, outcome);
         }
         if let ProviderEvent::ContextUsageUpdated { usage, .. } = event {
             self.compactions.mark_usage_seen(thread_id);
@@ -392,18 +385,7 @@ impl State {
                 turn_id,
                 native_session,
             } if turn_id == turn.id => {
-                let continuation_identity = self.connections.get(&thread_id).and_then(|conn| {
-                    let inner = self.weak_inner.upgrade()?;
-                    let provider = inner
-                        .providers
-                        .get(conn.provider_settings.provider.as_str())?;
-                    provider.continuation_identity(&conn.provider_settings)
-                });
-                let _ = self.store.bind_session_with_identity(
-                    thread_id,
-                    &native_session,
-                    continuation_identity.as_deref(),
-                )?;
+                self.store.bind_session(thread_id, &native_session)?;
                 if let Ok(updated) = self.store.thread(thread_id) {
                     let _ = self.broadcast_change(
                         thread_id,
@@ -414,8 +396,6 @@ impl State {
                             instance_accent_color: updated.instance_accent_color,
                             instance_deleted: false,
                             native_session: updated.native_session,
-                            active_binding_id: updated.active_binding_id,
-                            binding_count: updated.binding_count,
                         },
                     );
                 }
@@ -565,7 +545,7 @@ impl State {
 
         let result = (|| {
             self.close_requests(thread_id)?;
-            self.cascade_settle_subagents(thread_id, Some(turn_id), status, now_ms)?;
+            self.settle_turn_subagent_tracking(thread_id, turn_id, status);
             let settled_items = self
                 .live_turns
                 .get_mut(&thread_id)

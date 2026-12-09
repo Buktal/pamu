@@ -49,8 +49,6 @@ function makeArchivedThread(
     title: overrides.id,
     titleLocked: true,
     nativeSession: null,
-    activeBindingId: null,
-    bindingCount: 1,
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,

@@ -84,7 +84,6 @@ function makeTurn(
     ordinal: 1,
     instanceId: null,
     provider: null,
-    bindingId: null,
     prompt: "edit",
     response: "done",
     status: "completed",

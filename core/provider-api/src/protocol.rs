@@ -8,10 +8,7 @@ use crate::{
     CONTRACTS_FILE,
     adapter::{ModelInfo, ProviderCapabilities, SlashCommandInfo},
     interactions::{InteractionReply, InteractionRequest},
-    session_ops::{
-        CompactionTrigger, ContextUsage, HistoryInjectionItem, HistoryInjectionOutcome,
-        SubagentItemDelta, SubagentLifecycleUpdate,
-    },
+    session_ops::{CompactionTrigger, ContextUsage, SubagentItemDelta, SubagentLifecycleUpdate},
     turn::{PlanStep, ProviderFailure, ToolCallStatus, ToolKind, TurnInput, TurnStatus},
     usage::TurnUsageReport,
 };
@@ -43,13 +40,6 @@ pub enum ProviderCommand {
     },
     CancelSubagent {
         native_subagent_id: String,
-    },
-    InjectHistory {
-        #[serde(default)]
-        handoff_id: Option<Uuid>,
-        items: Vec<HistoryInjectionItem>,
-        #[serde(default)]
-        fallback_inline_text: Option<String>,
     },
     Shutdown,
 }
@@ -195,10 +185,6 @@ pub enum ProviderEvent {
     SubagentItemDelta {
         turn_id: Uuid,
         delta: SubagentItemDelta,
-    },
-    HistoryInjectionResult {
-        handoff_id: Uuid,
-        outcome: HistoryInjectionOutcome,
     },
     Disconnected {
         reason: String,

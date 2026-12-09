@@ -1,6 +1,6 @@
 //! Runtime orchestration for external native session discovery (`list_native_sessions`)
 //! and safe serial batch import (`import_native_sessions`): bounded pagination (100/page, 500 total,
-//! 30s timeout), dual deduplication across `thread_session_bindings` + `threads`, live external lock
+//! 30s timeout), transactional ownership deduplication against `threads`, live external lock
 //! enforcement with `import_as_copy` clone escape hatch, mandatory permission clamping (never
 //! inheriting `full_access`), 1 GiB storage quota enforcement, and bounded read-only history import.
 
@@ -221,8 +221,6 @@ fn build_imported_thread_model(
         title,
         title_locked: false,
         native_session: Some(bound_native_session),
-        active_binding_id: None,
-        binding_count: 1,
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
@@ -519,10 +517,9 @@ impl AgentRuntime {
         target_workspace: &ResolvedImportWorkspace,
         history: &NativeSessionHistory,
         import_as_copy: bool,
-    ) -> Result<(String, Option<String>, Option<String>), Box<ImportNativeSessionOutcome>> {
+    ) -> Result<(String, Option<String>), Box<ImportNativeSessionOutcome>> {
         if !import_as_copy {
-            let identity = adapter.continuation_identity(&resolved.runtime_settings);
-            return Ok((native_session.to_string(), identity, None));
+            return Ok((native_session.to_string(), None));
         }
         let fork_future = adapter.fork_native_session(
             ForkNativeSessionRequest {
@@ -561,10 +558,7 @@ impl AgentRuntime {
                 "Provider 未返回独立的原生会话副本标识".into(),
             )));
         }
-        let identity = cloned
-            .continuation_identity
-            .or_else(|| adapter.continuation_identity(&resolved.runtime_settings));
-        Ok((cloned_id, identity, cloned.title))
+        Ok((cloned_id, cloned.title))
     }
 
     /// Executes the full safe-import pipeline for one external native session item.
@@ -612,7 +606,7 @@ impl AgentRuntime {
             Err(err) => return Ok(failed_outcome(native_session, err.code(), err.to_string())),
         };
 
-        let (bound_native_session, continuation_identity, forked_title) = match self
+        let (bound_native_session, forked_title) = match self
             .resolve_bound_native_session(
                 resolved,
                 adapter,
@@ -650,7 +644,6 @@ impl AgentRuntime {
                 PersistImportedThreadInput {
                     thread,
                     canonical_workspace: target_workspace.canonical_workspace,
-                    continuation_identity,
                     imported_turns: history.turns,
                     adapter_truncated: history.truncated,
                     max_turns: self.inner.import.max_import_turns,

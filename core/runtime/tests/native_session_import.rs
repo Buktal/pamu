@@ -1,6 +1,6 @@
 //! End-to-end runtime integration tests for external native session discovery & import:
 //! - 500 vs 501 cursor pagination truncation and scan timeout (`NativeSessionScanTimeout`)
-//! - Dual deduplication across active bindings AND inactive historical bindings after provider switch
+//! - Single active `(instance_id, native_session)` deduplication against `threads` (released on provider switch)
 //! - External live process lock rejection (`NativeSessionExternalLockHeld`) + `import_as_copy` clone
 //! - Mandatory `FullAccess` permission clamping, 200/201 turns & 4 MiB / 4 MiB+1 B history truncation
 //! - Zero workspace file mutations, zero forged checkpoints, 1 GiB storage quota gate, and direct
@@ -25,7 +25,7 @@ use pamu_agent_runtime::{
     },
     session_ops::{
         ImportNativeSessionItem, ImportNativeSessionOutcomeKind, ImportNativeSessionsRequest,
-        ListNativeSessionsRequest, SessionBindingOrigin, TurnKind,
+        ListNativeSessionsRequest, TurnKind,
     },
 };
 use pamu_provider_api::{
@@ -394,13 +394,10 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
     let imported_thread = first.outcomes[0].thread.clone().expect("imported thread");
     assert!(imported_thread.imported_from_native);
     assert!(imported_thread.imported_at.is_some());
-    let bindings = runtime
-        .list_thread_session_bindings(imported_thread.id)
-        .await
-        .unwrap();
-    assert_eq!(bindings.len(), 1);
-    assert_eq!(bindings[0].origin, SessionBindingOrigin::Imported);
-    assert!(bindings[0].is_active);
+    assert_eq!(
+        imported_thread.native_session.as_deref(),
+        Some("ext-dedup-1")
+    );
 
     // Immediate re-import converges to `imported_thread.id`.
     let second = runtime
@@ -426,32 +423,18 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
         Some(imported_thread.id)
     );
 
-    // Simulate switching `imported_thread` onto another provider (`mock-b`): the original `mock-a`
-    // binding becomes `is_active = 0` and `threads.native_session` now points to `mock-b-sess`.
+    // Switching `imported_thread` onto another provider (`mock-b`) overwrites its single active
+    // `(instance_id, native_session)` binding on `threads`, releasing `('mock-a', 'ext-dedup-1')`.
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
-        let new_binding_id = Uuid::new_v4();
         conn.execute(
-            "UPDATE thread_session_bindings SET is_active = 0 WHERE thread_id = ?",
-            [imported_thread.id],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO thread_session_bindings (
-                 id, thread_id, instance_id, provider, continuation_identity, native_session,
-                 origin, is_active, last_seen_turn_ordinal, created_at, updated_at
-             ) VALUES (?, ?, 'mock-b', 'mock-b', NULL, 'mock-b-sess', 'switched', 1, 2, 100, 200)",
-            params![new_binding_id, imported_thread.id],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE threads SET instance_id = 'mock-b', provider = 'mock-b', native_session = 'mock-b-sess', active_binding_id = ? WHERE id = ?",
-            params![new_binding_id, imported_thread.id],
+            "UPDATE threads SET instance_id = 'mock-b', provider = 'mock-b', native_session = 'mock-b-sess' WHERE id = ?",
+            params![imported_thread.id],
         )
         .unwrap();
     }
 
-    // Dual lookup in `list_native_sessions` AND `import_native_sessions` MUST still match `imported_thread.id`!
+    // Without an active binding pointing at `('mock-a', 'ext-dedup-1')`, listing & re-import treat it as fresh.
     let listed = runtime
         .list_native_sessions(ListNativeSessionsRequest {
             instance_id: "mock-a".into(),
@@ -462,10 +445,7 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
         .await
         .unwrap();
     assert_eq!(listed.sessions.len(), 1);
-    assert_eq!(
-        listed.sessions[0].existing_thread_id,
-        Some(imported_thread.id)
-    );
+    assert_eq!(listed.sessions[0].existing_thread_id, None);
 
     let post_switch_import = runtime
         .import_native_sessions(ImportNativeSessionsRequest {
@@ -479,17 +459,13 @@ async fn import_enforces_dual_dedup_across_active_and_post_switch_historical_bin
         })
         .await
         .unwrap();
-    assert_eq!(post_switch_import.imported_count, 0);
-    assert_eq!(post_switch_import.skipped_count, 1);
+    assert_eq!(post_switch_import.imported_count, 1);
+    assert_eq!(post_switch_import.skipped_count, 0);
     assert_eq!(
         post_switch_import.outcomes[0].kind,
-        ImportNativeSessionOutcomeKind::AlreadyImported
+        ImportNativeSessionOutcomeKind::Imported
     );
-    assert_eq!(
-        post_switch_import.outcomes[0].existing_thread_id,
-        Some(imported_thread.id)
-    );
-    assert_eq!(runtime.threads().await.unwrap().len(), 1);
+    assert_eq!(runtime.threads().await.unwrap().len(), 2);
 }
 
 #[tokio::test]

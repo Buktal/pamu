@@ -4,7 +4,7 @@
  * handoff strategy, carry-context toggle, active-subagent warning, and zero-cost Undo action.
  */
 
-import { AlertTriangle, ArrowRight, RotateCcw, Sparkles } from "lucide-react";
+import { ArrowRight, RotateCcw, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
@@ -35,10 +35,6 @@ export function SwitchStrip({
     strategyHint = t("providerSwitch.stripSameIdentityHint");
   } else if (!draft.carryContext || preview?.strategy === "fresh_start") {
     strategyHint = t("providerSwitch.stripFreshStartHint");
-  } else if (preview?.strategy === "delta_since_last_seen") {
-    strategyHint = t("providerSwitch.stripDeltaHint", {
-      count: preview.estimatedCarriedTurns,
-    });
   } else if (preview && preview.estimatedOmittedTurns > 0) {
     strategyHint = t("providerSwitch.stripFullSummaryOmittedHint", {
       count: preview.estimatedCarriedTurns,
@@ -118,20 +114,6 @@ export function SwitchStrip({
       >
         {strategyHint}
       </p>
-
-      {preview && preview.activeSubagentCount > 0 && (
-        <div
-          data-testid="switch-strip-subagent-warning"
-          className="flex items-center gap-1.5 rounded-lg bg-warning-surface px-2.5 py-1.5 text-ui-xs text-warning-surface-foreground"
-        >
-          <AlertTriangle className="size-3.5 shrink-0 text-warning" />
-          <span>
-            {t("providerSwitch.stripActiveSubagentsWarning", {
-              count: preview.activeSubagentCount,
-            })}
-          </span>
-        </div>
-      )}
 
       {(draft.previewError || draft.commitError) && (
         <div

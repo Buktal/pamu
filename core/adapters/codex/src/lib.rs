@@ -6,7 +6,6 @@ mod catalog;
 mod compaction;
 mod events;
 mod fork;
-mod handoff;
 pub mod home;
 mod interaction;
 mod probe;
@@ -68,7 +67,6 @@ impl ProviderAdapter for CodexAdapter {
                 list_native_sessions: true,
                 subagents: true,
                 subagent_cancel: true,
-                inject_history: true,
                 context_usage: true,
                 dynamic_capabilities: false,
             },

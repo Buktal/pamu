@@ -5,7 +5,6 @@
  */
 
 import {
-  Bot,
   FolderOpen,
   FolderTree,
   GitBranch,
@@ -34,8 +33,6 @@ export interface WorkspaceSidePaneProps {
   executionRoot: ExecutionRootContext | null;
   filesSlot?: ReactNode;
   changesSlot?: ReactNode;
-  subagentsSlot?: ReactNode;
-  showSubagentsTab?: boolean;
 }
 
 // Placeholder empty body rendered for Files / Changes tabs when no workspace or slot view is mounted.
@@ -114,8 +111,6 @@ export function WorkspaceSidePane({
   executionRoot,
   filesSlot,
   changesSlot,
-  subagentsSlot,
-  showSubagentsTab = false,
 }: WorkspaceSidePaneProps) {
   const { t } = useTranslation();
   const sidePaneTab = useLayoutStore((state) => state.sidePaneTab);
@@ -141,16 +136,6 @@ export function WorkspaceSidePane({
       icon: <GitCompareArrows className="size-3.5 shrink-0" />,
       testId: "side-pane-tab-changes",
     },
-    ...(showSubagentsTab || sidePaneTab === "subagents"
-      ? [
-          {
-            value: "subagents" as const,
-            label: t("subagents.sidePaneTab"),
-            icon: <Bot className="size-3.5 shrink-0" />,
-            testId: "side-pane-tab-subagents",
-          },
-        ]
-      : []),
   ];
 
   return (
@@ -200,21 +185,16 @@ export function WorkspaceSidePane({
       </header>
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        {sidePaneTab === "subagents"
-          ? (subagentsSlot ?? null)
-          : sidePaneTab === "files"
-            ? (filesSlot ?? (
-                <SidePanePlaceholder
-                  tab="files"
-                  executionRoot={executionRoot}
-                />
-              ))
-            : (changesSlot ?? (
-                <SidePanePlaceholder
-                  tab="changes"
-                  executionRoot={executionRoot}
-                />
-              ))}
+        {sidePaneTab === "files"
+          ? (filesSlot ?? (
+              <SidePanePlaceholder tab="files" executionRoot={executionRoot} />
+            ))
+          : (changesSlot ?? (
+              <SidePanePlaceholder
+                tab="changes"
+                executionRoot={executionRoot}
+              />
+            ))}
       </div>
     </aside>
   );

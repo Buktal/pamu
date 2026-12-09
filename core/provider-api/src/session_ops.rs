@@ -237,42 +237,6 @@ pub struct SubagentItemDelta {
     pub completed: bool,
 }
 
-/// Role assigned to one injected historical context message for native history injection.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub enum HistoryInjectionRole {
-    System,
-    User,
-    Assistant,
-}
-
-/// One structured historical context entry passed through `ProviderCommand::InjectHistory`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct HistoryInjectionItem {
-    pub role: HistoryInjectionRole,
-    pub content: String,
-}
-
-/// Delivery disposition reported by an adapter after handling `ProviderCommand::InjectHistory`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(
-    tag = "status",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase"
-)]
-#[ts(export_to = CONTRACTS_FILE)]
-pub enum HistoryInjectionOutcome {
-    Injected,
-    DowngradedInline,
-    Failed {
-        #[serde(default)]
-        reason: Option<String>,
-    },
-}
-
 /// Query passed to `ProviderAdapter::list_native_sessions` for bounded paginated discovery.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NativeSessionListRequest {

@@ -6,7 +6,7 @@
 import { create } from "zustand";
 import type { ShellView } from "./navigationStore";
 
-export type SidePaneTab = "files" | "changes" | "subagents";
+export type SidePaneTab = "files" | "changes";
 
 export const DEFAULT_SIDE_PANE_SIZE = 38;
 export const MIN_SIDE_PANE_SIZE = 22;
@@ -123,13 +123,7 @@ function savePersistedSidePaneState(state: PersistedSidePaneState): void {
     return;
   }
   try {
-    // Subagent tabs are thread-scoped; persist `files` as the safe reload fallback when `subagents` is active.
-    const persistedTab: PersistedSidePaneState["tab"] =
-      state.tab === "subagents" ? "files" : state.tab;
-    window.localStorage.setItem(
-      SIDE_PANE_STORAGE_KEY,
-      JSON.stringify({ ...state, tab: persistedTab }),
-    );
+    window.localStorage.setItem(SIDE_PANE_STORAGE_KEY, JSON.stringify(state));
   } catch {
     // Ignore storage quota or sandbox errors cleanly.
   }

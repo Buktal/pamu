@@ -10,7 +10,7 @@ import { createSessionOpsCommands } from "@/agent/tauri/runtime/sessionOpsComman
 import { createFakeTauriBridge } from "../../../support/fakeTauriBridge";
 
 describe("createSessionOpsCommands", () => {
-  test("sends exact command names and payload shapes for all 13 session-ops commands", async () => {
+  test("sends exact command names and payload shapes for all 9 session-ops commands", async () => {
     const fake = createFakeTauriBridge();
     const commands = createSessionOpsCommands(fake.bridge);
 
@@ -45,16 +45,6 @@ describe("createSessionOpsCommands", () => {
         },
       ],
     });
-    await commands.listThreadSubagents("thread-1");
-    await commands.getThreadSubagentDetail({
-      threadId: "thread-1",
-      subagentId: "sub-1",
-    });
-    await commands.cancelThreadSubagent({
-      threadId: "thread-1",
-      subagentId: "sub-1",
-    });
-    await commands.listThreadSessionBindings("thread-1");
     await commands.listThreadContextHandoffs("thread-1");
     await commands.getThreadContextHandoff({
       threadId: "thread-1",
@@ -72,7 +62,6 @@ describe("createSessionOpsCommands", () => {
       targetModelId: "gpt-5.4",
       targetReasoningEffort: "high",
       carryContext: true,
-      forceCancelSubagents: false,
     });
 
     expect(fake.invokes).toEqual([
@@ -131,22 +120,6 @@ describe("createSessionOpsCommands", () => {
         },
       },
       {
-        command: "agent_list_thread_subagents",
-        args: { threadId: "thread-1" },
-      },
-      {
-        command: "agent_get_thread_subagent_detail",
-        args: { threadId: "thread-1", subagentId: "sub-1" },
-      },
-      {
-        command: "agent_cancel_thread_subagent",
-        args: { request: { threadId: "thread-1", subagentId: "sub-1" } },
-      },
-      {
-        command: "agent_list_thread_session_bindings",
-        args: { threadId: "thread-1" },
-      },
-      {
         command: "agent_list_thread_context_handoffs",
         args: { threadId: "thread-1" },
       },
@@ -174,7 +147,6 @@ describe("createSessionOpsCommands", () => {
             targetModelId: "gpt-5.4",
             targetReasoningEffort: "high",
             carryContext: true,
-            forceCancelSubagents: false,
           },
         },
       },
@@ -244,7 +216,6 @@ describe("createSessionOpsCommands", () => {
         threadId: "t1",
         targetInstanceId: "codex:default",
         carryContext: true,
-        forceCancelSubagents: false,
       })
       .catch((error: unknown) => error);
     expect(switchErr).toBeInstanceOf(CommandFailure);

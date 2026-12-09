@@ -68,7 +68,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     ordinal: 1,
     instanceId: null,
     provider: null,
-    bindingId: null,
     prompt: "Check repo",
     response: "",
     status: "completed",

@@ -158,9 +158,7 @@ async fn drive_replay_session(
                 shutdowns.fetch_add(1, Ordering::SeqCst);
                 break;
             }
-            ProviderCommand::Compact { .. }
-            | ProviderCommand::CancelSubagent { .. }
-            | ProviderCommand::InjectHistory { .. } => {}
+            ProviderCommand::Compact { .. } | ProviderCommand::CancelSubagent { .. } => {}
         }
     }
 }

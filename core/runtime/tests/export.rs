@@ -177,8 +177,7 @@ impl ProviderAdapter for ExportFixtureAdapter {
                         }
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. }
-                        | ProviderCommand::InjectHistory { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. } => {}
                         ProviderCommand::Shutdown => break,
                     }
                 }

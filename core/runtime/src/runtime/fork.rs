@@ -1,5 +1,5 @@
 //! Runtime orchestration for native thread forking: pre-flight validation,
-//! cross-provider historical segment resolution against `thread_session_bindings`,
+//! active native session resolution,
 //! 30-second bounded native fork execution, and atomic child-thread SQLite persistence.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
@@ -17,7 +17,7 @@ use crate::{
     model::{Thread, Turn, TurnItem, TurnStatus},
     session_ops::{
         ForkThreadRequest, ForkThreadResult, ForkThreadTarget, THREAD_FORK_NATIVE_TIMEOUT_MS,
-        ThreadSessionBinding, TurnKind,
+        TurnKind,
     },
     storage::{MAX_THREAD_TITLE_CHARS, PersistForkedThreadInput, normalize_and_validate_title},
     support::now_epoch_millis,
@@ -87,26 +87,11 @@ fn clamp_title_chars(raw: &str) -> String {
     raw.chars().take(MAX_THREAD_TITLE_CHARS).collect()
 }
 
-/// Resolves the binding record and raw native session ID corresponding to `target_instance_id`
-/// and optional `turn_binding_id` on `source_thread`.
+/// Resolves the raw native session ID corresponding to `target_instance_id` on `source_thread`.
 fn resolve_source_binding(
     source_thread: &Thread,
-    bindings: &[ThreadSessionBinding],
     target_instance_id: &str,
-    turn_binding_id: Option<Uuid>,
-) -> Result<(Option<Uuid>, String), RuntimeError> {
-    if let Some(binding_id) = turn_binding_id
-        && let Some(found) = bindings.iter().find(|b| b.id == binding_id)
-        && !found.native_session.trim().is_empty()
-    {
-        return Ok((Some(found.id), found.native_session.clone()));
-    }
-    if let Some(found) = bindings
-        .iter()
-        .find(|b| b.instance_id == target_instance_id && !b.native_session.trim().is_empty())
-    {
-        return Ok((Some(found.id), found.native_session.clone()));
-    }
+) -> Result<String, RuntimeError> {
     if target_instance_id == source_thread.instance_id
         && let Some(native_session) = source_thread
             .native_session
@@ -114,32 +99,26 @@ fn resolve_source_binding(
             .map(str::trim)
             .filter(|s| !s.is_empty())
     {
-        return Ok((source_thread.active_binding_id, native_session.to_string()));
+        return Ok(native_session.to_string());
     }
     Err(RuntimeError::SessionOps(
         SessionOpsError::ForkSourceBindingMissing,
     ))
 }
 
-/// Returns whether `turn` belongs to the target binding/instance segment being forked.
-fn turn_belongs_to_binding(
+/// Returns whether `turn` belongs to the target instance segment being forked.
+fn turn_belongs_to_instance(
     turn: &Turn,
-    binding_id: Option<Uuid>,
     target_instance_id: &str,
     source_thread_instance_id: &str,
 ) -> bool {
     if turn.kind == TurnKind::Compaction {
         return false;
     }
-    match (binding_id, turn.binding_id) {
-        (Some(expected), Some(actual)) => expected == actual,
-        _ => {
-            turn.instance_id
-                .as_deref()
-                .unwrap_or(source_thread_instance_id)
-                == target_instance_id
-        }
-    }
+    turn.instance_id
+        .as_deref()
+        .unwrap_or(source_thread_instance_id)
+        == target_instance_id
 }
 
 /// Validates adapter capability gates against static or live negotiated capabilities.
@@ -201,7 +180,6 @@ struct SelectedForkTurnSlice {
     source_turn_id: Option<Uuid>,
     source_turn_ordinal: Option<u32>,
     target_instance_id: String,
-    turn_binding_id: Option<Uuid>,
 }
 
 /// Selects the copied turn prefix, fork boundary metadata, and target instance for a fork request.
@@ -235,7 +213,6 @@ fn select_fork_turn_slice(
             source_turn_id: Some(target_turn_id),
             source_turn_ordinal: Some(target_turn.ordinal),
             target_instance_id,
-            turn_binding_id: target_turn.binding_id,
         })
     } else {
         Ok(SelectedForkTurnSlice {
@@ -243,7 +220,6 @@ fn select_fork_turn_slice(
             source_turn_id: None,
             source_turn_ordinal: None,
             target_instance_id: source_thread.instance_id.clone(),
-            turn_binding_id: source_thread.active_binding_id,
         })
     }
 }
@@ -296,8 +272,6 @@ fn build_forked_child_records(
         title: child_title,
         title_locked,
         native_session: Some(new_native_session),
-        active_binding_id: None,
-        binding_count: 1,
         forked_from_thread_id: Some(plan.source_thread.id),
         forked_from_turn_id: plan.source_turn_id,
         forked_from_turn_ordinal: plan.source_turn_ordinal,
@@ -346,7 +320,7 @@ impl AgentRuntime {
             .map(normalize_and_validate_title)
             .transpose()?;
 
-        let (source_thread, all_turns, bindings, negotiated_caps) = {
+        let (source_thread, all_turns, negotiated_caps) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_mutable(request.source_thread_id)?;
             state.ensure_writable_quota()?;
@@ -358,14 +332,11 @@ impl AgentRuntime {
             let full = state
                 .store
                 .load_full_thread_for_export(request.source_thread_id)?;
-            let bindings = state
-                .store
-                .list_thread_session_bindings(request.source_thread_id)?;
             let negotiated = state
                 .connections
                 .get(&request.source_thread_id)
                 .and_then(|conn| conn.negotiated_capabilities);
-            (full.thread, full.turns, bindings, negotiated)
+            (full.thread, full.turns, negotiated)
         };
 
         let SelectedForkTurnSlice {
@@ -373,14 +344,8 @@ impl AgentRuntime {
             source_turn_id,
             source_turn_ordinal,
             target_instance_id,
-            turn_binding_id,
         } = select_fork_turn_slice(&source_thread, &all_turns, request.up_to_turn_id)?;
-        let (resolved_binding_id, source_native_session) = resolve_source_binding(
-            &source_thread,
-            &bindings,
-            &target_instance_id,
-            turn_binding_id,
-        )?;
+        let source_native_session = resolve_source_binding(&source_thread, &target_instance_id)?;
         let target_instance = self
             .inner
             .instance_resolver
@@ -393,21 +358,16 @@ impl AgentRuntime {
             return Err(RuntimeError::Core(RuntimeCoreError::InvalidExecutionRoot));
         }
 
-        let count_binding_turns = |slice: &[Turn]| {
+        let count_instance_turns = |slice: &[Turn]| {
             slice
                 .iter()
                 .filter(|turn| {
-                    turn_belongs_to_binding(
-                        turn,
-                        resolved_binding_id,
-                        &target_instance_id,
-                        &source_thread.instance_id,
-                    )
+                    turn_belongs_to_instance(turn, &target_instance_id, &source_thread.instance_id)
                 })
                 .count()
         };
-        let binding_total_turns = count_binding_turns(&all_turns);
-        let binding_copied_turns = count_binding_turns(&copied_turns);
+        let binding_total_turns = count_instance_turns(&all_turns);
+        let binding_copied_turns = count_instance_turns(&copied_turns);
         let is_earlier_turn =
             request.up_to_turn_id.is_some() && binding_copied_turns < binding_total_turns;
         let up_to_turn_ordinal = is_earlier_turn.then_some(binding_copied_turns.max(1) as u32);
@@ -473,10 +433,6 @@ impl AgentRuntime {
                 "Provider 未返回独立的新原生会话标识".into(),
             )));
         }
-        let continuation_identity = native_result.continuation_identity.or_else(|| {
-            plan.target_adapter
-                .continuation_identity(&plan.target_instance.runtime_settings)
-        });
         let now_ms = now_epoch_millis();
         let (child_thread, fork_notice) = build_forked_child_records(
             &plan,
@@ -493,7 +449,6 @@ impl AgentRuntime {
             let thread = state.store.persist_forked_thread(
                 PersistForkedThreadInput {
                     child_thread,
-                    continuation_identity,
                     copied_turns: plan.copied_turns,
                     fork_notice,
                 },

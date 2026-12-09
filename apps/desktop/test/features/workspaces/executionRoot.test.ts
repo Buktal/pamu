@@ -44,8 +44,6 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     title: "Test thread",
     titleLocked: false,
     nativeSession: null,
-    activeBindingId: null,
-    bindingCount: 1,
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,

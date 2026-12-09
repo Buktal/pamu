@@ -1,6 +1,7 @@
 //! Provider dispatch and 180s/15s watchdog enforcement for dedicated context compaction turns.
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -107,6 +108,7 @@ impl State {
                 applied_workspace_trust: workspace_trust,
                 needs_restart: false,
                 last_activity_at: std::time::Instant::now(),
+                subagent_states: HashMap::new(),
             }
         });
         connection.needs_restart = false;

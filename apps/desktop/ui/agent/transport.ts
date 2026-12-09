@@ -14,7 +14,6 @@ import type {
   BatchThreadDeletePreview,
   BranchPullRequestStatus,
   BranchPullRequestStatusRequest,
-  CancelSubagentRequest,
   CheckpointDiffRequest,
   CheckpointDiffResult,
   CheckpointRestorePreview,
@@ -71,7 +70,6 @@ import type {
   InteractionReply,
   ListNativeSessionsRequest,
   ListNativeSessionsResult,
-  ListThreadSubagentsResult,
   LocalStorageOverview,
   ManagedWorktreeListResult,
   ManagedWorktreeRootsInfo,
@@ -134,9 +132,7 @@ import type {
   ThreadPullRequestLink,
   ThreadSearchQuery,
   ThreadSearchResponse,
-  ThreadSessionBinding,
   ThreadSnapshot,
-  ThreadSubagentDetail,
   ThreadUsageSummary,
   TurnInput,
   TurnItemDetail,
@@ -438,13 +434,6 @@ export interface AgentTransport {
   importNativeSessions(
     request: ImportNativeSessionsRequest,
   ): Promise<ImportNativeSessionsResult>;
-  listThreadSubagents(threadId: string): Promise<ListThreadSubagentsResult>;
-  getThreadSubagentDetail(params: {
-    threadId: string;
-    subagentId: string;
-  }): Promise<ThreadSubagentDetail>;
-  cancelThreadSubagent(request: CancelSubagentRequest): Promise<void>;
-  listThreadSessionBindings(threadId: string): Promise<ThreadSessionBinding[]>;
   listThreadContextHandoffs(
     threadId: string,
   ): Promise<ThreadContextHandoffRecord[]>;

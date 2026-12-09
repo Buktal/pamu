@@ -52,8 +52,6 @@ function makeWorktreeThread(overrides: Partial<Thread> = {}): Thread {
     title: "Refactor worktree flow",
     titleLocked: false,
     nativeSession: null,
-    activeBindingId: null,
-    bindingCount: 1,
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,

@@ -231,8 +231,7 @@ impl ProviderAdapter for ComposerFixtureAdapter {
                         ProviderCommand::Interrupt { .. }
                         | ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. }
-                        | ProviderCommand::InjectHistory { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. } => {}
                     }
                 }
             });

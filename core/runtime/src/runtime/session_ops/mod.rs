@@ -1,8 +1,7 @@
 //! Runtime orchestration submodules for native session operations:
-//! native subagent lifecycle/keep-alive/cancellation and cross-provider switching/handoff.
+//! cross-provider switching and deterministic inline handoff formatting.
 
 pub(crate) mod handoff;
 mod provider_switch;
-mod subagents;
 
 pub(in crate::runtime) use self::provider_switch::PendingHandoff;

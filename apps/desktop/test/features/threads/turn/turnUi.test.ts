@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type { ExecutionPlan, FailureDetail, TurnItem } from "@pamu/contracts";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { SubagentOriginBadge } from "@/features/threads/interactions/SubagentOriginBadge";
 import {
   ThreadHistoryBottomBar,
   ThreadHistoryTopBar,
@@ -15,6 +16,7 @@ import {
 import { ThreadSearchBar } from "@/features/threads/timeline/ThreadSearchBar";
 import { AnsiOutputBox } from "@/features/threads/turn/AnsiOutputBox";
 import { ExecutionPlanCapsule } from "@/features/threads/turn/ExecutionPlanCapsule";
+import { SubagentSummaryRow } from "@/features/threads/turn/SubagentSummaryRow";
 import { ToolCallRow } from "@/features/threads/turn/ToolCallRow";
 import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
@@ -109,7 +111,6 @@ describe("Tool & ANSI UI", () => {
           ordinal: 1,
           instanceId: null,
           provider: null,
-          bindingId: null,
           prompt: "Build project",
           response: "",
           status: "running",
@@ -176,7 +177,6 @@ describe("Tool & ANSI UI", () => {
           ordinal: 1,
           instanceId: null,
           provider: null,
-          bindingId: null,
           prompt: "Inspect",
           response: "All done.",
           status: "completed",
@@ -210,7 +210,6 @@ describe("Tool & ANSI UI", () => {
           ordinal: 1,
           instanceId: null,
           provider: null,
-          bindingId: null,
           prompt: "Inspect",
           response: "All done.",
           status: "running",
@@ -382,5 +381,57 @@ describe("History Paging & Mod+F Scope UI", () => {
     expect(bottomHtml).toContain('data-testid="timeline-history-bottom-bar"');
     expect(bottomHtml).toContain('data-testid="load-newer-history-button"');
     expect(bottomHtml).toContain('data-testid="jump-to-latest-history-button"');
+  });
+
+  test("renders collapsible timeline SubagentSummaryRow card and SubagentOriginBadge", () => {
+    const runningItem: Extract<TurnItem, { kind: "subagent_summary" }> = {
+      kind: "subagent_summary",
+      id: "subagent-sa-1",
+      subagentId: "uuid-sa-1",
+      nativeSubagentId: "sa-1",
+      name: "Researcher",
+      role: "Code Scout",
+      taskTitle: "Inspect auth middleware",
+      status: "running",
+      summary: "Reading auth.ts",
+      promptPreview: "Find all JWT checks",
+      error: null,
+      startedAt: 1_000,
+      endedAt: null,
+    };
+    const runningHtml = renderWithTooltip(
+      createElement(SubagentSummaryRow, { item: runningItem }),
+    );
+    expect(runningHtml).toContain('data-testid="subagent-summary-row"');
+    expect(runningHtml).toContain('data-subagent-status="running"');
+    expect(runningHtml).toContain("Researcher");
+    expect(runningHtml).toContain("Code Scout");
+    expect(runningHtml).toContain("Inspect auth middleware");
+    expect(runningHtml).toContain('data-testid="subagent-live-step"');
+
+    const failedItem: Extract<TurnItem, { kind: "subagent_summary" }> = {
+      ...runningItem,
+      status: "failed",
+      summary: "Stopped",
+      error: "Permission denied",
+      endedAt: 2_000,
+    };
+    const failedHtml = renderWithTooltip(
+      createElement(SubagentSummaryRow, { item: failedItem }),
+    );
+    expect(failedHtml).toContain('data-subagent-status="failed"');
+    expect(failedHtml).not.toContain('data-testid="subagent-live-step"');
+
+    const badgeHtml = renderWithTooltip(
+      createElement(SubagentOriginBadge, {
+        origin: {
+          subagentId: "sa-1",
+          name: "Researcher",
+          role: "Code Scout",
+        },
+      }),
+    );
+    expect(badgeHtml).toContain('data-testid="subagent-origin-badge"');
+    expect(badgeHtml).toContain("Researcher");
   });
 });

@@ -285,8 +285,6 @@ pub struct ProviderCapabilities {
     #[serde(default)]
     pub subagent_cancel: bool,
     #[serde(default)]
-    pub inject_history: bool,
-    #[serde(default)]
     pub context_usage: bool,
     #[serde(default)]
     pub dynamic_capabilities: bool,

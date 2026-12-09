@@ -1,5 +1,5 @@
 //! Persistence and audit retrieval for `thread_context_handoffs` storing verbatim carried
-//! context snapshots and two-phase delivery status for cross-provider switches.
+//! context snapshots and single-column delivery status for cross-provider switches.
 
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -7,10 +7,7 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     error::SessionOpsError,
-    session_ops::{
-        ContextHandoffDeliveryMode, ContextHandoffDeliveryStatus, ContextHandoffStrategy,
-        ThreadContextHandoffRecord,
-    },
+    session_ops::{ContextHandoffStatus, ContextHandoffStrategy, ThreadContextHandoffRecord},
     storage::Store,
 };
 
@@ -27,8 +24,7 @@ pub(crate) struct NewContextHandoffInput<'a> {
     pub to_provider: &'a str,
     pub to_model_id: Option<&'a str>,
     pub strategy: ContextHandoffStrategy,
-    pub delivery_mode: ContextHandoffDeliveryMode,
-    pub delivery_status: ContextHandoffDeliveryStatus,
+    pub status: ContextHandoffStatus,
     pub carried_turn_count: u32,
     pub omitted_turn_count: u32,
     pub carried_text: &'a str,
@@ -39,7 +35,7 @@ pub(crate) struct NewContextHandoffInput<'a> {
 /// Shared column projection for `thread_context_handoffs`.
 const HANDOFF_COLUMNS: &str =
     "id, thread_id, turn_id, from_instance_id, from_provider, from_model_id,
-    to_instance_id, to_provider, to_model_id, strategy, delivery_mode, delivery_status,
+    to_instance_id, to_provider, to_model_id, strategy, status,
     carried_turn_count, omitted_turn_count, carried_text, created_at, completed_at";
 
 /// Maps a `thread_context_handoffs` SQLite row into `ThreadContextHandoffRecord`.
@@ -47,11 +43,8 @@ fn read_handoff(row: &Row<'_>) -> rusqlite::Result<ThreadContextHandoffRecord> {
     let strategy_raw: String = row.get("strategy")?;
     let strategy = ContextHandoffStrategy::parse(&strategy_raw)
         .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
-    let mode_raw: String = row.get("delivery_mode")?;
-    let delivery_mode = ContextHandoffDeliveryMode::parse(&mode_raw)
-        .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
-    let status_raw: String = row.get("delivery_status")?;
-    let delivery_status = ContextHandoffDeliveryStatus::parse(&status_raw)
+    let status_raw: String = row.get("status")?;
+    let status = ContextHandoffStatus::parse(&status_raw)
         .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
     Ok(ThreadContextHandoffRecord {
         id: row.get("id")?,
@@ -64,8 +57,7 @@ fn read_handoff(row: &Row<'_>) -> rusqlite::Result<ThreadContextHandoffRecord> {
         to_provider: row.get("to_provider")?,
         to_model_id: row.get("to_model_id")?,
         strategy,
-        delivery_mode,
-        delivery_status,
+        status,
         carried_turn_count: row.get::<_, i64>("carried_turn_count")?.max(0) as u32,
         omitted_turn_count: row.get::<_, i64>("omitted_turn_count")?.max(0) as u32,
         carried_text: row.get("carried_text")?,
@@ -85,10 +77,10 @@ impl Store {
         tx.execute(
             "INSERT INTO thread_context_handoffs (
                  id, thread_id, turn_id, from_instance_id, from_provider, from_model_id,
-                 to_instance_id, to_provider, to_model_id, strategy, delivery_mode, delivery_status,
+                 to_instance_id, to_provider, to_model_id, strategy, status,
                  carried_turn_count, omitted_turn_count, carried_text, created_at, completed_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 input.id,
                 input.thread_id,
@@ -100,8 +92,7 @@ impl Store {
                 input.to_provider,
                 input.to_model_id,
                 input.strategy.as_str(),
-                input.delivery_mode.as_str(),
-                input.delivery_status.as_str(),
+                input.status.as_str(),
                 input.carried_turn_count as i64,
                 input.omitted_turn_count as i64,
                 input.carried_text,
@@ -116,27 +107,24 @@ impl Store {
         Ok(record)
     }
 
-    /// Updates a context handoff record's delivery status, optional downgraded mode, and turn/completion timestamps.
-    pub(crate) fn update_context_handoff_delivery(
+    /// Updates a context handoff record's status and optional turn/completion metadata.
+    pub(crate) fn update_context_handoff_status(
         &mut self,
         thread_id: Uuid,
         handoff_id: Uuid,
-        delivery_status: ContextHandoffDeliveryStatus,
-        delivery_mode: Option<ContextHandoffDeliveryMode>,
+        status: ContextHandoffStatus,
         turn_id: Option<Uuid>,
         completed_at: Option<i64>,
     ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
         let tx = self.connection.transaction()?;
         let updated = tx.execute(
             "UPDATE thread_context_handoffs
-             SET delivery_status = ?,
-                 delivery_mode = COALESCE(?, delivery_mode),
+             SET status = ?,
                  turn_id = COALESCE(?, turn_id),
                  completed_at = COALESCE(?, completed_at)
              WHERE thread_id = ? AND id = ?",
             params![
-                delivery_status.as_str(),
-                delivery_mode.map(ContextHandoffDeliveryMode::as_str),
+                status.as_str(),
                 turn_id,
                 completed_at,
                 thread_id,

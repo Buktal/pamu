@@ -70,7 +70,6 @@ impl ProviderAdapter for OpenCodeAdapter {
                 list_native_sessions: true,
                 subagents: true,
                 subagent_cancel: false,
-                inject_history: false,
                 context_usage: true,
                 dynamic_capabilities: false,
             },

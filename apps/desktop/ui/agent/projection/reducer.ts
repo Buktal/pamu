@@ -567,29 +567,6 @@ function applyTurnStateToTurn(
   };
 }
 
-// Upserts a projected native subagent summary into the thread snapshot list.
-function applySubagentUpdated(
-  current: ThreadSnapshot,
-  nextSeq: number,
-  change: Extract<ThreadChange, { type: "subagentUpdated" }>,
-): ThreadSnapshot {
-  const existingIndex = current.subagents.findIndex(
-    (entry) => entry.id === change.subagent.id,
-  );
-  const nextSubagents =
-    existingIndex === -1
-      ? [...current.subagents, change.subagent]
-      : current.subagents.map((entry, idx) =>
-          idx === existingIndex ? change.subagent : entry,
-        );
-  return {
-    ...current,
-    seq: nextSeq,
-    subagents: nextSubagents,
-    subagentTotalCount: change.totalCount,
-  };
-}
-
 // Updates the thread's active provider instance binding snapshot.
 function applyProviderBindingUpdated(
   current: ThreadSnapshot,
@@ -607,8 +584,6 @@ function applyProviderBindingUpdated(
       instanceAccentColor: change.instanceAccentColor,
       instanceDeleted: change.instanceDeleted,
       nativeSession: change.nativeSession,
-      activeBindingId: change.activeBindingId,
-      bindingCount: change.bindingCount,
     },
   };
 }
@@ -743,12 +718,6 @@ function applyThreadChange(
           contextUsagePending: change.pending,
         },
       };
-    case "subagentUpdated":
-      return applySubagentUpdated(current, nextSeq, change);
-    case "subagentItemUpdated":
-      // Subagent trace detail streams are consumed on demand by the Subagent inspector drawer;
-      // advance seq cleanly on the thread snapshot without mutating the parent timeline.
-      return { ...current, seq: nextSeq };
     case "providerBindingUpdated":
       return applyProviderBindingUpdated(current, nextSeq, change);
   }

@@ -45,11 +45,7 @@ export interface ThreadProviderSwitchBinding {
     modelId: string | null;
     reasoningEffort: string | null;
   }) => boolean;
-  runWithCommittedSwitch: (
-    sendAction: () => Promise<void>,
-    options?: { forceCancelSubagents?: boolean },
-  ) => Promise<void>;
-  dismissSubagentConfirm: () => void;
+  runWithCommittedSwitch: (sendAction: () => Promise<void>) => Promise<void>;
 }
 
 // Coordinates staged cross-provider switching, deleted-instance rescue, and atomic pre-send commit.
@@ -72,9 +68,6 @@ export function useThreadProviderSwitch({
   );
   const setTargetExecutionSettings = useProviderSwitchStore(
     (state) => state.setTargetExecutionSettings,
-  );
-  const setSubagentConfirmOpen = useProviderSwitchStore(
-    (state) => state.setSubagentConfirmOpen,
   );
   const cancelSwitch = useProviderSwitchStore((state) => state.cancelSwitch);
   const commitSwitch = useProviderSwitchStore((state) => state.commitSwitch);
@@ -203,34 +196,23 @@ export function useThreadProviderSwitch({
     [draft, setTargetExecutionSettings, thread.id],
   );
 
-  // Commits any pending provider switch (gating on active subagents) immediately before dispatching `sendAction`.
+  // Commits any pending provider switch immediately before dispatching `sendAction`.
   const runWithCommittedSwitch = useCallback(
-    async (
-      sendAction: () => Promise<void>,
-      options?: { forceCancelSubagents?: boolean },
-    ) => {
+    async (sendAction: () => Promise<void>) => {
       const activeDraft =
         useProviderSwitchStore.getState().draftsByThread[thread.id];
       if (!activeDraft) {
         await sendAction();
         return;
       }
-      const activeSubs = activeDraft.preview?.activeSubagentCount ?? 0;
-      if (activeSubs > 0 && !options?.forceCancelSubagents) {
-        setSubagentConfirmOpen(thread.id, true);
-        return;
-      }
-      setSubagentConfirmOpen(thread.id, false);
       try {
-        await commitSwitch(thread.id, {
-          forceCancelSubagents: options?.forceCancelSubagents ?? false,
-        });
+        await commitSwitch(thread.id);
       } catch {
         return;
       }
       await sendAction();
     },
-    [commitSwitch, setSubagentConfirmOpen, thread.id],
+    [commitSwitch, thread.id],
   );
 
   return {
@@ -248,6 +230,5 @@ export function useThreadProviderSwitch({
     handleUndoSwitch: () => cancelSwitch(thread.id),
     handleExecutionSettingsOverride,
     runWithCommittedSwitch,
-    dismissSubagentConfirm: () => setSubagentConfirmOpen(thread.id, false),
   };
 }

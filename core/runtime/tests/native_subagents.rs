@@ -1,7 +1,7 @@
-//! Integration acceptance tests for native subagent projection:
-//! 8-state lifecycle (including `idle` wakeup/reuse), active-subagent connection keep-alive,
-//! 128/129 FIFO detail pruning, 500/501 trace item eviction, child approval bubbling with
-//! `SubagentOrigin`, individual cancellation, parent-turn cascade settlement, and crash reconciliation.
+//! Integration acceptance tests for timeline-projected native subagent cards:
+//! 8-state lifecycle (including `idle` wakeup/reuse), `TurnItem::SubagentSummary` updates,
+//! active-subagent connection keep-alive, child approval bubbling with `SubagentOrigin`,
+//! parent-turn cascade settlement, and crash reconciliation on SQLite reopen.
 
 use std::{
     path::PathBuf,
@@ -10,18 +10,16 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, MAX_ITEMS_PER_SUBAGENT, MAX_SUBAGENTS_PER_THREAD,
+    AgentRuntime,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
-        ProviderDescription, ProviderSettings, ProviderStatus, ThreadChange, TurnStatus,
+        ProviderDescription, ProviderSettings, ProviderStatus, ThreadChange, TurnItem, TurnStatus,
     },
-    session_ops::CancelSubagentRequest,
 };
 use pamu_provider_api::{
     Interaction, InteractionOption, InteractionRequest, ProviderAdapter, ProviderCommand,
     ProviderEvent, ProviderFuture, ProviderSession, SessionContext, SubagentItemDelta,
-    SubagentItemKind, SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus, ToolCallStatus,
-    ToolKind, TurnInput,
+    SubagentItemKind, SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus, TurnInput,
 };
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -373,49 +371,39 @@ async fn subagent_eight_state_lifecycle_idle_reuse_bubbled_approval_and_cancel()
         })
         .await;
 
-    // Wait until item delta persisted, then verify cancel_thread_subagent forwards ProviderCommand::CancelSubagent.
-    let subagent_id = loop {
-        let listed = runtime.list_thread_subagents(thread_id).await.unwrap();
-        if listed.subagents.len() == 1 && listed.subagents[0].item_count == 1 {
-            assert_eq!(listed.subagents[0].status, SubagentStatus::Running);
-            assert!(listed.subagents[0].ended_at.is_none());
-            break listed.subagents[0].id;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
-
-    let detail = runtime
-        .get_thread_subagent_detail(thread_id, subagent_id)
-        .await
-        .unwrap();
-    assert_eq!(detail.items.len(), 1);
-    assert_eq!(detail.items[0].text.as_deref(), Some("Part A Part B"));
-
-    runtime
-        .cancel_thread_subagent(CancelSubagentRequest {
-            thread_id,
-            subagent_id,
-        })
-        .await
-        .unwrap();
-
-    // Verify CancelSubagent command reached adapter.
-    let mut saw_cancel = false;
+    // Wait until item delta updates the projected `TurnItem::SubagentSummary` on the parent turn.
     for _ in 0..50 {
-        if adapter.recorded_commands.lock().unwrap().iter().any(|cmd| {
-            matches!(cmd, ProviderCommand::CancelSubagent { native_subagent_id } if native_subagent_id == "sa-1")
-        }) {
-            saw_cancel = true;
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        let summary_item = snap
+            .turns
+            .iter()
+            .find(|t| t.id == turn_id)
+            .and_then(|t| {
+                t.items.iter().find(|item| {
+                    matches!(
+                        item,
+                        TurnItem::SubagentSummary { native_subagent_id, .. } if native_subagent_id == "sa-1"
+                    )
+                })
+            });
+        if let Some(TurnItem::SubagentSummary {
+            status,
+            summary,
+            prompt_preview,
+            ended_at,
+            ..
+        }) = summary_item
+            && summary.as_deref() == Some("Part A")
+        {
+            assert_eq!(*status, SubagentStatus::Running);
+            assert_eq!(prompt_preview.as_deref(), Some("Inspect codebase"));
+            assert!(ended_at.is_none());
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(
-        saw_cancel,
-        "cancel_thread_subagent must dispatch ProviderCommand::CancelSubagent"
-    );
 
-    // Settle sa-1 completed; cancelling a completed subagent must fail with SubagentNotRunning.
+    // Settle sa-1 completed and finish parent turn cleanly.
     adapter
         .emit(ProviderEvent::SubagentLifecycle {
             turn_id,
@@ -437,17 +425,26 @@ async fn subagent_eight_state_lifecycle_idle_reuse_bubbled_approval_and_cancel()
         })
         .await;
 
-    // Drain stream until turn completes and verify SubagentUpdated + SubagentItemUpdated arrived.
-    let mut saw_item_event = false;
+    // Drain stream until turn completes and verify `TurnItem::SubagentSummary` Completed arrived.
+    let mut saw_subagent_delta = false;
     let mut saw_completed_subagent = false;
     for _ in 0..200 {
         if let Ok(ev) = tokio::time::timeout(Duration::from_millis(50), sub.recv()).await {
             match ev.unwrap().change {
-                ThreadChange::SubagentItemUpdated { .. } => saw_item_event = true,
-                ThreadChange::SubagentUpdated { subagent, .. }
-                    if subagent.status == SubagentStatus::Completed =>
-                {
-                    saw_completed_subagent = true;
+                ThreadChange::TurnItemUpserted {
+                    item:
+                        TurnItem::SubagentSummary {
+                            native_subagent_id,
+                            status,
+                            ..
+                        },
+                    ..
+                } if native_subagent_id == "sa-1" => {
+                    if status == SubagentStatus::Completed {
+                        saw_completed_subagent = true;
+                    } else {
+                        saw_subagent_delta = true;
+                    }
                 }
                 ThreadChange::TurnState {
                     status: TurnStatus::Completed,
@@ -457,17 +454,27 @@ async fn subagent_eight_state_lifecycle_idle_reuse_bubbled_approval_and_cancel()
             }
         }
     }
-    assert!(saw_item_event);
+    assert!(saw_subagent_delta);
     assert!(saw_completed_subagent);
 
-    let err = runtime
-        .cancel_thread_subagent(CancelSubagentRequest {
-            thread_id,
-            subagent_id,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), CommandFailureCode::SubagentNotRunning);
+    let final_snap = runtime.snapshot(thread_id).await.unwrap();
+    let final_card = final_snap
+        .turns
+        .iter()
+        .find(|t| t.id == turn_id)
+        .unwrap()
+        .items
+        .iter()
+        .find(|item| matches!(item, TurnItem::SubagentSummary { native_subagent_id, .. } if native_subagent_id == "sa-1"))
+        .expect("TurnItem::SubagentSummary must be persisted on parent turn");
+    assert!(matches!(
+        final_card,
+        TurnItem::SubagentSummary {
+            status: SubagentStatus::Completed,
+            ended_at: Some(_),
+            ..
+        }
+    ));
 }
 
 #[tokio::test]
@@ -535,12 +542,17 @@ async fn active_subagent_protects_connection_from_idle_reclamation_and_cascades_
         })
         .await;
     for _ in 0..50 {
-        let listed = runtime.list_thread_subagents(thread_id).await.unwrap();
-        if listed
-            .subagents
-            .first()
-            .is_some_and(|s| s.status == SubagentStatus::Running)
-        {
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        if snap.turns.iter().flat_map(|t| t.items.iter()).any(|item| {
+            matches!(
+                item,
+                TurnItem::SubagentSummary {
+                    native_subagent_id,
+                    status: SubagentStatus::Running,
+                    ..
+                } if native_subagent_id == "bg-1"
+            )
+        }) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -566,12 +578,17 @@ async fn active_subagent_protects_connection_from_idle_reclamation_and_cascades_
         })
         .await;
     for _ in 0..50 {
-        let listed = runtime.list_thread_subagents(thread_id).await.unwrap();
-        if listed
-            .subagents
-            .first()
-            .is_some_and(|s| s.status == SubagentStatus::Completed)
-        {
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        if snap.turns.iter().flat_map(|t| t.items.iter()).any(|item| {
+            matches!(
+                item,
+                TurnItem::SubagentSummary {
+                    native_subagent_id,
+                    status: SubagentStatus::Completed,
+                    ..
+                } if native_subagent_id == "bg-1"
+            )
+        }) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -604,12 +621,13 @@ async fn active_subagent_protects_connection_from_idle_reclamation_and_cascades_
         })
         .await;
     for _ in 0..50 {
-        let listed = runtime.list_thread_subagents(thread_id).await.unwrap();
-        if listed
-            .subagents
-            .iter()
-            .any(|s| s.native_subagent_id == "bg-2")
-        {
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        if snap.turns.iter().flat_map(|t| t.items.iter()).any(|item| {
+            matches!(
+                item,
+                TurnItem::SubagentSummary { native_subagent_id, .. } if native_subagent_id == "bg-2"
+            )
+        }) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -623,15 +641,19 @@ async fn active_subagent_protects_connection_from_idle_reclamation_and_cascades_
         })
         .await;
     for _ in 0..50 {
-        let listed = runtime.list_thread_subagents(thread_id).await.unwrap();
-        if let Some(bg2) = listed
-            .subagents
-            .iter()
-            .find(|s| s.native_subagent_id == "bg-2")
-            && bg2.status == SubagentStatus::Interrupted
-        {
-            assert!(!bg2.can_cancel);
-            assert!(bg2.ended_at.is_some());
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        if let Some(TurnItem::SubagentSummary {
+            ended_at: Some(_), ..
+        }) = snap.turns.iter().flat_map(|t| t.items.iter()).find(|item| {
+            matches!(
+                item,
+                TurnItem::SubagentSummary {
+                    native_subagent_id,
+                    status: SubagentStatus::Interrupted,
+                    ..
+                } if native_subagent_id == "bg-2"
+            )
+        }) {
             return;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -640,7 +662,7 @@ async fn active_subagent_protects_connection_from_idle_reclamation_and_cascades_
 }
 
 #[tokio::test]
-async fn subagent_enforces_128_129_pruning_500_501_item_eviction_and_restart_reconciliation() {
+async fn subagent_summary_truncates_large_previews_and_reconciles_on_restart() {
     let temp = tempfile::tempdir().unwrap();
     let workspace = temp.path().join("ws");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -658,46 +680,21 @@ async fn subagent_enforces_128_129_pruning_500_501_item_eviction_and_restart_rec
         .unwrap();
     assert_eq!(adapter.wait_for_turn_id().await, turn_id);
 
-    // 1. Create 129 completed subagents -> 128 unpruned, oldest 1 pruned, exact total_count = 129.
-    for idx in 0..=MAX_SUBAGENTS_PER_THREAD {
-        let id = format!("sa-{idx:03}");
-        adapter
-            .emit(ProviderEvent::SubagentLifecycle {
-                turn_id,
-                update: lifecycle(
-                    &id,
-                    "Worker",
-                    SubagentStatus::Completed,
-                    false,
-                    Some("Done"),
-                ),
-            })
-            .await;
-    }
-    // Emit one extra item on sa-128 (the newest) and test 500 vs 501 items!
-    for item_idx in 0..=MAX_ITEMS_PER_SUBAGENT {
-        adapter
-            .emit(ProviderEvent::SubagentItemDelta {
-                turn_id,
-                delta: SubagentItemDelta {
-                    native_subagent_id: format!("sa-{MAX_SUBAGENTS_PER_THREAD:03}"),
-                    item_id: format!("step-{item_idx:04}"),
-                    kind: SubagentItemKind::ToolCall,
-                    title: Some(format!("Step {item_idx}")),
-                    tool_name: Some("Read".into()),
-                    tool_kind: Some(ToolKind::FileRead),
-                    status: Some(ToolCallStatus::Completed),
-                    text_delta: None,
-                    input_preview: None,
-                    output_delta: Some("ok".into()),
-                    error: None,
-                    completed: true,
-                },
-            })
-            .await;
-    }
-
-    // Also spawn one active subagent left open across an unclean restart!
+    // Emit one completed subagent with oversized prompt_preview (> 4 KiB) and one active subagent left open across restart.
+    let mut big_update = lifecycle(
+        "sa-big",
+        "Worker",
+        SubagentStatus::Completed,
+        false,
+        Some("Done"),
+    );
+    big_update.prompt_preview = Some("P".repeat(8192));
+    adapter
+        .emit(ProviderEvent::SubagentLifecycle {
+            turn_id,
+            update: big_update,
+        })
+        .await;
     adapter
         .emit(ProviderEvent::SubagentLifecycle {
             turn_id,
@@ -711,39 +708,26 @@ async fn subagent_enforces_128_129_pruning_500_501_item_eviction_and_restart_rec
         })
         .await;
 
-    // Wait until all events have been processed by the runtime.
-    let newest_id = loop {
-        let listed = runtime.list_thread_subagents(thread_id).await.unwrap();
-        if listed.total_count == (MAX_SUBAGENTS_PER_THREAD as u32) + 2
-            && listed
-                .subagents
+    for _ in 0..50 {
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        let items = &snap.turns.last().unwrap().items;
+        if items.iter().any(|i| matches!(i, TurnItem::SubagentSummary { native_subagent_id, .. } if native_subagent_id == "sa-crash")) {
+            let big = items
                 .iter()
-                .any(|s| s.native_subagent_id == "sa-crash")
-        {
-            let pruned_count = listed.subagents.iter().filter(|s| s.details_pruned).count();
-            assert!(
-                pruned_count >= 2,
-                "excess terminated subagents above 128 must be pruned FIFO"
-            );
-            let newest = listed
-                .subagents
-                .iter()
-                .find(|s| s.native_subagent_id == format!("sa-{MAX_SUBAGENTS_PER_THREAD:03}"))
+                .find_map(|i| match i {
+                    TurnItem::SubagentSummary {
+                        native_subagent_id,
+                        prompt_preview,
+                        ..
+                    } if native_subagent_id == "sa-big" => prompt_preview.as_deref(),
+                    _ => None,
+                })
                 .unwrap();
-            if newest.items_truncated && newest.item_count == MAX_ITEMS_PER_SUBAGENT as u32 {
-                break newest.id;
-            }
+            assert!(big.len() <= 4096);
+            break;
         }
         tokio::time::sleep(Duration::from_millis(15)).await;
-    };
-
-    let detail = runtime
-        .get_thread_subagent_detail(thread_id, newest_id)
-        .await
-        .unwrap();
-    assert_eq!(detail.items.len(), MAX_ITEMS_PER_SUBAGENT);
-    assert!(detail.subagent.items_truncated);
-    assert_eq!(detail.items[0].item_id, "step-0001");
+    }
 
     // Drop runtime without clean turn finish and reopen SQLite -> crash reconciliation settles sa-crash -> Interrupted.
     drop(runtime);
@@ -752,13 +736,19 @@ async fn subagent_enforces_128_129_pruning_500_501_item_eviction_and_restart_rec
         [Arc::new(SubagentMockAdapter::new("mock-bounds", false)) as Arc<dyn ProviderAdapter>],
     )
     .unwrap();
-    let after_restart = reopened.list_thread_subagents(thread_id).await.unwrap();
-    let crash_row = after_restart
-        .subagents
+    let after_restart = reopened.snapshot(thread_id).await.unwrap();
+    let crash_card = after_restart
+        .turns
         .iter()
-        .find(|s| s.native_subagent_id == "sa-crash")
-        .unwrap();
-    assert_eq!(crash_row.status, SubagentStatus::Interrupted);
-    assert!(!crash_row.can_cancel);
-    assert!(crash_row.ended_at.is_some());
+        .flat_map(|t| t.items.iter())
+        .find(|i| matches!(i, TurnItem::SubagentSummary { native_subagent_id, .. } if native_subagent_id == "sa-crash"))
+        .expect("sa-crash card must survive restart");
+    assert!(matches!(
+        crash_card,
+        TurnItem::SubagentSummary {
+            status: SubagentStatus::Interrupted,
+            ended_at: Some(_),
+            ..
+        }
+    ));
 }

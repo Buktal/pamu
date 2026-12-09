@@ -46,8 +46,6 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
         title: None,
         title_locked: false,
         native_session: None,
-        active_binding_id: None,
-        binding_count: 0,
         forked_from_thread_id: None,
         forked_from_turn_id: None,
         forked_from_turn_ordinal: None,
@@ -250,7 +248,6 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
         ordinal: 1,
         instance_id: Some("codex".into()),
         provider: Some("codex".into()),
-        binding_id: None,
         model_id: None,
         prompt: "run checks".into(),
         response: String::new(),
@@ -1536,7 +1533,6 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
                 ordinal: (idx as u32) + 1,
                 instance_id: Some("codex".into()),
                 provider: Some("codex".into()),
-                binding_id: None,
                 model_id: None,
                 prompt: prompt.into(),
                 response: "done".into(),
@@ -1977,16 +1973,11 @@ fn thread_pull_requests_enforces_cap_eviction_and_linked_thread_reverse_lookup()
     assert_eq!(remaining[0].thread_id, thread_a.id);
 }
 
-/// Verifies v7 `thread_session_bindings` enforce global `(instance_id, native_session)` uniqueness,
-/// support dual active+historical lookup, allow re-import after thread deletion, evict the oldest
-/// inactive binding beyond 64, and reactivate same-instance bindings in place without row growth.
+/// Verifies single-active `(instance_id, native_session)` ownership uniqueness on `threads`,
+/// owner lookup, conflict rejection across threads, and ownership reclamation on thread deletion.
 #[test]
-fn session_bindings_enforce_uniqueness_cap_eviction_and_reactivation() {
-    use crate::{
-        MAX_SESSION_BINDINGS_PER_THREAD,
-        session_ops::{SessionBindingOrigin, SessionOpsError},
-        storage::session_ops::UpsertSessionBindingInput,
-    };
+fn threads_enforce_single_native_session_uniqueness_and_reclaim_on_delete() {
+    use crate::session_ops::SessionOpsError;
 
     let dir = tempfile::tempdir().unwrap();
     let ws_dir = dir.path().join("ws");
@@ -2003,145 +1994,20 @@ fn session_bindings_enforce_uniqueness_cap_eviction_and_reactivation() {
         .insert_thread_with_workspace(Some(&ws), &mut thread_b, 101)
         .unwrap();
 
-    // Activate initial binding on thread_a, then switch to a second instance so the first becomes historical.
-    let first_binding = store
-        .activate_session_binding(
-            &UpsertSessionBindingInput {
-                thread_id: thread_a.id,
-                instance_id: "claude",
-                provider: "claude",
-                continuation_identity: None,
-                native_session: "sess-shared",
-                origin: SessionBindingOrigin::Imported,
-                last_seen_turn_ordinal: 0,
-                sync_thread_provider: true,
-            },
-            200,
-        )
-        .unwrap();
-    assert!(first_binding.is_active);
-    let second_binding = store
-        .activate_session_binding(
-            &UpsertSessionBindingInput {
-                thread_id: thread_a.id,
-                instance_id: "codex",
-                provider: "codex",
-                continuation_identity: None,
-                native_session: "codex-sess-1",
-                origin: SessionBindingOrigin::Switched,
-                last_seen_turn_ordinal: 2,
-                sync_thread_provider: true,
-            },
-            300,
-        )
-        .unwrap();
-    assert!(second_binding.is_active);
-
-    // Dual lookup finds both active and historical bindings, and blocks thread_b from claiming sess-shared.
-    let owner_claude = store
+    store.bind_session(thread_a.id, "sess-shared").unwrap();
+    let owner = store
         .find_native_session_owner("claude", "sess-shared")
         .unwrap()
-        .expect("historical binding owner");
-    assert_eq!(owner_claude.thread_id, thread_a.id);
-    assert!(!owner_claude.is_active);
-    let owner_codex = store
-        .find_native_session_owner("codex", "codex-sess-1")
-        .unwrap()
-        .expect("active binding owner");
-    assert_eq!(owner_codex.thread_id, thread_a.id);
-    assert!(owner_codex.is_active);
-    let conflict = store
-        .activate_session_binding(
-            &UpsertSessionBindingInput {
-                thread_id: thread_b.id,
-                instance_id: "claude",
-                provider: "claude",
-                continuation_identity: None,
-                native_session: "sess-shared",
-                origin: SessionBindingOrigin::Imported,
-                last_seen_turn_ordinal: 0,
-                sync_thread_provider: true,
-            },
-            350,
-        )
-        .unwrap_err();
+        .expect("active thread owner");
+    assert_eq!(owner.thread_id, thread_a.id);
+
+    let conflict = store.bind_session(thread_b.id, "sess-shared").unwrap_err();
     assert!(matches!(
         conflict,
         RuntimeError::SessionOps(SessionOpsError::NativeSessionAlreadyBound { thread_id })
             if thread_id == thread_a.id
     ));
 
-    // Same-instance reactivation updates the existing claude binding in place without increasing binding_count.
-    let reactivated = store
-        .reactivate_instance_binding(thread_a.id, "claude", 400)
-        .unwrap()
-        .expect("reactivated claude binding");
-    assert_eq!(reactivated.id, first_binding.id);
-    assert!(reactivated.is_active);
-    assert_eq!(
-        store
-            .list_thread_session_bindings(thread_a.id)
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        store.thread(thread_a.id).unwrap().active_binding_id,
-        Some(first_binding.id)
-    );
-
-    // Fill thread_b to MAX_SESSION_BINDINGS_PER_THREAD (64), then insert #65 and verify oldest inactive is evicted.
-    for idx in 1..=MAX_SESSION_BINDINGS_PER_THREAD {
-        let inst = format!("inst-{idx}");
-        let sess = format!("native-{idx}");
-        store
-            .activate_session_binding(
-                &UpsertSessionBindingInput {
-                    thread_id: thread_b.id,
-                    instance_id: &inst,
-                    provider: "codex",
-                    continuation_identity: None,
-                    native_session: &sess,
-                    origin: SessionBindingOrigin::Switched,
-                    last_seen_turn_ordinal: idx as u32,
-                    sync_thread_provider: true,
-                },
-                1000 + idx as i64,
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        store
-            .list_thread_session_bindings(thread_b.id)
-            .unwrap()
-            .len(),
-        MAX_SESSION_BINDINGS_PER_THREAD
-    );
-    let binding_65 = store
-        .activate_session_binding(
-            &UpsertSessionBindingInput {
-                thread_id: thread_b.id,
-                instance_id: "inst-65",
-                provider: "codex",
-                continuation_identity: None,
-                native_session: "native-65",
-                origin: SessionBindingOrigin::Switched,
-                last_seen_turn_ordinal: 65,
-                sync_thread_provider: true,
-            },
-            2000,
-        )
-        .unwrap();
-    let after_evict = store.list_thread_session_bindings(thread_b.id).unwrap();
-    assert_eq!(after_evict.len(), MAX_SESSION_BINDINGS_PER_THREAD);
-    assert!(after_evict.iter().all(|b| b.native_session != "native-1"));
-    assert!(
-        after_evict
-            .iter()
-            .any(|b| b.id == binding_65.id && b.is_active)
-    );
-
-    // Deleting thread_a cascades its bindings so `sess-shared` can immediately be bound to thread_b.
     store.delete_thread(thread_a.id).unwrap();
     assert_eq!(
         store
@@ -2149,32 +2015,20 @@ fn session_bindings_enforce_uniqueness_cap_eviction_and_reactivation() {
             .unwrap(),
         None
     );
-    let reclaimed = store
-        .activate_session_binding(
-            &UpsertSessionBindingInput {
-                thread_id: thread_b.id,
-                instance_id: "claude",
-                provider: "claude",
-                continuation_identity: None,
-                native_session: "sess-shared",
-                origin: SessionBindingOrigin::Imported,
-                last_seen_turn_ordinal: 66,
-                sync_thread_provider: true,
-            },
-            2500,
-        )
-        .unwrap();
-    assert_eq!(reclaimed.native_session, "sess-shared");
+
+    store.bind_session(thread_b.id, "sess-shared").unwrap();
+    assert_eq!(
+        store.thread(thread_b.id).unwrap().native_session.as_deref(),
+        Some("sess-shared")
+    );
 }
 
-/// Verifies `thread_context_handoffs` stores verbatim `carried_text`, updates delivery state cleanly,
+/// Verifies `thread_context_handoffs` stores verbatim `carried_text`, updates status cleanly,
 /// and cascades when the owning thread is deleted.
 #[test]
-fn context_handoffs_persist_verbatim_text_and_delivery_status() {
+fn context_handoffs_persist_verbatim_text_and_status() {
     use crate::{
-        session_ops::{
-            ContextHandoffDeliveryMode, ContextHandoffDeliveryStatus, ContextHandoffStrategy,
-        },
+        session_ops::{ContextHandoffStatus, ContextHandoffStrategy},
         storage::session_ops::NewContextHandoffInput,
     };
 
@@ -2203,8 +2057,7 @@ fn context_handoffs_persist_verbatim_text_and_delivery_status() {
             to_provider: "codex",
             to_model_id: Some("gpt-5"),
             strategy: ContextHandoffStrategy::FullSummary,
-            delivery_mode: ContextHandoffDeliveryMode::InlinePrepend,
-            delivery_status: ContextHandoffDeliveryStatus::Pending,
+            status: ContextHandoffStatus::Pending,
             carried_turn_count: 6,
             omitted_turn_count: 8,
             carried_text: verbatim,
@@ -2216,25 +2069,21 @@ fn context_handoffs_persist_verbatim_text_and_delivery_status() {
 
     let turn_id = Uuid::new_v4();
     let updated = store
-        .update_context_handoff_delivery(
+        .update_context_handoff_status(
             thread.id,
             handoff_id,
-            ContextHandoffDeliveryStatus::Inline,
-            None,
+            ContextHandoffStatus::Delivered,
             Some(turn_id),
             Some(900),
         )
         .unwrap();
-    assert_eq!(
-        updated.delivery_status,
-        ContextHandoffDeliveryStatus::Inline
-    );
+    assert_eq!(updated.status, ContextHandoffStatus::Delivered);
 
     let loaded = store
         .get_thread_context_handoff(thread.id, handoff_id)
         .unwrap();
     assert_eq!(loaded.carried_text, verbatim);
-    assert_eq!(loaded.delivery_status, ContextHandoffDeliveryStatus::Inline);
+    assert_eq!(loaded.status, ContextHandoffStatus::Delivered);
     assert_eq!(loaded.completed_at, Some(900));
     assert_eq!(loaded.turn_id, Some(turn_id));
     assert_eq!(
@@ -2260,17 +2109,11 @@ fn context_handoffs_persist_verbatim_text_and_delivery_status() {
     assert_eq!(remaining_rows, 0);
 }
 
-/// Verifies `thread_subagents` and `thread_subagent_items` enforce 128-cap oldest-terminated FIFO
-/// detail pruning (preserving exact `total_count`), 500-item eviction + 64 KiB UTF-8-safe truncation,
-/// and startup reconciliation of non-terminal subagents to `interrupted`.
+/// Verifies non-terminal `TurnItem::SubagentSummary` timeline cards in `turn_items` reconcile to
+/// `interrupted` across an unclean restart while preserving already completed cards.
 #[test]
-fn thread_subagents_enforce_pruning_item_caps_and_startup_reconciliation() {
-    use pamu_provider_api::{SubagentItemKind, SubagentStatus, ToolCallStatus, ToolKind};
-
-    use crate::{
-        MAX_ITEMS_PER_SUBAGENT, MAX_SUBAGENT_ITEM_TEXT_BYTES, MAX_SUBAGENTS_PER_THREAD,
-        storage::session_ops::{UpsertSubagentInput, UpsertSubagentItemInput},
-    };
+fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
+    use pamu_provider_api::SubagentStatus;
 
     let dir = tempfile::tempdir().unwrap();
     let ws_dir = dir.path().join("ws");
@@ -2278,7 +2121,7 @@ fn thread_subagents_enforce_pruning_item_caps_and_startup_reconciliation() {
     let ws = canonicalize_local_workspace(&ws_dir).unwrap();
     let db_path = dir.path().join("agent.sqlite3");
 
-    let (thread_id, running_subagent_id, first_subagent_id) = {
+    let (thread_id, running_id, done_id) = {
         let (mut store, _) = Store::open(&db_path).unwrap();
         let mut thread = sample_thread(ws.path.clone(), "claude");
         store
@@ -2291,7 +2134,6 @@ fn thread_subagents_enforce_pruning_item_caps_and_startup_reconciliation() {
             ordinal: 1,
             instance_id: Some("claude".into()),
             provider: Some("claude".into()),
-            binding_id: None,
             model_id: None,
             prompt: "delegate work".into(),
             response: String::new(),
@@ -2309,160 +2151,103 @@ fn thread_subagents_enforce_pruning_item_caps_and_startup_reconciliation() {
         };
         store.insert_turn(thread.id, &turn, 1, 100).unwrap();
 
-        // Insert 128 completed subagents + 1 running subagent (total 129 -> oldest completed #1 pruned).
-        let mut first_id = Uuid::nil();
-        for idx in 1..=MAX_SUBAGENTS_PER_THREAD {
-            let summary = store
-                .upsert_thread_subagent(
-                    &UpsertSubagentInput {
-                        thread_id: thread.id,
-                        parent_turn_id: turn_id,
-                        parent_tool_call_id: None,
-                        native_subagent_id: &format!("sub-{idx}"),
-                        name: &format!("Worker {idx}"),
-                        role: Some("explore"),
-                        task_title: Some("Inspect files"),
-                        prompt_preview: None,
-                        status: SubagentStatus::Completed,
-                        can_cancel: false,
-                        has_detailed_stream: true,
-                        current_step_summary: Some("done"),
-                        started_at: 1000 + idx as i64,
-                        ended_at: Some(2000 + idx as i64),
-                    },
-                    2000 + idx as i64,
-                )
-                .unwrap();
-            if idx == 1 {
-                first_id = summary.id;
-                store
-                    .upsert_subagent_item(
-                        &UpsertSubagentItemInput {
-                            subagent_id: summary.id,
-                            thread_id: thread.id,
-                            item_id: "initial-item",
-                            kind: SubagentItemKind::AssistantText,
-                            title: Some("Note"),
-                            tool_name: None,
-                            tool_kind: None,
-                            status: None,
-                            text: Some("hello"),
-                            input_preview: None,
-                            output: None,
-                            output_truncated: false,
-                            error: None,
-                            created_at: 1500,
-                            completed_at: Some(1600),
-                        },
-                        1600,
-                    )
-                    .unwrap();
-            }
-        }
-
-        // Insert #129 (running): triggers pruning of earliest terminated subagent (#1) while total_count becomes 129.
-        let running = store
-            .upsert_thread_subagent(
-                &UpsertSubagentInput {
-                    thread_id: thread.id,
-                    parent_turn_id: turn_id,
-                    parent_tool_call_id: Some("call-99"),
-                    native_subagent_id: "sub-running",
-                    name: "Active Worker",
-                    role: Some("implement"),
-                    task_title: Some("Run tests"),
+        let done_uuid = Uuid::new_v4();
+        let run_uuid = Uuid::new_v4();
+        let items = vec![
+            (
+                0_i64,
+                TurnItem::SubagentSummary {
+                    id: format!("subagent-{done_uuid}"),
+                    subagent_id: done_uuid,
+                    native_subagent_id: "sub-done".into(),
+                    name: "Done Worker".into(),
+                    role: Some("explore".into()),
+                    task_title: Some("Inspect".into()),
                     prompt_preview: None,
+                    status: SubagentStatus::Completed,
+                    summary: Some("Done".into()),
+                    error: None,
+                    started_at: 110,
+                    ended_at: Some(150),
+                },
+            ),
+            (
+                1_i64,
+                TurnItem::SubagentSummary {
+                    id: format!("subagent-{run_uuid}"),
+                    subagent_id: run_uuid,
+                    native_subagent_id: "sub-run".into(),
+                    name: "Live Worker".into(),
+                    role: Some("implement".into()),
+                    task_title: Some("Run checks".into()),
+                    prompt_preview: Some("Inspect tests".into()),
                     status: SubagentStatus::Running,
-                    can_cancel: true,
-                    has_detailed_stream: true,
-                    current_step_summary: Some("running"),
-                    started_at: 5000,
+                    summary: Some("Scanning".into()),
+                    error: None,
+                    started_at: 160,
                     ended_at: None,
                 },
-                5000,
+            ),
+        ];
+        store
+            .persist_turn_checkpoint(
+                thread.id,
+                &TurnCheckpoint {
+                    turn_id,
+                    response: "",
+                    status: TurnStatus::Running,
+                    error: None,
+                    failure: None,
+                    completed_at: None,
+                    items: &items,
+                    plan: None,
+                },
+                2,
+                160,
             )
             .unwrap();
 
-        let listed = store.list_thread_subagents(thread.id).unwrap();
-        assert_eq!(listed.total_count as usize, MAX_SUBAGENTS_PER_THREAD + 1);
-        let first_detail = store
-            .get_thread_subagent_detail(thread.id, first_id)
-            .unwrap();
-        assert!(first_detail.subagent.details_pruned);
-        assert!(first_detail.items.is_empty());
-
-        // Exercise 501 items + >64 KiB output truncation on the running subagent.
-        let oversized_output = "中".repeat(MAX_SUBAGENT_ITEM_TEXT_BYTES);
-        for item_idx in 1..=(MAX_ITEMS_PER_SUBAGENT + 1) {
-            let output =
-                (item_idx == MAX_ITEMS_PER_SUBAGENT + 1).then_some(oversized_output.as_str());
-            store
-                .upsert_subagent_item(
-                    &UpsertSubagentItemInput {
-                        subagent_id: running.id,
-                        thread_id: thread.id,
-                        item_id: &format!("item-{item_idx}"),
-                        kind: SubagentItemKind::ToolCall,
-                        title: Some("shell"),
-                        tool_name: Some("bash"),
-                        tool_kind: Some(ToolKind::Command),
-                        status: Some(ToolCallStatus::Completed),
-                        text: None,
-                        input_preview: None,
-                        output,
-                        output_truncated: false,
-                        error: None,
-                        created_at: 5000 + item_idx as i64,
-                        completed_at: Some(5001 + item_idx as i64),
-                    },
-                    5001 + item_idx as i64,
-                )
-                .unwrap();
-        }
-        let running_detail = store
-            .get_thread_subagent_detail(thread.id, running.id)
-            .unwrap();
-        assert_eq!(running_detail.items.len(), MAX_ITEMS_PER_SUBAGENT);
-        assert!(running_detail.subagent.items_truncated);
-        assert!(
-            running_detail
-                .items
-                .iter()
-                .all(|item| item.item_id != "item-1")
-        );
-        let last_item = running_detail.items.last().expect("last item");
-        assert!(last_item.output_truncated);
-        assert!(last_item.output.as_deref().unwrap().len() <= MAX_SUBAGENT_ITEM_TEXT_BYTES);
-
-        (thread.id, running.id, first_id)
+        (thread.id, run_uuid, done_uuid)
     };
 
-    // Reopening the database reconciles non-terminal subagents (`running`) to `interrupted`.
     let (reopened, _) = Store::open(&db_path).unwrap();
-    let reconciled = reopened
-        .get_thread_subagent_detail(thread_id, running_subagent_id)
-        .unwrap();
-    assert_eq!(reconciled.subagent.status, SubagentStatus::Interrupted);
-    assert!(!reconciled.subagent.can_cancel);
-    assert!(reconciled.subagent.ended_at.is_some());
-    assert!(
-        reopened
-            .get_thread_subagent_detail(thread_id, first_subagent_id)
-            .unwrap()
-            .subagent
-            .details_pruned
-    );
+    let snap = snapshot_default(&reopened, thread_id, Vec::new()).unwrap();
+    assert_eq!(snap.turns.len(), 1);
+    match &snap.turns[0].items[0] {
+        TurnItem::SubagentSummary {
+            subagent_id,
+            status,
+            ended_at,
+            ..
+        } => {
+            assert_eq!(*subagent_id, done_id);
+            assert_eq!(*status, SubagentStatus::Completed);
+            assert_eq!(*ended_at, Some(150));
+        }
+        other => panic!("expected SubagentSummary, got {other:?}"),
+    }
+    match &snap.turns[0].items[1] {
+        TurnItem::SubagentSummary {
+            subagent_id,
+            status,
+            ended_at,
+            ..
+        } => {
+            assert_eq!(*subagent_id, running_id);
+            assert_eq!(*status, SubagentStatus::Interrupted);
+            assert!(ended_at.is_some());
+        }
+        other => panic!("expected SubagentSummary, got {other:?}"),
+    }
 }
 
 /// Verifies round-trip persistence for all four session-operation `TurnItem` variants, `Turn::kind`/`ordinal`,
-/// `Thread::context_usage`, and `ThreadSnapshot` subagent summary hydration.
+/// and `Thread::context_usage`.
 #[test]
 fn session_ops_turn_items_and_context_usage_roundtrip() {
     use pamu_provider_api::{CompactionTrigger, ContextUsage, SubagentStatus};
 
-    use crate::session_ops::{
-        CompactionStatus, ContextHandoffDeliveryMode, ContextHandoffStrategy, TurnKind,
-    };
+    use crate::session_ops::{CompactionStatus, ContextHandoffStrategy, TurnKind};
 
     let dir = tempfile::tempdir().unwrap();
     let ws_dir = dir.path().join("ws");
@@ -2502,7 +2287,6 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
         ordinal: 1,
         instance_id: Some("claude".into()),
         provider: Some("claude".into()),
-        binding_id: None,
         model_id: None,
         prompt: String::new(),
         response: String::new(),
@@ -2546,7 +2330,6 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
                 to_instance_id: "codex".into(),
                 to_provider: "codex".into(),
                 strategy: ContextHandoffStrategy::FullSummary,
-                delivery_mode: ContextHandoffDeliveryMode::InlinePrepend,
                 carried_turn_count: 8,
                 omitted_turn_count: 4,
                 created_at: 360,
@@ -2572,8 +2355,10 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
                 name: "Explore".into(),
                 role: Some("explore".into()),
                 task_title: Some("Map contracts".into()),
+                prompt_preview: Some("Inspect bindings".into()),
                 status: SubagentStatus::Completed,
                 summary: Some("Finished".into()),
+                error: None,
                 started_at: 380,
                 ended_at: Some(390),
             },

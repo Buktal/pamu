@@ -149,8 +149,7 @@ impl ProviderAdapter for OrgFixtureAdapter {
                         }
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. }
-                        | ProviderCommand::InjectHistory { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. } => {}
                         ProviderCommand::Shutdown => {
                             shutdown_signals.fetch_add(1, Ordering::AcqRel);
                             break;

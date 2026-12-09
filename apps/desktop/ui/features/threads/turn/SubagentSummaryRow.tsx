@@ -1,35 +1,23 @@
 /**
- * Surface 1: compact single-line Subagent summary row rendered inside the parent
- * conversation timeline. Clicking opens the read-only detail
- * tab in the right sibling side pane when detailed streams are available, or toggles a compact
- * inline disclosure for lightweight providers such as Pi.
+ * Compact single-line Subagent summary row rendered inside the parent conversation timeline.
+ * Expands inline via local state to show prompt preview, current step summary, and failure detail
+ * without external subagent stores or side panes.
  */
 
-import type { SubagentStatus, ThreadSubagentSummary } from "@pamu/contracts";
+import type { SubagentStatus, TurnItem } from "@pamu/contracts";
 import { Bot, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TranslationKey } from "@/i18n";
 import { cn } from "@/lib/utils";
-import { isSubagentActiveStatus, useSubagentStore } from "./subagentStore";
 
-export interface SubagentSummaryRowItem {
-  id: string;
-  subagentId: string;
-  nativeSubagentId: string;
-  name: string;
-  role: string | null;
-  taskTitle: string | null;
-  status: SubagentStatus;
-  summary: string | null;
-  startedAt: number;
-  endedAt: number | null;
-}
+export type SubagentSummaryRowItem = Extract<
+  TurnItem,
+  { kind: "subagent_summary" }
+>;
 
 export interface SubagentSummaryRowProps {
-  threadId: string;
   item: SubagentSummaryRowItem;
-  liveSummary?: ThreadSubagentSummary | null;
 }
 
 const STATUS_DOT_CLASSES: Record<SubagentStatus, string> = {
@@ -53,6 +41,11 @@ const STATUS_LABEL_KEYS: Record<SubagentStatus, TranslationKey> = {
   cancelled: "subagents.statusCancelled",
   interrupted: "subagents.statusInterrupted",
 };
+
+// Returns true while a subagent is pending, actively running, or waiting on user approval.
+export function isSubagentActiveStatus(status: SubagentStatus): boolean {
+  return status === "pending" || status === "running" || status === "waiting";
+}
 
 // Compact square bot avatar with a corner status dot indicating live or terminal subagent state.
 export function SubagentStatusAvatar({
@@ -82,60 +75,47 @@ export function SubagentStatusAvatar({
   );
 }
 
-// Renders one parent-timeline single-line subagent summary with live step ticker and side-pane or inline inspection.
-export function SubagentSummaryRow({
-  threadId,
-  item,
-  liveSummary,
-}: SubagentSummaryRowProps) {
+// Renders one collapsible single-line subagent summary card inline in the parent thread timeline.
+export function SubagentSummaryRow({ item }: SubagentSummaryRowProps) {
   const { t } = useTranslation();
-  const openSubagent = useSubagentStore((state) => state.openSubagent);
-  const [inlineOpen, setInlineOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
-  const status = liveSummary?.status ?? item.status;
-  const name = liveSummary?.name ?? item.name;
-  const taskTitle = liveSummary?.taskTitle ?? item.taskTitle;
-  const currentStep = liveSummary?.currentStepSummary ?? item.summary;
-  const hasDetailedStream = liveSummary ? liveSummary.hasDetailedStream : true;
-  const isActive = isSubagentActiveStatus(status);
-  const statusLabel = t(STATUS_LABEL_KEYS[status]);
-
-  // Opens the right side pane for rich streams, or expands inline details for lightweight providers like Pi.
-  const handleActivate = () => {
-    if (hasDetailedStream) {
-      openSubagent(threadId, item.subagentId);
-      return;
-    }
-    setInlineOpen((prev) => !prev);
-  };
+  const isActive = isSubagentActiveStatus(item.status);
+  const statusLabel = t(STATUS_LABEL_KEYS[item.status]);
+  const hasDetails = Boolean(item.promptPreview || item.summary || item.error);
 
   return (
     <div
       data-testid="subagent-summary-row"
       data-subagent-id={item.subagentId}
-      data-subagent-status={status}
+      data-subagent-status={item.status}
       className="flex flex-col gap-1"
     >
       <button
         type="button"
-        onClick={handleActivate}
-        aria-expanded={hasDetailedStream ? undefined : inlineOpen}
-        aria-label={`${name} ${taskTitle ?? ""} ${statusLabel}`.trim()}
+        onClick={() => setExpanded((prev) => !prev)}
+        aria-expanded={expanded}
+        aria-label={`${item.name} ${item.taskTitle ?? ""} ${statusLabel}`.trim()}
         className="group/subagent flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-ui-control transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <SubagentStatusAvatar status={status} />
-        <span className="shrink-0 font-medium text-info">{name}</span>
-        {taskTitle && (
-          <span className="min-w-0 truncate text-muted-foreground">
-            {taskTitle}
+        <SubagentStatusAvatar status={item.status} />
+        <span className="shrink-0 font-medium text-info">{item.name}</span>
+        {item.role && (
+          <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0 text-ui-xs text-muted-foreground">
+            {item.role}
           </span>
         )}
-        {isActive && currentStep && currentStep !== taskTitle && (
+        {item.taskTitle && (
+          <span className="min-w-0 truncate text-muted-foreground">
+            {item.taskTitle}
+          </span>
+        )}
+        {isActive && item.summary && item.summary !== item.taskTitle && (
           <span
             data-testid="subagent-live-step"
             className="min-w-0 truncate text-ui-sm text-subtle-foreground pamu-shimmer-text"
           >
-            · {currentStep}
+            · {item.summary}
           </span>
         )}
         {!isActive && (
@@ -146,36 +126,46 @@ export function SubagentSummaryRow({
         <ChevronRight
           className={cn(
             "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
-            !hasDetailedStream && inlineOpen
+            expanded
               ? "rotate-90 opacity-100"
               : "opacity-0 group-hover/subagent:opacity-100 group-focus-visible/subagent:opacity-100",
           )}
         />
       </button>
 
-      {!hasDetailedStream && inlineOpen && (
+      {expanded && (
         <div
-          data-testid="subagent-lightweight-detail"
+          data-testid="subagent-inline-detail"
           className="ml-7 flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-ui-sm"
         >
-          {liveSummary?.promptPreview && (
+          {item.promptPreview && (
             <div className="flex flex-col gap-0.5">
               <span className="text-ui-xs font-medium text-muted-foreground">
                 {t("subagents.promptLabel")}
               </span>
               <p className="whitespace-pre-wrap break-words text-foreground">
-                {liveSummary.promptPreview}
+                {item.promptPreview}
               </p>
             </div>
           )}
-          {currentStep && (
+          {item.summary && (
             <p className="whitespace-pre-wrap break-words text-muted-foreground">
-              {currentStep}
+              {item.summary}
             </p>
           )}
-          <span className="text-ui-xs text-subtle-foreground">
-            {t("subagents.lightweightNoStreamHint")}
-          </span>
+          {item.error && (
+            <div className="flex flex-col gap-0.5 text-destructive">
+              <span className="text-ui-xs font-medium">
+                {t("subagents.failureLabel")}
+              </span>
+              <p className="whitespace-pre-wrap break-words">{item.error}</p>
+            </div>
+          )}
+          {!hasDetails && (
+            <span className="text-ui-xs text-subtle-foreground">
+              {t("subagents.noDetailsHint")}
+            </span>
+          )}
         </div>
       )}
     </div>

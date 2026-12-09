@@ -468,7 +468,6 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
       ordinal: 1,
       instanceId: null,
       provider: null,
-      bindingId: null,
       prompt: "Apply fix",
       response: "",
       status: "queued",

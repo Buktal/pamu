@@ -126,14 +126,6 @@ impl Session {
                     Some(ProviderCommand::CancelSubagent { native_subagent_id }) => {
                         self.cancel_subagent(&native_subagent_id).await?;
                     }
-                    Some(ProviderCommand::InjectHistory {
-                        handoff_id,
-                        items,
-                        fallback_inline_text,
-                    }) => {
-                        self.inject_history(handoff_id, items, fallback_inline_text)
-                            .await?;
-                    }
                     Some(ProviderCommand::Shutdown) | None => return Ok(()),
                 },
                 frame = self.peer.next_frame() => {

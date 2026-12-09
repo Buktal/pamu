@@ -20,7 +20,6 @@ import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import { SubagentOriginBadge } from "@/features/subagents";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import {
@@ -32,6 +31,7 @@ import {
   toggleQuestionOption,
   updateQuestionText,
 } from "./interactionModel";
+import { SubagentOriginBadge } from "./SubagentOriginBadge";
 
 type QuestionRequest = Extract<InteractionRequest, { kind: "question" }>;
 

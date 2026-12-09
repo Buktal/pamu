@@ -142,8 +142,6 @@ impl AgentRuntime {
             title: None,
             title_locked: false,
             native_session: None,
-            active_binding_id: None,
-            binding_count: 0,
             forked_from_thread_id: None,
             forked_from_turn_id: None,
             forked_from_turn_ordinal: None,

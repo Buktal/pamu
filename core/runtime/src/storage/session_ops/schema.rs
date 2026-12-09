@@ -1,13 +1,16 @@
 //! SQLite v7 schema DDL and startup subagent reconciliation for native session operations
-//! (`thread_session_bindings`, `thread_context_handoffs`, `thread_subagents`, and `thread_subagent_items`).
+//! (single active `(instance_id, native_session)` index and `thread_context_handoffs`).
 
+use std::collections::HashSet;
+
+use pamu_provider_api::SubagentStatus;
 use rusqlite::{Transaction, params};
+use uuid::Uuid;
 
-use crate::support::now_epoch_millis;
+use crate::{model::TurnItem, support::now_epoch_millis};
 
-/// Column additions on `threads` and `turns` introduced in schema v7.
+/// Column additions on `threads` and `turns` introduced for native session operations.
 const V7_ALTER_TABLES_SQL: &str = "
-    ALTER TABLE threads ADD COLUMN active_binding_id BLOB;
     ALTER TABLE threads ADD COLUMN forked_from_thread_id BLOB;
     ALTER TABLE threads ADD COLUMN forked_from_turn_id BLOB;
     ALTER TABLE threads ADD COLUMN forked_from_turn_ordinal INTEGER;
@@ -19,35 +22,17 @@ const V7_ALTER_TABLES_SQL: &str = "
     ALTER TABLE threads ADD COLUMN context_usage_pending INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX idx_threads_forked_from
         ON threads(forked_from_thread_id) WHERE forked_from_thread_id IS NOT NULL;
+    CREATE UNIQUE INDEX idx_threads_active_native_session
+        ON threads(instance_id, native_session)
+        WHERE instance_id IS NOT NULL AND native_session IS NOT NULL AND native_session != '';
     ALTER TABLE turns ADD COLUMN kind TEXT NOT NULL DEFAULT 'standard';
     ALTER TABLE turns ADD COLUMN instance_id TEXT;
     ALTER TABLE turns ADD COLUMN provider TEXT;
-    ALTER TABLE turns ADD COLUMN binding_id BLOB;
     ALTER TABLE turns ADD COLUMN ordinal INTEGER NOT NULL DEFAULT 0;
 ";
 
-/// Multi-binding and context handoff tables introduced in schema v7.
-const V7_BINDINGS_AND_HANDOFFS_SQL: &str = "
-    CREATE TABLE thread_session_bindings (
-        id BLOB PRIMARY KEY NOT NULL,
-        thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-        instance_id TEXT NOT NULL,
-        provider TEXT NOT NULL,
-        continuation_identity TEXT,
-        native_session TEXT NOT NULL,
-        origin TEXT NOT NULL DEFAULT 'created',
-        is_active INTEGER NOT NULL DEFAULT 1,
-        last_seen_turn_ordinal INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL,
-        UNIQUE(instance_id, native_session)
-    );
-    CREATE UNIQUE INDEX idx_thread_session_bindings_active
-        ON thread_session_bindings(thread_id) WHERE is_active = 1;
-    CREATE INDEX idx_thread_session_bindings_thread_updated
-        ON thread_session_bindings(thread_id, is_active DESC, updated_at DESC);
-    CREATE INDEX idx_thread_session_bindings_thread_instance
-        ON thread_session_bindings(thread_id, instance_id, updated_at DESC);
+/// Cross-provider context handoff audit table.
+const V7_HANDOFFS_SQL: &str = "
     CREATE TABLE thread_context_handoffs (
         id BLOB PRIMARY KEY NOT NULL,
         thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -59,8 +44,7 @@ const V7_BINDINGS_AND_HANDOFFS_SQL: &str = "
         to_provider TEXT NOT NULL,
         to_model_id TEXT,
         strategy TEXT NOT NULL,
-        delivery_mode TEXT NOT NULL,
-        delivery_status TEXT NOT NULL DEFAULT 'pending',
+        status TEXT NOT NULL DEFAULT 'pending',
         carried_turn_count INTEGER NOT NULL DEFAULT 0,
         omitted_turn_count INTEGER NOT NULL DEFAULT 0,
         carried_text TEXT NOT NULL DEFAULT '',
@@ -71,86 +55,62 @@ const V7_BINDINGS_AND_HANDOFFS_SQL: &str = "
         ON thread_context_handoffs(thread_id, created_at DESC);
 ";
 
-/// Read-only native subagent summary and trace item tables introduced in schema v7.
-const V7_SUBAGENTS_SQL: &str = "
-    CREATE TABLE thread_subagents (
-        id BLOB PRIMARY KEY NOT NULL,
-        thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-        parent_turn_id BLOB NOT NULL,
-        parent_tool_call_id TEXT,
-        native_subagent_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        role TEXT,
-        task_title TEXT,
-        prompt_preview TEXT,
-        status TEXT NOT NULL,
-        can_cancel INTEGER NOT NULL DEFAULT 0,
-        has_detailed_stream INTEGER NOT NULL DEFAULT 0,
-        current_step_summary TEXT,
-        details_pruned INTEGER NOT NULL DEFAULT 0,
-        item_count INTEGER NOT NULL DEFAULT 0,
-        items_truncated INTEGER NOT NULL DEFAULT 0,
-        started_at INTEGER NOT NULL,
-        ended_at INTEGER,
-        updated_at INTEGER NOT NULL,
-        UNIQUE(thread_id, native_subagent_id)
-    );
-    CREATE INDEX idx_thread_subagents_thread_started
-        ON thread_subagents(thread_id, started_at DESC, updated_at DESC);
-    CREATE INDEX idx_thread_subagents_thread_status
-        ON thread_subagents(thread_id, status, ended_at ASC);
-    CREATE TABLE thread_subagent_items (
-        subagent_id BLOB NOT NULL REFERENCES thread_subagents(id) ON DELETE CASCADE,
-        thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-        item_id TEXT NOT NULL,
-        ordinal INTEGER NOT NULL,
-        kind TEXT NOT NULL,
-        title TEXT,
-        tool_name TEXT,
-        tool_kind TEXT,
-        status TEXT,
-        text TEXT,
-        input_preview TEXT,
-        output TEXT,
-        output_truncated INTEGER NOT NULL DEFAULT 0,
-        error TEXT,
-        created_at INTEGER NOT NULL,
-        completed_at INTEGER,
-        PRIMARY KEY (subagent_id, item_id)
-    );
-    CREATE INDEX idx_thread_subagent_items_ordinal
-        ON thread_subagent_items(subagent_id, ordinal ASC);
-";
-
-/// Applies the SQLite v7 schema DDL (single-version layout without legacy pre-v7 row backfills).
+/// Applies the native session operations DDL additions and handoff audit table.
 pub(crate) fn migrate_to_v7(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
     tx.execute_batch(V7_ALTER_TABLES_SQL)?;
-    tx.execute_batch(V7_BINDINGS_AND_HANDOFFS_SQL)?;
-    tx.execute_batch(V7_SUBAGENTS_SQL)?;
+    tx.execute_batch(V7_HANDOFFS_SQL)?;
     Ok(())
 }
 
-/// Settles any non-terminal native subagents (`pending`/`running`/`waiting`/`idle`) left open
-/// across an unclean restart into `interrupted`, advancing affected thread sequence counters.
+/// Settles any non-terminal `subagent_summary` turn items left open across an unclean restart
+/// into `interrupted` and advances affected thread sequence counters.
 pub(crate) fn reconcile_interrupted_subagents(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
     let now_ms = now_epoch_millis();
-    tx.execute(
-        "UPDATE threads
-         SET seq = seq + 1
-         WHERE id IN (
-             SELECT DISTINCT thread_id FROM thread_subagents
-             WHERE status IN ('pending', 'running', 'waiting', 'idle')
-         )",
-        [],
-    )?;
-    tx.execute(
-        "UPDATE thread_subagents
+    let rows: Vec<(Uuid, Uuid, String, String)> = {
+        let mut stmt = tx.prepare(
+            "SELECT thread_id, turn_id, item_id, payload_json
+             FROM turn_items
+             WHERE kind = 'subagent_summary' AND status IN ('pending', 'running', 'waiting', 'idle')",
+        )?;
+        stmt.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+    };
+    if rows.is_empty() {
+        return Ok(());
+    }
+
+    let mut affected_threads = HashSet::new();
+    let mut update_item = tx.prepare(
+        "UPDATE turn_items
          SET status = 'interrupted',
-             can_cancel = 0,
-             ended_at = COALESCE(ended_at, ?),
-             updated_at = ?
-         WHERE status IN ('pending', 'running', 'waiting', 'idle')",
-        params![now_ms, now_ms],
+             completed_at = COALESCE(completed_at, ?),
+             payload_json = ?
+         WHERE thread_id = ? AND turn_id = ? AND item_id = ?",
     )?;
+    for (thread_id, turn_id, item_id, payload_json) in rows {
+        let mut item: TurnItem = serde_json::from_str(&payload_json)
+            .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
+        if let TurnItem::SubagentSummary {
+            status, ended_at, ..
+        } = &mut item
+        {
+            *status = SubagentStatus::Interrupted;
+            if ended_at.is_none() {
+                *ended_at = Some(now_ms);
+            }
+        }
+        let next_json = serde_json::to_string(&item)
+            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        update_item.execute(params![now_ms, next_json, thread_id, turn_id, item_id])?;
+        affected_threads.insert(thread_id);
+    }
+    drop(update_item);
+
+    let mut bump_seq = tx.prepare("UPDATE threads SET seq = seq + 1 WHERE id = ?")?;
+    for thread_id in affected_threads {
+        bump_seq.execute([thread_id])?;
+    }
     Ok(())
 }

@@ -219,10 +219,6 @@ export const errorsLocale = defineLocaleBundle({
           "该外部原生会话已被导入并绑定到现有 Pamu 会话，不能重复导入。",
         native_session_import_failed:
           "导入外部原生会话失败，请检查会话文件后重试。",
-        subagent_not_found: "找不到对应的原生子代理记录。",
-        subagent_cancel_unsupported:
-          "当前 Provider 不支持从 Pamu 主动取消运行中的原生子代理。",
-        subagent_not_running: "该原生子代理已经结束，无需取消。",
         provider_switch_active_turn_blocked:
           "当前会话存在正在执行的轮次或压缩任务，请先停止后再切换 Provider 实例。",
         provider_switch_target_unavailable:
@@ -531,12 +527,6 @@ export const errorsLocale = defineLocaleBundle({
           "This external native session is already bound to an existing Pamu thread.",
         native_session_import_failed:
           "Failed to import the external native session. Inspect the session file and retry.",
-        subagent_not_found:
-          "The requested native subagent record was not found.",
-        subagent_cancel_unsupported:
-          "This Provider does not support cancelling active native subagents from Pamu.",
-        subagent_not_running:
-          "This native subagent is no longer running and cannot be cancelled.",
         provider_switch_active_turn_blocked:
           "Wait for active turns or compactions to finish before switching the Provider instance.",
         provider_switch_target_unavailable:

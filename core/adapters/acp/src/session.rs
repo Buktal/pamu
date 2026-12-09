@@ -167,8 +167,7 @@ pub(crate) async fn conversation(
                         return Ok(());
                     }
                 }
-                Some(ProviderCommand::CancelSubagent { .. })
-                | Some(ProviderCommand::InjectHistory { .. }) => {}
+                Some(ProviderCommand::CancelSubagent { .. }) => {}
                 Some(ProviderCommand::Shutdown) | None => return Ok(()),
             },
             message = next => {

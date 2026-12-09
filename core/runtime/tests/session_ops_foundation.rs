@@ -1,8 +1,7 @@
 //! Black-box integration tests for session operation runtime foundation seams:
-//! live `ContextUsageUpdated` persistence and streaming broadcast, multi-binding creation via
-//! `SessionBound`, live SQLite read queries (`list_thread_session_bindings`, `list_thread_subagents`,
-//! `list_thread_context_handoffs`), honest capability/liveness/target errors across all session-operation
-//! action handlers, and `RuntimeExitSummary.active_compactions`.
+//! live `ContextUsageUpdated` persistence and streaming broadcast, single active session persistence
+//! via `SessionBound`, live SQLite read queries (`list_thread_context_handoffs`), honest capability/
+//! liveness/target errors across all session-operation action handlers, and `RuntimeExitSummary.active_compactions`.
 
 mod common;
 
@@ -21,9 +20,9 @@ use pamu_agent_runtime::{
         ProviderDescription, ProviderStatus, ThreadChange, TurnStatus,
     },
     session_ops::{
-        CancelSubagentRequest, CommitProviderSwitchRequest, CompactThreadRequest,
-        ContextHandoffStrategy, ForkThreadRequest, ForkThreadTarget, ImportNativeSessionsRequest,
-        ListNativeSessionsRequest, ProviderSwitchPreviewRequest, SessionBindingOrigin,
+        CommitProviderSwitchRequest, CompactThreadRequest, ContextHandoffStrategy,
+        ForkThreadRequest, ForkThreadTarget, ImportNativeSessionsRequest,
+        ListNativeSessionsRequest, ProviderSwitchPreviewRequest,
     },
 };
 use pamu_provider_api::{
@@ -132,8 +131,9 @@ impl ProviderAdapter for SessionOpsTestAdapter {
 }
 
 /// Verifies `ContextUsageUpdated` broadcasts and persists live, `SessionBound` populates
-/// `thread_session_bindings`, read queries execute live against SQLite, and all session-operation action
-/// handlers return honest capability, liveness, or target-validation results.
+/// Validates that live `ContextUsage` + `SessionBound` arrive via `subscribe` and persist in
+/// SQLite, read queries execute live against SQLite, and all session-operation action handlers
+/// return honest capability, liveness, or target-validation results.
 #[tokio::test]
 async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_and_action_guards() {
     let dir = tempfile::tempdir().unwrap();
@@ -171,7 +171,7 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
 
     wait_turn_terminal(&runtime, thread_id, turn_id).await;
 
-    // Verify snapshot persists `context_usage`, `active_binding_id`, `binding_count`, and turn ordinal.
+    // Verify snapshot persists `context_usage`, `native_session`, and turn ordinal.
     let snapshot = runtime.snapshot(thread_id).await.unwrap();
     assert_eq!(
         snapshot.thread.context_usage,
@@ -180,29 +180,14 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
             max_tokens: Some(200_000),
         })
     );
-    assert!(snapshot.thread.active_binding_id.is_some());
-    assert_eq!(snapshot.thread.binding_count, 1);
+    assert_eq!(
+        snapshot.thread.native_session.as_deref(),
+        Some("native-sess-1")
+    );
     assert_eq!(snapshot.turns.len(), 1);
     assert_eq!(snapshot.turns[0].ordinal, 1);
-    assert_eq!(
-        snapshot.turns[0].binding_id,
-        snapshot.thread.active_binding_id
-    );
 
-    // Verify all live SQLite read queries succeed against the thread.
-    let bindings = runtime
-        .list_thread_session_bindings(thread_id)
-        .await
-        .unwrap();
-    assert_eq!(bindings.len(), 1);
-    assert!(bindings[0].is_active);
-    assert_eq!(bindings[0].origin, SessionBindingOrigin::Created);
-    assert_eq!(bindings[0].last_seen_turn_ordinal, 1);
-
-    let subagents = runtime.list_thread_subagents(thread_id).await.unwrap();
-    assert_eq!(subagents.total_count, 0);
-    assert!(subagents.subagents.is_empty());
-
+    // Verify live SQLite handoff read queries succeed against the thread.
     let handoffs = runtime
         .list_thread_context_handoffs(thread_id)
         .await
@@ -216,15 +201,6 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
     assert_eq!(
         missing_handoff.code(),
         CommandFailureCode::ContextHandoffNotFound
-    );
-
-    let missing_subagent = runtime
-        .get_thread_subagent_detail(thread_id, Uuid::new_v4())
-        .await
-        .unwrap_err();
-    assert_eq!(
-        missing_subagent.code(),
-        CommandFailureCode::SubagentNotFound
     );
 
     // Verify all session-operation action handlers return honest capability, liveness, or target results.
@@ -287,17 +263,6 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
             .code(),
         CommandFailureCode::NativeSessionListUnsupported
     );
-    assert_eq!(
-        runtime
-            .cancel_thread_subagent(CancelSubagentRequest {
-                thread_id,
-                subagent_id: Uuid::new_v4(),
-            })
-            .await
-            .unwrap_err()
-            .code(),
-        CommandFailureCode::SubagentNotFound
-    );
     let same_provider_preview = runtime
         .preview_provider_switch(ProviderSwitchPreviewRequest {
             thread_id,
@@ -311,7 +276,7 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
         same_provider_preview.strategy,
         ContextHandoffStrategy::SameIdentityResume
     );
-    assert!(same_provider_preview.will_reuse_existing_binding);
+    assert_eq!(same_provider_preview.estimated_carried_turns, 0);
     assert_eq!(
         runtime
             .preview_provider_switch(ProviderSwitchPreviewRequest {
@@ -333,7 +298,6 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
                 target_model_id: None,
                 target_reasoning_effort: None,
                 carry_context: true,
-                force_cancel_subagents: false,
             })
             .await
             .unwrap_err()
@@ -347,7 +311,6 @@ async fn session_ops_runtime_foundation_seam_handles_live_usage_bindings_reads_a
             target_model_id: None,
             target_reasoning_effort: None,
             carry_context: true,
-            force_cancel_subagents: false,
         })
         .await
         .unwrap();

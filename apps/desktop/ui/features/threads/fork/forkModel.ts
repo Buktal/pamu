@@ -58,9 +58,7 @@ export function isEarlierTurnInBinding(
   turns: readonly Turn[],
   targetTurn: Turn,
 ): boolean {
-  const targetBindingKey =
-    targetTurn.bindingId ??
-    `instance:${targetTurn.instanceId ?? ""}:${targetTurn.provider ?? ""}`;
+  const targetBindingKey = `instance:${targetTurn.instanceId ?? ""}:${targetTurn.provider ?? ""}`;
   let seenTarget = false;
   for (const turn of turns) {
     if (turn.id === targetTurn.id) {
@@ -76,9 +74,7 @@ export function isEarlierTurnInBinding(
     ) {
       continue;
     }
-    const candidateKey =
-      turn.bindingId ??
-      `instance:${turn.instanceId ?? ""}:${turn.provider ?? ""}`;
+    const candidateKey = `instance:${turn.instanceId ?? ""}:${turn.provider ?? ""}`;
     if (candidateKey === targetBindingKey) {
       return true;
     }
@@ -227,7 +223,7 @@ export function evaluateTurnForkAvailability({
     );
   }
 
-  if (turn.bindingId === null && !thread.nativeSession) {
+  if (!thread.nativeSession) {
     return forkResult(
       false,
       "thread.forkDisabledNoNativeSession",

@@ -192,8 +192,7 @@ impl ProviderAdapter for WorktreeLeaseAdapter {
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Interrupt { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. }
-                        | ProviderCommand::InjectHistory { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. } => {}
                     }
                 }
             });

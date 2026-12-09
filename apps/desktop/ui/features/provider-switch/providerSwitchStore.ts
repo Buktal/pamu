@@ -32,7 +32,6 @@ export interface PendingProviderSwitchDraft {
   previewError: string | null;
   committing: boolean;
   commitError: string | null;
-  subagentConfirmOpen: boolean;
 }
 
 interface ProviderSwitchStoreState {
@@ -47,11 +46,9 @@ interface ProviderSwitchStoreState {
     threadId: string,
     next: { modelId: string | null; reasoningEffort: string | null },
   ) => void;
-  setSubagentConfirmOpen: (threadId: string, open: boolean) => void;
   cancelSwitch: (threadId: string) => void;
   commitSwitch: (
     threadId: string,
-    options?: { forceCancelSubagents?: boolean },
   ) => Promise<CommitProviderSwitchResult | null>;
   reset: () => void;
 }
@@ -155,7 +152,6 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
             previewError: null,
             committing: false,
             commitError: null,
-            subagentConfirmOpen: false,
           },
         },
       }));
@@ -200,23 +196,6 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
       });
     },
 
-    // Opens or closes the active-subagent cancellation confirmation dialog for a staged switch.
-    setSubagentConfirmOpen(threadId, open) {
-      set((state) => {
-        const draft = state.draftsByThread[threadId];
-        if (!draft) return state;
-        return {
-          draftsByThread: {
-            ...state.draftsByThread,
-            [threadId]: {
-              ...draft,
-              subagentConfirmOpen: open,
-            },
-          },
-        };
-      });
-    },
-
     // Discards the pending switch draft for `threadId` with zero backend side effects.
     cancelSwitch(threadId) {
       previewSeqByThread.delete(threadId);
@@ -229,7 +208,7 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
     },
 
     // Atomically commits the staged provider switch via IPC and clears the draft on success.
-    async commitSwitch(threadId, options) {
+    async commitSwitch(threadId) {
       const draft = get().draftsByThread[threadId];
       if (!draft) return null;
       set((state) => {
@@ -253,7 +232,6 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
           targetModelId: draft.targetModelId,
           targetReasoningEffort: draft.targetReasoningEffort,
           carryContext: draft.carryContext,
-          forceCancelSubagents: options?.forceCancelSubagents ?? false,
         });
         previewSeqByThread.delete(threadId);
         set((state) => {

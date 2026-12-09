@@ -253,7 +253,6 @@ impl Session {
                     Some(ProviderCommand::CancelSubagent { native_subagent_id }) => {
                         self.cancel_subagent(&native_subagent_id).await;
                     }
-                    Some(ProviderCommand::InjectHistory { .. }) => {}
                     Some(ProviderCommand::Shutdown) | None => {
                         if let Some(id) = self.turn.as_ref().map(|turn| turn.driver.id()) {
                             let _ = timeout(Duration::from_secs(2), self.interrupt(id)).await;

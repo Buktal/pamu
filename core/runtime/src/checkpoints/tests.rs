@@ -772,8 +772,7 @@ mod service_tests {
                             ProviderCommand::Shutdown => break,
                             ProviderCommand::Respond { .. }
                             | ProviderCommand::Compact { .. }
-                            | ProviderCommand::CancelSubagent { .. }
-                            | ProviderCommand::InjectHistory { .. } => {}
+                            | ProviderCommand::CancelSubagent { .. } => {}
                         }
                     }
                 });

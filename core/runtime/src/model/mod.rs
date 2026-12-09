@@ -17,10 +17,7 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::checkpoints::{InterruptedCheckpointRestore, TurnCheckpointSummary};
-use crate::session_ops::{
-    CompactionStatus, ContextHandoffDeliveryMode, ContextHandoffStrategy, SubagentDetailItem,
-    ThreadSubagentSummary, TurnKind,
-};
+use crate::session_ops::{CompactionStatus, ContextHandoffStrategy, TurnKind};
 use crate::worktrees::{
     ExclusiveWorktreeDeletePreview, RemoveManagedWorktreeResult, ThreadWorktreeStrategy,
 };
@@ -30,13 +27,13 @@ pub use pamu_provider_api::{
     AcpDistributionKind, AcpInstanceConfig, AcpSourceKind, AntigravityAuthMethod,
     AntigravityInstanceConfig, BUILTIN_DRIVER_KINDS, ClaudeInstanceConfig, CodexInstanceConfig,
     CompactionTrigger, ContextUsage, CreateProviderInstanceInput, ExecutionPlan,
-    ExternalSessionLockStatus, FailureCategory, FailureDetail, HistoryInjectionItem,
-    HistoryInjectionRole, Interaction, InteractionOption, InteractionReply, InteractionRequest,
-    MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN, MAX_CUSTOM_MODELS_PER_INSTANCE,
-    MAX_DISPLAY_NAME_CHARS, MAX_ENV_VAR_NAME_LEN, MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN,
-    MAX_PROVIDER_INSTANCES, ModelInfo, OpenCodeInstanceConfig, PermissionMode, PiInstanceConfig,
-    PlanStep, PlanStepStatus, ProviderAccentColor, ProviderAuthStatus, ProviderCapabilities,
-    ProviderCatalog, ProviderCatalogSnapshot, ProviderDescription, ProviderDiagnosticItem,
+    ExternalSessionLockStatus, FailureCategory, FailureDetail, Interaction, InteractionOption,
+    InteractionReply, InteractionRequest, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN,
+    MAX_CUSTOM_MODELS_PER_INSTANCE, MAX_DISPLAY_NAME_CHARS, MAX_ENV_VAR_NAME_LEN,
+    MAX_ENV_VARS_PER_INSTANCE, MAX_INSTANCE_ID_LEN, MAX_PROVIDER_INSTANCES, ModelInfo,
+    OpenCodeInstanceConfig, PermissionMode, PiInstanceConfig, PlanStep, PlanStepStatus,
+    ProviderAccentColor, ProviderAuthStatus, ProviderCapabilities, ProviderCatalog,
+    ProviderCatalogSnapshot, ProviderDescription, ProviderDiagnosticItem,
     ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
     ProviderEnvVarPatch, ProviderFailure, ProviderInstanceConfig, ProviderInstanceResolver,
     ProviderSettings, ProviderStatus, Question, QuestionAnswer, ResolvedProviderInstance,
@@ -138,10 +135,6 @@ pub struct Thread {
     pub title: Option<String>,
     pub title_locked: bool,
     pub native_session: Option<String>,
-    #[serde(default)]
-    pub active_binding_id: Option<Uuid>,
-    #[serde(default)]
-    pub binding_count: u32,
     #[serde(default)]
     pub forked_from_thread_id: Option<Uuid>,
     #[serde(default)]
@@ -353,7 +346,6 @@ pub enum TurnItem {
         to_instance_id: String,
         to_provider: String,
         strategy: ContextHandoffStrategy,
-        delivery_mode: ContextHandoffDeliveryMode,
         carried_turn_count: u32,
         omitted_turn_count: u32,
         #[ts(type = "number")]
@@ -375,8 +367,12 @@ pub enum TurnItem {
         name: String,
         role: Option<String>,
         task_title: Option<String>,
+        #[serde(default)]
+        prompt_preview: Option<String>,
         status: SubagentStatus,
         summary: Option<String>,
+        #[serde(default)]
+        error: Option<String>,
         #[ts(type = "number")]
         started_at: i64,
         #[ts(type = "number | null")]
@@ -516,8 +512,6 @@ pub struct Turn {
     #[serde(default)]
     pub provider: Option<String>,
     #[serde(default)]
-    pub binding_id: Option<Uuid>,
-    #[serde(default)]
     #[ts(optional = nullable)]
     pub model_id: Option<String>,
     pub prompt: String,
@@ -552,10 +546,6 @@ pub struct ThreadSnapshot {
     pub plan: Option<ExecutionPlan>,
     #[serde(default)]
     pub capabilities: Option<ProviderCapabilities>,
-    #[serde(default)]
-    pub subagents: Vec<ThreadSubagentSummary>,
-    #[serde(default)]
-    pub subagent_total_count: u32,
     #[serde(default)]
     #[ts(optional = nullable)]
     pub interrupted_restore: Option<InterruptedCheckpointRestore>,
@@ -664,14 +654,6 @@ pub enum ThreadChange {
         usage: Option<ContextUsage>,
         pending: bool,
     },
-    SubagentUpdated {
-        subagent: ThreadSubagentSummary,
-        total_count: u32,
-    },
-    SubagentItemUpdated {
-        subagent_id: Uuid,
-        item: SubagentDetailItem,
-    },
     ProviderBindingUpdated {
         provider: ProviderSettings,
         instance_id: String,
@@ -679,8 +661,6 @@ pub enum ThreadChange {
         instance_accent_color: Option<ProviderAccentColor>,
         instance_deleted: bool,
         native_session: Option<String>,
-        active_binding_id: Option<Uuid>,
-        binding_count: u32,
     },
 }
 

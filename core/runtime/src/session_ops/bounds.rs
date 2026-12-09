@@ -48,26 +48,7 @@ pub const CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS: u64 = 15_000;
 /// Maximum queued maintenance compaction commands allowed per thread while a turn is active.
 pub const MAX_QUEUED_COMPACTIONS_PER_THREAD: usize = 1;
 
-// --- Thread Fork & Session Bindings bounds ---
+// --- Thread Fork bounds ---
 
 /// Wall-clock timeout for the native provider fork call itself (30 seconds).
 pub const THREAD_FORK_NATIVE_TIMEOUT_MS: u64 = 30_000;
-
-/// Maximum historical native session bindings retained per thread (same-instance switches reuse in place;
-/// overflow evicts the oldest inactive binding FIFO).
-pub const MAX_SESSION_BINDINGS_PER_THREAD: usize = 64;
-
-// --- Native Subagents bounds ---
-
-/// Maximum persisted native subagents with retained trace items per thread (overflow prunes earliest
-/// terminated subagent details FIFO while preserving total count).
-pub const MAX_SUBAGENTS_PER_THREAD: usize = 128;
-
-/// Maximum persisted read-only trace items retained per native subagent (overflow evicts oldest items).
-pub const MAX_ITEMS_PER_SUBAGENT: usize = 500;
-
-/// Maximum UTF-8 bytes retained per subagent item text/output field (64 KiB, aligned with ADR 0004).
-pub const MAX_SUBAGENT_ITEM_TEXT_BYTES: usize = 64 * 1024;
-
-/// Maximum ended subagent detail payloads cached simultaneously in the desktop renderer LRU.
-pub const MAX_CACHED_ENDED_SUBAGENTS_UI: usize = 16;

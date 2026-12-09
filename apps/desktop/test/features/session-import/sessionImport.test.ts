@@ -186,8 +186,6 @@ function makeImportedThread(overrides: Partial<Thread> = {}): Thread {
     title: "Refactor auth middleware",
     titleLocked: false,
     nativeSession: "claude-sess-abcdef1234567890",
-    activeBindingId: "binding-1",
-    bindingCount: 1,
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,

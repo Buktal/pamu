@@ -18,7 +18,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     ordinal: 1,
     instanceId: null,
     provider: null,
-    bindingId: null,
     prompt: "Run tests",
     response: "",
     status: "completed",

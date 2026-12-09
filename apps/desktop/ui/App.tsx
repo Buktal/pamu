@@ -175,7 +175,6 @@ function App() {
         >
           <ShellHorizontalCanvas
             showRightSidePane={stage.showRightSidePane}
-            activeThreadId={stage.subscribedThreadId}
             activeExecutionRoot={stage.activeExecutionRoot}
             gitStatusByPath={stage.gitStatusByPath}
             mainSheet={mainWorkspaceSheet}

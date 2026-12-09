@@ -18,10 +18,14 @@ use crate::{
     session_ops::{CompactionStatus, TurnKind},
     storage::TurnCheckpoint,
 };
-use pamu_provider_api::{CompactionTrigger, ContextUsage};
+use pamu_provider_api::{
+    CompactionTrigger, ContextUsage, SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus,
+};
 
 use super::{
-    delta::PendingDeltaQueue, extract_item_detail, project_item_for_snapshot,
+    delta::PendingDeltaQueue,
+    extract_item_detail, project_item_for_snapshot,
+    subagent::{find_subagent_item, merge_subagent_delta_item, merge_subagent_lifecycle_item},
     terminal::TerminalNormalizer,
 };
 
@@ -57,7 +61,6 @@ pub(crate) struct LiveTurnState {
     ordinal: u32,
     instance_id: Option<String>,
     provider: Option<String>,
-    binding_id: Option<Uuid>,
     model_id: Option<String>,
     prompt: String,
     status: TurnStatus,
@@ -98,7 +101,6 @@ impl LiveTurnState {
             ordinal: turn.ordinal,
             instance_id: turn.instance_id.clone(),
             provider: turn.provider.clone(),
-            binding_id: turn.binding_id,
             model_id: turn.model_id.clone(),
             prompt: turn.prompt.clone(),
             status: turn.status,
@@ -219,24 +221,49 @@ impl LiveTurnState {
         item
     }
 
-    /// Upserts one single-line `TurnItem::SubagentSummary` item keyed by `subagent.id`.
+    /// Upserts one single-line `TurnItem::SubagentSummary` item directly from a provider lifecycle event.
     pub fn upsert_subagent_summary(
         &mut self,
-        summary: &crate::session_ops::ThreadSubagentSummary,
+        update: &SubagentLifecycleUpdate,
+        now_ms: i64,
     ) -> TurnItem {
-        let item_id = format!("subagent-{}", summary.id);
-        let item = TurnItem::SubagentSummary {
-            id: item_id.clone(),
-            subagent_id: summary.id,
-            native_subagent_id: summary.native_subagent_id.clone(),
-            name: summary.name.clone(),
-            role: summary.role.clone(),
-            task_title: summary.task_title.clone(),
-            status: summary.status,
-            summary: summary.current_step_summary.clone(),
-            started_at: summary.started_at,
-            ended_at: summary.ended_at,
-        };
+        let item = merge_subagent_lifecycle_item(
+            find_subagent_item(
+                &self.items,
+                &self.item_index_by_id,
+                self.turn_id,
+                &update.native_subagent_id,
+            ),
+            self.turn_id,
+            update,
+            now_ms,
+        );
+        self.upsert_subagent_item_inner(item)
+    }
+
+    /// Updates a `TurnItem::SubagentSummary` live step preview or failure summary from an item delta.
+    pub fn update_subagent_step_summary(
+        &mut self,
+        delta: &SubagentItemDelta,
+        now_ms: i64,
+    ) -> TurnItem {
+        let item = merge_subagent_delta_item(
+            find_subagent_item(
+                &self.items,
+                &self.item_index_by_id,
+                self.turn_id,
+                &delta.native_subagent_id,
+            ),
+            self.turn_id,
+            delta,
+            now_ms,
+        );
+        self.upsert_subagent_item_inner(item)
+    }
+
+    /// Inserts or replaces a `TurnItem::SubagentSummary` and marks it dirty for SQLite persistence.
+    fn upsert_subagent_item_inner(&mut self, item: TurnItem) -> TurnItem {
+        let item_id = item.id().to_string();
         if let Some(&idx) = self.item_index_by_id.get(&item_id) {
             self.items[idx] = item.clone();
             self.dirty_item_indices.insert(idx);
@@ -469,6 +496,24 @@ impl LiveTurnState {
                     self.dirty_for_disk = true;
                     updated.push(item.clone());
                 }
+                TurnItem::SubagentSummary {
+                    status, ended_at, ..
+                } if (*status != SubagentStatus::Idle && !status.is_terminal())
+                    || (*status == SubagentStatus::Idle
+                        && terminal_status != TurnStatus::Completed) =>
+                {
+                    *status = if terminal_status == TurnStatus::Completed {
+                        SubagentStatus::Cancelled
+                    } else {
+                        SubagentStatus::Interrupted
+                    };
+                    if ended_at.is_none() {
+                        *ended_at = Some(now_ms);
+                    }
+                    self.dirty_item_indices.insert(idx);
+                    self.dirty_for_disk = true;
+                    updated.push(item.clone());
+                }
                 _ => {}
             }
         }
@@ -538,7 +583,6 @@ impl LiveTurnState {
             ordinal: self.ordinal,
             instance_id: self.instance_id.clone(),
             provider: self.provider.clone(),
-            binding_id: self.binding_id,
             model_id: self.model_id.clone(),
             prompt: self.prompt.clone(),
             response: self.response.clone(),
@@ -569,7 +613,6 @@ impl LiveTurnState {
             ordinal: self.ordinal,
             instance_id: self.instance_id.clone(),
             provider: self.provider.clone(),
-            binding_id: self.binding_id,
             model_id: self.model_id.clone(),
             prompt: self.prompt.clone(),
             response: self.response.clone(),

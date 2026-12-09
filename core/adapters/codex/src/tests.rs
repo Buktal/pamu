@@ -331,35 +331,6 @@ mod subagents_tests {
         ));
     }
 
-    #[test]
-    fn builds_codex_inject_items_wire_payload() {
-        use pamu_provider_api::{HistoryInjectionItem, HistoryInjectionRole};
-        let payload = crate::handoff::build_inject_items_params(
-            "codex-thread-9",
-            &[
-                HistoryInjectionItem {
-                    role: HistoryInjectionRole::System,
-                    content: "prior summary".into(),
-                },
-                HistoryInjectionItem {
-                    role: HistoryInjectionRole::User,
-                    content: "goal".into(),
-                },
-                HistoryInjectionItem {
-                    role: HistoryInjectionRole::Assistant,
-                    content: "done".into(),
-                },
-            ],
-        );
-        assert_eq!(payload["threadId"], "codex-thread-9");
-        let items = payload["items"].as_array().unwrap();
-        assert_eq!(items.len(), 3);
-        assert_eq!(items[0]["role"], "system");
-        assert_eq!(items[1]["role"], "user");
-        assert_eq!(items[1]["content"][0]["text"], "goal");
-        assert_eq!(items[2]["role"], "assistant");
-    }
-
     /// Verifies Codex passes `trust_level="untrusted"` and per-server `mcp_servers.<name>.enabled=false`
     /// flags for untrusted workspaces and omits them once trusted.
     #[test]

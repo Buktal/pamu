@@ -4,10 +4,7 @@
 
 use std::path::PathBuf;
 
-use pamu_provider_api::{
-    CompactionTrigger, ExternalSessionLockStatus, SubagentItemKind, SubagentStatus, ToolCallStatus,
-    ToolKind,
-};
+use pamu_provider_api::{CompactionTrigger, ExternalSessionLockStatus};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -48,61 +45,6 @@ impl TurnKind {
             _ => None,
         }
     }
-}
-
-/// How a `ThreadSessionBinding` row was originally attached to a thread.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub enum SessionBindingOrigin {
-    #[default]
-    Created,
-    Imported,
-    Forked,
-    Switched,
-}
-
-impl SessionBindingOrigin {
-    /// Returns the stable SQLite and wire tag for this binding origin.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Created => "created",
-            Self::Imported => "imported",
-            Self::Forked => "forked",
-            Self::Switched => "switched",
-        }
-    }
-
-    /// Parses a persisted string tag into a `SessionBindingOrigin`.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "created" => Some(Self::Created),
-            "imported" => Some(Self::Imported),
-            "forked" => Some(Self::Forked),
-            "switched" => Some(Self::Switched),
-            _ => None,
-        }
-    }
-}
-
-/// One persisted native session binding belonging to a thread (active or historical).
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct ThreadSessionBinding {
-    pub id: Uuid,
-    pub thread_id: Uuid,
-    pub instance_id: String,
-    pub provider: String,
-    pub continuation_identity: Option<String>,
-    pub native_session: String,
-    pub origin: SessionBindingOrigin,
-    pub is_active: bool,
-    pub last_seen_turn_ordinal: u32,
-    #[ts(type = "number")]
-    pub created_at: i64,
-    #[ts(type = "number")]
-    pub updated_at: i64,
 }
 
 /// Lifecycle state of one context compaction operation or compaction divider item.
@@ -337,87 +279,6 @@ pub struct ImportNativeSessionsResult {
     pub failed_count: u32,
 }
 
-/// Persisted lightweight summary of one provider-native read-only subagent belonging to a thread.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct ThreadSubagentSummary {
-    pub id: Uuid,
-    pub thread_id: Uuid,
-    pub parent_turn_id: Uuid,
-    pub parent_tool_call_id: Option<String>,
-    pub native_subagent_id: String,
-    pub name: String,
-    pub role: Option<String>,
-    pub task_title: Option<String>,
-    pub prompt_preview: Option<String>,
-    pub status: SubagentStatus,
-    pub can_cancel: bool,
-    pub has_detailed_stream: bool,
-    pub current_step_summary: Option<String>,
-    pub details_pruned: bool,
-    pub item_count: u32,
-    pub items_truncated: bool,
-    #[ts(type = "number")]
-    pub started_at: i64,
-    #[ts(type = "number | null")]
-    pub ended_at: Option<i64>,
-    #[ts(type = "number")]
-    pub updated_at: i64,
-}
-
-/// One persisted read-only trace entry inside a native subagent detail pane.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct SubagentDetailItem {
-    pub item_id: String,
-    #[ts(type = "number")]
-    pub ordinal: i64,
-    pub kind: SubagentItemKind,
-    pub title: Option<String>,
-    pub tool_name: Option<String>,
-    pub tool_kind: Option<ToolKind>,
-    pub status: Option<ToolCallStatus>,
-    pub text: Option<String>,
-    pub input_preview: Option<String>,
-    pub output: Option<String>,
-    pub output_truncated: bool,
-    pub error: Option<String>,
-    #[ts(type = "number")]
-    pub created_at: i64,
-    #[ts(type = "number | null")]
-    pub completed_at: Option<i64>,
-}
-
-/// Full read-only detail payload returned by `get_thread_subagent_detail`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct ThreadSubagentDetail {
-    pub subagent: ThreadSubagentSummary,
-    pub items: Vec<SubagentDetailItem>,
-}
-
-/// Response returned by `list_thread_subagents` preserving total count even after 128-subagent FIFO pruning.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct ListThreadSubagentsResult {
-    pub thread_id: Uuid,
-    pub total_count: u32,
-    pub subagents: Vec<ThreadSubagentSummary>,
-}
-
-/// IPC request payload cancelling one active native subagent when supported by the provider.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct CancelSubagentRequest {
-    pub thread_id: Uuid,
-    pub subagent_id: Uuid,
-}
-
 /// Strategy chosen when switching a thread to another provider instance.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -425,7 +286,6 @@ pub struct CancelSubagentRequest {
 pub enum ContextHandoffStrategy {
     #[default]
     FullSummary,
-    DeltaSinceLastSeen,
     FreshStart,
     SameIdentityResume,
 }
@@ -435,7 +295,6 @@ impl ContextHandoffStrategy {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::FullSummary => "full_summary",
-            Self::DeltaSinceLastSeen => "delta_since_last_seen",
             Self::FreshStart => "fresh_start",
             Self::SameIdentityResume => "same_identity_resume",
         }
@@ -445,7 +304,6 @@ impl ContextHandoffStrategy {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "full_summary" => Some(Self::FullSummary),
-            "delta_since_last_seen" => Some(Self::DeltaSinceLastSeen),
             "fresh_start" => Some(Self::FreshStart),
             "same_identity_resume" => Some(Self::SameIdentityResume),
             _ => None,
@@ -453,67 +311,32 @@ impl ContextHandoffStrategy {
     }
 }
 
-/// Transport mechanism used to deliver carried context to the target provider instance.
+/// Lifecycle status of a cross-provider context handoff snapshot.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
-pub enum ContextHandoffDeliveryMode {
-    NativeInject,
-    InlinePrepend,
-    #[default]
-    None,
-}
-
-impl ContextHandoffDeliveryMode {
-    /// Returns the stable SQLite and wire tag for this delivery mode.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::NativeInject => "native_inject",
-            Self::InlinePrepend => "inline_prepend",
-            Self::None => "none",
-        }
-    }
-
-    /// Parses a persisted string tag into a `ContextHandoffDeliveryMode`.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "native_inject" => Some(Self::NativeInject),
-            "inline_prepend" => Some(Self::InlinePrepend),
-            "none" => Some(Self::None),
-            _ => None,
-        }
-    }
-}
-
-/// Two-phase delivery tracking state preventing duplicate native history injections on retry.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub enum ContextHandoffDeliveryStatus {
+pub enum ContextHandoffStatus {
     #[default]
     Pending,
-    Injected,
-    Inline,
+    Delivered,
     Failed,
 }
 
-impl ContextHandoffDeliveryStatus {
-    /// Returns the stable SQLite and wire tag for this delivery status.
+impl ContextHandoffStatus {
+    /// Returns the stable SQLite and wire tag for this handoff status.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
-            Self::Injected => "injected",
-            Self::Inline => "inline",
+            Self::Delivered => "delivered",
             Self::Failed => "failed",
         }
     }
 
-    /// Parses a persisted string tag into a `ContextHandoffDeliveryStatus`.
+    /// Parses a persisted string tag into a `ContextHandoffStatus`.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "pending" => Some(Self::Pending),
-            "injected" => Some(Self::Injected),
-            "inline" => Some(Self::Inline),
+            "delivered" => Some(Self::Delivered),
             "failed" => Some(Self::Failed),
             _ => None,
         }
@@ -535,8 +358,7 @@ pub struct ThreadContextHandoffRecord {
     pub to_provider: String,
     pub to_model_id: Option<String>,
     pub strategy: ContextHandoffStrategy,
-    pub delivery_mode: ContextHandoffDeliveryMode,
-    pub delivery_status: ContextHandoffDeliveryStatus,
+    pub status: ContextHandoffStatus,
     pub carried_turn_count: u32,
     pub omitted_turn_count: u32,
     pub carried_text: String,
@@ -571,8 +393,6 @@ pub struct ProviderSwitchPreview {
     pub to_instance_id: String,
     pub to_provider: String,
     pub strategy: ContextHandoffStrategy,
-    pub will_reuse_existing_binding: bool,
-    pub active_subagent_count: u32,
     pub estimated_carried_turns: u32,
     pub estimated_omitted_turns: u32,
     pub same_continuation_identity: bool,
@@ -593,8 +413,6 @@ pub struct CommitProviderSwitchRequest {
     pub target_reasoning_effort: Option<String>,
     #[serde(default)]
     pub carry_context: bool,
-    #[serde(default)]
-    pub force_cancel_subagents: bool,
 }
 
 /// Outcome returned after atomically committing a provider instance switch on a thread.
@@ -603,6 +421,5 @@ pub struct CommitProviderSwitchRequest {
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct CommitProviderSwitchResult {
     pub thread: Thread,
-    pub binding: Option<ThreadSessionBinding>,
     pub handoff: Option<ThreadContextHandoffRecord>,
 }

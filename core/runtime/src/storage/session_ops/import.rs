@@ -1,8 +1,7 @@
-//! Atomic SQLite persistence for imported external native sessions: enforces transactional dual
-//! deduplication (`thread_session_bindings` + `threads`), optional local workspace upsert,
-//! bounded read-only history truncation (recent turns + cumulative UTF-8 byte cap), `TurnKind::Imported`
-//! turns with compact `TurnItem::ToolCall` summaries and zero checkpoints, `Imported` session binding
-//! activation, and FTS5 search indexing.
+//! Atomic SQLite persistence for imported external native sessions: enforces transactional
+//! deduplication against `threads`, optional local workspace upsert, bounded read-only history
+//! truncation (recent turns + cumulative UTF-8 byte cap), `TurnKind::Imported` turns with compact
+//! `TurnItem::ToolCall` summaries and zero checkpoints, and FTS5 search indexing.
 
 use pamu_adapter_support::tools::classify_tool_kind;
 use pamu_provider_api::{ImportedToolSummary, ImportedTurnRecord, ToolCallStatus};
@@ -13,7 +12,7 @@ use crate::{
     RuntimeError,
     error::{RuntimeCoreError, SessionOpsError},
     model::{ProviderAccentColor, Thread, TurnItem, TurnStatus},
-    session_ops::{SessionBindingOrigin, TurnKind},
+    session_ops::TurnKind,
     storage::{
         Store,
         search_index::{
@@ -27,7 +26,7 @@ use crate::{
     workspace::CanonicalWorkspace,
 };
 
-use super::{UpsertSessionBindingInput, activate_binding_in_tx, find_owner_in_tx};
+use super::find_owner_in_tx;
 
 /// Maximum UTF-8 byte length retained for one imported tool summary description.
 const MAX_IMPORTED_TOOL_SUMMARY_BYTES: usize = 512;
@@ -36,7 +35,6 @@ const MAX_IMPORTED_TOOL_SUMMARY_BYTES: usize = 512;
 pub(crate) struct PersistImportedThreadInput {
     pub thread: Thread,
     pub canonical_workspace: Option<CanonicalWorkspace>,
-    pub continuation_identity: Option<String>,
     pub imported_turns: Vec<ImportedTurnRecord>,
     pub adapter_truncated: bool,
     pub max_turns: usize,
@@ -251,12 +249,12 @@ fn insert_imported_thread_row(
              id, workspace_id, workspace, worktree_path, worktree_branch,
              provider, executable_path, server_url, instance_id, instance_display_name,
              instance_accent_color, instance_config_snapshot, title, title_locked,
-             native_session, active_binding_id, forked_from_thread_id, forked_from_turn_id,
+             native_session, forked_from_thread_id, forked_from_turn_id,
              forked_from_turn_ordinal, imported_from_native, import_source_provider, import_history_truncated,
              imported_at, context_usage_json, context_usage_pending, permission_mode,
              model_id, reasoning_effort, created_at, updated_at
          )
-         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, 1, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?)",
+         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?)",
         params![
             thread.id,
             resolved_workspace_id,
@@ -270,6 +268,7 @@ fn insert_imported_thread_row(
             sanitized_snapshot,
             thread.title,
             thread.title_locked as i64,
+            thread.native_session,
             thread
                 .import_source_provider
                 .as_deref()
@@ -290,7 +289,6 @@ fn insert_imported_thread_row(
 fn insert_imported_turns_in_tx(
     tx: &Transaction<'_>,
     thread: &Thread,
-    binding_id: Uuid,
     kept_turns: &[ImportedTurnRecord],
     now_ms: i64,
 ) -> Result<(), RuntimeError> {
@@ -302,11 +300,11 @@ fn insert_imported_turns_in_tx(
 
         tx.execute(
             "INSERT INTO turns (
-                 thread_id, id, kind, ordinal, instance_id, provider, binding_id,
+                 thread_id, id, kind, ordinal, instance_id, provider,
                  prompt, response, status, permission_mode, attachments_json, references_json,
                  error, failure_json, started_at, completed_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)",
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)",
             params![
                 thread.id,
                 turn_id,
@@ -314,7 +312,6 @@ fn insert_imported_turns_in_tx(
                 ordinal,
                 thread.instance_id,
                 thread.provider.provider,
-                binding_id,
                 imported.prompt,
                 imported.response,
                 TurnStatus::Completed.as_str(),
@@ -400,22 +397,7 @@ impl Store {
             now_ms,
         )?;
 
-        let binding = activate_binding_in_tx(
-            &tx,
-            &UpsertSessionBindingInput {
-                thread_id: thread.id,
-                instance_id: &thread.instance_id,
-                provider: &thread.provider.provider,
-                continuation_identity: input.continuation_identity.as_deref(),
-                native_session,
-                origin: SessionBindingOrigin::Imported,
-                last_seen_turn_ordinal: imported_turn_count,
-                sync_thread_provider: true,
-            },
-            now_ms,
-        )?;
-
-        insert_imported_turns_in_tx(&tx, thread, binding.id, &kept_turns, now_ms)?;
+        insert_imported_turns_in_tx(&tx, thread, &kept_turns, now_ms)?;
         upsert_title_index(&tx, thread.id, thread.title.as_deref())?;
         let hydrated = tx.query_row(
             &format!("{THREAD_SELECT} WHERE t.id = ?"),

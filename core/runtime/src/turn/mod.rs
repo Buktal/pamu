@@ -4,6 +4,7 @@
 mod delta;
 pub(crate) mod failure;
 pub(crate) mod live;
+pub(crate) mod subagent;
 pub(crate) mod terminal;
 
 #[cfg(test)]

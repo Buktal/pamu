@@ -2,7 +2,7 @@
 //! - distinct child `native_session` isolation & non-interference on follow-up turns
 //! - byte-identical workspace files before and after fork (never touches disk working tree)
 //! - turn-level fork truncation, `ForkNotice` divider persistence, capability honesty, and active-turn blocking
-//! - cross-provider historical segment forking against `thread_session_bindings` and deleted-instance rejection
+//! - cross-provider historical segment gating when the active thread switched instances
 //! - `NewWorktree` managed worktree isolation + atomic zero-residue rollback on timeout and protocol error.
 #![allow(clippy::disallowed_methods)]
 
@@ -27,7 +27,7 @@ use pamu_agent_runtime::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
         ProviderDescription, ProviderSettings, ProviderStatus, TurnItem, TurnStatus,
     },
-    session_ops::{ForkThreadRequest, ForkThreadTarget, SessionBindingOrigin},
+    session_ops::{ForkThreadRequest, ForkThreadTarget},
 };
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, ProviderAdapter,
@@ -245,8 +245,7 @@ impl ProviderAdapter for MockForkAdapter {
                         }
                         ProviderCommand::Compact { .. }
                         | ProviderCommand::Respond { .. }
-                        | ProviderCommand::CancelSubagent { .. }
-                        | ProviderCommand::InjectHistory { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. } => {}
                         ProviderCommand::Shutdown => break,
                     }
                 }
@@ -421,14 +420,12 @@ async fn fork_creates_isolated_native_session_preserves_disk_bytes_and_handles_t
             .native_session
     );
 
-    let child_bindings = runtime
-        .list_thread_session_bindings(whole_fork.thread.id)
-        .await
-        .unwrap();
-    assert_eq!(child_bindings.len(), 1);
-    assert!(child_bindings[0].is_active);
-    assert_eq!(child_bindings[0].origin, SessionBindingOrigin::Forked);
-    assert_eq!(child_bindings[0].native_session, "mock-fork-fork-1");
+    assert_eq!(whole_fork.thread.instance_id, source.instance_id);
+    assert_eq!(whole_fork.thread.forked_from_thread_id, Some(source.id));
+    assert_eq!(
+        whole_fork.thread.native_session.as_deref(),
+        Some("mock-fork-fork-1")
+    );
 
     let child_snapshot = runtime.snapshot(whole_fork.thread.id).await.unwrap();
     assert_eq!(child_snapshot.turns.len(), 2);
@@ -641,43 +638,27 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
         runtime.shutdown().await;
     }
 
-    // Simulate a subsequent switch to `inst-beta` (preserving `inst-alpha` as historical binding).
+    // Simulate a subsequent switch to `inst-beta` (single active binding now belongs to `inst-beta`).
+    let beta_turn_id = Uuid::new_v4();
     {
         let conn = rusqlite::Connection::open(&db_path).unwrap();
-        let beta_binding_id = Uuid::new_v4();
-        let beta_turn_id = Uuid::new_v4();
         conn.execute(
-            "UPDATE thread_session_bindings SET is_active = 0 WHERE thread_id = ?",
+            "UPDATE threads
+             SET instance_id = 'inst-beta', provider = 'beta',
+                 native_session = 'beta-active-session'
+             WHERE id = ?",
             params![thread_id],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO thread_session_bindings (
-                 id, thread_id, instance_id, provider, continuation_identity,
-                 native_session, origin, is_active, last_seen_turn_ordinal, created_at, updated_at
-             )
-             VALUES (?, ?, 'inst-beta', 'beta', 'beta:inst-beta', 'beta-active-session', 'switched', 1, 2, 2000, 2000)",
-            params![beta_binding_id, thread_id],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE threads
-             SET instance_id = 'inst-beta', provider = 'beta',
-                 native_session = 'beta-active-session', active_binding_id = ?
-             WHERE id = ?",
-            params![beta_binding_id, thread_id],
-        )
-        .unwrap();
-        conn.execute(
             "INSERT INTO turns (
-                 thread_id, id, kind, ordinal, instance_id, provider, binding_id,
+                 thread_id, id, kind, ordinal, instance_id, provider,
                  prompt, response, status, permission_mode, started_at, completed_at
              )
-             VALUES (?, ?, 'standard', 2, 'inst-beta', 'beta', ?, 'beta turn 2', 'beta reply', 'completed', ?, 2000, 2001)",
+             VALUES (?, ?, 'standard', 2, 'inst-beta', 'beta', 'beta turn 2', 'beta reply', 'completed', ?, 2000, 2001)",
             params![
                 thread_id,
                 beta_turn_id,
-                beta_binding_id,
                 PermissionMode::default().as_str()
             ],
         )
@@ -694,8 +675,8 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
     )
     .unwrap();
 
-    // Fork at the historical `inst-alpha` turn -> must fork `alpha` binding and create an `inst-alpha` child.
-    let result = runtime
+    // Historical `inst-alpha` turn no longer has an active binding after switching to `inst-beta`.
+    let missing_binding_err = runtime
         .fork_thread(ForkThreadRequest {
             source_thread_id: thread_id,
             up_to_turn_id: Some(alpha_turn_id),
@@ -705,25 +686,39 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
             title: None,
         })
         .await
-        .unwrap();
-
-    assert_eq!(result.thread.instance_id, "inst-alpha");
-    assert_eq!(result.thread.provider.provider, "alpha");
+        .unwrap_err();
     assert_eq!(
-        result.thread.native_session.as_deref(),
-        Some("alpha-fork-1")
+        missing_binding_err.code(),
+        CommandFailureCode::ForkSourceBindingMissing
     );
-    assert_eq!(alpha.forks().len(), 1);
-    assert_eq!(alpha.forks()[0].source_native_session, "alpha-root-session");
-    assert_eq!(alpha.forks()[0].up_to_turn_ordinal, None);
-    assert!(beta.forks().is_empty());
 
-    // Once `inst-alpha` is deleted, forking that historical turn must fail with `ForkSourceInstanceUnavailable`.
-    resolver.remove("inst-alpha");
+    // Forking the active `inst-beta` segment succeeds, and once `inst-beta` is deleted it fails cleanly.
+    let beta_fork = runtime
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: thread_id,
+            up_to_turn_id: Some(beta_turn_id),
+            target: ForkThreadTarget::CurrentRoot,
+            worktree_start_head: None,
+            worktree_branch_name: None,
+            title: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(beta_fork.thread.instance_id, "inst-beta");
+    assert_eq!(beta_fork.thread.provider.provider, "beta");
+    assert_eq!(
+        beta_fork.thread.native_session.as_deref(),
+        Some("beta-fork-1")
+    );
+    assert_eq!(beta.forks().len(), 1);
+    assert_eq!(beta.forks()[0].source_native_session, "beta-active-session");
+    assert!(alpha.forks().is_empty());
+
+    resolver.remove("inst-beta");
     let deleted_err = runtime
         .fork_thread(ForkThreadRequest {
             source_thread_id: thread_id,
-            up_to_turn_id: Some(alpha_turn_id),
+            up_to_turn_id: Some(beta_turn_id),
             target: ForkThreadTarget::CurrentRoot,
             worktree_start_head: None,
             worktree_branch_name: None,

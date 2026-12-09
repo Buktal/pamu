@@ -10,11 +10,11 @@ use uuid::Uuid;
 
 use crate::{
     CompactionTrigger, ContextUsage, ExternalSessionLockStatus, ForkNativeSessionRequest,
-    HistoryInjectionItem, HistoryInjectionRole, Interaction, InteractionOption, InteractionRequest,
-    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCapabilities,
-    ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession,
-    ProviderSettings, ProviderStatus, SessionContext, SubagentItemDelta, SubagentItemKind,
-    SubagentLifecycleUpdate, SubagentOrigin, SubagentStatus,
+    Interaction, InteractionOption, InteractionRequest, NativeSessionListRequest,
+    NativeSessionOpError, ProviderAdapter, ProviderCapabilities, ProviderCommand,
+    ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
+    ProviderStatus, SessionContext, SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate,
+    SubagentOrigin, SubagentStatus,
 };
 
 /// Minimal adapter exercising all default inactive session operation trait methods.
@@ -63,7 +63,6 @@ fn provider_capabilities_default_all_session_ops_flags_false() {
     assert!(!caps.list_native_sessions);
     assert!(!caps.subagents);
     assert!(!caps.subagent_cancel);
-    assert!(!caps.inject_history);
     assert!(!caps.context_usage);
 }
 
@@ -147,14 +146,6 @@ fn session_ops_protocol_commands_events_and_interaction_origin_construct_cleanly
     };
     let _cancel_sub = ProviderCommand::CancelSubagent {
         native_subagent_id: "sub-1".into(),
-    };
-    let _inject = ProviderCommand::InjectHistory {
-        handoff_id: Some(Uuid::new_v4()),
-        items: vec![HistoryInjectionItem {
-            role: HistoryInjectionRole::User,
-            content: "earlier context".into(),
-        }],
-        fallback_inline_text: Some("<earlier_conversation>...</earlier_conversation>".into()),
     };
 
     let _started = ProviderEvent::CompactionStarted {

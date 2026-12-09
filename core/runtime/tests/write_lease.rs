@@ -190,8 +190,7 @@ impl ProviderAdapter for ControlledLeaseAdapter {
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Interrupt { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. }
-                        | ProviderCommand::InjectHistory { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. } => {}
                     }
                 }
             });
@@ -647,8 +646,7 @@ impl ProviderAdapter for SlowTeardownLeaseAdapter {
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Interrupt { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. }
-                        | ProviderCommand::InjectHistory { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. } => {}
                     }
                 }
             });

@@ -1,19 +1,15 @@
-//! Cross-feature E2E and four-class boundary acceptance suite for session operations:
+//! Cross-feature E2E and compaction boundary acceptance suite for session operations:
 //! 1. Cross-feature E2E chain:
-//!    Native Session Import (`FullAccess` -> `Ask` clamp + dedup) ->
+//!    Native Session Import (`FullAccess` -> `Ask` clamp + single-binding ownership) ->
 //!    Context Compaction (`TurnKind::Compaction` + `usage.pending` reset) ->
-//!    Historical Turn Fork (`origin: Forked`, parent untouched) ->
-//!    Cross-Provider Switch (`FullSummary` inline handoff + clean SQLite prompt) ->
-//!    Dual-Table Dedup Post-Switch (historical inactive binding still deduplicates) ->
-//!    Ping-Pong Return (`DeltaSinceLastSeen`, in-place binding reuse without growth) ->
-//!    Subagent Streaming + Child Approval Bubbling (`SubagentOrigin`) + Keep-Alive ->
-//!    Workspace Checkpoint File Restore (reverts execution root file while preserving bindings).
-//! 2. Four-class boundary matrix across session-operation ceilings:
-//!    - Thread Session Bindings: exact 64 vs 65 FIFO eviction & in-place reactivation;
-//!    - Context Compaction: 1 queued allowed / 2nd rejected (`CompactionAlreadyQueued`),
-//!      exit barrier `active_compactions`, and timeout/watchdog settlement;
-//!    - Native Session Import: 500/501 scan truncation, 200/201 turns, 4 MiB / 4 MiB + 1 B history cap;
-//!    - Subagents: 128/129 FIFO pruning with exact `total_count` preservation.
+//!    Historical Turn Fork (`forked_from_thread_id`, parent untouched) ->
+//!    Cross-Provider Switch (`FullSummary` inline handoff + clean SQLite prompt + `Delivered`) ->
+//!    Ownership Release Post-Switch + One-Way Return (`FullSummary` on `claude-a`) ->
+//!    Subagent Streaming (`TurnItem::SubagentSummary`) + Child Approval Bubbling (`SubagentOrigin`) ->
+//!    Workspace Checkpoint File Restore (reverts execution root file while preserving active `native_session`).
+//! 2. Context Compaction boundary matrix:
+//!    - 1 queued allowed / 2nd rejected (`CompactionAlreadyQueued`),
+//!    - exit barrier `active_compactions`, cancellation, and timeout/watchdog settlement.
 #![allow(clippy::disallowed_methods)]
 
 mod common;
@@ -28,8 +24,7 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, CompactionPolicy, MAX_SESSION_BINDINGS_PER_THREAD,
-    MAX_SUBAGENTS_PER_THREAD, RuntimeOptions, RuntimeServices,
+    AgentRuntime, CommandFailureCode, CompactionPolicy, RuntimeOptions, RuntimeServices,
     checkpoints::{
         CheckpointRestoreScope, PreviewCheckpointRestoreRequest, RestoreCheckpointRequest,
     },
@@ -38,10 +33,10 @@ use pamu_agent_runtime::{
         ProviderDescription, ProviderSettings, ProviderStatus, TurnItem, TurnStatus,
     },
     session_ops::{
-        CommitProviderSwitchRequest, CompactThreadRequest, ContextHandoffDeliveryStatus,
+        CommitProviderSwitchRequest, CompactThreadRequest, ContextHandoffStatus,
         ContextHandoffStrategy, ForkThreadRequest, ForkThreadTarget, ImportNativeSessionItem,
         ImportNativeSessionOutcomeKind, ImportNativeSessionsRequest, ListNativeSessionsRequest,
-        ProviderSwitchPreviewRequest, SessionBindingOrigin, TurnKind,
+        ProviderSwitchPreviewRequest, TurnKind,
     },
 };
 use pamu_provider_api::{
@@ -655,12 +650,9 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .unwrap();
     assert_eq!(forked.source_thread_id, thread.id);
     assert_eq!(forked.source_turn_id, Some(first_turn_id));
-    let fork_bindings = runtime
-        .list_thread_session_bindings(forked.thread.id)
-        .await
-        .unwrap();
-    assert_eq!(fork_bindings.len(), 1);
-    assert_eq!(fork_bindings[0].origin, SessionBindingOrigin::Forked);
+    assert_eq!(forked.thread.forked_from_thread_id, Some(thread.id));
+    assert!(forked.thread.native_session.is_some());
+    assert_ne!(forked.thread.native_session, thread.native_session);
 
     // 4. Cross-Provider Switch (`claude-a` -> `opencode-a`) + File Edit with Checkpoint!
     let preview = runtime
@@ -682,7 +674,6 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
             target_model_id: None,
             target_reasoning_effort: None,
             carry_context: true,
-            force_cancel_subagents: false,
         })
         .await
         .unwrap();
@@ -714,13 +705,10 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .get_thread_context_handoff(thread.id, handoff.id)
         .await
         .unwrap();
-    assert_eq!(
-        h_after.delivery_status,
-        ContextHandoffDeliveryStatus::Inline
-    );
+    assert_eq!(h_after.status, ContextHandoffStatus::Delivered);
 
-    // 5. Dual-table dedup post-switch: `ext-claude-1` is inactive in `thread_session_bindings` yet STILL owned!
-    let dedup_import = runtime
+    // 5. Post-switch single-binding check: thread moved to OpenCode, freeing `claude-a` session ownership.
+    let reimport = runtime
         .import_native_sessions(ImportNativeSessionsRequest {
             instance_id: "claude-a".into(),
             items: vec![ImportNativeSessionItem {
@@ -733,12 +721,11 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         .await
         .unwrap();
     assert_eq!(
-        dedup_import.outcomes[0].kind,
-        ImportNativeSessionOutcomeKind::AlreadyImported
+        reimport.outcomes[0].kind,
+        ImportNativeSessionOutcomeKind::Imported
     );
-    assert_eq!(dedup_import.outcomes[0].existing_thread_id, Some(thread.id));
 
-    // 6. Ping-Pong back to `claude-a` (`DeltaSinceLastSeen` in-place reactivation without growing binding count).
+    // 6. One-way return to `claude-a` carries full summary and starts a fresh native session.
     let back_preview = runtime
         .preview_provider_switch(ProviderSwitchPreviewRequest {
             thread_id: thread.id,
@@ -748,12 +735,8 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         })
         .await
         .unwrap();
-    assert_eq!(
-        back_preview.strategy,
-        ContextHandoffStrategy::DeltaSinceLastSeen
-    );
-    assert!(back_preview.will_reuse_existing_binding);
-    assert_eq!(back_preview.estimated_carried_turns, 1);
+    assert_eq!(back_preview.strategy, ContextHandoffStrategy::FullSummary);
+    assert_eq!(back_preview.estimated_carried_turns, 3);
 
     let back_commit = runtime
         .commit_provider_switch(CommitProviderSwitchRequest {
@@ -762,24 +745,12 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
             target_model_id: None,
             target_reasoning_effort: None,
             carry_context: true,
-            force_cancel_subagents: false,
         })
         .await
         .unwrap();
-    assert_eq!(
-        back_commit.thread.native_session.as_deref(),
-        Some("ext-claude-1")
-    );
-    assert_eq!(
-        runtime
-            .list_thread_session_bindings(thread.id)
-            .await
-            .unwrap()
-            .len(),
-        2
-    );
+    assert!(back_commit.thread.native_session.is_none());
 
-    // 7. Subagent approval bubbling (`SubagentOrigin`) on the resumed Claude binding.
+    // 7. Subagent approval bubbling (`SubagentOrigin`) and `TurnItem::SubagentSummary` on the returned Claude turn.
     *claude.bubble_subagent_approval.lock().unwrap() = true;
     let sub_turn_id = Uuid::new_v4();
     runtime
@@ -825,6 +796,7 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
         TurnStatus::Completed
     );
     let snap_final = runtime.snapshot(thread.id).await.unwrap();
+    let bound_claude_session = snap_final.thread.native_session.clone().unwrap();
     let sub_turn = snap_final
         .turns
         .iter()
@@ -833,12 +805,20 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     assert!(sub_turn.items.iter().any(|i| matches!(
         i,
         TurnItem::Handoff {
-            strategy: ContextHandoffStrategy::DeltaSinceLastSeen,
+            strategy: ContextHandoffStrategy::FullSummary,
             ..
         }
     )));
+    assert!(sub_turn.items.iter().any(|i| matches!(
+        i,
+        TurnItem::SubagentSummary {
+            native_subagent_id,
+            status: SubagentStatus::Completed,
+            ..
+        } if native_subagent_id == "sub-e2e-1"
+    )));
 
-    // 8. Checkpoint File Restore reverts `app.txt` to `"v0\n"` without disturbing native bindings!
+    // 8. Checkpoint File Restore reverts `app.txt` to `"v0\n"` without disturbing native session!
     let restore_preview = checkpoints
         .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
             thread_id: thread.id,
@@ -866,25 +846,25 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
     );
     assert_eq!(
         runtime
-            .list_thread_session_bindings(thread.id)
+            .snapshot(thread.id)
             .await
             .unwrap()
-            .len(),
-        2
+            .thread
+            .native_session
+            .as_deref(),
+        Some(bound_claude_session.as_str())
     );
 }
 
 #[tokio::test]
-async fn session_ops_four_class_boundary_matrix_bindings_compaction_and_subagents() {
+async fn session_ops_compaction_boundary_matrix() {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("ws");
     fs::create_dir_all(&ws).unwrap();
 
     let claude = Arc::new(SessionOpsMockAdapter::new("claude"));
     let resolver = Arc::new(AcceptanceResolver::new());
-    for i in 1..=(MAX_SESSION_BINDINGS_PER_THREAD + 2) {
-        resolver.add(&format!("inst-{i}"), "claude", &format!("Inst {i}"));
-    }
+    resolver.add("inst-1", "claude", "Inst 1");
 
     let runtime = AgentRuntime::open_with_options_and_resolver(
         &dir.path().join("agent.sqlite3"),
@@ -916,53 +896,7 @@ async fn session_ops_four_class_boundary_matrix_bindings_compaction_and_subagent
         .unwrap();
     run_turn(&runtime, thread.id, "Seed inst-1").await;
 
-    // 1. Thread Session Bindings: exact 64 vs 65 FIFO eviction of oldest inactive binding.
-    for i in 2..=MAX_SESSION_BINDINGS_PER_THREAD {
-        runtime
-            .commit_provider_switch(CommitProviderSwitchRequest {
-                thread_id: thread.id,
-                target_instance_id: format!("inst-{i}"),
-                target_model_id: None,
-                target_reasoning_effort: None,
-                carry_context: false,
-                force_cancel_subagents: false,
-            })
-            .await
-            .unwrap();
-        run_turn(&runtime, thread.id, &format!("Turn on inst-{i}")).await;
-    }
-    let at_64 = runtime
-        .list_thread_session_bindings(thread.id)
-        .await
-        .unwrap();
-    assert_eq!(at_64.len(), MAX_SESSION_BINDINGS_PER_THREAD);
-
-    // 65th distinct binding evicts oldest inactive (`inst-1`) while keeping total at 64.
-    runtime
-        .commit_provider_switch(CommitProviderSwitchRequest {
-            thread_id: thread.id,
-            target_instance_id: format!("inst-{}", MAX_SESSION_BINDINGS_PER_THREAD + 1),
-            target_model_id: None,
-            target_reasoning_effort: None,
-            carry_context: false,
-            force_cancel_subagents: false,
-        })
-        .await
-        .unwrap();
-    run_turn(&runtime, thread.id, "Turn on inst-65").await;
-    let at_65 = runtime
-        .list_thread_session_bindings(thread.id)
-        .await
-        .unwrap();
-    assert_eq!(at_65.len(), MAX_SESSION_BINDINGS_PER_THREAD);
-    assert!(!at_65.iter().any(|b| b.instance_id == "inst-1"));
-    assert!(
-        at_65
-            .iter()
-            .any(|b| b.is_active && b.instance_id == "inst-65")
-    );
-
-    // 2. Compaction 1 queued allowed, 2nd rejected (`CompactionAlreadyQueued`), exit barrier, and timeout/watchdog!
+    // Compaction: 1 queued allowed, 2nd rejected (`CompactionAlreadyQueued`), exit barrier, and timeout/watchdog!
     *claude.hold_turn.lock().unwrap() = true;
     let held_turn_id = Uuid::new_v4();
     runtime
@@ -1028,33 +962,4 @@ async fn session_ops_four_class_boundary_matrix_bindings_compaction_and_subagent
         wait_turn_terminal(&runtime, thread.id, timed_turn).await,
         TurnStatus::Failed
     );
-    *claude.hang_compaction.lock().unwrap() = false;
-
-    // 3. Subagents 128 vs 129 FIFO pruning with exact `total_count` preserved.
-    let sub_parent_turn = run_turn(&runtime, thread.id, "Subagent parent").await;
-    let tx = claude.last_event_tx.lock().unwrap().clone().unwrap();
-    for idx in 1..=(MAX_SUBAGENTS_PER_THREAD + 1) {
-        tx.send(ProviderEvent::SubagentLifecycle {
-            turn_id: sub_parent_turn,
-            update: SubagentLifecycleUpdate {
-                native_subagent_id: format!("sa-{idx}"),
-                parent_tool_call_id: None,
-                name: format!("Agent {idx}"),
-                role: None,
-                task_title: None,
-                prompt_preview: None,
-                status: SubagentStatus::Completed,
-                can_cancel: false,
-                has_detailed_stream: true,
-                current_step_summary: Some("Done".into()),
-                error: None,
-            },
-        })
-        .await
-        .unwrap();
-    }
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    let subs = runtime.list_thread_subagents(thread.id).await.unwrap();
-    assert_eq!(subs.total_count as usize, MAX_SUBAGENTS_PER_THREAD + 1);
-    assert!(subs.subagents.iter().any(|s| s.details_pruned));
 }

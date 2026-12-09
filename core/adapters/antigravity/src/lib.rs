@@ -65,7 +65,6 @@ const ANTIGRAVITY_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
     list_native_sessions: false,
     subagents: false,
     subagent_cancel: false,
-    inject_history: false,
     context_usage: false,
     dynamic_capabilities: true,
 };

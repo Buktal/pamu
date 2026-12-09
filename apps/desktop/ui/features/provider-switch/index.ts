@@ -3,10 +3,6 @@
  */
 
 export {
-  ActiveSubagentsSwitchDialog,
-  type ActiveSubagentsSwitchDialogProps,
-} from "./ActiveSubagentsSwitchDialog";
-export {
   HandoffDivider,
   HandoffDividerBody,
   type HandoffDividerBodyProps,

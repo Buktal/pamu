@@ -5,12 +5,10 @@
 use pamu_agent_runtime::{
     AgentRuntime, ManagedWorktreeService,
     session_ops::{
-        CancelSubagentRequest, CommitProviderSwitchRequest, CommitProviderSwitchResult,
-        CompactThreadRequest, CompactThreadResult, ForkThreadRequest, ForkThreadResult,
-        ImportNativeSessionsRequest, ImportNativeSessionsResult, ListNativeSessionsRequest,
-        ListNativeSessionsResult, ListThreadSubagentsResult, ProviderSwitchPreview,
-        ProviderSwitchPreviewRequest, ThreadContextHandoffRecord, ThreadSessionBinding,
-        ThreadSubagentDetail,
+        CommitProviderSwitchRequest, CommitProviderSwitchResult, CompactThreadRequest,
+        CompactThreadResult, ForkThreadRequest, ForkThreadResult, ImportNativeSessionsRequest,
+        ImportNativeSessionsResult, ListNativeSessionsRequest, ListNativeSessionsResult,
+        ProviderSwitchPreview, ProviderSwitchPreviewRequest, ThreadContextHandoffRecord,
     },
 };
 use tauri::State;
@@ -83,59 +81,6 @@ pub async fn agent_import_native_sessions(
         .map_err(HostCommandError::from)
 }
 
-/// Lists all native subagent summaries for `thread_id` alongside its exact total count.
-#[tauri::command]
-pub async fn agent_list_thread_subagents(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    thread_id: Uuid,
-) -> HostResult<ListThreadSubagentsResult> {
-    runtime
-        .list_thread_subagents(thread_id)
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Loads one native subagent summary plus its retained read-only detail trace items.
-#[tauri::command]
-pub async fn agent_get_thread_subagent_detail(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    thread_id: Uuid,
-    subagent_id: Uuid,
-) -> HostResult<ThreadSubagentDetail> {
-    runtime
-        .get_thread_subagent_detail(thread_id, subagent_id)
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Requests cancellation of one active native subagent when supported by the provider.
-#[tauri::command]
-pub async fn agent_cancel_thread_subagent(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    request: CancelSubagentRequest,
-) -> HostResult<()> {
-    runtime
-        .cancel_thread_subagent(request)
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Lists all active and historical native session bindings for `thread_id`.
-#[tauri::command]
-pub async fn agent_list_thread_session_bindings(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    thread_id: Uuid,
-) -> HostResult<Vec<ThreadSessionBinding>> {
-    runtime
-        .list_thread_session_bindings(thread_id)
-        .await
-        .map_err(HostCommandError::from)
-}
-
 /// Lists all persisted cross-provider context handoff audit records for `thread_id`.
 #[tauri::command]
 pub async fn agent_list_thread_context_handoffs(
@@ -196,10 +141,6 @@ crate::define_command_fragment!(
         agent_fork_thread,
         agent_list_native_sessions,
         agent_import_native_sessions,
-        agent_list_thread_subagents,
-        agent_get_thread_subagent_detail,
-        agent_cancel_thread_subagent,
-        agent_list_thread_session_bindings,
         agent_list_thread_context_handoffs,
         agent_get_thread_context_handoff,
         agent_preview_provider_switch,

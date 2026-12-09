@@ -167,8 +167,7 @@ impl ProviderAdapter for ExitFixtureAdapter {
                         ProviderCommand::Respond { .. }
                         | ProviderCommand::Interrupt { .. }
                         | ProviderCommand::Compact { .. }
-                        | ProviderCommand::CancelSubagent { .. }
-                        | ProviderCommand::InjectHistory { .. } => {}
+                        | ProviderCommand::CancelSubagent { .. } => {}
                         ProviderCommand::Shutdown => {
                             shutdown_signals.fetch_add(1, Ordering::AcqRel);
                             if emit_on_shutdown && let Some(turn_id) = current_turn {

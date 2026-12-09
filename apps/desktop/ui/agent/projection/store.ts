@@ -7,7 +7,6 @@
 import type {
   InterruptedCheckpointRestore,
   StreamMessage,
-  ThreadChange,
   ThreadSnapshot,
   TurnItemDetail,
 } from "@pamu/contracts";
@@ -56,11 +55,6 @@ export interface ActivateThreadOptions {
   anchorTurnId?: string | null;
 }
 
-export type SubagentStreamChange = Extract<
-  ThreadChange,
-  { type: "subagentUpdated" | "subagentItemUpdated" }
->;
-
 export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   activeThreadId: string | null;
   projections: Record<string, ThreadProjection>;
@@ -79,9 +73,6 @@ export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
   ) => Promise<TurnItemDetail | null>;
   subscribeMetadataChanges: (
     listener: (threadId: string) => void,
-  ) => () => void;
-  subscribeSubagentChanges: (
-    listener: (threadId: string, change: SubagentStreamChange) => void,
   ) => () => void;
 }
 
@@ -104,24 +95,11 @@ export function createThreadProjectionStore(
     turnId: string;
   } | null = null;
   const metadataListeners = new Set<(threadId: string) => void>();
-  const subagentListeners = new Set<
-    (threadId: string, change: SubagentStreamChange) => void
-  >();
 
   // Notifies external observers (such as React Query thread lists) when title or terminal state changed.
   function notifyMetadataChanged(threadId: string): void {
     for (const listener of metadataListeners) {
       listener(threadId);
-    }
-  }
-
-  // Notifies subagent side-pane observers when a live `subagentUpdated` or `subagentItemUpdated` event arrives.
-  function notifySubagentChanged(
-    threadId: string,
-    change: SubagentStreamChange,
-  ): void {
-    for (const listener of subagentListeners) {
-      listener(threadId, change);
     }
   }
 
@@ -336,12 +314,6 @@ export function createThreadProjectionStore(
         if (changeAffectsThreadMetadata(result.change)) {
           notifyMetadataChanged(threadId);
         }
-        if (
-          result.change.type === "subagentUpdated" ||
-          result.change.type === "subagentItemUpdated"
-        ) {
-          notifySubagentChanged(threadId, result.change);
-        }
         return;
       }
 
@@ -526,14 +498,6 @@ export function createThreadProjectionStore(
         metadataListeners.add(listener);
         return () => {
           metadataListeners.delete(listener);
-        };
-      },
-
-      // Registers a listener invoked whenever a subscribed thread emits a live subagent update or trace item.
-      subscribeSubagentChanges: (listener) => {
-        subagentListeners.add(listener);
-        return () => {
-          subagentListeners.delete(listener);
         };
       },
     };

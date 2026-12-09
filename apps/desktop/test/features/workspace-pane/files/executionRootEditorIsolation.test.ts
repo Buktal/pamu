@@ -465,8 +465,6 @@ describe("ExecutionRoot editor & unsaved-guard isolation", () => {
       title: id,
       titleLocked: false,
       nativeSession: null,
-      activeBindingId: null,
-      bindingCount: 1,
       forkedFromThreadId: null,
       forkedFromTurnId: null,
       forkedFromTurnOrdinal: null,

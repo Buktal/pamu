@@ -74,11 +74,6 @@ export const CONTEXT_COMPACTION_TIMEOUT_MS = 180000;
 export const CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS = 15000;
 export const MAX_QUEUED_COMPACTIONS_PER_THREAD = 1;
 export const THREAD_FORK_NATIVE_TIMEOUT_MS = 30000;
-export const MAX_SESSION_BINDINGS_PER_THREAD = 64;
-export const MAX_SUBAGENTS_PER_THREAD = 128;
-export const MAX_ITEMS_PER_SUBAGENT = 500;
-export const MAX_SUBAGENT_ITEM_TEXT_BYTES = 65536;
-export const MAX_CACHED_ENDED_SUBAGENTS_UI = 16;
 export const ACP_REGISTRY_MAX_BYTES = 1048576;
 export const ACP_REGISTRY_MAX_AGENTS = 512;
 export const ACP_REGISTRY_FETCH_TIMEOUT_MS = 15000;
@@ -258,9 +253,6 @@ export const COMMAND_FAILURE_CODES = [
   "native_session_not_found",
   "native_session_already_bound",
   "native_session_import_failed",
-  "subagent_not_found",
-  "subagent_cancel_unsupported",
-  "subagent_not_running",
   "provider_switch_active_turn_blocked",
   "provider_switch_target_unavailable",
   "provider_switch_failed",

@@ -62,7 +62,6 @@ pub use self::search_types::{
 pub(crate) use self::session_ops::{
     ApplyProviderSwitchInput, NativeSessionOwnershipMatch, NewContextHandoffInput,
     PersistForkedThreadInput, PersistImportedThreadInput, PersistImportedThreadOutcome,
-    UpsertSessionBindingInput, UpsertSubagentInput, UpsertSubagentItemInput,
 };
 pub(crate) use self::threads::normalize_and_validate_title;
 pub use self::threads::{AUTO_THREAD_TITLE_MAX_CHARS, MAX_THREAD_TITLE_CHARS};

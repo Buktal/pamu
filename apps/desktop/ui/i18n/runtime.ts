@@ -19,7 +19,6 @@ import { sessionImportLocale } from "@/features/session-import/i18n";
 import { settingsLocale } from "@/features/settings/i18n";
 import { shellLocale } from "@/features/shell/i18n";
 import { storageLocale } from "@/features/storage/i18n";
-import { subagentsLocale } from "@/features/subagents/i18n";
 import { terminalLocale } from "@/features/terminal/i18n";
 import { threadsLocale } from "@/features/threads/i18n";
 import { updaterLocale } from "@/features/updater/i18n";
@@ -51,7 +50,6 @@ export const DOMAIN_LOCALE_BUNDLES = {
   worktreeManage: worktreeManageLocale,
   checkpoints: checkpointsLocale,
   sessionImport: sessionImportLocale,
-  subagents: subagentsLocale,
   usage: usageLocale,
   errors: errorsLocale,
 } as const;
@@ -76,7 +74,6 @@ const zhTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.worktreeManage["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.checkpoints["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.sessionImport["zh-CN"],
-  ...DOMAIN_LOCALE_BUNDLES.subagents["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.usage["zh-CN"],
   ...DOMAIN_LOCALE_BUNDLES.errors["zh-CN"],
 };
@@ -101,7 +98,6 @@ const enTranslation = {
   ...DOMAIN_LOCALE_BUNDLES.worktreeManage["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.checkpoints["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.sessionImport["en-US"],
-  ...DOMAIN_LOCALE_BUNDLES.subagents["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.usage["en-US"],
   ...DOMAIN_LOCALE_BUNDLES.errors["en-US"],
 };

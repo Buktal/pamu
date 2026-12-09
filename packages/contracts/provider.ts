@@ -135,21 +135,6 @@ export type FailureCategory = "auth" | "rate_limit" | "network" | "provider" | "
  */
 export type FailureDetail = { category: FailureCategory, code: string | null, summary: string, errorId: string, retryable: boolean, rawDetail: string | null, rawDetailTruncated: boolean, resetAtMs?: number | null, retryAfterMs?: number | null, };
 
-/**
- * One structured historical context entry passed through `ProviderCommand::InjectHistory`.
- */
-export type HistoryInjectionItem = { role: HistoryInjectionRole, content: string, };
-
-/**
- * Delivery disposition reported by an adapter after handling `ProviderCommand::InjectHistory`.
- */
-export type HistoryInjectionOutcome = { "status": "injected" } | { "status": "downgraded_inline" } | { "status": "failed", reason: string | null, };
-
-/**
- * Role assigned to one injected historical context message for native history injection.
- */
-export type HistoryInjectionRole = "system" | "user" | "assistant";
-
 export type Interaction = { "kind": "approval", title: string, detail: string, options: Array<InteractionOption>, } | { "kind": "question", questions: Array<Question>, };
 
 export type InteractionOption = { id: string, label: string, description: string | null, };
@@ -212,7 +197,7 @@ export type ProviderAccentColor = "blue" | "emerald" | "amber" | "rose" | "viole
  */
 export type ProviderAuthStatus = { "status": "authenticated", label: string | null, account: string | null, } | { "status": "unauthenticated", detail: string | null, } | { "status": "unknown", detail: string | null, };
 
-export type ProviderCapabilities = { textStreaming: boolean, toolProgress: boolean, interrupt: boolean, approval: boolean, question: boolean, resume: boolean, imageInline: boolean, pdfInline: boolean, maxInlineAttachmentBytes: number | null, maxInlineTotalBytes: number | null, modelCatalog: boolean, slashCommands: boolean, hotSwitchModel: boolean, hotSwitchPermission: boolean, compact: boolean, compactCustomInstructions: boolean, forkSession: boolean, forkAtTurn: boolean, listNativeSessions: boolean, subagents: boolean, subagentCancel: boolean, injectHistory: boolean, contextUsage: boolean, dynamicCapabilities: boolean, };
+export type ProviderCapabilities = { textStreaming: boolean, toolProgress: boolean, interrupt: boolean, approval: boolean, question: boolean, resume: boolean, imageInline: boolean, pdfInline: boolean, maxInlineAttachmentBytes: number | null, maxInlineTotalBytes: number | null, modelCatalog: boolean, slashCommands: boolean, hotSwitchModel: boolean, hotSwitchPermission: boolean, compact: boolean, compactCustomInstructions: boolean, forkSession: boolean, forkAtTurn: boolean, listNativeSessions: boolean, subagents: boolean, subagentCancel: boolean, contextUsage: boolean, dynamicCapabilities: boolean, };
 
 /**
  * Raw models and native slash commands returned by a provider adapter catalog probe.
@@ -224,7 +209,7 @@ export type ProviderCatalog = { models: Array<ModelInfo>, slashCommands: Array<S
  */
 export type ProviderCatalogSnapshot = { models: Array<ModelInfo>, slashCommands: Array<SlashCommandInfo>, fetchedAt: number | null, stale: boolean, error: string | null, };
 
-export type ProviderCommand = { "type": "start", turnId: string, input: TurnInput, } | { "type": "interrupt", turnId: string, } | { "type": "respond", requestId: string, reply: InteractionReply, } | { "type": "compact", turnId: string, customInstructions: string | null, } | { "type": "cancelSubagent", nativeSubagentId: string, } | { "type": "injectHistory", handoffId: string | null, items: Array<HistoryInjectionItem>, fallbackInlineText: string | null, } | { "type": "shutdown" };
+export type ProviderCommand = { "type": "start", turnId: string, input: TurnInput, } | { "type": "interrupt", turnId: string, } | { "type": "respond", requestId: string, reply: InteractionReply, } | { "type": "compact", turnId: string, customInstructions: string | null, } | { "type": "cancelSubagent", nativeSubagentId: string, } | { "type": "shutdown" };
 
 export type ProviderDescription = { id: string, name: string, capabilities: ProviderCapabilities, supportsServerUrl: boolean, };
 
@@ -260,7 +245,7 @@ export type ProviderEnvVarEntry = { name: string, sensitive: boolean, value: str
  */
 export type ProviderEnvVarPatch = { name: string, sensitive: boolean, value?: string | null, secret?: SecretFieldPatch | null, };
 
-export type ProviderEvent = { "type": "sessionBound", turnId: string, nativeSession: string, } | { "type": "turnStarted", turnId: string, } | { "type": "textDelta", turnId: string, text: string, } | { "type": "reasoningDelta", turnId: string, itemId: string, text: string, } | { "type": "reasoningCompleted", turnId: string, itemId: string, } | { "type": "toolCallStarted", turnId: string, callId: string, kind: ToolKind, toolName: string, title: string, command: string | null, input: string | null, } | { "type": "toolCallUpdated", turnId: string, callId: string, kind: ToolKind | null, title: string | null, command: string | null, input: string | null, status: ToolCallStatus | null, } | { "type": "toolCallOutputDelta", turnId: string, callId: string, chunk: string, } | { "type": "toolCallCompleted", turnId: string, callId: string, status: ToolCallStatus, output: string | null, result: string | null, exitCode: number | null, error: string | null, } | { "type": "planUpdated", turnId: string, explanation: string | null, steps: Array<PlanStep>, } | { "type": "interactionOpened", request: InteractionRequest, } | { "type": "interactionClosed", requestId: string, } | { "type": "turnFinished", turnId: string, status: TurnStatus, error: string | null, failure: ProviderFailure | null, } | { "type": "catalogUpdated", models: Array<ModelInfo> | null, slashCommands: Array<SlashCommandInfo> | null, } | { "type": "capabilitiesUpdated", capabilities: ProviderCapabilities, } | { "type": "compactionStarted", turnId: string, trigger: CompactionTrigger, } | { "type": "compactionCompleted", turnId: string, summary: string | null, usage: ContextUsage | null, } | { "type": "compactionFailed", turnId: string, message: string, } | { "type": "contextUsageUpdated", turnId: string | null, usage: ContextUsage, } | { "type": "turnUsageRecorded", turnId: string, usage: TurnUsageReport, } | { "type": "subagentLifecycle", turnId: string, update: SubagentLifecycleUpdate, } | { "type": "subagentItemDelta", turnId: string, delta: SubagentItemDelta, } | { "type": "historyInjectionResult", handoffId: string, outcome: HistoryInjectionOutcome, } | { "type": "disconnected", reason: string, };
+export type ProviderEvent = { "type": "sessionBound", turnId: string, nativeSession: string, } | { "type": "turnStarted", turnId: string, } | { "type": "textDelta", turnId: string, text: string, } | { "type": "reasoningDelta", turnId: string, itemId: string, text: string, } | { "type": "reasoningCompleted", turnId: string, itemId: string, } | { "type": "toolCallStarted", turnId: string, callId: string, kind: ToolKind, toolName: string, title: string, command: string | null, input: string | null, } | { "type": "toolCallUpdated", turnId: string, callId: string, kind: ToolKind | null, title: string | null, command: string | null, input: string | null, status: ToolCallStatus | null, } | { "type": "toolCallOutputDelta", turnId: string, callId: string, chunk: string, } | { "type": "toolCallCompleted", turnId: string, callId: string, status: ToolCallStatus, output: string | null, result: string | null, exitCode: number | null, error: string | null, } | { "type": "planUpdated", turnId: string, explanation: string | null, steps: Array<PlanStep>, } | { "type": "interactionOpened", request: InteractionRequest, } | { "type": "interactionClosed", requestId: string, } | { "type": "turnFinished", turnId: string, status: TurnStatus, error: string | null, failure: ProviderFailure | null, } | { "type": "catalogUpdated", models: Array<ModelInfo> | null, slashCommands: Array<SlashCommandInfo> | null, } | { "type": "capabilitiesUpdated", capabilities: ProviderCapabilities, } | { "type": "compactionStarted", turnId: string, trigger: CompactionTrigger, } | { "type": "compactionCompleted", turnId: string, summary: string | null, usage: ContextUsage | null, } | { "type": "compactionFailed", turnId: string, message: string, } | { "type": "contextUsageUpdated", turnId: string | null, usage: ContextUsage, } | { "type": "turnUsageRecorded", turnId: string, usage: TurnUsageReport, } | { "type": "subagentLifecycle", turnId: string, update: SubagentLifecycleUpdate, } | { "type": "subagentItemDelta", turnId: string, delta: SubagentItemDelta, } | { "type": "disconnected", reason: string, };
 
 /**
  * Provider-reported structured failure payload prior to runtime redaction and error numbering.

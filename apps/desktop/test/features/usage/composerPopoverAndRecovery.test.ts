@@ -26,7 +26,6 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     ordinal: 1,
     instanceId: "claude",
     provider: "claude",
-    bindingId: "bind-1",
     modelId: "claude-sonnet-4-6",
     prompt: "Explain this diff",
     response: "",

@@ -10,7 +10,7 @@ use std::{
 use pamu_provider_api::{
     ExternalMcpResolver, InjectedMcpRouterEndpoint, PermissionMode, ProviderAdapter,
     ProviderCapabilities, ProviderCommand, ProviderSettings, ProviderUnavailableKind,
-    SessionContext, TurnInput, WorkspaceSessionTrustPolicy,
+    SessionContext, SubagentStatus, TurnInput, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
     sync::{Mutex, broadcast, mpsc, watch},
@@ -119,7 +119,6 @@ pub(super) struct State {
     pub write_leases: WriteLeaseRegistry,
     pub compactions: CompactionRegistry,
     pub pending_handoffs: HashMap<Uuid, PendingHandoff>,
-    pub in_flight_native_handoffs: HashMap<Uuid, (Uuid, PendingHandoff)>,
     pub catalog_cache: ProviderCatalogCache,
     pub extensions_discovery_cache:
         HashMap<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>,
@@ -149,6 +148,7 @@ pub(super) struct Connection {
     pub applied_workspace_trust: WorkspaceSessionTrustPolicy,
     pub needs_restart: bool,
     pub last_activity_at: std::time::Instant,
+    pub subagent_states: HashMap<String, (Uuid, SubagentStatus)>,
 }
 
 /// Bounded two-slot abort handle tracker for one thread's active streaming batch and checkpoint timers.
@@ -473,8 +473,7 @@ impl State {
         injected_mcp_endpoint: Option<InjectedMcpRouterEndpoint>,
         suppressed_native_mcp_names: Vec<String>,
     ) -> Result<bool, RuntimeError> {
-        let native_inject =
-            self.consume_pending_handoff_for_dispatch(thread_id, turn_id, &mut input)?;
+        self.consume_pending_handoff_for_dispatch(thread_id, turn_id, &mut input);
         let mut workspace_trust = resolve_store_workspace_trust_policy(
             &self.store,
             record.workspace_id,
@@ -570,6 +569,7 @@ impl State {
                 applied_workspace_trust: workspace_trust,
                 needs_restart: false,
                 last_activity_at: std::time::Instant::now(),
+                subagent_states: HashMap::new(),
             }
         });
         connection.applied_permission_mode = input.permission_mode;
@@ -582,22 +582,10 @@ impl State {
             status: TurnStatus::Starting,
         });
         let commands = connection.commands.clone();
-        if let Some(inject) = native_inject
-            && commands
-                .try_send(ProviderCommand::InjectHistory {
-                    handoff_id: Some(inject.handoff_id),
-                    items: inject.items,
-                    fallback_inline_text: Some(inject.fallback_inline_text),
-                })
-                .is_err()
-        {
-            self.fail_in_flight_native_handoff(thread_id);
-        }
         if commands
             .try_send(ProviderCommand::Start { turn_id, input })
             .is_err()
         {
-            self.fail_in_flight_native_handoff(thread_id);
             self.finish(
                 thread_id,
                 turn_id,

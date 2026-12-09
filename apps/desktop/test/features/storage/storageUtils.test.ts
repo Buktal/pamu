@@ -43,8 +43,6 @@ function makeActiveThread(): Thread {
     title: "季度复盘: /导出*测试?",
     titleLocked: true,
     nativeSession: "native-1",
-    activeBindingId: null,
-    bindingCount: 1,
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,

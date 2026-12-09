@@ -16,7 +16,6 @@ import type { useWorkspaceGitSync } from "@/features/git";
 import { MarketplacePage } from "@/features/marketplace";
 import { OnboardingView } from "@/features/providers";
 import { SettingsView } from "@/features/settings";
-import { SubagentSidePane, useSubagentStore } from "@/features/subagents";
 import {
   MAX_TERMINAL_DRAWER_SIZE,
   TerminalDrawer,
@@ -151,7 +150,6 @@ export function ShellWorkspaceBody({
 
 export interface ShellHorizontalCanvasProps {
   showRightSidePane: boolean;
-  activeThreadId: string | null;
   activeExecutionRoot: ExecutionRootContext | null;
   gitStatusByPath: ReturnType<typeof useWorkspaceGitSync>["gitStatusByPath"];
   mainSheet: ReactNode;
@@ -160,7 +158,6 @@ export interface ShellHorizontalCanvasProps {
 // Renders the floating main sheet optionally paired horizontally beside the sibling WorkspaceSidePane.
 export function ShellHorizontalCanvas({
   showRightSidePane,
-  activeThreadId,
   activeExecutionRoot,
   gitStatusByPath,
   mainSheet,
@@ -168,9 +165,6 @@ export function ShellHorizontalCanvas({
   const { t } = useTranslation();
   const sidePaneSize = useLayoutStore((state) => state.sidePaneSize);
   const setSidePaneSize = useLayoutStore((state) => state.setSidePaneSize);
-  const openSubagentTabsCount = useSubagentStore((state) =>
-    activeThreadId ? (state.openTabsByThread[activeThreadId]?.length ?? 0) : 0,
-  );
   const requestCloseFileTab = useUnsavedGuardStore(
     (state) => state.requestCloseTab,
   );
@@ -230,8 +224,6 @@ export function ShellHorizontalCanvas({
             changesSlot={
               <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
             }
-            subagentsSlot={<SubagentSidePane threadId={activeThreadId} />}
-            showSubagentsTab={openSubagentTabsCount > 0}
           />
         </DiffWorkerPoolProvider>
       </ResizablePanel>

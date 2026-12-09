@@ -71,8 +71,6 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
     instanceAccentColor: "orange",
     instanceDeleted: false,
     nativeSession: null,
-    activeBindingId: null,
-    bindingCount: 1,
     forkedFromThreadId: null,
     forkedFromTurnId: null,
     forkedFromTurnOrdinal: null,

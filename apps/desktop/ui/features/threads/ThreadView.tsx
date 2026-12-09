@@ -50,17 +50,12 @@ import {
   useWriteLeaseBusy,
 } from "@/features/git";
 import {
-  ActiveSubagentsSwitchDialog,
   PendingHandoffPreviewDivider,
   useThreadProviderSwitch,
 } from "@/features/provider-switch";
 import { getDefaultDriverCapabilities } from "@/features/providers";
 import { useLifecycleStore } from "@/features/shell/lifecycle";
 import { useStorageQuota } from "@/features/storage";
-import {
-  SubagentActivityCapsule,
-  useSubagentStore,
-} from "@/features/subagents";
 import {
   buildExecutionRootKey,
   normalizeWorktreePath,
@@ -173,7 +168,6 @@ export function ThreadView({
   const anchorNonce = projection?.anchorNonce ?? 0;
   const pendingRequests = snapshot?.requests ?? [];
   const executionPlan = snapshot?.plan ?? null;
-  const subagents = snapshot?.subagents ?? [];
   const activeTurn = getActiveStandardTurn(snapshot);
   const activeCompactionTurn = getActiveCompactionTurn(snapshot);
   const anyActiveTurn = getActiveTurn(snapshot);
@@ -214,27 +208,6 @@ export function ThreadView({
       setRebuildWorktreeError(null);
     }
   }, [worktreeMissing]);
-
-  // Routes live subagent summary and trace item stream events into the subagent inspector store.
-  useEffect(() => {
-    return threadProjectionStore
-      .getState()
-      .subscribeSubagentChanges((changedThreadId, change) => {
-        if (change.type === "subagentUpdated") {
-          useSubagentStore
-            .getState()
-            .applyLiveSubagentSummary(changedThreadId, change.subagent);
-        } else if (change.type === "subagentItemUpdated") {
-          useSubagentStore
-            .getState()
-            .applyLiveSubagentItem(
-              changedThreadId,
-              change.subagentId,
-              change.item,
-            );
-        }
-      });
-  }, []);
 
   // Explicitly rebuilds the thread's missing managed Worktree from its preserved local branch.
   const handleRebuildWorktree = useCallback(async () => {
@@ -667,9 +640,7 @@ export function ThreadView({
         />
       )}
 
-      {(showExecutionPlanCapsule ||
-        showComposerGitPill ||
-        subagents.length > 0) && (
+      {(showExecutionPlanCapsule || showComposerGitPill) && (
         <div
           data-testid="execution-plan-dock"
           className="@container/plan-dock shrink-0 px-6 pb-2"
@@ -679,12 +650,6 @@ export function ThreadView({
               <ExecutionPlanCapsule plan={executionPlan} inline />
             )}
             {showComposerGitPill && <ComposerGitChangesPill />}
-            {subagents.length > 0 && (
-              <SubagentActivityCapsule
-                threadId={thread.id}
-                subagents={subagents}
-              />
-            )}
           </div>
         </div>
       )}
@@ -774,23 +739,6 @@ export function ThreadView({
           useNavigationStore.getState().openUsageSettings("app-usage")
         }
       />
-
-      {providerSwitch.draft && (
-        <ActiveSubagentsSwitchDialog
-          open={providerSwitch.draft.subagentConfirmOpen}
-          activeSubagentCount={
-            providerSwitch.draft.preview?.activeSubagentCount ?? 0
-          }
-          targetDisplayName={providerSwitch.draft.targetDisplayName}
-          busy={providerSwitch.draft.committing}
-          onCancel={providerSwitch.dismissSubagentConfirm}
-          onConfirm={() =>
-            void providerSwitch.runWithCommittedSwitch(actions.handleSend, {
-              forceCancelSubagents: true,
-            })
-          }
-        />
-      )}
     </div>
   );
 }

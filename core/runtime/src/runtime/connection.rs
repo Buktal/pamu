@@ -9,6 +9,7 @@ use std::{
 
 use pamu_provider_api::{
     ProviderAdapter, ProviderCommand, ProviderEvent, ProviderSession, SessionContext,
+    SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -17,12 +18,20 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
+    RuntimeError,
     checkpoints::TurnCheckpointSummary,
-    model::TurnStatus,
+    model::{ThreadChange, TurnStatus},
     storage::{INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON},
+    support::now_epoch_millis,
+    turn::subagent::{
+        merge_subagent_delta_item, merge_subagent_lifecycle_item, subagent_item_identity,
+    },
 };
 
-use super::state::{ActiveTurn, RuntimeInner};
+use super::{
+    AgentRuntime,
+    state::{ActiveTurn, RuntimeInner, State},
+};
 
 /// Maximum wait for the provider to acknowledge an interrupt before forced settlement.
 pub const INTERRUPT_DEADLINE: Duration = Duration::from_secs(15);
@@ -249,14 +258,8 @@ pub(super) async fn run_connection(task: ConnectionTask) {
         let _ = state.finish(thread_id, turn.id, status, error, None);
         state.broadcast_turn_checkpoints(thread_id, checkpoint_updates);
     } else {
-        let _ = state.cascade_settle_subagents(
-            thread_id,
-            None,
-            TurnStatus::Interrupted,
-            crate::support::now_epoch_millis(),
-        );
+        let _ = state.settle_connection_subagents(thread_id, now_epoch_millis());
     }
-    state.fail_in_flight_native_handoff(thread_id);
     state.connections.remove(&thread_id);
 }
 
@@ -373,6 +376,207 @@ pub(super) async fn stop_watchdog_after(
     }
     let _ = state.finish(thread_id, turn_id, TurnStatus::Interrupted, None, None);
     state.broadcast_turn_checkpoints(thread_id, checkpoint_updates);
-    state.fail_in_flight_native_handoff(thread_id);
     state.connections.remove(&thread_id);
+}
+
+impl State {
+    /// Projects one incoming `SubagentLifecycleUpdate` directly onto `TurnItem::SubagentSummary`
+    /// and tracks live non-terminal subagent activity on the owning connection for keep-alive.
+    pub(in crate::runtime) fn receive_subagent_lifecycle(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        update: SubagentLifecycleUpdate,
+        now_ms: i64,
+    ) -> Result<(), RuntimeError> {
+        if let Some(conn) = self.connections.get_mut(&thread_id) {
+            if update.status.is_terminal() {
+                conn.subagent_states.remove(&update.native_subagent_id);
+            } else {
+                conn.subagent_states
+                    .insert(update.native_subagent_id.clone(), (turn_id, update.status));
+            }
+        }
+        if let Some(live) = self
+            .live_turns
+            .get_mut(&thread_id)
+            .filter(|live| live.turn_id() == turn_id)
+        {
+            let item = live.upsert_subagent_summary(&update, now_ms);
+            return self.upsert_turn_item_and_persist(thread_id, turn_id, item);
+        }
+        let (_, item_id) = subagent_item_identity(turn_id, &update.native_subagent_id);
+        let existing = self.store.load_turn_item(thread_id, turn_id, &item_id)?;
+        let item = merge_subagent_lifecycle_item(existing.as_ref(), turn_id, &update, now_ms);
+        self.flush_pending_deltas(thread_id)?;
+        let seq = self.broadcast_change(
+            thread_id,
+            ThreadChange::TurnItemUpserted {
+                turn_id,
+                item: item.clone(),
+            },
+        )?;
+        self.store
+            .upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
+    }
+
+    /// Projects one incoming `SubagentItemDelta` onto its parent `TurnItem::SubagentSummary` card.
+    pub(in crate::runtime) fn receive_subagent_item_delta(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        delta: SubagentItemDelta,
+        now_ms: i64,
+    ) -> Result<(), RuntimeError> {
+        if let Some(conn) = self.connections.get_mut(&thread_id) {
+            conn.subagent_states
+                .entry(delta.native_subagent_id.clone())
+                .or_insert((turn_id, SubagentStatus::Running));
+        }
+        if let Some(live) = self
+            .live_turns
+            .get_mut(&thread_id)
+            .filter(|live| live.turn_id() == turn_id)
+        {
+            let item = live.update_subagent_step_summary(&delta, now_ms);
+            return self.upsert_turn_item_and_persist(thread_id, turn_id, item);
+        }
+        let (_, item_id) = subagent_item_identity(turn_id, &delta.native_subagent_id);
+        let existing = self.store.load_turn_item(thread_id, turn_id, &item_id)?;
+        let item = merge_subagent_delta_item(existing.as_ref(), turn_id, &delta, now_ms);
+        self.flush_pending_deltas(thread_id)?;
+        let seq = self.broadcast_change(
+            thread_id,
+            ThreadChange::TurnItemUpserted {
+                turn_id,
+                item: item.clone(),
+            },
+        )?;
+        self.store
+            .upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)
+    }
+
+    /// Synchronizes connection subagent keep-alive entries after a parent turn settles.
+    pub(in crate::runtime) fn settle_turn_subagent_tracking(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        terminal_status: TurnStatus,
+    ) {
+        if let Some(conn) = self.connections.get_mut(&thread_id) {
+            conn.subagent_states.retain(|_, (sub_turn, status)| {
+                *sub_turn != turn_id
+                    || (*status == SubagentStatus::Idle && terminal_status == TurnStatus::Completed)
+            });
+        }
+    }
+
+    /// Settles any non-terminal subagent items tracked on an idle disconnecting connection.
+    pub(in crate::runtime) fn settle_connection_subagents(
+        &mut self,
+        thread_id: Uuid,
+        now_ms: i64,
+    ) -> Result<(), RuntimeError> {
+        let entries: Vec<(Uuid, String)> = self
+            .connections
+            .get_mut(&thread_id)
+            .map(|conn| {
+                conn.subagent_states
+                    .drain()
+                    .map(|(native_id, (turn_id, _))| (turn_id, native_id))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (turn_id, native_subagent_id) in entries {
+            let (_, item_id) = subagent_item_identity(turn_id, &native_subagent_id);
+            let Some(mut item) = self.store.load_turn_item(thread_id, turn_id, &item_id)? else {
+                continue;
+            };
+            if let crate::model::TurnItem::SubagentSummary {
+                status, ended_at, ..
+            } = &mut item
+            {
+                if status.is_terminal() {
+                    continue;
+                }
+                *status = SubagentStatus::Interrupted;
+                if ended_at.is_none() {
+                    *ended_at = Some(now_ms);
+                }
+            }
+            let seq = self.broadcast_change(
+                thread_id,
+                ThreadChange::TurnItemUpserted {
+                    turn_id,
+                    item: item.clone(),
+                },
+            )?;
+            self.store
+                .upsert_turn_item(thread_id, turn_id, &item, seq, now_ms)?;
+        }
+        Ok(())
+    }
+
+    /// Returns whether `thread_id` has an active (`pending`/`running`/`waiting`) native subagent.
+    pub(in crate::runtime) fn has_active_subagents(&self, thread_id: Uuid) -> bool {
+        self.connections.get(&thread_id).is_some_and(|conn| {
+            conn.subagent_states
+                .values()
+                .any(|(_, status)| status.is_active())
+        })
+    }
+
+    /// Reclaims idle provider connections older than `max_idle`, strictly preserving any connection
+    /// with an active turn, pending interaction request, or active native subagent.
+    pub(in crate::runtime) fn reclaim_idle_connections_locked(
+        &mut self,
+        max_idle: Duration,
+    ) -> Vec<Uuid> {
+        let now = std::time::Instant::now();
+        let candidates: Vec<Uuid> = self
+            .connections
+            .iter()
+            .filter(|(thread_id, conn)| {
+                conn.turn.is_none()
+                    && conn.requests.is_empty()
+                    && now.saturating_duration_since(conn.last_activity_at) >= max_idle
+                    && !self.has_active_subagents(**thread_id)
+            })
+            .map(|(thread_id, _)| *thread_id)
+            .collect();
+        for &thread_id in &candidates {
+            if let Some(stale) = self.connections.remove(&thread_id) {
+                tokio::spawn(teardown_provider_connection(
+                    None,
+                    stale.commands,
+                    stale.closed,
+                ));
+            }
+        }
+        candidates
+    }
+}
+
+impl AgentRuntime {
+    /// Returns whether `thread_id` currently owns a live provider connection handle.
+    #[doc(hidden)]
+    pub async fn has_live_connection(&self, thread_id: Uuid) -> bool {
+        self.inner
+            .state
+            .lock()
+            .await
+            .connections
+            .contains_key(&thread_id)
+    }
+
+    /// Reclaims idle provider connections older than `max_idle` and returns the reclaimed count.
+    #[doc(hidden)]
+    pub async fn reclaim_idle_connections(&self, max_idle: Duration) -> usize {
+        self.inner
+            .state
+            .lock()
+            .await
+            .reclaim_idle_connections_locked(max_idle)
+            .len()
+    }
 }
