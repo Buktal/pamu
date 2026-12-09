@@ -412,33 +412,112 @@ mod settings_tests {
 }
 
 mod secrets_tests {
-    use std::fs;
+    use std::{
+        fs,
+        sync::{Arc, Mutex},
+    };
 
     use pamu_agent_runtime::model::is_valid_secret_ref;
 
     use super::super::secrets::*;
 
-    /// Verifies atomic write, read, overwrite, whitespace/Unicode preservation, delete cleanup, and zero `.tmp` residue.
+    /// In-memory `MasterKeyProvider` seam for deterministic vault tests without touching OS keyrings.
+    #[derive(Default)]
+    pub(crate) struct InMemoryMasterKeyProvider {
+        key: Mutex<Option<[u8; 32]>>,
+        unavailable: Mutex<bool>,
+    }
+
+    impl InMemoryMasterKeyProvider {
+        pub(crate) fn new_arc() -> Arc<Self> {
+            Arc::new(Self::default())
+        }
+
+        pub(crate) fn clear_key(&self) {
+            *self.key.lock().expect("test keyring lock poisoned") = None;
+        }
+
+        pub(crate) fn set_unavailable(&self, unavailable: bool) {
+            *self
+                .unavailable
+                .lock()
+                .expect("test unavailable lock poisoned") = unavailable;
+        }
+    }
+
+    impl MasterKeyProvider for InMemoryMasterKeyProvider {
+        fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+            if *self
+                .unavailable
+                .lock()
+                .expect("test unavailable lock poisoned")
+            {
+                return Err(SecretStoreError::KeyringUnavailable);
+            }
+            Ok(*self.key.lock().expect("test keyring lock poisoned"))
+        }
+
+        fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
+            if *self
+                .unavailable
+                .lock()
+                .expect("test unavailable lock poisoned")
+            {
+                return Err(SecretStoreError::KeyringUnavailable);
+            }
+            *self.key.lock().expect("test keyring lock poisoned") = Some(*key);
+            Ok(())
+        }
+
+        fn delete_key(&self) -> Result<(), SecretStoreError> {
+            if *self
+                .unavailable
+                .lock()
+                .expect("test unavailable lock poisoned")
+            {
+                return Err(SecretStoreError::KeyringUnavailable);
+            }
+            *self.key.lock().expect("test keyring lock poisoned") = None;
+            Ok(())
+        }
+    }
+
+    /// Verifies atomic encrypted write, read, overwrite, fresh nonces, delete cleanup, and zero `.tmp` residue.
     #[test]
     fn round_trips_and_cleans_up_secrets_atomically() {
         let dir = tempfile::tempdir().unwrap();
-        let store = InstanceSecretStore::new(dir.path());
+        let store = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
 
         let secret_val = "  p@ssw0rd-\u{4e2d}\u{6587}\nline2  ";
         let secret_ref = store.put_new(secret_val).unwrap();
         assert!(is_valid_secret_ref(&secret_ref));
         assert!(store.exists(&secret_ref));
+        assert_eq!(store.entry_count().unwrap(), 1);
         assert_eq!(store.get(&secret_ref).unwrap().as_deref(), Some(secret_val));
 
-        // Overwriting the same ref updates atomically.
+        let first_cipher = fs::read(store.vault_path()).unwrap();
+        assert!(first_cipher.starts_with(b"PMSEC\x01"));
+        let raw_text = String::from_utf8_lossy(&first_cipher);
+        assert!(!raw_text.contains(secret_val));
+        assert!(!raw_text.contains(&secret_ref));
+
+        // Overwriting the same ref updates atomically with a fresh 192-bit nonce.
         store.put_ref(&secret_ref, "rotated-value").unwrap();
         assert_eq!(
             store.get(&secret_ref).unwrap().as_deref(),
             Some("rotated-value")
         );
+        let second_cipher = fs::read(store.vault_path()).unwrap();
+        assert_ne!(&first_cipher[6..30], &second_cipher[6..30]);
+        store.put_ref(&secret_ref, "rotated-value").unwrap();
+        let third_cipher = fs::read(store.vault_path()).unwrap();
+        assert_ne!(second_cipher, third_cipher);
 
-        // No temporary files remain inside `<data_dir>/secrets/`.
-        let leftovers: Vec<_> = fs::read_dir(store.secrets_dir())
+        // No temporary files remain inside `<data_dir>`.
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
             .unwrap()
             .filter_map(Result::ok)
             .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
@@ -449,9 +528,10 @@ mod secrets_tests {
         let debug = format!("{store:?}");
         assert!(!debug.contains("rotated-value"));
 
-        // Deletion removes the file and subsequent reads return None.
+        // Deletion removes the entry and subsequent reads return None.
         store.delete(&secret_ref).unwrap();
         assert!(!store.exists(&secret_ref));
+        assert_eq!(store.entry_count().unwrap(), 0);
         assert_eq!(store.get(&secret_ref).unwrap(), None);
         // Deleting an already-absent ref is idempotent.
         store.delete(&secret_ref).unwrap();
@@ -461,7 +541,10 @@ mod secrets_tests {
     #[test]
     fn rejects_invalid_refs_and_oversized_secrets() {
         let dir = tempfile::tempdir().unwrap();
-        let store = InstanceSecretStore::new(dir.path());
+        let store = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
 
         for bad_ref in [
             "",
@@ -485,15 +568,18 @@ mod secrets_tests {
         );
     }
 
-    /// Verifies transient secret collection reads stored secrets, deduplicates, and ignores unrelated files.
+    /// Verifies transient secret collection reads stored secrets and deduplicates values.
     #[test]
     fn collects_transient_secret_values_without_touching_unrelated_files() {
         let dir = tempfile::tempdir().unwrap();
-        let store = InstanceSecretStore::new(dir.path());
+        let store = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
         let ref_a = store.put_new("secret-alpha-1234").unwrap();
         let _ref_b = store.put_new("secret-beta-5678").unwrap();
         let _ref_dup = store.put_new("secret-alpha-1234").unwrap();
-        fs::write(store.secrets_dir().join("notes.txt"), "ignore-me").unwrap();
+        fs::write(dir.path().join("notes.txt"), "ignore-me").unwrap();
 
         let collected = store.collect_all_secret_values(&[ref_a, "invalid".to_string()]);
         assert_eq!(collected.len(), 2);
@@ -501,47 +587,87 @@ mod secrets_tests {
         assert!(collected.iter().any(|v| v == "secret-beta-5678"));
     }
 
-    /// Verifies platform-specific owner-only filesystem permissions on the secrets directory and secret files.
+    /// Verifies tampering with header or ciphertext fails AEAD authentication cleanly.
     #[test]
-    fn enforces_owner_only_permissions_on_directory_and_files() {
+    fn rejects_tampered_vault_header_or_ciphertext() {
         let dir = tempfile::tempdir().unwrap();
-        let store = InstanceSecretStore::new(dir.path());
-        let secret_ref = store.put_new("strict-acl-secret").unwrap();
-        let file_path = store.secrets_dir().join(format!("{secret_ref}.secret"));
+        let store = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
+        let secret_ref = store.put_new("tamper-proof-secret").unwrap();
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let dir_mode = fs::metadata(store.secrets_dir())
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777;
-            let file_mode = fs::metadata(&file_path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(dir_mode, 0o700);
-            assert_eq!(file_mode, 0o600);
-        }
+        let mut bytes = fs::read(store.vault_path()).unwrap();
+        let last_idx = bytes.len() - 1;
+        bytes[last_idx] ^= 0xff;
+        fs::write(store.vault_path(), &bytes).unwrap();
+        assert_eq!(
+            store.get(&secret_ref),
+            Err(SecretStoreError::DecryptionFailed)
+        );
 
-        #[cfg(windows)]
-        {
-            let output = std::process::Command::new("icacls")
-                .arg(&file_path)
-                .output()
-                .unwrap();
-            assert!(output.status.success());
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            // Inherited ACEs `(I)` and broad built-in groups must be stripped from the secret file ACL.
-            assert!(
-                !stdout.contains("(I)"),
-                "expected inherited ACEs stripped from secret file ACL, got:\n{stdout}"
-            );
-            assert!(
-                !stdout.contains("Everyone"),
-                "expected Everyone absent from secret file ACL, got:\n{stdout}"
-            );
-        }
+        bytes[0] = b'X';
+        fs::write(store.vault_path(), &bytes).unwrap();
+        assert_eq!(
+            store.get(&secret_ref),
+            Err(SecretStoreError::DecryptionFailed)
+        );
+    }
+
+    /// Verifies missing master key and unavailable keyring fail closed without overwriting `secrets.enc`.
+    #[test]
+    fn fails_closed_on_missing_master_key_or_unavailable_keyring() {
+        let unavailable_dir = tempfile::tempdir().unwrap();
+        let unavailable_keyring = InMemoryMasterKeyProvider::new_arc();
+        unavailable_keyring.set_unavailable(true);
+        let unavailable_store =
+            InstanceSecretStore::with_key_provider(unavailable_dir.path(), unavailable_keyring);
+        assert_eq!(
+            unavailable_store.put_new("should-never-hit-disk"),
+            Err(SecretStoreError::KeyringUnavailable)
+        );
+        assert!(!unavailable_store.vault_path().exists());
+
+        let dir = tempfile::tempdir().unwrap();
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let store = InstanceSecretStore::with_key_provider(dir.path(), keyring.clone());
+        let secret_ref = store.put_new("keep-me-locked").unwrap();
+        let original_bytes = fs::read(store.vault_path()).unwrap();
+
+        keyring.clear_key();
+        assert_eq!(
+            store.get(&secret_ref),
+            Err(SecretStoreError::MissingMasterKey)
+        );
+        assert_eq!(
+            store.put_ref(&secret_ref, "overwrite-attempt"),
+            Err(SecretStoreError::MissingMasterKey)
+        );
+        assert_eq!(fs::read(store.vault_path()).unwrap(), original_bytes);
+    }
+
+    /// Verifies Unix `0600` owner-only file permissions on `secrets.enc`.
+    #[cfg(unix)]
+    #[test]
+    fn enforces_owner_only_permissions_on_vault_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
+        store.put_new("strict-acl-secret").unwrap();
+        let file_mode = fs::metadata(store.vault_path())
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(file_mode, 0o600);
     }
 }
+
+pub(crate) use self::secrets_tests::InMemoryMasterKeyProvider;
 
 mod external_mcp_store_tests {
     use std::{fs, sync::Arc};
@@ -566,17 +692,11 @@ mod external_mcp_store_tests {
         secrets::InstanceSecretStore,
         settings::{SETTINGS_FILE_NAME, SettingsStore},
     };
+    use super::InMemoryMasterKeyProvider;
 
-    /// Counts `.secret` files currently persisted in `<data_dir>/secrets/`.
-    fn count_secret_files(secrets: &InstanceSecretStore) -> usize {
-        fs::read_dir(secrets.secrets_dir())
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .filter(|e| e.file_name().to_string_lossy().ends_with(".secret"))
-                    .count()
-            })
-            .unwrap_or(0)
+    /// Counts entries currently stored inside `<data_dir>/secrets.enc`.
+    fn count_secret_entries(secrets: &InstanceSecretStore) -> usize {
+        secrets.entry_count().unwrap()
     }
 
     /// Verifies user external MCP 64/65 cap enforcement with transactional rollback of newly written secrets.
@@ -584,7 +704,10 @@ mod external_mcp_store_tests {
     fn enforces_64_user_external_mcp_cap_and_rolls_back_secrets_on_65th() {
         let dir = tempfile::tempdir().unwrap();
         let settings = SettingsStore::load(dir.path()).unwrap();
-        let secrets = InstanceSecretStore::new(dir.path());
+        let secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
 
         for idx in 0..MAX_USER_EXTERNAL_MCP_SERVERS {
             let created = create_user_external_mcp_server(
@@ -606,10 +729,10 @@ mod external_mcp_store_tests {
             assert_eq!(created.id, format!("srv-{idx}"));
         }
         assert_eq!(list_user_external_mcp_servers(&settings).len(), 64);
-        assert_eq!(count_secret_files(&secrets), 0);
+        assert_eq!(count_secret_entries(&secrets), 0);
 
         // 65th server carrying sensitive credentials must fail with ExternalMcpLimitReached
-        // AND roll back all newly written `sec_*` files cleanly.
+        // AND roll back all newly written `sec_*` entries cleanly.
         let err = create_user_external_mcp_server(
             &settings,
             &secrets,
@@ -639,9 +762,9 @@ mod external_mcp_store_tests {
         assert_eq!(err.code, CommandFailureCode::ExternalMcpLimitReached);
         assert_eq!(list_user_external_mcp_servers(&settings).len(), 64);
         assert_eq!(
-            count_secret_files(&secrets),
+            count_secret_entries(&secrets),
             0,
-            "newly written secret files must be rolled back on 65th cap rejection"
+            "newly written secret entries must be rolled back on 65th cap rejection"
         );
     }
 
@@ -650,7 +773,10 @@ mod external_mcp_store_tests {
     fn isolates_secrets_across_crud_clone_delete_and_resolver_hydration() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
-        let secrets = Arc::new(InstanceSecretStore::new(dir.path()));
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
 
         let created = create_user_external_mcp_server(
             &settings,
@@ -687,7 +813,7 @@ mod external_mcp_store_tests {
         )
         .unwrap();
         assert_eq!(created.owned_secret_refs().len(), 2);
-        assert_eq!(count_secret_files(&secrets), 2);
+        assert_eq!(count_secret_entries(&secrets), 2);
 
         // Verify raw settings.json bytes contain zero plaintext secrets.
         let raw_settings = fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
@@ -732,7 +858,7 @@ mod external_mcp_store_tests {
         for orig_ref in created.owned_secret_refs() {
             assert!(!cloned.owned_secret_refs().contains(&orig_ref));
         }
-        assert_eq!(count_secret_files(&secrets), 4);
+        assert_eq!(count_secret_entries(&secrets), 4);
 
         // Update original server to stdio with a sensitive env var -> retires old remote secret refs.
         let updated = update_user_external_mcp_server(
@@ -763,12 +889,12 @@ mod external_mcp_store_tests {
             updated.transport,
             ExternalMcpTransportConfig::Stdio { .. }
         ));
-        assert_eq!(count_secret_files(&secrets), 3);
+        assert_eq!(count_secret_entries(&secrets), 3);
 
-        // Delete both servers -> zero secret files remain on disk.
+        // Delete both servers -> zero secret entries remain in vault.
         delete_user_external_mcp_server(&settings, &secrets, "corp-remote").unwrap();
         delete_user_external_mcp_server(&settings, &secrets, &cloned.id).unwrap();
-        assert_eq!(count_secret_files(&secrets), 0);
+        assert_eq!(count_secret_entries(&secrets), 0);
 
         // Verify cloned auth config retained Bearer shape before deletion.
         assert!(matches!(
@@ -904,7 +1030,6 @@ mod data_recovery_tests {
             &data_dir,
             &data_dir.join("backups"),
             &data_dir.join("cache"),
-            &data_dir.join("secrets"),
             &log_dir,
             &worktrees_dir,
             &user_workspace,
@@ -915,7 +1040,7 @@ mod data_recovery_tests {
         }
         fs::write(data_dir.join("agent.sqlite3"), b"db").unwrap();
         fs::write(data_dir.join("settings.json"), b"{}").unwrap();
-        fs::write(data_dir.join("secrets").join("sec_1"), b"secret").unwrap();
+        fs::write(data_dir.join("secrets.enc"), b"PMSEC\x01encrypted").unwrap();
         fs::write(data_dir.join("backups").join("manual-1.sqlite3"), b"bak").unwrap();
         fs::write(data_dir.join("cache").join("c.tmp"), b"cache").unwrap();
         fs::write(log_dir.join("pamu.log"), b"log").unwrap();
@@ -946,7 +1071,7 @@ mod data_recovery_tests {
         assert!(!data_dir.join("cache").join("c.tmp").exists());
         // Settings & secrets preserved when unchecked.
         assert!(data_dir.join("settings.json").exists());
-        assert!(data_dir.join("secrets").join("sec_1").exists());
+        assert!(data_dir.join("secrets.enc").exists());
         // Ownership red lines: NEVER touched.
         assert_eq!(
             fs::read_to_string(worktrees_dir.join("feature.txt")).unwrap(),

@@ -98,7 +98,7 @@ Var PamuShouldCleanData
     RMDir /r "$APPDATA\win.buktal.pamu\attachments"
     RMDir /r "$APPDATA\win.buktal.pamu\cache"
     RMDir /r "$APPDATA\win.buktal.pamu\logs"
-    RMDir /r "$APPDATA\win.buktal.pamu\secrets"
+    Delete "$APPDATA\win.buktal.pamu\secrets.enc"
     ; Remove top directory only if completely empty (keeps `worktrees\` intact if present).
     RMDir "$APPDATA\win.buktal.pamu"
 

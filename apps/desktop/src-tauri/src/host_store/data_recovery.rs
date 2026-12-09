@@ -4,6 +4,8 @@
 
 use std::{fs, io, path::Path};
 
+use super::{secrets::SECRETS_FILE_NAME, settings::SETTINGS_FILE_NAME};
+
 use pamu_agent_runtime::{
     BACKUP_DIR_NAME, DiskSpaceProbe, LocalStorageOverview, PreUninstallCleanupRequest,
     PreUninstallCleanupResult, QuickCleanupResult, QuickCleanupTarget, StorageBucketSummary,
@@ -174,7 +176,7 @@ fn measure_database_bucket(data_dir: &Path, db_path: &Path) -> (u64, u64) {
     )
 }
 
-/// Measures `settings.json`, quarantined settings files, and the `secrets/` directory.
+/// Measures `settings.json`, quarantined settings files, and `secrets.enc`.
 fn measure_settings_and_secrets(data_dir: &Path) -> (u64, u64) {
     let mut bytes = 0u64;
     let mut files = 0u64;
@@ -182,7 +184,9 @@ fn measure_settings_and_secrets(data_dir: &Path) -> (u64, u64) {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if (name == "settings.json" || name.starts_with("settings.json.corrupt-"))
+            if (name == SETTINGS_FILE_NAME
+                || name == SECRETS_FILE_NAME
+                || name.starts_with("settings.json.corrupt-"))
                 && let Ok(meta) = entry.metadata()
                 && meta.is_file()
             {
@@ -191,11 +195,7 @@ fn measure_settings_and_secrets(data_dir: &Path) -> (u64, u64) {
             }
         }
     }
-    let (sec_bytes, sec_files) = measure_dir_recursive(&data_dir.join("secrets"));
-    (
-        bytes.saturating_add(sec_bytes),
-        files.saturating_add(sec_files),
-    )
+    (bytes, files)
 }
 
 /// Recursively sums regular file bytes and file counts under `dir` without following symlinks.
@@ -359,7 +359,7 @@ fn remove_database_and_backups(data_dir: &Path) -> io::Result<u64> {
     Ok(freed)
 }
 
-/// Removes `settings.json`, quarantined settings files, and `secrets/` inside `data_dir`.
+/// Removes `settings.json`, quarantined settings files, and `secrets.enc` inside `data_dir`.
 fn remove_settings_and_secrets(data_dir: &Path) -> io::Result<u64> {
     let mut freed = 0u64;
     if let Ok(entries) = fs::read_dir(data_dir) {
@@ -367,19 +367,15 @@ fn remove_settings_and_secrets(data_dir: &Path) -> io::Result<u64> {
             let path = entry.path();
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name == "settings.json" || name.starts_with("settings.json.corrupt-") {
+            if name == SETTINGS_FILE_NAME
+                || name == SECRETS_FILE_NAME
+                || name.starts_with("settings.json.corrupt-")
+            {
                 let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 if fs::remove_file(&path).is_ok() {
                     freed = freed.saturating_add(len);
                 }
             }
-        }
-    }
-    let secrets_dir = data_dir.join("secrets");
-    if secrets_dir.is_dir() {
-        let (bytes, _) = measure_dir_recursive(&secrets_dir);
-        if fs::remove_dir_all(&secrets_dir).is_ok() {
-            freed = freed.saturating_add(bytes);
         }
     }
     Ok(freed)

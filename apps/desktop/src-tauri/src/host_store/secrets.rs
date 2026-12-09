@@ -1,37 +1,60 @@
-//! Restricted per-instance secret store persisted under `<data_dir>/secrets/` (ADR 0003).
-//! Enforces owner-only filesystem permissions (Unix `0700`/`0600`, Windows current-user ACL),
-//! strict 1:1 `sec_*` reference validation (blocking path traversal), and atomic sibling writes.
+//! Envelope-encrypted single-file secret vault at `<data_dir>/secrets.enc` (ADR 0003).
+//!
+//! Stores a single 32-byte master key inside the OS credential store (`keyring`) and
+//! encrypts all instance/MCP secrets atomically with `XChaCha20Poly1305` (192-bit random nonce).
+//! Fails closed whenever the OS keyring is unavailable or the master key is missing for an
+//! existing vault file.
 
 use std::{
+    collections::{BTreeMap, HashSet},
     fmt,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
-use pamu_agent_runtime::model::{SECRET_REF_PREFIX, is_valid_secret_ref};
-#[cfg(windows)]
-use pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW;
+use chacha20poly1305::{
+    Key, XChaCha20Poly1305, XNonce,
+    aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
+};
+use pamu_agent_runtime::{
+    fs_atomic::rename_with_retry,
+    model::{SECRET_REF_PREFIX, is_valid_secret_ref},
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
-use pamu_agent_runtime::fs_atomic::rename_with_retry;
-
-/// Subdirectory inside Pamu's user data directory holding per-instance secret files.
-pub const SECRETS_DIR_NAME: &str = "secrets";
-
-/// Maximum accepted byte size for a single secret file (64 KiB) to guard memory against corrupt files.
-const MAX_SECRET_FILE_BYTES: u64 = 64 * 1024;
+/// Filename of the encrypted secret vault inside Pamu's user data directory.
+pub const SECRETS_FILE_NAME: &str = "secrets.enc";
 
 /// Maximum UTF-8 byte size for a single secret value stored by the user (16 KiB).
 pub const MAX_SECRET_VALUE_BYTES: usize = 16 * 1024;
 
-/// Serialized envelope stored inside `<data_dir>/secrets/<secret_ref>.secret`.
-#[derive(Deserialize, Serialize)]
-struct SecretEnvelope {
+/// Maximum accepted byte size for `secrets.enc` (4 MiB) to guard memory against corrupt files.
+const MAX_SECRETS_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Magic header and version tag authenticating `secrets.enc` via AEAD associated data.
+const VAULT_HEADER: &[u8; 6] = b"PMSEC\x01";
+
+/// Nonce byte length for `XChaCha20Poly1305`.
+const NONCE_BYTES: usize = 24;
+
+/// Minimum valid vault byte size (`header + 192-bit nonce + 128-bit Poly1305 tag`).
+const MIN_VAULT_BYTES: usize = VAULT_HEADER.len() + NONCE_BYTES + 16;
+
+/// OS keyring service name owning the Pamu secret vault master key.
+const KEYRING_SERVICE: &str = "win.buktal.pamu";
+
+/// OS keyring account label for the 32-byte v1 vault master key.
+const KEYRING_USER: &str = "master-key-v1";
+
+/// Serialized plaintext vault payload encrypted inside `secrets.enc`.
+#[derive(Default, Deserialize, Serialize)]
+struct SecretVaultPayload {
     v: u32,
-    value: String,
+    secrets: BTreeMap<String, String>,
 }
 
 /// Controlled error type returned by `InstanceSecretStore` without leaking secret values or host paths.
@@ -39,6 +62,9 @@ struct SecretEnvelope {
 pub enum SecretStoreError {
     InvalidRef,
     ValueTooLarge,
+    KeyringUnavailable,
+    MissingMasterKey,
+    DecryptionFailed,
     PermissionDenied,
     Io,
 }
@@ -49,8 +75,13 @@ impl SecretStoreError {
         match self {
             Self::InvalidRef => "无效的实例凭据引用",
             Self::ValueTooLarge => "凭据内容超过 16 KiB 上限",
-            Self::PermissionDenied => "无法设置实例凭据目录的受限访问权限",
-            Self::Io => "无法读写实例凭据存储",
+            Self::KeyringUnavailable => "系统凭据库不可用，无法安全保护本地实例凭据",
+            Self::MissingMasterKey => {
+                "系统凭据库中缺少主密钥，无法解密 secrets.enc；如需重置请删除 secrets.enc 后重新配置凭据"
+            }
+            Self::DecryptionFailed => "本地凭据文件 secrets.enc 损坏或解密校验失败",
+            Self::PermissionDenied => "无法设置本地凭据文件的受限访问权限",
+            Self::Io => "无法读写本地凭据存储",
         }
     }
 }
@@ -63,43 +94,103 @@ impl fmt::Display for SecretStoreError {
 
 impl std::error::Error for SecretStoreError {}
 
-/// Owner-restricted, atomically written file store for sensitive provider instance fields.
+/// Abstraction over OS credential storage for loading, storing, and removing the 32-byte master key.
+pub trait MasterKeyProvider: Send + Sync {
+    /// Loads the persisted 32-byte master key, returning `Ok(None)` when no entry exists.
+    fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError>;
+
+    /// Persists the 32-byte master key into the credential backend.
+    fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError>;
+
+    /// Removes any stored master key from the credential backend, succeeding when absent.
+    #[allow(dead_code)]
+    fn delete_key(&self) -> Result<(), SecretStoreError>;
+}
+
+/// Production master key provider backed by the OS credential store via `keyring`.
+struct OsKeyringMasterKeyProvider;
+
+impl OsKeyringMasterKeyProvider {
+    /// Opens the OS keyring entry bound to Pamu's vault service and account.
+    fn entry() -> Result<keyring::Entry, SecretStoreError> {
+        keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
+            .map_err(|_| SecretStoreError::KeyringUnavailable)
+    }
+}
+
+impl MasterKeyProvider for OsKeyringMasterKeyProvider {
+    fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+        let entry = Self::entry()?;
+        let raw = match entry.get_password() {
+            Ok(secret) => Zeroizing::new(secret),
+            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(_) => return Err(SecretStoreError::KeyringUnavailable),
+        };
+        let key = decode_hex_key(raw.trim())?;
+        Ok(Some(*key))
+    }
+
+    fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
+        let entry = Self::entry()?;
+        let encoded = encode_hex_key(key);
+        entry
+            .set_password(&encoded)
+            .map_err(|_| SecretStoreError::KeyringUnavailable)
+    }
+
+    fn delete_key(&self) -> Result<(), SecretStoreError> {
+        let entry = Self::entry()?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err(SecretStoreError::KeyringUnavailable),
+        }
+    }
+}
+
+/// Envelope-encrypted vault storing sensitive provider and external MCP credentials in `<data_dir>/secrets.enc`.
 pub struct InstanceSecretStore {
-    dir: PathBuf,
-    write_lock: Mutex<()>,
+    vault_path: PathBuf,
+    key_provider: Arc<dyn MasterKeyProvider>,
+    lock: Mutex<()>,
 }
 
 impl fmt::Debug for InstanceSecretStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InstanceSecretStore")
-            .field("dir", &"<redacted>")
+            .field("vault", &"<redacted>")
             .finish()
     }
 }
 
 impl InstanceSecretStore {
-    /// Initializes a store handle targeting `<data_dir>/secrets/` without touching disk until first write.
+    /// Initializes a vault handle targeting `<data_dir>/secrets.enc` backed by the OS keyring.
     pub fn new(data_dir: &Path) -> Self {
+        Self::with_key_provider(data_dir, Arc::new(OsKeyringMasterKeyProvider))
+    }
+
+    /// Initializes a vault handle using a caller-supplied `MasterKeyProvider` seam.
+    pub fn with_key_provider(data_dir: &Path, key_provider: Arc<dyn MasterKeyProvider>) -> Self {
         Self {
-            dir: data_dir.join(SECRETS_DIR_NAME),
-            write_lock: Mutex::new(()),
+            vault_path: data_dir.join(SECRETS_FILE_NAME),
+            key_provider,
+            lock: Mutex::new(()),
         }
     }
 
-    /// Returns the root `<data_dir>/secrets/` directory path.
+    /// Returns the `<data_dir>/secrets.enc` file path.
     #[allow(dead_code)]
-    pub fn secrets_dir(&self) -> &Path {
-        &self.dir
+    pub fn vault_path(&self) -> &Path {
+        &self.vault_path
     }
 
-    /// Allocates a fresh unique `sec_*` reference and writes `value` atomically under owner-only permissions.
+    /// Allocates a fresh unique `sec_*` reference and writes `value` into `secrets.enc`.
     pub fn put_new(&self, value: &str) -> Result<String, SecretStoreError> {
         let secret_ref = format!("{SECRET_REF_PREFIX}{}", Uuid::new_v4().simple());
         self.put_ref(&secret_ref, value)?;
         Ok(secret_ref)
     }
 
-    /// Writes `value` atomically to an existing validated `secret_ref` under owner-only permissions.
+    /// Encrypts and persists `value` for an existing validated `secret_ref` atomically.
     pub fn put_ref(&self, secret_ref: &str, value: &str) -> Result<(), SecretStoreError> {
         if !is_valid_secret_ref(secret_ref) {
             return Err(SecretStoreError::InvalidRef);
@@ -107,185 +198,285 @@ impl InstanceSecretStore {
         if value.len() > MAX_SECRET_VALUE_BYTES {
             return Err(SecretStoreError::ValueTooLarge);
         }
-        let _guard = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        ensure_restricted_dir(&self.dir)?;
+        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        let (key, mut vault) = self.load_or_init_for_write()?;
+        vault
+            .secrets
+            .insert(secret_ref.to_string(), value.to_string());
+        self.write_vault(&key, &vault)
+    }
 
-        let target = self.file_path(secret_ref)?;
-        let temp_path = self
-            .dir
-            .join(format!(".{secret_ref}.{}.tmp", Uuid::new_v4().simple()));
-        let envelope = SecretEnvelope {
-            v: 1,
-            value: value.to_string(),
+    /// Decrypts and returns the secret for `secret_ref`, or `Ok(None)` when absent.
+    pub fn get(&self, secret_ref: &str) -> Result<Option<String>, SecretStoreError> {
+        if !is_valid_secret_ref(secret_ref) {
+            return Err(SecretStoreError::InvalidRef);
+        }
+        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        let Some(vault) = self.read_existing_vault()? else {
+            return Ok(None);
         };
-        let payload = serde_json::to_vec(&envelope).map_err(|_| SecretStoreError::Io)?;
+        Ok(vault.secrets.get(secret_ref).cloned())
+    }
 
-        let write_result = (|| -> Result<(), SecretStoreError> {
-            let mut file = create_restricted_file(&temp_path)?;
-            file.write_all(&payload).map_err(|_| SecretStoreError::Io)?;
-            file.sync_all().map_err(|_| SecretStoreError::Io)?;
-            drop(file);
-            harden_file_permissions(&temp_path)?;
-            Ok(())
-        })();
-        if let Err(error) = write_result {
-            let _ = fs::remove_file(&temp_path);
-            return Err(error);
+    /// Returns whether `secret_ref` currently exists in the encrypted vault.
+    #[allow(dead_code)]
+    pub fn exists(&self, secret_ref: &str) -> bool {
+        if !is_valid_secret_ref(secret_ref) {
+            return false;
         }
+        self.get(secret_ref).ok().flatten().is_some()
+    }
 
-        if let Err(error) = rename_with_retry(&temp_path, &target) {
-            let _ = fs::remove_file(&temp_path);
-            return Err(match error.kind() {
-                io::ErrorKind::PermissionDenied => SecretStoreError::PermissionDenied,
-                _ => SecretStoreError::Io,
-            });
+    /// Returns the number of entries stored in `secrets.enc`, or `0` if the vault file is absent.
+    #[allow(dead_code)]
+    pub fn entry_count(&self) -> Result<usize, SecretStoreError> {
+        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        let Some(vault) = self.read_existing_vault()? else {
+            return Ok(0);
+        };
+        Ok(vault.secrets.len())
+    }
+
+    /// Removes `secret_ref` from `secrets.enc`, succeeding silently when absent.
+    #[allow(dead_code)]
+    pub fn delete(&self, secret_ref: &str) -> Result<(), SecretStoreError> {
+        if !is_valid_secret_ref(secret_ref) {
+            return Err(SecretStoreError::InvalidRef);
         }
-        // Re-verify file ACL on Windows after rename in case parent directory inheritance applied.
-        #[cfg(windows)]
-        harden_file_permissions(&target)?;
+        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        if !self.vault_path.is_file() {
+            return Ok(());
+        }
+        let key = self.require_existing_master_key()?;
+        let mut vault = self.decrypt_vault(&key)?;
+        if vault.secrets.remove(secret_ref).is_some() {
+            self.write_vault(&key, &vault)?;
+        }
         Ok(())
     }
 
-    /// Reads the stored plaintext secret for `secret_ref`, returning `Ok(None)` if no file exists.
-    pub fn get(&self, secret_ref: &str) -> Result<Option<String>, SecretStoreError> {
-        let target = self.file_path(secret_ref)?;
-        let file = match File::open(&target) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(SecretStoreError::Io),
-        };
-        let mut bytes = Vec::new();
-        file.take(MAX_SECRET_FILE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| SecretStoreError::Io)?;
-        if bytes.len() as u64 > MAX_SECRET_FILE_BYTES {
-            return Err(SecretStoreError::Io);
-        }
-        let envelope: SecretEnvelope =
-            serde_json::from_slice(&bytes).map_err(|_| SecretStoreError::Io)?;
-        if envelope.v != 1 {
-            return Err(SecretStoreError::Io);
-        }
-        Ok(Some(envelope.value))
-    }
-
-    /// Returns whether a validated `secret_ref` currently has a persisted file on disk.
-    #[allow(dead_code)]
-    pub fn exists(&self, secret_ref: &str) -> bool {
-        self.file_path(secret_ref).is_ok_and(|path| path.is_file())
-    }
-
-    /// Removes the persisted secret file for `secret_ref`, succeeding silently when already absent.
-    pub fn delete(&self, secret_ref: &str) -> Result<(), SecretStoreError> {
-        let _guard = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let target = self.file_path(secret_ref)?;
-        match fs::remove_file(&target) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(SecretStoreError::Io),
-        }
-    }
-
-    /// Deletes every secret file referenced by `refs`, continuing on individual missing files.
+    /// Deletes every secret referenced by `refs`, continuing on absent entries.
     pub fn delete_many(&self, refs: &[String]) -> Result<(), SecretStoreError> {
-        let mut first_error = None;
         for secret_ref in refs {
-            if let Err(error) = self.delete(secret_ref)
-                && first_error.is_none()
-            {
-                first_error = Some(error);
+            if !is_valid_secret_ref(secret_ref) {
+                return Err(SecretStoreError::InvalidRef);
             }
         }
-        match first_error {
-            Some(error) => Err(error),
-            None => Ok(()),
+        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        if refs.is_empty() || !self.vault_path.is_file() {
+            return Ok(());
         }
+        let key = self.require_existing_master_key()?;
+        let mut vault = self.decrypt_vault(&key)?;
+        let mut removed = false;
+        for secret_ref in refs {
+            if vault.secrets.remove(secret_ref).is_some() {
+                removed = true;
+            }
+        }
+        if removed {
+            self.write_vault(&key, &vault)?;
+        }
+        Ok(())
     }
 
-    /// Transiently collects all non-empty stored secret values (from `extra_refs` and `<data_dir>/secrets/*.secret`)
-    /// exclusively for in-memory diagnostic bundle scrubbing. Callers must drop the returned vector immediately.
-    pub fn collect_all_secret_values(&self, extra_refs: &[String]) -> Vec<String> {
-        let mut seen_refs = std::collections::HashSet::new();
-        for secret_ref in extra_refs {
-            if is_valid_secret_ref(secret_ref) {
-                seen_refs.insert(secret_ref.clone());
-            }
-        }
-
-        if let Ok(entries) = fs::read_dir(&self.dir) {
-            for entry in entries.flatten() {
-                if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
-                    continue;
-                }
-                let file_name = entry.file_name();
-                let name = file_name.to_string_lossy();
-                if let Some(stem) = name.strip_suffix(".secret")
-                    && is_valid_secret_ref(stem)
-                {
-                    seen_refs.insert(stem.to_string());
-                }
-            }
-        }
-
+    /// Transiently collects all non-empty stored secret values exclusively for diagnostic scrubbing.
+    pub fn collect_all_secret_values(&self, _extra_refs: &[String]) -> Vec<String> {
+        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        let Ok(Some(vault)) = self.read_existing_vault() else {
+            return Vec::new();
+        };
+        let mut seen = HashSet::new();
         let mut values = Vec::new();
-        let mut seen_values = std::collections::HashSet::new();
-        for secret_ref in seen_refs {
-            if let Ok(Some(value)) = self.get(&secret_ref)
-                && !value.is_empty()
-                && seen_values.insert(value.clone())
-            {
+        for value in vault.secrets.into_values() {
+            if !value.is_empty() && seen.insert(value.clone()) {
                 values.push(value);
             }
         }
         values
     }
 
-    /// Resolves a validated `secret_ref` into its exact `<dir>/<secret_ref>.secret` file path.
-    fn file_path(&self, secret_ref: &str) -> Result<PathBuf, SecretStoreError> {
-        if !is_valid_secret_ref(secret_ref) {
-            return Err(SecretStoreError::InvalidRef);
+    /// Loads an existing vault (failing closed if the master key is missing) or creates a new master key.
+    fn load_or_init_for_write(
+        &self,
+    ) -> Result<(Zeroizing<[u8; 32]>, SecretVaultPayload), SecretStoreError> {
+        if self.vault_path.exists() {
+            let key = self.require_existing_master_key()?;
+            let vault = self.decrypt_vault(&key)?;
+            return Ok((key, vault));
         }
-        Ok(self.dir.join(format!("{secret_ref}.secret")))
+        let key = match self.key_provider.load_key()? {
+            Some(existing) => Zeroizing::new(existing),
+            None => {
+                let generated = XChaCha20Poly1305::generate_key(&mut OsRng);
+                let mut raw = Zeroizing::new([0u8; 32]);
+                raw.copy_from_slice(generated.as_slice());
+                self.key_provider.store_key(&raw)?;
+                raw
+            }
+        };
+        Ok((
+            key,
+            SecretVaultPayload {
+                v: 1,
+                secrets: BTreeMap::new(),
+            },
+        ))
     }
-}
 
-/// Creates `<data_dir>/secrets/` if absent and applies owner-only directory permissions.
-fn ensure_restricted_dir(dir: &Path) -> Result<(), SecretStoreError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        if !dir.exists() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)
-                .map_err(|_| SecretStoreError::Io)?;
+    /// Reads and decrypts `secrets.enc` when present on disk, returning `Ok(None)` if absent.
+    fn read_existing_vault(&self) -> Result<Option<SecretVaultPayload>, SecretStoreError> {
+        if !self.vault_path.exists() {
+            return Ok(None);
         }
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-            .map_err(|_| SecretStoreError::PermissionDenied)?;
+        let key = self.require_existing_master_key()?;
+        let vault = self.decrypt_vault(&key)?;
+        Ok(Some(vault))
+    }
+
+    /// Loads the master key for an existing `secrets.enc`, failing closed when absent.
+    fn require_existing_master_key(&self) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
+        match self.key_provider.load_key()? {
+            Some(key) => Ok(Zeroizing::new(key)),
+            None => Err(SecretStoreError::MissingMasterKey),
+        }
+    }
+
+    /// Reads and AEAD-decrypts `<data_dir>/secrets.enc` under strict header and size validation.
+    fn decrypt_vault(&self, key: &[u8; 32]) -> Result<SecretVaultPayload, SecretStoreError> {
+        let file = File::open(&self.vault_path).map_err(|_| SecretStoreError::Io)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_SECRETS_FILE_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| SecretStoreError::Io)?;
+        if bytes.len() as u64 > MAX_SECRETS_FILE_BYTES {
+            return Err(SecretStoreError::DecryptionFailed);
+        }
+        if bytes.len() < MIN_VAULT_BYTES || &bytes[..VAULT_HEADER.len()] != VAULT_HEADER {
+            return Err(SecretStoreError::DecryptionFailed);
+        }
+        let nonce_start = VAULT_HEADER.len();
+        let ciphertext_start = nonce_start + NONCE_BYTES;
+        let nonce = XNonce::from_slice(&bytes[nonce_start..ciphertext_start]);
+        let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
+        let plaintext = Zeroizing::new(
+            cipher
+                .decrypt(
+                    nonce,
+                    Payload {
+                        msg: &bytes[ciphertext_start..],
+                        aad: VAULT_HEADER,
+                    },
+                )
+                .map_err(|_| SecretStoreError::DecryptionFailed)?,
+        );
+        let payload: SecretVaultPayload =
+            serde_json::from_slice(&plaintext).map_err(|_| SecretStoreError::DecryptionFailed)?;
+        if payload.v != 1 {
+            return Err(SecretStoreError::DecryptionFailed);
+        }
+        Ok(payload)
+    }
+
+    /// Encrypts `vault` with a fresh 192-bit random nonce and atomically writes `secrets.enc`.
+    fn write_vault(
+        &self,
+        key: &[u8; 32],
+        vault: &SecretVaultPayload,
+    ) -> Result<(), SecretStoreError> {
+        let parent = self
+            .vault_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .ok_or(SecretStoreError::Io)?;
+        fs::create_dir_all(parent).map_err(|_| SecretStoreError::Io)?;
+
+        let payload = Zeroizing::new(serde_json::to_vec(vault).map_err(|_| SecretStoreError::Io)?);
+        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let cipher = XChaCha20Poly1305::new(Key::from_slice(key));
+        let ciphertext = cipher
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: &payload,
+                    aad: VAULT_HEADER,
+                },
+            )
+            .map_err(|_| SecretStoreError::Io)?;
+
+        let mut frame = Vec::with_capacity(VAULT_HEADER.len() + NONCE_BYTES + ciphertext.len());
+        frame.extend_from_slice(VAULT_HEADER);
+        frame.extend_from_slice(nonce.as_slice());
+        frame.extend_from_slice(&ciphertext);
+
+        let temp_path = parent.join(format!(
+            ".{SECRETS_FILE_NAME}.{}.tmp",
+            Uuid::new_v4().simple()
+        ));
+        let write_result = (|| -> Result<(), SecretStoreError> {
+            let mut file = create_restricted_file(&temp_path)?;
+            file.write_all(&frame).map_err(|_| SecretStoreError::Io)?;
+            file.sync_all().map_err(|_| SecretStoreError::Io)?;
+            drop(file);
+            harden_file_permissions(&temp_path)?;
+            Ok(())
+        })();
+        if let Err(err) = write_result {
+            let _ = fs::remove_file(&temp_path);
+            return Err(err);
+        }
+        if let Err(err) = rename_with_retry(&temp_path, &self.vault_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(match err.kind() {
+                io::ErrorKind::PermissionDenied => SecretStoreError::PermissionDenied,
+                _ => SecretStoreError::Io,
+            });
+        }
         Ok(())
     }
-    #[cfg(windows)]
-    {
-        let created = !dir.exists();
-        if created {
-            fs::create_dir_all(dir).map_err(|_| SecretStoreError::Io)?;
-        }
-        harden_windows_acl(dir, true)
+}
+
+/// Encodes a 32-byte master key as a lowercase hexadecimal string inside a zeroizing buffer.
+fn encode_hex_key(key: &[u8; 32]) -> Zeroizing<String> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for &byte in key {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
     }
-    #[cfg(not(any(unix, windows)))]
-    {
-        fs::create_dir_all(dir).map_err(|_| SecretStoreError::Io)
+    Zeroizing::new(out)
+}
+
+/// Decodes a 64-character hex master key stored in the OS keyring.
+fn decode_hex_key(raw: &str) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 64 {
+        return Err(SecretStoreError::DecryptionFailed);
+    }
+    let mut key = Zeroizing::new([0u8; 32]);
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(SecretStoreError::DecryptionFailed);
+    }
+    for (idx, &[hi_b, lo_b]) in pairs.iter().enumerate() {
+        let hi = hex_nibble(hi_b)?;
+        let lo = hex_nibble(lo_b)?;
+        key[idx] = (hi << 4) | lo;
+    }
+    Ok(key)
+}
+
+/// Converts a single ASCII hex digit into its 4-bit nibble value.
+fn hex_nibble(byte: u8) -> Result<u8, SecretStoreError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Ok(byte - b'A' + 10),
+        _ => Err(SecretStoreError::DecryptionFailed),
     }
 }
 
-/// Creates a new temp secret file with owner-only permissions from birth where supported by the OS.
+/// Creates a temporary vault file with owner-only `0600` permissions on Unix.
 fn create_restricted_file(path: &Path) -> Result<File, SecretStoreError> {
     #[cfg(unix)]
     {
@@ -307,7 +498,7 @@ fn create_restricted_file(path: &Path) -> Result<File, SecretStoreError> {
     }
 }
 
-/// Applies strict owner-only permissions (`0600` on Unix, current-user ACL on Windows) to one file.
+/// Applies strict `0600` permissions on Unix (`secrets.enc` relies on AEAD encryption on all platforms).
 fn harden_file_permissions(path: &Path) -> Result<(), SecretStoreError> {
     #[cfg(unix)]
     {
@@ -315,71 +506,9 @@ fn harden_file_permissions(path: &Path) -> Result<(), SecretStoreError> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o600))
             .map_err(|_| SecretStoreError::PermissionDenied)
     }
-    #[cfg(windows)]
-    {
-        harden_windows_acl(path, false)
-    }
-    #[cfg(not(any(unix, windows)))]
+    #[cfg(not(unix))]
     {
         let _ = path;
         Ok(())
-    }
-}
-
-/// Strips inherited broad ACEs on Windows and grants full control exclusively to the current user's SID.
-#[cfg(windows)]
-fn harden_windows_acl(path: &Path, is_dir: bool) -> Result<(), SecretStoreError> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-
-    let sid = current_windows_user_sid()?;
-    let grant = if is_dir {
-        format!("*{sid}:(OI)(CI)F")
-    } else {
-        format!("*{sid}:F")
-    };
-    let output = Command::new("icacls")
-        .arg(path)
-        .args(["/inheritance:r", "/grant:r", &grant])
-        .creation_flags(WINDOWS_CREATE_NO_WINDOW)
-        .output()
-        .map_err(|_| SecretStoreError::PermissionDenied)?;
-    if !output.status.success() {
-        return Err(SecretStoreError::PermissionDenied);
-    }
-    Ok(())
-}
-
-/// Resolves and caches the current Windows account SID (`S-1-5-...`) in a locale-independent way.
-#[cfg(windows)]
-fn current_windows_user_sid() -> Result<&'static str, SecretStoreError> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-    use std::sync::OnceLock;
-
-    static CACHED_SID: OnceLock<Result<String, SecretStoreError>> = OnceLock::new();
-    let result = CACHED_SID.get_or_init(|| {
-        let output = Command::new("whoami")
-            .args(["/user", "/fo", "csv", "/nh"])
-            .creation_flags(WINDOWS_CREATE_NO_WINDOW)
-            .output()
-            .map_err(|_| SecretStoreError::PermissionDenied)?;
-        if !output.status.success() {
-            return Err(SecretStoreError::PermissionDenied);
-        }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let sid = stdout
-            .lines()
-            .find_map(|line| {
-                let last_col = line.trim().rsplit(',').next()?;
-                let cleaned = last_col.trim().trim_matches('"').trim();
-                cleaned.starts_with("S-1-").then(|| cleaned.to_string())
-            })
-            .ok_or(SecretStoreError::PermissionDenied)?;
-        Ok(sid)
-    });
-    match result {
-        Ok(sid) => Ok(sid.as_str()),
-        Err(_) => Err(SecretStoreError::PermissionDenied),
     }
 }

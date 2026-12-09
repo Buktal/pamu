@@ -20,15 +20,19 @@ mod instances_tests {
     use crate::host_store::{
         secrets::InstanceSecretStore,
         settings::{SETTINGS_FILE_NAME, SettingsStore},
+        tests::InMemoryMasterKeyProvider,
     };
 
-    /// Verifies secrets are stored in `secrets/`, never appear in `settings.json` or IPC DTOs,
+    /// Verifies secrets are stored encrypted in `secrets.enc`, never appear in `settings.json` or IPC DTOs,
     /// hydrate correctly via `DesktopInstanceResolver`, and are removed when the instance is deleted.
     #[test]
     fn crud_keeps_secrets_out_of_settings_and_cleans_up_on_delete() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
-        let secrets = Arc::new(InstanceSecretStore::new(dir.path()));
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
         let resolver = DesktopInstanceResolver::new_ready(
             dir.path().to_path_buf(),
             settings.clone(),
@@ -125,7 +129,10 @@ mod instances_tests {
     fn update_instance_supports_keep_set_and_clear_secret_patches() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
-        let secrets = Arc::new(InstanceSecretStore::new(dir.path()));
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
 
         let set_res = update_instance(
             &settings,
@@ -193,13 +200,16 @@ mod instances_tests {
 
     /// Four-class desktop host boundary sample:
     /// verifies exact 64-instance cap via `create_instance`, 65th rejection with zero orphaned
-    /// `.secret` files leaked on disk, and zero plaintext secret leakage across `settings.json`,
+    /// vault entries leaked on disk, and zero plaintext secret leakage across `settings.json`,
     /// `list_instances` IPC DTOs, and `DesktopInstanceResolver`.
     #[test]
     fn desktop_host_boundary_samples_64_cap_secret_rollback_and_zero_leakage() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
-        let secrets = Arc::new(InstanceSecretStore::new(dir.path()));
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
         let resolver = DesktopInstanceResolver::new_ready(
             dir.path().to_path_buf(),
             settings.clone(),
@@ -288,11 +298,8 @@ mod instances_tests {
         }
         assert_eq!(list_instances(&settings).len(), MAX_PROVIDER_INSTANCES);
 
-        let secret_files_at_64: usize = fs::read_dir(secrets.secrets_dir())
-            .unwrap()
-            .filter_map(Result::ok)
-            .count();
-        assert_eq!(secret_files_at_64, 3);
+        let secret_entries_at_64 = secrets.entry_count().unwrap();
+        assert_eq!(secret_entries_at_64, 3);
         let settings_before_overflow =
             fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
 
@@ -324,13 +331,10 @@ mod instances_tests {
             fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap(),
             settings_before_overflow
         );
-        let secret_files_after_overflow: usize = fs::read_dir(secrets.secrets_dir())
-            .unwrap()
-            .filter_map(Result::ok)
-            .count();
+        let secret_entries_after_overflow = secrets.entry_count().unwrap();
         assert_eq!(
-            secret_files_after_overflow, secret_files_at_64,
-            "rejected 65th instance must not leave orphaned secret files"
+            secret_entries_after_overflow, secret_entries_at_64,
+            "rejected 65th instance must not leave orphaned secret entries"
         );
 
         let all_ipc_json = serde_json::to_string(&list_instances(&settings)).unwrap();
@@ -373,7 +377,9 @@ mod antigravity_auth_tests {
     use pamu_agent_runtime::model::ProviderAuthStatus;
 
     use super::super::{antigravity_auth::*, instances::DesktopInstanceResolver};
-    use crate::host_store::{secrets::InstanceSecretStore, settings::SettingsStore};
+    use crate::host_store::{
+        secrets::InstanceSecretStore, settings::SettingsStore, tests::InMemoryMasterKeyProvider,
+    };
 
     /// Verifies AntigravityAuthEventPayload serializes to the exact camelCase tagged JSON mirrored by TS.
     #[test]
@@ -408,7 +414,10 @@ mod antigravity_auth_tests {
     fn rejects_non_antigravity_instance_resolution() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
-        let secrets = Arc::new(InstanceSecretStore::new(dir.path()));
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
         let resolver =
             DesktopInstanceResolver::new_ready(dir.path().to_path_buf(), settings, secrets);
 

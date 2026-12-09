@@ -1,5 +1,5 @@
 //! Desktop host exclusive persistent storage: versioned `settings.json` (schema v5),
-//! user-level external MCP store + resolver, and owner-restricted credentials under `<data_dir>/secrets/` (ADR 0003).
+//! user-level external MCP store + resolver, and encrypted vault `<data_dir>/secrets.enc` (ADR 0003).
 
 pub mod data_recovery;
 pub mod external_mcp;
@@ -8,4 +8,4 @@ pub mod secrets;
 pub mod settings;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
