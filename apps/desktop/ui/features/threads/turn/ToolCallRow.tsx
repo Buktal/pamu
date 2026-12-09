@@ -1,0 +1,564 @@
+/**
+ * Compact single-line tool call row with 7-kind icons, shimmer active state (no per-row spinners),
+ * inline tool-level error tooltip/copy, on-demand historical detail loading, and per-kind / ANSI output expansion.
+ */
+
+import type { ToolKind } from "@pamu/contracts";
+import {
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Copy,
+  FilePenLine,
+  FileText,
+  Globe,
+  Plug,
+  RefreshCw,
+  Search,
+  Terminal,
+  Wrench,
+} from "lucide-react";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { TurnItemDetailEntry } from "@/agent/projection";
+import { Button } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import type { TranslationKey } from "@/i18n";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { cn } from "@/lib/utils";
+import { useThreadDisclosure } from "../threadViewMemory";
+import type { SearchTargetHighlight } from "../timeline/timelineModel";
+import { AnsiOutputBox } from "./AnsiOutputBox";
+import {
+  deriveToolDisplaySummary,
+  extractNonCommandDetailSummary,
+  resolveToolCallDetailOverlay,
+  type ToolCallTurnItem,
+  toolDisclosureKey,
+} from "./turnWorkModel";
+import { useLazyTurnItemDetail } from "./useLazyTurnItemDetail";
+
+/** Localized action-label i18n keys indexed exhaustively by ToolKind. */
+export const TOOL_KIND_LABEL_KEYS: Record<ToolKind, TranslationKey> = {
+  command: "thread.toolKindCommand",
+  file_read: "thread.toolKindFileRead",
+  file_change: "thread.toolKindFileChange",
+  search: "thread.toolKindSearch",
+  web: "thread.toolKindWeb",
+  mcp: "thread.toolKindMcp",
+  other: "thread.toolKindOther",
+};
+
+// Returns the Lucide icon component matching one of the seven normalized ToolKind categories.
+export function ToolKindIcon({
+  kind,
+  className,
+}: {
+  kind: ToolKind;
+  className?: string;
+}) {
+  const iconClass = cn("size-3.5 shrink-0", className);
+  switch (kind) {
+    case "command":
+      return <Terminal className={iconClass} />;
+    case "file_read":
+      return <FileText className={iconClass} />;
+    case "file_change":
+      return <FilePenLine className={iconClass} />;
+    case "search":
+      return <Search className={iconClass} />;
+    case "web":
+      return <Globe className={iconClass} />;
+    case "mcp":
+      return <Plug className={iconClass} />;
+    default:
+      return <Wrench className={iconClass} />;
+  }
+}
+
+// Formats a structured JSON string with indentation when valid, falling back cleanly to raw text.
+function formatStructuredText(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+    (trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    try {
+      return JSON.stringify(JSON.parse(trimmed), null, 2);
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+}
+
+interface ToolCallRowProps {
+  threadId: string;
+  turnId: string;
+  item: ToolCallTurnItem;
+  searchHighlight?: SearchTargetHighlight;
+}
+
+// Renders one compact tool call row and toggles its expandable command or per-kind detail panel.
+export function ToolCallRow({
+  threadId,
+  turnId,
+  item,
+  searchHighlight = "none",
+}: ToolCallRowProps) {
+  const { t } = useTranslation();
+  const [expanded, toggleExpanded] = useThreadDisclosure(
+    threadId,
+    toolDisclosureKey(turnId, item.id),
+  );
+  const [copiedError, copyError] = useCopyFeedback();
+
+  const { entry: detailEntry, retry: handleRetryDetail } =
+    useLazyTurnItemDetail(
+      threadId,
+      turnId,
+      item.id,
+      item.hasMoreDetail,
+      expanded,
+    );
+
+  const {
+    input: effectiveInput,
+    inputTruncated: effectiveInputTruncated,
+    output: effectiveOutput,
+    outputTruncated: effectiveOutputTruncated,
+    result: effectiveResult,
+    resultTruncated: effectiveResultTruncated,
+    error: effectiveError,
+  } = resolveToolCallDetailOverlay(item, detailEntry);
+
+  const isRunning = item.status === "running";
+  const isFailed = item.status === "failed";
+  const isInterrupted = item.status === "interrupted";
+  const summary = deriveToolDisplaySummary(item);
+  const actionLabel =
+    item.toolKind === "mcp" && item.toolName
+      ? item.toolName
+      : t(TOOL_KIND_LABEL_KEYS[item.toolKind]);
+  const useMonoSummary =
+    item.toolKind === "command" ||
+    item.toolKind === "file_read" ||
+    item.toolKind === "file_change" ||
+    item.toolKind === "search";
+  const commandText =
+    item.command ?? (item.toolKind === "command" ? summary : null);
+  const errorPreview =
+    effectiveError ??
+    (item.exitCode !== null
+      ? t("thread.toolExitCode", { code: item.exitCode })
+      : t("thread.toolStatusFailed"));
+  const hasExpandableDetail =
+    item.hasMoreDetail ||
+    commandText !== null ||
+    effectiveInput !== null ||
+    effectiveOutput !== null ||
+    effectiveResult !== null ||
+    effectiveError !== null ||
+    item.exitCode !== null;
+
+  return (
+    <div
+      data-testid="tool-call-row"
+      data-search-target-id={item.id}
+      data-tool-kind={item.toolKind}
+      data-tool-status={item.status}
+      className={cn(
+        "@container/tool-row flex flex-col gap-1.5 rounded-md",
+        searchHighlight === "active" && "bg-find-highlight ring-1 ring-ring",
+        searchHighlight === "match" && "ring-1 ring-border-hover",
+      )}
+    >
+      <div className="group/tool-row flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-surface">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          disabled={!hasExpandableDetail}
+          onClick={() => {
+            if (hasExpandableDetail) toggleExpanded();
+          }}
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-2 text-left text-ui-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            hasExpandableDetail ? "cursor-pointer" : "cursor-default",
+          )}
+        >
+          <ToolKindIcon
+            kind={item.toolKind}
+            className={cn(
+              "text-subtle-foreground transition-colors group-hover/tool-row:text-foreground",
+              isFailed && "text-destructive",
+            )}
+          />
+          <span
+            className={cn(
+              "shrink-0 text-ui-control text-muted-foreground @max-[420px]/tool-row:hidden",
+              isRunning && "pamu-shimmer-text",
+            )}
+          >
+            {actionLabel}
+          </span>
+          <span
+            title={summary}
+            className={cn(
+              "min-w-0 flex-1 truncate text-ui-control text-foreground",
+              useMonoSummary && "font-mono text-ui-sm",
+              isRunning && "pamu-shimmer-text",
+              !isRunning && !isFailed && "text-muted-foreground",
+            )}
+          >
+            {summary}
+          </span>
+          {hasExpandableDetail && (
+            <ChevronRight
+              className={cn(
+                "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
+                expanded
+                  ? "rotate-90 opacity-100 text-muted-foreground"
+                  : "opacity-0 group-hover/tool-row:opacity-100 group-focus-within/tool-row:opacity-100",
+              )}
+            />
+          )}
+        </button>
+
+        {isInterrupted && (
+          <span className="shrink-0 text-ui-xs text-subtle-foreground">
+            {t("thread.toolStatusInterrupted")}
+          </span>
+        )}
+
+        {isFailed && (
+          <div className="flex shrink-0 items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <button
+                    type="button"
+                    data-testid="tool-error-badge"
+                    onClick={() => {
+                      if (hasExpandableDetail) toggleExpanded();
+                    }}
+                    className="cursor-help border-b border-dashed border-destructive bg-transparent p-0 text-ui-xs font-medium text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  />
+                }
+              >
+                {t("thread.toolStatusFailed")}
+              </TooltipTrigger>
+              <TooltipContent
+                side="top"
+                className="max-w-sm border border-border bg-popover text-ui-xs whitespace-pre-wrap break-words text-popover-foreground"
+              >
+                {errorPreview.slice(0, 320)}
+              </TooltipContent>
+            </Tooltip>
+            <button
+              type="button"
+              aria-label={t("thread.toolCopyError")}
+              title={
+                copiedError ? t("markdown.copied") : t("thread.toolCopyError")
+              }
+              onClick={(event) => {
+                event.stopPropagation();
+                void copyError(errorPreview);
+              }}
+              className="inline-flex size-5 items-center justify-center rounded-sm text-destructive transition-colors hover:bg-destructive-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              {copiedError ? (
+                <Check className="size-3" />
+              ) : (
+                <Copy className="size-3" />
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {expanded && (
+        <ToolCallDetailPanel
+          item={item}
+          commandText={commandText}
+          detailEntry={detailEntry}
+          effectiveInput={effectiveInput}
+          effectiveInputTruncated={effectiveInputTruncated}
+          effectiveOutput={effectiveOutput}
+          effectiveOutputTruncated={effectiveOutputTruncated}
+          effectiveResult={effectiveResult}
+          effectiveResultTruncated={effectiveResultTruncated}
+          effectiveError={effectiveError}
+          onRetryDetail={handleRetryDetail}
+        />
+      )}
+    </div>
+  );
+}
+
+interface ToolCallDetailPanelProps {
+  item: ToolCallTurnItem;
+  commandText: string | null;
+  detailEntry: TurnItemDetailEntry | null;
+  effectiveInput: string | null;
+  effectiveInputTruncated: boolean;
+  effectiveOutput: string | null;
+  effectiveOutputTruncated: boolean;
+  effectiveResult: string | null;
+  effectiveResultTruncated: boolean;
+  effectiveError: string | null;
+  onRetryDetail: () => void;
+}
+
+// Renders expanded command preview + ANSI output box or per-kind file-change/key-value/code detail panels.
+function ToolCallDetailPanel({
+  item,
+  commandText,
+  detailEntry,
+  effectiveInput,
+  effectiveInputTruncated,
+  effectiveOutput,
+  effectiveOutputTruncated,
+  effectiveResult,
+  effectiveResultTruncated,
+  effectiveError,
+  onRetryDetail,
+}: ToolCallDetailPanelProps) {
+  const { t } = useTranslation();
+  const [commandExpanded, setCommandExpanded] = useState(false);
+  const isRunning = item.status === "running";
+  const commandIsLong =
+    commandText !== null &&
+    (commandText.split(/\r?\n/).length > 3 || commandText.length > 180);
+  const nonCommandSummary =
+    item.toolKind !== "command"
+      ? extractNonCommandDetailSummary(item.toolKind, effectiveInput)
+      : null;
+
+  return (
+    <div
+      data-testid="tool-call-detail"
+      className="ml-5 flex flex-col gap-2 rounded-xl border border-border-subtle bg-panel p-2.5"
+    >
+      {detailEntry?.status === "loading" && (
+        <div className="text-ui-xs text-muted-foreground">
+          {t("thread.toolDetailLoading")}
+        </div>
+      )}
+
+      {detailEntry?.status === "error" && (
+        <StatusAlert
+          tone="destructive"
+          density="compact"
+          description={detailEntry.error || t("thread.toolDetailLoadFailed")}
+          action={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={onRetryDetail}
+              className="gap-1 border-destructive bg-card text-foreground"
+            >
+              <RefreshCw />
+              <span>{t("thread.toolDetailRetry")}</span>
+            </Button>
+          }
+        />
+      )}
+
+      {item.toolKind === "command" && commandText && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ui-xs font-medium text-subtle-foreground">
+              {t("thread.toolSectionCommand")}
+            </span>
+            <div className="flex items-center gap-2">
+              {item.exitCode !== null && (
+                <span
+                  className={cn(
+                    "rounded-sm px-1.5 py-0.5 font-mono text-ui-xs tabular-nums",
+                    item.exitCode === 0
+                      ? "bg-surface text-muted-foreground"
+                      : "bg-destructive-surface text-destructive-surface-foreground",
+                  )}
+                >
+                  {t("thread.toolExitCode", { code: item.exitCode })}
+                </span>
+              )}
+              {commandIsLong && (
+                <button
+                  type="button"
+                  onClick={() => setCommandExpanded((value) => !value)}
+                  className="text-ui-xs text-muted-foreground hover:text-foreground"
+                >
+                  {commandExpanded
+                    ? t("thread.toolCommandCollapse")
+                    : t("thread.toolCommandExpand")}
+                </button>
+              )}
+            </div>
+          </div>
+          <pre
+            className={cn(
+              "pamu-code-body m-0 overflow-x-auto rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono whitespace-pre-wrap break-words text-foreground",
+              !commandExpanded && "max-h-[3lh] overflow-y-auto",
+            )}
+          >
+            {commandText}
+          </pre>
+        </div>
+      )}
+
+      {item.toolKind === "command" &&
+        effectiveOutput !== null &&
+        effectiveOutput.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <span className="text-ui-xs font-medium text-subtle-foreground">
+              {t("thread.toolSectionOutput")}
+            </span>
+            <AnsiOutputBox
+              text={effectiveOutput}
+              streaming={isRunning}
+              truncated={effectiveOutputTruncated}
+            />
+          </div>
+        )}
+
+      {nonCommandSummary && nonCommandSummary.fileChanges.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="text-ui-xs font-medium text-subtle-foreground">
+            {t("thread.toolKindFileChange")}
+          </span>
+          <ul className="m-0 flex list-none flex-col gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 p-0">
+            {nonCommandSummary.fileChanges.map((entry) => (
+              <li
+                key={`${entry.action ?? "edit"}-${entry.path}`}
+                className="flex items-center justify-between gap-2 px-2 py-0.5 font-mono text-ui-xs text-foreground"
+              >
+                <span className="min-w-0 truncate">{entry.path}</span>
+                {entry.action && (
+                  <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0.5 text-ui-xs text-muted-foreground">
+                    {entry.action}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {item.toolKind !== "command" &&
+        effectiveInput &&
+        (nonCommandSummary &&
+        nonCommandSummary.keyValues.length > 0 &&
+        !effectiveInputTruncated ? (
+          <div className="flex flex-col gap-1">
+            <span className="text-ui-xs font-medium text-subtle-foreground">
+              {t("thread.toolSectionInput")}
+            </span>
+            <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-2 text-ui-xs">
+              {nonCommandSummary.keyValues.map((kv) => (
+                <div key={kv.key} className="contents">
+                  <dt className="font-mono text-subtle-foreground">{kv.key}</dt>
+                  <dd className="m-0 min-w-0 font-mono break-words text-foreground">
+                    {kv.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ) : (
+          <StructuredDetailBlock
+            label={t("thread.toolSectionInput")}
+            content={formatStructuredText(effectiveInput)}
+            truncated={effectiveInputTruncated}
+            truncatedNotice={t("thread.toolStructuredTruncatedNotice")}
+          />
+        ))}
+
+      {item.toolKind !== "command" && effectiveOutput && (
+        <AnsiOutputBox
+          text={effectiveOutput}
+          streaming={isRunning}
+          truncated={effectiveOutputTruncated}
+        />
+      )}
+
+      {effectiveResult && (
+        <StructuredDetailBlock
+          label={t("thread.toolSectionResult")}
+          content={formatStructuredText(effectiveResult)}
+          truncated={effectiveResultTruncated}
+          truncatedNotice={t("thread.toolStructuredTruncatedNotice")}
+        />
+      )}
+
+      {effectiveError && (
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ui-xs font-medium text-destructive">
+              {t("thread.toolSectionError")}
+            </span>
+            {item.toolKind !== "command" && item.exitCode !== null && (
+              <span className="rounded-sm bg-destructive-surface px-1.5 py-0.5 font-mono text-ui-xs tabular-nums text-destructive-surface-foreground">
+                {t("thread.toolExitCode", { code: item.exitCode })}
+              </span>
+            )}
+          </div>
+          <pre className="pamu-code-body m-0 max-h-48 overflow-auto rounded-lg border border-destructive bg-destructive-surface px-2.5 py-2 font-mono whitespace-pre-wrap break-words text-destructive-surface-foreground">
+            {effectiveError}
+          </pre>
+        </div>
+      )}
+
+      {!commandText &&
+        !effectiveInput &&
+        !effectiveOutput &&
+        !effectiveResult &&
+        !effectiveError &&
+        detailEntry?.status !== "loading" && (
+          <p className="m-0 text-ui-xs text-subtle-foreground">
+            {t("thread.toolEmptyDetail")}
+          </p>
+        )}
+    </div>
+  );
+}
+
+interface StructuredDetailBlockProps {
+  label: string;
+  content: string;
+  truncated: boolean;
+  truncatedNotice: string;
+}
+
+// Renders a bounded monospace detail section with an optional 32 KiB truncation notice bar.
+function StructuredDetailBlock({
+  label,
+  content,
+  truncated,
+  truncatedNotice,
+}: StructuredDetailBlockProps) {
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-ui-xs font-medium text-subtle-foreground">
+        {label}
+      </span>
+      <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
+        {truncated && (
+          <div className="flex items-center gap-1.5 border-b border-border-subtle bg-warning-surface px-2.5 py-1 text-ui-xs text-warning-surface-foreground">
+            <AlertTriangle className="size-3 shrink-0 text-warning" />
+            <span>{truncatedNotice}</span>
+          </div>
+        )}
+        <pre className="pamu-code-body m-0 max-h-56 overflow-auto px-2.5 py-2 font-mono whitespace-pre-wrap break-words text-foreground">
+          {content}
+        </pre>
+      </div>
+    </div>
+  );
+}

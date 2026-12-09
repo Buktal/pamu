@@ -1,0 +1,268 @@
+/**
+ * Coordinates non-destructive CSS Custom Highlight painting across mounted Markdown segments
+ * (including async Shiki token updates and newly expanded work folds) and forwards Mod+F jump
+ * requests to `TimelineViewportController`.
+ */
+
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  type ActiveMarkdownFindTarget,
+  applyMarkdownFindHighlights,
+  clearMarkdownFindHighlights,
+} from "@/components/markdown";
+import type { TurnContentSegment } from "../turn/turnWorkModel";
+import {
+  TIMELINE_ROW_KEY_ATTR,
+  TIMELINE_SEARCH_TARGET_ATTR,
+} from "./timelineDomPort";
+import type { TimelineRow, TimelineSearchMatch } from "./timelineModel";
+import type { TimelineViewportController } from "./timelineViewportController";
+
+export interface TimelineActiveMarkdownFindTarget
+  extends ActiveMarkdownFindTarget {
+  rowKey: string;
+  targetId: string | null;
+}
+
+interface UseTimelineSearchSyncParams {
+  scrollContainerRef: RefObject<HTMLDivElement | null>;
+  controller: TimelineViewportController;
+  frozenCount: number;
+  rows: readonly TimelineRow[];
+  liveTailCount: number;
+  virtualWindowKey: string;
+  searchQuery: string;
+  matches: readonly TimelineSearchMatch[];
+  activeMatchIndex: number;
+  jumpNonce: number;
+}
+
+// Finds the raw Markdown text of a matched assistant_text segment inside a turn's work fold or main segments.
+function findAssistantTextSegment(
+  segments: readonly TurnContentSegment[],
+  targetId: string,
+): string | null {
+  for (const segment of segments) {
+    if (segment.kind === "assistant_text" && segment.id === targetId) {
+      return segment.text;
+    }
+  }
+  return null;
+}
+
+// Builds the active Markdown highlight target with ordinal occurrence and raw source context for DOM alignment.
+export function buildActiveMarkdownFindTarget(
+  rows: readonly TimelineRow[],
+  matches: readonly TimelineSearchMatch[],
+  activeMatchIndex: number,
+): TimelineActiveMarkdownFindTarget | null {
+  const activeMatch =
+    activeMatchIndex >= 0 ? matches[activeMatchIndex] : undefined;
+  if (activeMatch?.targetKind !== "assistant_text") {
+    return null;
+  }
+
+  let occurrenceInTarget = 0;
+  let totalSourceMatchesInTarget = 0;
+  for (const match of matches) {
+    if (
+      match.rowKey !== activeMatch.rowKey ||
+      match.targetKind !== activeMatch.targetKind ||
+      match.targetId !== activeMatch.targetId
+    ) {
+      continue;
+    }
+    if (match.matchIndex < activeMatch.matchIndex) {
+      occurrenceInTarget += 1;
+    }
+    totalSourceMatchesInTarget += 1;
+  }
+
+  let sourceText: string | null = null;
+  const row = rows[activeMatch.rowIndex];
+  if (row?.kind === "assistant" && activeMatch.targetId) {
+    sourceText =
+      (row.presentation.workFold
+        ? findAssistantTextSegment(
+            row.presentation.workFold.segments,
+            activeMatch.targetId,
+          )
+        : null) ??
+      findAssistantTextSegment(row.presentation.segments, activeMatch.targetId);
+  }
+
+  return {
+    rowKey: activeMatch.rowKey,
+    targetId: activeMatch.targetId,
+    occurrenceInTarget,
+    totalSourceMatchesInTarget,
+    sourceContext:
+      sourceText !== null
+        ? {
+            text: sourceText,
+            start: activeMatch.start,
+            end: activeMatch.end,
+          }
+        : undefined,
+  };
+}
+
+// Drives Mod+F highlight painting on mounted Markdown DOM and forwards search jumps to the headless controller.
+export function useTimelineSearchSync({
+  scrollContainerRef,
+  controller,
+  frozenCount,
+  rows,
+  liveTailCount,
+  virtualWindowKey,
+  searchQuery,
+  matches,
+  activeMatchIndex,
+  jumpNonce,
+}: UseTimelineSearchSyncParams): {
+  showMarkdownFallbackRing: boolean;
+  syncHighlightsNow: () => void;
+} {
+  const [showMarkdownFallbackRing, setShowMarkdownFallbackRing] =
+    useState(false);
+  const mutationFrameRef = useRef<number | null>(null);
+
+  const latestRef = useRef({
+    rows,
+    matches,
+    activeMatchIndex,
+    frozenCount,
+    searchQuery,
+  });
+  latestRef.current = {
+    rows,
+    matches,
+    activeMatchIndex,
+    frozenCount,
+    searchQuery,
+  };
+
+  // Repaints CSS Custom Highlights from the latest mounted Markdown DOM and updates fallback ring state.
+  const syncHighlightsNow = useCallback(() => {
+    const latest = latestRef.current;
+    const trimmed = latest.searchQuery.trim();
+    if (trimmed.length === 0) {
+      clearMarkdownFindHighlights();
+      setShowMarkdownFallbackRing(false);
+      return;
+    }
+
+    const activeTarget = buildActiveMarkdownFindTarget(
+      latest.rows,
+      latest.matches,
+      latest.activeMatchIndex,
+    );
+
+    const result = applyMarkdownFindHighlights(
+      scrollContainerRef.current,
+      trimmed,
+      activeTarget,
+      activeTarget
+        ? (root) => {
+            const rowHost = root.closest(`[${TIMELINE_ROW_KEY_ATTR}]`);
+            if (
+              rowHost?.getAttribute(TIMELINE_ROW_KEY_ATTR) !==
+              activeTarget.rowKey
+            ) {
+              return false;
+            }
+            if (activeTarget.targetId === null) return true;
+            const targetHost = root.closest(`[${TIMELINE_SEARCH_TARGET_ATTR}]`);
+            return (
+              targetHost?.getAttribute(TIMELINE_SEARCH_TARGET_ATTR) ===
+              activeTarget.targetId
+            );
+          }
+        : undefined,
+    );
+    const needsFallback =
+      !result.supported || (activeTarget !== null && !result.activeHighlighted);
+    setShowMarkdownFallbackRing(needsFallback);
+  }, [scrollContainerRef]);
+
+  // Cancels pending mutation highlight frame and clears document CSS highlights on unmount.
+  useEffect(() => {
+    return () => {
+      if (mutationFrameRef.current !== null) {
+        cancelAnimationFrame(mutationFrameRef.current);
+        mutationFrameRef.current = null;
+      }
+      clearMarkdownFindHighlights();
+    };
+  }, []);
+
+  // Delegates Mod+F jump choreography (disclosure expand, frozen/live-tail scroll, target centering) to the controller.
+  useEffect(() => {
+    if (jumpNonce === 0) return;
+    const latest = latestRef.current;
+    const activeMatch =
+      latest.activeMatchIndex >= 0
+        ? latest.matches[latest.activeMatchIndex]
+        : undefined;
+    controller.jumpToSearchMatch({
+      match: activeMatch,
+      frozenCount: latest.frozenCount,
+    });
+  }, [controller, jumpNonce]);
+
+  // Synchronously paints highlights whenever query, matches, rows, or virtual window change.
+  useLayoutEffect(() => {
+    void activeMatchIndex;
+    void liveTailCount;
+    void matches;
+    void rows;
+    void searchQuery;
+    void virtualWindowKey;
+    syncHighlightsNow();
+  }, [
+    activeMatchIndex,
+    liveTailCount,
+    matches,
+    rows,
+    searchQuery,
+    syncHighlightsNow,
+    virtualWindowKey,
+  ]);
+
+  // Re-applies CSS Custom Highlights when async Shiki highlighting or expanded work folds mutate mounted DOM during active search.
+  const hasSearchQuery = searchQuery.trim().length > 0;
+  useEffect(() => {
+    const node = scrollContainerRef.current;
+    if (!hasSearchQuery || !node || typeof MutationObserver === "undefined") {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      if (mutationFrameRef.current !== null) return;
+      mutationFrameRef.current = requestAnimationFrame(() => {
+        mutationFrameRef.current = null;
+        syncHighlightsNow();
+      });
+    });
+    observer.observe(node, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      if (mutationFrameRef.current !== null) {
+        cancelAnimationFrame(mutationFrameRef.current);
+        mutationFrameRef.current = null;
+      }
+    };
+  }, [hasSearchQuery, scrollContainerRef, syncHighlightsNow]);
+
+  return { showMarkdownFallbackRing, syncHighlightsNow };
+}

@@ -1,0 +1,208 @@
+/**
+ * Compact floating in-thread search bar triggered via Mod+F.
+ * Supports CJK IME composition, match counting across virtualized rows, and wrap-around Enter/Shift+Enter navigation.
+ */
+import { ChevronDown, ChevronUp, History, Search, X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import { Separator } from "@/components/ui/separator";
+import { Spinner } from "@/components/ui/spinner";
+import { isImeComposing } from "@/lib/shortcuts";
+import { cn } from "@/lib/utils";
+
+interface ThreadSearchBarProps {
+  query: string;
+  matchCount: number;
+  activeMatchIndex: number;
+  focusNonce: number;
+  loadedTurnCount?: number;
+  totalTurnCount?: number;
+  hasMoreHistory?: boolean;
+  hasNewerHistory?: boolean;
+  loadingOlder?: boolean;
+  onLoadOlderHistory?: () => void;
+  onQueryChange: (nextQuery: string) => void;
+  onNext: () => void;
+  onPrev: () => void;
+  onClose: () => void;
+}
+
+// Determines whether the in-thread search bar must display a partial-history scope notice.
+export function shouldShowSearchScopeNotice(params: {
+  hasMoreHistory?: boolean;
+  hasNewerHistory?: boolean;
+  loadedTurnCount?: number;
+  totalTurnCount?: number;
+}): boolean {
+  if (params.hasMoreHistory || params.hasNewerHistory) {
+    return true;
+  }
+  if (
+    params.loadedTurnCount !== undefined &&
+    params.totalTurnCount !== undefined &&
+    params.totalTurnCount > params.loadedTurnCount
+  ) {
+    return true;
+  }
+  return false;
+}
+
+// Floating top-right search bar driving virtualized in-thread match highlighting, navigation, and partial-history notice.
+export function ThreadSearchBar({
+  query,
+  matchCount,
+  activeMatchIndex,
+  focusNonce,
+  loadedTurnCount,
+  totalTurnCount,
+  hasMoreHistory = false,
+  hasNewerHistory = false,
+  loadingOlder = false,
+  onLoadOlderHistory,
+  onQueryChange,
+  onNext,
+  onPrev,
+  onClose,
+}: ThreadSearchBarProps) {
+  const { t } = useTranslation();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const hasQuery = query.trim().length > 0;
+  const hasMatches = matchCount > 0;
+  const showScopeNotice = shouldShowSearchScopeNotice({
+    hasMoreHistory,
+    hasNewerHistory,
+    loadedTurnCount,
+    totalTurnCount,
+  });
+
+  // Focuses and selects the input whenever the search bar opens or Mod+F is pressed again.
+  useEffect(() => {
+    if (focusNonce <= 0) return;
+    const node = inputRef.current;
+    if (!node) return;
+    node.focus();
+    node.select();
+  }, [focusNonce]);
+
+  // Handles Enter/Shift+Enter match stepping and Escape dismissal while yielding to IME composition.
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(event.nativeEvent)) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!hasMatches) return;
+      if (event.shiftKey) {
+        onPrev();
+      } else {
+        onNext();
+      }
+    }
+  };
+
+  return (
+    <search
+      aria-label={t("thread.searchLabel")}
+      className="flex flex-col rounded-xl border border-border bg-popover text-popover-foreground shadow-composer-soft"
+    >
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+        <Search className="size-3.5 shrink-0 text-subtle-foreground" />
+        <input
+          ref={inputRef}
+          type="text"
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={t("thread.searchPlaceholder")}
+          aria-label={t("thread.searchLabel")}
+          className="w-48 min-w-0 bg-transparent text-ui-control text-foreground placeholder:text-subtle-foreground focus:outline-none sm:w-56"
+        />
+
+        <span
+          aria-live="polite"
+          className={cn(
+            "min-w-14 shrink-0 text-right font-mono text-ui-xs tabular-nums",
+            hasQuery && !hasMatches ? "text-warning" : "text-muted-foreground",
+          )}
+        >
+          {hasQuery
+            ? hasMatches
+              ? `${activeMatchIndex + 1} / ${matchCount}`
+              : t("thread.searchNoMatches")
+            : ""}
+        </span>
+
+        <Separator orientation="vertical" className="h-4 bg-border-subtle" />
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={!hasMatches}
+          aria-label={t("thread.searchPrev")}
+          onClick={onPrev}
+          className="text-muted-foreground"
+        >
+          <ChevronUp />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          disabled={!hasMatches}
+          aria-label={t("thread.searchNext")}
+          onClick={onNext}
+          className="text-muted-foreground"
+        >
+          <ChevronDown />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("thread.searchClose")}
+          onClick={onClose}
+          className="text-muted-foreground"
+        >
+          <X />
+        </Button>
+      </div>
+
+      {showScopeNotice && (
+        <div
+          data-testid="thread-search-scope-notice"
+          className="flex items-center justify-between gap-2 border-t border-border-subtle px-2.5 py-1.5 text-ui-xs text-muted-foreground"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <History className="size-3 shrink-0 text-subtle-foreground" />
+            <span className="min-w-0 truncate">
+              {t("thread.searchScopeLoadedNotice", {
+                loaded: loadedTurnCount ?? 0,
+                total: totalTurnCount ?? loadedTurnCount ?? 0,
+              })}
+            </span>
+          </span>
+          {hasMoreHistory && onLoadOlderHistory && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="thread-search-load-older"
+              disabled={loadingOlder}
+              onClick={onLoadOlderHistory}
+              className="shrink-0 gap-1 px-1.5 text-foreground"
+            >
+              {loadingOlder && <Spinner />}
+              <span>{t("thread.searchLoadOlderAction")}</span>
+            </Button>
+          )}
+        </div>
+      )}
+    </search>
+  );
+}
