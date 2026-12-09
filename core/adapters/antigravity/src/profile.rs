@@ -1,0 +1,391 @@
+//! Antigravity per-instance profile isolation, short per-run temp directories (Windows MAX_PATH
+//! guard), user skills directory linking, persisted runtime modes, and model catalog disk cache.
+
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use pamu_provider_api::{
+    AntigravityAuthMethod, ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, util,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::discovery::current_home_dir;
+
+/// Registry of currently active per-run temp directories so concurrent instances never sweep each other.
+static ACTIVE_RUN_TEMPS: LazyLock<Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Known OAuth credential filenames written by `agy` under an isolated `--gemini-dir` profile.
+pub(crate) const ANTIGRAVITY_OAUTH_CREDENTIAL_FILES: &[&str] = &[
+    "oauth_creds.json",
+    "google_accounts.json",
+    "credentials.json",
+    "antigravity_auth.json",
+    "auth.json",
+    "token.json",
+];
+
+/// RAII guard owning one short per-run temporary directory (`<data_dir>/antigravity-tmp/<hash>/run-<id>`).
+/// Removes its directory on drop to prevent PyInstaller temporary unpack accumulation.
+#[derive(Debug)]
+pub struct RunTempGuard {
+    path: PathBuf,
+}
+
+impl RunTempGuard {
+    /// Creates a fresh short per-run temp directory under `<data_dir>/antigravity-tmp/<hash12>/run-<id8>`.
+    pub fn create(data_dir: Option<&Path>, scope_key: &str) -> Result<Self, String> {
+        let base = antigravity_tmp_root(data_dir);
+        let short_hash = &util::sha256_hex(scope_key.as_bytes())[..12];
+        let short_run = &Uuid::new_v4().simple().to_string()[..8];
+        let path = base.join(short_hash).join(format!("run-{short_run}"));
+        fs::create_dir_all(&path)
+            .map_err(|err| format!("无法创建 Antigravity 临时运行目录：{err}"))?;
+        if let Ok(mut active) = ACTIVE_RUN_TEMPS.lock() {
+            active.insert(path.clone());
+        }
+        Ok(Self { path })
+    }
+
+    /// Returns the path of this run's temporary directory.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for RunTempGuard {
+    fn drop(&mut self) {
+        if let Ok(mut active) = ACTIVE_RUN_TEMPS.lock() {
+            active.remove(&self.path);
+        }
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Returns the base directory holding short per-run Antigravity temporary directories.
+pub fn antigravity_tmp_root(data_dir: Option<&Path>) -> PathBuf {
+    match data_dir {
+        Some(dir) => dir.join("antigravity-tmp"),
+        None => std::env::temp_dir().join("pamu-agy-tmp"),
+    }
+}
+
+/// Sweeps orphaned `run-*` temporary directories left behind by crashed runs while skipping active runs.
+pub fn sweep_stale_run_temp_dirs(data_dir: &Path) -> usize {
+    let root = antigravity_tmp_root(Some(data_dir));
+    let Ok(buckets) = fs::read_dir(&root) else {
+        return 0;
+    };
+    let active_snapshot: HashSet<PathBuf> = ACTIVE_RUN_TEMPS
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default();
+    let mut removed = 0usize;
+    for bucket in buckets.flatten() {
+        let bucket_path = bucket.path();
+        if !bucket_path.is_dir() {
+            continue;
+        }
+        let Ok(runs) = fs::read_dir(&bucket_path) else {
+            continue;
+        };
+        for entry in runs.flatten() {
+            let run_path = entry.path();
+            let is_run_dir = run_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("run-"));
+            if !is_run_dir || active_snapshot.contains(&run_path) {
+                continue;
+            }
+            if fs::remove_dir_all(&run_path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+/// Returns the stable kebab-case identifier of an `AntigravityAuthMethod` for persistence keys.
+pub fn auth_method_key(method: AntigravityAuthMethod) -> &'static str {
+    match method {
+        AntigravityAuthMethod::OauthPersonal => "oauth-personal",
+        AntigravityAuthMethod::OauthBusiness => "oauth-business",
+        AntigravityAuthMethod::GeminiApiKey => "gemini-api-key",
+        AntigravityAuthMethod::AgentPlatform => "agent-platform",
+    }
+}
+
+/// Extracts the configured `AntigravityAuthMethod`, defaulting to `OauthPersonal`.
+pub fn configured_auth_method(settings: &ProviderSettings) -> AntigravityAuthMethod {
+    match &settings.driver_config {
+        Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.auth_method,
+        _ => AntigravityAuthMethod::OauthPersonal,
+    }
+}
+
+/// Computes the deterministic per-instance isolated profile directory (`<data_dir>/providers/antigravity/<sha256>`).
+pub fn resolve_profile_dir(settings: &ProviderSettings) -> PathBuf {
+    let digest = util::sha256_hex(settings.effective_instance_id().as_bytes());
+    match settings.runtime.data_dir.as_deref() {
+        Some(data_dir) => data_dir.join("providers").join("antigravity").join(digest),
+        None => std::env::temp_dir()
+            .join("pamu-antigravity-profiles")
+            .join(digest),
+    }
+}
+
+/// Ensures the per-instance profile directory exists, links shared user `~/.gemini/skills`,
+/// and writes enterprise GCP settings into `settings.json` when using `oauth-business`.
+pub fn prepare_profile_dir(settings: &ProviderSettings) -> Result<PathBuf, String> {
+    let profile_dir = resolve_profile_dir(settings);
+    fs::create_dir_all(&profile_dir)
+        .map_err(|err| format!("无法创建 Antigravity 实例配置目录：{err}"))?;
+
+    if let Some(home) = current_home_dir() {
+        let user_skills = home.join(".gemini").join("skills");
+        let _ = link_user_skills_into_profile(&user_skills, &profile_dir);
+    }
+
+    if let Some(ProviderDriverConfig::Antigravity(cfg)) = &settings.driver_config
+        && cfg.auth_method == AntigravityAuthMethod::OauthBusiness
+    {
+        write_business_profile_settings(
+            &profile_dir,
+            cfg.gcp_project.as_deref(),
+            cfg.gcp_location.as_deref(),
+        )?;
+    }
+
+    Ok(profile_dir)
+}
+
+/// Links `user_skills_dir` into `<profile_dir>/skills` via Windows junction or Unix symlink (best-effort).
+pub fn link_user_skills_into_profile(
+    user_skills_dir: &Path,
+    profile_dir: &Path,
+) -> Result<(), String> {
+    if !user_skills_dir.is_dir() {
+        return Ok(());
+    }
+    let link = profile_dir.join("skills");
+    if let Ok(existing) = fs::read_link(&link) {
+        if paths_equal(&existing, user_skills_dir) {
+            return Ok(());
+        }
+        #[cfg(windows)]
+        let _ = fs::remove_dir(&link).or_else(|_| fs::remove_file(&link));
+        #[cfg(unix)]
+        let _ = fs::remove_file(&link);
+    } else if fs::symlink_metadata(&link).is_ok() {
+        // Real directory already exists inside profile; keep user data intact.
+        return Ok(());
+    }
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(user_skills_dir, &link)
+            .map_err(|err| format!("无法链接技能目录：{err}"))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let abs_target =
+            std::path::absolute(user_skills_dir).unwrap_or_else(|_| user_skills_dir.to_path_buf());
+        let status = std::process::Command::new("cmd")
+            .creation_flags(util::WINDOWS_CREATE_NO_WINDOW)
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &link.to_string_lossy(),
+                &abs_target.to_string_lossy(),
+            ])
+            .status()
+            .map_err(|err| format!("无法调用 mklink /J：{err}"))?;
+        if !status.success() {
+            return Err(format!("mklink /J 失败（{status}）"));
+        }
+        Ok(())
+    }
+}
+
+/// Persists `oauth-business` GCP project and location fields into `<profile_dir>/settings.json`
+/// while preserving any unrelated settings written by `agy`.
+fn write_business_profile_settings(
+    profile_dir: &Path,
+    gcp_project: Option<&str>,
+    gcp_location: Option<&str>,
+) -> Result<(), String> {
+    let settings_path = profile_dir.join("settings.json");
+    let mut root = fs::read_to_string(&settings_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|val| val.as_object().cloned())
+        .unwrap_or_default();
+
+    if let Some(project) = gcp_project.map(str::trim).filter(|s| !s.is_empty()) {
+        root.insert("gcpProject".into(), Value::String(project.to_string()));
+    }
+    if let Some(location) = gcp_location.map(str::trim).filter(|s| !s.is_empty()) {
+        root.insert("gcpLocation".into(), Value::String(location.to_string()));
+    }
+
+    write_json_atomic(&settings_path, &Value::Object(root))
+}
+
+/// Persists observed ACP session mode IDs keyed by `auth_method` in `<profile_dir>/runtime-modes.json`.
+pub fn save_runtime_modes(
+    profile_dir: &Path,
+    auth_method: AntigravityAuthMethod,
+    mode_ids: &[String],
+) -> Result<(), String> {
+    if mode_ids.is_empty() {
+        return Ok(());
+    }
+    let path = profile_dir.join("runtime-modes.json");
+    let mut root = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|val| val.as_object().cloned())
+        .unwrap_or_default();
+
+    let mut deduped = Vec::new();
+    for mode in mode_ids {
+        let trimmed = mode.trim();
+        if !trimmed.is_empty() && !deduped.iter().any(|existing: &String| existing == trimmed) {
+            deduped.push(trimmed.to_string());
+        }
+    }
+    root.insert(
+        auth_method_key(auth_method).to_string(),
+        Value::Array(deduped.into_iter().map(Value::String).collect()),
+    );
+    write_json_atomic(&path, &Value::Object(root))
+}
+
+/// Loads remembered ACP session mode IDs for `auth_method` from `<profile_dir>/runtime-modes.json`.
+pub fn load_runtime_modes(profile_dir: &Path, auth_method: AntigravityAuthMethod) -> Vec<String> {
+    let path = profile_dir.join("runtime-modes.json");
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(Value::Object(root)) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    root.get(auth_method_key(auth_method))
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Persists a probed Antigravity catalog (including per-model effort levels) to `<profile_dir>/model-catalog-cache.json`.
+pub fn save_model_catalog_cache(
+    profile_dir: &Path,
+    auth_method: AntigravityAuthMethod,
+    catalog: &ProviderCatalog,
+) -> Result<(), String> {
+    let path = profile_dir.join("model-catalog-cache.json");
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let payload = json!({
+        "authMethod": auth_method_key(auth_method),
+        "fetchedAtMs": now_ms,
+        "catalog": catalog,
+    });
+    write_json_atomic(&path, &payload)
+}
+
+/// Loads a cached Antigravity model catalog when it matches `auth_method`.
+pub fn load_model_catalog_cache(
+    profile_dir: &Path,
+    auth_method: AntigravityAuthMethod,
+) -> Option<ProviderCatalog> {
+    let path = profile_dir.join("model-catalog-cache.json");
+    let raw = fs::read_to_string(&path).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    if value.get("authMethod").and_then(Value::as_str) != Some(auth_method_key(auth_method)) {
+        return None;
+    }
+    serde_json::from_value::<ProviderCatalog>(value.get("catalog")?.clone()).ok()
+}
+
+/// Removes the persisted Antigravity model catalog cache inside `profile_dir`.
+pub fn invalidate_model_catalog_cache(profile_dir: &Path) {
+    let _ = fs::remove_file(profile_dir.join("model-catalog-cache.json"));
+}
+
+/// Deletes known OAuth credential files inside `profile_dir` during logout and returns count removed.
+pub fn clear_oauth_credentials(profile_dir: &Path) -> usize {
+    let mut removed = 0usize;
+    for filename in ANTIGRAVITY_OAUTH_CREDENTIAL_FILES {
+        let candidate = profile_dir.join(filename);
+        if candidate.is_file() && fs::remove_file(&candidate).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Appends user-configured `custom_models` onto discovered catalog models without duplicates.
+pub fn merge_custom_models(models: &mut Vec<ModelInfo>, custom: &[String]) {
+    for raw in custom {
+        let id = raw.trim();
+        if id.is_empty()
+            || models
+                .iter()
+                .any(|existing| existing.id.eq_ignore_ascii_case(id))
+        {
+            continue;
+        }
+        models.push(ModelInfo {
+            id: id.to_string(),
+            display_name: id.to_string(),
+            description: None,
+            supports_vision: true,
+            effort_levels: Vec::new(),
+            default_effort: None,
+            context_window: None,
+        });
+    }
+}
+
+/// Atomically writes a JSON value to `path` via a sibling temporary file and replace.
+pub(crate) fn write_json_atomic(path: &Path, value: &Value) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("无法创建缓存目录：{err}"))?;
+    }
+    let tmp = path.with_extension(format!("tmp-{}", Uuid::new_v4().simple()));
+    let bytes = serde_json::to_vec_pretty(value).map_err(|err| err.to_string())?;
+    fs::write(&tmp, bytes).map_err(|err| format!("无法写入缓存文件：{err}"))?;
+    #[cfg(windows)]
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+    fs::rename(&tmp, path).map_err(|err| {
+        let _ = fs::remove_file(&tmp);
+        format!("无法替换缓存文件：{err}")
+    })
+}
+
+/// Compares two paths canonically when possible.
+fn paths_equal(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => a == b,
+    }
+}

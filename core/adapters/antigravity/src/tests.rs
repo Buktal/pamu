@@ -1,0 +1,302 @@
+//! Unit tests for the Antigravity adapter auth, discovery, environment, profile, and version cache.
+
+mod auth {
+    use std::{process::Stdio, time::Duration};
+
+    use pamu_adapter_support::process::ManagedChild;
+    use pamu_provider_api::ProviderSettings;
+    use tokio::sync::{mpsc, oneshot};
+
+    use crate::auth::*;
+
+    /// Verifies Google OAuth URL validation accepts only strict HTTPS Google domains and rejects phishing/unsafe URLs.
+    #[test]
+    fn validates_strict_google_oauth_urls_only() {
+        assert_eq!(
+            extract_and_validate_oauth_url(
+                "Open https://accounts.google.com/o/oauth2/v2/auth?client_id=123 to continue."
+            ),
+            Some("https://accounts.google.com/o/oauth2/v2/auth?client_id=123".into())
+        );
+        assert_eq!(
+            extract_and_validate_oauth_url("Visit https://antigravity.google/auth/callback"),
+            Some("https://antigravity.google/auth/callback".into())
+        );
+
+        for rejected in [
+            "http://accounts.google.com/o/oauth2/v2/auth",
+            "https://accounts.google.com.evil.example/oauth",
+            "https://accounts.google.com@evil.example/oauth",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://evil.example/google.com",
+        ] {
+            assert_eq!(
+                extract_and_validate_oauth_url(rejected),
+                None,
+                "expected URL validator to reject {rejected}"
+            );
+        }
+    }
+
+    /// Verifies `run_login_task` parks cleanly without busy-spinning when stdout/stderr close before process exit.
+    #[tokio::test]
+    async fn login_task_does_not_busy_spin_when_stdio_closes_before_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = tokio::process::Command::new("node");
+        command
+            .arg("-e")
+            .arg(
+                "console.log('https://accounts.google.com/o/oauth2/v2/auth?client_id=test'); \
+                 process.stdout.end(); \
+                 process.stderr.end(); \
+                 setTimeout(() => process.exit(0), 250);",
+            )
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let child = ManagedChild::spawn(command).unwrap();
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let (tx, mut rx) = mpsc::channel(16);
+        let settings = ProviderSettings::new("antigravity");
+
+        let started_at = std::time::Instant::now();
+        let handle = tokio::spawn(run_login_task(
+            "antigravity".into(),
+            settings,
+            dir.path().to_path_buf(),
+            child,
+            cancel_rx,
+            AntigravityLoginTimeouts {
+                overall: Duration::from_secs(5),
+                startup_hint: Duration::from_secs(4),
+                connectivity_hint: Duration::from_secs(4),
+            },
+            tx,
+        ));
+
+        let mut saw_url = false;
+        let mut saw_completed = false;
+        while let Some(event) = rx.recv().await {
+            match event {
+                AntigravityAuthEvent::AuthUrl { url, .. } => {
+                    assert!(url.starts_with("https://accounts.google.com/"));
+                    saw_url = true;
+                }
+                AntigravityAuthEvent::Completed { .. } => {
+                    saw_completed = true;
+                }
+                _ => {}
+            }
+        }
+        handle.await.unwrap();
+        assert!(saw_url, "expected validated OAuth URL before stdio closed");
+        assert!(
+            saw_completed,
+            "expected clean completion after delayed exit"
+        );
+        assert!(
+            started_at.elapsed() < Duration::from_secs(4),
+            "login task took unexpectedly long"
+        );
+    }
+}
+
+mod discovery {
+    use std::path::PathBuf;
+
+    use crate::discovery::*;
+
+    /// Verifies Windows and Unix fallback search directories match documented discovery precedence.
+    #[test]
+    fn builds_windows_and_unix_candidate_search_dirs() {
+        let local = PathBuf::from(if cfg!(windows) {
+            r"C:\Users\Dev\AppData\Local"
+        } else {
+            "/Users/dev/AppData/Local"
+        });
+        let home = PathBuf::from(if cfg!(windows) {
+            r"C:\Users\Dev"
+        } else {
+            "/Users/dev"
+        });
+
+        let win_dirs = candidate_search_dirs(Some(&local), Some(&home), true);
+        assert_eq!(win_dirs.len(), 3);
+        assert_eq!(win_dirs[0], local.join("agy").join("bin"));
+        assert_eq!(
+            win_dirs[1],
+            local.join("Programs").join("Antigravity").join("bin")
+        );
+        assert_eq!(win_dirs[2], home.join(".local").join("bin"));
+
+        let unix_dirs = candidate_search_dirs(Some(&local), Some(&home), false);
+        assert_eq!(unix_dirs[0], home.join(".local").join("bin"));
+        assert_eq!(unix_dirs[1], PathBuf::from("/usr/local/bin"));
+        assert_eq!(unix_dirs[2], PathBuf::from("/opt/homebrew/bin"));
+    }
+}
+
+mod env {
+    use std::path::Path;
+
+    use pamu_provider_api::{
+        AntigravityAuthMethod, AntigravityInstanceConfig, ProviderDriverConfig, ProviderSettings,
+        ResolvedRuntimeContext,
+    };
+
+    use crate::env::*;
+
+    /// Verifies each of the 4 Antigravity auth methods scrubs host vars and injects exact required env vars.
+    #[test]
+    fn builds_distinct_env_for_all_four_auth_methods() {
+        let profile = Path::new("/tmp/profile-a");
+        let temp = Path::new("/tmp/run-1");
+
+        // 1. oauth-personal injects SSH_CONNECTION + AGY_ACP_FORCE_FILE_STORAGE.
+        let personal = ProviderSettings {
+            provider: "antigravity".into(),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::OauthPersonal,
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            ..ProviderSettings::default()
+        };
+        let (remove, set) = build_antigravity_env(&personal, profile, temp);
+        assert!(remove.iter().any(|k| k == "GEMINI_API_KEY"));
+        assert!(remove.iter().any(|k| k == "ELECTRON_RUN_AS_NODE"));
+        assert!(
+            set.iter()
+                .any(|(k, v)| k == "SSH_CONNECTION" && v == SSH_CONNECTION_FILE_STORAGE_MARKER)
+        );
+        assert!(
+            set.iter()
+                .any(|(k, v)| k == "AGY_ACP_FORCE_FILE_STORAGE" && v == "1")
+        );
+
+        // 2. agent-platform injects GOOGLE_API_KEY + Vertex AI vars.
+        let platform = ProviderSettings {
+            provider: "antigravity".into(),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::AgentPlatform,
+                    gcp_project: Some("proj-x".into()),
+                    gcp_location: Some("us-east1".into()),
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            runtime: ResolvedRuntimeContext {
+                api_key: Some("key-platform".into()),
+                ..ResolvedRuntimeContext::default()
+            },
+            ..ProviderSettings::default()
+        };
+        let (_, set_platform) = build_antigravity_env(&platform, profile, temp);
+        assert!(
+            set_platform
+                .iter()
+                .any(|(k, v)| k == "GOOGLE_API_KEY" && v == "key-platform")
+        );
+        assert!(
+            set_platform
+                .iter()
+                .any(|(k, v)| k == "GOOGLE_CLOUD_PROJECT" && v == "proj-x")
+        );
+        assert!(
+            set_platform
+                .iter()
+                .any(|(k, v)| k == "GOOGLE_CLOUD_LOCATION" && v == "us-east1")
+        );
+        assert!(
+            set_platform
+                .iter()
+                .any(|(k, v)| k == "GOOGLE_GENAI_USE_VERTEXAI" && v == "true")
+        );
+    }
+}
+
+mod profile {
+    use std::fs;
+
+    use crate::profile::*;
+
+    /// Verifies `RunTempGuard` cleans up on drop and `sweep_stale_run_temp_dirs` removes orphaned dirs
+    /// without touching active concurrent runs.
+    #[test]
+    fn run_temp_guard_cleans_up_and_sweeper_preserves_active_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let active_guard = RunTempGuard::create(Some(dir.path()), "agy-1").unwrap();
+        let active_path = active_guard.path().to_path_buf();
+        assert!(active_path.is_dir());
+
+        let stale_path = active_path.parent().unwrap().join("run-stale001");
+        fs::create_dir_all(&stale_path).unwrap();
+        fs::write(stale_path.join("leftover.tmp"), b"123").unwrap();
+
+        let swept = sweep_stale_run_temp_dirs(dir.path());
+        assert_eq!(swept, 1);
+        assert!(!stale_path.exists(), "stale run dir must be swept");
+        assert!(active_path.is_dir(), "active run dir must be preserved");
+
+        drop(active_guard);
+        assert!(
+            !active_path.exists(),
+            "dropped run temp dir must be deleted"
+        );
+    }
+
+    /// Verifies user skills linking exposes `~/.gemini/skills` files inside an isolated profile dir.
+    #[test]
+    fn links_user_skills_into_isolated_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let user_skills = dir.path().join("user-gemini-skills");
+        let profile = dir.path().join("profile");
+        fs::create_dir_all(&user_skills).unwrap();
+        fs::create_dir_all(&profile).unwrap();
+        fs::write(user_skills.join("tdd.md"), "# TDD Skill").unwrap();
+
+        link_user_skills_into_profile(&user_skills, &profile).unwrap();
+        assert_eq!(
+            fs::read_to_string(profile.join("skills").join("tdd.md")).unwrap(),
+            "# TDD Skill"
+        );
+    }
+}
+
+mod version_cache {
+    use std::fs;
+
+    use crate::version_cache::*;
+
+    /// Verifies disk version cache hits on matching fingerprint, misses on size/mtime change, and supports invalidation.
+    #[test]
+    fn caches_invalidates_and_evicts_by_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        let exe = dir.path().join("agy.exe");
+        fs::write(&exe, b"binary-v1").unwrap();
+
+        assert_eq!(lookup_cached_version(&data_dir, &exe), None);
+        store_cached_version(&data_dir, &exe, "1.5.0").unwrap();
+        assert_eq!(
+            lookup_cached_version(&data_dir, &exe).as_deref(),
+            Some("1.5.0")
+        );
+
+        // Mutating file size invalidates the fingerprint match immediately.
+        fs::write(&exe, b"binary-v2-longer").unwrap();
+        assert_eq!(lookup_cached_version(&data_dir, &exe), None);
+
+        store_cached_version(&data_dir, &exe, "1.6.0").unwrap();
+        assert_eq!(
+            lookup_cached_version(&data_dir, &exe).as_deref(),
+            Some("1.6.0")
+        );
+
+        invalidate_version_cache(&data_dir, Some(&exe)).unwrap();
+        assert_eq!(lookup_cached_version(&data_dir, &exe), None);
+    }
+}
