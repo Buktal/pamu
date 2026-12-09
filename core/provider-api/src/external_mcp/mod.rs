@@ -1,0 +1,14 @@
+//! Secret-free external MCP server configuration contracts, explicit capacity bounds,
+//! validation helpers, and the `ExternalMcpResolver` runtime dependency-inversion seam.
+
+mod config;
+mod patch;
+#[cfg(test)]
+mod tests;
+
+pub use config::*;
+pub use patch::{
+    CreateExternalMcpServerInput, DefaultExternalMcpResolver, ExternalMcpAuthPatch,
+    ExternalMcpHeaderPatch, ExternalMcpResolver, ExternalMcpTransportInput,
+    HydratedExternalMcpTransport, ResolvedExternalMcpServer, UpdateExternalMcpServerInput,
+};

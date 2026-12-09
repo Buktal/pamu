@@ -1,0 +1,301 @@
+//! Shared turn execution contracts: permission modes, turn inputs, attachments, workspace
+//! references, turn lifecycle states, tool classifications, execution plans, and structured failures.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+use uuid::Uuid;
+
+use crate::CONTRACTS_FILE;
+
+/// Controls read/write boundaries and approval enforcement for turns executed on a thread.
+/// New threads default to `ReadOnly` so writes require explicit user authorization.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum PermissionMode {
+    #[default]
+    ReadOnly,
+    Ask,
+    AutoEdit,
+    FullAccess,
+}
+
+impl PermissionMode {
+    /// Returns the persisted lowercase snake_case identifier for this permission mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::Ask => "ask",
+            Self::AutoEdit => "auto_edit",
+            Self::FullAccess => "full_access",
+        }
+    }
+
+    /// Restores a permission mode from its persisted string representation.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "read_only" => Some(Self::ReadOnly),
+            "ask" => Some(Self::Ask),
+            "auto_edit" => Some(Self::AutoEdit),
+            "full_access" => Some(Self::FullAccess),
+            _ => None,
+        }
+    }
+
+    /// Returns whether turns executing under this permission mode may mutate workspace files
+    /// and therefore require an exclusive per-directory write lease.
+    pub fn requires_write_lease(self) -> bool {
+        !matches!(self, Self::ReadOnly)
+    }
+}
+
+/// Origin of a turn attachment staged by the user.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum TurnAttachmentSource {
+    #[default]
+    Picker,
+    Drop,
+    Paste,
+    OversizedText,
+}
+
+/// Delivery strategy used to transmit a claimed attachment to the provider.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum TurnAttachmentDelivery {
+    InlineImage,
+    InlinePdf,
+    #[default]
+    PathReference,
+}
+
+/// Lightweight metadata describing one claimed turn attachment without storing raw binary payloads in SQLite.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct TurnAttachmentMeta {
+    pub id: String,
+    pub file_name: String,
+    pub mime_type: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub source: TurnAttachmentSource,
+    #[serde(default)]
+    pub delivery: TurnAttachmentDelivery,
+    #[serde(default)]
+    pub claimed_path: Option<String>,
+    #[serde(default)]
+    pub thumbnail_data_url: Option<String>,
+}
+
+/// Discriminates whether a structured workspace reference targets a file or a directory.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum WorkspaceReferenceKind {
+    #[default]
+    File,
+    Directory,
+}
+
+/// Lightweight structured reference pointing to a validated file or directory inside the thread workspace.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct WorkspaceReference {
+    pub relative_path: String,
+    pub label: String,
+    #[serde(default)]
+    pub kind: WorkspaceReferenceKind,
+}
+
+/// Unified per-turn execution input carrying prompt text, attachments, workspace references,
+/// effective permission mode, and optional model/reasoning overrides.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct TurnInput {
+    pub prompt: String,
+    #[serde(default)]
+    pub attachments: Vec<TurnAttachmentMeta>,
+    #[serde(default)]
+    pub references: Vec<WorkspaceReference>,
+    #[serde(default)]
+    pub permission_mode: PermissionMode,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+}
+
+// Lifecycle state of a single conversation turn across queueing, execution, and settlement.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum TurnStatus {
+    Queued,
+    Starting,
+    Running,
+    Stopping,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+impl TurnStatus {
+    /// Returns whether this is a terminal turn state; no further events are accepted afterwards.
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::Interrupted | Self::Failed)
+    }
+
+    /// Returns the persisted lowercase identifier shared by SQLite storage and the wire protocol.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Stopping => "stopping",
+            Self::Completed => "completed",
+            Self::Interrupted => "interrupted",
+            Self::Failed => "failed",
+        }
+    }
+
+    /// Restores a turn status from its persisted string representation.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "queued" => Some(Self::Queued),
+            "starting" => Some(Self::Starting),
+            "running" => Some(Self::Running),
+            "stopping" => Some(Self::Stopping),
+            "completed" => Some(Self::Completed),
+            "interrupted" => Some(Self::Interrupted),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+}
+
+/// Stable cross-provider tool classification used for grouping, icons, and summary copy.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum ToolKind {
+    Command,
+    FileRead,
+    FileChange,
+    Search,
+    Web,
+    Mcp,
+    Other,
+}
+
+/// Lifecycle state of a single tool invocation within a turn.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum ToolCallStatus {
+    Running,
+    Completed,
+    Failed,
+    Interrupted,
+}
+
+impl ToolCallStatus {
+    /// Returns the persisted lowercase identifier for this tool call status.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}
+
+/// Progress state of one step in a thread-level execution plan.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum PlanStepStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+/// One step in a thread-level execution plan maintained across turns.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct PlanStep {
+    pub id: String,
+    pub content: String,
+    pub status: PlanStepStatus,
+}
+
+/// Thread-level structured execution plan persisted across turns.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct ExecutionPlan {
+    pub explanation: Option<String>,
+    pub steps: Vec<PlanStep>,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
+/// Structured category for a turn-level failure.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum FailureCategory {
+    Auth,
+    RateLimit,
+    Network,
+    Provider,
+    Process,
+    Internal,
+    Unknown,
+}
+
+/// Provider-reported structured failure payload prior to runtime redaction and error numbering.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct ProviderFailure {
+    pub category: FailureCategory,
+    pub code: Option<String>,
+    pub summary: String,
+    pub detail: Option<String>,
+    pub retryable: bool,
+    #[serde(default)]
+    #[ts(optional = nullable, type = "number | null")]
+    pub reset_at_ms: Option<i64>,
+    #[serde(default)]
+    #[ts(optional = nullable, type = "number | null")]
+    pub retry_after_ms: Option<u64>,
+}
+
+/// Runtime-normalized, redacted, and error-numbered diagnostic record for a turn-level failure.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct FailureDetail {
+    pub category: FailureCategory,
+    pub code: Option<String>,
+    pub summary: String,
+    pub error_id: Uuid,
+    pub retryable: bool,
+    pub raw_detail: Option<String>,
+    pub raw_detail_truncated: bool,
+    #[serde(default)]
+    #[ts(optional = nullable, type = "number | null")]
+    pub reset_at_ms: Option<i64>,
+    #[serde(default)]
+    #[ts(optional = nullable, type = "number | null")]
+    pub retry_after_ms: Option<u64>,
+}

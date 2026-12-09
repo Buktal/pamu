@@ -1,0 +1,13 @@
+[package]
+name = "pamu-runtime-testing"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Runtime integration replay harness: drives replay acceptance for each protocol adapter through the real AgentRuntime, shared only as a dev-dependency.
+[dependencies]
+pamu-agent-runtime = { path = "../runtime" }
+pamu-provider-api = { path = "../provider-api" }
+tempfile = "3"
+tokio = { version = "1", features = ["time"] }
+uuid = { version = "1", features = ["v4"] }
