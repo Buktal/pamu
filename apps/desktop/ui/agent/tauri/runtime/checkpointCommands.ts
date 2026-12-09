@@ -1,26 +1,20 @@
 /**
  * Workspace checkpoint command shard of the Tauri desktop adapter Runtime side.
  * Maps bounded turn/restore diff inspection, pre-flight restore conflict preview,
- * transactional selective file restore, and interrupted-restore rollback/dismissal
- * onto their `agent_*` Rust IPC commands through the injectable `TauriBridge`.
+ * and selective file restore onto their `agent_*` Rust IPC commands through `TauriBridge`.
  */
 import type {
   CheckpointDiffResult,
   CheckpointRestorePreview,
   RestoreCheckpointResult,
-  RollbackInterruptedRestoreResult,
 } from "@pamu/contracts";
 import type { AgentTransport } from "../../transport";
 import { createBridgeInvoker, type TauriBridge } from "../bridge";
 
-/** Workspace checkpoint diff, restore preview, restore execution, and interrupted-restore recovery commands. */
+/** Workspace checkpoint diff, restore preview, and restore execution commands. */
 export type CheckpointCommands = Pick<
   AgentTransport,
-  | "getCheckpointDiff"
-  | "previewCheckpointRestore"
-  | "restoreCheckpoint"
-  | "rollbackInterruptedRestore"
-  | "dismissInterruptedRestore"
+  "getCheckpointDiff" | "previewCheckpointRestore" | "restoreCheckpoint"
 >;
 
 // Creates the workspace checkpoint command shard bound to `bridge`.
@@ -41,14 +35,5 @@ export function createCheckpointCommands(
     // Executes a transactional worktree-only checkpoint restore for the user-confirmed file selection.
     restoreCheckpoint: (request) =>
       invoke<RestoreCheckpointResult>("agent_restore_checkpoint", { request }),
-    // Rolls back an interrupted checkpoint restore transaction to its captured `pre-restore` snapshot.
-    rollbackInterruptedRestore: ({ threadId, txId }) =>
-      invoke<RollbackInterruptedRestoreResult>(
-        "agent_rollback_interrupted_restore",
-        { threadId, txId },
-      ),
-    // Dismisses an interrupted checkpoint restore banner while preserving the current working tree.
-    dismissInterruptedRestore: ({ threadId, txId }) =>
-      invoke<void>("agent_dismiss_interrupted_restore", { threadId, txId }),
   };
 }

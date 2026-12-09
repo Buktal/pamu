@@ -18,42 +18,14 @@ use crate::{
 
 use super::Store;
 
-/// Upgrades a v7 database to v8: adds `workspace_extension_trust` and `workspace_extension_overrides`
-/// tables bound via `ON DELETE CASCADE` to `workspaces(id)`.
-pub(super) fn migrate_to_v8(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
-    tx.execute_batch(
-        "CREATE TABLE workspace_extension_trust (
-             workspace_id BLOB NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-             extension_kind TEXT NOT NULL,
-             item_key TEXT NOT NULL,
-             declaration_digest TEXT NOT NULL,
-             granted_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL,
-             PRIMARY KEY (workspace_id, extension_kind, item_key)
-         );
-         CREATE INDEX idx_workspace_extension_trust_workspace
-             ON workspace_extension_trust(workspace_id, updated_at DESC);
-         CREATE TABLE workspace_extension_overrides (
-             workspace_id BLOB NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-             extension_kind TEXT NOT NULL,
-             item_key TEXT NOT NULL,
-             enabled INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL,
-             PRIMARY KEY (workspace_id, extension_kind, item_key)
-         );
-         CREATE INDEX idx_workspace_extension_overrides_workspace
-             ON workspace_extension_overrides(workspace_id, updated_at DESC);",
-    )
-}
-
+/// Lists all persisted trust grants for `workspace_id`, failing closed (`TrustStoreCorrupt`)
+/// if any stored row contains an unrecognized kind, empty key, or malformed SHA-256 digest.
 impl Store {
-    /// Lists all persisted trust grants for `workspace_id`, failing closed (`TrustStoreCorrupt`)
-    /// if any stored row contains an unrecognized kind, empty key, or malformed SHA-256 digest.
     pub fn list_workspace_extension_trusts(
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceExtensionTrustRecord>, RuntimeError> {
-        let mut stmt = self.connection.prepare(
+        let mut stmt = self.connection.prepare_cached(
             "SELECT workspace_id, extension_kind, item_key, declaration_digest, granted_at, updated_at
              FROM workspace_extension_trust
              WHERE workspace_id = ?
@@ -224,7 +196,7 @@ impl Store {
         &self,
         workspace_id: Uuid,
     ) -> Result<Vec<WorkspaceExtensionOverride>, RuntimeError> {
-        let mut stmt = self.connection.prepare(
+        let mut stmt = self.connection.prepare_cached(
             "SELECT workspace_id, extension_kind, item_key, enabled, updated_at
              FROM workspace_extension_overrides
              WHERE workspace_id = ?

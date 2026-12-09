@@ -92,8 +92,6 @@ export const {
   getCheckpointDiff,
   previewCheckpointRestore,
   restoreCheckpoint,
-  rollbackInterruptedRestore,
-  dismissInterruptedRestore,
   createTerminal,
   listTerminals,
   attachTerminal,

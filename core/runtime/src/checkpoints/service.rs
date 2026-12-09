@@ -26,7 +26,6 @@ use crate::{
 
 use super::{
     capture_index::CaptureIndexPolicy,
-    diff_ops::resolve_checkpoint_ref,
     types::{
         ActiveCheckpointRestoreSummary, CAPTURE_INDEX_IDLE_TTL_MS, CHECKPOINT_BASELINE_TIMEOUT_MS,
         CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_GIT_OP_TIMEOUT_MS, MAX_CAPTURE_INDEXES_PER_REPO,
@@ -245,14 +244,14 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
         &self,
         thread_id: Uuid,
         turn_id: Uuid,
-        workspace_id: Option<Uuid>,
+        _workspace_id: Option<Uuid>,
         execution_root: PathBuf,
     ) -> CheckpointHookFuture<'_, ()> {
         let weak = self.weak.clone();
         Box::pin(async move {
             if let Some(inner) = weak.upgrade() {
                 CheckpointService { inner }
-                    .handle_capture_before(thread_id, turn_id, workspace_id, execution_root)
+                    .handle_capture_before(thread_id, turn_id, execution_root)
                     .await;
             }
         })
@@ -318,29 +317,6 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
                     .handle_cleanup_workspace(workspace_path, refs)
                     .await;
             }
-        })
-    }
-
-    /// Probes whether an interrupted restore's `pre-restore` hidden ref still resolves in Git.
-    fn is_pre_restore_ref_available(
-        &self,
-        repo_root: PathBuf,
-        ref_name: String,
-    ) -> CheckpointHookFuture<'_, bool> {
-        let weak = self.weak.clone();
-        Box::pin(async move {
-            let Some(inner) = weak.upgrade() else {
-                return false;
-            };
-            let cli = Arc::clone(&inner.cli);
-            tokio::task::spawn_blocking(move || {
-                resolve_checkpoint_ref(&cli, &repo_root, &ref_name)
-                    .ok()
-                    .flatten()
-                    .is_some()
-            })
-            .await
-            .unwrap_or(false)
         })
     }
 

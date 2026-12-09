@@ -5,8 +5,7 @@
  * `previewCheckpointRestore` -> inline `<CodeView type="diff" />` inspection -> selective safe
  * restore -> real-time workbench sync (`fileEditorStore` clean reload / missing transition /
  * preserved dirty tab + `workspaceGitStore` refresh + file-tree directory notification) ->
- * thread projection `turnCheckpointUpdated` (`partially_restored`) -> `InterruptedRestoreBanner`
- * rollback & workbench re-synchronization.
+ * thread projection `turnCheckpointUpdated` (`partially_restored`).
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type {
@@ -14,7 +13,6 @@ import type {
   CheckpointDiffResult,
   CheckpointRestorePreview,
   GitStatusSnapshot,
-  InterruptedCheckpointRestore,
   PreviewCheckpointRestoreRequest,
   RestoreCheckpointRequest,
   RestoreCheckpointResult,
@@ -29,7 +27,6 @@ import { I18nextProvider } from "react-i18next";
 import { CommandFailure } from "@/agent/errors";
 import {
   createThreadProjectionStore,
-  getInterruptedRestore,
   type ThreadStreamTransport,
 } from "@/agent/projection";
 import { Dialog } from "@/components/ui/dialog";
@@ -39,8 +36,6 @@ import {
   checkpointRestoreDialogStore,
   collectDirtyPathsForExecutionRoot,
   createCheckpointRestoreDialogStore,
-  executeInterruptedRestoreRollback,
-  InterruptedRestoreBannerView,
   openCheckpointRestoreDialog,
   syncWorkbenchAfterCheckpointMutation,
   TurnCheckpointCard,
@@ -164,11 +159,10 @@ function makeCheckpointSummary(
   };
 }
 
-// Builds a ThreadSnapshot fixture carrying the turn checkpoint and optional interrupted restore.
+// Builds a ThreadSnapshot fixture carrying the turn checkpoint.
 function makeSnapshot(
   seq: number,
   checkpoint: TurnCheckpointSummary,
-  interruptedRestore: InterruptedCheckpointRestore | null = null,
 ): ThreadSnapshot {
   return {
     thread: {
@@ -234,7 +228,6 @@ function makeSnapshot(
     requests: [],
     plan: null,
     capabilities: null,
-    interruptedRestore,
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: 1,
@@ -350,7 +343,7 @@ afterEach(async () => {
 });
 
 describe("Cross-feature Checkpoint UI wiring", () => {
-  test("executes TurnCheckpointCard -> RestoreDialog preview & inline CodeView diff -> selective safe restore -> editor/Git sync -> partially_restored card -> InterruptedRestoreBanner rollback", async () => {
+  test("executes TurnCheckpointCard -> RestoreDialog preview & inline CodeView diff -> selective safe restore -> editor/Git sync -> partially_restored card", async () => {
     // 1. Seed simulated workspace disk, fileEditorStore (clean, created, dirty tabs), and workspaceGitStore.
     const disk = new Map<string, WorkspaceFilePreview | "deleted">([
       [
@@ -467,11 +460,10 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       'data-testid="turn-checkpoint-restore-disabled-trigger"',
     );
 
-    // 3. Wire DesktopTransport stubs for preview, inline diff, selective restore, and rollback.
+    // 3. Wire DesktopTransport stubs for preview, inline diff, and selective restore.
     const previewRequests: PreviewCheckpointRestoreRequest[] = [];
     const diffRequests: CheckpointDiffRequest[] = [];
     const restoreRequests: RestoreCheckpointRequest[] = [];
-    const rollbackCalls: Array<{ threadId: string; txId: string }> = [];
     const notifiedTreeDirs: string[][] = [];
 
     const restoreTransport = installTestTransports({
@@ -597,37 +589,6 @@ describe("Cross-feature Checkpoint UI wiring", () => {
             restoredPaths: [...req.selectedPaths],
             skippedPaths: ["src/ext-conflict.ts", "src/dirty.ts"],
             restoredAt: 3_000,
-          };
-        },
-        rollbackInterruptedRestore: async ({ threadId, txId }) => {
-          rollbackCalls.push({ threadId, txId });
-          // Simulate backend rolling `src/clean.ts` back to its pre-restore content on disk.
-          disk.set(
-            "src/clean.ts",
-            makeTextPreview(
-              "src/clean.ts",
-              "export const v = 'pre-restore-state';\n",
-              "rev-rb",
-            ),
-          );
-          currentUnstaged = [
-            "src/clean.ts",
-            "src/ext-conflict.ts",
-            "src/dirty.ts",
-          ];
-          fakeProj.push({
-            type: "event",
-            seq: 4,
-            change: {
-              type: "interruptedRestoreUpdated",
-              restore: null,
-            },
-          });
-          return {
-            txId,
-            threadId,
-            restoredPaths: ["src/clean.ts"],
-            finishedAt: 5_000,
           };
         },
       },
@@ -800,116 +761,6 @@ describe("Cross-feature Checkpoint UI wiring", () => {
         'data-testid="turn-checkpoint-status-badge"',
       );
       expect(partialCardHtml).toContain("Partially restored");
-
-      // 6. Simulate crash-reconciled `interruptedRestore` surfacing on thread projection,
-      //    blocking timeline card restore, rendering `InterruptedRestoreBannerView`, and rolling back.
-      const interrupted: InterruptedCheckpointRestore = {
-        txId: "tx-crash-99",
-        threadId: THREAD_ID,
-        targetTurnId: TURN_ID,
-        scope: "turn",
-        executionRoot: EXEC_ROOT,
-        selectedPaths: ["src/clean.ts"],
-        preRestoreRefAvailable: true,
-        errorCode: "checkpoint_restore_interrupted",
-        errorMessage: "Interrupted before completion",
-        startedAt: 4_000,
-        finishedAt: 4_100,
-      };
-      fakeProj.push({
-        type: "event",
-        seq: 3,
-        change: {
-          type: "interruptedRestoreUpdated",
-          restore: interrupted,
-        },
-      });
-      expect(
-        getInterruptedRestore(
-          projectionStore.getState().projections[THREAD_ID]?.snapshot ?? null,
-        ),
-      ).toEqual(interrupted);
-
-      const blockedCardHtml = await renderWithProviders(
-        "en-US",
-        createElement(TurnCheckpointCard, {
-          threadId: THREAD_ID,
-          turnId: TURN_ID,
-          turnStatus: "completed",
-          checkpoint: updatedCheckpoint,
-          restoreContext: {
-            hasInterruptedRestore: true,
-          },
-        }),
-      );
-      expect(blockedCardHtml).toContain(
-        'data-disabled-reason="interrupted_restore_pending"',
-      );
-
-      const bannerHtml = await renderWithProviders(
-        "en-US",
-        createElement(InterruptedRestoreBannerView, {
-          restore: interrupted,
-          rollingBack: false,
-          dismissing: false,
-          error: null,
-          onRollback: () => {},
-          onRequestDismiss: () => {},
-        }),
-      );
-      expect(bannerHtml).toContain('data-testid="interrupted-restore-banner"');
-      expect(bannerHtml).toContain("src/clean.ts");
-
-      // Trigger one-click rollback -> rolls back disk, clears interruptedRestore, reloads clean tab, refreshes Git!
-      const rollbackOutcome = await executeInterruptedRestoreRollback(
-        interrupted,
-        {
-          dialogStore,
-          syncWorkbench: (params) =>
-            syncWorkbenchAfterCheckpointMutation({
-              ...params,
-              editorStore,
-              gitStore,
-              syncUnsavedFn: async () => {},
-              notifyFileTreeDirsFn: (evt) => {
-                notifiedTreeDirs.push([...evt.relativeDirs]);
-              },
-            }),
-        },
-      );
-      expect(rollbackOutcome.ok).toBe(true);
-      expect(rollbackCalls).toEqual([
-        { threadId: THREAD_ID, txId: "tx-crash-99" },
-      ]);
-      expect(dialogStore.getState().restoreInProgress).toBe(false);
-      expect(
-        getInterruptedRestore(
-          projectionStore.getState().projections[THREAD_ID]?.snapshot ?? null,
-        ),
-      ).toBeNull();
-
-      // Editor clean tab reloaded to pre-restore content, dirty tab still intact, Git store refreshed.
-      const tabsAfterRollback =
-        editorStore.getState().byRoot[ROOT_KEY]?.tabs ?? [];
-      const cleanAfterRollback = tabsAfterRollback.find(
-        (t) => t.relativePath === "src/clean.ts",
-      );
-      const dirtyAfterRollback = tabsAfterRollback.find(
-        (t) => t.relativePath === "src/dirty.ts",
-      );
-      expect(cleanAfterRollback?.baseContent).toBe(
-        "export const v = 'pre-restore-state';\n",
-      );
-      expect(dirtyAfterRollback?.dirty).toBe(true);
-      expect(dirtyAfterRollback?.draftContent).toBe(
-        "export const d = 'my-unsaved-draft';\n",
-      );
-      expect(gitRefreshCount).toBe(3);
-      expect(gitStore.getState().status?.unstaged.map((u) => u.path)).toEqual([
-        "src/clean.ts",
-        "src/ext-conflict.ts",
-        "src/dirty.ts",
-      ]);
     } finally {
       disposeModalPredicates();
       restoreTransport();

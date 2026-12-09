@@ -39,7 +39,6 @@ export type CheckpointRestoreDisabledReason =
   | "workspace_missing"
   | "worktree_unavailable"
   | "restore_in_progress"
-  | "interrupted_restore_pending"
   | "pending_interaction"
   | "turn_queued"
   | "turn_active"
@@ -49,7 +48,6 @@ export interface CheckpointRestoreContext {
   isArchived?: boolean;
   workspaceMissing?: boolean;
   worktreeMissing?: boolean;
-  hasInterruptedRestore?: boolean;
   hasPendingInteraction?: boolean;
   activeTurnStatus?: TurnStatus | null;
   writeLeaseBusy?: boolean;
@@ -120,7 +118,6 @@ const DISABLED_TOOLTIP_KEYS: Readonly<
   workspace_missing: "checkpoints.disabledWorkspaceMissing",
   worktree_unavailable: "checkpoints.disabledWorktreeUnavailable",
   restore_in_progress: "checkpoints.disabledRestoreInProgress",
-  interrupted_restore_pending: "checkpoints.disabledInterruptedRestorePending",
   pending_interaction: "checkpoints.disabledPendingInteraction",
   turn_queued: "checkpoints.disabledTurnQueued",
   turn_active: "checkpoints.disabledTurnActive",
@@ -236,9 +233,6 @@ export function resolveCheckpointRestoreAvailability(
   }
   if (context.restoreInProgress) {
     return blockedAvailability("restore_in_progress");
-  }
-  if (context.hasInterruptedRestore) {
-    return blockedAvailability("interrupted_restore_pending");
   }
   if (context.hasPendingInteraction) {
     return blockedAvailability("pending_interaction");

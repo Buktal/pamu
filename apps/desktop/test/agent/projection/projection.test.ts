@@ -1362,7 +1362,7 @@ describe("ThreadProjectionStore", () => {
     expect(replaced.turns.map((t) => t.id)).toEqual(["t99"]);
   });
 
-  test("projects turnCheckpointUpdated and interruptedRestoreUpdated events onto snapshot", () => {
+  test("projects turnCheckpointUpdated events onto snapshot", () => {
     const base = makeSnapshot("t1", 1, [makeTurn("u1", "Edit app")]);
 
     const withCheckpoint = applyStreamMessage(base, {
@@ -1402,41 +1402,5 @@ describe("ThreadProjectionStore", () => {
     if (withCheckpoint.kind !== "applied") return;
     expect(withCheckpoint.snapshot.turns[0]?.checkpoint?.status).toBe("ready");
     expect(withCheckpoint.snapshot.turns[0]?.checkpoint?.totalFiles).toBe(1);
-
-    const withInterrupted = applyStreamMessage(withCheckpoint.snapshot, {
-      type: "event",
-      seq: 3,
-      change: {
-        type: "interruptedRestoreUpdated",
-        restore: {
-          txId: "tx-1",
-          threadId: "t1",
-          targetTurnId: "u1",
-          scope: "turn",
-          executionRoot: "/virtual/repo",
-          selectedPaths: ["src/app.ts"],
-          preRestoreRefAvailable: true,
-          errorCode: "checkpoint_restore_interrupted",
-          errorMessage: "Interrupted",
-          startedAt: 2_100,
-          finishedAt: 2_200,
-        },
-      },
-    });
-    expect(withInterrupted.kind).toBe("applied");
-    if (withInterrupted.kind !== "applied") return;
-    expect(withInterrupted.snapshot.interruptedRestore?.txId).toBe("tx-1");
-
-    const cleared = applyStreamMessage(withInterrupted.snapshot, {
-      type: "event",
-      seq: 4,
-      change: {
-        type: "interruptedRestoreUpdated",
-        restore: null,
-      },
-    });
-    expect(cleared.kind).toBe("applied");
-    if (cleared.kind !== "applied") return;
-    expect(cleared.snapshot.interruptedRestore).toBeNull();
   });
 });

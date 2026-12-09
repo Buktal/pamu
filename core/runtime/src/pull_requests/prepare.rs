@@ -30,7 +30,8 @@ impl PullRequestService {
         request: PreparePullRequestRequest,
     ) -> Result<PreparePullRequestResult, RuntimeError> {
         let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
-        let (resolved_root, context_result) = self.inner.git.collect_pr_git_context(target).await?;
+        let (_resolved_root, context_result) =
+            self.inner.git.collect_pr_git_context(target).await?;
         let ctx = match context_result {
             Ok(ctx) => ctx,
             Err(reason) => {
@@ -102,15 +103,12 @@ impl PullRequestService {
             suggested_body,
             compare_url,
         };
-        Ok(self
-            .prepare_for_remote(resolved_root.workspace_id, request.thread_id, base)
-            .await)
+        Ok(self.prepare_for_remote(request.thread_id, base).await)
     }
 
     /// Probes forge support, CLI auth readiness, and existing open PR for `prepare_pull_request`.
     async fn prepare_for_remote(
         &self,
-        workspace_id: Uuid,
         thread_id: Option<Uuid>,
         mut base: PreparedBaseFields,
     ) -> PreparePullRequestResult {
@@ -160,14 +158,13 @@ impl PullRequestService {
             );
         }
 
-        self.finish_prepare_with_existing_pr(workspace_id, thread_id, base, probe)
+        self.finish_prepare_with_existing_pr(thread_id, base, probe)
             .await
     }
 
     /// Queries any existing open PR during `prepare_pull_request`, syncing cache and thread links when found.
     async fn finish_prepare_with_existing_pr(
         &self,
-        workspace_id: Uuid,
         thread_id: Option<Uuid>,
         base: PreparedBaseFields,
         probe: ProviderAuthProbe,
@@ -208,7 +205,6 @@ impl PullRequestService {
             if let Some(tid) = thread_id {
                 self.sync_thread_link_best_effort(ThreadLinkSync {
                     thread_id: tid,
-                    workspace_id: Some(workspace_id),
                     snapshot: pr,
                     source: PullRequestLinkSource::Discovered,
                     now_ms,

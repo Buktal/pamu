@@ -186,5 +186,8 @@ fn hydrate_workspace(stored: StoredWorkspace) -> Workspace {
         is_git_repo: probe.is_git_repo,
         git_branch: probe.git_branch,
         last_opened_at: stored.last_opened_at,
+        default_instance_id: stored.default_instance_id,
+        default_model_id: stored.default_model_id,
+        default_permission_mode: stored.default_permission_mode,
     }
 }

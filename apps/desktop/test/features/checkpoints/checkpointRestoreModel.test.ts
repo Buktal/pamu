@@ -318,7 +318,6 @@ describe("checkpointRestoreModel grouping, selection, and confirmation gates", (
       "restore_in_progress",
       "worktree_unavailable",
       "checkpoint_unavailable",
-      "interrupted_restore_pending",
     ];
     for (const reason of blockedReasons) {
       const key = getRestoreBlockedReasonKey(reason);

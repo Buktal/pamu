@@ -1,6 +1,5 @@
-//! SQLite persistence for `thread_pull_requests`: bounded per-thread PR association upsert
-//! (enforcing `MAX_PULL_REQUESTS_PER_THREAD = 16` with oldest closed/merged eviction),
-//! per-thread listing, and PR-to-linked-threads reverse lookup excluding deleted threads.
+//! SQLite persistence for `thread_pull_requests` (15 columns, `WITHOUT ROWID, STRICT`):
+//! idempotent upsert preserving `created` provenance, per-thread listing, and PR-to-linked-threads reverse lookup.
 
 use rusqlite::{OptionalExtension, Row, params};
 use uuid::Uuid;
@@ -8,24 +7,22 @@ use uuid::Uuid;
 use crate::{
     PullRequestError, RuntimeError,
     pull_requests::{
-        MAX_PULL_REQUESTS_PER_THREAD, PullRequestChecksState, PullRequestLinkSource,
-        PullRequestLinkedThread, PullRequestMergeability, PullRequestReviewDecision,
-        PullRequestState, ThreadPullRequestLink,
+        PullRequestChecksState, PullRequestLinkSource, PullRequestLinkedThread,
+        PullRequestMergeability, PullRequestReviewDecision, PullRequestState,
+        ThreadPullRequestLink,
     },
 };
 
 use super::{Store, THREAD_TITLE_SQL};
 
 /// Shared `SELECT` column list for `thread_pull_requests` rows.
-const THREAD_PR_SELECT: &str = "SELECT thread_id, workspace_id, host, repository_key, pr_number,
-        url, title, state, is_draft, head_branch, base_branch,
+const THREAD_PR_SELECT: &str = "SELECT thread_id, host, repository_key, pr_number,
+        url, title, state, head_branch, base_branch,
         review_decision, checks_state, mergeability, source, linked_at, updated_at
      FROM thread_pull_requests";
 
 impl Store {
-    /// Upserts one thread-to-pull-request association while enforcing the per-thread cap of 16 links.
-    /// When a thread already holds 16 links, evicts the oldest `closed` or `merged` record; if all 16
-    /// links remain `open`, rejects the insertion with `PullRequestError::ThreadPullRequestLimitReached`.
+    /// Upserts one thread-to-pull-request association, preserving `created` provenance on refresh.
     pub(crate) fn upsert_thread_pull_request(
         &mut self,
         record: &ThreadPullRequestLink,
@@ -40,9 +37,11 @@ impl Store {
 
         let tx = self.connection.transaction()?;
         let existing: Option<(String, i64)> = tx
-            .query_row(
+            .prepare_cached(
                 "SELECT source, linked_at FROM thread_pull_requests
                  WHERE thread_id = ? AND host = ? AND repository_key = ? AND pr_number = ?",
+            )?
+            .query_row(
                 params![
                     record.thread_id,
                     &normalized_host,
@@ -82,14 +81,12 @@ impl Store {
 
         Ok(ThreadPullRequestLink {
             thread_id: record.thread_id,
-            workspace_id: record.workspace_id,
             host: normalized_host,
             repository_key: normalized_repo,
             pr_number: record.pr_number,
             url: record.url.clone(),
             title: record.title.clone(),
             state: record.state,
-            is_draft: record.is_draft || record.state == PullRequestState::Draft,
             head_branch: record.head_branch.clone(),
             base_branch: record.base_branch.clone(),
             review_decision: record.review_decision,
@@ -109,7 +106,7 @@ impl Store {
         let sql = format!(
             "{THREAD_PR_SELECT} WHERE thread_id = ? ORDER BY updated_at DESC, linked_at DESC"
         );
-        let mut stmt = self.connection.prepare(&sql)?;
+        let mut stmt = self.connection.prepare_cached(&sql)?;
         let rows = stmt
             .query_map(params![thread_id], read_thread_pull_request_row)?
             .collect::<Result<Vec<_>, _>>()?;
@@ -141,7 +138,7 @@ impl Store {
                    AND t.workspace_id = ?
                  ORDER BY tpr.updated_at DESC, t.updated_at DESC"
             );
-            self.connection.prepare(&sql)?
+            self.connection.prepare_cached(&sql)?
         } else {
             let sql = format!(
                 "SELECT tpr.thread_id, t.workspace_id, {THREAD_TITLE_SQL} AS title, t.archived_at,
@@ -151,7 +148,7 @@ impl Store {
                  WHERE tpr.host = ? AND tpr.repository_key = ? AND tpr.pr_number = ?
                  ORDER BY tpr.updated_at DESC, t.updated_at DESC"
             );
-            self.connection.prepare(&sql)?
+            self.connection.prepare_cached(&sql)?
         };
 
         let rows = if let Some(ws_id) = workspace_id {
@@ -185,35 +182,32 @@ fn update_existing_thread_pull_request(
     } else {
         record.source
     };
-    tx.execute(
+    tx.prepare_cached(
         "UPDATE thread_pull_requests
-         SET workspace_id = ?, url = ?, title = ?, state = ?, is_draft = ?,
-             head_branch = ?, base_branch = ?, review_decision = ?, checks_state = ?,
-             mergeability = ?, source = ?, updated_at = ?
+         SET url = ?, title = ?, state = ?, head_branch = ?, base_branch = ?,
+             review_decision = ?, checks_state = ?, mergeability = ?, source = ?, updated_at = ?
          WHERE thread_id = ? AND host = ? AND repository_key = ? AND pr_number = ?",
-        params![
-            record.workspace_id,
-            &record.url,
-            &record.title,
-            record.state.as_db_str(),
-            i64::from(record.is_draft || record.state == PullRequestState::Draft),
-            &record.head_branch,
-            &record.base_branch,
-            record.review_decision.as_str(),
-            record.checks_state.as_str(),
-            record.mergeability.as_str(),
-            kept_source.as_str(),
-            record.updated_at,
-            record.thread_id,
-            normalized_host,
-            normalized_repo,
-            pr_number_i64,
-        ],
-    )?;
+    )?
+    .execute(params![
+        &record.url,
+        &record.title,
+        record.state.as_db_str(),
+        &record.head_branch,
+        &record.base_branch,
+        record.review_decision.as_str(),
+        record.checks_state.as_str(),
+        record.mergeability.as_str(),
+        kept_source.as_str(),
+        record.updated_at,
+        record.thread_id,
+        normalized_host,
+        normalized_repo,
+        pr_number_i64,
+    ])?;
     Ok(kept_source)
 }
 
-/// Inserts a new `thread_pull_requests` row after enforcing `MAX_PULL_REQUESTS_PER_THREAD = 16`.
+/// Inserts a new `thread_pull_requests` row.
 fn insert_new_thread_pull_request(
     tx: &rusqlite::Transaction<'_>,
     record: &ThreadPullRequestLink,
@@ -221,74 +215,30 @@ fn insert_new_thread_pull_request(
     normalized_repo: &str,
     pr_number_i64: i64,
 ) -> Result<(), RuntimeError> {
-    enforce_per_thread_pr_cap(tx, record.thread_id)?;
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO thread_pull_requests (
-             thread_id, workspace_id, host, repository_key, pr_number,
-             url, title, state, is_draft, head_branch, base_branch,
+             thread_id, host, repository_key, pr_number,
+             url, title, state, head_branch, base_branch,
              review_decision, checks_state, mergeability, source, linked_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        params![
-            record.thread_id,
-            record.workspace_id,
-            normalized_host,
-            normalized_repo,
-            pr_number_i64,
-            &record.url,
-            &record.title,
-            record.state.as_db_str(),
-            i64::from(record.is_draft || record.state == PullRequestState::Draft),
-            &record.head_branch,
-            &record.base_branch,
-            record.review_decision.as_str(),
-            record.checks_state.as_str(),
-            record.mergeability.as_str(),
-            record.source.as_str(),
-            record.linked_at,
-            record.updated_at,
-        ],
-    )?;
-    Ok(())
-}
-
-/// Enforces `MAX_PULL_REQUESTS_PER_THREAD = 16` before inserting a new PR link for `thread_id`.
-/// Evicts the oldest `closed` or `merged` entry when at capacity, or returns `ThreadPullRequestLimitReached`.
-fn enforce_per_thread_pr_cap(
-    tx: &rusqlite::Transaction<'_>,
-    thread_id: Uuid,
-) -> Result<(), RuntimeError> {
-    let count: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM thread_pull_requests WHERE thread_id = ?",
-        params![thread_id],
-        |row| row.get(0),
-    )?;
-    if (count as usize) < MAX_PULL_REQUESTS_PER_THREAD {
-        return Ok(());
-    }
-
-    let victim: Option<(String, String, i64)> = tx
-        .query_row(
-            "SELECT host, repository_key, pr_number
-             FROM thread_pull_requests
-             WHERE thread_id = ? AND state IN ('closed', 'merged')
-             ORDER BY updated_at ASC, linked_at ASC
-             LIMIT 1",
-            params![thread_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-
-    let Some((victim_host, victim_repo, victim_number)) = victim else {
-        return Err(RuntimeError::PullRequest(
-            PullRequestError::ThreadPullRequestLimitReached,
-        ));
-    };
-
-    tx.execute(
-        "DELETE FROM thread_pull_requests
-         WHERE thread_id = ? AND host = ? AND repository_key = ? AND pr_number = ?",
-        params![thread_id, victim_host, victim_repo, victim_number],
-    )?;
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )?
+    .execute(params![
+        record.thread_id,
+        normalized_host,
+        normalized_repo,
+        pr_number_i64,
+        &record.url,
+        &record.title,
+        record.state.as_db_str(),
+        &record.head_branch,
+        &record.base_branch,
+        record.review_decision.as_str(),
+        record.checks_state.as_str(),
+        record.mergeability.as_str(),
+        record.source.as_str(),
+        record.linked_at,
+        record.updated_at,
+    ])?;
     Ok(())
 }
 
@@ -299,42 +249,39 @@ fn normalize_lookup_key(raw: &str) -> String {
 
 /// Decodes one `thread_pull_requests` SQLite row into `ThreadPullRequestLink`.
 fn read_thread_pull_request_row(row: &Row<'_>) -> Result<ThreadPullRequestLink, rusqlite::Error> {
-    let pr_number_i64: i64 = row.get(4)?;
-    let state_raw: String = row.get(7)?;
-    let is_draft: bool = row.get::<_, i64>(8)? != 0;
-    let state = PullRequestState::from_db(&state_raw, is_draft)
-        .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
-    let review_raw: String = row.get(11)?;
+    let pr_number_i64: i64 = row.get(3)?;
+    let state_raw: String = row.get(6)?;
+    let state =
+        PullRequestState::from_db(&state_raw).ok_or(rusqlite::types::FromSqlError::InvalidType)?;
+    let review_raw: String = row.get(9)?;
     let review_decision = PullRequestReviewDecision::parse(&review_raw)
         .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
-    let checks_raw: String = row.get(12)?;
+    let checks_raw: String = row.get(10)?;
     let checks_state = PullRequestChecksState::parse(&checks_raw)
         .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
-    let mergeability_raw: String = row.get(13)?;
+    let mergeability_raw: String = row.get(11)?;
     let mergeability = PullRequestMergeability::parse(&mergeability_raw)
         .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
-    let source_raw: String = row.get(14)?;
+    let source_raw: String = row.get(12)?;
     let source = PullRequestLinkSource::parse(&source_raw)
         .ok_or(rusqlite::types::FromSqlError::InvalidType)?;
 
     Ok(ThreadPullRequestLink {
         thread_id: row.get(0)?,
-        workspace_id: row.get(1)?,
-        host: row.get(2)?,
-        repository_key: row.get(3)?,
+        host: row.get(1)?,
+        repository_key: row.get(2)?,
         pr_number: pr_number_i64.max(0) as u64,
-        url: row.get(5)?,
-        title: row.get(6)?,
+        url: row.get(4)?,
+        title: row.get(5)?,
         state,
-        is_draft,
-        head_branch: row.get(9)?,
-        base_branch: row.get(10)?,
+        head_branch: row.get(7)?,
+        base_branch: row.get(8)?,
         review_decision,
         checks_state,
         mergeability,
         source,
-        linked_at: row.get(15)?,
-        updated_at: row.get(16)?,
+        linked_at: row.get(13)?,
+        updated_at: row.get(14)?,
     })
 }
 

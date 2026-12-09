@@ -28,9 +28,8 @@ pub const MAX_RESTORE_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Standard 16-byte SQLite 3 database header magic string.
 const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 
-/// Core Pamu tables required across all schema versions (`v1+`) and `v2+`.
-const REQUIRED_V1_TABLES: &[&str] = &["threads", "turns"];
-const REQUIRED_V2_TABLES: &[&str] = &["workspaces"];
+/// Core Pamu tables required in 1.0 baseline schema snapshots.
+const REQUIRED_BASELINE_TABLES: &[&str] = &["workspaces", "threads", "turns"];
 
 /// Validated metadata extracted from a candidate `.sqlite3` restore file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,7 +85,7 @@ pub fn validate_restore_snapshot(path: &Path) -> Result<ValidatedSnapshotInfo, S
 
     verify_connection_integrity(&conn)
         .map_err(|_| StorageError::InvalidBackup("快照数据库完整性校验失败".to_string()))?;
-    verify_required_core_tables(&conn, schema_version)?;
+    verify_required_core_tables(&conn)?;
 
     Ok(ValidatedSnapshotInfo {
         size_bytes,
@@ -229,14 +228,9 @@ pub(crate) fn verify_sqlite_magic_header(path: &Path) -> Result<(), StorageError
     Ok(())
 }
 
-/// Confirms every required Pamu core table for `schema_version` exists in `sqlite_master` on `conn`.
-fn verify_required_core_tables(conn: &Connection, schema_version: i64) -> Result<(), StorageError> {
-    let tables = REQUIRED_V1_TABLES.iter().chain(if schema_version >= 2 {
-        REQUIRED_V2_TABLES.iter()
-    } else {
-        [].iter()
-    });
-    for table in tables {
+/// Confirms every required Pamu core table exists in `sqlite_master` on `conn`.
+fn verify_required_core_tables(conn: &Connection) -> Result<(), StorageError> {
+    for table in REQUIRED_BASELINE_TABLES {
         let exists: i64 = conn
             .query_row(
                 "SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = ?1",

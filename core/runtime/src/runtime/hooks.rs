@@ -9,10 +9,7 @@ use uuid::Uuid;
 use crate::{
     RuntimeError,
     attachments::{AttachmentGateFuture, AttachmentManager, AttachmentWriteGate},
-    checkpoints::{
-        ActiveCheckpointRestoreSummary, CheckpointRestoreTxStatus, CheckpointStatus,
-        InterruptedCheckpointRestore, TurnCheckpointSummary,
-    },
+    checkpoints::{ActiveCheckpointRestoreSummary, CheckpointStatus, TurnCheckpointSummary},
     git::{
         ExternalLeaseReleaser, ExternalWriteLeaseGuard, GitWriteLeaseGate, LeaseAcquireFuture,
         LeaseBoolFuture, LeaseCheckFuture, LeaseReleaseFuture,
@@ -21,7 +18,7 @@ use crate::{
     pull_requests::{
         GitDeliveryExitSummaryProvider, PullRequestLinkedThread, ThreadPullRequestLink,
     },
-    storage::{StoredCheckpointRef, StoredCheckpointRestoreTx, StoredTurnCheckpoint},
+    storage::{StoredCheckpointRef, StoredTurnCheckpoint},
     support::now_epoch_millis,
     workspace::{
         ExecutionRoot, ExecutionRootFuture, WorkspaceRootFuture, WorkspaceRootResolver,
@@ -560,69 +557,6 @@ impl AgentRuntime {
         Ok(summaries)
     }
 
-    /// Inserts one newly started checkpoint restore transaction row (`applying`).
-    pub(crate) async fn insert_checkpoint_restore_tx(
-        &self,
-        record: &StoredCheckpointRestoreTx,
-    ) -> Result<(), RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        state.ensure_thread_mutable(record.thread_id)?;
-        state.store.insert_checkpoint_restore_tx(record)
-    }
-
-    /// Loads one persisted checkpoint restore transaction by its UUID.
-    pub(crate) async fn checkpoint_restore_tx(
-        &self,
-        tx_id: Uuid,
-    ) -> Result<Option<StoredCheckpointRestoreTx>, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.store.checkpoint_restore_tx(tx_id)
-    }
-
-    /// Loads the latest `interrupted` restore transaction for `thread_id`, if any.
-    pub(crate) async fn latest_interrupted_restore_for_thread(
-        &self,
-        thread_id: Uuid,
-    ) -> Result<Option<StoredCheckpointRestoreTx>, RuntimeError> {
-        let state = self.inner.state.lock().await;
-        state.ensure_thread_visible(thread_id)?;
-        state.store.latest_interrupted_restore_for_thread(thread_id)
-    }
-
-    /// Updates one restore transaction's status and optionally broadcasts `ThreadChange::InterruptedRestoreUpdated`.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn update_checkpoint_restore_tx_status(
-        &self,
-        thread_id: Uuid,
-        tx_id: Uuid,
-        status: CheckpointRestoreTxStatus,
-        error_code: Option<&str>,
-        error_message: Option<&str>,
-        finished_at: Option<i64>,
-        broadcast_interrupted: Option<Option<InterruptedCheckpointRestore>>,
-    ) -> Result<bool, RuntimeError> {
-        let mut state = self.inner.state.lock().await;
-        let changed = state.store.update_checkpoint_restore_tx_status(
-            tx_id,
-            status,
-            error_code,
-            error_message,
-            finished_at,
-        )?;
-        if let Some(restore) = broadcast_interrupted
-            && !state.deleting_threads.contains(&thread_id)
-        {
-            let seq = state.broadcast_change(
-                thread_id,
-                ThreadChange::InterruptedRestoreUpdated { restore },
-            )?;
-            let _ = state
-                .store
-                .persist_seq_only(thread_id, seq, now_epoch_millis());
-        }
-        Ok(changed)
-    }
-
     /// Inspects live thread and write-lease concurrency guards governing whether checkpoint restore can apply.
     pub(crate) async fn inspect_thread_checkpoint_guards(
         &self,
@@ -646,16 +580,11 @@ impl AgentRuntime {
             || state
                 .write_leases
                 .has_overlapping_external_lease(&lease_key);
-        let has_interrupted_restore = state
-            .store
-            .latest_interrupted_restore_for_thread(thread_id)?
-            .is_some();
         Ok(ThreadCheckpointGuards {
             has_pending_interaction,
             has_active_turn,
             has_queued_turn,
             write_lease_busy,
-            has_interrupted_restore,
         })
     }
 }
@@ -667,7 +596,6 @@ pub(crate) struct ThreadCheckpointGuards {
     pub has_active_turn: bool,
     pub has_queued_turn: bool,
     pub write_lease_busy: bool,
-    pub has_interrupted_restore: bool,
 }
 
 /// Runtime-internal provider supplying active checkpoint restore summaries to `AgentRuntime::exit_summary`.
@@ -715,13 +643,6 @@ pub(crate) trait CheckpointLifecycleHook: Send + Sync {
         workspace_path: PathBuf,
         refs: Vec<StoredCheckpointRef>,
     ) -> CheckpointHookFuture<'_, ()>;
-
-    /// Checks whether a persisted `interrupted` transaction's `pre_restore_ref` is still resolvable in Git.
-    fn is_pre_restore_ref_available(
-        &self,
-        repo_root: PathBuf,
-        ref_name: String,
-    ) -> CheckpointHookFuture<'_, bool>;
 
     /// Returns whether the execution root is currently in consecutive-timeout backoff mode.
     fn is_execution_root_in_timeout_backoff(&self, execution_root: &str) -> bool;

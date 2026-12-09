@@ -63,8 +63,6 @@ export const errorsLocale = defineLocaleBundle({
         git_push_timeout: "Git 推送超时（超过 5 分钟），已终止进程并清理现场。",
         git_push_cancelled: "已取消本次 Git 推送。",
         git_push_failed: "Git 推送失败，请查看诊断信息后重试。",
-        thread_pull_request_limit_reached:
-          "当前会话关联的开放拉取请求数量已达上限（最多 16 个）。",
         pull_request_unsupported_host:
           "当前远端托管平台暂不支持内置 PR 集成，请通过浏览器对比链接手动创建。",
         pull_request_gh_not_installed:
@@ -90,8 +88,6 @@ export const errorsLocale = defineLocaleBundle({
           "当前会话或执行根目录存在冲突操作，暂时无法执行检查点恢复。",
         checkpoint_restore_failed:
           "执行检查点恢复时发生错误，系统已尝试回退到恢复前状态。",
-        checkpoint_interrupted_restore_missing:
-          "找不到对应的中断恢复事务或恢复前快照已失效。",
         terminal_workspace_limit_reached:
           "当前工作区终端会话数量已达上限（最多 4 个）。",
         terminal_global_limit_reached:
@@ -336,8 +332,6 @@ export const errorsLocale = defineLocaleBundle({
           "Git push timed out after 5 minutes and its subprocess tree was terminated.",
         git_push_cancelled: "Git push was cancelled.",
         git_push_failed: "Git push failed. Inspect the details and try again.",
-        thread_pull_request_limit_reached:
-          "This thread has reached the limit of 16 open linked pull requests.",
         pull_request_unsupported_host:
           "Built-in pull request integration is not supported for this host. Use the browser compare link instead.",
         pull_request_gh_not_installed:
@@ -367,8 +361,6 @@ export const errorsLocale = defineLocaleBundle({
           "Checkpoint restore is currently blocked by an active operation on this thread or execution root.",
         checkpoint_restore_failed:
           "Checkpoint restore failed. Pamu attempted to roll back to the pre-restore state.",
-        checkpoint_interrupted_restore_missing:
-          "The interrupted checkpoint restore transaction or its pre-restore snapshot is no longer available.",
         terminal_workspace_limit_reached:
           "This workspace has reached the maximum of 4 terminal sessions.",
         terminal_global_limit_reached:

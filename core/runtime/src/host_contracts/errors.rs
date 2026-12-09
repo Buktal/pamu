@@ -120,7 +120,6 @@ pub enum CommandFailureCode {
     GitPushFailed,
 
     // Pull request delivery, review, and thread-linking failures.
-    ThreadPullRequestLimitReached,
     PullRequestUnsupportedHost,
     PullRequestGhNotInstalled,
     PullRequestGhUnauthenticated,
@@ -138,7 +137,6 @@ pub enum CommandFailureCode {
     CheckpointConflictConfirmationRequired,
     CheckpointRestoreBlocked,
     CheckpointRestoreFailed,
-    CheckpointInterruptedRestoreMissing,
 
     // Integrated terminal session failures.
     TerminalNotFound,
@@ -304,7 +302,6 @@ impl CommandFailureCode {
         Self::GitPushTimeout,
         Self::GitPushCancelled,
         Self::GitPushFailed,
-        Self::ThreadPullRequestLimitReached,
         Self::PullRequestUnsupportedHost,
         Self::PullRequestGhNotInstalled,
         Self::PullRequestGhUnauthenticated,
@@ -320,7 +317,6 @@ impl CommandFailureCode {
         Self::CheckpointConflictConfirmationRequired,
         Self::CheckpointRestoreBlocked,
         Self::CheckpointRestoreFailed,
-        Self::CheckpointInterruptedRestoreMissing,
         Self::TerminalNotFound,
         Self::TerminalNotRunning,
         Self::TerminalWorkspaceLimitReached,
@@ -477,7 +473,6 @@ impl CommandFailureCode {
             Self::GitPushTimeout => "git_push_timeout",
             Self::GitPushCancelled => "git_push_cancelled",
             Self::GitPushFailed => "git_push_failed",
-            Self::ThreadPullRequestLimitReached => "thread_pull_request_limit_reached",
             Self::PullRequestUnsupportedHost => "pull_request_unsupported_host",
             Self::PullRequestGhNotInstalled => "pull_request_gh_not_installed",
             Self::PullRequestGhUnauthenticated => "pull_request_gh_unauthenticated",
@@ -495,7 +490,6 @@ impl CommandFailureCode {
             }
             Self::CheckpointRestoreBlocked => "checkpoint_restore_blocked",
             Self::CheckpointRestoreFailed => "checkpoint_restore_failed",
-            Self::CheckpointInterruptedRestoreMissing => "checkpoint_interrupted_restore_missing",
             Self::TerminalNotFound => "terminal_not_found",
             Self::TerminalNotRunning => "terminal_not_running",
             Self::TerminalWorkspaceLimitReached => "terminal_workspace_limit_reached",

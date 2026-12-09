@@ -662,15 +662,14 @@ mod service_tests {
             CheckpointDiffMode, CheckpointDiffRequest, CheckpointFileChangeKind,
             CheckpointFileSummary, CheckpointRestoreBlockedReason,
             CheckpointRestoreFileClassification, CheckpointRestoreFileReason,
-            CheckpointRestoreScope, CheckpointRestoreTxStatus, CheckpointStatus,
-            MAX_CHECKPOINT_FILES_SUMMARY, MAX_CHECKPOINTS_PER_THREAD,
-            PreviewCheckpointRestoreRequest, RestoreCheckpointRequest, TurnCheckpointSummary,
-            after_ref_name, before_ref_name, pre_restore_ref_name,
+            CheckpointRestoreScope, CheckpointStatus, MAX_CHECKPOINT_FILES_SUMMARY,
+            MAX_CHECKPOINTS_PER_THREAD, PreviewCheckpointRestoreRequest, RestoreCheckpointRequest,
+            TurnCheckpointSummary, after_ref_name, before_ref_name,
             worktree_apply::safe_delete_worktree_file,
         },
         git::cli::{GitBinaryPolicy, GitCli},
         model::{CreateThread, ThreadChange, ThreadEvent},
-        storage::{StoredCheckpointRef, StoredCheckpointRestoreTx, StoredTurnCheckpoint},
+        storage::{StoredCheckpointRef, StoredTurnCheckpoint},
         support::now_epoch_millis,
     };
 
@@ -1623,202 +1622,6 @@ mod service_tests {
         let refs =
             list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
         assert!(refs.iter().all(|r| !r.contains("/pre-restore/")));
-        assert!(
-            services
-                .runtime
-                .latest_interrupted_restore_for_thread(thread_id)
-                .await
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    /// Verifies crash-reconciled `applying -> interrupted` transactions are surfaced on reopen,
-    /// block new restores, and support both one-click `rollback_interrupted_restore` and `dismiss_interrupted_restore`.
-    #[tokio::test]
-    async fn crash_reconciled_interrupted_restore_supports_rollback_and_dismiss() {
-        let repo_dir = tempfile::tempdir().unwrap();
-        init_repo(repo_dir.path());
-        let db_dir = tempfile::tempdir().unwrap();
-        let db_path = db_dir.path().join("agent.sqlite3");
-        let cli = GitCli::new(GitBinaryPolicy::Auto);
-
-        // --- Scenario A: Rollback interrupted restore to `pre-restore` ---
-        let (thread_a, turn_a, tx_a, pre_ref_a) = {
-            let provider = ScriptedCheckpointProvider::new();
-            let services =
-                open_test_services(&db_path, Arc::clone(&provider), CheckpointPolicy::default());
-            let thread_id =
-                create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
-            let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
-            let turn_id = Uuid::new_v4();
-            provider.on_turn(turn_id, |ws| {
-                fs::write(ws.join("base.txt"), "state-before-restore\n").unwrap();
-            });
-            services
-                .runtime
-                .send(thread_id, turn_id, "edit".into())
-                .await
-                .unwrap();
-            wait_for_checkpoint_event(&mut sub.events, turn_id).await;
-
-            // Capture a real `pre-restore` ref, corrupt disk mid-write, and leave tx in `applying` state.
-            let tx_id = Uuid::new_v4();
-            let pre_ref = pre_restore_ref_name(thread_id, tx_id);
-            let CaptureOutcome::Captured(pre_snap) = capture_checkpoint_snapshot(
-                &cli,
-                &test_capture_request(
-                    repo_dir.path().to_path_buf(),
-                    pre_ref.clone(),
-                    thread_id.to_string(),
-                ),
-                CaptureIndexPolicy::default(),
-            )
-            .unwrap() else {
-                panic!("expected captured pre-restore snapshot");
-            };
-            fs::write(repo_dir.path().join("base.txt"), "half-written-crash\n").unwrap();
-            services
-                .runtime
-                .insert_checkpoint_restore_tx(&StoredCheckpointRestoreTx {
-                    id: tx_id,
-                    thread_id,
-                    target_turn_id: turn_id,
-                    scope: CheckpointRestoreScope::Turn,
-                    execution_root: repo_dir.path().to_string_lossy().into_owned(),
-                    repo_root: pre_snap.repo_root.to_string_lossy().into_owned(),
-                    pre_restore_ref: pre_ref.clone(),
-                    pre_restore_commit: pre_snap.commit_oid,
-                    selected_paths: vec!["base.txt".into()],
-                    status: CheckpointRestoreTxStatus::Applying,
-                    error_code: None,
-                    error_message: None,
-                    started_at: now_epoch_millis(),
-                    finished_at: None,
-                })
-                .await
-                .unwrap();
-            (thread_id, turn_id, tx_id, pre_ref)
-        };
-
-        // Reopen RuntimeServices -> startup reconciliation settles `applying` -> `interrupted`.
-        let reopened = open_test_services(
-            &db_path,
-            ScriptedCheckpointProvider::new(),
-            CheckpointPolicy::default(),
-        );
-        let mut sub = reopened.runtime.subscribe(thread_a).await.unwrap();
-        let interrupted = sub
-            .snapshot
-            .interrupted_restore
-            .expect("snapshot must expose reconciled interrupted restore");
-        assert_eq!(interrupted.tx_id, tx_a);
-        assert!(interrupted.pre_restore_ref_available);
-
-        let blocked_preview = reopened
-            .checkpoints
-            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
-                thread_id: thread_a,
-                turn_id: turn_a,
-                scope: CheckpointRestoreScope::Turn,
-                unsaved_paths: Vec::new(),
-            })
-            .await
-            .unwrap();
-        assert!(!blocked_preview.can_apply);
-        assert_eq!(
-            blocked_preview.blocked_reason,
-            Some(CheckpointRestoreBlockedReason::InterruptedRestorePending)
-        );
-
-        let rb_result = reopened
-            .checkpoints
-            .rollback_interrupted_restore(thread_a, tx_a)
-            .await
-            .unwrap();
-        assert_eq!(rb_result.tx_id, tx_a);
-        assert_eq!(
-            fs::read_to_string(repo_dir.path().join("base.txt")).unwrap(),
-            "state-before-restore\n"
-        );
-        assert!(
-            resolve_checkpoint_ref(&cli, repo_dir.path(), &pre_ref_a)
-                .unwrap()
-                .is_none()
-        );
-        let cleared_evt = tokio::time::timeout(Duration::from_secs(5), sub.events.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(
-            cleared_evt.change,
-            ThreadChange::InterruptedRestoreUpdated { restore: None }
-        ));
-
-        // --- Scenario B: Dismiss interrupted restore keeps current disk as-is and deletes `pre-restore` ref ---
-        let tx_b = Uuid::new_v4();
-        let pre_ref_b = pre_restore_ref_name(thread_a, tx_b);
-        let CaptureOutcome::Captured(pre_snap_b) = capture_checkpoint_snapshot(
-            &cli,
-            &test_capture_request(
-                repo_dir.path().to_path_buf(),
-                pre_ref_b.clone(),
-                thread_a.to_string(),
-            ),
-            CaptureIndexPolicy::default(),
-        )
-        .unwrap() else {
-            panic!("expected captured pre-restore snapshot");
-        };
-        fs::write(
-            repo_dir.path().join("base.txt"),
-            "keep-this-current-state\n",
-        )
-        .unwrap();
-        reopened
-            .runtime
-            .insert_checkpoint_restore_tx(&StoredCheckpointRestoreTx {
-                id: tx_b,
-                thread_id: thread_a,
-                target_turn_id: turn_a,
-                scope: CheckpointRestoreScope::Turn,
-                execution_root: repo_dir.path().to_string_lossy().into_owned(),
-                repo_root: pre_snap_b.repo_root.to_string_lossy().into_owned(),
-                pre_restore_ref: pre_ref_b.clone(),
-                pre_restore_commit: pre_snap_b.commit_oid,
-                selected_paths: vec!["base.txt".into()],
-                status: CheckpointRestoreTxStatus::Interrupted,
-                error_code: Some("checkpoint_restore_interrupted".into()),
-                error_message: Some("simulated".into()),
-                started_at: now_epoch_millis(),
-                finished_at: Some(now_epoch_millis()),
-            })
-            .await
-            .unwrap();
-
-        reopened
-            .checkpoints
-            .dismiss_interrupted_restore(thread_a, tx_b)
-            .await
-            .unwrap();
-        assert_eq!(
-            fs::read_to_string(repo_dir.path().join("base.txt")).unwrap(),
-            "keep-this-current-state\n"
-        );
-        assert!(
-            resolve_checkpoint_ref(&cli, repo_dir.path(), &pre_ref_b)
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            reopened
-                .runtime
-                .snapshot(thread_a)
-                .await
-                .unwrap()
-                .interrupted_restore
-                .is_none()
-        );
     }
 
     /// Verifies an in-flight checkpoint restore populates `RuntimeExitSummary.active_checkpoint_restores`,
@@ -2444,7 +2247,6 @@ mod service_tests {
         let record = StoredTurnCheckpoint {
             turn_id,
             thread_id,
-            workspace_id: None,
             execution_root: repo_dir.path().to_string_lossy().into_owned(),
             repo_root: Some(before.repo_root.to_string_lossy().into_owned()),
             status: CheckpointStatus::Ready,

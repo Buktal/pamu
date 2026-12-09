@@ -14,7 +14,6 @@ export {
   getActiveCompactionTurn,
   getActiveStandardTurn,
   getActiveTurn,
-  getInterruptedRestore,
   hasActiveCompaction,
   hasActiveTurn,
   isTurnStatusActive,
@@ -35,7 +34,6 @@ export {
   type ThreadProjectionStoreState,
   type ThreadStreamTransport,
   threadProjectionStore,
-  useThreadInterruptedRestore,
   useThreadProjection,
   useTurnItemDetail,
 } from "./store";

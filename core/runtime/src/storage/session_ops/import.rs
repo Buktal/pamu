@@ -244,18 +244,19 @@ fn insert_imported_thread_row(
         })
         .transpose()?;
 
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO threads (
              id, workspace_id, workspace, worktree_path, worktree_branch,
              provider, executable_path, server_url, instance_id, instance_display_name,
              instance_accent_color, instance_config_snapshot, title, title_locked,
              native_session, forked_from_thread_id, forked_from_turn_id,
-             forked_from_turn_ordinal, imported_from_native, import_source_provider, import_history_truncated,
-             imported_at, context_usage_json, context_usage_pending, permission_mode,
+             forked_from_turn_ordinal, import_source_provider, import_history_truncated,
+             imported_at, context_used_tokens, context_max_tokens, context_usage_pending, permission_mode,
              model_id, reasoning_effort, created_at, updated_at
          )
-         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?)",
-        params![
+         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, NULL, NULL, 0, ?, ?, ?, ?, ?)",
+    )?
+    .execute(params![
             thread.id,
             resolved_workspace_id,
             resolved_workspace_str,
@@ -298,51 +299,50 @@ fn insert_imported_turns_in_tx(
         let started_at = imported.started_at.unwrap_or(now_ms);
         let completed_at = imported.completed_at.unwrap_or(started_at);
 
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO turns (
                  thread_id, id, kind, ordinal, instance_id, provider,
-                 prompt, response, status, permission_mode, attachments_json, references_json,
-                 error, failure_json, started_at, completed_at
+                 prompt, status, permission_mode, attachments_json, references_json,
+                 failure_json, started_at, completed_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)",
-            params![
-                thread.id,
-                turn_id,
-                TurnKind::Imported.as_str(),
-                ordinal,
-                thread.instance_id,
-                thread.provider.provider,
-                imported.prompt,
-                imported.response,
-                TurnStatus::Completed.as_str(),
-                thread.permission_mode.as_str(),
-                started_at,
-                completed_at,
-            ],
-        )?;
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)",
+        )?
+        .execute(params![
+            thread.id,
+            turn_id,
+            TurnKind::Imported.as_str(),
+            ordinal,
+            thread.instance_id,
+            thread.provider.provider,
+            imported.prompt,
+            TurnStatus::Completed.as_str(),
+            thread.permission_mode.as_str(),
+            started_at,
+            completed_at,
+        ])?;
 
         let items = build_imported_turn_items(turn_id, imported, started_at, completed_at);
         for (item_ordinal, item) in items.iter().enumerate() {
             let payload_json = serde_json::to_string(item)
                 .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO turn_items (
                      thread_id, turn_id, item_id, ordinal, kind, status,
                      payload_json, created_at, completed_at
                  )
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                params![
-                    thread.id,
-                    turn_id,
-                    item.id(),
-                    item_ordinal as i64,
-                    item.kind_str(),
-                    item.status_str(),
-                    payload_json,
-                    item.created_at(),
-                    item.completed_at(),
-                ],
-            )?;
+            )?
+            .execute(params![
+                thread.id,
+                turn_id,
+                item.id(),
+                item_ordinal as i64,
+                item.kind_str(),
+                item.status_str(),
+                payload_json,
+                item.created_at(),
+                item.completed_at(),
+            ])?;
         }
 
         upsert_turn_doc_index(tx, thread.id, turn_id, DOC_KIND_PROMPT, &imported.prompt)?;

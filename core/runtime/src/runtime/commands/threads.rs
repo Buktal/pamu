@@ -202,28 +202,11 @@ impl AgentRuntime {
 
     /// Returns a sequenced snapshot merging SQLite history with any live in-memory active turn state.
     pub async fn snapshot(&self, thread_id: Uuid) -> Result<ThreadSnapshot, RuntimeError> {
-        let (mut snapshot, interrupted_ref_probe) = {
+        let mut snapshot = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
-            let snapshot = state.snapshot(thread_id)?;
-            let probe = if snapshot.interrupted_restore.is_some() {
-                state
-                    .store
-                    .latest_interrupted_restore_for_thread(thread_id)?
-                    .map(|tx| (std::path::PathBuf::from(tx.repo_root), tx.pre_restore_ref))
-            } else {
-                None
-            };
-            (snapshot, probe)
+            state.snapshot(thread_id)?
         };
-        if let Some((repo_root, pre_restore_ref)) = interrupted_ref_probe
-            && let Some(hook) = self.checkpoint_lifecycle_hook()
-            && let Some(interrupted) = snapshot.interrupted_restore.as_mut()
-        {
-            interrupted.pre_restore_ref_available = hook
-                .is_pre_restore_ref_available(repo_root, pre_restore_ref)
-                .await;
-        }
         self.annotate_thread_instance_status(&mut snapshot.thread);
         Ok(snapshot)
     }
@@ -341,33 +324,17 @@ impl AgentRuntime {
 
     /// Subscribes to live sequenced thread events starting immediately after the returned snapshot.
     pub async fn subscribe(&self, thread_id: Uuid) -> Result<ThreadSubscription, RuntimeError> {
-        let (mut snapshot, events, interrupted_ref_probe) = {
+        let (mut snapshot, events) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
             let snapshot = state.snapshot(thread_id)?;
-            let probe = if snapshot.interrupted_restore.is_some() {
-                state
-                    .store
-                    .latest_interrupted_restore_for_thread(thread_id)?
-                    .map(|tx| (std::path::PathBuf::from(tx.repo_root), tx.pre_restore_ref))
-            } else {
-                None
-            };
             let events = state
                 .subscriptions
                 .entry(thread_id)
                 .or_insert_with(|| broadcast::channel(SUBSCRIPTION_BUFFER_CAPACITY).0)
                 .subscribe();
-            (snapshot, events, probe)
+            (snapshot, events)
         };
-        if let Some((repo_root, pre_restore_ref)) = interrupted_ref_probe
-            && let Some(hook) = self.checkpoint_lifecycle_hook()
-            && let Some(interrupted) = snapshot.interrupted_restore.as_mut()
-        {
-            interrupted.pre_restore_ref_available = hook
-                .is_pre_restore_ref_available(repo_root, pre_restore_ref)
-                .await;
-        }
         self.annotate_thread_instance_status(&mut snapshot.thread);
         Ok(ThreadSubscription { snapshot, events })
     }

@@ -5,6 +5,8 @@
 
 mod backup;
 mod checkpoints;
+#[cfg_attr(not(test), allow(dead_code))]
+mod drafts;
 mod extensions;
 mod history;
 mod migrations;
@@ -37,9 +39,9 @@ pub use self::backup::{
     resolve_managed_backup_path, sweep_orphan_backup_temps,
 };
 #[allow(dead_code, unused_imports)]
-pub(crate) use self::checkpoints::{
-    StoredCheckpointRef, StoredCheckpointRestoreTx, StoredTurnCheckpoint,
-};
+pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
+#[allow(dead_code, unused_imports)]
+pub use self::drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS, StoredComposerDraft};
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
 pub use self::migrations::{
     CURRENT_SCHEMA_VERSION, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
@@ -71,9 +73,8 @@ pub(crate) use self::workspaces::StoredWorkspace;
 
 use self::{
     migrations::{
-        apply_migrations, ensure_incremental_auto_vacuum, read_schema_version,
-        reconcile_interrupted_subagents, reconcile_interrupted_turns,
-        reconcile_unfinished_checkpoints,
+        apply_migrations, read_schema_version, reconcile_interrupted_subagents,
+        reconcile_interrupted_turns, reconcile_unfinished_checkpoints,
     },
     thread_records::{THREAD_SELECT, THREAD_TITLE_SQL, read_thread},
     turns::{TURN_COLUMNS, read_turn},
@@ -133,6 +134,12 @@ impl Store {
         let mut connection = Connection::open(path).map_err(|err| {
             classify_sqlite_open_error(&err, None, probe.available_bytes(data_dir))
         })?;
+        // Enforce bounded lock waiting before any metadata query or WAL switch touches disk.
+        connection
+            .execute_batch("PRAGMA busy_timeout = 5000;")
+            .map_err(|err| {
+                classify_sqlite_open_error(&err, None, probe.available_bytes(data_dir))
+            })?;
         let version = read_schema_version(&connection).map_err(|err| {
             classify_sqlite_open_error(&err, None, probe.available_bytes(data_dir))
         })?;
@@ -151,16 +158,7 @@ impl Store {
         let pre_migration_backup =
             prepare_pre_migration_backup(&connection, path, data_dir, version, probe)?;
 
-        connection
-            .execute_batch("PRAGMA foreign_keys = ON;")
-            .map_err(|err| {
-                classify_sqlite_open_error(
-                    &err,
-                    pre_migration_backup.clone(),
-                    probe.available_bytes(data_dir),
-                )
-            })?;
-        // Fresh databases set incremental auto-vacuum before creating tables so no post-migration VACUUM is needed.
+        // Fresh databases must set auto_vacuum = INCREMENTAL before any table or WAL frames exist.
         if version == 0 {
             connection
                 .execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")
@@ -172,6 +170,20 @@ impl Store {
                     )
                 })?;
         }
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA synchronous = NORMAL;
+                 PRAGMA foreign_keys = ON;
+                 PRAGMA temp_store = MEMORY;",
+            )
+            .map_err(|err| {
+                classify_sqlite_open_error(
+                    &err,
+                    pre_migration_backup.clone(),
+                    probe.available_bytes(data_dir),
+                )
+            })?;
 
         let reconciled = run_open_migrations_and_reconcile(
             &mut connection,
@@ -180,16 +192,6 @@ impl Store {
             probe.available_bytes(data_dir),
         )?;
 
-        // Existing databases upgraded from pre-v4 schemas run one VACUUM outside a transaction to activate INCREMENTAL mode.
-        if version < CURRENT_SCHEMA_VERSION {
-            ensure_incremental_auto_vacuum(&connection).map_err(|err| {
-                classify_migration_sqlite_error(
-                    &err,
-                    pre_migration_backup.clone(),
-                    probe.available_bytes(data_dir),
-                )
-            })?;
-        }
         Ok((
             Self {
                 connection,
@@ -203,6 +205,11 @@ impl Store {
     /// after runtime shutdown before cold database replacement or pre-uninstall cleanup.
     pub fn open_in_memory() -> Result<Self, RuntimeError> {
         let connection = Connection::open_in_memory()?;
+        connection.execute_batch(
+            "PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;",
+        )?;
         Ok(Self {
             connection,
             write_tx_count: 0,
@@ -262,16 +269,21 @@ impl Store {
     }
 }
 
+impl Drop for Store {
+    /// Refreshes SQLite planner statistics cleanly before closing the exclusive write connection.
+    fn drop(&mut self) {
+        let _ = self.connection.execute_batch("PRAGMA optimize;");
+    }
+}
+
 /// Updates `threads.seq` monotonically without disturbing conversation recency timestamps.
 pub(super) fn advance_thread_seq_preserving_recency(
     tx: &Transaction<'_>,
     thread_id: Uuid,
     seq: i64,
 ) -> Result<(), rusqlite::Error> {
-    tx.execute(
-        "UPDATE threads SET seq = MAX(seq, ?) WHERE id = ?",
-        params![seq, thread_id],
-    )?;
+    let mut stmt = tx.prepare_cached("UPDATE threads SET seq = MAX(seq, ?) WHERE id = ?")?;
+    stmt.execute(params![seq, thread_id])?;
     Ok(())
 }
 
@@ -282,14 +294,17 @@ pub(super) fn advance_thread_seq(
     seq: i64,
     now_ms: i64,
 ) -> Result<(), rusqlite::Error> {
-    tx.execute(
-        "UPDATE threads SET seq = MAX(seq, ?), updated_at = ? WHERE id = ?",
-        params![seq, now_ms, thread_id],
-    )?;
-    tx.execute(
-        "UPDATE workspaces SET last_opened_at = ? WHERE id = (SELECT workspace_id FROM threads WHERE id = ?)",
-        params![now_ms, thread_id],
-    )?;
+    {
+        let mut stmt =
+            tx.prepare_cached("UPDATE threads SET seq = MAX(seq, ?), updated_at = ? WHERE id = ?")?;
+        stmt.execute(params![seq, now_ms, thread_id])?;
+    }
+    {
+        let mut stmt = tx.prepare_cached(
+            "UPDATE workspaces SET last_opened_at = ? WHERE id = (SELECT workspace_id FROM threads WHERE id = ?)",
+        )?;
+        stmt.execute(params![now_ms, thread_id])?;
+    }
     Ok(())
 }
 

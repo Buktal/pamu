@@ -24,7 +24,7 @@ use super::{
 /// Shared SQL expression computing a thread's display title with first-prompt fallback.
 pub(super) const THREAD_TITLE_SQL: &str = "COALESCE(
     t.title,
-    (SELECT substr(prompt, 1, 80) FROM turns WHERE thread_id = t.id ORDER BY rowid LIMIT 1)
+    (SELECT substr(prompt, 1, 80) FROM turns WHERE thread_id = t.id ORDER BY ordinal ASC, id ASC LIMIT 1)
 )";
 
 /// Shared SQL expression mirroring `idx_threads_worktree_path_norm` for indexed worktree reverse lookups.
@@ -36,13 +36,14 @@ END";
 pub(super) const THREAD_SELECT: &str = "SELECT t.id, t.workspace_id, t.workspace, t.worktree_path, t.worktree_branch,
      t.provider, t.executable_path, t.native_session,
      t.forked_from_thread_id, t.forked_from_turn_id, t.forked_from_turn_ordinal,
-     t.imported_from_native, t.import_source_provider, t.import_history_truncated, t.imported_at, t.context_usage_json, t.context_usage_pending,
+     t.import_source_provider, t.import_history_truncated, t.imported_at,
+     t.context_used_tokens, t.context_max_tokens, t.context_usage_pending,
      t.server_url, t.instance_id, t.instance_display_name, t.instance_accent_color, t.instance_config_snapshot,
      t.permission_mode, t.model_id, t.reasoning_effort,
      t.title_locked, t.pinned_at, t.archived_at, t.created_at, t.updated_at,
      COALESCE(
          t.title,
-         (SELECT substr(prompt, 1, 80) FROM turns WHERE thread_id = t.id ORDER BY rowid LIMIT 1)
+         (SELECT substr(prompt, 1, 80) FROM turns WHERE thread_id = t.id ORDER BY ordinal ASC, id ASC LIMIT 1)
      ) AS title
   FROM threads t";
 
@@ -97,64 +98,68 @@ impl Store {
                 ))
             })
             .transpose()?;
-        let context_usage_json = thread
+        let context_used_tokens = thread
             .context_usage
             .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        tx.execute(
+            .map(|usage| usage.used_tokens.min(i64::MAX as u64) as i64);
+        let context_max_tokens = thread
+            .context_usage
+            .as_ref()
+            .and_then(|usage| usage.max_tokens)
+            .map(|max| max.min(i64::MAX as u64) as i64);
+        tx.prepare_cached(
             "INSERT INTO threads (
                  id, workspace_id, workspace, worktree_path, worktree_branch,
                  provider, executable_path, server_url, instance_id, instance_display_name,
                  instance_accent_color, instance_config_snapshot, title, title_locked,
                  native_session, forked_from_thread_id, forked_from_turn_id,
-                 forked_from_turn_ordinal, imported_from_native, import_source_provider, import_history_truncated, imported_at, context_usage_json,
-                 context_usage_pending, permission_mode, model_id, reasoning_effort, created_at, updated_at
+                 forked_from_turn_ordinal, import_source_provider, import_history_truncated, imported_at,
+                 context_used_tokens, context_max_tokens, context_usage_pending,
+                 permission_mode, model_id, reasoning_effort, created_at, updated_at
              )
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                thread.id,
-                thread.workspace_id,
-                thread
-                    .workspace
+        )?
+        .execute(params![
+            thread.id,
+            thread.workspace_id,
+            thread
+                .workspace
+                .to_str()
+                .ok_or(RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath))?,
+            worktree_path_str,
+            thread.worktree_branch,
+            thread.provider.provider,
+            thread
+                .provider
+                .executable_path
+                .as_deref()
+                .map(|path| path
                     .to_str()
-                    .ok_or(RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath))?,
-                worktree_path_str,
-                thread.worktree_branch,
-                thread.provider.provider,
-                thread
-                    .provider
-                    .executable_path
-                    .as_deref()
-                    .map(|path| path
-                        .to_str()
-                        .ok_or(RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath)))
-                    .transpose()?,
-                thread.provider.server_url,
-                thread.instance_id,
-                thread.instance_display_name,
-                thread.instance_accent_color.map(ProviderAccentColor::as_str),
-                sanitized_snapshot,
-                thread.title,
-                thread.title_locked as i64,
-                thread.native_session,
-                thread.forked_from_thread_id,
-                thread.forked_from_turn_id,
-                thread.forked_from_turn_ordinal.map(i64::from),
-                thread.imported_from_native as i64,
-                thread.import_source_provider,
-                thread.import_history_truncated as i64,
-                thread.imported_at,
-                context_usage_json,
-                thread.context_usage_pending as i64,
-                thread.permission_mode.as_str(),
-                thread.model_id,
-                thread.reasoning_effort,
-                now_ms,
-                thread.updated_at,
-            ],
-        )?;
+                    .ok_or(RuntimeError::Core(crate::error::RuntimeCoreError::InvalidPath)))
+                .transpose()?,
+            thread.provider.server_url,
+            thread.instance_id,
+            thread.instance_display_name,
+            thread.instance_accent_color.map(ProviderAccentColor::as_str),
+            sanitized_snapshot,
+            thread.title,
+            thread.title_locked as i64,
+            thread.native_session,
+            thread.forked_from_thread_id,
+            thread.forked_from_turn_id,
+            thread.forked_from_turn_ordinal.map(i64::from),
+            thread.import_source_provider,
+            thread.import_history_truncated as i64,
+            thread.imported_at,
+            context_used_tokens,
+            context_max_tokens,
+            thread.context_usage_pending as i64,
+            thread.permission_mode.as_str(),
+            thread.model_id,
+            thread.reasoning_effort,
+            now_ms,
+            thread.updated_at,
+        ])?;
         tx.commit()?;
         self.record_write_tx();
         Ok(())
@@ -175,7 +180,7 @@ impl Store {
              WHERE {WORKTREE_PATH_NORM_SQL} = ?
              ORDER BY t.updated_at DESC, t.rowid DESC"
         );
-        let mut stmt = self.connection.prepare(&sql)?;
+        let mut stmt = self.connection.prepare_cached(&sql)?;
         let candidates: Vec<Thread> = stmt
             .query_map([lookup_key], read_thread)?
             .collect::<Result<_, _>>()?;
@@ -266,10 +271,10 @@ impl Store {
 
     /// Lists all active (non-archived) threads ordered pinned-first (most recently pinned first), then by recency.
     pub fn list_threads(&self) -> Result<Vec<Thread>, RuntimeError> {
-        let mut statement = self.connection.prepare(&format!(
+        let mut statement = self.connection.prepare_cached(&format!(
             "{THREAD_SELECT}
              WHERE t.archived_at IS NULL
-             ORDER BY (t.pinned_at IS NOT NULL) DESC, t.pinned_at DESC, t.updated_at DESC, t.rowid DESC"
+             ORDER BY (t.pinned_at IS NOT NULL) DESC, t.pinned_at DESC, t.updated_at DESC, t.id DESC"
         ))?;
         Ok(statement
             .query_map([], read_thread)?
@@ -279,8 +284,8 @@ impl Store {
     /// Loads a single persisted thread by identifier.
     pub fn thread(&self, id: Uuid) -> Result<Thread, RuntimeError> {
         let sql = format!("{THREAD_SELECT} WHERE t.id = ?");
-        self.connection
-            .query_row(&sql, [id], read_thread)
+        let mut stmt = self.connection.prepare_cached(&sql)?;
+        stmt.query_row([id], read_thread)
             .optional()?
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ThreadNotFound,
@@ -289,10 +294,10 @@ impl Store {
 
     /// Reads the persisted monotonic sequence number for a thread.
     pub fn thread_seq(&self, id: Uuid) -> Result<i64, RuntimeError> {
-        self.connection
-            .query_row("SELECT seq FROM threads WHERE id = ?", [id], |row| {
-                row.get(0)
-            })
+        let mut stmt = self
+            .connection
+            .prepare_cached("SELECT seq FROM threads WHERE id = ?")?;
+        stmt.query_row([id], |row| row.get(0))
             .optional()?
             .ok_or(RuntimeError::Core(
                 crate::error::RuntimeCoreError::ThreadNotFound,
@@ -362,9 +367,13 @@ pub(super) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
     let driver_config = row
         .get::<_, Option<String>>("instance_config_snapshot")?
         .and_then(|json| serde_json::from_str::<ProviderDriverConfig>(&json).ok());
-    let context_usage = row
-        .get::<_, Option<String>>("context_usage_json")?
-        .and_then(|json| serde_json::from_str::<ContextUsage>(&json).ok());
+    let imported_at: Option<i64> = row.get("imported_at")?;
+    let context_used_tokens: Option<i64> = row.get("context_used_tokens")?;
+    let context_max_tokens: Option<i64> = row.get("context_max_tokens")?;
+    let context_usage = context_used_tokens.map(|used| ContextUsage {
+        used_tokens: used.max(0) as u64,
+        max_tokens: context_max_tokens.map(|max| max.max(0) as u64),
+    });
     Ok(Thread {
         id: row.get("id")?,
         workspace_id: row.get("workspace_id")?,
@@ -399,10 +408,10 @@ pub(super) fn read_thread(row: &Row<'_>) -> rusqlite::Result<Thread> {
         forked_from_turn_ordinal: row
             .get::<_, Option<i64>>("forked_from_turn_ordinal")?
             .map(|value| value.max(0) as u32),
-        imported_from_native: row.get::<_, i64>("imported_from_native")? != 0,
+        imported_from_native: imported_at.is_some(),
         import_source_provider: row.get("import_source_provider")?,
         import_history_truncated: row.get::<_, i64>("import_history_truncated")? != 0,
-        imported_at: row.get("imported_at")?,
+        imported_at,
         context_usage,
         context_usage_pending: row.get::<_, i64>("context_usage_pending")? != 0,
         permission_mode,

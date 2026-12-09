@@ -7,9 +7,7 @@
 //!    conflict overwrite, and TOCTOU rejection).
 //! 2. Cumulative multi-turn restore and `HEAD` reflog attribution filtering (`git pull` /
 //!    `git checkout` / `git merge` upstream imports excluded).
-//! 3. Crash reconciliation (`applying -> interrupted`) with both `rollback_interrupted_restore`
-//!    and `dismiss_interrupted_restore`, plus real mid-way write failure automatic `pre-restore`
-//!    rollback without test-only hooks.
+//! 3. Real mid-way write failure triggering automatic `pre-restore` rollback without test-only hooks.
 //! 4. Capacity & timeout ceilings: baseline timeout (`skipped_timeout` non-blocking), 64/65
 //!    per-thread FIFO pruning, exact 8 MiB / 8 MiB + 1 B diff truncation, 16/17 per-repo
 //!    scratch capture index LRU eviction, and 500/501 changed files summary truncation with
@@ -40,10 +38,9 @@ use pamu_agent_runtime::{
     StaticManagedWorktreeRoots,
     checkpoints::{
         CheckpointDiffMode, CheckpointDiffRequest, CheckpointFileChangeKind,
-        CheckpointRestoreBlockedReason, CheckpointRestoreFileClassification,
-        CheckpointRestoreScope, CheckpointStatus, PreviewCheckpointRestoreRequest,
-        RestoreCheckpointRequest, TurnCheckpointSummary, after_ref_name, before_ref_name,
-        pre_restore_ref_name, thread_ref_prefix,
+        CheckpointRestoreFileClassification, CheckpointRestoreScope, CheckpointStatus,
+        PreviewCheckpointRestoreRequest, RestoreCheckpointRequest, TurnCheckpointSummary,
+        after_ref_name, before_ref_name, thread_ref_prefix,
     },
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
@@ -55,7 +52,6 @@ use pamu_provider_api::{
     ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
     SessionContext,
 };
-use rusqlite::{Connection, params};
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
@@ -351,79 +347,6 @@ fn list_hidden_refs(repo: &Path, prefix: &str) -> Vec<String> {
         .filter(|line| !line.is_empty())
         .map(ToOwned::to_owned)
         .collect()
-}
-
-/// Captures the live working tree of `repo` into a detached hidden Git ref without touching user state.
-fn create_hidden_snapshot_ref(repo: &Path, ref_name: &str) -> String {
-    let tmp_index = repo
-        .join(".git")
-        .join(format!("test-idx-{}", Uuid::new_v4()));
-    let head = run_git(repo, &["rev-parse", "HEAD"]);
-    let env_idx = tmp_index.to_string_lossy().into_owned();
-
-    let run_with_idx = |args: &[&str]| -> String {
-        let output = Command::new("git")
-            .current_dir(repo)
-            .args(args)
-            .env("GIT_INDEX_FILE", &env_idx)
-            .env("GIT_AUTHOR_NAME", "Pamu Checkpoint")
-            .env("GIT_AUTHOR_EMAIL", "checkpoint@pamu.local")
-            .env("GIT_COMMITTER_NAME", "Pamu Checkpoint")
-            .env("GIT_COMMITTER_EMAIL", "checkpoint@pamu.local")
-            .output()
-            .expect("spawn git");
-        assert!(
-            output.status.success(),
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
-    };
-
-    run_with_idx(&["read-tree", &head]);
-    run_with_idx(&["add", "-A"]);
-    let tree = run_with_idx(&["write-tree"]);
-    let commit = run_with_idx(&["commit-tree", &tree, "-p", &head, "-m", "pre-restore"]);
-    let _ = fs::remove_file(&tmp_index);
-    run_git(repo, &["update-ref", "--no-deref", ref_name, &commit]);
-    commit
-}
-
-/// Inserts a synthetic `checkpoint_restore_txs` row with `status = 'applying'` into a closed SQLite DB
-/// to simulate a hard process crash mid-restore.
-#[allow(clippy::too_many_arguments)]
-fn seed_applying_restore_tx(
-    db_path: &Path,
-    tx_id: Uuid,
-    thread_id: Uuid,
-    target_turn_id: Uuid,
-    repo_root: &Path,
-    pre_restore_ref: &str,
-    pre_restore_commit: &str,
-    selected_paths: &[&str],
-) {
-    let conn = Connection::open(db_path).unwrap();
-    let root_str = repo_root.to_string_lossy().into_owned();
-    let paths_json = serde_json::to_string(selected_paths).unwrap();
-    conn.execute(
-        "INSERT INTO checkpoint_restore_txs (
-             id, thread_id, target_turn_id, scope, execution_root, repo_root,
-             pre_restore_ref, pre_restore_commit, selected_paths_json,
-             status, error_code, error_message, started_at, finished_at
-         ) VALUES (?, ?, ?, 'turn', ?, ?, ?, ?, ?, 'applying', NULL, NULL, 1700000000000, NULL)",
-        params![
-            tx_id,
-            thread_id,
-            target_turn_id,
-            &root_str,
-            &root_str,
-            pre_restore_ref,
-            pre_restore_commit,
-            paths_json,
-        ],
-    )
-    .unwrap();
 }
 
 /// Counts subdirectory entries directly inside `dir` (returns 0 if `dir` does not exist).
@@ -842,8 +765,9 @@ async fn cumulative_restore_and_head_movement_attribution() {
 
 /// Verifies crash recovery (`applying -> interrupted`) with both rollback and dismiss resolutions,
 /// plus automatic `pre-restore` rollback when a real OS-level mid-way delete failure occurs.
+/// 3. Real mid-way OS write/delete failure triggers automatic `pre-restore` rollback and ref cleanup.
 #[tokio::test]
-async fn interrupted_restore_crash_recovery_rollback_dismiss_and_midway_failure() {
+async fn midway_restore_failure_triggers_automatic_pre_restore_rollback() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     let db_path = dir.path().join("agent.sqlite3");
@@ -860,132 +784,7 @@ async fn interrupted_restore_crash_recovery_rollback_dismiss_and_midway_failure(
         .await
         .unwrap();
 
-    let (turn_id, cp) = run_turn_and_wait_checkpoint(&services, &adapter, thread.id, |ws, _| {
-        fs::write(ws.join("a.txt"), "a-v1\n").unwrap();
-        fs::write(ws.join("b.txt"), "b-created\n").unwrap();
-    })
-    .await;
-    assert_eq!(cp.status, CheckpointStatus::Ready);
-
-    // Part A: Simulate crash leaving `applying` tx + valid `pre-restore` ref + half-restored disk.
-    let tx_rollback = Uuid::new_v4();
-    let pre_ref_1 = pre_restore_ref_name(thread.id, tx_rollback);
-    let pre_commit_1 = create_hidden_snapshot_ref(&repo, &pre_ref_1);
-    // Simulate half-applied restore on disk (`a.txt` already overwritten to v0 while `b.txt` remains).
-    fs::write(repo.join("a.txt"), "a-v0\n").unwrap();
-    drop(services);
-
-    seed_applying_restore_tx(
-        &db_path,
-        tx_rollback,
-        thread.id,
-        turn_id,
-        &repo,
-        &pre_ref_1,
-        &pre_commit_1,
-        &["a.txt", "b.txt"],
-    );
-
-    // Reopen RuntimeServices -> startup reconciliation converts `applying` to `interrupted`.
-    let services = open_services(&db_path, &adapter, CheckpointPolicy::default());
-    let snap = services.runtime.snapshot(thread.id).await.unwrap();
-    let interrupted = snap
-        .interrupted_restore
-        .expect("reconciled interrupted_restore must surface on ThreadSnapshot");
-    assert_eq!(interrupted.tx_id, tx_rollback);
-    assert!(interrupted.pre_restore_ref_available);
-
-    // Restore previews are blocked while an interrupted restore is pending.
-    let blocked_preview = services
-        .checkpoints
-        .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
-            thread_id: thread.id,
-            turn_id,
-            scope: CheckpointRestoreScope::Turn,
-            unsaved_paths: Vec::new(),
-        })
-        .await
-        .unwrap();
-    assert!(!blocked_preview.can_apply);
-    assert_eq!(
-        blocked_preview.blocked_reason,
-        Some(CheckpointRestoreBlockedReason::InterruptedRestorePending)
-    );
-
-    // Rollback restores exact pre-restore disk contents (`a-v1` + `b-created`) and deletes `pre-restore` ref.
-    let rb = services
-        .checkpoints
-        .rollback_interrupted_restore(thread.id, tx_rollback)
-        .await
-        .unwrap();
-    assert_eq!(rb.tx_id, tx_rollback);
-    assert_eq!(fs::read_to_string(repo.join("a.txt")).unwrap(), "a-v1\n");
-    assert_eq!(
-        fs::read_to_string(repo.join("b.txt")).unwrap(),
-        "b-created\n"
-    );
-    assert!(list_hidden_refs(&repo, &pre_ref_1).is_empty());
-    assert!(
-        services
-            .runtime
-            .snapshot(thread.id)
-            .await
-            .unwrap()
-            .interrupted_restore
-            .is_none()
-    );
-
-    // Part B: Crash reconciliation + `dismiss_interrupted_restore` preserves disk and cleans `pre-restore` ref.
-    let tx_dismiss = Uuid::new_v4();
-    let pre_ref_2 = pre_restore_ref_name(thread.id, tx_dismiss);
-    let pre_commit_2 = create_hidden_snapshot_ref(&repo, &pre_ref_2);
-    fs::write(repo.join("a.txt"), "kept-on-disk-after-dismiss\n").unwrap();
-    drop(services);
-
-    seed_applying_restore_tx(
-        &db_path,
-        tx_dismiss,
-        thread.id,
-        turn_id,
-        &repo,
-        &pre_ref_2,
-        &pre_commit_2,
-        &["a.txt"],
-    );
-
-    let services = open_services(&db_path, &adapter, CheckpointPolicy::default());
-    assert_eq!(
-        services
-            .runtime
-            .snapshot(thread.id)
-            .await
-            .unwrap()
-            .interrupted_restore
-            .unwrap()
-            .tx_id,
-        tx_dismiss
-    );
-    services
-        .checkpoints
-        .dismiss_interrupted_restore(thread.id, tx_dismiss)
-        .await
-        .unwrap();
-    assert_eq!(
-        fs::read_to_string(repo.join("a.txt")).unwrap(),
-        "kept-on-disk-after-dismiss\n"
-    );
-    assert!(list_hidden_refs(&repo, &pre_ref_2).is_empty());
-    assert!(
-        services
-            .runtime
-            .snapshot(thread.id)
-            .await
-            .unwrap()
-            .interrupted_restore
-            .is_none()
-    );
-
-    // Part C: Real mid-way OS write/delete failure triggers automatic `pre-restore` rollback.
+    // Real mid-way OS write/delete failure triggers automatic `pre-restore` rollback.
     let (turn_midway, _) = run_turn_and_wait_checkpoint(&services, &adapter, thread.id, |ws, _| {
         fs::write(ws.join("a.txt"), "a-v2-before-midway-fail\n").unwrap();
         fs::create_dir_all(ws.join("locked_dir")).unwrap();
@@ -1054,22 +853,13 @@ async fn interrupted_restore_crash_recovery_rollback_dismiss_and_midway_failure(
         "a-v2-before-midway-fail\n"
     );
     assert!(locked_file.exists());
-    // No lingering `pre-restore` refs or pending interrupted restore banner after clean rollback.
+    // No lingering `pre-restore` refs after clean rollback.
     assert!(
         list_hidden_refs(
             &repo,
             &format!("{}pre-restore/", thread_ref_prefix(thread.id))
         )
         .is_empty()
-    );
-    assert!(
-        services
-            .runtime
-            .snapshot(thread.id)
-            .await
-            .unwrap()
-            .interrupted_restore
-            .is_none()
     );
 }
 

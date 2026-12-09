@@ -5,116 +5,17 @@
 
 use std::{
     fs,
-    path::Path,
     time::{Duration, SystemTime},
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION, DatabaseBackupReason, DiskSpaceProbe,
-    MAX_BACKUP_COUNT, MIGRATION_FREE_SPACE_MARGIN_BYTES, ORPHAN_TEMP_MAX_AGE, RuntimeError,
-    StorageError, StorageFailureKind, SystemDiskSpaceProbe, backups_dir_for_data_dir,
-    database_footprint_bytes, list_managed_backups, prune_backups, quarantine_database_files,
-    replace_database_from_snapshot, required_migration_free_bytes, sweep_orphan_backup_temps,
+    AgentRuntime, BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION, DatabaseBackupReason,
+    MAX_BACKUP_COUNT, ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind,
+    SystemDiskSpaceProbe, backups_dir_for_data_dir, list_managed_backups, prune_backups,
+    quarantine_database_files, replace_database_from_snapshot, sweep_orphan_backup_temps,
     validate_restore_snapshot,
 };
 use rusqlite::Connection;
-
-struct FixedSpaceProbe(Option<u64>);
-
-impl DiskSpaceProbe for FixedSpaceProbe {
-    fn available_bytes(&self, _path: &Path) -> Option<u64> {
-        self.0
-    }
-}
-
-/// Seeds a minimal valid v1 Pamu database so opening it triggers a real schema upgrade (`v1 -> CURRENT`).
-fn seed_v1_database(path: &Path) {
-    let conn = Connection::open(path).unwrap();
-    conn.execute_batch(
-        r#"
-        CREATE TABLE threads (
-            id BLOB PRIMARY KEY NOT NULL,
-            workspace TEXT NOT NULL,
-            provider TEXT NOT NULL,
-            executable_path TEXT,
-            native_session TEXT,
-            seq INTEGER NOT NULL DEFAULT 0,
-            server_url TEXT
-        );
-        CREATE TABLE turns (
-            thread_id BLOB NOT NULL REFERENCES threads(id),
-            id BLOB NOT NULL,
-            prompt TEXT NOT NULL,
-            response TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL,
-            error TEXT,
-            PRIMARY KEY (thread_id, id)
-        );
-        PRAGMA user_version = 1;
-        "#,
-    )
-    .unwrap();
-}
-
-/// Verifies normal old-DB upgrade creates a verified pre-migration snapshot and preserves data.
-#[tokio::test]
-async fn normal_old_database_upgrade_creates_pre_migration_backup() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("agent.sqlite3");
-    seed_v1_database(&db_path);
-
-    let runtime = AgentRuntime::open(&db_path, []).unwrap();
-    let backups = list_managed_backups(dir.path());
-    assert_eq!(backups.len(), 1);
-    assert_eq!(backups[0].reason, DatabaseBackupReason::PreMigration);
-    assert_eq!(backups[0].schema_version, Some(1));
-
-    // Pre-migration backup must pass full restore validation.
-    let backup_path = backups_dir_for_data_dir(dir.path()).join(&backups[0].filename);
-    let validated = validate_restore_snapshot(&backup_path).unwrap();
-    assert_eq!(validated.schema_version, 1);
-
-    let _ = runtime.shutdown().await;
-}
-
-/// Verifies at-limit free space (`2 * footprint + 32 MiB`) passes while `required - 1 B` refuses
-/// upgrade as `StorageFailureKind::DiskFull` without mutating `agent.sqlite3`.
-#[test]
-fn disk_full_precheck_boundary_at_limit_and_over_limit() {
-    let dir = tempfile::tempdir().unwrap();
-    let db_path = dir.path().join("agent.sqlite3");
-    seed_v1_database(&db_path);
-    let before = fs::read(&db_path).unwrap();
-    let footprint = database_footprint_bytes(&db_path);
-    let required = required_migration_free_bytes(&db_path);
-    assert_eq!(
-        required,
-        footprint
-            .saturating_mul(2)
-            .saturating_add(MIGRATION_FREE_SPACE_MARGIN_BYTES)
-    );
-
-    // Over-limit (1 byte short of required): must refuse upgrade cleanly without modifying DB.
-    let err = AgentRuntime::open_with_probe(&db_path, [], &FixedSpaceProbe(Some(required - 1)))
-        .err()
-        .expect("expected DiskFull open failure when 1 byte short");
-    match err {
-        RuntimeError::Storage(StorageError::OpenFailed(failure)) => {
-            assert_eq!(failure.kind, StorageFailureKind::DiskFull);
-            assert_eq!(failure.required_bytes, Some(required));
-            assert_eq!(failure.available_bytes, Some(required - 1));
-        }
-        other => panic!("expected StorageError::OpenFailed(DiskFull), got {other:?}"),
-    }
-    assert_eq!(fs::read(&db_path).unwrap(), before);
-    assert!(list_managed_backups(dir.path()).is_empty());
-
-    // At-limit (exact required bytes): must succeed and produce the pre-migration backup.
-    let runtime = AgentRuntime::open_with_probe(&db_path, [], &FixedSpaceProbe(Some(required)))
-        .expect("exact required free bytes must allow upgrade");
-    assert_eq!(list_managed_backups(dir.path()).len(), 1);
-    drop(runtime);
-}
 
 /// Verifies corrupt DB quarantine + cold replacement after `release_storage_handles()` restores
 /// exact workspace data cleanly on Windows (zero file-lock conflicts) and keeps a pre-restore backup.
@@ -238,7 +139,7 @@ async fn retention_bounds_invalid_snapshots_and_disk_full_events() {
     assert!(validate_restore_snapshot(&v0_path).is_err());
 
     let future_path = dir.path().join("future.sqlite3");
-    seed_v1_database(&future_path);
+    drop(AgentRuntime::open(&future_path, []).unwrap());
     {
         let conn = Connection::open(&future_path).unwrap();
         conn.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION + 5)

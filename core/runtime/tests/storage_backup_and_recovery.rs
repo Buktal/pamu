@@ -10,110 +10,21 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    BACKUP_TEMP_PREFIX, CommandFailureCode, DatabaseBackupReason, DiskSpaceProbe, MAX_BACKUP_COUNT,
-    MAX_BACKUP_TOTAL_BYTES, MIGRATION_FREE_SPACE_MARGIN_BYTES, ORPHAN_TEMP_MAX_AGE, RuntimeError,
-    StorageError, StorageFailureKind, SystemDiskSpaceProbe, backups_dir_for_data_dir,
-    create_database_snapshot_from_conn, create_managed_backup_from_conn, delete_managed_backup,
-    list_managed_backups, prune_backups, quarantine_database_files, replace_database_from_snapshot,
-    required_migration_free_bytes, sweep_orphan_backup_temps, validate_restore_snapshot,
+    BACKUP_TEMP_PREFIX, CommandFailureCode, DatabaseBackupReason, MAX_BACKUP_COUNT,
+    MAX_BACKUP_TOTAL_BYTES, ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind,
+    SystemDiskSpaceProbe, backups_dir_for_data_dir, create_database_snapshot_from_conn,
+    create_managed_backup_from_conn, delete_managed_backup, list_managed_backups, prune_backups,
+    quarantine_database_files, replace_database_from_snapshot, sweep_orphan_backup_temps,
+    validate_restore_snapshot,
 };
 use rusqlite::Connection;
 use tempfile::tempdir;
-
-/// Fixed disk-space probe returning a caller-controlled byte count for deterministic precheck tests.
-struct FixedDiskSpaceProbe(Option<u64>);
-
-impl DiskSpaceProbe for FixedDiskSpaceProbe {
-    /// Returns the configured synthetic available disk bytes.
-    fn available_bytes(&self, _path: &Path) -> Option<u64> {
-        self.0
-    }
-}
-
-/// Seeds a minimal valid v1 Pamu database so opening it exercises the pre-migration backup path.
-fn seed_v1_database(path: &Path) {
-    let conn = Connection::open(path).expect("open v1 db");
-    conn.execute_batch(
-        "CREATE TABLE threads (
-             id BLOB PRIMARY KEY NOT NULL,
-             workspace TEXT NOT NULL,
-             provider TEXT NOT NULL,
-             executable_path TEXT,
-             native_session TEXT,
-             seq INTEGER NOT NULL DEFAULT 0,
-             server_url TEXT
-         );
-         CREATE TABLE turns (
-             thread_id BLOB NOT NULL REFERENCES threads(id),
-             id BLOB NOT NULL,
-             prompt TEXT NOT NULL,
-             response TEXT NOT NULL DEFAULT '',
-             status TEXT NOT NULL,
-             error TEXT,
-             PRIMARY KEY (thread_id, id)
-         );
-         PRAGMA user_version = 1;",
-    )
-    .expect("seed v1 schema");
-}
 
 /// Seeds a valid current-version database by opening `AgentRuntime` once and closing it.
 fn seed_current_database(path: &Path) {
     let rt = pamu_agent_runtime::AgentRuntime::open(path, std::iter::empty())
         .expect("open fresh runtime");
     drop(rt);
-}
-
-#[test]
-fn pre_migration_creates_verified_backup_before_upgrading_old_database() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("agent.sqlite3");
-    seed_v1_database(&db_path);
-
-    let rt = pamu_agent_runtime::AgentRuntime::open(&db_path, std::iter::empty())
-        .expect("upgrade v1 database");
-    drop(rt);
-
-    let backups = list_managed_backups(dir.path());
-    assert_eq!(backups.len(), 1);
-    assert_eq!(backups[0].reason, DatabaseBackupReason::PreMigration);
-    assert_eq!(backups[0].schema_version, Some(1));
-    assert!(backups[0].filename.starts_with("pre-migration-v1-to-v"));
-
-    let backup_path = backups_dir_for_data_dir(dir.path()).join(&backups[0].filename);
-    let validated = validate_restore_snapshot(&backup_path).expect("pre-migration backup valid");
-    assert_eq!(validated.schema_version, 1);
-}
-
-#[test]
-fn disk_full_precheck_blocks_migration_without_modifying_original_database() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("agent.sqlite3");
-    seed_v1_database(&db_path);
-    let original_bytes = fs::read(&db_path).expect("read original v1 db");
-
-    let required = required_migration_free_bytes(&db_path);
-    assert!(required >= MIGRATION_FREE_SPACE_MARGIN_BYTES);
-    let low_probe = FixedDiskSpaceProbe(Some(required.saturating_sub(1)));
-
-    let err =
-        pamu_agent_runtime::AgentRuntime::open_with_probe(&db_path, std::iter::empty(), &low_probe)
-            .err()
-            .expect("low disk space must block migration");
-    assert_eq!(err.code(), CommandFailureCode::DiskFull);
-    match err {
-        RuntimeError::Storage(StorageError::OpenFailed(failure)) => {
-            assert_eq!(failure.kind, StorageFailureKind::DiskFull);
-            assert_eq!(failure.required_bytes, Some(required));
-            assert_eq!(failure.available_bytes, Some(required.saturating_sub(1)));
-            assert!(failure.pre_migration_backup.is_none());
-        }
-        other => panic!("expected OpenFailed(DiskFull), got {other:?}"),
-    }
-
-    // Original database MUST remain byte-for-byte untouched.
-    assert_eq!(fs::read(&db_path).expect("re-read db"), original_bytes);
-    assert!(list_managed_backups(dir.path()).is_empty());
 }
 
 #[test]

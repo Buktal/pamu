@@ -159,7 +159,6 @@ describe("CommandFailure single-point decoder and type guards", () => {
       "checkpoint_conflict_confirmation_required",
       "checkpoint_restore_blocked",
       "checkpoint_restore_failed",
-      "checkpoint_interrupted_restore_missing",
       "compaction_unsupported",
       "compaction_empty_thread",
       "compaction_already_queued",

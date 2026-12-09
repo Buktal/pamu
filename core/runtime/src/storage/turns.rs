@@ -26,7 +26,7 @@ use super::{
 };
 
 /// Shared SQL column list selecting all persisted `Turn` columns from `turns`.
-pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider, model_id, prompt, response, status, permission_mode, attachments_json, references_json, error, started_at, completed_at, failure_json";
+pub(super) const TURN_COLUMNS: &str = "id, kind, ordinal, instance_id, provider, model_id, prompt, status, permission_mode, attachments_json, references_json, started_at, completed_at, failure_json";
 
 /// Batched turn state persisted atomically on item boundaries, periodic checkpoints, and turn settlement.
 pub(crate) struct TurnCheckpoint<'a> {
@@ -50,25 +50,23 @@ pub(crate) struct FullThreadExportRecord {
 impl Store {
     /// Loads the latest persisted thread-level execution plan, if any.
     pub fn thread_plan(&self, thread_id: Uuid) -> Result<Option<ExecutionPlan>, RuntimeError> {
-        self.connection
-            .query_row(
-                "SELECT explanation, steps_json, updated_at FROM thread_plans WHERE thread_id = ?",
-                [thread_id],
-                |row| {
-                    let explanation: Option<String> = row.get(0)?;
-                    let steps_json: String = row.get(1)?;
-                    let updated_at: i64 = row.get(2)?;
-                    let steps: Vec<PlanStep> = serde_json::from_str(&steps_json)
-                        .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
-                    Ok(ExecutionPlan {
-                        explanation,
-                        steps,
-                        updated_at,
-                    })
-                },
-            )
-            .optional()
-            .map_err(Into::into)
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT explanation, steps_json, updated_at FROM thread_plans WHERE thread_id = ?",
+        )?;
+        stmt.query_row([thread_id], |row| {
+            let explanation: Option<String> = row.get(0)?;
+            let steps_json: String = row.get(1)?;
+            let updated_at: i64 = row.get(2)?;
+            let steps: Vec<PlanStep> = serde_json::from_str(&steps_json)
+                .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
+            Ok(ExecutionPlan {
+                explanation,
+                steps,
+                updated_at,
+            })
+        })
+        .optional()
+        .map_err(Into::into)
     }
 
     /// Loads a thread, its execution plan, and every persisted turn/item in chronological order
@@ -80,7 +78,7 @@ impl Store {
         let thread = self.thread(thread_id)?;
         let plan = self.thread_plan(thread_id)?;
 
-        let mut item_stmt = self.connection.prepare(
+        let mut item_stmt = self.connection.prepare_cached(
             "SELECT turn_id, payload_json
              FROM turn_items
              WHERE thread_id = ?
@@ -99,11 +97,11 @@ impl Store {
             items_by_turn.entry(turn_id).or_default().push(item);
         }
 
-        let mut turn_stmt = self.connection.prepare(&format!(
+        let mut turn_stmt = self.connection.prepare_cached(&format!(
             "SELECT {TURN_COLUMNS}
              FROM turns
              WHERE thread_id = ?
-             ORDER BY rowid ASC"
+             ORDER BY ordinal ASC, id ASC"
         ))?;
         let raw_turns = turn_stmt
             .query_map([thread_id], read_turn)?
@@ -130,9 +128,9 @@ impl Store {
     /// Reads an individual persisted turn by thread and turn identifiers.
     pub fn turn(&self, thread_id: Uuid, turn_id: Uuid) -> Result<Option<Turn>, RuntimeError> {
         let sql = format!("SELECT {TURN_COLUMNS} FROM turns WHERE thread_id = ? AND id = ?");
-        Ok(self
-            .connection
-            .query_row(&sql, params![thread_id, turn_id], read_turn)
+        let mut stmt = self.connection.prepare_cached(&sql)?;
+        Ok(stmt
+            .query_row(params![thread_id, turn_id], read_turn)
             .optional()?)
     }
 
@@ -143,13 +141,11 @@ impl Store {
         turn_id: Uuid,
         item_id: &str,
     ) -> Result<Option<TurnItemDetail>, RuntimeError> {
-        let payload_json: Option<String> = self
-            .connection
-            .query_row(
-                "SELECT payload_json FROM turn_items WHERE thread_id = ? AND turn_id = ? AND item_id = ?",
-                params![thread_id, turn_id, item_id],
-                |row| row.get(0),
-            )
+        let mut stmt = self.connection.prepare_cached(
+            "SELECT payload_json FROM turn_items WHERE thread_id = ? AND turn_id = ? AND item_id = ?",
+        )?;
+        let payload_json: Option<String> = stmt
+            .query_row(params![thread_id, turn_id, item_id], |row| row.get(0))
             .optional()?;
         let Some(json) = payload_json else {
             return Ok(None);
@@ -184,42 +180,39 @@ impl Store {
         let ordinal: i64 = if turn.ordinal > 0 {
             i64::from(turn.ordinal)
         } else {
-            let max_ordinal: i64 = tx.query_row(
-                "SELECT COALESCE(MAX(ordinal), 0) FROM turns WHERE thread_id = ?",
-                [thread_id],
-                |row| row.get(0),
-            )?;
+            let max_ordinal: i64 = tx
+                .prepare_cached("SELECT COALESCE(MAX(ordinal), 0) FROM turns WHERE thread_id = ?")?
+                .query_row([thread_id], |row| row.get(0))?;
             max_ordinal + 1
         };
         let (fallback_instance, fallback_provider): (Option<String>, Option<String>) = tx
-            .query_row(
+            .prepare_cached(
                 "SELECT COALESCE(instance_id, provider), provider FROM threads WHERE id = ?",
-                [thread_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+            )?
+            .query_row([thread_id], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()?
             .unwrap_or((None, None));
         let instance_id = turn.instance_id.as_deref().or(fallback_instance.as_deref());
         let provider = turn.provider.as_deref().or(fallback_provider.as_deref());
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO turns (thread_id, id, kind, ordinal, instance_id, provider, model_id, prompt, status, permission_mode, attachments_json, references_json, started_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                thread_id,
-                turn.id,
-                turn.kind.as_str(),
-                ordinal,
-                instance_id,
-                provider,
-                turn.model_id,
-                turn.prompt,
-                turn.status.as_str(),
-                turn.permission_mode.as_str(),
-                attachments_json,
-                references_json,
-                turn.started_at,
-            ],
-        )?;
+        )?
+        .execute(params![
+            thread_id,
+            turn.id,
+            turn.kind.as_str(),
+            ordinal,
+            instance_id,
+            provider,
+            turn.model_id,
+            turn.prompt,
+            turn.status.as_str(),
+            turn.permission_mode.as_str(),
+            attachments_json,
+            references_json,
+            turn.started_at,
+        ])?;
         let auto_title = if turn.prompt.trim().is_empty() {
             turn.attachments
                 .first()
@@ -229,10 +222,11 @@ impl Store {
             derive_auto_title(&turn.prompt)
         };
         if !auto_title.is_empty() {
-            let auto_titled = tx.execute(
-                "UPDATE threads SET title = ? WHERE id = ? AND title_locked = 0 AND title IS NULL",
-                params![&auto_title, thread_id],
-            )?;
+            let auto_titled = tx
+                .prepare_cached(
+                    "UPDATE threads SET title = ? WHERE id = ? AND title_locked = 0 AND title IS NULL",
+                )?
+                .execute(params![&auto_title, thread_id])?;
             if auto_titled > 0 {
                 upsert_title_index(&tx, thread_id, Some(&auto_title))?;
             }
@@ -244,7 +238,7 @@ impl Store {
         Ok(())
     }
 
-    /// Atomically persists a turn checkpoint (response, status, failure, dirty items, optional plan, and seq).
+    /// Atomically persists a turn checkpoint (status, failure, dirty items, optional plan, and seq).
     pub fn persist_turn_checkpoint(
         &mut self,
         thread_id: Uuid,
@@ -253,28 +247,33 @@ impl Store {
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
         let tx = self.connection.transaction()?;
-        let failure_json = checkpoint
-            .failure
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        tx.execute(
+        let failure_json = match checkpoint.failure {
+            Some(detail) => Some(
+                serde_json::to_string(detail)
+                    .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?,
+            ),
+            None if checkpoint.status == TurnStatus::Interrupted => checkpoint
+                .error
+                .filter(|reason| !reason.trim().is_empty())
+                .map(super::migrations::interrupted_failure_detail_json)
+                .transpose()?,
+            None => None,
+        };
+        tx.prepare_cached(
             "UPDATE turns
-             SET response = ?, status = ?, error = ?, failure_json = ?, completed_at = ?
+             SET status = ?, failure_json = ?, completed_at = ?
              WHERE thread_id = ? AND id = ?",
-            params![
-                checkpoint.response,
-                checkpoint.status.as_str(),
-                checkpoint.error,
-                failure_json,
-                checkpoint.completed_at,
-                thread_id,
-                checkpoint.turn_id,
-            ],
-        )?;
+        )?
+        .execute(params![
+            checkpoint.status.as_str(),
+            failure_json,
+            checkpoint.completed_at,
+            thread_id,
+            checkpoint.turn_id,
+        ])?;
 
         if !checkpoint.items.is_empty() {
-            let mut stmt = tx.prepare(
+            let mut stmt = tx.prepare_cached(
                 "INSERT INTO turn_items (thread_id, turn_id, item_id, ordinal, kind, status, payload_json, created_at, completed_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET
@@ -305,15 +304,20 @@ impl Store {
         if let Some(plan) = checkpoint.plan {
             let steps_json = serde_json::to_string(&plan.steps)
                 .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO thread_plans (thread_id, explanation, steps_json, updated_at)
                  VALUES (?, ?, ?, ?)
                  ON CONFLICT(thread_id) DO UPDATE SET
                      explanation = excluded.explanation,
                      steps_json = excluded.steps_json,
                      updated_at = excluded.updated_at",
-                params![thread_id, plan.explanation, steps_json, plan.updated_at],
-            )?;
+            )?
+            .execute(params![
+                thread_id,
+                plan.explanation,
+                steps_json,
+                plan.updated_at
+            ])?;
         }
 
         let assistant_text = extract_assistant_text_for_turn(
@@ -358,11 +362,10 @@ impl Store {
     ) -> Result<Option<TurnItem>, RuntimeError> {
         let payload_json: Option<String> = self
             .connection
-            .query_row(
+            .prepare_cached(
                 "SELECT payload_json FROM turn_items WHERE thread_id = ? AND turn_id = ? AND item_id = ?",
-                params![thread_id, turn_id, item_id],
-                |row| row.get(0),
-            )
+            )?
+            .query_row(params![thread_id, turn_id, item_id], |row| row.get(0))
             .optional()?;
         payload_json
             .map(|json| {
@@ -390,26 +393,25 @@ impl Store {
     ) -> Result<(), RuntimeError> {
         let tx = self.connection.transaction()?;
         let existing_ordinal: Option<i64> = tx
-            .query_row(
+            .prepare_cached(
                 "SELECT ordinal FROM turn_items WHERE thread_id = ? AND turn_id = ? AND item_id = ?",
-                params![thread_id, turn_id, item.id()],
-                |row| row.get(0),
-            )
+            )?
+            .query_row(params![thread_id, turn_id, item.id()], |row| row.get(0))
             .optional()?;
         let ordinal = match existing_ordinal {
             Some(ord) => ord,
             None => {
-                let max_ord: Option<i64> = tx.query_row(
-                    "SELECT MAX(ordinal) FROM turn_items WHERE thread_id = ? AND turn_id = ?",
-                    params![thread_id, turn_id],
-                    |row| row.get(0),
-                )?;
+                let max_ord: Option<i64> = tx
+                    .prepare_cached(
+                        "SELECT MAX(ordinal) FROM turn_items WHERE thread_id = ? AND turn_id = ?",
+                    )?
+                    .query_row(params![thread_id, turn_id], |row| row.get(0))?;
                 max_ord.map_or(0, |v| v + 1)
             }
         };
         let payload_json = serde_json::to_string(item)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO turn_items (thread_id, turn_id, item_id, ordinal, kind, status, payload_json, created_at, completed_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(thread_id, turn_id, item_id) DO UPDATE SET
@@ -419,7 +421,8 @@ impl Store {
                  payload_json = excluded.payload_json,
                  created_at = excluded.created_at,
                  completed_at = excluded.completed_at",
-            params![
+        )?
+        .execute(params![
                 thread_id,
                 turn_id,
                 item.id(),
@@ -470,6 +473,18 @@ pub(super) fn read_turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
                 .map_err(|_| rusqlite::types::FromSqlError::InvalidType)
         })
         .transpose()?;
+    let parsed_status =
+        TurnStatus::parse(&status).ok_or(rusqlite::types::FromSqlError::InvalidType)?;
+    let (error, failure) = match parsed_status {
+        TurnStatus::Failed => (
+            failure.as_ref().map(|detail| {
+                crate::diagnostics::numbered_message(&detail.summary, detail.error_id)
+            }),
+            failure,
+        ),
+        TurnStatus::Interrupted => (failure.map(|detail| detail.summary), None),
+        _ => (None, failure),
+    };
     Ok(Turn {
         id: row.get("id")?,
         kind,
@@ -478,13 +493,13 @@ pub(super) fn read_turn(row: &Row<'_>) -> rusqlite::Result<Turn> {
         provider: row.get("provider")?,
         model_id: row.get("model_id")?,
         prompt: row.get("prompt")?,
-        response: row.get("response")?,
-        status: TurnStatus::parse(&status).ok_or(rusqlite::types::FromSqlError::InvalidType)?,
+        response: String::new(),
+        status: parsed_status,
         permission_mode,
         attachments,
         references,
         queue: None,
-        error: row.get("error")?,
+        error,
         items: Vec::new(),
         failure,
         checkpoint: None,

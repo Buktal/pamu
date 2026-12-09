@@ -224,12 +224,6 @@ describe("resolveCheckpointRestoreAvailability", () => {
         expectedReason: "restore_in_progress",
       },
       {
-        name: "interrupted restore pending",
-        checkpoint: makeCheckpoint(),
-        context: { hasInterruptedRestore: true },
-        expectedReason: "interrupted_restore_pending",
-      },
-      {
         name: "pending interaction",
         checkpoint: makeCheckpoint(),
         context: { hasPendingInteraction: true },

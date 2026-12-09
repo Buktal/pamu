@@ -5,7 +5,6 @@
  */
 import {
   AUTO_THREAD_TITLE_MAX_CHARS,
-  type InterruptedCheckpointRestore,
   type StreamMessage,
   type ThreadChange,
   type ThreadHistoryPage,
@@ -174,13 +173,6 @@ export function hasActiveCompaction(snapshot: ThreadSnapshot | null): boolean {
 // Checks whether a snapshot currently has any non-terminal turn in progress.
 export function hasActiveTurn(snapshot: ThreadSnapshot | null): boolean {
   return getActiveTurn(snapshot) !== null;
-}
-
-// Returns the unresolved interrupted checkpoint restore transaction for a thread snapshot, or null when clear.
-export function getInterruptedRestore(
-  snapshot: ThreadSnapshot | null,
-): InterruptedCheckpointRestore | null {
-  return snapshot?.interruptedRestore ?? null;
 }
 
 // Reconciles an incoming latest-page snapshot against already-loaded older pages without creating gaps or preserving stale data.
@@ -706,8 +698,6 @@ function applyThreadChange(
       };
     case "capabilitiesUpdated":
       return { ...current, seq: nextSeq, capabilities: change.capabilities };
-    case "interruptedRestoreUpdated":
-      return { ...current, seq: nextSeq, interruptedRestore: change.restore };
     case "contextUsageUpdated":
       return {
         ...current,

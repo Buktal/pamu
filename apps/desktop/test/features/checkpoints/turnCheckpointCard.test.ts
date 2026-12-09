@@ -346,11 +346,6 @@ describe("TurnCheckpointCard", () => {
         reason: "worktree_unavailable",
         expectedSnippet: "Worktree 缺失",
       },
-      {
-        context: { hasInterruptedRestore: true },
-        reason: "interrupted_restore_pending",
-        expectedSnippet: "中断恢复横幅",
-      },
     ];
 
     for (const item of blockedContexts) {

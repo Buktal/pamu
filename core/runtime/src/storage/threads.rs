@@ -11,7 +11,7 @@ use crate::{
 
 use super::{
     Store, THREAD_SELECT, advance_thread_seq_preserving_recency, read_thread,
-    search_index::{delete_thread_index, upsert_title_index},
+    search_index::upsert_title_index,
 };
 
 /// Maximum accepted Unicode scalar character count for a user-supplied thread title.
@@ -29,16 +29,12 @@ const MAX_VACUUM_BATCHES_PER_DELETE: usize = 8;
 /// Maximum number of incremental vacuum batches run immediately after a batch deletion.
 const MAX_VACUUM_BATCHES_PER_BATCH_DELETE: usize = 64;
 
-/// SQLite `PRAGMA auto_vacuum` numeric value representing `INCREMENTAL` mode.
-pub(super) const SQLITE_AUTO_VACUUM_INCREMENTAL: i64 = 2;
-
-/// Removes one thread's FTS5 index entries, turn items, plans, turns, and thread row inside an open transaction.
+/// Removes one thread's FTS5 index entries (trigger `trg_thread_search_docs_ad`) and cascades its child rows.
 fn delete_thread_rows_in_tx(tx: &Transaction<'_>, thread_id: Uuid) -> Result<(), rusqlite::Error> {
-    delete_thread_index(tx, thread_id)?;
-    tx.execute("DELETE FROM turn_items WHERE thread_id = ?", [thread_id])?;
-    tx.execute("DELETE FROM thread_plans WHERE thread_id = ?", [thread_id])?;
-    tx.execute("DELETE FROM turns WHERE thread_id = ?", [thread_id])?;
-    tx.execute("DELETE FROM threads WHERE id = ?", [thread_id])?;
+    tx.prepare_cached("DELETE FROM thread_search_docs WHERE thread_id = ?")?
+        .execute([thread_id])?;
+    tx.prepare_cached("DELETE FROM threads WHERE id = ?")?
+        .execute([thread_id])?;
     Ok(())
 }
 
@@ -237,12 +233,12 @@ impl Store {
             let sql = format!(
                 "{THREAD_SELECT} WHERE t.archived_at IS NOT NULL AND t.workspace_id = ? {order_by}"
             );
-            let mut stmt = self.connection.prepare(&sql)?;
+            let mut stmt = self.connection.prepare_cached(&sql)?;
             stmt.query_map([workspace_id], read_thread)?
                 .collect::<Result<_, _>>()?
         } else {
             let sql = format!("{THREAD_SELECT} WHERE t.archived_at IS NOT NULL {order_by}");
-            let mut stmt = self.connection.prepare(&sql)?;
+            let mut stmt = self.connection.prepare_cached(&sql)?;
             stmt.query_map([], read_thread)?.collect::<Result<_, _>>()?
         };
 

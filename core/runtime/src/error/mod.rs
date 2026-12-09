@@ -492,8 +492,6 @@ pub enum CheckpointError {
     RestoreFailed(String),
     #[error("工作区检查点操作超时：{0}")]
     Timeout(String),
-    #[error("找不到对应的中断恢复事务或恢复前快照已失效")]
-    InterruptedRestoreMissing,
 }
 
 impl CheckpointError {
@@ -510,9 +508,6 @@ impl CheckpointError {
             Self::RestoreFailed(_) | Self::Timeout(_) => {
                 CommandFailureCode::CheckpointRestoreFailed
             }
-            Self::InterruptedRestoreMissing => {
-                CommandFailureCode::CheckpointInterruptedRestoreMissing
-            }
         }
     }
 
@@ -528,7 +523,6 @@ impl CheckpointError {
             Self::RestoreBlocked => "当前执行根目录忙碌或受阻，暂不可恢复检查点",
             Self::RestoreFailed(_) => "工作区检查点恢复失败",
             Self::Timeout(_) => "工作区检查点操作超时",
-            Self::InterruptedRestoreMissing => "中断恢复事务不存在或快照已失效",
         }
     }
 }
@@ -536,8 +530,6 @@ impl CheckpointError {
 /// Failure variants owned by pull request delivery, review/check queries, and thread linking.
 #[derive(Debug, thiserror::Error)]
 pub enum PullRequestError {
-    #[error("Thread has reached the limit of 16 open linked pull requests")]
-    ThreadPullRequestLimitReached,
     #[error("Pull request integration is not supported for this remote host")]
     UnsupportedHost,
     #[error("GitHub CLI (gh) is not installed on this machine")]
@@ -562,9 +554,6 @@ impl PullRequestError {
     /// Maps this pull request error exhaustively to its stable `CommandFailureCode`.
     pub const fn code(&self) -> CommandFailureCode {
         match self {
-            Self::ThreadPullRequestLimitReached => {
-                CommandFailureCode::ThreadPullRequestLimitReached
-            }
             Self::UnsupportedHost => CommandFailureCode::PullRequestUnsupportedHost,
             Self::GhNotInstalled => CommandFailureCode::PullRequestGhNotInstalled,
             Self::GhUnauthenticated => CommandFailureCode::PullRequestGhUnauthenticated,
@@ -580,9 +569,6 @@ impl PullRequestError {
     /// Returns a controlled static English summary dropping dynamic paths and subprocess diagnostics.
     pub const fn summary(&self) -> &'static str {
         match self {
-            Self::ThreadPullRequestLimitReached => {
-                "Thread has reached the limit of 16 open linked pull requests"
-            }
             Self::UnsupportedHost => "Pull request integration is not supported for this host",
             Self::GhNotInstalled => "GitHub CLI (gh) is not installed",
             Self::GhUnauthenticated => "GitHub CLI (gh) is not authenticated for this host",

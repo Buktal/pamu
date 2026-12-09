@@ -47,8 +47,6 @@ export const checkpointsLocale = defineLocaleBundle({
       disabledWorktreeUnavailable:
         "该会话关联的受管 Worktree 缺失，请先重建或定位后再恢复。",
       disabledRestoreInProgress: "正在执行检查点恢复，请等待当前恢复完成。",
-      disabledInterruptedRestorePending:
-        "检测到未收口的中断恢复事务，请先处理顶部中断恢复横幅。",
       disabledPendingInteraction: "当前会话有待审批或待回复的交互，请先处理。",
       disabledTurnQueued: "当前会话有排队等待执行的轮次，暂不可恢复。",
       disabledTurnActive:
@@ -134,23 +132,6 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreConfirmAction: "确认恢复（{{count}}）",
       restoreConfirmActionEmpty: "确认恢复",
       restoreSubmittingAction: "正在恢复…",
-      interruptedBannerTitle: "上次工作区文件恢复在完成前中断",
-      interruptedBannerDescription:
-        "检测到未完成的文件恢复事务，涉及 {{count}} 个文件。建议先回退到恢复前状态，或确认保留当前工作区文件。",
-      interruptedBannerDescriptionOne:
-        "检测到未完成的文件恢复事务，涉及 1 个文件。建议先回退到恢复前状态，或确认保留当前工作区文件。",
-      interruptedBannerMoreFiles: "等共 {{count}} 个文件",
-      interruptedBannerPreRestoreUnavailable:
-        "恢复前快照引用已不可用，无法自动回退；你可以检查当前工作区并手动清除此提示。",
-      interruptedRollbackAction: "回退到恢复前状态",
-      interruptedRollingBackAction: "正在回退…",
-      interruptedDismissAction: "保持当前工作区并清除提示",
-      interruptedDismissConfirmTitle: "确认保留当前工作区并清除提示？",
-      interruptedDismissConfirmDescription:
-        "清除后将保留当前磁盘文件现状，并清理该次中断事务的恢复前快照，后续无法再一键回退。",
-      interruptedDismissConfirmAction: "确认保留并清除",
-      interruptedDismissingAction: "正在清除…",
-      interruptedActionErrorTitle: "处理中断恢复事务失败",
     },
   },
   "en-US": {
@@ -205,8 +186,6 @@ export const checkpointsLocale = defineLocaleBundle({
         "The managed worktree for this thread is missing. Rebuild it before restoring.",
       disabledRestoreInProgress:
         "A checkpoint restore is already in progress. Wait for it to finish.",
-      disabledInterruptedRestorePending:
-        "Resolve the interrupted restore banner at the top of this thread before starting another restore.",
       disabledPendingInteraction:
         "Resolve the pending approval or question in this thread before restoring.",
       disabledTurnQueued:
@@ -309,25 +288,6 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreConfirmAction: "Restore ({{count}})",
       restoreConfirmActionEmpty: "Restore",
       restoreSubmittingAction: "Restoring…",
-      interruptedBannerTitle:
-        "A previous workspace restore was interrupted before completion",
-      interruptedBannerDescription:
-        "An incomplete checkpoint restore affecting {{count}} files was detected. Roll back to the pre-restore state or confirm keeping the current workspace.",
-      interruptedBannerDescriptionOne:
-        "An incomplete checkpoint restore affecting 1 file was detected. Roll back to the pre-restore state or confirm keeping the current workspace.",
-      interruptedBannerMoreFiles: "+{{count}} more",
-      interruptedBannerPreRestoreUnavailable:
-        "The pre-restore snapshot is no longer available for automatic rollback. Inspect your workspace and dismiss this notice when ready.",
-      interruptedRollbackAction: "Roll back to pre-restore state",
-      interruptedRollingBackAction: "Rolling back…",
-      interruptedDismissAction: "Keep current workspace & dismiss",
-      interruptedDismissConfirmTitle:
-        "Keep current workspace and dismiss notice?",
-      interruptedDismissConfirmDescription:
-        "Your current disk files will remain untouched and the interrupted transaction's pre-restore snapshot will be cleaned up so one-click rollback will no longer be available.",
-      interruptedDismissConfirmAction: "Keep workspace & dismiss",
-      interruptedDismissingAction: "Dismissing…",
-      interruptedActionErrorTitle: "Could not resolve interrupted restore",
     },
   },
 });

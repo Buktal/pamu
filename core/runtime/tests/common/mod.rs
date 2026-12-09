@@ -98,12 +98,19 @@ pub fn seed_completed_turns_in_db(
             row.get(0)
         })
         .unwrap();
+    let base_ordinal: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(ordinal), 0) FROM turns WHERE thread_id = ?",
+            [thread_id],
+            |row| row.get(0),
+        )
+        .unwrap();
     let mut turn_ids = Vec::with_capacity(count);
     let tx = conn.transaction().unwrap();
     {
         let mut insert_turn = tx
             .prepare(
-                "INSERT INTO turns (thread_id, id, prompt, response, status, started_at, completed_at)
+                "INSERT INTO turns (thread_id, id, ordinal, prompt, status, started_at, completed_at)
                  VALUES (?, ?, ?, ?, 'completed', ?, ?)",
             )
             .unwrap();
@@ -115,6 +122,7 @@ pub fn seed_completed_turns_in_db(
             .unwrap();
         for index in 0..count {
             let turn_id = Uuid::new_v4();
+            let ordinal = base_ordinal + 1 + (index as i64);
             let (prompt, response) = payload_factory(index);
             let started_at = 1_700_000_000_000_i64 + (index as i64) * 1000;
             let completed_at = started_at + 500;
@@ -123,8 +131,8 @@ pub fn seed_completed_turns_in_db(
                 .execute(params![
                     thread_id,
                     turn_id,
+                    ordinal,
                     &prompt,
-                    &response,
                     started_at,
                     completed_at
                 ])

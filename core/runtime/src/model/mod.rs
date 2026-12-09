@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::checkpoints::{InterruptedCheckpointRestore, TurnCheckpointSummary};
+use crate::checkpoints::TurnCheckpointSummary;
 use crate::session_ops::{CompactionStatus, ContextHandoffStrategy, TurnKind};
 use crate::worktrees::{
     ExclusiveWorktreeDeletePreview, RemoveManagedWorktreeResult, ThreadWorktreeStrategy,
@@ -110,6 +110,15 @@ pub struct Workspace {
     pub git_branch: Option<String>,
     #[ts(type = "number")]
     pub last_opened_at: i64,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub default_instance_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub default_model_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub default_permission_mode: Option<PermissionMode>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]
@@ -546,9 +555,6 @@ pub struct ThreadSnapshot {
     pub plan: Option<ExecutionPlan>,
     #[serde(default)]
     pub capabilities: Option<ProviderCapabilities>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub interrupted_restore: Option<InterruptedCheckpointRestore>,
     pub older_cursor: Option<String>,
     pub has_more_history: bool,
     #[ts(type = "number")]
@@ -646,9 +652,6 @@ pub enum ThreadChange {
     TurnCheckpointUpdated {
         turn_id: Uuid,
         checkpoint: Option<Box<TurnCheckpointSummary>>,
-    },
-    InterruptedRestoreUpdated {
-        restore: Option<InterruptedCheckpointRestore>,
     },
     ContextUsageUpdated {
         usage: Option<ContextUsage>,

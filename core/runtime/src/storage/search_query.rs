@@ -378,7 +378,7 @@ impl Store {
              ORDER BY f.rowid DESC
              LIMIT ?3"
         );
-        let mut stmt = self.connection.prepare(&sql)?;
+        let mut stmt = self.connection.prepare_cached(&sql)?;
         let mut candidates: Vec<CandidateDocRow> = stmt
             .query_map(
                 params![match_expr, workspace_id, fetch_limit],
@@ -436,7 +436,7 @@ impl Store {
              ORDER BY t.updated_at DESC, t.rowid DESC
              LIMIT ?2"
         );
-        let mut stmt = self.connection.prepare(&sql)?;
+        let mut stmt = self.connection.prepare_cached(&sql)?;
         let mut rows: Vec<ActiveTitleRow> = stmt
             .query_map(params![workspace_id, fetch_limit], |row| {
                 Ok(ActiveTitleRow {
@@ -482,7 +482,7 @@ impl Store {
              ORDER BY d.doc_id DESC
              LIMIT ?2"
         );
-        let mut stmt = self.connection.prepare(&sql)?;
+        let mut stmt = self.connection.prepare_cached(&sql)?;
         let mut rows: Vec<CandidateDocRow> = stmt
             .query_map(params![workspace_id, fetch_limit], read_candidate_doc_row)?
             .collect::<Result<_, _>>()?;
@@ -623,34 +623,28 @@ impl Store {
         doc_kind: &str,
     ) -> Result<Option<(String, i64)>, RuntimeError> {
         if doc_kind == DOC_KIND_PROMPT {
-            let found: Option<(String, i64)> = self
-                .connection
-                .query_row(
-                    "SELECT prompt, started_at FROM turns WHERE thread_id = ? AND id = ?",
-                    params![thread_id, turn_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
+            let mut stmt = self.connection.prepare_cached(
+                "SELECT prompt, started_at FROM turns WHERE thread_id = ? AND id = ?",
+            )?;
+            let found: Option<(String, i64)> = stmt
+                .query_row(params![thread_id, turn_id], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })
                 .optional()?;
             return Ok(found);
         }
 
-        let found: Option<(String, i64)> = self
+        let mut stmt = self
             .connection
-            .query_row(
-                "SELECT response, started_at FROM turns WHERE thread_id = ? AND id = ?",
-                params![thread_id, turn_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+            .prepare_cached("SELECT started_at FROM turns WHERE thread_id = ? AND id = ?")?;
+        let started_at: Option<i64> = stmt
+            .query_row(params![thread_id, turn_id], |row| row.get(0))
             .optional()?;
-        let Some((fallback_response, started_at)) = found else {
+        let Some(started_at) = started_at else {
             return Ok(None);
         };
-        let assistant_text = extract_assistant_text_for_turn(
-            &self.connection,
-            thread_id,
-            turn_id,
-            &fallback_response,
-        )?;
+        let assistant_text =
+            extract_assistant_text_for_turn(&self.connection, thread_id, turn_id, "")?;
         Ok(Some((assistant_text, started_at)))
     }
 }

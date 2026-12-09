@@ -108,7 +108,6 @@ import type {
   RestoreCheckpointRequest,
   RestoreCheckpointResult,
   RevokeWorkspaceExtensionTrustRequest,
-  RollbackInterruptedRestoreResult,
   RuntimeDiskFullStatus,
   RuntimeExitSummary,
   RuntimeStatusSnapshot,
@@ -398,14 +397,6 @@ export interface AgentTransport {
   restoreCheckpoint(
     request: RestoreCheckpointRequest,
   ): Promise<RestoreCheckpointResult>;
-  rollbackInterruptedRestore(params: {
-    threadId: string;
-    txId: string;
-  }): Promise<RollbackInterruptedRestoreResult>;
-  dismissInterruptedRestore(params: {
-    threadId: string;
-    txId: string;
-  }): Promise<void>;
   createTerminal(input: CreateTerminalInput): Promise<TerminalSessionInfo>;
   listTerminals(
     workspaceId?: string | null,

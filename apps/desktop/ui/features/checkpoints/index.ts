@@ -73,16 +73,6 @@ export {
   syncWorkbenchAfterCheckpointMutation,
 } from "./checkpointWorkbenchSync";
 export {
-  executeInterruptedRestoreDismiss,
-  executeInterruptedRestoreRollback,
-  type InterruptedRestoreActionDeps,
-  type InterruptedRestoreActionOutcome,
-  InterruptedRestoreBanner,
-  type InterruptedRestoreBannerProps,
-  InterruptedRestoreBannerView,
-  type InterruptedRestoreBannerViewProps,
-} from "./InterruptedRestoreBanner";
-export {
   TurnCheckpointCard,
   type TurnCheckpointCardProps,
 } from "./TurnCheckpointCard";

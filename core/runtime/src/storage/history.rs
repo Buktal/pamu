@@ -26,7 +26,7 @@ pub const HISTORY_PAGE_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// Maximum accepted byte length for an opaque pagination cursor string.
 const MAX_HISTORY_CURSOR_LEN: usize = 128;
 
-/// Prefix identifying version-1 opaque history cursors (`v1:<rowid>:<turn_uuid>`).
+/// Prefix identifying version-1 opaque history cursors (`v1:<ordinal>:<turn_uuid>`).
 const HISTORY_CURSOR_PREFIX: &str = "v1:";
 
 /// Configurable dual upper bounds for history page selection.
@@ -47,16 +47,16 @@ impl Default for HistoryPagePolicy {
     }
 }
 
-/// Decoded components of an opaque version-1 history cursor.
+/// Decoded components of an opaque version-1 history cursor backed by `(ordinal, id)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HistoryCursor {
-    rowid: i64,
+    ordinal: i64,
     turn_id: Uuid,
 }
 
-/// Encodes a turn's SQLite rowid and UUID into a stable opaque cursor string.
-fn encode_history_cursor(rowid: i64, turn_id: Uuid) -> String {
-    format!("{HISTORY_CURSOR_PREFIX}{rowid}:{turn_id}")
+/// Encodes a turn's ordinal and UUID into a stable opaque cursor string.
+fn encode_history_cursor(ordinal: i64, turn_id: Uuid) -> String {
+    format!("{HISTORY_CURSOR_PREFIX}{ordinal}:{turn_id}")
 }
 
 /// Validates and decodes an opaque version-1 history cursor string.
@@ -71,23 +71,23 @@ fn decode_history_cursor(raw: &str) -> Result<HistoryCursor, RuntimeError> {
         .ok_or(RuntimeError::Storage(
             crate::error::StorageError::InvalidHistoryCursor,
         ))?;
-    let (rowid_raw, turn_id_raw) = rest.split_once(':').ok_or(RuntimeError::Storage(
+    let (ordinal_raw, turn_id_raw) = rest.split_once(':').ok_or(RuntimeError::Storage(
         crate::error::StorageError::InvalidHistoryCursor,
     ))?;
-    let rowid: i64 = rowid_raw
+    let ordinal: i64 = ordinal_raw
         .parse()
         .map_err(|_| RuntimeError::Storage(crate::error::StorageError::InvalidHistoryCursor))?;
-    if rowid <= 0 {
+    if ordinal <= 0 {
         return Err(RuntimeError::Storage(
             crate::error::StorageError::InvalidHistoryCursor,
         ));
     }
     let turn_id = Uuid::parse_str(turn_id_raw)
         .map_err(|_| RuntimeError::Storage(crate::error::StorageError::InvalidHistoryCursor))?;
-    Ok(HistoryCursor { rowid, turn_id })
+    Ok(HistoryCursor { ordinal, turn_id })
 }
 
-/// Ordering direction for bounded SQLite `turns` rowid scans.
+/// Ordering direction for bounded SQLite `turns` ordinal scans.
 #[derive(Clone, Copy)]
 enum TurnScanOrder {
     Desc,
@@ -97,7 +97,7 @@ enum TurnScanOrder {
 /// Encodes an edge turn into an opaque cursor string when `has_more` indicates another page exists.
 fn encode_edge_cursor(edge: Option<&(i64, Turn)>, has_more: bool) -> Option<String> {
     has_more
-        .then(|| edge.map(|(rowid, turn)| encode_history_cursor(*rowid, turn.id)))
+        .then(|| edge.map(|(ordinal, turn)| encode_history_cursor(*ordinal, turn.id)))
         .flatten()
 }
 
@@ -126,7 +126,7 @@ impl Store {
         let max_turns = policy.max_turns.max(1);
         let limit = (max_turns + 1) as i64;
         let raw_desc = self.load_raw_turns(thread_id, TurnScanOrder::Desc, None, limit)?;
-        let candidates_desc = self.hydrate_turns_with_rowid(thread_id, raw_desc, live_turn)?;
+        let candidates_desc = self.hydrate_turns_with_ordinal(thread_id, raw_desc, live_turn)?;
 
         let (selected, has_more_history) = select_bounded_turns(candidates_desc, policy, true);
         let older_cursor = encode_edge_cursor(selected.first(), has_more_history);
@@ -139,10 +139,6 @@ impl Store {
             turns.push(live.clone());
         }
 
-        let interrupted_restore = self
-            .latest_interrupted_restore_for_thread(thread_id)?
-            .map(|tx| tx.to_interrupted_summary(true));
-
         Ok(ThreadSnapshot {
             thread,
             seq,
@@ -150,7 +146,6 @@ impl Store {
             requests,
             plan,
             capabilities: None,
-            interrupted_restore,
             older_cursor,
             has_more_history,
             total_turn_count,
@@ -169,7 +164,7 @@ impl Store {
     ) -> Result<ThreadHistoryPage, RuntimeError> {
         let _ = self.thread(thread_id)?;
         let decoded = decode_history_cursor(cursor)?;
-        let boundary_rowid = self.resolve_cursor_rowid(thread_id, decoded)?;
+        let boundary = self.resolve_cursor_boundary(thread_id, decoded)?;
         let total_turn_count = self.count_turns(thread_id)?;
 
         let max_turns = policy.max_turns.max(1);
@@ -179,17 +174,22 @@ impl Store {
             HistoryPageDirection::Newer => (TurnScanOrder::Asc, false),
         };
 
-        let raw_turns = self.load_raw_turns(thread_id, scan_order, Some(boundary_rowid), limit)?;
-        let candidates = self.hydrate_turns_with_rowid(thread_id, raw_turns, live_turn)?;
+        let raw_turns = self.load_raw_turns(thread_id, scan_order, Some(boundary), limit)?;
+        let candidates = self.hydrate_turns_with_ordinal(thread_id, raw_turns, live_turn)?;
         let (selected, has_more_in_scan) = select_bounded_turns(candidates, policy, reverse);
 
         let (older_cursor, has_more_history, newer_cursor, has_newer_history) = match direction {
             HistoryPageDirection::Older => {
                 let older_cursor = encode_edge_cursor(selected.first(), has_more_in_scan);
                 let has_newer = match selected.last() {
-                    Some((last_rowid, _)) => {
-                        self.exists_turn_beyond(thread_id, *last_rowid, TurnScanOrder::Asc)?
-                    }
+                    Some((last_ordinal, last_turn)) => self.exists_turn_beyond(
+                        thread_id,
+                        HistoryCursor {
+                            ordinal: *last_ordinal,
+                            turn_id: last_turn.id,
+                        },
+                        TurnScanOrder::Asc,
+                    )?,
                     None => false,
                 };
                 let newer_cursor = encode_edge_cursor(selected.last(), has_newer);
@@ -198,9 +198,14 @@ impl Store {
             HistoryPageDirection::Newer => {
                 let newer_cursor = encode_edge_cursor(selected.last(), has_more_in_scan);
                 let has_older = match selected.first() {
-                    Some((first_rowid, _)) => {
-                        self.exists_turn_beyond(thread_id, *first_rowid, TurnScanOrder::Desc)?
-                    }
+                    Some((first_ordinal, first_turn)) => self.exists_turn_beyond(
+                        thread_id,
+                        HistoryCursor {
+                            ordinal: *first_ordinal,
+                            turn_id: first_turn.id,
+                        },
+                        TurnScanOrder::Desc,
+                    )?,
                     None => false,
                 };
                 let older_cursor = encode_edge_cursor(selected.first(), has_older);
@@ -232,42 +237,46 @@ impl Store {
     ) -> Result<ThreadHistoryPage, RuntimeError> {
         let _ = self.thread(thread_id)?;
         let target_sql =
-            format!("SELECT rowid, {TURN_COLUMNS} FROM turns WHERE thread_id = ? AND id = ?");
-        let target_row: Option<(i64, Turn)> = self
-            .connection
-            .query_row(&target_sql, params![thread_id, target_turn_id], |row| {
+            format!("SELECT ordinal, {TURN_COLUMNS} FROM turns WHERE thread_id = ? AND id = ?");
+        let mut target_stmt = self.connection.prepare_cached(&target_sql)?;
+        let target_row: Option<(i64, Turn)> = target_stmt
+            .query_row(params![thread_id, target_turn_id], |row| {
                 Ok((row.get(0)?, read_turn(row)?))
             })
             .optional()?;
-        let Some((target_rowid, target_raw)) = target_row else {
+        let Some((target_ordinal, target_raw)) = target_row else {
             return Err(RuntimeError::Core(
                 crate::error::RuntimeCoreError::TurnNotFound,
             ));
         };
 
+        let target_boundary = HistoryCursor {
+            ordinal: target_ordinal,
+            turn_id: target_turn_id,
+        };
         let total_turn_count = self.count_turns(thread_id)?;
         let max_turns = policy.max_turns.max(1);
         let side_limit = max_turns as i64;
         let before_raw = self.load_raw_turns(
             thread_id,
             TurnScanOrder::Desc,
-            Some(target_rowid),
+            Some(target_boundary),
             side_limit,
         )?;
         let after_raw = self.load_raw_turns(
             thread_id,
             TurnScanOrder::Asc,
-            Some(target_rowid),
+            Some(target_boundary),
             side_limit,
         )?;
 
         let before_len = before_raw.len();
         let mut combined = Vec::with_capacity(1 + before_len + after_raw.len());
-        combined.push((target_rowid, target_raw));
+        combined.push((target_ordinal, target_raw));
         combined.extend(before_raw);
         combined.extend(after_raw);
 
-        let mut hydrated = self.hydrate_turns_with_rowid(thread_id, combined, live_turn)?;
+        let mut hydrated = self.hydrate_turns_with_ordinal(thread_id, combined, live_turn)?;
         let target = hydrated.remove(0);
         let after_hydrated = hydrated.split_off(before_len);
         let before_hydrated = hydrated;
@@ -291,57 +300,67 @@ impl Store {
         })
     }
 
-    /// Resolves a cursor's turn UUID to its current SQLite rowid, falling back to the embedded rowid if absent.
-    fn resolve_cursor_rowid(
+    /// Resolves a cursor's turn UUID to its persisted ordinal, falling back to the embedded ordinal if absent.
+    fn resolve_cursor_boundary(
         &self,
         thread_id: Uuid,
         cursor: HistoryCursor,
-    ) -> Result<i64, RuntimeError> {
-        let live_rowid: Option<i64> = self
+    ) -> Result<HistoryCursor, RuntimeError> {
+        let mut stmt = self
             .connection
-            .query_row(
-                "SELECT rowid FROM turns WHERE thread_id = ? AND id = ?",
-                params![thread_id, cursor.turn_id],
-                |row| row.get(0),
-            )
+            .prepare_cached("SELECT ordinal FROM turns WHERE thread_id = ? AND id = ?")?;
+        let live_ordinal: Option<i64> = stmt
+            .query_row(params![thread_id, cursor.turn_id], |row| row.get(0))
             .optional()?;
-        Ok(live_rowid.unwrap_or(cursor.rowid))
+        Ok(HistoryCursor {
+            ordinal: live_ordinal.unwrap_or(cursor.ordinal),
+            turn_id: cursor.turn_id,
+        })
     }
 
-    /// Loads up to `limit` turns ordered by `rowid` in `order`, optionally bounded strictly before/after `boundary_rowid`.
+    /// Loads up to `limit` turns ordered via `idx_turns_thread_ordinal`, optionally bounded by `(ordinal, id)`.
     fn load_raw_turns(
         &self,
         thread_id: Uuid,
         order: TurnScanOrder,
-        boundary_rowid: Option<i64>,
+        boundary: Option<HistoryCursor>,
         limit: i64,
     ) -> Result<Vec<(i64, Turn)>, RuntimeError> {
         let (cmp_op, order_sql) = match order {
             TurnScanOrder::Desc => ("<", "DESC"),
             TurnScanOrder::Asc => (">", "ASC"),
         };
-        let rows = match boundary_rowid {
-            Some(boundary) => {
-                let mut stmt = self.connection.prepare(&format!(
-                    "SELECT rowid, {TURN_COLUMNS}
+        let rows = match boundary {
+            Some(bound) => {
+                let sql = format!(
+                    "SELECT ordinal, {TURN_COLUMNS}
                      FROM turns
-                     WHERE thread_id = ? AND rowid {cmp_op} ?
-                     ORDER BY rowid {order_sql}
+                     WHERE thread_id = ? AND (ordinal {cmp_op} ? OR (ordinal = ? AND id {cmp_op} ?))
+                     ORDER BY ordinal {order_sql}, id {order_sql}
                      LIMIT ?"
-                ))?;
-                stmt.query_map(params![thread_id, boundary, limit], |row| {
-                    Ok((row.get(0)?, read_turn(row)?))
-                })?
+                );
+                let mut stmt = self.connection.prepare_cached(&sql)?;
+                stmt.query_map(
+                    params![
+                        thread_id,
+                        bound.ordinal,
+                        bound.ordinal,
+                        bound.turn_id,
+                        limit
+                    ],
+                    |row| Ok((row.get(0)?, read_turn(row)?)),
+                )?
                 .collect::<Result<Vec<_>, _>>()?
             }
             None => {
-                let mut stmt = self.connection.prepare(&format!(
-                    "SELECT rowid, {TURN_COLUMNS}
+                let sql = format!(
+                    "SELECT ordinal, {TURN_COLUMNS}
                      FROM turns
                      WHERE thread_id = ?
-                     ORDER BY rowid {order_sql}
+                     ORDER BY ordinal {order_sql}, id {order_sql}
                      LIMIT ?"
-                ))?;
+                );
+                let mut stmt = self.connection.prepare_cached(&sql)?;
                 stmt.query_map(params![thread_id, limit], |row| {
                     Ok((row.get(0)?, read_turn(row)?))
                 })?
@@ -351,22 +370,31 @@ impl Store {
         Ok(rows)
     }
 
-    /// Returns whether any turn exists in `thread_id` strictly beyond `rowid` in `order`.
+    /// Returns whether any turn exists in `thread_id` strictly beyond `boundary` in `order`.
     fn exists_turn_beyond(
         &self,
         thread_id: Uuid,
-        rowid: i64,
+        boundary: HistoryCursor,
         order: TurnScanOrder,
     ) -> Result<bool, RuntimeError> {
         let cmp_op = match order {
             TurnScanOrder::Desc => "<",
             TurnScanOrder::Asc => ">",
         };
-        let found: Option<i64> = self
-            .connection
+        let sql = format!(
+            "SELECT 1 FROM turns
+             WHERE thread_id = ? AND (ordinal {cmp_op} ? OR (ordinal = ? AND id {cmp_op} ?))
+             LIMIT 1"
+        );
+        let mut stmt = self.connection.prepare_cached(&sql)?;
+        let found: Option<i64> = stmt
             .query_row(
-                &format!("SELECT 1 FROM turns WHERE thread_id = ? AND rowid {cmp_op} ? LIMIT 1"),
-                params![thread_id, rowid],
+                params![
+                    thread_id,
+                    boundary.ordinal,
+                    boundary.ordinal,
+                    boundary.turn_id
+                ],
                 |row| row.get(0),
             )
             .optional()?;
@@ -374,7 +402,7 @@ impl Store {
     }
 
     /// Hydrates only the candidate turn slice's projected `turn_items` and overlays `live_turn` when matched.
-    fn hydrate_turns_with_rowid(
+    fn hydrate_turns_with_ordinal(
         &self,
         thread_id: Uuid,
         raw_turns: Vec<(i64, Turn)>,

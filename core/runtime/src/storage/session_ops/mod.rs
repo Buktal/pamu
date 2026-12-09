@@ -21,7 +21,7 @@ use crate::{
 pub(crate) use self::fork::PersistForkedThreadInput;
 pub(crate) use self::handoffs::NewContextHandoffInput;
 pub(crate) use self::import::{PersistImportedThreadInput, PersistImportedThreadOutcome};
-pub(crate) use self::schema::{migrate_to_v7, reconcile_interrupted_subagents};
+pub(crate) use self::schema::reconcile_interrupted_subagents;
 
 /// Ownership match returned by querying `(instance_id, native_session)` across persisted threads.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,22 +123,25 @@ impl Store {
             ContextHandoffStrategy::FullSummary | ContextHandoffStrategy::FreshStart => None,
         };
 
-        let updated = tx.execute(
-            "UPDATE threads
-             SET provider = ?,
-                 executable_path = ?,
-                 server_url = ?,
-                 instance_id = ?,
-                 instance_display_name = ?,
-                 instance_accent_color = ?,
-                 instance_config_snapshot = ?,
-                 model_id = ?,
-                 reasoning_effort = ?,
-                 native_session = ?,
-                 context_usage_json = NULL,
-                 context_usage_pending = 0
-             WHERE id = ?",
-            params![
+        let updated = tx
+            .prepare_cached(
+                "UPDATE threads
+                 SET provider = ?,
+                     executable_path = ?,
+                     server_url = ?,
+                     instance_id = ?,
+                     instance_display_name = ?,
+                     instance_accent_color = ?,
+                     instance_config_snapshot = ?,
+                     model_id = ?,
+                     reasoning_effort = ?,
+                     native_session = ?,
+                     context_used_tokens = NULL,
+                     context_max_tokens = NULL,
+                     context_usage_pending = 0
+                 WHERE id = ?",
+            )?
+            .execute(params![
                 input.target_settings.provider,
                 exec_path,
                 input.target_settings.server_url,
@@ -150,8 +153,7 @@ impl Store {
                 input.target_reasoning_effort,
                 next_native_session,
                 input.thread_id,
-            ],
-        )?;
+            ])?;
         if updated == 0 {
             return Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound));
         }
@@ -169,15 +171,16 @@ impl Store {
         pending: bool,
         seq: i64,
     ) -> Result<(), RuntimeError> {
-        let usage_json = usage
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        let used_tokens = usage.map(|u| u.used_tokens.min(i64::MAX as u64) as i64);
+        let max_tokens = usage
+            .and_then(|u| u.max_tokens)
+            .map(|m| m.min(i64::MAX as u64) as i64);
         let tx = self.connection.transaction()?;
-        let updated = tx.execute(
-            "UPDATE threads SET context_usage_json = ?, context_usage_pending = ? WHERE id = ?",
-            params![usage_json, pending as i64, thread_id],
-        )?;
+        let updated = tx
+            .prepare_cached(
+                "UPDATE threads SET context_used_tokens = ?, context_max_tokens = ?, context_usage_pending = ? WHERE id = ?",
+            )?
+            .execute(params![used_tokens, max_tokens, pending as i64, thread_id])?;
         if updated == 0 {
             return Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound));
         }

@@ -1,13 +1,15 @@
-//! Unit tests for SQLite session store migrations (v0/v2 -> v3), version safety, workspace caps,
-//! turn item preview bounds, execution plan persistence, and on-demand detail retrieval.
+//! Unit tests for 1.0 SQLite single-baseline schema (`user_version = 1`), PRAGMA configuration,
+//! `STRICT` / `WITHOUT ROWID`, composer draft bounds/LRU, startup reconciliation, worktree lookups,
+//! checkpoints, pull requests, and FTS5 triggers.
 
 use std::{collections::HashMap, path::PathBuf};
 
 use rusqlite::OptionalExtension;
 
-use super::{
-    migrations::MIGRATIONS, threads::SQLITE_AUTO_VACUUM_INCREMENTAL, workspaces::MAX_WORKSPACES, *,
-};
+use super::{workspaces::MAX_WORKSPACES, *};
+
+/// SQLite `PRAGMA auto_vacuum` numeric value representing `INCREMENTAL` mode.
+const SQLITE_AUTO_VACUUM_INCREMENTAL: i64 = 2;
 use crate::{
     model::{
         ExecutionPlan, InteractionRequest, PermissionMode, PlanStep, PlanStepStatus,
@@ -65,163 +67,275 @@ fn sample_thread(workspace: PathBuf, provider: &str) -> Thread {
     }
 }
 
-/// Verifies legacy v0 databases upgrade through v1 -> v2 -> v3, backfill workspaces and pre-v3 turn items.
+/// Verifies fresh 1.0 databases initialize all 15 baseline tables (`STRICT` / `WITHOUT ROWID`),
+/// configure WAL/busy_timeout/synchronous/foreign_keys PRAGMAs, and set `user_version = 1`.
 #[test]
-fn migrates_legacy_v0_database_to_current_version() {
+fn baseline_v1_initializes_15_tables_strict_without_rowid_and_pragmas() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agent.sqlite3");
-    let thread_id = Uuid::new_v4();
-    let turn_id = Uuid::new_v4();
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE threads (
-                 id BLOB PRIMARY KEY NOT NULL,
-                 workspace TEXT NOT NULL,
-                 provider TEXT NOT NULL,
-                 executable_path TEXT,
-                 native_session TEXT,
-                 seq INTEGER NOT NULL DEFAULT 0
-             );
-             CREATE TABLE turns (
-                 thread_id BLOB NOT NULL REFERENCES threads(id),
-                 id BLOB NOT NULL,
-                 prompt TEXT NOT NULL,
-                 response TEXT NOT NULL DEFAULT '',
-                 status TEXT NOT NULL,
-                 error TEXT,
-                 PRIMARY KEY (thread_id, id)
-             );",
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO threads (id, workspace, provider, native_session, seq) VALUES (?, ?, ?, ?, ?)",
-            params![thread_id, "/tmp/demo", "codex", "native-1", 3_i64],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO turns (thread_id, id, prompt, response, status) VALUES (?, ?, ?, ?, ?)",
-            params![thread_id, turn_id, "hi", "hello", "completed"],
-        )
-        .unwrap();
-    }
-
     let (store, reconciled) = Store::open(&path).unwrap();
     assert!(reconciled.is_empty());
+    assert_eq!(CURRENT_SCHEMA_VERSION, 1);
     assert_eq!(
         read_schema_version(&store.connection).unwrap(),
         CURRENT_SCHEMA_VERSION
     );
-    let workspaces = store.list_workspaces().unwrap();
-    assert_eq!(workspaces.len(), 1);
-    assert_eq!(workspaces[0].name, "demo");
-    let snapshot = snapshot_default(&store, thread_id, Vec::new()).unwrap();
-    assert_eq!(snapshot.thread.workspace_id, Some(workspaces[0].id));
-    assert_eq!(snapshot.thread.native_session.as_deref(), Some("native-1"));
-    assert_eq!(snapshot.thread.provider.server_url, None);
-    assert_eq!(snapshot.turns.len(), 1);
-    assert_eq!(snapshot.turns[0].response, "hello");
-    assert_eq!(snapshot.turns[0].items.len(), 1);
-    assert!(matches!(
-        &snapshot.turns[0].items[0],
-        TurnItem::AssistantText { text, .. } if text == "hello"
-    ));
+    assert_eq!(
+        store.auto_vacuum_mode().unwrap(),
+        SQLITE_AUTO_VACUUM_INCREMENTAL
+    );
+    let journal_mode: String = store
+        .connection
+        .pragma_query_value(None, "journal_mode", |row| row.get(0))
+        .unwrap();
+    assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+    let busy_timeout: i64 = store
+        .connection
+        .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+        .unwrap();
+    assert_eq!(busy_timeout, 5000);
+    let synchronous: i64 = store
+        .connection
+        .pragma_query_value(None, "synchronous", |row| row.get(0))
+        .unwrap();
+    assert_eq!(synchronous, 1);
+    let foreign_keys: i64 = store
+        .connection
+        .pragma_query_value(None, "foreign_keys", |row| row.get(0))
+        .unwrap();
+    assert_eq!(foreign_keys, 1);
+
+    let mut stmt = store
+        .connection
+        .prepare(
+            "SELECT name FROM sqlite_master
+             WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'thread_search_fts_%'
+             ORDER BY name ASC",
+        )
+        .unwrap();
+    let mut table_names: Vec<String> = stmt
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut expected = vec![
+        "composer_drafts",
+        "thread_context_handoffs",
+        "thread_plans",
+        "thread_pull_requests",
+        "thread_search_docs",
+        "thread_search_fts",
+        "threads",
+        "turn_checkpoints",
+        "turn_items",
+        "turns",
+        "usage_daily_rollups",
+        "usage_records",
+        "workspace_extension_overrides",
+        "workspace_extension_trust",
+        "workspaces",
+    ];
+    expected.sort_unstable();
+    table_names.sort_unstable();
+    assert_eq!(table_names, expected);
+
+    // STRICT enforces column storage classes on baseline tables.
+    let strict_err = store
+        .connection
+        .execute(
+            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at)
+             VALUES (X'01', '/tmp/s', '/tmp/s', 's', 'not-an-integer')",
+            [],
+        )
+        .expect_err("STRICT table must reject text inside INTEGER column");
+    assert!(matches!(strict_err, rusqlite::Error::SqliteFailure(_, _)));
 }
 
-/// Verifies v2 databases migrate cleanly to v3, preserving pre-v3 plain-text turns as `assistant_text` items
-/// and synthesizing structured `FailureDetail` for legacy failed turns.
+/// Verifies `PRAGMA table_info` / SQLite `STRICT` + `WITHOUT ROWID` definitions and `composer_drafts`
+/// 256 KiB UTF-8 truncation + 64-entry LRU eviction + workspace default presets round-trip.
 #[test]
-fn migrates_v2_database_to_v3_preserving_plain_text_and_legacy_failures() {
+fn composer_drafts_bounds_lru_and_workspace_defaults_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("agent.sqlite3");
-    let ws_id = Uuid::new_v4();
-    let thread_id = Uuid::new_v4();
-    let ok_turn = Uuid::new_v4();
-    let fail_turn = Uuid::new_v4();
-    let err_id = Uuid::new_v4();
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE workspaces (
-                 id BLOB PRIMARY KEY NOT NULL,
-                 path TEXT NOT NULL,
-                 identity_key TEXT NOT NULL UNIQUE,
-                 name TEXT NOT NULL,
-                 last_opened_at INTEGER NOT NULL
-             );
-             CREATE TABLE threads (
-                 id BLOB PRIMARY KEY NOT NULL,
-                 workspace TEXT NOT NULL,
-                 provider TEXT NOT NULL,
-                 executable_path TEXT,
-                 native_session TEXT,
-                 seq INTEGER NOT NULL DEFAULT 0,
-                 server_url TEXT,
-                 workspace_id BLOB REFERENCES workspaces(id),
-                 created_at INTEGER NOT NULL DEFAULT 0,
-                 updated_at INTEGER NOT NULL DEFAULT 0
-             );
-             CREATE TABLE turns (
-                 thread_id BLOB NOT NULL REFERENCES threads(id),
-                 id BLOB NOT NULL,
-                 prompt TEXT NOT NULL,
-                 response TEXT NOT NULL DEFAULT '',
-                 status TEXT NOT NULL,
-                 error TEXT,
-                 PRIMARY KEY (thread_id, id)
-             );",
-        )
-        .unwrap();
-        conn.pragma_update(None, "user_version", 2_i64).unwrap();
-        conn.execute(
-            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?, ?, ?, ?, ?)",
-            params![ws_id, "/tmp/v2", "/tmp/v2", "v2", 100_i64],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO threads (id, workspace, provider, seq, workspace_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            params![thread_id, "/tmp/v2", "claude", 5_i64, ws_id, 100_i64, 200_i64],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO turns (thread_id, id, prompt, response, status) VALUES (?, ?, ?, ?, ?)",
-            params![thread_id, ok_turn, "explain", "## Markdown ok", "completed"],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO turns (thread_id, id, prompt, response, status, error) VALUES (?, ?, ?, ?, ?, ?)",
-            params![
-                thread_id,
-                fail_turn,
-                "broken",
-                "",
-                "failed",
-                format!("HTTP 429 rate limit exceeded\n错误编号：{err_id}"),
-            ],
-        )
-        .unwrap();
-    }
+    let (mut store, _) = Store::open(&dir.path().join("drafts.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/drafts-ws"),
+        path_str: "/tmp/drafts-ws".into(),
+        identity_key: "/tmp/drafts-ws".into(),
+        name: "drafts-ws".into(),
+    };
+    let stored_ws = store.upsert_workspace(&ws, 100).unwrap();
+    assert_eq!(stored_ws.default_instance_id, None);
 
-    let (store, reconciled) = Store::open(&path).unwrap();
-    assert!(reconciled.is_empty());
+    let updated_ws = store
+        .update_workspace_defaults(
+            stored_ws.id,
+            Some("codex"),
+            Some("gpt-5.4"),
+            Some(PermissionMode::AutoEdit),
+        )
+        .unwrap();
+    assert_eq!(updated_ws.default_instance_id.as_deref(), Some("codex"));
+    assert_eq!(updated_ws.default_model_id.as_deref(), Some("gpt-5.4"));
     assert_eq!(
-        read_schema_version(&store.connection).unwrap(),
-        CURRENT_SCHEMA_VERSION
+        updated_ws.default_permission_mode,
+        Some(PermissionMode::AutoEdit)
+    );
+    // Re-opening workspace preserves configured defaults.
+    let refreshed_ws = store.upsert_workspace(&ws, 200).unwrap();
+    assert_eq!(refreshed_ws.default_instance_id.as_deref(), Some("codex"));
+    assert_eq!(
+        refreshed_ws.default_permission_mode,
+        Some(PermissionMode::AutoEdit)
     );
 
-    let snapshot = snapshot_default(&store, thread_id, Vec::new()).unwrap();
-    assert_eq!(snapshot.plan, None);
-    assert_eq!(snapshot.turns.len(), 2);
-    assert_eq!(snapshot.turns[0].response, "## Markdown ok");
-    assert_eq!(snapshot.turns[0].items.len(), 1);
-    assert!(matches!(
-        &snapshot.turns[0].items[0],
-        TurnItem::AssistantText { text, .. } if text == "## Markdown ok"
-    ));
-    let failure = snapshot.turns[1].failure.as_ref().unwrap();
-    assert_eq!(failure.error_id, err_id);
-    assert_eq!(failure.category, crate::model::FailureCategory::RateLimit);
-    assert!(failure.retryable);
+    let mut thread_ids = Vec::with_capacity(MAX_COMPOSER_DRAFTS + 1);
+    for idx in 0..=MAX_COMPOSER_DRAFTS {
+        let mut thread = sample_thread(ws.path.clone(), "codex");
+        store
+            .insert_thread_with_workspace(Some(&ws), &mut thread, 300 + idx as i64)
+            .unwrap();
+        store
+            .upsert_composer_draft(
+                thread.id,
+                &format!("draft-{idx}"),
+                Some(r#"{"root":{}}"#),
+                None,
+                1000 + idx as i64,
+            )
+            .unwrap();
+        thread_ids.push(thread.id);
+    }
+
+    // Oldest entry (`idx == 0`) was evicted while remaining 64 entries persist.
+    assert_eq!(store.get_composer_draft(thread_ids[0]).unwrap(), None);
+    assert!(store.get_composer_draft(thread_ids[1]).unwrap().is_some());
+    assert!(
+        store
+            .get_composer_draft(thread_ids[MAX_COMPOSER_DRAFTS])
+            .unwrap()
+            .is_some()
+    );
+
+    // Oversized UTF-8 payload triggers safe char-boundary truncation and drops rich_doc_json.
+    let huge_text = "中".repeat(COMPOSER_DRAFT_MAX_BYTES / 3 + 50);
+    assert!(huge_text.len() > COMPOSER_DRAFT_MAX_BYTES);
+    let saved_huge = store
+        .upsert_composer_draft(
+            thread_ids[1],
+            &huge_text,
+            Some(r#"{"root":{"children":[]}}"#),
+            Some("[]"),
+            9999,
+        )
+        .unwrap();
+    assert!(saved_huge.truncated);
+    assert!(saved_huge.text.len() <= COMPOSER_DRAFT_MAX_BYTES);
+    assert_eq!(saved_huge.rich_doc_json, None);
+    let reloaded = store.get_composer_draft(thread_ids[1]).unwrap().unwrap();
+    assert!(reloaded.truncated);
+    assert_eq!(reloaded.text, saved_huge.text);
+    assert!(store.delete_composer_draft(thread_ids[1]).unwrap());
+    assert_eq!(store.get_composer_draft(thread_ids[1]).unwrap(), None);
+}
+
+/// Verifies `delete_thread` cascades cleanly to turns/items/drafts and `trg_thread_search_docs_ad`
+/// removes indexed FTS5 postings without stale hits.
+#[test]
+fn delete_thread_cascades_and_fts_trigger_cleans_postings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("fts-trigger.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/fts-ws"),
+        path_str: "/tmp/fts-ws".into(),
+        identity_key: "/tmp/fts-ws".into(),
+        name: "fts-ws".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "claude");
+    thread.title = Some("UniqueCascadeTitle98765".into());
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+    let turn_id = Uuid::new_v4();
+    let turn = Turn {
+        id: turn_id,
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: 1,
+        instance_id: Some("claude".into()),
+        provider: Some("claude".into()),
+        model_id: None,
+        prompt: "SearchablePromptToken4321".into(),
+        response: String::new(),
+        status: TurnStatus::Running,
+        permission_mode: PermissionMode::ReadOnly,
+        attachments: Vec::new(),
+        references: Vec::new(),
+        queue: None,
+        error: None,
+        items: Vec::new(),
+        failure: None,
+        checkpoint: None,
+        started_at: 110,
+        completed_at: None,
+    };
+    store.insert_turn(thread.id, &turn, 1, 110).unwrap();
+    let items = vec![(
+        0_i64,
+        TurnItem::AssistantText {
+            id: "txt-1".into(),
+            text: "HydratedAssistantProse7777".into(),
+            created_at: 120,
+        },
+    )];
+    store
+        .persist_turn_checkpoint(
+            thread.id,
+            &TurnCheckpoint {
+                turn_id,
+                response: "",
+                status: TurnStatus::Completed,
+                error: None,
+                failure: None,
+                completed_at: Some(125),
+                items: &items,
+                plan: None,
+            },
+            2,
+            125,
+        )
+        .unwrap();
+    store
+        .upsert_composer_draft(thread.id, "unsent", None, None, 130)
+        .unwrap();
+
+    let snap = snapshot_default(&store, thread.id, Vec::new()).unwrap();
+    assert_eq!(snap.turns[0].response, "HydratedAssistantProse7777");
+    assert_eq!(
+        store
+            .search_fts_thread_ids("SearchablePromptToken4321")
+            .unwrap(),
+        vec![thread.id]
+    );
+    assert_eq!(
+        store
+            .search_fts_thread_ids("HydratedAssistantProse7777")
+            .unwrap(),
+        vec![thread.id]
+    );
+
+    store.delete_thread(thread.id).unwrap();
+    assert!(
+        store
+            .search_fts_thread_ids("SearchablePromptToken4321")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .search_fts_thread_ids("HydratedAssistantProse7777")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.get_composer_draft(thread.id).unwrap(), None);
 }
 
 /// Verifies snapshots project completed tool/reasoning items to `<= 4 KiB` previews while
@@ -449,17 +563,6 @@ fn rejects_newer_database_version_without_modifying_file() {
     assert_eq!(threads_table, None);
 }
 
-/// Verifies the registered migration table covers versions 1..=CURRENT_SCHEMA_VERSION without gaps.
-#[test]
-fn migration_table_is_strictly_contiguous() {
-    let versions: Vec<i64> = MIGRATIONS
-        .iter()
-        .map(|migration| migration.target_version)
-        .collect();
-    let expected: Vec<i64> = (1..=CURRENT_SCHEMA_VERSION).collect();
-    assert_eq!(versions, expected);
-}
-
 /// Verifies registering the same physical directory via different paths deduplicates and bumps recency.
 #[test]
 fn deduplicates_workspace_and_orders_by_recency() {
@@ -618,321 +721,74 @@ fn removes_only_empty_workspaces() {
     ));
 }
 
-/// Verifies v3 databases migrate losslessly to v4, enable `auto_vacuum = INCREMENTAL`,
-/// backfill FTS5 for titles/prompts/assistant text (excluding tool outputs), and stay untouched on v5+.
+/// Verifies unfinished `queued` and `running` turns are reconciled to `Interrupted` on restart
+/// and preserve their interruption reason via `failure_json` without keeping `failure` populated.
 #[test]
-fn migrates_v3_database_to_v4_enables_incremental_vacuum_and_backfills_fts5() {
+fn reconciles_unfinished_turns_and_preserves_interrupted_reason_on_startup() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agent.sqlite3");
-    let ws_id = Uuid::new_v4();
-    let thread_id = Uuid::new_v4();
-    let turn_id = Uuid::new_v4();
-    {
-        let conn = Connection::open(&path).unwrap();
-        // Force legacy NONE auto_vacuum to prove v4 upgrade runs one-time VACUUM to activate INCREMENTAL.
-        conn.execute_batch(
-            "PRAGMA auto_vacuum = NONE;
-             CREATE TABLE workspaces (
-                 id BLOB PRIMARY KEY NOT NULL,
-                 path TEXT NOT NULL,
-                 identity_key TEXT NOT NULL UNIQUE,
-                 name TEXT NOT NULL,
-                 last_opened_at INTEGER NOT NULL
-             );
-             CREATE TABLE threads (
-                 id BLOB PRIMARY KEY NOT NULL,
-                 workspace TEXT NOT NULL,
-                 provider TEXT NOT NULL,
-                 executable_path TEXT,
-                 native_session TEXT,
-                 seq INTEGER NOT NULL DEFAULT 0,
-                 server_url TEXT,
-                 workspace_id BLOB REFERENCES workspaces(id),
-                 created_at INTEGER NOT NULL DEFAULT 0,
-                 updated_at INTEGER NOT NULL DEFAULT 0
-             );
-             CREATE TABLE turns (
-                 thread_id BLOB NOT NULL REFERENCES threads(id),
-                 id BLOB NOT NULL,
-                 prompt TEXT NOT NULL,
-                 response TEXT NOT NULL DEFAULT '',
-                 status TEXT NOT NULL,
-                 error TEXT,
-                 started_at INTEGER NOT NULL DEFAULT 0,
-                 completed_at INTEGER,
-                 failure_json TEXT,
-                 PRIMARY KEY (thread_id, id)
-             );
-             CREATE TABLE turn_items (
-                 thread_id BLOB NOT NULL,
-                 turn_id BLOB NOT NULL,
-                 item_id TEXT NOT NULL,
-                 ordinal INTEGER NOT NULL,
-                 kind TEXT NOT NULL,
-                 status TEXT,
-                 payload_json TEXT NOT NULL,
-                 created_at INTEGER NOT NULL DEFAULT 0,
-                 completed_at INTEGER,
-                 PRIMARY KEY (thread_id, turn_id, item_id),
-                 FOREIGN KEY (thread_id, turn_id) REFERENCES turns(thread_id, id) ON DELETE CASCADE
-             );
-             CREATE TABLE thread_plans (
-                 thread_id BLOB PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-                 explanation TEXT,
-                 steps_json TEXT NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );",
-        )
-        .unwrap();
-        conn.pragma_update(None, "user_version", 3_i64).unwrap();
-        conn.execute(
-            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?, ?, ?, ?, ?)",
-            params![ws_id, "/tmp/v3", "/tmp/v3", "v3", 100_i64],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO threads (id, workspace, provider, native_session, seq, workspace_id, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            params![thread_id, "/tmp/v3", "codex", "native-v3", 2_i64, ws_id, 100_i64, 250_i64],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO turns (thread_id, id, prompt, response, status, started_at, completed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-            params![
-                thread_id,
-                turn_id,
-                "排查登录鉴权超时",
-                "已定位令牌刷新异常",
-                "completed",
-                120_i64,
-                250_i64
-            ],
-        )
-        .unwrap();
-        let tool_item = TurnItem::ToolCall {
-            id: "tool-1".into(),
-            call_id: "call-1".into(),
-            tool_kind: ToolKind::Command,
-            tool_name: "Bash".into(),
-            title: "run diagnostics".into(),
-            status: ToolCallStatus::Completed,
-            command: Some("echo SECRET_TOOL_NOISE_XYZ".into()),
-            input: None,
-            input_truncated: false,
-            output: Some("RAW_TOOL_NOISE_99999".into()),
-            output_truncated: false,
-            result: None,
-            result_truncated: false,
-            exit_code: Some(0),
-            error: None,
-            has_more_detail: false,
-            started_at: 130,
-            completed_at: 140.into(),
-        };
-        conn.execute(
-            "INSERT INTO turn_items (thread_id, turn_id, item_id, ordinal, kind, status, payload_json, created_at, completed_at)
-             VALUES (?, ?, ?, 0, 'tool_call', 'completed', ?, 130, 140)",
-            params![
-                thread_id,
-                turn_id,
-                "tool-1",
-                serde_json::to_string(&tool_item).unwrap()
-            ],
-        )
-        .unwrap();
-    }
-
-    let (store, reconciled) = Store::open(&path).unwrap();
-    assert!(reconciled.is_empty());
-    assert_eq!(
-        read_schema_version(&store.connection).unwrap(),
-        CURRENT_SCHEMA_VERSION
-    );
-    assert_eq!(
-        store.auto_vacuum_mode().unwrap(),
-        SQLITE_AUTO_VACUUM_INCREMENTAL
-    );
-
-    let thread = store.thread(thread_id).unwrap();
-    assert_eq!(thread.title.as_deref(), Some("排查登录鉴权超时"));
-    assert!(!thread.title_locked);
-    assert_eq!(thread.pinned_at, None);
-    assert_eq!(thread.archived_at, None);
-    assert_eq!(thread.created_at, 100);
-    assert_eq!(thread.updated_at, 250);
-
-    // Backfilled FTS5 matches title/prompt/assistant prose, and excludes raw tool output noise.
-    assert_eq!(
-        store.search_fts_thread_ids("鉴权超时").unwrap(),
-        vec![thread_id]
-    );
-    assert_eq!(
-        store.search_fts_thread_ids("令牌刷新").unwrap(),
-        vec![thread_id]
-    );
-    assert!(
-        store
-            .search_fts_thread_ids("RAW_TOOL_NOISE_99999")
-            .unwrap()
-            .is_empty()
-    );
-}
-
-/// Verifies freshly created v5 databases start with `auto_vacuum = INCREMENTAL` immediately.
-#[test]
-fn fresh_v5_database_enables_incremental_auto_vacuum() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, _) = Store::open(&dir.path().join("fresh.sqlite3")).unwrap();
-    assert_eq!(
-        read_schema_version(&store.connection).unwrap(),
-        CURRENT_SCHEMA_VERSION
-    );
-    assert_eq!(
-        store.auto_vacuum_mode().unwrap(),
-        SQLITE_AUTO_VACUUM_INCREMENTAL
-    );
-}
-
-/// Verifies v4 databases migrate losslessly to v5 with safe `read_only` defaults,
-/// preserve `auto_vacuum = INCREMENTAL`, and reconcile `'queued'` turns on startup restart.
-#[test]
-fn migrates_v4_database_to_v5_and_reconciles_queued_turns_on_startup() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("agent.sqlite3");
-    let ws_id = Uuid::new_v4();
-    let thread_id = Uuid::new_v4();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/reconcile-ws"),
+        path_str: "/tmp/reconcile-ws".into(),
+        identity_key: "/tmp/reconcile-ws".into(),
+        name: "reconcile-ws".into(),
+    };
+    let thread_id;
     let completed_turn = Uuid::new_v4();
     let queued_turn = Uuid::new_v4();
     {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "PRAGMA auto_vacuum = INCREMENTAL;
-             CREATE TABLE workspaces (
-                 id BLOB PRIMARY KEY NOT NULL,
-                 path TEXT NOT NULL,
-                 identity_key TEXT NOT NULL UNIQUE,
-                 name TEXT NOT NULL,
-                 last_opened_at INTEGER NOT NULL
-             );
-             CREATE TABLE threads (
-                 id BLOB PRIMARY KEY NOT NULL,
-                 workspace TEXT NOT NULL,
-                 provider TEXT NOT NULL,
-                 executable_path TEXT,
-                 native_session TEXT,
-                 seq INTEGER NOT NULL DEFAULT 0,
-                 server_url TEXT,
-                 workspace_id BLOB REFERENCES workspaces(id),
-                 created_at INTEGER NOT NULL DEFAULT 0,
-                 updated_at INTEGER NOT NULL DEFAULT 0,
-                 title TEXT,
-                 title_locked INTEGER NOT NULL DEFAULT 0,
-                 pinned_at INTEGER,
-                 archived_at INTEGER
-             );
-             CREATE TABLE turns (
-                 thread_id BLOB NOT NULL REFERENCES threads(id),
-                 id BLOB NOT NULL,
-                 prompt TEXT NOT NULL,
-                 response TEXT NOT NULL DEFAULT '',
-                 status TEXT NOT NULL,
-                 error TEXT,
-                 started_at INTEGER NOT NULL DEFAULT 0,
-                 completed_at INTEGER,
-                 failure_json TEXT,
-                 PRIMARY KEY (thread_id, id)
-             );
-             CREATE TABLE turn_items (
-                 thread_id BLOB NOT NULL,
-                 turn_id BLOB NOT NULL,
-                 item_id TEXT NOT NULL,
-                 ordinal INTEGER NOT NULL,
-                 kind TEXT NOT NULL,
-                 status TEXT,
-                 payload_json TEXT NOT NULL,
-                 created_at INTEGER NOT NULL DEFAULT 0,
-                 completed_at INTEGER,
-                 PRIMARY KEY (thread_id, turn_id, item_id),
-                 FOREIGN KEY (thread_id, turn_id) REFERENCES turns(thread_id, id) ON DELETE CASCADE
-             );
-             CREATE TABLE thread_plans (
-                 thread_id BLOB PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-                 explanation TEXT,
-                 steps_json TEXT NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );",
-        )
-        .unwrap();
-        conn.pragma_update(None, "user_version", 4_i64).unwrap();
-        conn.execute(
-            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?, ?, ?, ?, ?)",
-            params![ws_id, "/tmp/v4", "/tmp/v4", "v4", 100_i64],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO threads (id, workspace, provider, seq, workspace_id, created_at, updated_at, title)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            params![thread_id, "/tmp/v4", "claude", 4_i64, ws_id, 100_i64, 200_i64, "Legacy v4"],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO turns (thread_id, id, prompt, response, status, started_at, completed_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-            params![
-                thread_id,
-                completed_turn,
-                "hello",
-                "world",
-                "completed",
-                110_i64,
-                150_i64
-            ],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO turns (thread_id, id, prompt, response, status, started_at)
-             VALUES (?, ?, ?, ?, ?, ?)",
-            params![
-                thread_id,
-                queued_turn,
-                "pending edit",
-                "",
-                "queued",
-                180_i64
-            ],
-        )
-        .unwrap();
+        let (mut store, _) = Store::open(&path).unwrap();
+        let mut thread = sample_thread(ws.path.clone(), "claude");
+        store
+            .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+            .unwrap();
+        thread_id = thread.id;
+        for (idx, (id, status, started_at, completed_at)) in [
+            (completed_turn, TurnStatus::Completed, 110, Some(150)),
+            (queued_turn, TurnStatus::Queued, 180, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let turn = Turn {
+                id,
+                kind: crate::session_ops::TurnKind::Standard,
+                ordinal: (idx as u32) + 1,
+                instance_id: Some("claude".into()),
+                provider: Some("claude".into()),
+                model_id: None,
+                prompt: format!("turn-{idx}"),
+                response: String::new(),
+                status,
+                permission_mode: PermissionMode::ReadOnly,
+                attachments: Vec::new(),
+                references: Vec::new(),
+                queue: None,
+                error: None,
+                items: Vec::new(),
+                failure: None,
+                checkpoint: None,
+                started_at,
+                completed_at,
+            };
+            store.insert_turn(thread_id, &turn, 1, started_at).unwrap();
+        }
     }
 
     let (store, reconciled) = Store::open(&path).unwrap();
-    assert_eq!(
-        read_schema_version(&store.connection).unwrap(),
-        CURRENT_SCHEMA_VERSION
-    );
-    assert_eq!(
-        store.auto_vacuum_mode().unwrap(),
-        SQLITE_AUTO_VACUUM_INCREMENTAL
-    );
-
     assert_eq!(reconciled.len(), 1);
     assert_eq!(reconciled[0].thread_id, thread_id);
     assert_eq!(reconciled[0].turn_id, queued_turn);
     assert_eq!(reconciled[0].previous_status, TurnStatus::Queued);
 
     let snapshot = snapshot_default(&store, thread_id, Vec::new()).unwrap();
-    assert_eq!(snapshot.thread.permission_mode, PermissionMode::ReadOnly);
-    assert_eq!(snapshot.thread.model_id, None);
-    assert_eq!(snapshot.thread.reasoning_effort, None);
     assert_eq!(snapshot.turns.len(), 2);
-    assert_eq!(snapshot.turns[0].permission_mode, PermissionMode::ReadOnly);
-    assert!(snapshot.turns[0].attachments.is_empty());
-    assert!(snapshot.turns[0].references.is_empty());
     assert_eq!(snapshot.turns[1].status, TurnStatus::Interrupted);
     assert_eq!(
         snapshot.turns[1].error.as_deref(),
         Some(INTERRUPTED_UNSTARTED_BY_RESTART_REASON)
     );
+    assert_eq!(snapshot.turns[1].failure, None);
     assert_eq!(snapshot.turns[1].queue, None);
 }
 
@@ -974,14 +830,6 @@ fn active_turn_status_sql_list_matches_all_non_terminal_variants() {
         super::migrations::ACTIVE_TURN_STATUS_SQL_LIST,
         expected_list
     );
-}
-
-/// Verifies the ordered migration table covers every version contiguously up to `CURRENT_SCHEMA_VERSION`.
-#[test]
-fn migration_table_is_contiguous_through_current_schema_version() {
-    let versions: Vec<i64> = MIGRATIONS.iter().map(|m| m.target_version).collect();
-    let expected: Vec<i64> = (1..=CURRENT_SCHEMA_VERSION).collect();
-    assert_eq!(versions, expected);
 }
 
 /// Builds a minimal `ThreadSearchHit` for testing hit deduplication and sorting order.
@@ -1277,59 +1125,26 @@ fn search_query_deduplicates_turn_hits_and_orders_titles_before_turns() {
     assert_eq!(hits[2].snippet, "newer-turn");
 }
 
-/// Verifies a v5 SQLite database migrates cleanly to v6 with null `worktree_path`/`worktree_branch`
-/// on existing threads, creates the normalized worktree path expression index, and resolves associated
-/// threads across path separator and trailing-slash variations (including archived threads).
+/// Verifies the normalized worktree path expression index resolves associated threads (active and archived)
+/// across path separator and trailing-slash variations.
 #[test]
-fn migrates_v5_database_to_v6_with_null_worktree_columns_and_normalized_index() {
+fn normalized_worktree_index_resolves_active_and_archived_threads() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("agent.sqlite3");
-    let ws_id = Uuid::new_v4();
-    let legacy_thread_id = Uuid::new_v4();
-    {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")
-            .unwrap();
-        // Run migrations 1..=5 to build a v5 database prior to v6 columns.
-        let tx = conn.unchecked_transaction().unwrap();
-        for migration in MIGRATIONS.iter().take(5) {
-            (migration.apply)(&tx).unwrap();
-            tx.pragma_update(None, "user_version", migration.target_version)
-                .unwrap();
-        }
-        tx.execute(
-            "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?, ?, ?, ?, ?)",
-            params![ws_id, "/tmp/v6-repo", "/tmp/v6-repo", "v6-repo", 100_i64],
-        )
+    let (mut store, _) = Store::open(&path).unwrap();
+    let ws_canonical = CanonicalWorkspace {
+        path: PathBuf::from("/tmp/v6-repo"),
+        path_str: "/tmp/v6-repo".into(),
+        identity_key: "/tmp/v6-repo".into(),
+        name: "v6-repo".into(),
+    };
+    let mut legacy_thread = sample_thread(ws_canonical.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&ws_canonical), &mut legacy_thread, 100)
         .unwrap();
-        tx.execute(
-            "INSERT INTO threads (id, workspace_id, workspace, provider, permission_mode, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-            params![
-                legacy_thread_id,
-                ws_id,
-                "/tmp/v6-repo",
-                "codex",
-                "read_only",
-                100_i64,
-                100_i64
-            ],
-        )
-        .unwrap();
-        tx.commit().unwrap();
-    }
-
-    let (mut store, reconciled) = Store::open(&path).unwrap();
-    assert!(reconciled.is_empty());
-    assert_eq!(
-        read_schema_version(&store.connection).unwrap(),
-        CURRENT_SCHEMA_VERSION
-    );
-
-    // Existing v6 thread retains null worktree metadata.
-    let legacy = store.thread(legacy_thread_id).unwrap();
-    assert_eq!(legacy.worktree_path, None);
-    assert_eq!(legacy.worktree_branch, None);
+    let ws_id = legacy_thread.workspace_id.unwrap();
+    assert_eq!(legacy_thread.worktree_path, None);
+    assert_eq!(legacy_thread.worktree_branch, None);
 
     // Insert active + archived worktree threads under the same workspace and verify indexed reverse lookup.
     let wt_dir = dir
@@ -1339,12 +1154,6 @@ fn migrates_v5_database_to_v6_with_null_worktree_columns_and_normalized_index() 
         .join("v6-repo");
     std::fs::create_dir_all(&wt_dir).unwrap();
     let wt_canonical = dunce::canonicalize(&wt_dir).unwrap();
-    let ws_canonical = CanonicalWorkspace {
-        path: PathBuf::from("/tmp/v6-repo"),
-        path_str: "/tmp/v6-repo".into(),
-        identity_key: "/tmp/v6-repo".into(),
-        name: "v6-repo".into(),
-    };
 
     let mut active_wt = sample_thread(wt_canonical.clone(), "codex");
     active_wt.worktree_path = Some(wt_canonical.clone());
@@ -1481,15 +1290,13 @@ fn relocate_workspace_updates_only_main_threads_preserving_worktree_threads() {
     );
 }
 
-/// Verifies `turn_checkpoints` and `checkpoint_restore_txs` schema creation under `CURRENT_SCHEMA_VERSION = 6`,
-/// snapshot hydration, ref collection, cascade deletion on thread delete, and restart reconciliation
-/// (`capturing -> error`, `applying -> interrupted`).
+/// Verifies `turn_checkpoints` CRUD operations, snapshot hydration, ref collection,
+/// cascade deletion on thread delete, and restart reconciliation (`capturing -> error`).
 #[test]
 fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
     use crate::checkpoints::{
-        CheckpointFileChangeKind, CheckpointFileSummary, CheckpointRestoreScope,
-        CheckpointRestoreTxStatus, CheckpointStatus, after_ref_name, before_ref_name,
-        pre_restore_ref_name,
+        CheckpointFileChangeKind, CheckpointFileSummary, CheckpointStatus, after_ref_name,
+        before_ref_name,
     };
 
     let dir = tempfile::tempdir().unwrap();
@@ -1504,7 +1311,6 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
     let thread_id;
     let turn_ready_id = Uuid::new_v4();
     let turn_capturing_id = Uuid::new_v4();
-    let tx_applying_id = Uuid::new_v4();
     let ws_id;
 
     {
@@ -1554,7 +1360,6 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
         let ready_cp = StoredTurnCheckpoint {
             turn_id: turn_ready_id,
             thread_id,
-            workspace_id: Some(ws_id),
             execution_root: "/virtual/checkpoints".into(),
             repo_root: Some("/virtual/checkpoints".into()),
             status: CheckpointStatus::Ready,
@@ -1588,7 +1393,6 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
         let capturing_cp = StoredTurnCheckpoint {
             turn_id: turn_capturing_id,
             thread_id,
-            workspace_id: Some(ws_id),
             execution_root: "/virtual/checkpoints".into(),
             repo_root: Some("/virtual/checkpoints".into()),
             status: CheckpointStatus::Capturing,
@@ -1610,29 +1414,11 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
         };
         store.upsert_turn_checkpoint(&capturing_cp).unwrap();
 
-        let applying_tx = StoredCheckpointRestoreTx {
-            id: tx_applying_id,
-            thread_id,
-            target_turn_id: turn_ready_id,
-            scope: CheckpointRestoreScope::Turn,
-            execution_root: "/virtual/checkpoints".into(),
-            repo_root: "/virtual/checkpoints".into(),
-            pre_restore_ref: pre_restore_ref_name(thread_id, tx_applying_id),
-            pre_restore_commit: "4444444444444444444444444444444444444444".into(),
-            selected_paths: vec!["src/app.ts".into()],
-            status: CheckpointRestoreTxStatus::Applying,
-            error_code: None,
-            error_message: None,
-            started_at: 400,
-            finished_at: None,
-        };
-        store.insert_checkpoint_restore_tx(&applying_tx).unwrap();
-
-        // Thread and workspace ref collection returns all before, after, and pre-restore refs.
+        // Thread and workspace ref collection returns all before/after refs.
         let thread_refs = store.collect_thread_checkpoint_refs(thread_id).unwrap();
-        assert_eq!(thread_refs.len(), 4);
+        assert_eq!(thread_refs.len(), 3);
         let ws_refs = store.collect_workspace_checkpoint_refs(ws_id).unwrap();
-        assert_eq!(ws_refs.len(), 4);
+        assert_eq!(ws_refs.len(), 3);
     }
 
     // Reopen Store to simulate crash restart reconciliation.
@@ -1644,14 +1430,7 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
     assert_eq!(reconciled_cp.status, CheckpointStatus::Error);
     assert!(reconciled_cp.error_code.is_some());
 
-    let reconciled_tx = reopened
-        .checkpoint_restore_tx(tx_applying_id)
-        .unwrap()
-        .expect("applying tx must exist");
-    assert_eq!(reconciled_tx.status, CheckpointRestoreTxStatus::Interrupted);
-    assert!(reconciled_tx.finished_at.is_some());
-
-    // Snapshot hydrates both Turn.checkpoint and ThreadSnapshot.interrupted_restore.
+    // Snapshot hydrates Turn.checkpoint summary cleanly.
     let snapshot = snapshot_default(&reopened, thread_id, Vec::new()).unwrap();
     let ready_turn = snapshot
         .turns
@@ -1667,14 +1446,7 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
     assert_eq!(cp_summary.total_additions, 12);
     assert_eq!(cp_summary.total_deletions, 3);
 
-    let interrupted = snapshot
-        .interrupted_restore
-        .as_ref()
-        .expect("hydrated interrupted restore");
-    assert_eq!(interrupted.tx_id, tx_applying_id);
-    assert_eq!(interrupted.selected_paths, vec!["src/app.ts".to_string()]);
-
-    // Status transitions, pruning, and restore tx dismissal persist cleanly.
+    // Status transitions and pruning persist cleanly.
     assert!(
         reopened
             .update_turn_checkpoint_status(
@@ -1710,25 +1482,7 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
     assert!(pruned.before_ref.is_none());
     assert!(pruned.after_ref.is_none());
 
-    assert!(
-        reopened
-            .update_checkpoint_restore_tx_status(
-                tx_applying_id,
-                CheckpointRestoreTxStatus::Dismissed,
-                None,
-                None,
-                Some(520),
-            )
-            .unwrap()
-    );
-    assert!(
-        reopened
-            .latest_interrupted_restore_for_thread(thread_id)
-            .unwrap()
-            .is_none()
-    );
-
-    // Deleting the thread cascades cleanly to both `turn_checkpoints` and `checkpoint_restore_txs`.
+    // Deleting the thread cascades cleanly to `turn_checkpoints`.
     reopened.delete_thread(thread_id).unwrap();
     assert!(
         reopened
@@ -1736,26 +1490,15 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
             .unwrap()
             .is_empty()
     );
-    assert!(
-        reopened
-            .checkpoint_restore_tx(tx_applying_id)
-            .unwrap()
-            .is_none()
-    );
 }
 
-/// Verifies `thread_pull_requests` lives inside v6 schema, preserves `created` provenance on upsert,
-/// enforces the 16/17 cap (evicting oldest `closed`/`merged`, rejecting when all 16 are `open`),
-/// and reverse-looks up non-deleted linked threads cleanly.
+/// Verifies `thread_pull_requests` persists uncapped thread links (`WITHOUT ROWID, STRICT`),
+/// preserves `created` provenance and `draft` state directly, and filters deleted threads on lookup.
 #[test]
-fn thread_pull_requests_enforces_cap_eviction_and_linked_thread_reverse_lookup() {
-    use crate::{
-        CommandFailureCode, PullRequestError,
-        pull_requests::{
-            MAX_PULL_REQUESTS_PER_THREAD, PullRequestChecksState, PullRequestLinkSource,
-            PullRequestMergeability, PullRequestReviewDecision, PullRequestState,
-            ThreadPullRequestLink,
-        },
+fn thread_pull_requests_persists_uncapped_links_and_linked_thread_reverse_lookup() {
+    use crate::pull_requests::{
+        PullRequestChecksState, PullRequestLinkSource, PullRequestMergeability,
+        PullRequestReviewDecision, PullRequestState, ThreadPullRequestLink,
     };
 
     let dir = tempfile::tempdir().unwrap();
@@ -1796,23 +1539,19 @@ fn thread_pull_requests_enforces_cap_eviction_and_linked_thread_reverse_lookup()
     store
         .insert_thread_with_workspace(Some(&ws_b), &mut thread_other_ws, 102)
         .unwrap();
-    let ws_b_id = thread_other_ws.workspace_id.unwrap();
 
     let make_link = |thread_id: Uuid,
-                     workspace_id: Option<Uuid>,
                      pr_number: u64,
                      state: PullRequestState,
                      source: PullRequestLinkSource,
                      ts: i64| ThreadPullRequestLink {
         thread_id,
-        workspace_id,
         host: "GitHub.com".into(),
         repository_key: "Buktal/Pamu".into(),
         pr_number,
         url: format!("https://github.com/Buktal/pamu/pull/{pr_number}"),
         title: format!("PR #{pr_number}"),
         state,
-        is_draft: state == PullRequestState::Draft,
         head_branch: format!("feat/pr-{pr_number}"),
         base_branch: "main".into(),
         review_decision: PullRequestReviewDecision::None,
@@ -1823,8 +1562,8 @@ fn thread_pull_requests_enforces_cap_eviction_and_linked_thread_reverse_lookup()
         updated_at: ts,
     };
 
-    // 1. Insert exactly 16 open/draft PRs for `thread_a` (boundary sample: at ceiling).
-    for number in 1..=(MAX_PULL_REQUESTS_PER_THREAD as u64) {
+    // 1. Insert 20 open/draft PRs for `thread_a` without 16-item cap rejection or eviction.
+    for number in 1..=20_u64 {
         let state = if number == 1 {
             PullRequestState::Draft
         } else {
@@ -1838,7 +1577,6 @@ fn thread_pull_requests_enforces_cap_eviction_and_linked_thread_reverse_lookup()
         let saved = store
             .upsert_thread_pull_request(&make_link(
                 thread_a.id,
-                Some(ws_a_id),
                 number,
                 state,
                 source,
@@ -1848,16 +1586,17 @@ fn thread_pull_requests_enforces_cap_eviction_and_linked_thread_reverse_lookup()
         assert_eq!(saved.host, "github.com");
         assert_eq!(saved.repository_key, "buktal/pamu");
     }
+    let listed = store.list_thread_pull_requests(thread_a.id).unwrap();
+    assert_eq!(listed.len(), 20);
     assert_eq!(
-        store.list_thread_pull_requests(thread_a.id).unwrap().len(),
-        MAX_PULL_REQUESTS_PER_THREAD
+        listed.iter().find(|l| l.pr_number == 1).unwrap().state,
+        PullRequestState::Draft
     );
 
-    // 2. Updating an existing link succeeds even at ceiling and preserves `created` provenance + original `linked_at`.
+    // 2. Updating an existing link preserves `created` provenance + original `linked_at`.
     let updated_pr1 = store
         .upsert_thread_pull_request(&make_link(
             thread_a.id,
-            Some(ws_a_id),
             1,
             PullRequestState::Open,
             PullRequestLinkSource::Discovered,
@@ -1868,70 +1607,10 @@ fn thread_pull_requests_enforces_cap_eviction_and_linked_thread_reverse_lookup()
     assert_eq!(updated_pr1.linked_at, 1001);
     assert_eq!(updated_pr1.updated_at, 5000);
 
-    // 3. Attempting to link a 17th PR while all 16 are open fails with `ThreadPullRequestLimitReached`.
-    let overflow_err = store
-        .upsert_thread_pull_request(&make_link(
-            thread_a.id,
-            Some(ws_a_id),
-            17,
-            PullRequestState::Open,
-            PullRequestLinkSource::Linked,
-            6000,
-        ))
-        .expect_err("17th open PR must be rejected when all 16 links are open");
-    assert!(matches!(
-        overflow_err,
-        RuntimeError::PullRequest(PullRequestError::ThreadPullRequestLimitReached)
-    ));
-    assert_eq!(
-        overflow_err.code(),
-        CommandFailureCode::ThreadPullRequestLimitReached
-    );
-
-    // 4. Mark PR #3 as merged (updated_at = 2000) and PR #2 as closed (updated_at = 1500).
-    // Inserting PR #17 must evict the oldest closed/merged record (PR #2) while keeping PR #3 and all open PRs.
-    store
-        .upsert_thread_pull_request(&make_link(
-            thread_a.id,
-            Some(ws_a_id),
-            3,
-            PullRequestState::Merged,
-            PullRequestLinkSource::Discovered,
-            2000,
-        ))
-        .unwrap();
-    store
-        .upsert_thread_pull_request(&make_link(
-            thread_a.id,
-            Some(ws_a_id),
-            2,
-            PullRequestState::Closed,
-            PullRequestLinkSource::Discovered,
-            1500,
-        ))
-        .unwrap();
-    store
-        .upsert_thread_pull_request(&make_link(
-            thread_a.id,
-            Some(ws_a_id),
-            17,
-            PullRequestState::Open,
-            PullRequestLinkSource::Created,
-            7000,
-        ))
-        .unwrap();
-
-    let after_eviction = store.list_thread_pull_requests(thread_a.id).unwrap();
-    assert_eq!(after_eviction.len(), MAX_PULL_REQUESTS_PER_THREAD);
-    assert!(after_eviction.iter().all(|item| item.pr_number != 2));
-    assert!(after_eviction.iter().any(|item| item.pr_number == 3));
-    assert_eq!(after_eviction[0].pr_number, 17);
-
-    // 5. Link PR #17 to `thread_b` and `thread_other_ws` and verify reverse lookup + workspace filtering + deletion exclusion.
+    // 3. Link PR #17 to `thread_b` and `thread_other_ws` and verify reverse lookup + workspace filtering + deletion exclusion.
     store
         .upsert_thread_pull_request(&make_link(
             thread_b.id,
-            Some(ws_a_id),
             17,
             PullRequestState::Open,
             PullRequestLinkSource::Discovered,
@@ -1941,7 +1620,6 @@ fn thread_pull_requests_enforces_cap_eviction_and_linked_thread_reverse_lookup()
     store
         .upsert_thread_pull_request(&make_link(
             thread_other_ws.id,
-            Some(ws_b_id),
             17,
             PullRequestState::Open,
             PullRequestLinkSource::Linked,

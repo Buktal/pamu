@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
-use crate::{RuntimeError, workspace::CanonicalWorkspace};
+use crate::{
+    RuntimeError, error::RuntimeCoreError, model::PermissionMode, workspace::CanonicalWorkspace,
+};
 
 use super::Store;
 
@@ -21,14 +23,21 @@ pub(crate) struct StoredWorkspace {
     pub path: PathBuf,
     pub name: String,
     pub last_opened_at: i64,
+    pub default_instance_id: Option<String>,
+    pub default_model_id: Option<String>,
+    pub default_permission_mode: Option<PermissionMode>,
 }
+
+/// Shared column list selected from `workspaces`.
+const WORKSPACE_COLUMNS: &str = "id, path, name, last_opened_at, default_instance_id, default_model_id, default_permission_mode";
 
 impl Store {
     /// Lists all registered local workspaces ordered by most recently opened first.
     pub fn list_workspaces(&self) -> Result<Vec<StoredWorkspace>, RuntimeError> {
-        let mut statement = self.connection.prepare(
-            "SELECT id, path, name, last_opened_at FROM workspaces ORDER BY last_opened_at DESC, rowid DESC",
-        )?;
+        let sql = format!(
+            "SELECT {WORKSPACE_COLUMNS} FROM workspaces ORDER BY last_opened_at DESC, id DESC"
+        );
+        let mut statement = self.connection.prepare_cached(&sql)?;
         Ok(statement
             .query_map([], read_workspace)?
             .collect::<Result<_, _>>()?)
@@ -36,16 +45,48 @@ impl Store {
 
     /// Loads one registered local workspace by identifier, returning `WorkspaceNotFound` when absent.
     pub fn workspace(&self, workspace_id: Uuid) -> Result<StoredWorkspace, RuntimeError> {
-        self.connection
-            .query_row(
-                "SELECT id, path, name, last_opened_at FROM workspaces WHERE id = ?",
-                [workspace_id],
-                read_workspace,
-            )
+        let sql = format!("SELECT {WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?");
+        let mut statement = self.connection.prepare_cached(&sql)?;
+        statement
+            .query_row([workspace_id], read_workspace)
             .optional()?
-            .ok_or(RuntimeError::Core(
-                crate::error::RuntimeCoreError::WorkspaceNotFound,
-            ))
+            .ok_or(RuntimeError::Core(RuntimeCoreError::WorkspaceNotFound))
+    }
+
+    /// Updates persisted default instance/model/permission presets on `workspace_id`.
+    #[allow(dead_code)]
+    pub fn update_workspace_defaults(
+        &mut self,
+        workspace_id: Uuid,
+        default_instance_id: Option<&str>,
+        default_model_id: Option<&str>,
+        default_permission_mode: Option<PermissionMode>,
+    ) -> Result<StoredWorkspace, RuntimeError> {
+        let tx = self.connection.transaction()?;
+        let updated = {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE workspaces
+                 SET default_instance_id = ?, default_model_id = ?, default_permission_mode = ?
+                 WHERE id = ?",
+            )?;
+            stmt.execute(params![
+                default_instance_id,
+                default_model_id,
+                default_permission_mode.map(PermissionMode::as_str),
+                workspace_id,
+            ])?
+        };
+        if updated == 0 {
+            return Err(RuntimeError::Core(RuntimeCoreError::WorkspaceNotFound));
+        }
+        let stored = {
+            let sql = format!("SELECT {WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?");
+            let mut stmt = tx.prepare_cached(&sql)?;
+            stmt.query_row([workspace_id], read_workspace)?
+        };
+        tx.commit()?;
+        self.record_write_tx();
+        Ok(stored)
     }
 
     /// Registers a canonical local workspace or refreshes its recency timestamp if already registered.
@@ -125,14 +166,14 @@ impl Store {
             workspace_id
         };
 
+        let stored = {
+            let sql = format!("SELECT {WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?");
+            let mut stmt = tx.prepare_cached(&sql)?;
+            stmt.query_row([surviving_id], read_workspace)?
+        };
         tx.commit()?;
         self.record_write_tx();
-        Ok(StoredWorkspace {
-            id: surviving_id,
-            path: target.path.clone(),
-            name: target.name.clone(),
-            last_opened_at: now_ms,
-        })
+        Ok(stored)
     }
 
     /// Removes a registered workspace when it has no associated threads.
@@ -174,16 +215,12 @@ pub(super) fn upsert_workspace_in_tx(
         )
         .optional()?;
     if let Some(id) = existing {
-        tx.execute(
+        tx.prepare_cached(
             "UPDATE workspaces SET path = ?, name = ?, last_opened_at = ? WHERE id = ?",
-            params![&canonical.path_str, &canonical.name, now_ms, id],
-        )?;
-        return Ok(StoredWorkspace {
-            id,
-            path: canonical.path.clone(),
-            name: canonical.name.clone(),
-            last_opened_at: now_ms,
-        });
+        )?
+        .execute(params![&canonical.path_str, &canonical.name, now_ms, id])?;
+        let sql = format!("SELECT {WORKSPACE_COLUMNS} FROM workspaces WHERE id = ?");
+        return Ok(tx.prepare_cached(&sql)?.query_row([id], read_workspace)?);
     }
 
     let count: i64 = tx.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))?;
@@ -223,15 +260,26 @@ pub(super) fn upsert_workspace_in_tx(
         path: canonical.path.clone(),
         name: canonical.name.clone(),
         last_opened_at: now_ms,
+        default_instance_id: None,
+        default_model_id: None,
+        default_permission_mode: None,
     })
 }
 
 /// Maps a `workspaces` table row into an internal `StoredWorkspace`.
 fn read_workspace(row: &Row<'_>) -> rusqlite::Result<StoredWorkspace> {
+    let default_permission_mode = row
+        .get::<_, Option<String>>("default_permission_mode")?
+        .as_deref()
+        .map(|raw| PermissionMode::parse(raw).ok_or(rusqlite::types::FromSqlError::InvalidType))
+        .transpose()?;
     Ok(StoredWorkspace {
         id: row.get("id")?,
         path: row.get::<_, String>("path")?.into(),
         name: row.get("name")?,
         last_opened_at: row.get("last_opened_at")?,
+        default_instance_id: row.get("default_instance_id")?,
+        default_model_id: row.get("default_model_id")?,
+        default_permission_mode,
     })
 }

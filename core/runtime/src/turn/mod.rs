@@ -35,9 +35,17 @@ pub(crate) fn legacy_text_item_id(turn_id: Uuid) -> String {
     format!("legacy-text-{turn_id}")
 }
 
-/// Hydrates a persisted turn's items with legacy plain-text and failure-detail fallbacks.
+/// Hydrates a persisted turn's items and reconstructs `response` from persisted `AssistantText` items.
 pub(crate) fn hydrate_turn_items(turn: &mut Turn, mut items: Vec<TurnItem>) {
-    if items.is_empty() && !turn.response.is_empty() {
+    if turn.response.is_empty() {
+        let mut combined = String::new();
+        for item in &items {
+            if let TurnItem::AssistantText { text, .. } = item {
+                combined.push_str(text);
+            }
+        }
+        turn.response = combined;
+    } else if items.is_empty() {
         items.push(TurnItem::AssistantText {
             id: legacy_text_item_id(turn.id),
             text: turn.response.clone(),

@@ -94,9 +94,8 @@ pub use pamu_provider_api::{
 };
 pub use pull_requests::{
     GH_CLI_MAX_CONCURRENCY, GH_CLI_TIMEOUT_MS, GIT_PUSH_MAX_OUTPUT_BYTES,
-    GIT_PUSH_PREVIEW_MAX_COMMITS, GIT_PUSH_TIMEOUT_MS, GitHubCliProvider,
-    MAX_PULL_REQUESTS_PER_THREAD, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestProvider,
-    PullRequestService,
+    GIT_PUSH_PREVIEW_MAX_COMMITS, GIT_PUSH_TIMEOUT_MS, GitHubCliProvider, PR_CACHE_MAX_ENTRIES,
+    PR_CACHE_TTL_MS, PullRequestProvider, PullRequestService,
 };
 pub use redaction::{
     REDACTED_MARKER, is_sensitive_key, redact_absolute_paths, redact_secrets,

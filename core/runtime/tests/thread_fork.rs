@@ -653,9 +653,9 @@ async fn fork_resolves_cross_provider_historical_binding_and_rejects_deleted_ins
         conn.execute(
             "INSERT INTO turns (
                  thread_id, id, kind, ordinal, instance_id, provider,
-                 prompt, response, status, permission_mode, started_at, completed_at
+                 prompt, status, permission_mode, started_at, completed_at
              )
-             VALUES (?, ?, 'standard', 2, 'inst-beta', 'beta', 'beta turn 2', 'beta reply', 'completed', ?, 2000, 2001)",
+             VALUES (?, ?, 'standard', 2, 'inst-beta', 'beta', 'beta turn 2', 'completed', ?, 2000, 2001)",
             params![
                 thread_id,
                 beta_turn_id,

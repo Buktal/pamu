@@ -105,7 +105,7 @@ export type CheckpointFileSummary = { path: string, oldPath: string | null, kind
 /**
  * Structured reason explaining why a checkpoint restore preview cannot be applied right now.
  */
-export type CheckpointRestoreBlockedReason = "turn_active" | "turn_queued" | "pending_interaction" | "write_lease_busy" | "restore_in_progress" | "worktree_unavailable" | "checkpoint_unavailable" | "interrupted_restore_pending";
+export type CheckpointRestoreBlockedReason = "turn_active" | "turn_queued" | "pending_interaction" | "write_lease_busy" | "restore_in_progress" | "worktree_unavailable" | "checkpoint_unavailable";
 
 /**
  * Per-file safety classification computed during `preview_checkpoint_restore` and re-verified before write.
@@ -131,11 +131,6 @@ export type CheckpointRestorePreviewFile = { path: string, oldPath: string | nul
  * Scope of paths considered when previewing or executing a checkpoint restore.
  */
 export type CheckpointRestoreScope = "turn" | "cumulative";
-
-/**
- * Lifecycle state of one transactional checkpoint restore persisted in `checkpoint_restore_txs`.
- */
-export type CheckpointRestoreTxStatus = "applying" | "completed" | "rolled_back" | "interrupted" | "failed" | "dismissed";
 
 /**
  * Lifecycle state of one turn's workspace checkpoint persisted in `turn_checkpoints`.
@@ -482,11 +477,6 @@ export type ImportNativeSessionsRequest = { instanceId: string, items: Array<Imp
 export type ImportNativeSessionsResult = { outcomes: Array<ImportNativeSessionOutcome>, importedCount: number, skippedCount: number, failedCount: number, };
 
 /**
- * Reconciled interrupted restore transaction surfaced on `ThreadSnapshot` for explicit user resolution.
- */
-export type InterruptedCheckpointRestore = { txId: string, threadId: string, targetTurnId: string, scope: CheckpointRestoreScope, executionRoot: string, selectedPaths: Array<string>, preRestoreRefAvailable: boolean, errorCode: string | null, errorMessage: string | null, startedAt: number, finishedAt: number | null, };
-
-/**
  * IPC request payload scanning external native sessions belonging to one provider instance.
  */
 export type ListNativeSessionsRequest = { instanceId: string, workspacePath?: string | null, cursor?: string | null, limit?: number | null, };
@@ -764,11 +754,6 @@ export type RestoreCheckpointResult = { txId: string, threadId: string, turnId: 
 export type RevokeWorkspaceExtensionTrustRequest = { workspaceId: string, worktreePath?: string | null, extensionKind?: WorkspaceExtensionKind | null, itemKey?: string | null, };
 
 /**
- * Outcome returned after rolling back an interrupted checkpoint restore to its `pre-restore` snapshot.
- */
-export type RollbackInterruptedRestoreResult = { txId: string, threadId: string, restoredPaths: Array<string>, finishedAt: number, };
-
-/**
  * Live runtime physical disk-full degradation state broadcast to the desktop UI.
  */
 export type RuntimeDiskFullStatus = { diskFull: boolean, message: string | null, requiredBytes: number | null, availableBytes: number | null, detectedAtMs: number | null, };
@@ -874,7 +859,7 @@ export type TerminalStreamEvent = { "type": "snapshot", snapshot: TerminalSnapsh
 
 export type Thread = { id: string, workspaceId: string | null, workspace: string, worktreePath: string | null, worktreeBranch: string | null, executionRootAvailable: boolean, provider: ProviderSettings, instanceId: string, instanceDisplayName: string | null, instanceAccentColor: ProviderAccentColor | null, instanceDeleted: boolean, title: string | null, titleLocked: boolean, nativeSession: string | null, forkedFromThreadId: string | null, forkedFromTurnId: string | null, forkedFromTurnOrdinal: number | null, importedFromNative: boolean, importSourceProvider: string | null, importHistoryTruncated: boolean, importedAt: number | null, contextUsage: ContextUsage | null, contextUsagePending: boolean, permissionMode: PermissionMode, modelId: string | null, reasoningEffort: string | null, pinnedAt: number | null, archivedAt: number | null, createdAt: number, updatedAt: number, };
 
-export type ThreadChange = { "type": "turnAdded", turn: Turn, } | { "type": "textDelta", turnId: string, itemId: string, text: string, } | { "type": "turnItemUpserted", turnId: string, item: TurnItem, } | { "type": "turnItemDelta", turnId: string, itemId: string, field: TurnItemDeltaField, text: string, replace: boolean, truncated: boolean, } | { "type": "planUpdated", plan: ExecutionPlan, } | { "type": "turnState", turnId: string, status: TurnStatus, queue: TurnQueueSummary | null, error: string | null, failure: FailureDetail | null, completedAt: number | null, } | { "type": "interactionOpened", request: InteractionRequest, } | { "type": "interactionClosed", requestId: string, } | { "type": "threadMetadataUpdated", title: string | null, titleLocked: boolean, pinnedAt: number | null, archivedAt: number | null, permissionMode: PermissionMode, modelId: string | null, reasoningEffort: string | null, } | { "type": "capabilitiesUpdated", capabilities: ProviderCapabilities, } | { "type": "turnCheckpointUpdated", turnId: string, checkpoint: TurnCheckpointSummary | null, } | { "type": "interruptedRestoreUpdated", restore: InterruptedCheckpointRestore | null, } | { "type": "contextUsageUpdated", usage: ContextUsage | null, pending: boolean, } | { "type": "providerBindingUpdated", provider: ProviderSettings, instanceId: string, instanceDisplayName: string | null, instanceAccentColor: ProviderAccentColor | null, instanceDeleted: boolean, nativeSession: string | null, };
+export type ThreadChange = { "type": "turnAdded", turn: Turn, } | { "type": "textDelta", turnId: string, itemId: string, text: string, } | { "type": "turnItemUpserted", turnId: string, item: TurnItem, } | { "type": "turnItemDelta", turnId: string, itemId: string, field: TurnItemDeltaField, text: string, replace: boolean, truncated: boolean, } | { "type": "planUpdated", plan: ExecutionPlan, } | { "type": "turnState", turnId: string, status: TurnStatus, queue: TurnQueueSummary | null, error: string | null, failure: FailureDetail | null, completedAt: number | null, } | { "type": "interactionOpened", request: InteractionRequest, } | { "type": "interactionClosed", requestId: string, } | { "type": "threadMetadataUpdated", title: string | null, titleLocked: boolean, pinnedAt: number | null, archivedAt: number | null, permissionMode: PermissionMode, modelId: string | null, reasoningEffort: string | null, } | { "type": "capabilitiesUpdated", capabilities: ProviderCapabilities, } | { "type": "turnCheckpointUpdated", turnId: string, checkpoint: TurnCheckpointSummary | null, } | { "type": "contextUsageUpdated", usage: ContextUsage | null, pending: boolean, } | { "type": "providerBindingUpdated", provider: ProviderSettings, instanceId: string, instanceDisplayName: string | null, instanceAccentColor: ProviderAccentColor | null, instanceDeleted: boolean, nativeSession: string | null, };
 
 /**
  * Persisted audit record of one cross-provider context handoff, including verbatim `carried_text`.
@@ -912,7 +897,7 @@ export type ThreadHistoryPage = { threadId: string, seq: number, turns: Array<Tu
 /**
  * Persisted bidirectional association between a local thread and a remote pull request.
  */
-export type ThreadPullRequestLink = { threadId: string, workspaceId: string | null, host: string, repositoryKey: string, prNumber: number, url: string, title: string, state: PullRequestState, isDraft: boolean, headBranch: string, baseBranch: string, reviewDecision: PullRequestReviewDecision, checksState: PullRequestChecksState, mergeability: PullRequestMergeability, source: PullRequestLinkSource, linkedAt: number, updatedAt: number, };
+export type ThreadPullRequestLink = { threadId: string, host: string, repositoryKey: string, prNumber: number, url: string, title: string, state: PullRequestState, headBranch: string, baseBranch: string, reviewDecision: PullRequestReviewDecision, checksState: PullRequestChecksState, mergeability: PullRequestMergeability, source: PullRequestLinkSource, linkedAt: number, updatedAt: number, };
 
 /**
  * One title or message hit returned by workspace/global thread full-text search.
@@ -939,7 +924,7 @@ export type ThreadSearchQuery = { query: string, workspaceId: string | null, lim
  */
 export type ThreadSearchResponse = { query: string, mode: ThreadSearchMode, hits: Array<ThreadSearchHit>, truncated: boolean, degradedShortQuery: boolean, };
 
-export type ThreadSnapshot = { thread: Thread, seq: number, turns: Array<Turn>, requests: Array<InteractionRequest>, plan: ExecutionPlan | null, capabilities: ProviderCapabilities | null, interruptedRestore?: InterruptedCheckpointRestore | null, olderCursor: string | null, hasMoreHistory: boolean, totalTurnCount: number, };
+export type ThreadSnapshot = { thread: Thread, seq: number, turns: Array<Turn>, requests: Array<InteractionRequest>, plan: ExecutionPlan | null, capabilities: ProviderCapabilities | null, olderCursor: string | null, hasMoreHistory: boolean, totalTurnCount: number, };
 
 /**
  * Lightweight per-thread cumulative usage summary rendered inside the composer popover.
@@ -1058,7 +1043,7 @@ export type UsageThreadBreakdown = { threadId: string | null, threadTitle: strin
  */
 export type UsageTokenBuckets = { inputTokens: number, outputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, reasoningTokens: number, totalTokens: number, };
 
-export type Workspace = { id: string, path: string, name: string, available: boolean, isGitRepo: boolean, gitBranch: string | null, lastOpenedAt: number, };
+export type Workspace = { id: string, path: string, name: string, available: boolean, isGitRepo: boolean, gitBranch: string | null, lastOpenedAt: number, defaultInstanceId?: string | null, defaultModelId?: string | null, defaultPermissionMode?: PermissionMode | null, };
 
 /**
  * Debounced filesystem change notification emitted for watched expanded workspace directories.

@@ -469,7 +469,7 @@ impl CheckpointService {
         Ok(selected)
     }
 
-    /// Evaluates concurrency, worktree, ref, and interrupted-restore guards in strict priority order.
+    /// Evaluates concurrency, worktree, and ref guards in strict priority order.
     async fn evaluate_blocked_reason(
         &self,
         thread_id: Uuid,
@@ -490,11 +490,6 @@ impl CheckpointService {
             .runtime
             .inspect_thread_checkpoint_guards(thread_id)
             .await?;
-        if guards.has_interrupted_restore {
-            return Ok(Some(
-                CheckpointRestoreBlockedReason::InterruptedRestorePending,
-            ));
-        }
         let exec_path = Path::new(&plan.execution_root);
         if !thread.execution_root_available
             || !exec_path.is_dir()

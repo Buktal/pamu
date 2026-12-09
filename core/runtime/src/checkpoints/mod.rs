@@ -29,9 +29,8 @@ pub use self::types::{
     CheckpointDiffRequest, CheckpointDiffResult, CheckpointFileChangeKind, CheckpointFileSummary,
     CheckpointRestoreBlockedReason, CheckpointRestoreFileClassification,
     CheckpointRestoreFileReason, CheckpointRestorePreview, CheckpointRestorePreviewFile,
-    CheckpointRestoreScope, CheckpointRestoreTxStatus, CheckpointStatus,
-    InterruptedCheckpointRestore, MAX_CAPTURE_INDEXES_PER_REPO, MAX_CHECKPOINT_FILES_SUMMARY,
-    MAX_CHECKPOINTS_PER_THREAD, PreviewCheckpointRestoreRequest, RestoreCheckpointRequest,
-    RestoreCheckpointResult, RollbackInterruptedRestoreResult, TurnCheckpointSummary,
-    after_ref_name, before_ref_name, pre_restore_ref_name, thread_ref_prefix,
+    CheckpointRestoreScope, CheckpointStatus, MAX_CAPTURE_INDEXES_PER_REPO,
+    MAX_CHECKPOINT_FILES_SUMMARY, MAX_CHECKPOINTS_PER_THREAD, PreviewCheckpointRestoreRequest,
+    RestoreCheckpointRequest, RestoreCheckpointResult, TurnCheckpointSummary, after_ref_name,
+    before_ref_name, pre_restore_ref_name, thread_ref_prefix,
 };

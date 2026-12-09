@@ -78,18 +78,19 @@ fn insert_forked_thread_row(
         })
         .transpose()?;
 
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO threads (
              id, workspace_id, workspace, worktree_path, worktree_branch,
              provider, executable_path, server_url, instance_id, instance_display_name,
              instance_accent_color, instance_config_snapshot, title, title_locked,
              native_session, forked_from_thread_id, forked_from_turn_id,
-             forked_from_turn_ordinal, imported_from_native, import_source_provider, imported_at,
-             context_usage_json, context_usage_pending, permission_mode, model_id,
+             forked_from_turn_ordinal, import_source_provider, imported_at,
+             context_used_tokens, context_max_tokens, context_usage_pending, permission_mode, model_id,
              reasoning_effort, created_at, updated_at
          )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, NULL, 0, ?, ?, ?, ?, ?)",
-        params![
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, 0, ?, ?, ?, ?, ?)",
+    )?
+    .execute(params![
             child.id,
             child.workspace_id,
             workspace_str,
@@ -185,61 +186,67 @@ fn insert_forked_turns_in_tx(
             .then(|| serde_json::to_string(&turn.references))
             .transpose()
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-        let failure_json = turn
-            .failure
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
+        let failure_json = match turn.failure.as_ref() {
+            Some(detail) => Some(
+                serde_json::to_string(detail)
+                    .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?,
+            ),
+            None if turn.status == TurnStatus::Interrupted => turn
+                .error
+                .as_deref()
+                .filter(|reason| !reason.trim().is_empty())
+                .map(crate::storage::migrations::interrupted_failure_detail_json)
+                .transpose()?,
+            None => None,
+        };
 
-        tx.execute(
+        tx.prepare_cached(
             "INSERT INTO turns (
-                 thread_id, id, kind, ordinal, instance_id, provider,
-                 prompt, response, status, permission_mode, attachments_json, references_json,
-                 error, failure_json, started_at, completed_at
+                 thread_id, id, kind, ordinal, instance_id, provider, model_id,
+                 prompt, status, permission_mode, attachments_json, references_json,
+                 failure_json, started_at, completed_at
              )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                child.id,
-                turn.id,
-                turn.kind.as_str(),
-                i64::from(turn.ordinal),
-                turn.instance_id.as_deref().unwrap_or(&child.instance_id),
-                turn.provider.as_deref().unwrap_or(&child.provider.provider),
-                turn.prompt,
-                turn.response,
-                turn.status.as_str(),
-                turn.permission_mode.as_str(),
-                attachments_json,
-                references_json,
-                turn.error,
-                failure_json,
-                turn.started_at,
-                turn.completed_at,
-            ],
-        )?;
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )?
+        .execute(params![
+            child.id,
+            turn.id,
+            turn.kind.as_str(),
+            i64::from(turn.ordinal),
+            turn.instance_id.as_deref().unwrap_or(&child.instance_id),
+            turn.provider.as_deref().unwrap_or(&child.provider.provider),
+            turn.model_id.as_deref(),
+            turn.prompt,
+            turn.status.as_str(),
+            turn.permission_mode.as_str(),
+            attachments_json,
+            references_json,
+            failure_json,
+            turn.started_at,
+            turn.completed_at,
+        ])?;
 
         for (item_ordinal, item) in turn.items.iter().enumerate() {
             let payload_json = serde_json::to_string(item)
                 .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-            tx.execute(
+            tx.prepare_cached(
                 "INSERT INTO turn_items (
                      thread_id, turn_id, item_id, ordinal, kind, status,
                      payload_json, created_at, completed_at
                  )
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                params![
-                    child.id,
-                    turn.id,
-                    item.id(),
-                    item_ordinal as i64,
-                    item.kind_str(),
-                    item.status_str(),
-                    payload_json,
-                    item.created_at(),
-                    item.completed_at(),
-                ],
-            )?;
+            )?
+            .execute(params![
+                child.id,
+                turn.id,
+                item.id(),
+                item_ordinal as i64,
+                item.kind_str(),
+                item.status_str(),
+                payload_json,
+                item.created_at(),
+                item.completed_at(),
+            ])?;
         }
 
         upsert_turn_doc_index(tx, child.id, turn.id, DOC_KIND_PROMPT, &turn.prompt)?;

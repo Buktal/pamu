@@ -28,9 +28,6 @@ pub const PR_CACHE_MAX_ENTRIES: usize = 128;
 /// Cache freshness TTL (60 seconds) for pull-request status snapshots before re-fetching.
 pub const PR_CACHE_TTL_MS: u64 = 60_000;
 
-/// Maximum number of pull requests linked simultaneously to a single local thread.
-pub const MAX_PULL_REQUESTS_PER_THREAD: usize = 16;
-
 /// Stable structured classification for controlled `git push` preview and execution failures.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -101,19 +98,19 @@ impl PullRequestState {
         matches!(self, Self::Open | Self::Draft)
     }
 
-    /// Returns the normalized SQLite `state` column value (`open`, `merged`, or `closed`).
+    /// Returns the normalized SQLite `state` column value (`open`, `draft`, `merged`, or `closed`).
     pub const fn as_db_str(self) -> &'static str {
         match self {
-            Self::Open | Self::Draft => "open",
+            Self::Open => "open",
+            Self::Draft => "draft",
             Self::Merged => "merged",
             Self::Closed => "closed",
         }
     }
 
-    /// Reconstructs a `PullRequestState` from persisted SQLite `(state, is_draft)` columns.
-    pub fn from_db(raw: &str, is_draft: bool) -> Option<Self> {
+    /// Reconstructs a `PullRequestState` from persisted SQLite `state` text.
+    pub fn from_db(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "open" if is_draft => Some(Self::Draft),
             "open" => Some(Self::Open),
             "draft" => Some(Self::Draft),
             "merged" => Some(Self::Merged),
@@ -584,7 +581,6 @@ pub struct CreatePullRequestResult {
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ThreadPullRequestLink {
     pub thread_id: Uuid,
-    pub workspace_id: Option<Uuid>,
     pub host: String,
     pub repository_key: String,
     #[ts(type = "number")]
@@ -592,7 +588,6 @@ pub struct ThreadPullRequestLink {
     pub url: String,
     pub title: String,
     pub state: PullRequestState,
-    pub is_draft: bool,
     pub head_branch: String,
     pub base_branch: String,
     pub review_decision: PullRequestReviewDecision,

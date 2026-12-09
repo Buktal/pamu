@@ -23,17 +23,13 @@ import {
   getActiveCompactionTurn,
   getActiveStandardTurn,
   getActiveTurn,
-  getInterruptedRestore,
   threadProjectionStore,
   useThreadProjection,
 } from "@/agent/projection";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  type CheckpointRestoreContext,
-  InterruptedRestoreBanner,
-} from "@/features/checkpoints";
+import type { CheckpointRestoreContext } from "@/features/checkpoints";
 import {
   type ComposerCompactionState,
   type ComposerEditorHandle,
@@ -387,20 +383,17 @@ export function ThreadView({
     (state) => state.activeBranchPullRequest,
   );
   const writeLeaseBusy = useWriteLeaseBusy();
-  const interruptedRestore = getInterruptedRestore(snapshot);
   const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
     () => ({
       isArchived,
       workspaceMissing,
       worktreeMissing,
-      hasInterruptedRestore: interruptedRestore !== null,
       hasPendingInteraction: pendingRequests.length > 0,
       activeTurnStatus: anyActiveTurn?.status ?? null,
       writeLeaseBusy,
     }),
     [
       anyActiveTurn?.status,
-      interruptedRestore,
       isArchived,
       pendingRequests.length,
       workspaceMissing,
@@ -541,8 +534,6 @@ export function ThreadView({
           onRebuild={() => void handleRebuildWorktree()}
         />
       )}
-
-      <InterruptedRestoreBanner threadId={thread.id} />
 
       {streamError !== null && (
         <div className="shrink-0 px-6 pt-3">

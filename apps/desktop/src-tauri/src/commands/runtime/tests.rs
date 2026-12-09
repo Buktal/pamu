@@ -54,7 +54,6 @@ fn stream_message_serializes_snapshot_and_event_variants() {
             requests: vec![],
             plan: None,
             capabilities: None,
-            interrupted_restore: None,
             older_cursor: None,
             has_more_history: false,
             total_turn_count: 0,

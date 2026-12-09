@@ -1,10 +1,9 @@
-//! Transactional selective worktree-only checkpoint restore, TOCTOU conflict re-verification,
-//! `pre-restore` hidden snapshot capture, automatic rollback on mid-way failure,
-//! and crash-reconciled interrupted transaction rollback or dismissal.
+//! Selective worktree-only checkpoint restore, TOCTOU conflict re-verification,
+//! `pre-restore` hidden snapshot capture, and automatic rollback on mid-way failure.
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
 };
 
@@ -14,23 +13,21 @@ use crate::{
     RuntimeError,
     error::{CheckpointError, GitError},
     git::ExternalWriteLeaseGuard,
-    storage::StoredCheckpointRestoreTx,
     support::now_epoch_millis,
     workspace::{identity_key_for_stored_path, normalize_identity_key},
 };
 
 use super::{
     classify::{PlannedRestoreEntry, TreeEntry, normalize_rel_path},
-    diff_ops::{delete_checkpoint_refs, resolve_checkpoint_ref},
+    diff_ops::delete_checkpoint_refs,
     git_capture::{
         CaptureOutcome, CaptureSnapshotRequest, CapturedSnapshot, capture_checkpoint_snapshot,
     },
     preview::ComputedRestorePlan,
     service::{ActiveRestoreEntry, ActiveRestoreGuard, CheckpointService},
     types::{
-        CheckpointRestoreFileClassification, CheckpointRestoreTxStatus, CheckpointStatus,
-        InterruptedCheckpointRestore, RestoreCheckpointRequest, RestoreCheckpointResult,
-        RollbackInterruptedRestoreResult, pre_restore_ref_name,
+        CheckpointRestoreFileClassification, CheckpointStatus, RestoreCheckpointRequest,
+        RestoreCheckpointResult, pre_restore_ref_name,
     },
     worktree_apply::{
         rollback_paths_to_commit, run_git_restore_worktree, safe_delete_worktree_file,
@@ -85,87 +82,6 @@ impl CheckpointService {
         result
     }
 
-    /// Rolls back a crash-reconciled `interrupted` restore transaction to its `pre-restore` snapshot.
-    pub async fn rollback_interrupted_restore(
-        &self,
-        thread_id: Uuid,
-        tx_id: Uuid,
-    ) -> Result<RollbackInterruptedRestoreResult, RuntimeError> {
-        self.inner.runtime.ensure_not_shutting_down().await?;
-        let tx = self.load_interrupted_tx(thread_id, tx_id).await?;
-        let repo_root = PathBuf::from(&tx.repo_root);
-        let execution_root = PathBuf::from(&tx.execution_root);
-        if !repo_root.is_dir() || !execution_root.is_dir() {
-            return Err(RuntimeError::Checkpoint(
-                CheckpointError::InterruptedRestoreMissing,
-            ));
-        }
-
-        let cli = Arc::clone(&self.inner.cli);
-        let repo_check = repo_root.clone();
-        let ref_check = tx.pre_restore_ref.clone();
-        let ref_present = self
-            .run_blocking("checkpoint verify pre-restore ref", move || {
-                Ok(resolve_checkpoint_ref(&cli, &repo_check, &ref_check)?.is_some())
-            })
-            .await?;
-        if !ref_present {
-            return Err(RuntimeError::Checkpoint(
-                CheckpointError::InterruptedRestoreMissing,
-            ));
-        }
-
-        let (_active_guard, lease_guard) = self
-            .acquire_restore_guards(
-                &execution_root,
-                ActiveRestoreEntry {
-                    tx_id,
-                    thread_id,
-                    target_turn_id: tx.target_turn_id,
-                    execution_root: tx.execution_root.clone(),
-                    execution_root_key: normalize_identity_key(&tx.execution_root),
-                    selected_file_count: tx.selected_paths.len() as u32,
-                },
-            )
-            .await?;
-
-        let result = self
-            .execute_interrupted_rollback_under_lease(&tx, &repo_root, &execution_root)
-            .await;
-        lease_guard.release().await;
-        result
-    }
-
-    /// Dismisses a crash-reconciled `interrupted` restore transaction, preserving current disk files
-    /// and cleaning up its `pre-restore` hidden Git reference.
-    pub async fn dismiss_interrupted_restore(
-        &self,
-        thread_id: Uuid,
-        tx_id: Uuid,
-    ) -> Result<(), RuntimeError> {
-        self.inner.runtime.ensure_not_shutting_down().await?;
-        let tx = self.load_interrupted_tx(thread_id, tx_id).await?;
-        let repo_root = PathBuf::from(&tx.repo_root);
-        let pre_ref = tx.pre_restore_ref.clone();
-        if repo_root.is_dir() {
-            let cli = Arc::clone(&self.inner.cli);
-            let _ = self
-                .run_blocking("checkpoint dismiss pre-restore ref", move || {
-                    let _ = delete_checkpoint_refs(&cli, &repo_root, &[pre_ref]);
-                    Ok(())
-                })
-                .await;
-        }
-
-        self.settle_interrupted_tx_and_broadcast(
-            thread_id,
-            tx_id,
-            CheckpointRestoreTxStatus::Dismissed,
-            now_epoch_millis(),
-        )
-        .await
-    }
-
     /// Acquires `WorktreeRemovalGate` transiently, registers the active restore barrier, and
     /// acquires the exclusive external write lease on `execution_root` in canonical lock order.
     async fn acquire_restore_guards(
@@ -187,42 +103,6 @@ impl CheckpointService {
         Ok((active_guard, lease_guard))
     }
 
-    /// Marks an interrupted restore transaction terminal and broadcasts the next pending summary (if any).
-    async fn settle_interrupted_tx_and_broadcast(
-        &self,
-        thread_id: Uuid,
-        tx_id: Uuid,
-        status: CheckpointRestoreTxStatus,
-        finished_at: i64,
-    ) -> Result<(), RuntimeError> {
-        self.inner
-            .runtime
-            .update_checkpoint_restore_tx_status(
-                thread_id,
-                tx_id,
-                status,
-                None,
-                None,
-                Some(finished_at),
-                None,
-            )
-            .await?;
-        let next = self.load_next_interrupted_summary(thread_id).await?;
-        self.inner
-            .runtime
-            .update_checkpoint_restore_tx_status(
-                thread_id,
-                tx_id,
-                status,
-                None,
-                None,
-                Some(finished_at),
-                Some(next),
-            )
-            .await?;
-        Ok(())
-    }
-
     /// Runs TOCTOU verification, `pre-restore` capture, file writes, verification, and commit/rollback
     /// while holding the execution root's exclusive external write lease.
     async fn execute_restore_under_lease(
@@ -237,11 +117,7 @@ impl CheckpointService {
             .runtime
             .inspect_thread_checkpoint_guards(request.thread_id)
             .await?;
-        if guards.has_active_turn
-            || guards.has_queued_turn
-            || guards.has_pending_interaction
-            || guards.has_interrupted_restore
-        {
+        if guards.has_active_turn || guards.has_queued_turn || guards.has_pending_interaction {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
         }
 
@@ -264,28 +140,6 @@ impl CheckpointService {
             .capture_pre_restore_snapshot(execution_root, request.thread_id, &pre_restore_ref)
             .await?;
 
-        let started_at = now_epoch_millis();
-        let tx_record = StoredCheckpointRestoreTx {
-            id: tx_id,
-            thread_id: request.thread_id,
-            target_turn_id: request.turn_id,
-            scope: request.scope,
-            execution_root: plan.execution_root.clone(),
-            repo_root: plan.repo_root.to_string_lossy().into_owned(),
-            pre_restore_ref: pre_restore_ref.clone(),
-            pre_restore_commit: pre_snap.commit_oid.clone(),
-            selected_paths: ops.all_concrete_paths.clone(),
-            status: CheckpointRestoreTxStatus::Applying,
-            error_code: None,
-            error_message: None,
-            started_at,
-            finished_at: None,
-        };
-        self.inner
-            .runtime
-            .insert_checkpoint_restore_tx(&tx_record)
-            .await?;
-
         let apply_result = self
             .apply_and_verify_ops(&plan.repo_root, execution_root, &ops)
             .await;
@@ -297,63 +151,16 @@ impl CheckpointService {
             }
             Err(apply_err) => {
                 self.rollback_failed_restore(
-                    &tx_record,
                     &plan.repo_root,
                     execution_root,
+                    &pre_snap.commit_oid,
+                    &pre_restore_ref,
                     &ops.all_concrete_paths,
                     apply_err,
                 )
                 .await
             }
         }
-    }
-
-    /// Executes an interrupted-transaction rollback while holding the execution root's write lease.
-    async fn execute_interrupted_rollback_under_lease(
-        &self,
-        tx: &StoredCheckpointRestoreTx,
-        repo_root: &Path,
-        execution_root: &Path,
-    ) -> Result<RollbackInterruptedRestoreResult, RuntimeError> {
-        let guards = self
-            .inner
-            .runtime
-            .inspect_thread_checkpoint_guards(tx.thread_id)
-            .await?;
-        if guards.has_active_turn || guards.has_queued_turn || guards.has_pending_interaction {
-            return Err(RuntimeError::Checkpoint(CheckpointError::RestoreBlocked));
-        }
-
-        let cli = Arc::clone(&self.inner.cli);
-        let repo = repo_root.to_path_buf();
-        let exec = execution_root.to_path_buf();
-        let pre_commit = tx.pre_restore_commit.clone();
-        let pre_ref = tx.pre_restore_ref.clone();
-        let paths = tx.selected_paths.clone();
-        let timeout = self.inner.policy.git_op_timeout;
-
-        self.run_blocking("checkpoint interrupted rollback failed", move || {
-            rollback_paths_to_commit(&cli, &repo, &exec, &pre_commit, &paths, timeout)?;
-            let _ = delete_checkpoint_refs(&cli, &repo, &[pre_ref]);
-            Ok(())
-        })
-        .await?;
-
-        let finished_at = now_epoch_millis();
-        self.settle_interrupted_tx_and_broadcast(
-            tx.thread_id,
-            tx.id,
-            CheckpointRestoreTxStatus::RolledBack,
-            finished_at,
-        )
-        .await?;
-
-        Ok(RollbackInterruptedRestoreResult {
-            tx_id: tx.id,
-            thread_id: tx.thread_id,
-            restored_paths: tx.selected_paths.clone(),
-            finished_at,
-        })
     }
 
     /// Captures the hidden `pre-restore` safety snapshot prior to mutating any worktree files.
@@ -420,7 +227,7 @@ impl CheckpointService {
         .await
     }
 
-    /// Marks the transaction `completed`, removes `pre-restore`, updates checkpoint statuses, and broadcasts.
+    /// Removes `pre-restore`, updates checkpoint statuses, and broadcasts terminal restore state.
     async fn commit_successful_restore(
         &self,
         tx_id: Uuid,
@@ -430,19 +237,6 @@ impl CheckpointService {
         pre_restore_ref: &str,
     ) -> Result<RestoreCheckpointResult, RuntimeError> {
         let now_ms = now_epoch_millis();
-        self.inner
-            .runtime
-            .update_checkpoint_restore_tx_status(
-                request.thread_id,
-                tx_id,
-                CheckpointRestoreTxStatus::Completed,
-                None,
-                None,
-                Some(now_ms),
-                None,
-            )
-            .await?;
-
         let cli = Arc::clone(&self.inner.cli);
         let repo = plan.repo_root.clone();
         let pre_ref = pre_restore_ref.to_string();
@@ -516,21 +310,21 @@ impl CheckpointService {
         })
     }
 
-    /// Reverses a failed mid-way restore using `pre-restore`, marking `rolled_back` on clean recovery
-    /// or `interrupted` (keeping `pre-restore` alive and broadcasting) if reverse rollback fails.
+    /// Reverses a failed mid-way restore using the in-process `pre-restore` snapshot and cleans its ref.
     async fn rollback_failed_restore(
         &self,
-        tx: &StoredCheckpointRestoreTx,
         repo_root: &Path,
         execution_root: &Path,
+        pre_restore_commit: &str,
+        pre_restore_ref: &str,
         concrete_paths: &[String],
         apply_err: RuntimeError,
     ) -> Result<RestoreCheckpointResult, RuntimeError> {
         let cli = Arc::clone(&self.inner.cli);
         let repo = repo_root.to_path_buf();
         let exec = execution_root.to_path_buf();
-        let pre_commit = tx.pre_restore_commit.clone();
-        let pre_ref = tx.pre_restore_ref.clone();
+        let pre_commit = pre_restore_commit.to_string();
+        let pre_ref = pre_restore_ref.to_string();
         let paths = concrete_paths.to_vec();
         let timeout = self.inner.policy.git_op_timeout;
 
@@ -542,92 +336,12 @@ impl CheckpointService {
             })
             .await;
 
-        let finished_at = now_epoch_millis();
         match rollback_res {
-            Ok(()) => {
-                let _ = self
-                    .inner
-                    .runtime
-                    .update_checkpoint_restore_tx_status(
-                        tx.thread_id,
-                        tx.id,
-                        CheckpointRestoreTxStatus::RolledBack,
-                        Some(apply_err.code().as_str()),
-                        Some(apply_err.summary()),
-                        Some(finished_at),
-                        None,
-                    )
-                    .await;
-                Err(apply_err)
-            }
-            Err(rb_err) => {
-                let mut interrupted_tx = tx.clone();
-                interrupted_tx.status = CheckpointRestoreTxStatus::Interrupted;
-                interrupted_tx.error_code = Some("checkpoint_restore_rollback_failed".into());
-                interrupted_tx.error_message = Some(rb_err.summary().to_string());
-                interrupted_tx.finished_at = Some(finished_at);
-                let summary = interrupted_tx.to_interrupted_summary(true);
-                let _ = self
-                    .inner
-                    .runtime
-                    .update_checkpoint_restore_tx_status(
-                        tx.thread_id,
-                        tx.id,
-                        CheckpointRestoreTxStatus::Interrupted,
-                        interrupted_tx.error_code.as_deref(),
-                        interrupted_tx.error_message.as_deref(),
-                        Some(finished_at),
-                        Some(Some(summary)),
-                    )
-                    .await;
-                Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
-                    format!("restore failed and automatic rollback failed: {rb_err}"),
-                )))
-            }
+            Ok(()) => Err(apply_err),
+            Err(rb_err) => Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+                format!("restore failed and automatic rollback failed: {rb_err}"),
+            ))),
         }
-    }
-
-    /// Loads an existing `interrupted` restore transaction belonging to `thread_id`.
-    async fn load_interrupted_tx(
-        &self,
-        thread_id: Uuid,
-        tx_id: Uuid,
-    ) -> Result<StoredCheckpointRestoreTx, RuntimeError> {
-        self.inner
-            .runtime
-            .checkpoint_restore_tx(tx_id)
-            .await?
-            .filter(|row| {
-                row.thread_id == thread_id && row.status == CheckpointRestoreTxStatus::Interrupted
-            })
-            .ok_or(RuntimeError::Checkpoint(
-                CheckpointError::InterruptedRestoreMissing,
-            ))
-    }
-
-    /// Loads the next remaining `interrupted` transaction summary for `thread_id`, verifying ref availability.
-    async fn load_next_interrupted_summary(
-        &self,
-        thread_id: Uuid,
-    ) -> Result<Option<InterruptedCheckpointRestore>, RuntimeError> {
-        let Some(tx) = self
-            .inner
-            .runtime
-            .latest_interrupted_restore_for_thread(thread_id)
-            .await?
-        else {
-            return Ok(None);
-        };
-        let cli = Arc::clone(&self.inner.cli);
-        let repo = PathBuf::from(&tx.repo_root);
-        let pre_ref = tx.pre_restore_ref.clone();
-        let available = self
-            .run_blocking("checkpoint probe next interrupted ref", move || {
-                Ok(resolve_checkpoint_ref(&cli, &repo, &pre_ref)?.is_some())
-            })
-            .await
-            .unwrap_or(false);
-        Ok(Some(tx.to_interrupted_summary(available)))
     }
 }
 

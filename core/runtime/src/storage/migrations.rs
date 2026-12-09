@@ -1,27 +1,19 @@
-//! Ordered forward SQLite schema migrations (v1..v9), incremental auto-vacuum enablement,
-//! and startup reconciliation of unfinished turns, checkpoints, and subagents from prior process exits.
+//! 1.0 single-baseline SQLite schema initialization (`user_version = 1`, 15 tables with
+//! `STRICT` / `WITHOUT ROWID`, cascade triggers) and startup reconciliation of unfinished turns,
+//! checkpoints, and subagents from prior process exits.
 
-use std::collections::HashMap;
-
+use pamu_provider_api::FailureCategory;
 use rusqlite::{Connection, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{ReconciledTurn, ToolCallStatus, TurnItem, TurnStatus},
+    model::{FailureDetail, ReconciledTurn, ToolCallStatus, TurnItem, TurnStatus},
     session_ops::CompactionStatus,
     support::now_epoch_millis,
-    turn::legacy_text_item_id,
-    workspace::identity_key_for_stored_path,
 };
 
-use super::{
-    extensions::migrate_to_v8,
-    search_index::{backfill_v4_index, create_search_index_schema},
-    session_ops::{migrate_to_v7, reconcile_interrupted_subagents as reconcile_subagents_v7},
-    threads::SQLITE_AUTO_VACUUM_INCREMENTAL,
-    usage::migrate_to_v9,
-};
+use super::session_ops::reconcile_interrupted_subagents as reconcile_subagents_on_startup;
 
 /// Controlled interruption reason recorded when an executing turn is reconciled on startup.
 pub const INTERRUPTED_BY_RESTART_REASON: &str = "Pamu 重启前的轮次未结束";
@@ -35,380 +27,358 @@ pub const INTERRUPTED_BY_EXIT_REASON: &str = "Pamu 退出时已停止本轮";
 /// Controlled interruption reason recorded when a `starting` turn is stopped during explicit exit.
 pub const INTERRUPTED_UNSTARTED_BY_EXIT_REASON: &str = "Pamu 退出时该消息尚未送达 Provider";
 
-/// Current SQLite schema version supported by this runtime build.
-pub const CURRENT_SCHEMA_VERSION: i64 = 9;
+/// Current 1.0 single-baseline SQLite schema version supported by this runtime build.
+pub const CURRENT_SCHEMA_VERSION: i64 = 1;
 
 /// SQL `IN (...)` tuple matching every non-terminal `TurnStatus` reconciled on startup.
 pub(super) const ACTIVE_TURN_STATUS_SQL_LIST: &str =
     "('queued', 'starting', 'running', 'stopping')";
 
-/// Describes one forward schema migration step targeting `target_version`.
-/// Migrations run sequentially inside the opening transaction and advance `user_version`.
-pub(super) struct Migration {
-    pub(super) target_version: i64,
-    pub(super) apply: fn(&Transaction<'_>) -> Result<(), rusqlite::Error>,
-}
+/// Core workspaces, threads, turns, turn items, plans, drafts, and FTS5 search tables (tables 1–8).
+const BASELINE_CORE_AND_SEARCH_SQL: &str = r"
+CREATE TABLE workspaces (
+    id BLOB PRIMARY KEY NOT NULL,
+    path TEXT NOT NULL,
+    identity_key TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    last_opened_at INTEGER NOT NULL,
+    default_instance_id TEXT,
+    default_model_id TEXT,
+    default_permission_mode TEXT
+) STRICT;
 
-pub(super) const MIGRATIONS: &[Migration] = &[
-    Migration {
-        target_version: 1,
-        apply: migrate_to_v1,
-    },
-    Migration {
-        target_version: 2,
-        apply: migrate_to_v2,
-    },
-    Migration {
-        target_version: 3,
-        apply: migrate_to_v3,
-    },
-    Migration {
-        target_version: 4,
-        apply: migrate_to_v4,
-    },
-    Migration {
-        target_version: 5,
-        apply: migrate_to_v5,
-    },
-    Migration {
-        target_version: 6,
-        apply: migrate_to_v6,
-    },
-    Migration {
-        target_version: 7,
-        apply: migrate_to_v7,
-    },
-    Migration {
-        target_version: 8,
-        apply: migrate_to_v8,
-    },
-    Migration {
-        target_version: 9,
-        apply: migrate_to_v9,
-    },
-];
+CREATE TABLE threads (
+    id BLOB PRIMARY KEY NOT NULL,
+    workspace_id BLOB REFERENCES workspaces(id),
+    workspace TEXT NOT NULL,
+    worktree_path TEXT,
+    worktree_branch TEXT,
+    provider TEXT NOT NULL,
+    instance_id TEXT NOT NULL,
+    executable_path TEXT,
+    server_url TEXT,
+    instance_display_name TEXT,
+    instance_accent_color TEXT,
+    instance_config_snapshot TEXT,
+    native_session TEXT,
+    seq INTEGER NOT NULL DEFAULT 0,
+    permission_mode TEXT NOT NULL DEFAULT 'read_only',
+    model_id TEXT,
+    reasoning_effort TEXT,
+    context_used_tokens INTEGER,
+    context_max_tokens INTEGER,
+    context_usage_pending INTEGER NOT NULL DEFAULT 0,
+    forked_from_thread_id BLOB,
+    forked_from_turn_id BLOB,
+    forked_from_turn_ordinal INTEGER,
+    import_source_provider TEXT,
+    import_history_truncated INTEGER NOT NULL DEFAULT 0,
+    imported_at INTEGER,
+    title TEXT,
+    title_locked INTEGER NOT NULL DEFAULT 0,
+    pinned_at INTEGER,
+    archived_at INTEGER,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE INDEX idx_threads_workspace_id ON threads(workspace_id);
+CREATE INDEX idx_threads_active_order
+    ON threads(archived_at, workspace_id, pinned_at DESC, updated_at DESC);
+CREATE INDEX idx_threads_archived_order
+    ON threads(archived_at DESC, workspace_id, updated_at DESC, created_at DESC);
+CREATE INDEX idx_threads_instance_id ON threads(instance_id);
+CREATE INDEX idx_threads_worktree_path_norm
+    ON threads(
+        CASE WHEN worktree_path IS NOT NULL
+             THEN lower(rtrim(replace(trim(worktree_path), '\', '/'), '/'))
+        END
+    );
+CREATE INDEX idx_threads_forked_from
+    ON threads(forked_from_thread_id) WHERE forked_from_thread_id IS NOT NULL;
+CREATE UNIQUE INDEX idx_threads_active_native_session
+    ON threads(instance_id, native_session)
+    WHERE native_session IS NOT NULL AND native_session != '';
+
+CREATE TABLE turns (
+    thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    id BLOB NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'standard',
+    ordinal INTEGER NOT NULL DEFAULT 0,
+    instance_id TEXT,
+    provider TEXT,
+    model_id TEXT,
+    prompt TEXT NOT NULL,
+    status TEXT NOT NULL,
+    permission_mode TEXT NOT NULL DEFAULT 'read_only',
+    attachments_json TEXT,
+    references_json TEXT,
+    failure_json TEXT,
+    started_at INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER,
+    PRIMARY KEY (thread_id, id)
+) STRICT;
+
+CREATE INDEX idx_turns_thread_ordinal ON turns(thread_id, ordinal DESC);
+
+CREATE TABLE turn_items (
+    thread_id BLOB NOT NULL,
+    turn_id BLOB NOT NULL,
+    item_id TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    status TEXT,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER,
+    PRIMARY KEY (thread_id, turn_id, item_id),
+    FOREIGN KEY (thread_id, turn_id) REFERENCES turns(thread_id, id) ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX idx_turn_items_turn_ordinal ON turn_items(thread_id, turn_id, ordinal);
+
+CREATE TABLE thread_plans (
+    thread_id BLOB PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    explanation TEXT,
+    steps_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE composer_drafts (
+    thread_id BLOB PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    text TEXT NOT NULL DEFAULT '',
+    rich_doc_json TEXT,
+    references_json TEXT,
+    truncated INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX idx_composer_drafts_updated_at ON composer_drafts(updated_at ASC);
+
+CREATE TABLE thread_search_docs (
+    doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    turn_id BLOB,
+    doc_kind TEXT NOT NULL CHECK (doc_kind IN ('title', 'prompt', 'assistant'))
+) STRICT;
+
+CREATE INDEX idx_thread_search_docs_thread ON thread_search_docs(thread_id);
+CREATE UNIQUE INDEX idx_thread_search_docs_title
+    ON thread_search_docs(thread_id) WHERE doc_kind = 'title';
+CREATE UNIQUE INDEX idx_thread_search_docs_turn
+    ON thread_search_docs(thread_id, turn_id, doc_kind) WHERE turn_id IS NOT NULL;
+
+CREATE VIRTUAL TABLE thread_search_fts USING fts5(
+    body,
+    content='',
+    contentless_delete=1,
+    tokenize='trigram'
+);
+
+CREATE TRIGGER trg_thread_search_docs_ad
+AFTER DELETE ON thread_search_docs
+BEGIN
+    DELETE FROM thread_search_fts WHERE rowid = old.doc_id;
+END;
+";
+
+/// Checkpoints, pull requests, handoffs, workspace extension policies, and usage telemetry tables (tables 9–15).
+const BASELINE_SUBSYSTEM_TABLES_SQL: &str = r"
+CREATE TABLE turn_checkpoints (
+    turn_id BLOB PRIMARY KEY NOT NULL,
+    thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    execution_root TEXT NOT NULL,
+    repo_root TEXT,
+    status TEXT NOT NULL,
+    before_ref TEXT,
+    before_commit TEXT,
+    before_head TEXT,
+    after_ref TEXT,
+    after_commit TEXT,
+    after_head TEXT,
+    files_json TEXT NOT NULL DEFAULT '[]',
+    total_files INTEGER NOT NULL DEFAULT 0,
+    total_additions INTEGER NOT NULL DEFAULT 0,
+    total_deletions INTEGER NOT NULL DEFAULT 0,
+    error_code TEXT,
+    error_message TEXT,
+    restored_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    FOREIGN KEY (thread_id, turn_id) REFERENCES turns(thread_id, id) ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX idx_turn_checkpoints_thread_created ON turn_checkpoints(thread_id, created_at DESC);
+CREATE INDEX idx_turn_checkpoints_repo_root ON turn_checkpoints(repo_root);
+
+CREATE TABLE thread_pull_requests (
+    thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    host TEXT NOT NULL,
+    repository_key TEXT NOT NULL,
+    pr_number INTEGER NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    state TEXT NOT NULL,
+    head_branch TEXT NOT NULL,
+    base_branch TEXT NOT NULL,
+    review_decision TEXT NOT NULL,
+    checks_state TEXT NOT NULL,
+    mergeability TEXT NOT NULL,
+    source TEXT NOT NULL,
+    linked_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, host, repository_key, pr_number)
+) WITHOUT ROWID, STRICT;
+
+CREATE INDEX idx_thread_pull_requests_lookup
+    ON thread_pull_requests(host, repository_key, pr_number, updated_at DESC);
+CREATE INDEX idx_thread_pull_requests_thread
+    ON thread_pull_requests(thread_id, updated_at DESC);
+
+CREATE TABLE thread_context_handoffs (
+    id BLOB PRIMARY KEY NOT NULL,
+    thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    turn_id BLOB,
+    from_instance_id TEXT NOT NULL,
+    from_provider TEXT NOT NULL,
+    from_model_id TEXT,
+    to_instance_id TEXT NOT NULL,
+    to_provider TEXT NOT NULL,
+    to_model_id TEXT,
+    strategy TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    carried_turn_count INTEGER NOT NULL DEFAULT 0,
+    omitted_turn_count INTEGER NOT NULL DEFAULT 0,
+    carried_text TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    completed_at INTEGER
+) STRICT;
+
+CREATE INDEX idx_thread_context_handoffs_thread_created
+    ON thread_context_handoffs(thread_id, created_at DESC);
+
+CREATE TABLE workspace_extension_trust (
+    workspace_id BLOB NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    extension_kind TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    declaration_digest TEXT NOT NULL,
+    granted_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, extension_kind, item_key)
+) WITHOUT ROWID, STRICT;
+
+CREATE INDEX idx_workspace_extension_trust_workspace
+    ON workspace_extension_trust(workspace_id, updated_at DESC);
+
+CREATE TABLE workspace_extension_overrides (
+    workspace_id BLOB NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    extension_kind TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (workspace_id, extension_kind, item_key)
+) WITHOUT ROWID, STRICT;
+
+CREATE INDEX idx_workspace_extension_overrides_workspace
+    ON workspace_extension_overrides(workspace_id, updated_at DESC);
+
+CREATE TABLE usage_records (
+    turn_id BLOB PRIMARY KEY NOT NULL,
+    thread_id BLOB REFERENCES threads(id) ON DELETE SET NULL,
+    workspace_id BLOB REFERENCES workspaces(id) ON DELETE SET NULL,
+    thread_title_snapshot TEXT,
+    instance_id TEXT,
+    provider TEXT NOT NULL,
+    native_session TEXT,
+    model_id TEXT,
+    started_at INTEGER NOT NULL,
+    completed_at INTEGER NOT NULL,
+    duration_ms INTEGER,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    reported_cost_nanodollars INTEGER
+) STRICT;
+
+CREATE INDEX idx_usage_records_completed_at ON usage_records(completed_at DESC);
+CREATE INDEX idx_usage_records_workspace_completed ON usage_records(workspace_id, completed_at DESC);
+CREATE INDEX idx_usage_records_thread ON usage_records(thread_id, completed_at DESC);
+CREATE INDEX idx_usage_records_provider_session ON usage_records(provider, native_session);
+
+CREATE TABLE usage_daily_rollups (
+    date_local TEXT NOT NULL,
+    workspace_id TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL,
+    instance_id TEXT NOT NULL DEFAULT '',
+    model_id TEXT NOT NULL DEFAULT '',
+    turn_count INTEGER NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+    known_cost_nanodollars INTEGER NOT NULL DEFAULT 0,
+    estimated_cost_nanodollars INTEGER NOT NULL DEFAULT 0,
+    cache_savings_nanodollars INTEGER NOT NULL DEFAULT 0,
+    known_cost_turns INTEGER NOT NULL DEFAULT 0,
+    estimated_cost_turns INTEGER NOT NULL DEFAULT 0,
+    unknown_cost_turns INTEGER NOT NULL DEFAULT 0,
+    duration_ms_sum INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (date_local, workspace_id, provider, instance_id, model_id)
+) WITHOUT ROWID, STRICT;
+
+CREATE INDEX idx_usage_daily_rollups_date ON usage_daily_rollups(date_local DESC, workspace_id);
+";
 
 /// Reads SQLite's `PRAGMA user_version` without starting a write transaction.
 pub(super) fn read_schema_version(connection: &Connection) -> Result<i64, rusqlite::Error> {
     connection.pragma_query_value(None, "user_version", |row| row.get(0))
 }
 
-/// Runs every pending migration in strict version order inside the caller's transaction.
+/// Serializes an interruption summary inside `turns.failure_json` when no provider `FailureDetail` exists.
+pub(super) fn interrupted_failure_detail_json(summary: &str) -> Result<String, rusqlite::Error> {
+    let detail = FailureDetail {
+        category: FailureCategory::Unknown,
+        code: Some("interrupted".to_string()),
+        summary: summary.to_string(),
+        error_id: Uuid::nil(),
+        retryable: false,
+        raw_detail: None,
+        raw_detail_truncated: false,
+        reset_at_ms: None,
+        retry_after_ms: None,
+    };
+    serde_json::to_string(&detail)
+        .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
+}
+
+/// Creates the 1.0 15-table single baseline on fresh databases (`user_version == 0`).
 pub(super) fn apply_migrations(
     tx: &Transaction<'_>,
     initial_version: i64,
 ) -> Result<(), RuntimeError> {
-    let mut version = initial_version;
-    for migration in MIGRATIONS {
-        if migration.target_version <= version {
-            continue;
-        }
-        // Enforce strict continuity even in release builds so a broken migration table cannot leave a half-migrated DB.
-        if migration.target_version != version + 1 {
-            return Err(RuntimeError::Storage(
-                crate::error::StorageError::UnsupportedDatabaseVersion,
-            ));
-        }
-        (migration.apply)(tx)?;
-        tx.pragma_update(None, "user_version", migration.target_version)?;
-        version = migration.target_version;
+    if initial_version == CURRENT_SCHEMA_VERSION {
+        return Ok(());
     }
-    if version != CURRENT_SCHEMA_VERSION {
+    if initial_version != 0 {
         return Err(RuntimeError::Storage(
             crate::error::StorageError::UnsupportedDatabaseVersion,
         ));
     }
-    Ok(())
-}
-
-/// Enables `PRAGMA auto_vacuum = INCREMENTAL` on an existing database via a one-time `VACUUM` if needed.
-/// Must be called outside any open transaction after schema migrations have committed.
-pub(super) fn ensure_incremental_auto_vacuum(
-    connection: &Connection,
-) -> Result<(), rusqlite::Error> {
-    let mode: i64 = connection.pragma_query_value(None, "auto_vacuum", |row| row.get(0))?;
-    if mode != SQLITE_AUTO_VACUUM_INCREMENTAL {
-        connection.execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;")?;
-    }
-    Ok(())
-}
-
-/// Creates the baseline schema for new databases and upgrades legacy v0 databases to v1.
-fn migrate_to_v1(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS threads (
-             id BLOB PRIMARY KEY NOT NULL,
-             workspace TEXT NOT NULL,
-             provider TEXT NOT NULL,
-             executable_path TEXT,
-             native_session TEXT,
-             seq INTEGER NOT NULL DEFAULT 0
-         );
-         CREATE TABLE IF NOT EXISTS turns (
-             thread_id BLOB NOT NULL REFERENCES threads(id),
-             id BLOB NOT NULL,
-             prompt TEXT NOT NULL,
-             response TEXT NOT NULL DEFAULT '',
-             status TEXT NOT NULL,
-             error TEXT,
-             PRIMARY KEY (thread_id, id)
-         );
-         ALTER TABLE threads ADD COLUMN server_url TEXT;",
-    )
-}
-
-/// Adds the `workspaces` table, thread timestamps, and backfills existing local threads into deduplicated workspaces.
-fn migrate_to_v2(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
-    tx.execute_batch(
-        "CREATE TABLE workspaces (
-             id BLOB PRIMARY KEY NOT NULL,
-             path TEXT NOT NULL,
-             identity_key TEXT NOT NULL UNIQUE,
-             name TEXT NOT NULL,
-             last_opened_at INTEGER NOT NULL
-         );
-         ALTER TABLE threads ADD COLUMN workspace_id BLOB REFERENCES workspaces(id);
-         ALTER TABLE threads ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE threads ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
-         CREATE INDEX idx_threads_workspace_id ON threads(workspace_id);",
-    )?;
-
-    let mut statement = tx
-        .prepare("SELECT id, workspace FROM threads WHERE server_url IS NULL ORDER BY rowid ASC")?;
-    let rows: Vec<(Uuid, String)> = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    drop(statement);
-
-    let now_ms = now_epoch_millis();
-    let mut registered_by_key: HashMap<String, (Uuid, String)> = HashMap::new();
-    for (index, (thread_id, raw_workspace)) in rows.into_iter().enumerate() {
-        let (canonical_path, identity_key, name) = identity_key_for_stored_path(&raw_workspace);
-        let timestamp = now_ms.saturating_add(index as i64);
-        let (workspace_id, stored_path) = match registered_by_key.get(&identity_key) {
-            Some(existing) => existing.clone(),
-            None => {
-                let workspace_id = Uuid::new_v4();
-                tx.execute(
-                    "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?, ?, ?, ?, ?)",
-                    params![workspace_id, &canonical_path, &identity_key, &name, timestamp],
-                )?;
-                registered_by_key.insert(identity_key, (workspace_id, canonical_path.clone()));
-                (workspace_id, canonical_path)
-            }
-        };
-        tx.execute(
-            "UPDATE workspaces SET last_opened_at = ? WHERE id = ?",
-            params![timestamp, workspace_id],
-        )?;
-        tx.execute(
-            "UPDATE threads SET workspace_id = ?, workspace = ?, created_at = ?, updated_at = ? WHERE id = ?",
-            params![workspace_id, &stored_path, timestamp, timestamp, thread_id],
-        )?;
-    }
-    Ok(())
-}
-
-/// Adds `turn_items`, `thread_plans`, turn timing/failure columns, and backfills pre-v3 plain-text responses as items.
-fn migrate_to_v3(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
-    tx.execute_batch(
-        "ALTER TABLE turns ADD COLUMN started_at INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE turns ADD COLUMN completed_at INTEGER;
-         ALTER TABLE turns ADD COLUMN failure_json TEXT;
-         CREATE TABLE turn_items (
-             thread_id BLOB NOT NULL,
-             turn_id BLOB NOT NULL,
-             item_id TEXT NOT NULL,
-             ordinal INTEGER NOT NULL,
-             kind TEXT NOT NULL,
-             status TEXT,
-             payload_json TEXT NOT NULL,
-             created_at INTEGER NOT NULL DEFAULT 0,
-             completed_at INTEGER,
-             PRIMARY KEY (thread_id, turn_id, item_id),
-             FOREIGN KEY (thread_id, turn_id) REFERENCES turns(thread_id, id) ON DELETE CASCADE
-         );
-         CREATE INDEX idx_turn_items_turn_ordinal ON turn_items(thread_id, turn_id, ordinal);
-         CREATE TABLE thread_plans (
-             thread_id BLOB PRIMARY KEY NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-             explanation TEXT,
-             steps_json TEXT NOT NULL,
-             updated_at INTEGER NOT NULL
-         );",
-    )?;
-
-    // Backfill legacy pre-v3 turns with non-empty text responses into `turn_items` without altering `turns.response`.
-    let mut statement = tx.prepare(
-        "SELECT thread_id, id, response FROM turns WHERE response != '' ORDER BY rowid ASC",
-    )?;
-    let rows: Vec<(Uuid, Uuid, String)> = statement
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-        .collect::<Result<_, _>>()?;
-    drop(statement);
-
-    if !rows.is_empty() {
-        let mut insert_stmt = tx.prepare(
-            "INSERT OR IGNORE INTO turn_items (thread_id, turn_id, item_id, ordinal, kind, status, payload_json, created_at, completed_at)
-             VALUES (?, ?, ?, 0, 'assistant_text', NULL, ?, 0, NULL)",
-        )?;
-        for (thread_id, turn_id, response) in rows {
-            let item_id = legacy_text_item_id(turn_id);
-            let item = TurnItem::AssistantText {
-                id: item_id.clone(),
-                text: response,
-                created_at: 0,
-            };
-            let payload_json = serde_json::to_string(&item)
-                .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
-            insert_stmt.execute(params![thread_id, turn_id, item_id, payload_json])?;
-        }
-    }
-    Ok(())
-}
-
-/// Upgrades a v3 database to v4: adds thread organization columns, indexes, and the backfilled FTS5 index.
-fn migrate_to_v4(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
-    tx.execute_batch(
-        "ALTER TABLE threads ADD COLUMN title TEXT;
-         ALTER TABLE threads ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0;
-         ALTER TABLE threads ADD COLUMN pinned_at INTEGER;
-         ALTER TABLE threads ADD COLUMN archived_at INTEGER;
-         CREATE INDEX idx_threads_active_order
-             ON threads(archived_at, workspace_id, pinned_at DESC, updated_at DESC);
-         CREATE INDEX idx_threads_archived_order
-             ON threads(archived_at DESC, workspace_id, updated_at DESC, created_at DESC);",
-    )?;
-
-    // Backfill persisted auto-titles from the earliest turn prompt while leaving `title_locked = 0`.
-    tx.execute(
-        "UPDATE threads
-         SET title = (
-             SELECT substr(prompt, 1, 80) FROM turns WHERE thread_id = threads.id ORDER BY rowid LIMIT 1
-         )
-         WHERE title IS NULL",
-        [],
-    )?;
-
-    create_search_index_schema(tx)?;
-    backfill_v4_index(tx)?;
-    Ok(())
-}
-
-/// Upgrades a v4 database to v5: adds thread execution settings (`permission_mode`, `model_id`, `reasoning_effort`)
-/// and lightweight turn metadata columns (`permission_mode`, `attachments_json`, `references_json`).
-fn migrate_to_v5(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
-    tx.execute_batch(
-        "ALTER TABLE threads ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'read_only';
-         ALTER TABLE threads ADD COLUMN model_id TEXT;
-         ALTER TABLE threads ADD COLUMN reasoning_effort TEXT;
-         ALTER TABLE turns ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'read_only';
-         ALTER TABLE turns ADD COLUMN attachments_json TEXT;
-         ALTER TABLE turns ADD COLUMN references_json TEXT;",
-    )?;
-    Ok(())
-}
-
-/// Upgrades a v5 database to v6: adds per-thread `instance_id` binding, secret-free connection snapshot
-/// columns, nullable `worktree_path` / `worktree_branch` columns with normalized worktree path index
-/// (ADR 0011), workspace checkpoint + transactional restore tables/indexes (ADR 0012), and the
-/// bidirectional `thread_pull_requests` association table/indexes (ADR 0013).
-fn migrate_to_v6(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
-    tx.execute_batch(
-        "ALTER TABLE threads ADD COLUMN instance_id TEXT;
-         ALTER TABLE threads ADD COLUMN instance_display_name TEXT;
-         ALTER TABLE threads ADD COLUMN instance_accent_color TEXT;
-         ALTER TABLE threads ADD COLUMN instance_config_snapshot TEXT;
-         ALTER TABLE threads ADD COLUMN worktree_path TEXT;
-         ALTER TABLE threads ADD COLUMN worktree_branch TEXT;
-         UPDATE threads SET instance_id = provider WHERE instance_id IS NULL;
-         CREATE INDEX idx_threads_instance_id ON threads(instance_id);
-         CREATE INDEX idx_threads_worktree_path_norm
-             ON threads(
-                 CASE WHEN worktree_path IS NOT NULL
-                      THEN lower(rtrim(replace(trim(worktree_path), '\\', '/'), '/'))
-                 END
-             );
-         CREATE TABLE turn_checkpoints (
-             turn_id BLOB PRIMARY KEY NOT NULL,
-             thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-             workspace_id BLOB,
-             execution_root TEXT NOT NULL,
-             repo_root TEXT,
-             status TEXT NOT NULL,
-             before_ref TEXT,
-             before_commit TEXT,
-             before_head TEXT,
-             after_ref TEXT,
-             after_commit TEXT,
-             after_head TEXT,
-             files_json TEXT NOT NULL DEFAULT '[]',
-             total_files INTEGER NOT NULL DEFAULT 0,
-             total_additions INTEGER NOT NULL DEFAULT 0,
-             total_deletions INTEGER NOT NULL DEFAULT 0,
-             error_code TEXT,
-             error_message TEXT,
-             restored_at INTEGER,
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL,
-             FOREIGN KEY (thread_id, turn_id) REFERENCES turns(thread_id, id) ON DELETE CASCADE
-         );
-         CREATE INDEX idx_turn_checkpoints_thread_created
-             ON turn_checkpoints(thread_id, created_at DESC);
-         CREATE INDEX idx_turn_checkpoints_repo_root
-             ON turn_checkpoints(repo_root);
-         CREATE TABLE checkpoint_restore_txs (
-             id BLOB PRIMARY KEY NOT NULL,
-             thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-             target_turn_id BLOB NOT NULL,
-             scope TEXT NOT NULL,
-             execution_root TEXT NOT NULL,
-             repo_root TEXT NOT NULL,
-             pre_restore_ref TEXT NOT NULL,
-             pre_restore_commit TEXT NOT NULL,
-             selected_paths_json TEXT NOT NULL,
-             status TEXT NOT NULL,
-             error_code TEXT,
-             error_message TEXT,
-             started_at INTEGER NOT NULL,
-             finished_at INTEGER
-         );
-         CREATE INDEX idx_checkpoint_restore_txs_thread_status
-             ON checkpoint_restore_txs(thread_id, status);
-         CREATE TABLE thread_pull_requests (
-             thread_id BLOB NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
-             workspace_id BLOB,
-             host TEXT NOT NULL,
-             repository_key TEXT NOT NULL,
-             pr_number INTEGER NOT NULL,
-             url TEXT NOT NULL,
-             title TEXT NOT NULL,
-             state TEXT NOT NULL,
-             is_draft INTEGER NOT NULL DEFAULT 0,
-             head_branch TEXT NOT NULL,
-             base_branch TEXT NOT NULL,
-             review_decision TEXT NOT NULL,
-             checks_state TEXT NOT NULL,
-             mergeability TEXT NOT NULL,
-             source TEXT NOT NULL,
-             linked_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL,
-             PRIMARY KEY (thread_id, host, repository_key, pr_number)
-         );
-         CREATE INDEX idx_thread_pull_requests_lookup
-             ON thread_pull_requests(host, repository_key, pr_number, updated_at DESC);
-         CREATE INDEX idx_thread_pull_requests_thread
-             ON thread_pull_requests(thread_id, updated_at DESC);",
-    )?;
+    tx.execute_batch(BASELINE_CORE_AND_SEARCH_SQL)?;
+    tx.execute_batch(BASELINE_SUBSYSTEM_TABLES_SQL)?;
+    tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     Ok(())
 }
 
 /// Settles any non-terminal native subagents left open across an unclean restart into `interrupted`.
 pub(super) fn reconcile_interrupted_subagents(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
-    reconcile_subagents_v7(tx)
+    reconcile_subagents_on_startup(tx)
 }
 
-/// Settles unfinished checkpoint captures (`capturing -> error`) and in-flight restore transactions
-/// (`applying -> interrupted`) left behind by a prior unclean process exit.
+/// Settles unfinished checkpoint captures (`capturing -> error`) left behind by a prior unclean process exit.
 pub(super) fn reconcile_unfinished_checkpoints(
     tx: &Transaction<'_>,
 ) -> Result<(), rusqlite::Error> {
@@ -418,8 +388,6 @@ pub(super) fn reconcile_unfinished_checkpoints(
          SET seq = seq + 1
          WHERE id IN (
              SELECT DISTINCT thread_id FROM turn_checkpoints WHERE status = 'capturing'
-             UNION
-             SELECT DISTINCT thread_id FROM checkpoint_restore_txs WHERE status = 'applying'
          )",
         [],
     )?;
@@ -430,15 +398,6 @@ pub(super) fn reconcile_unfinished_checkpoints(
              error_message = COALESCE(error_message, 'Checkpoint capture did not complete before Pamu restarted.'),
              updated_at = ?
          WHERE status = 'capturing'",
-        params![now_ms],
-    )?;
-    tx.execute(
-        "UPDATE checkpoint_restore_txs
-         SET status = 'interrupted',
-             error_code = COALESCE(error_code, 'checkpoint_restore_interrupted'),
-             error_message = COALESCE(error_message, 'Checkpoint restore was interrupted before Pamu restarted.'),
-             finished_at = COALESCE(finished_at, ?)
-         WHERE status = 'applying'",
         params![now_ms],
     )?;
     Ok(())
@@ -454,9 +413,9 @@ pub(super) fn reconcile_interrupted_turns(
          FROM turns
          JOIN threads ON threads.id = turns.thread_id
          WHERE turns.status IN {ACTIVE_TURN_STATUS_SQL_LIST}
-         ORDER BY turns.rowid ASC"
+         ORDER BY turns.ordinal ASC, turns.started_at ASC, turns.id ASC"
     );
-    let mut statement = tx.prepare(&select_turns_sql)?;
+    let mut statement = tx.prepare_cached(&select_turns_sql)?;
     let reconciled = statement
         .query_map([], |row| {
             let status_raw: String = row.get(2)?;
@@ -482,6 +441,8 @@ pub(super) fn reconcile_interrupted_turns(
     let now_ms = now_epoch_millis();
     settle_open_turn_items(tx, now_ms)?;
 
+    let unstarted_json = interrupted_failure_detail_json(INTERRUPTED_UNSTARTED_BY_RESTART_REASON)?;
+    let running_json = interrupted_failure_detail_json(INTERRUPTED_BY_RESTART_REASON)?;
     let bump_seq_sql = format!(
         "UPDATE threads SET seq = seq + 1 WHERE id IN (
              SELECT DISTINCT thread_id FROM turns WHERE status IN {ACTIVE_TURN_STATUS_SQL_LIST}
@@ -491,17 +452,16 @@ pub(super) fn reconcile_interrupted_turns(
     let settle_turns_sql = format!(
         "UPDATE turns
          SET status = 'interrupted',
-             error = CASE WHEN status IN ('queued', 'starting') THEN ? ELSE ? END,
+             failure_json = COALESCE(
+                 failure_json,
+                 CASE WHEN status IN ('queued', 'starting') THEN ? ELSE ? END
+             ),
              completed_at = COALESCE(completed_at, ?)
          WHERE status IN {ACTIVE_TURN_STATUS_SQL_LIST}"
     );
     tx.execute(
         &settle_turns_sql,
-        params![
-            INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
-            INTERRUPTED_BY_RESTART_REASON,
-            now_ms,
-        ],
+        params![unstarted_json, running_json, now_ms],
     )?;
     Ok(reconciled)
 }
@@ -517,7 +477,7 @@ fn settle_open_turn_items(tx: &Transaction<'_>, now_ms: i64) -> Result<(), rusql
                 OR (ti.kind = 'compaction' AND ti.status IN ('queued', 'running'))
                 OR (ti.kind = 'reasoning' AND ti.completed_at IS NULL))"
     );
-    let mut item_stmt = tx.prepare(&select_items_sql)?;
+    let mut item_stmt = tx.prepare_cached(&select_items_sql)?;
     let open_items: Vec<(Uuid, Uuid, String, String)> = item_stmt
         .query_map([], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
@@ -529,7 +489,7 @@ fn settle_open_turn_items(tx: &Transaction<'_>, now_ms: i64) -> Result<(), rusql
         return Ok(());
     }
 
-    let mut update_item = tx.prepare(
+    let mut update_item = tx.prepare_cached(
         "UPDATE turn_items SET status = ?, payload_json = ?, completed_at = ?
          WHERE thread_id = ? AND turn_id = ? AND item_id = ?",
     )?;

@@ -1,13 +1,11 @@
 /**
- * Behavior tests for checkpoint and interrupted-restore projection handling inside
- * `apps/desktop/ui/agent/projection/`. Verifies snapshot hydration, in-place
- * `turnCheckpointUpdated` and `interruptedRestoreUpdated` deltas, detached-tail handling,
+ * Behavior tests for checkpoint projection handling inside `apps/desktop/ui/agent/projection/`.
+ * Verifies snapshot hydration, in-place `turnCheckpointUpdated` deltas, detached-tail handling,
  * anchor/collapse-state preservation, and gap-recovery consistency.
  */
 import { describe, expect, test } from "bun:test";
 import type {
   HistoryPageDirection,
-  InterruptedCheckpointRestore,
   StreamMessage,
   ThreadHistoryPage,
   ThreadSnapshot,
@@ -19,10 +17,8 @@ import type {
 import {
   applyStreamMessage,
   createThreadProjectionStore,
-  getInterruptedRestore,
   reconcileIncomingSnapshot,
   type ThreadStreamTransport,
-  useThreadInterruptedRestore,
 } from "@/agent/projection";
 
 // Builds a minimal TurnCheckpointSummary fixture for projection tests.
@@ -58,26 +54,6 @@ function makeCheckpoint(
   };
 }
 
-// Builds a minimal InterruptedCheckpointRestore fixture for projection tests.
-function makeInterruptedRestore(
-  overrides: Partial<InterruptedCheckpointRestore> = {},
-): InterruptedCheckpointRestore {
-  return {
-    txId: "tx-1",
-    threadId: "thread-1",
-    targetTurnId: "turn-1",
-    scope: "turn",
-    executionRoot: "D:\\Project\\Pamu",
-    selectedPaths: ["src/app.ts"],
-    preRestoreRefAvailable: true,
-    errorCode: null,
-    errorMessage: null,
-    startedAt: 2_500,
-    finishedAt: null,
-    ...overrides,
-  };
-}
-
 // Builds a minimal Turn fixture with optional checkpoint summary.
 function makeTurn(
   id: string,
@@ -106,13 +82,12 @@ function makeTurn(
   };
 }
 
-// Builds a minimal ThreadSnapshot fixture carrying optional checkpoints and interruptedRestore.
+// Builds a minimal ThreadSnapshot fixture carrying optional checkpoints and pagination metadata.
 function makeSnapshot(
   threadId: string,
   seq: number,
   turns: Turn[] = [],
   options?: {
-    interruptedRestore?: InterruptedCheckpointRestore | null;
     olderCursor?: string | null;
     hasMoreHistory?: boolean;
     totalTurnCount?: number;
@@ -161,7 +136,6 @@ function makeSnapshot(
     requests: [],
     plan: null,
     capabilities: null,
-    interruptedRestore: options?.interruptedRestore,
     olderCursor: options?.olderCursor ?? null,
     hasMoreHistory: options?.hasMoreHistory ?? false,
     totalTurnCount: options?.totalTurnCount ?? turns.length,
@@ -222,18 +196,6 @@ function createFakeTransport() {
 }
 
 describe("checkpoint projection reducer and store", () => {
-  test("exports useThreadInterruptedRestore selector and normalizes missing interruptedRestore to null", () => {
-    expect(typeof useThreadInterruptedRestore).toBe("function");
-    expect(getInterruptedRestore(null)).toBeNull();
-    expect(getInterruptedRestore(makeSnapshot("thread-1", 1))).toBeNull();
-
-    const restore = makeInterruptedRestore();
-    const withRestore = makeSnapshot("thread-1", 2, [], {
-      interruptedRestore: restore,
-    });
-    expect(getInterruptedRestore(withRestore)).toEqual(restore);
-  });
-
   test("applies turnCheckpointUpdated in place without mutating sibling turns or triggering gap on detached tail", () => {
     const turn1 = makeTurn("turn-1", "completed", null);
     const turn2 = makeTurn("turn-2", "completed", null);
@@ -307,7 +269,7 @@ describe("checkpoint projection reducer and store", () => {
     }
   });
 
-  test("updates turn checkpoints and interruptedRestore in store without disturbing anchor state or sidebar metadata", async () => {
+  test("updates turn checkpoints in store without disturbing anchor state or sidebar metadata", async () => {
     const fake = createFakeTransport();
     const initialCheckpoint = makeCheckpoint("turn-1", { status: "ready" });
     fake.snapshots.set(
@@ -347,49 +309,17 @@ describe("checkpoint projection reducer and store", () => {
       },
     });
 
-    // Apply interruptedRestore set & clear deltas.
-    const interrupted = makeInterruptedRestore();
-    fake.push("thread-1", {
-      type: "event",
-      seq: 12,
-      change: {
-        type: "interruptedRestoreUpdated",
-        restore: interrupted,
-      },
-    });
-
     const midProj = store.getState().projections["thread-1"];
     expect(midProj?.snapshot?.turns[0]?.checkpoint).toEqual(updatedCheckpoint);
-    expect(getInterruptedRestore(midProj?.snapshot ?? null)).toEqual(
-      interrupted,
-    );
     expect(midProj?.anchoredTurnId).toBe("turn-1");
     expect(midProj?.anchorNonce).toBe(1);
     expect(metadataNotifications).toEqual([]);
-
-    fake.push("thread-1", {
-      type: "event",
-      seq: 13,
-      change: {
-        type: "interruptedRestoreUpdated",
-        restore: null,
-      },
-    });
-    expect(
-      getInterruptedRestore(
-        store.getState().projections["thread-1"]?.snapshot ?? null,
-      ),
-    ).toBeNull();
-    expect(store.getState().projections["thread-1"]?.anchoredTurnId).toBe(
-      "turn-1",
-    );
-    expect(store.getState().projections["thread-1"]?.anchorNonce).toBe(1);
 
     unsubscribeMeta();
     await store.getState().activateThread(null);
   });
 
-  test("reconciles checkpoints and interruptedRestore consistently across seq-gap recovery and prefix overlap", async () => {
+  test("reconciles checkpoints consistently across seq-gap recovery and prefix overlap", async () => {
     const fake = createFakeTransport();
     const olderTurn = makeTurn("turn-0", "completed", makeCheckpoint("turn-0"));
     const sharedTurn = makeTurn("turn-1", "completed", null);
@@ -405,14 +335,10 @@ describe("checkpoint projection reducer and store", () => {
     const store = createThreadProjectionStore(fake.transport);
     await store.getState().activateThread("thread-1");
 
-    // Prepare authoritative snapshot at seq 8 with updated checkpoint and active interruptedRestore.
+    // Prepare authoritative snapshot at seq 8 with updated checkpoint.
     const restoredCheckpoint = makeCheckpoint("turn-1", {
       status: "restored",
       restoredAt: 4_000,
-    });
-    const interrupted = makeInterruptedRestore({
-      txId: "tx-gap",
-      targetTurnId: "turn-1",
     });
     fake.snapshots.set(
       "thread-1",
@@ -421,7 +347,6 @@ describe("checkpoint projection reducer and store", () => {
         8,
         [makeTurn("turn-1", "completed", restoredCheckpoint)],
         {
-          interruptedRestore: interrupted,
           olderCursor: "cursor-turn-1",
           hasMoreHistory: true,
           totalTurnCount: 2,
@@ -434,8 +359,9 @@ describe("checkpoint projection reducer and store", () => {
       type: "event",
       seq: 8,
       change: {
-        type: "interruptedRestoreUpdated",
-        restore: interrupted,
+        type: "turnCheckpointUpdated",
+        turnId: "turn-1",
+        checkpoint: restoredCheckpoint,
       },
     });
 
@@ -455,11 +381,8 @@ describe("checkpoint projection reducer and store", () => {
     expect(recovered?.snapshot?.turns[1]?.checkpoint).toEqual(
       restoredCheckpoint,
     );
-    expect(getInterruptedRestore(recovered?.snapshot ?? null)).toEqual(
-      interrupted,
-    );
 
-    // Direct reconcileIncomingSnapshot also preserves older checkpoints and adopts incoming interruptedRestore.
+    // Direct reconcileIncomingSnapshot also preserves older checkpoints and adopts incoming checkpoints.
     const reconciled = reconcileIncomingSnapshot(
       makeSnapshot("thread-1", 5, [olderTurn, sharedTurn]),
       makeSnapshot(
@@ -467,7 +390,6 @@ describe("checkpoint projection reducer and store", () => {
         8,
         [makeTurn("turn-1", "completed", restoredCheckpoint)],
         {
-          interruptedRestore: null,
           olderCursor: "cursor-turn-1",
           hasMoreHistory: true,
           totalTurnCount: 2,
@@ -476,7 +398,6 @@ describe("checkpoint projection reducer and store", () => {
     );
     expect(reconciled.turns[0]?.checkpoint?.turnId).toBe("turn-0");
     expect(reconciled.turns[1]?.checkpoint).toEqual(restoredCheckpoint);
-    expect(getInterruptedRestore(reconciled)).toBeNull();
 
     await store.getState().activateThread(null);
   });

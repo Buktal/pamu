@@ -9,7 +9,7 @@ import { createCheckpointCommands } from "@/agent/tauri/runtime/checkpointComman
 import { createFakeTauriBridge } from "../../../support/fakeTauriBridge";
 
 describe("createCheckpointCommands", () => {
-  test("sends exact command names and payload shapes for all 5 checkpoint commands", async () => {
+  test("sends exact command names and payload shapes for all 3 checkpoint commands", async () => {
     const fake = createFakeTauriBridge();
     const commands = createCheckpointCommands(fake.bridge);
 
@@ -33,14 +33,6 @@ describe("createCheckpointCommands", () => {
       selectedPaths: ["src/app.ts"],
       allowOverwriteConflicts: false,
       unsavedPaths: [],
-    });
-    await commands.rollbackInterruptedRestore({
-      threadId: "thread-1",
-      txId: "tx-1",
-    });
-    await commands.dismissInterruptedRestore({
-      threadId: "thread-1",
-      txId: "tx-1",
     });
 
     expect(fake.invokes).toEqual([
@@ -80,20 +72,6 @@ describe("createCheckpointCommands", () => {
           },
         },
       },
-      {
-        command: "agent_rollback_interrupted_restore",
-        args: {
-          threadId: "thread-1",
-          txId: "tx-1",
-        },
-      },
-      {
-        command: "agent_dismiss_interrupted_restore",
-        args: {
-          threadId: "thread-1",
-          txId: "tx-1",
-        },
-      },
     ]);
   });
 
@@ -105,13 +83,6 @@ describe("createCheckpointCommands", () => {
             code: "checkpoint_conflict_confirmation_required",
             errorId: "err-cp-1",
             message: "所选文件包含外部修改或未保存缓冲，需要显式确认覆盖",
-          };
-        },
-        agent_rollback_interrupted_restore: () => {
-          throw {
-            code: "checkpoint_interrupted_restore_missing",
-            errorId: "err-cp-2",
-            message: "中断恢复事务不存在或快照已失效",
           };
         },
       },
@@ -136,20 +107,5 @@ describe("createCheckpointCommands", () => {
       "checkpoint_conflict_confirmation_required",
     );
     expect((conflictErr as CommandFailure).errorId).toBe("err-cp-1");
-
-    let missingErr: unknown;
-    try {
-      await commands.rollbackInterruptedRestore({
-        threadId: "thread-1",
-        txId: "tx-missing",
-      });
-    } catch (error) {
-      missingErr = error;
-    }
-    expect(missingErr).toBeInstanceOf(CommandFailure);
-    expect((missingErr as CommandFailure).code).toBe(
-      "checkpoint_interrupted_restore_missing",
-    );
-    expect((missingErr as CommandFailure).errorId).toBe("err-cp-2");
   });
 });

@@ -30,10 +30,9 @@ use super::{
     types::{
         ActiveGitDeliverySummary, BranchPullRequestStatus, BranchPullRequestStatusRequest,
         CreatePullRequestOutcome, CreatePullRequestRequest, CreatePullRequestResult,
-        GitDeliveryKind, MAX_PULL_REQUESTS_PER_THREAD, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS,
-        PullRequestForgeKind, PullRequestLinkSource, PullRequestLinkedThread,
-        PullRequestLinkedThreadsRequest, PullRequestSnapshot, PullRequestUnavailableReason,
-        ThreadPullRequestLink,
+        GitDeliveryKind, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestForgeKind,
+        PullRequestLinkSource, PullRequestLinkedThread, PullRequestLinkedThreadsRequest,
+        PullRequestSnapshot, PullRequestUnavailableReason, ThreadPullRequestLink,
     },
 };
 
@@ -57,7 +56,6 @@ struct BranchStatusLookupContext {
     branch: String,
     compare_url: Option<String>,
     thread_id: Option<Uuid>,
-    workspace_id: Uuid,
     now_ms: i64,
 }
 
@@ -129,13 +127,11 @@ struct CreateExecutionParams<'a> {
     body: String,
     draft: bool,
     branch_pushed: bool,
-    thread_id: Option<Uuid>,
 }
 
 /// Compact context struct describing a local thread-to-PR auto-link synchronization.
 pub(super) struct ThreadLinkSync<'a> {
     pub(super) thread_id: Uuid,
-    pub(super) workspace_id: Option<Uuid>,
     pub(super) snapshot: &'a PullRequestSnapshot,
     pub(super) source: PullRequestLinkSource,
     pub(super) now_ms: i64,
@@ -246,7 +242,8 @@ impl PullRequestService {
         request: BranchPullRequestStatusRequest,
     ) -> Result<BranchPullRequestStatus, RuntimeError> {
         let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
-        let (resolved_root, context_result) = self.inner.git.collect_pr_git_context(target).await?;
+        let (_resolved_root, context_result) =
+            self.inner.git.collect_pr_git_context(target).await?;
         let ctx = match context_result {
             Ok(ctx) => ctx,
             Err(reason) => {
@@ -280,7 +277,6 @@ impl PullRequestService {
             branch,
             compare_url,
             thread_id: request.thread_id,
-            workspace_id: resolved_root.workspace_id,
             now_ms: (self.inner.clock)(),
         };
         if !request.force_refresh
@@ -370,7 +366,6 @@ impl PullRequestService {
             body: request.body,
             draft: request.draft,
             branch_pushed: ctx.branch_pushed,
-            thread_id: request.thread_id,
         });
         let outcome = tokio::select! {
             biased;
@@ -390,14 +385,13 @@ impl PullRequestService {
                 CreatePullRequestOutcome::Created => PullRequestLinkSource::Created,
                 CreatePullRequestOutcome::OpenedExisting => PullRequestLinkSource::Discovered,
             };
-            self.sync_thread_link_enforcing_cap(ThreadLinkSync {
+            self.sync_thread_link_best_effort(ThreadLinkSync {
                 thread_id,
-                workspace_id: Some(resolved_root.workspace_id),
                 snapshot: &outcome.pull_request,
                 source: link_source,
                 now_ms: (self.inner.clock)(),
             })
-            .await?;
+            .await;
         }
         Ok(outcome)
     }
@@ -446,7 +440,6 @@ impl PullRequestService {
                 if let (Some(thread_id), Some(pr)) = (lookup.thread_id, snapshot.as_ref()) {
                     self.sync_thread_link_best_effort(ThreadLinkSync {
                         thread_id,
-                        workspace_id: Some(lookup.workspace_id),
                         snapshot: pr,
                         source: PullRequestLinkSource::Discovered,
                         now_ms: lookup.now_ms,
@@ -484,7 +477,6 @@ impl PullRequestService {
                 if let (Some(thread_id), Some(pr)) = (lookup.thread_id, snapshot.as_ref()) {
                     self.sync_thread_link_best_effort(ThreadLinkSync {
                         thread_id,
-                        workspace_id: Some(lookup.workspace_id),
                         snapshot: pr,
                         source: PullRequestLinkSource::Discovered,
                         now_ms: lookup.now_ms,
@@ -595,12 +587,6 @@ impl PullRequestService {
             return Err(RuntimeError::PullRequest(PullRequestError::BranchNotPushed));
         }
 
-        // Enforce the per-thread 16 open PR ceiling before calling the remote provider so we never
-        // mint an orphaned remote pull request that cannot be linked to the requesting thread.
-        if let Some(thread_id) = params.thread_id {
-            self.ensure_thread_pr_link_capacity(thread_id).await?;
-        }
-
         match self
             .inner
             .provider
@@ -637,38 +623,6 @@ impl PullRequestService {
         }
     }
 
-    /// Rejects adding a new PR link when `thread_id` already holds 16 open/draft pull requests.
-    async fn ensure_thread_pr_link_capacity(&self, thread_id: Uuid) -> Result<(), RuntimeError> {
-        let links = self
-            .inner
-            .runtime
-            .list_thread_pull_requests(thread_id)
-            .await?;
-        if links.len() >= MAX_PULL_REQUESTS_PER_THREAD
-            && links.iter().all(|link| link.state.is_open())
-        {
-            return Err(RuntimeError::PullRequest(
-                PullRequestError::ThreadPullRequestLimitReached,
-            ));
-        }
-        Ok(())
-    }
-
-    /// Upserts a `thread_pull_requests` association while propagating `ThreadPullRequestLimitReached`.
-    async fn sync_thread_link_enforcing_cap(
-        &self,
-        sync: ThreadLinkSync<'_>,
-    ) -> Result<(), RuntimeError> {
-        let link = build_thread_pull_request_link(&sync);
-        match self.inner.runtime.upsert_thread_pull_request(&link).await {
-            Ok(_) => Ok(()),
-            Err(
-                error @ RuntimeError::PullRequest(PullRequestError::ThreadPullRequestLimitReached),
-            ) => Err(error),
-            Err(_) => Ok(()),
-        }
-    }
-
     /// Best-effort upsert of a `thread_pull_requests` association without failing PR inspection on thread caps.
     pub(super) async fn sync_thread_link_best_effort(&self, sync: ThreadLinkSync<'_>) {
         let link = build_thread_pull_request_link(&sync);
@@ -680,14 +634,12 @@ impl PullRequestService {
 fn build_thread_pull_request_link(sync: &ThreadLinkSync<'_>) -> ThreadPullRequestLink {
     ThreadPullRequestLink {
         thread_id: sync.thread_id,
-        workspace_id: sync.workspace_id,
         host: sync.snapshot.host.clone(),
         repository_key: sync.snapshot.repository_key.clone(),
         pr_number: sync.snapshot.number,
         url: sync.snapshot.url.clone(),
         title: sync.snapshot.title.clone(),
         state: sync.snapshot.state,
-        is_draft: sync.snapshot.is_draft,
         head_branch: sync.snapshot.head_branch.clone(),
         base_branch: sync.snapshot.base_branch.clone(),
         review_decision: sync.snapshot.review_decision,

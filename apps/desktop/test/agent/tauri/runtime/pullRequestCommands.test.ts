@@ -102,10 +102,9 @@ describe("createPullRequestCommands", () => {
       handlers: {
         pr_create: () => {
           throw {
-            code: "thread_pull_request_limit_reached",
+            code: "pull_request_branch_not_pushed",
             errorId: "err-pr-1",
-            message:
-              "Thread has reached the limit of 16 open linked pull requests",
+            message: "Branch must be pushed before creating a pull request",
           };
         },
         pr_prepare_create: () => {
@@ -130,7 +129,7 @@ describe("createPullRequestCommands", () => {
       .catch((error: unknown) => error);
     expect(limitErr).toBeInstanceOf(CommandFailure);
     expect((limitErr as CommandFailure).code).toBe(
-      "thread_pull_request_limit_reached",
+      "pull_request_branch_not_pushed",
     );
     expect((limitErr as CommandFailure).errorId).toBe("err-pr-1");
 

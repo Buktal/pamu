@@ -1,6 +1,5 @@
 //! Tauri IPC command handlers for workspace checkpoints: bounded turn/restore diff inspection,
-//! pre-flight restore conflict classification preview, transactional selective file restore,
-//! and interrupted-restore rollback or dismissal.
+//! pre-flight restore conflict classification preview, and selective file restore.
 //! Automatically merges live unsaved editor buffer paths from `ExitCoordinator` for the thread's
 //! execution root into preview and restore requests.
 
@@ -11,7 +10,6 @@ use pamu_agent_runtime::{
     checkpoints::{
         CheckpointDiffRequest, CheckpointDiffResult, CheckpointRestorePreview,
         PreviewCheckpointRestoreRequest, RestoreCheckpointRequest, RestoreCheckpointResult,
-        RollbackInterruptedRestoreResult,
     },
 };
 use tauri::State;
@@ -102,40 +100,10 @@ pub async fn agent_restore_checkpoint(
         .map_err(HostCommandError::from)
 }
 
-/// Rolls back an interrupted checkpoint restore transaction to its captured `pre-restore` snapshot.
-#[tauri::command]
-pub async fn agent_rollback_interrupted_restore(
-    _main: MainWindow,
-    checkpoints: State<'_, CheckpointService>,
-    thread_id: Uuid,
-    tx_id: Uuid,
-) -> HostResult<RollbackInterruptedRestoreResult> {
-    checkpoints
-        .rollback_interrupted_restore(thread_id, tx_id)
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Dismisses an interrupted checkpoint restore banner, keeping the current working tree as-is.
-#[tauri::command]
-pub async fn agent_dismiss_interrupted_restore(
-    _main: MainWindow,
-    checkpoints: State<'_, CheckpointService>,
-    thread_id: Uuid,
-    tx_id: Uuid,
-) -> HostResult<()> {
-    checkpoints
-        .dismiss_interrupted_restore(thread_id, tx_id)
-        .await
-        .map_err(HostCommandError::from)
-}
-
 crate::define_command_fragment!(
     pub(crate) const COMMAND_FRAGMENT => [
         agent_get_checkpoint_diff,
         agent_preview_checkpoint_restore,
         agent_restore_checkpoint,
-        agent_rollback_interrupted_restore,
-        agent_dismiss_interrupted_restore,
     ]
 );

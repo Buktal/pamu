@@ -155,7 +155,7 @@ impl Store {
              WHERE thread_id = ?
              ORDER BY created_at DESC, rowid DESC"
         );
-        let mut stmt = self.connection.prepare(&sql)?;
+        let mut stmt = self.connection.prepare_cached(&sql)?;
         Ok(stmt
             .query_map([thread_id], read_handoff)?
             .collect::<Result<_, _>>()?)

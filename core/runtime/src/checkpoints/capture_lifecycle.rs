@@ -37,7 +37,6 @@ use super::{
 struct BeforeCaptureContext {
     thread_id: Uuid,
     turn_id: Uuid,
-    workspace_id: Option<Uuid>,
     execution_root: String,
     root_key: String,
     now_ms: i64,
@@ -47,7 +46,6 @@ struct BeforeCaptureContext {
 struct StatusCheckpointInput {
     thread_id: Uuid,
     turn_id: Uuid,
-    workspace_id: Option<Uuid>,
     execution_root: String,
     status: CheckpointStatus,
     error_code: Option<String>,
@@ -61,7 +59,6 @@ impl StatusCheckpointInput {
         StoredTurnCheckpoint {
             turn_id: self.turn_id,
             thread_id: self.thread_id,
-            workspace_id: self.workspace_id,
             execution_root: self.execution_root,
             repo_root: None,
             status: self.status,
@@ -90,7 +87,6 @@ impl CheckpointService {
         &self,
         thread_id: Uuid,
         turn_id: Uuid,
-        workspace_id: Option<Uuid>,
         execution_root: PathBuf,
     ) {
         let exec_str = execution_root.to_string_lossy().into_owned();
@@ -101,7 +97,6 @@ impl CheckpointService {
             self.persist_status_checkpoint(StatusCheckpointInput {
                 thread_id,
                 turn_id,
-                workspace_id,
                 execution_root: exec_str,
                 status: CheckpointStatus::SkippedTimeout,
                 error_code: Some("checkpoint_baseline_timeout_backoff".into()),
@@ -133,7 +128,6 @@ impl CheckpointService {
             BeforeCaptureContext {
                 thread_id,
                 turn_id,
-                workspace_id,
                 execution_root: exec_str,
                 root_key,
                 now_ms,
@@ -155,7 +149,6 @@ impl CheckpointService {
                 self.persist_status_checkpoint(StatusCheckpointInput {
                     thread_id: ctx.thread_id,
                     turn_id: ctx.turn_id,
-                    workspace_id: ctx.workspace_id,
                     execution_root: ctx.execution_root,
                     status: CheckpointStatus::NonGit,
                     error_code: None,
@@ -174,7 +167,6 @@ impl CheckpointService {
                 let record = StoredTurnCheckpoint {
                     turn_id: ctx.turn_id,
                     thread_id: ctx.thread_id,
-                    workspace_id: ctx.workspace_id,
                     execution_root: ctx.execution_root,
                     repo_root: Some(snap.repo_root.to_string_lossy().into_owned()),
                     status: CheckpointStatus::Capturing,
@@ -205,7 +197,6 @@ impl CheckpointService {
                 self.persist_status_checkpoint(StatusCheckpointInput {
                     thread_id: ctx.thread_id,
                     turn_id: ctx.turn_id,
-                    workspace_id: ctx.workspace_id,
                     execution_root: ctx.execution_root,
                     status: CheckpointStatus::SkippedTimeout,
                     error_code: Some("checkpoint_baseline_timeout".into()),
@@ -221,7 +212,6 @@ impl CheckpointService {
                 self.persist_status_checkpoint(StatusCheckpointInput {
                     thread_id: ctx.thread_id,
                     turn_id: ctx.turn_id,
-                    workspace_id: ctx.workspace_id,
                     execution_root: ctx.execution_root,
                     status: CheckpointStatus::Error,
                     error_code: Some(err.code().as_str().to_string()),

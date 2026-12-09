@@ -118,46 +118,6 @@ impl CheckpointStatus {
     }
 }
 
-/// Lifecycle state of one transactional checkpoint restore persisted in `checkpoint_restore_txs`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub enum CheckpointRestoreTxStatus {
-    Applying,
-    Completed,
-    RolledBack,
-    Interrupted,
-    Failed,
-    Dismissed,
-}
-
-impl CheckpointRestoreTxStatus {
-    /// Returns the canonical lowercase persistence tag for this restore transaction status.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Applying => "applying",
-            Self::Completed => "completed",
-            Self::RolledBack => "rolled_back",
-            Self::Interrupted => "interrupted",
-            Self::Failed => "failed",
-            Self::Dismissed => "dismissed",
-        }
-    }
-
-    /// Parses a persisted restore transaction status tag back into `CheckpointRestoreTxStatus`.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "applying" => Some(Self::Applying),
-            "completed" => Some(Self::Completed),
-            "rolled_back" => Some(Self::RolledBack),
-            "interrupted" => Some(Self::Interrupted),
-            "failed" => Some(Self::Failed),
-            "dismissed" => Some(Self::Dismissed),
-            _ => None,
-        }
-    }
-}
-
 /// File change classification attributed to a turn between its `before` and `after` snapshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -276,7 +236,6 @@ pub enum CheckpointRestoreBlockedReason {
     RestoreInProgress,
     WorktreeUnavailable,
     CheckpointUnavailable,
-    InterruptedRestorePending,
 }
 
 /// Diff comparison mode supported by `agent_get_checkpoint_diff`.
@@ -398,38 +357,6 @@ pub struct RestoreCheckpointResult {
     pub skipped_paths: Vec<String>,
     #[ts(type = "number")]
     pub restored_at: i64,
-}
-
-/// Reconciled interrupted restore transaction surfaced on `ThreadSnapshot` for explicit user resolution.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct InterruptedCheckpointRestore {
-    pub tx_id: Uuid,
-    pub thread_id: Uuid,
-    pub target_turn_id: Uuid,
-    pub scope: CheckpointRestoreScope,
-    pub execution_root: String,
-    pub selected_paths: Vec<String>,
-    pub pre_restore_ref_available: bool,
-    pub error_code: Option<String>,
-    pub error_message: Option<String>,
-    #[ts(type = "number")]
-    pub started_at: i64,
-    #[ts(type = "number | null")]
-    pub finished_at: Option<i64>,
-}
-
-/// Outcome returned after rolling back an interrupted checkpoint restore to its `pre-restore` snapshot.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct RollbackInterruptedRestoreResult {
-    pub tx_id: Uuid,
-    pub thread_id: Uuid,
-    pub restored_paths: Vec<String>,
-    #[ts(type = "number")]
-    pub finished_at: i64,
 }
 
 /// Summary of one in-flight checkpoint restore operation reported to the desktop exit and update barriers.

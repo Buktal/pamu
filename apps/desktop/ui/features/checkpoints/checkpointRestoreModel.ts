@@ -48,7 +48,6 @@ const BLOCKED_REASON_KEYS: Readonly<
   restore_in_progress: "checkpoints.disabledRestoreInProgress",
   worktree_unavailable: "checkpoints.disabledWorktreeUnavailable",
   checkpoint_unavailable: "checkpoints.disabledCheckpointUnavailable",
-  interrupted_restore_pending: "checkpoints.disabledInterruptedRestorePending",
 };
 
 const FILE_REASON_KEYS: Readonly<

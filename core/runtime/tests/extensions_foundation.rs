@@ -1,5 +1,5 @@
 //! Black-box integration tests for workspace extension trust and override foundations:
-//! SQLite v8 workspace extension trust & override persistence, 256/257 trust cap,
+//! 1.0 SQLite workspace extension trust & override persistence, 256/257 trust cap,
 //! managed worktree normalization to parent workspace, workspace removal cascade,
 //! Fail-Closed integrity verification, `ExternalMcpResolver` decoupling, and `activeMcpServers` exit seam.
 #![allow(clippy::disallowed_methods)]
@@ -7,7 +7,8 @@
 use std::{fs, path::Path, process::Command, sync::Arc};
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, MAX_WORKSPACE_EXTENSION_TRUST_RECORDS,
+    AgentRuntime, CURRENT_SCHEMA_VERSION, CommandFailureCode,
+    MAX_WORKSPACE_EXTENSION_TRUST_RECORDS,
     extensions::{
         ExternalMcpExitSummaryProvider, GetWorkspaceExtensionsRequest,
         GrantWorkspaceExtensionTrustRequest, RevokeWorkspaceExtensionTrustRequest,
@@ -175,7 +176,7 @@ async fn workspace_extension_trust_enforces_256_cap_and_cascades_on_workspace_re
     let schema_version: i64 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert!(schema_version >= 8);
+    assert_eq!(schema_version, CURRENT_SCHEMA_VERSION);
     let trust_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM workspace_extension_trust",

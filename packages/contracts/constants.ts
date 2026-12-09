@@ -50,7 +50,6 @@ export const GH_CLI_TIMEOUT_MS = 30000;
 export const GH_CLI_MAX_CONCURRENCY = 4;
 export const PR_CACHE_MAX_ENTRIES = 128;
 export const PR_CACHE_TTL_MS = 60000;
-export const MAX_PULL_REQUESTS_PER_THREAD = 16;
 export const DIAGNOSTIC_BUNDLE_MAX_BYTES = 10485760;
 export const DIAGNOSTIC_BUNDLE_PREVIEW_MAX_EXCERPT_BYTES = 32768;
 export const MAX_UNSAVED_EXIT_BUFFERS = 128;
@@ -209,7 +208,6 @@ export const COMMAND_FAILURE_CODES = [
   "git_push_timeout",
   "git_push_cancelled",
   "git_push_failed",
-  "thread_pull_request_limit_reached",
   "pull_request_unsupported_host",
   "pull_request_gh_not_installed",
   "pull_request_gh_unauthenticated",
@@ -225,7 +223,6 @@ export const COMMAND_FAILURE_CODES = [
   "checkpoint_conflict_confirmation_required",
   "checkpoint_restore_blocked",
   "checkpoint_restore_failed",
-  "checkpoint_interrupted_restore_missing",
   "terminal_not_found",
   "terminal_not_running",
   "terminal_workspace_limit_reached",

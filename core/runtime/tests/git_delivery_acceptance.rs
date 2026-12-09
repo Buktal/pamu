@@ -25,8 +25,8 @@
 //! 6. `gh` CLI concurrency cap (4) and timeout process-tree reclamation via real stub `gh` binary.
 //! 7. PR memory cache 128 / 129 LRU eviction and exponential failure backoff (60s -> 120s -> 240s)
 //!    with `force_refresh` bypass.
-//! 8. Per-thread PR link 16 / 17 ceiling: 17th evicts oldest `closed`/`merged` link; when all 16
-//!    remain `open`/`draft`, rejects with `ThreadPullRequestLimitReached`.
+//! 8. Uncapped per-thread PR links: 20 concurrent PRs link cleanly without 16-item cap rejection
+//!    or eviction of `closed`/`merged` links.
 //! 9. Two parallel managed worktrees pushing distinct branches concurrently without blocking each
 //!    other.
 #![allow(clippy::disallowed_methods)]
@@ -48,10 +48,9 @@ use std::{
 use common::wait_turn_terminal;
 use pamu_agent_runtime::{
     CommandFailureCode, ExecutionRoot, GH_CLI_MAX_CONCURRENCY, GIT_PUSH_MAX_OUTPUT_BYTES,
-    GIT_PUSH_PREVIEW_MAX_COMMITS, GitError, GitHubCliProvider, GitPushBounds,
-    MAX_PULL_REQUESTS_PER_THREAD, PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestError,
-    PullRequestProvider, PullRequestService, RuntimeError, RuntimeServices, RuntimeServicesOptions,
-    StaticManagedWorktreeRoots,
+    GIT_PUSH_PREVIEW_MAX_COMMITS, GitError, GitHubCliProvider, GitPushBounds, PR_CACHE_MAX_ENTRIES,
+    PR_CACHE_TTL_MS, PullRequestError, PullRequestProvider, PullRequestService, RuntimeError,
+    RuntimeServices, RuntimeServicesOptions, StaticManagedWorktreeRoots,
     git::{GitCommitRequest, GitDiffScope, classify_git_push_failure},
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
@@ -2064,10 +2063,9 @@ async fn pr_cache_128_129_lru_eviction_and_failure_backoff() {
     assert!(!recovered.from_cache);
 }
 
-/// 8. Per-thread PR link 16 / 17 ceiling: 17th evicts oldest `closed`/`merged` link;
-///    when all 16 remain `open`/`draft`, rejects with `ThreadPullRequestLimitReached`.
+/// 8. Uncapped per-thread PR links: linking 20 concurrent PRs succeeds cleanly without rejection or eviction.
 #[tokio::test]
-async fn per_thread_pr_link_ceiling_16_and_17() {
+async fn per_thread_pr_links_persist_without_16_item_cap() {
     let dir = tempfile::tempdir().unwrap();
     let (_bare, work) =
         init_repo_with_bare_remote(dir.path(), Some("https://github.com/Buktal/pamu.git"));
@@ -2113,9 +2111,9 @@ async fn per_thread_pr_link_ceiling_16_and_17() {
         .await
         .unwrap();
 
-    // Create 19 local+remote-tracked branches so `branch_pushed == true` for every branch.
+    // Create 20 local+remote-tracked branches so `branch_pushed == true` for every branch.
     let head_oid = run_git(&work, &["rev-parse", "HEAD"]);
-    for i in 1..=19 {
+    for i in 1..=20 {
         let branch = format!("feat/link-{i:02}");
         run_git(&work, &["branch", &branch, &head_oid]);
         run_git(
@@ -2128,8 +2126,8 @@ async fn per_thread_pr_link_ceiling_16_and_17() {
         );
     }
 
-    // Populate exact 16 links on `thread`: #1 (closed, oldest), #2 (merged), #3..#16 (open/draft).
-    for i in 1..=MAX_PULL_REQUESTS_PER_THREAD {
+    // Link 17 open/draft/closed/merged PRs via branch inspection + create 3 more without 16-item cap.
+    for i in 1..=17_usize {
         let branch = format!("feat/link-{i:02}");
         let state = match i {
             1 => PullRequestState::Closed,
@@ -2154,101 +2152,46 @@ async fn per_thread_pr_link_ceiling_16_and_17() {
             .unwrap();
         assert!(res.available);
     }
-    let at_cap = pr_service
-        .list_thread_pull_requests(thread.id)
-        .await
-        .unwrap();
-    assert_eq!(at_cap.len(), MAX_PULL_REQUESTS_PER_THREAD);
 
-    // 17th PR (`feat/link-17`) evicts oldest `closed` link (#1) while preserving #2 (merged).
-    clock_ms.fetch_add(1_000, Ordering::SeqCst);
-    run_git(&work, &["symbolic-ref", "HEAD", "refs/heads/feat/link-17"]);
-    let created_17 = pr_service
-        .create_pull_request(CreatePullRequestRequest {
-            workspace_id: ws.id,
-            worktree_path: None,
-            thread_id: Some(thread.id),
-            base_branch: "main".into(),
-            title: "PR 17 evicts closed #1".into(),
-            body: String::new(),
-            draft: false,
-        })
-        .await
-        .unwrap();
-    assert_eq!(created_17.outcome, CreatePullRequestOutcome::Created);
-
-    let after_17 = pr_service
-        .list_thread_pull_requests(thread.id)
-        .await
-        .unwrap();
-    assert_eq!(after_17.len(), MAX_PULL_REQUESTS_PER_THREAD);
-    assert!(!after_17.iter().any(|link| link.pr_number == 1));
-    assert!(after_17.iter().any(|link| link.pr_number == 2));
-    assert!(
-        after_17
-            .iter()
-            .any(|link| link.pr_number == created_17.pull_request.number)
-    );
-
-    // 18th PR (`feat/link-18`) evicts the remaining `merged` link (#2) -> all 16 links are now open/draft.
-    clock_ms.fetch_add(1_000, Ordering::SeqCst);
-    run_git(&work, &["symbolic-ref", "HEAD", "refs/heads/feat/link-18"]);
-    let created_18 = pr_service
-        .create_pull_request(CreatePullRequestRequest {
-            workspace_id: ws.id,
-            worktree_path: None,
-            thread_id: Some(thread.id),
-            base_branch: "main".into(),
-            title: "PR 18 evicts merged #2".into(),
-            body: String::new(),
-            draft: false,
-        })
-        .await
-        .unwrap();
-    assert_eq!(created_18.outcome, CreatePullRequestOutcome::Created);
-
-    let all_open = pr_service
-        .list_thread_pull_requests(thread.id)
-        .await
-        .unwrap();
-    assert_eq!(all_open.len(), MAX_PULL_REQUESTS_PER_THREAD);
-    assert!(all_open.iter().all(|link| link.state.is_open()));
-
-    // 19th PR (17th concurrent open PR) must be rejected with `ThreadPullRequestLimitReached`
-    // without invoking the remote provider to create an unlinked PR.
-    let creates_before_reject = provider.create_calls.load(Ordering::SeqCst);
-    run_git(&work, &["symbolic-ref", "HEAD", "refs/heads/feat/link-19"]);
-    let rejected = pr_service
-        .create_pull_request(CreatePullRequestRequest {
-            workspace_id: ws.id,
-            worktree_path: None,
-            thread_id: Some(thread.id),
-            base_branch: "main".into(),
-            title: "PR 19 should fail at 16 open cap".into(),
-            body: String::new(),
-            draft: false,
-        })
-        .await
-        .expect_err("17th open PR link must be rejected");
-    assert!(matches!(
-        rejected,
-        RuntimeError::PullRequest(PullRequestError::ThreadPullRequestLimitReached)
-    ));
-    assert_eq!(
-        rejected.code(),
-        CommandFailureCode::ThreadPullRequestLimitReached
-    );
-    assert_eq!(
-        provider.create_calls.load(Ordering::SeqCst),
-        creates_before_reject
-    );
-    assert_eq!(
-        pr_service
-            .list_thread_pull_requests(thread.id)
+    for i in 18..=20 {
+        clock_ms.fetch_add(1_000, Ordering::SeqCst);
+        run_git(
+            &work,
+            &[
+                "symbolic-ref",
+                "HEAD",
+                &format!("refs/heads/feat/link-{i:02}"),
+            ],
+        );
+        let created = pr_service
+            .create_pull_request(CreatePullRequestRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                thread_id: Some(thread.id),
+                base_branch: "main".into(),
+                title: format!("PR {i} without cap"),
+                body: String::new(),
+                draft: false,
+            })
             .await
-            .unwrap()
-            .len(),
-        MAX_PULL_REQUESTS_PER_THREAD
+            .unwrap();
+        assert_eq!(created.outcome, CreatePullRequestOutcome::Created);
+    }
+
+    let linked = pr_service
+        .list_thread_pull_requests(thread.id)
+        .await
+        .unwrap();
+    assert_eq!(linked.len(), 20);
+    assert!(
+        linked
+            .iter()
+            .any(|link| link.pr_number == 1 && link.state == PullRequestState::Closed)
+    );
+    assert!(
+        linked
+            .iter()
+            .any(|link| link.pr_number == 3 && link.state == PullRequestState::Draft)
     );
 }
 
