@@ -1,15 +1,21 @@
 # 桌面 IPC 单源契约、统一命令入口与结构化失败协议
 
-状态：已接受（衔接 ADR 0003）
+状态：已修订（保留单源契约底座，补充宿主打包、驻留、进程树与标准件基线）
 
-随着工作区、文件编辑、本地 Git、集成终端、诊断包与自动更新持续扩展，跨层契约分散手工复制、命令入口重复守卫以及字符串形式的 IPC 报错已成为长期演进的主要维护负担。为确保各类能力可持续低成本扩展，确立以下三项正向架构决策：
+随着工作区、文件编辑、本地 Git、集成终端、诊断包与自动更新持续扩展，跨层契约分散手工复制、命令入口重复守卫、字符串形式的 IPC 报错以及宿主外围自研轮子叠加已成为长期演进的主要维护负担。为确保各类能力可持续低成本扩展，确立以下四项正向架构决策：
 
 - **Rust 单源全量契约（`@pamu/contracts`）**：Runtime DTO、桌面宿主 DTO（设置、安装器、认证、诊断包、自动更新等）、跨层容量与限额常量以及 IPC 事件名全部以 Rust 为唯一事实来源，通过 `ts-rs` 单链生成为 `@pamu/contracts`（运行时生成物直接引用共享契约生成物，barrel 收口为 `export *`）并纳入 CI 自动比对；前端直接消费生成产物，不再手工维护 DTO、导出名单或镜像常量。
 - **统一宿主命令入口与端到端结构化失败协议**：桌面宿主各模块通过统一入口提取器默认强制主窗口守卫，按功能模块分片注册命令并在 `apps/desktop/src-tauri/src/lib.rs` 汇总；各后端子系统维护自有稳定 `命令失败码` 错误族，跨 IPC 统一返回结构化失败信封（包含稳定 `命令失败码`、跨层共享的 `Pamu 错误编号` 与脱敏兜底提示）。前端 `apps/desktop/ui/agent/` 在传输边界集中解码一次，业务层一律按 `命令失败码` 分支，并对交互相关及高频业务限制码经 i18n 输出中英文提示，底层偶发故障直接展示兜底提示与 `Pamu 错误编号`，消除报错文案子串匹配。
-- **纯桌面单一生产适配器边界（`apps/desktop/ui/agent/`）**：`apps/desktop/ui/agent/` 是 `@tauri-apps/api` 的唯一入口，生产包仅装配单一 Tauri IPC 适配器实例，并由 `apps/desktop/ui/agent/desktop.ts` 以一个实时委托绑定暴露为前端命令门面（生产期绑定该适配器，覆写仅用于自动化测试）；非桌面 WebView 环境在应用最外层直接展示桌面端运行提示。前端自动化测试在窄传输接口处按用例注入独立脚本化响应，不共享全局可变测试后台，也不在生产构建中包含测试模拟代码。
+- **纯桌面单一生产适配器边界（`apps/desktop/ui/agent/`）**：`apps/desktop/ui/agent/` 是 `@tauri-apps/api` 的唯一入口；明确**不引入尚处 RC 阶段的 `tauri-specta`**（避免跨仓库大量带 `MainWindow` 与自定义 `HostCommandError`/`Channel<T>` 命令改造 churn），继续以 Rust 单源 `ts-rs`（`@pamu/contracts`）为契约核心，废除宿主 `CommandFragment` 宏路由与重复 `MAIN_WINDOW` 校验（统一使用原生 `generate_handler![]` + `MainWindow` 提取器），并将前端 `ui/agent/` 四层浅透传与 624 行同进程 `eventGuards.ts` 收敛为**单点强类型 `bridge.ts` 命令/事件清单（`invokeCommand` / `listenEvent`）**（外部边界单次校验，内部严格信任契约不做防御性编程）；非桌面 WebView 环境在应用最外层直接展示桌面端运行提示。前端自动化测试在 `bridge.ts` 窄传输接口处按用例注入独立脚本化响应，不共享全局可变测试后台，也不在生产构建中包含测试模拟代码。
+- **宿主打包、驻留生命周期、进程树与共享标准件基线**：
+  - **精简打包与工作区构建配置**：放弃 Windows 全量 `tauri.nsi` 模板分叉，回退 Tauri 2 官方 NSIS 模板配合 `bundle.windows.nsis.installerHooks`；纯桌面目标收敛为 `crate-type = ["rlib"]`（清理移动端 `staticlib`/`cdylib`）并关闭冗余 doctest 与 bin 测试目标；在根 `Cargo.toml` 统一维护 `[profile.dev]`（`debug = "line-tables-only"`）、`[profile.release]`（`opt-level = "s"`、`lto = "thin"`、`strip = "symbols"`、`panic = "unwind"`）与 `[workspace.dependencies]`；声明 macOS `minimumSystemVersion: "12.0"` 并启用 `build.removeUnusedCommands`。
+  - **日志、崩溃、自研窗口几何、原生驻留与 P0 壳层底座**：直接复用 `tauri-plugin-log` 轮转（5 MiB × 9）与启动一次性 7 天过期清理，废除外层互斥锁、重复重建协程与冗余 `pamu-log.lock` / `agent.lock`（锁与状态统一收敛为 `single-instance` + 单一 `running` 标记）；修复 `panic_hook` 写入独立轮转 `crash.log`（5 MiB × 2），并在 Unix 启动提额 `RLIMIT_NOFILE` 至 10,240；保留现有轻量自研窗口几何持久化并补齐显示器工作区整体夹紧（不采用 `tauri-plugin-window-state`）；启用 Tauri 原生系统托盘菜单（Win/Linux 支持受 `closeToTray` 开关控制的关窗后台驻留并探测 Linux 托盘可用性按需降级、macOS 先退全屏再隐藏、就地更新菜单项文本，不做第二 WebView 托盘面板），接入经 Rust 包装的 `tauri-plugin-notification`（1.0 保证点击激活主窗，跨端精准跳线程留待后续验证）与活跃轮次防休眠 `keepawake`（归零后保留 60 秒宽限）；补齐 `uiZoom`（`Ctrl+=`/`Ctrl+-`/`Ctrl+0` 经 `Webview::set_zoom` 持久化）、全局出站代理（`system` / `direct` / `custom` + `NO_PROXY` 统一注入唯一共享 `reqwest::Client` 与子进程环境）及侧边栏线程运行/待审批/未读完成状态圆点。
+  - **进程树唯一原语、`tokio-util` 与退出收口**：全部由 Pamu 主动启动的常规子进程接入主流标准件 `process-wrap = "10.0.2"`（在 Windows 以 `CREATE_SUSPENDED` 配合 JobObject 根治启动瞬间孙子进程逃逸竞态，并在 Unix 叠加 `KillOnDrop` 与独立进程组收口），并在 CI 启用 `clippy::disallowed_methods` 严禁全仓绕过门面裸调 `std::process::Command::new` / `tokio::process::Command::new`；统一使用 `tokio-util`（`CancellationToken` + `TaskTracker`）托管全部后台协程与 15 秒退出停机，废除裸退出看门狗线程与无法取消的无限后台轮询；消灭全仓静默吞锁中毒惯例（迁移至 `parking_lot::Mutex` 或显式 Fail-Fast）；前端退出弹窗合并为单一摘要确认弹窗，并补齐 Windows 注销与关机事件（`WM_QUERYENDSESSION`）快速结算。
+  - **许可门禁与共享标准件替换**：Rust 与 JS 许可合规门禁分别采用 `cargo-deny` 与 `spdx-satisfies` 替代手写 SPDX 解析器；移除冗余直接依赖 `rfd`（统一使用 `tauri-plugin-dialog`），全仓统一采用主流标准件（`dirs`、`semver`、`tempfile`、单一时间库 `jiff` [UTC 场景裁剪默认 IANA 时区表] 或 `chrono`、`vte`、`which`、`lru`、`ignore`、`grep-searcher`、`notify-debouncer-full`、`tokio-util`、`r2d2_sqlite`、`chacha20poly1305`，以及 1.1 回收站能力 `trash`）替代重复底层轮子，并坚持本机 `git` CLI、`tauri-plugin-opener`（不引入裸 `open` crate）与与宿主解耦的 `rusqlite` 存储边界。
+  - **前端技术栈收敛、架构防线与 `@tanstack/react-virtual`**：保留 `@xyflow/react` 与 `motion` 服务后续工作流画布与交互动效；随退场内置代码编辑彻底卸载 CodeMirror 6 全家桶，并清理 `@internationalized/date`、`es-toolkit`、`recharts` 与 `react-aria-components`（工作区文件树迁至 `@tanstack/react-virtual` + ARIA `role="tree"`，全仓统一至 `@base-ui/react`）；修复 `components/ui/*` 引用独立 npm 包 `"cn"` 的错误，统一指向 `@/lib/utils` 并卸载 `"cn"`；以 **`@base-ui/react/toast`**（配启动缓冲队列，拒绝引入 `sonner`）替代 `noticeStore` 与引发布局抖动的顶部错误横幅；基于 `@base-ui/react` 将 `Mod+K` 升级为聚合线程、工作区、文件与快捷动作的统一命令面板（不引入 `cmdk`）；**对话时间线保留 `@tanstack/react-virtual` 虚拟列表并参考「按整轮作为虚拟行」简化滚动锚定**（不引入 `@legendapp/list/react` 以避免高额重型胶水维护税）；将当前互相循环依赖的 20 个 `ui/features/*` 目录合并收敛为 **~8 个清晰业务域 + `shell/` 唯一装配根**，清除 5 处全局可变回调注册表并在 `scripts/check-structure.mjs` 强制禁止同级业务域横向互引。
 
 ## 权衡与后果
 
 - 新增跨层命令时，契约、常量、事件名、主窗口守卫与 `Pamu 错误编号` 均由单源生成与统一入口自动保障，显著收敛跨层改动面，且任何契约或常量漂移在 CI 阶段即被拦截。
-- 前端分支逻辑只依赖稳定 `命令失败码`，界面文案调整与双语本地化不再影响控制流，同时保持 `Pamu 错误编号` 在 UI 与本地日志中的完整一致性。
+- 放弃全量 NSIS 模板分叉、第二 WebView 托盘面板及自研底层轮子后，宿主与公共底座复杂度大幅收敛，同时借助 `process-wrap` 与 `work_area` 夹紧从根源消除了 Windows 子进程逃逸竞态与跨屏窗口遮挡问题。
 - 放弃在前端维护第二套模拟后端后，开发态界面验收统一在真实桌面宿主（`bun run tauri dev`）完成；单测通过窄接口按用例注入响应，消除测试间串扰并缩减生产包体积。
