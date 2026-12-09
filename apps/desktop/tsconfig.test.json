@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2020", "DOM"],
+    "types": ["@types/bun", "vite/client"],
+    "paths": {
+      "@/*": ["./ui/*"],
+      "@pamu/contracts": ["../../packages/contracts/index.ts"]
+    },
+    "jsx": "react-jsx"
+  },
+  "include": ["test/**/*.ts", "test/**/*.tsx"]
+}

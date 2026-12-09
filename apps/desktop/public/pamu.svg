@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256" role="img" aria-labelledby="pamu-logo-title">
+  <title id="pamu-logo-title">Pamu</title>
+  <defs>
+    <linearGradient id="pamu-base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#111112" />
+      <stop offset="0.55" stop-color="#070708" />
+      <stop offset="1" stop-color="#000000" />
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="39" fill="url(#pamu-base)" />
+  <path fill="#FFFFFF" d="
+    M 64 44 H 138
+    A 56 56 0 0 1 138 156
+    H 114 V 122 H 138
+    A 22 22 0 0 0 138 78
+    H 98 V 212 H 64 Z
+  " />
+</svg>

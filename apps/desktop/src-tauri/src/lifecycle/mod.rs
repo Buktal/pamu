@@ -1,0 +1,14 @@
+//! Desktop host lifecycle management: startup sequencing, window creation and bounds persistence,
+//! safe exit barrier, unfinished run marker, and local rotating JSONL diagnostic logs.
+
+pub mod exit;
+pub mod local_logs;
+pub mod recovery;
+pub mod run_marker;
+pub mod startup;
+pub mod window;
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) use window::MAIN_WINDOW;

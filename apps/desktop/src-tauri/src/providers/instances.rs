@@ -1,0 +1,619 @@
+//! Multi-instance provider management service, `DesktopInstanceResolver` implementation of
+//! `ProviderInstanceResolver`, and host Tauri IPC commands for instance CRUD.
+//!
+//! Guarantees 1:1 `secretRef` ownership per instance, rollback of newly written secret files
+//! if settings persistence fails, and zero plaintext secret exposure in settings or IPC responses.
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
+
+use pamu_agent_runtime::{
+    AgentRuntime, CommandFailureCode,
+    diagnostics::stage,
+    model::{
+        CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, ProviderDriverConfig,
+        ProviderInstanceConfig, ProviderInstanceResolver, ProviderSettings,
+        ResolvedProviderInstance, ResolvedRuntimeContext, UpdateProviderInstanceInput,
+        compute_config_fingerprint, is_valid_instance_id, validate_provider_instance_config,
+    },
+};
+use tauri::Manager;
+
+use super::instance_patches::{
+    apply_driver_secret_patches, apply_env_patches, generate_instance_id,
+    preserve_driver_secret_refs,
+};
+use crate::{
+    commands::{HostCommandError, HostResult, MainWindow},
+    host_store::{
+        secrets::InstanceSecretStore,
+        settings::{DesktopSettings, SettingsError, SettingsStore},
+    },
+};
+
+/// Host implementation of `ProviderInstanceResolver` backed by `SettingsStore` + `InstanceSecretStore`.
+/// Uses a `OnceLock` slot so `AgentRuntime` can open SQLite and pass version gates before `settings.json` commits.
+pub struct DesktopInstanceResolver {
+    data_dir: PathBuf,
+    settings: Arc<OnceLock<Arc<SettingsStore>>>,
+    secrets: Arc<InstanceSecretStore>,
+}
+
+impl DesktopInstanceResolver {
+    /// Creates a deferred resolver whose `SettingsStore` slot is populated immediately after startup gates pass.
+    pub fn new_deferred(
+        data_dir: PathBuf,
+        settings: Arc<OnceLock<Arc<SettingsStore>>>,
+        secrets: Arc<InstanceSecretStore>,
+    ) -> Self {
+        Self {
+            data_dir,
+            settings,
+            secrets,
+        }
+    }
+
+    /// Creates an immediately ready resolver for standalone tests.
+    #[cfg(test)]
+    pub fn new_ready(
+        data_dir: PathBuf,
+        settings: Arc<SettingsStore>,
+        secrets: Arc<InstanceSecretStore>,
+    ) -> Self {
+        let slot = Arc::new(OnceLock::new());
+        let _ = slot.set(settings);
+        Self {
+            data_dir,
+            settings: slot,
+            secrets,
+        }
+    }
+
+    /// Returns the bound `SettingsStore` once startup has committed.
+    fn store(&self) -> Result<&Arc<SettingsStore>, String> {
+        self.settings
+            .get()
+            .ok_or_else(|| "桌面设置尚未初始化".to_string())
+    }
+}
+
+impl ProviderInstanceResolver for DesktopInstanceResolver {
+    /// Resolves `instance_id` into secret-free metadata and in-memory hydrated runtime settings.
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        let store = self.store()?;
+        let current = store.current();
+        let instance = current
+            .provider_instances
+            .get(instance_id)
+            .ok_or_else(|| format!("找不到 Provider 实例：{instance_id}"))?;
+
+        let mut environment = Vec::with_capacity(instance.environment.len());
+        let mut secret_values = Vec::new();
+        for entry in &instance.environment {
+            if entry.sensitive {
+                if let Some(secret_ref) = entry.secret_ref.as_deref()
+                    && let Some(val) = self
+                        .secrets
+                        .get(secret_ref)
+                        .map_err(|err| err.summary().to_string())?
+                {
+                    if !val.is_empty() {
+                        secret_values.push(val.clone());
+                    }
+                    environment.push((entry.name.clone(), val));
+                }
+            } else if let Some(val) = &entry.value {
+                environment.push((entry.name.clone(), val.clone()));
+            }
+        }
+
+        let mut api_key = None;
+        let mut server_password = None;
+        match &instance.config {
+            ProviderDriverConfig::Antigravity(cfg) => {
+                if let Some(secret_ref) = cfg.api_key_secret_ref.as_deref()
+                    && let Some(val) = self
+                        .secrets
+                        .get(secret_ref)
+                        .map_err(|err| err.summary().to_string())?
+                {
+                    if !val.is_empty() {
+                        secret_values.push(val.clone());
+                    }
+                    api_key = Some(val);
+                }
+            }
+            ProviderDriverConfig::OpenCode(cfg) => {
+                if let Some(secret_ref) = cfg.server_password_secret_ref.as_deref()
+                    && let Some(val) = self
+                        .secrets
+                        .get(secret_ref)
+                        .map_err(|err| err.summary().to_string())?
+                {
+                    if !val.is_empty() {
+                        secret_values.push(val.clone());
+                    }
+                    server_password = Some(val);
+                }
+            }
+            _ => {}
+        }
+
+        let fingerprint =
+            compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
+        let executable_path = instance
+            .config
+            .binary_or_command_path()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let server_url = instance
+            .config
+            .server_url()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        let sanitized_settings = ProviderSettings {
+            provider: instance.driver.as_str().to_string(),
+            instance_id: Some(instance.id.clone()),
+            executable_path: executable_path.clone(),
+            server_url: server_url.clone(),
+            driver_config: Some(instance.config.without_secret_refs()),
+            runtime: ResolvedRuntimeContext::default(),
+        };
+
+        let acp_registry_launch =
+            resolve_acp_registry_launch_hint(&self.data_dir, &instance.config);
+
+        let runtime_settings = ProviderSettings {
+            provider: instance.driver.as_str().to_string(),
+            instance_id: Some(instance.id.clone()),
+            executable_path,
+            server_url,
+            driver_config: Some(instance.config.clone()),
+            runtime: ResolvedRuntimeContext {
+                environment,
+                server_password,
+                api_key,
+                data_dir: Some(self.data_dir.clone()),
+                config_fingerprint: Some(fingerprint),
+                secret_values,
+                acp_registry_launch,
+            },
+        };
+
+        Ok(ResolvedProviderInstance {
+            instance_id: instance.id.clone(),
+            display_name: instance.display_name.clone(),
+            accent_color: instance.accent_color,
+            enabled: instance.enabled,
+            sanitized_settings,
+            runtime_settings,
+        })
+    }
+
+    /// Returns whether `instance_id` currently exists in the persisted provider instance table.
+    fn exists(&self, instance_id: &str) -> bool {
+        self.store()
+            .is_ok_and(|store| store.current().provider_instances.contains_key(instance_id))
+    }
+
+    /// Lists secret-free metadata for all configured provider instances without reading OS secrets.
+    fn list_descriptors(&self) -> Vec<pamu_provider_api::ProviderInstanceDescriptor> {
+        let Ok(store) = self.store() else {
+            return Vec::new();
+        };
+        store
+            .current()
+            .provider_instances
+            .values()
+            .map(|inst| pamu_provider_api::ProviderInstanceDescriptor {
+                instance_id: inst.id.clone(),
+                display_name: inst.display_name.clone(),
+                provider: inst.driver.as_str().to_string(),
+                enabled: inst.enabled,
+            })
+            .collect()
+    }
+}
+
+/// Hydrates ephemeral `AcpRegistryLaunchHint` from the local atomic ACP Registry cache when
+/// `config` targets `AcpSourceKind::Registry`. Never triggers network I/O on the resolver path.
+fn resolve_acp_registry_launch_hint(
+    data_dir: &std::path::Path,
+    config: &ProviderDriverConfig,
+) -> Option<pamu_provider_api::AcpRegistryLaunchHint> {
+    let ProviderDriverConfig::Acp(cfg) = config else {
+        return None;
+    };
+    if cfg.source != pamu_provider_api::AcpSourceKind::Registry {
+        return None;
+    }
+    let agent_id = cfg.agent_id.as_deref()?.trim();
+    if agent_id.is_empty() {
+        return None;
+    }
+    let entry =
+        pamu_agent_runtime::AcpRegistryCache::in_data_dir(data_dir).find_cached_entry(agent_id)?;
+    let executable_candidates = pamu_agent_runtime::registry_executable_candidates(&entry);
+    let dist = cfg.distribution.or(entry.preferred_distribution);
+    let (default_args, default_env) = match dist {
+        Some(pamu_provider_api::AcpDistributionKind::Npx) if entry.distribution.npx.is_some() => {
+            let npx = entry.distribution.npx.as_ref().expect("checked");
+            (npx.args.clone(), npx.env.clone().into_iter().collect())
+        }
+        Some(pamu_provider_api::AcpDistributionKind::Uvx) if entry.distribution.uvx.is_some() => {
+            let uvx = entry.distribution.uvx.as_ref().expect("checked");
+            (uvx.args.clone(), uvx.env.clone().into_iter().collect())
+        }
+        Some(pamu_provider_api::AcpDistributionKind::Binary)
+            if entry.distribution.binary.is_some() =>
+        {
+            let bin = entry.distribution.binary.as_ref().expect("checked");
+            (bin.args.clone(), bin.env.clone().into_iter().collect())
+        }
+        _ => {
+            if let Some(npx) = &entry.distribution.npx {
+                (npx.args.clone(), npx.env.clone().into_iter().collect())
+            } else if let Some(uvx) = &entry.distribution.uvx {
+                (uvx.args.clone(), uvx.env.clone().into_iter().collect())
+            } else if let Some(bin) = &entry.distribution.binary {
+                (bin.args.clone(), bin.env.clone().into_iter().collect())
+            } else {
+                (Vec::new(), Vec::new())
+            }
+        }
+    };
+    Some(pamu_provider_api::AcpRegistryLaunchHint {
+        executable_candidates,
+        default_args,
+        default_env,
+    })
+}
+
+/// Lists all persisted secret-free provider instances ordered deterministically by ID.
+pub fn list_instances(settings: &SettingsStore) -> Vec<ProviderInstanceConfig> {
+    settings
+        .current()
+        .provider_instances
+        .into_values()
+        .collect()
+}
+
+/// Creates a new provider instance, storing any sensitive fields in `InstanceSecretStore`
+/// and rolling back written secret files if settings validation or persistence fails.
+pub fn create_instance(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    input: CreateProviderInstanceInput,
+) -> Result<ProviderInstanceConfig, String> {
+    let snapshot = settings.current();
+    if snapshot.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
+        return Err(SettingsError::InstanceLimitReached.summary().to_string());
+    }
+    if input.config.driver() != input.driver {
+        return Err("Provider 实例配置与驱动类型不匹配".into());
+    }
+    let display_name = input.display_name.trim().to_string();
+    let id = match input
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(explicit) => {
+            if !is_valid_instance_id(explicit) {
+                return Err("Provider 实例 ID 格式无效".into());
+            }
+            if snapshot.provider_instances.contains_key(explicit) {
+                return Err(format!("Provider 实例 ID 已存在：{explicit}"));
+            }
+            explicit.to_string()
+        }
+        None => generate_instance_id(input.driver.as_str(), &snapshot.provider_instances),
+    };
+
+    let mut newly_written_refs = Vec::new();
+    let build_result = (|| -> Result<ProviderInstanceConfig, String> {
+        let mut config = input.config.without_secret_refs();
+        apply_driver_secret_patches(
+            &mut config,
+            input.api_key,
+            input.server_password,
+            secrets,
+            &mut newly_written_refs,
+            &mut Vec::new(),
+        )?;
+        let environment = apply_env_patches(
+            &[],
+            input.environment,
+            secrets,
+            &mut newly_written_refs,
+            &mut Vec::new(),
+        )?;
+        let record = ProviderInstanceConfig {
+            id: id.clone(),
+            driver: input.driver,
+            display_name,
+            accent_color: input
+                .accent_color
+                .or_else(|| Some(input.driver.default_accent_color())),
+            enabled: input.enabled,
+            builtin_default: false,
+            environment,
+            config,
+            last_permission_mode: None,
+            last_model_id: None,
+            last_reasoning_effort: None,
+        };
+        validate_provider_instance_config(&record)?;
+        Ok(record)
+    })();
+
+    let record = match build_result {
+        Ok(record) => record,
+        Err(error) => {
+            let _ = secrets.delete_many(&newly_written_refs);
+            return Err(error);
+        }
+    };
+
+    let persist = settings.try_update::<ProviderInstanceConfig, String>(|current| {
+        if current.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
+            return Err(SettingsError::InstanceLimitReached.summary().to_string());
+        }
+        if current.provider_instances.contains_key(&record.id) {
+            return Err(format!("Provider 实例 ID 已存在：{}", record.id));
+        }
+        current
+            .provider_instances
+            .insert(record.id.clone(), record.clone());
+        Ok(record.clone())
+    });
+
+    match persist {
+        Ok((_, saved)) => Ok(saved),
+        Err(error) => {
+            let _ = secrets.delete_many(&newly_written_refs);
+            Err(error)
+        }
+    }
+}
+
+/// Updates an existing provider instance with 3-state secret patch semantics (`Keep` / `Set` / `Clear`).
+pub fn update_instance(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    input: UpdateProviderInstanceInput,
+) -> Result<ProviderInstanceConfig, String> {
+    let existing = settings
+        .current()
+        .provider_instances
+        .get(&input.id)
+        .cloned()
+        .ok_or_else(|| format!("找不到 Provider 实例：{}", input.id))?;
+
+    let mut newly_written_refs = Vec::new();
+    let mut obsolete_refs = Vec::new();
+
+    let build_result = (|| -> Result<ProviderInstanceConfig, String> {
+        let mut next = existing.clone();
+        if let Some(name) = input.display_name {
+            next.display_name = name.trim().to_string();
+        }
+        if let Some(accent) = input.accent_color {
+            next.accent_color = accent;
+        }
+        if let Some(enabled) = input.enabled {
+            next.enabled = enabled;
+        }
+        if let Some(incoming_config) = input.config {
+            if incoming_config.driver() != existing.driver {
+                return Err("不能更改已有实例的驱动类型".into());
+            }
+            next.config = preserve_driver_secret_refs(&existing.config, incoming_config);
+        }
+        apply_driver_secret_patches(
+            &mut next.config,
+            input.api_key,
+            input.server_password,
+            secrets,
+            &mut newly_written_refs,
+            &mut obsolete_refs,
+        )?;
+        if let Some(env_patches) = input.environment {
+            next.environment = apply_env_patches(
+                &existing.environment,
+                env_patches,
+                secrets,
+                &mut newly_written_refs,
+                &mut obsolete_refs,
+            )?;
+        }
+        validate_provider_instance_config(&next)?;
+        Ok(next)
+    })();
+
+    let updated = match build_result {
+        Ok(record) => record,
+        Err(error) => {
+            let _ = secrets.delete_many(&newly_written_refs);
+            return Err(error);
+        }
+    };
+
+    let persist = settings.try_update::<ProviderInstanceConfig, String>(|current| {
+        if !current.provider_instances.contains_key(&updated.id) {
+            return Err(format!("找不到 Provider 实例：{}", updated.id));
+        }
+        current
+            .provider_instances
+            .insert(updated.id.clone(), updated.clone());
+        Ok(updated.clone())
+    });
+
+    match persist {
+        Ok((_, saved)) => {
+            // Only remove replaced/cleared secret files after settings.json commits cleanly.
+            let _ = secrets.delete_many(&obsolete_refs);
+            Ok(saved)
+        }
+        Err(error) => {
+            let _ = secrets.delete_many(&newly_written_refs);
+            Err(error)
+        }
+    }
+}
+
+/// Deletes a non-default provider instance and cleans up all secret files owned by that instance.
+pub fn delete_instance(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    instance_id: &str,
+) -> Result<(), String> {
+    let (_, owned_refs) = settings.try_update::<Vec<String>, String>(|current| {
+        let Some(existing) = current.provider_instances.get(instance_id) else {
+            return Err(format!("找不到 Provider 实例：{instance_id}"));
+        };
+        if existing.builtin_default {
+            return Err("内置默认实例不可删除，可在设置中将其禁用".into());
+        }
+        let owned = existing.owned_secret_refs();
+        current.provider_instances.remove(instance_id);
+        if current.default_provider_instance_id.as_deref() == Some(instance_id) {
+            current.default_provider_instance_id = None;
+        }
+        Ok(owned)
+    })?;
+    let _ = secrets.delete_many(&owned_refs);
+    Ok(())
+}
+
+impl From<SettingsError> for String {
+    /// Converts a `SettingsError` into its controlled user-facing summary string.
+    fn from(error: SettingsError) -> Self {
+        error.summary().to_string()
+    }
+}
+
+/// Lists all persisted secret-free provider instances for the main WebView.
+#[tauri::command]
+pub fn shell_list_provider_instances(main: MainWindow) -> HostResult<Vec<ProviderInstanceConfig>> {
+    let store = main.app_handle().state::<Arc<SettingsStore>>();
+    Ok(list_instances(store.inner()))
+}
+
+/// Creates a new provider instance, storing sensitive fields in `InstanceSecretStore`.
+#[tauri::command]
+pub async fn shell_create_provider_instance(
+    main: MainWindow,
+    input: CreateProviderInstanceInput,
+) -> HostResult<ProviderInstanceConfig> {
+    let app = main.app_handle();
+    let settings = app.state::<Arc<SettingsStore>>();
+    let secrets = app.state::<Arc<InstanceSecretStore>>();
+    let created = create_instance(settings.inner(), secrets.inner(), input).map_err(|msg| {
+        HostCommandError::host_with_message(
+            CommandFailureCode::ProviderInstanceInvalid,
+            stage::PROVIDER,
+            "创建 Provider 实例失败",
+            msg,
+        )
+    })?;
+    app.state::<AgentRuntime>()
+        .invalidate_provider_catalog(Some(&created.id))
+        .await;
+    Ok(created)
+}
+
+/// Updates an existing provider instance with 3-state secret handling and invalidates its catalog cache.
+#[tauri::command]
+pub async fn shell_update_provider_instance(
+    main: MainWindow,
+    input: UpdateProviderInstanceInput,
+) -> HostResult<ProviderInstanceConfig> {
+    let app = main.app_handle();
+    let settings = app.state::<Arc<SettingsStore>>();
+    let secrets = app.state::<Arc<InstanceSecretStore>>();
+    let updated = update_instance(settings.inner(), secrets.inner(), input).map_err(|msg| {
+        HostCommandError::host_with_message(
+            CommandFailureCode::ProviderInstanceInvalid,
+            stage::PROVIDER,
+            "更新 Provider 实例失败",
+            msg,
+        )
+    })?;
+    app.state::<AgentRuntime>()
+        .invalidate_provider_catalog(Some(&updated.id))
+        .await;
+    Ok(updated)
+}
+
+/// Deletes a custom provider instance, removes its owned secret files, and invalidates its catalog cache.
+#[tauri::command]
+pub async fn shell_delete_provider_instance(
+    main: MainWindow,
+    instance_id: String,
+) -> HostResult<()> {
+    let app = main.app_handle();
+    let settings = app.state::<Arc<SettingsStore>>();
+    let secrets = app.state::<Arc<InstanceSecretStore>>();
+    delete_instance(settings.inner(), secrets.inner(), &instance_id).map_err(|msg| {
+        HostCommandError::host_with_message(
+            CommandFailureCode::ProviderInstanceInvalid,
+            stage::PROVIDER,
+            "删除 Provider 实例失败",
+            msg,
+        )
+    })?;
+    app.state::<AgentRuntime>()
+        .invalidate_provider_catalog(Some(&instance_id))
+        .await;
+    Ok(())
+}
+
+/// Sets or clears the default active provider instance identifier in desktop settings.
+#[tauri::command]
+pub fn shell_set_default_provider_instance(
+    main: MainWindow,
+    instance_id: Option<String>,
+) -> HostResult<DesktopSettings> {
+    let settings = main.app_handle().state::<Arc<SettingsStore>>();
+    let normalized = instance_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+    settings
+        .try_update::<(), String>(|current| {
+            if let Some(ref id) = normalized
+                && !current.provider_instances.contains_key(id)
+            {
+                return Err(format!("找不到 Provider 实例：{id}"));
+            }
+            current.default_provider_instance_id = normalized.clone();
+            Ok(())
+        })
+        .map(|(updated, ())| updated)
+        .map_err(|msg| {
+            HostCommandError::host_with_message(
+                CommandFailureCode::ProviderInstanceNotFound,
+                stage::PROVIDER,
+                "设置默认 Provider 实例失败",
+                msg,
+            )
+        })
+}
+
+crate::define_command_fragment!(
+    pub(crate) const COMMAND_FRAGMENT => [
+        shell_list_provider_instances,
+        shell_create_provider_instance,
+        shell_update_provider_instance,
+        shell_delete_provider_instance,
+        shell_set_default_provider_instance,
+    ]
+);

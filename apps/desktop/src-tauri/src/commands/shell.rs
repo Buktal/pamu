@@ -1,0 +1,340 @@
+//! Exposes desktop shell IPC commands for settings, host metadata, local logs, allowlisted provider docs, and controlled external URLs.
+
+use std::sync::Arc;
+
+pub use pamu_agent_runtime::host_contracts::{
+    DesktopSettingsPatch, HostInfo, HostPlatform, ManagedWorktreeRootsInfo, ProviderDefaultsPatch,
+    ProviderPathPatch,
+};
+use pamu_agent_runtime::{
+    CommandFailureCode, ExecutionRoot, WorkspaceFilesService, diagnostics::stage,
+    normalize_terminal_shell_input, resolve_terminal_shell, strip_outer_quotes,
+    terminal::TerminalShellInfo,
+};
+use tauri::{Manager, State};
+use tauri_plugin_opener::OpenerExt;
+use uuid::Uuid;
+
+use super::{HostCommandError, HostResult, MainWindow};
+use crate::{
+    host_store::settings::{
+        DesktopSettings, SettingsError, SettingsStore, apply_worktrees_directory_update,
+    },
+    lifecycle::{local_logs::LocalLogs, window::to_tauri_theme},
+};
+
+/// Returns the current persisted desktop shell settings to the main WebView.
+/// Falls back to defaults in Startup Recovery Mode when `SettingsStore` is not mounted.
+#[tauri::command]
+pub fn shell_get_settings(main: MainWindow) -> HostResult<DesktopSettings> {
+    Ok(main
+        .app_handle()
+        .try_state::<Arc<SettingsStore>>()
+        .map(|store| store.current())
+        .unwrap_or_default())
+}
+
+/// Persists a settings patch atomically and updates the native window theme immediately.
+#[tauri::command]
+pub fn shell_update_settings(
+    main: MainWindow,
+    patch: DesktopSettingsPatch,
+) -> HostResult<DesktopSettings> {
+    let (updated, ()) = main
+        .app_handle()
+        .state::<Arc<SettingsStore>>()
+        .try_update::<(), SettingsError>(|settings| apply_desktop_settings_patch(settings, patch))
+        .map_err(HostCommandError::from)?;
+    let _ = main
+        .webview_window()
+        .set_theme(to_tauri_theme(updated.theme));
+    Ok(updated)
+}
+
+/// Applies a validated `DesktopSettingsPatch` in memory before atomic disk persistence.
+pub(super) fn apply_desktop_settings_patch(
+    settings: &mut DesktopSettings,
+    patch: DesktopSettingsPatch,
+) -> Result<(), SettingsError> {
+    if let Some(theme) = patch.theme {
+        settings.theme = theme;
+    }
+    if let Some(language) = patch.language {
+        settings.language = language;
+    }
+    if let Some(provider_patch) = patch.provider_path {
+        apply_provider_path_patch(settings, provider_patch);
+    }
+    if let Some(defaults_patch) = patch.provider_defaults {
+        apply_provider_defaults_patch(settings, defaults_patch);
+    }
+    if let Some(default_id) = patch.default_provider_instance_id {
+        let trimmed = default_id.trim();
+        settings.default_provider_instance_id = (!trimmed.is_empty()).then(|| trimmed.to_string());
+    }
+    if let Some(dismissed) = patch.onboarding_dismissed {
+        settings.onboarding_dismissed = dismissed;
+    }
+    if let Some(terminal_shell_update) = patch.terminal_shell {
+        settings.terminal_shell = normalize_terminal_shell_input(terminal_shell_update.as_deref())
+            .map_err(|_| SettingsError::InvalidSettings)?;
+    }
+    if let Some(auto_check_updates) = patch.auto_check_updates {
+        settings.auto_check_updates = auto_check_updates;
+    }
+    if let Some(worktrees_dir_update) = patch.worktrees_directory {
+        apply_worktrees_directory_update(settings, worktrees_dir_update.as_deref())?;
+    }
+    Ok(())
+}
+
+/// Returns resolved managed worktree root directory info (default, configured, effective, and history).
+#[tauri::command]
+pub fn shell_get_worktrees_directory_info(
+    main: MainWindow,
+) -> HostResult<ManagedWorktreeRootsInfo> {
+    Ok(main
+        .app_handle()
+        .state::<Arc<SettingsStore>>()
+        .managed_worktree_roots_info())
+}
+
+/// Returns resolved default terminal shell precedence info (env override, setting, and auto-detect).
+#[tauri::command]
+pub fn shell_get_terminal_shell_info(main: MainWindow) -> HostResult<TerminalShellInfo> {
+    let configured = main
+        .app_handle()
+        .state::<Arc<SettingsStore>>()
+        .current()
+        .terminal_shell;
+    Ok(resolve_terminal_shell(configured.as_deref()))
+}
+
+/// Normalizes and applies a single provider executable path patch onto the matching provider instance.
+pub(super) fn apply_provider_path_patch(settings: &mut DesktopSettings, patch: ProviderPathPatch) {
+    let instance_id = patch.provider.trim();
+    let cleaned = patch
+        .executable_path
+        .as_deref()
+        .map(strip_outer_quotes)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    if let Some(instance) = settings.provider_instances.get_mut(instance_id) {
+        instance.config.set_binary_or_command_path(cleaned);
+    }
+}
+
+/// Applies per-instance last successful turn defaults (permission mode, model, reasoning effort).
+pub(super) fn apply_provider_defaults_patch(
+    settings: &mut DesktopSettings,
+    patch: ProviderDefaultsPatch,
+) {
+    let instance_id = patch.provider.trim();
+    let Some(entry) = settings.provider_instances.get_mut(instance_id) else {
+        return;
+    };
+    if let Some(mode) = patch.last_permission_mode {
+        entry.last_permission_mode = Some(mode);
+    }
+    if patch.clear_model_id {
+        entry.last_model_id = None;
+    } else if let Some(model_update) = patch.last_model_id {
+        entry.last_model_id = model_update.and_then(|model_id| {
+            let trimmed = model_id.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+    }
+    if patch.clear_reasoning_effort {
+        entry.last_reasoning_effort = None;
+    } else if let Some(effort_update) = patch.last_reasoning_effort {
+        entry.last_reasoning_effort = effort_update.and_then(|effort| {
+            let trimmed = effort.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+    }
+}
+
+/// Returns application version, runtime OS identifier, and the writable log directory if available.
+#[tauri::command]
+pub fn shell_host_info(main: MainWindow) -> HostResult<HostInfo> {
+    let app = main.app_handle();
+    let log_dir = app
+        .state::<LocalLogs>()
+        .directory
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned());
+    Ok(HostInfo {
+        version: app.package_info().version.to_string(),
+        platform: HostPlatform::current(),
+        log_dir,
+    })
+}
+
+/// Opens the host-owned diagnostic log directory in the system file manager.
+#[tauri::command]
+pub fn shell_open_log_dir(main: MainWindow) -> HostResult<()> {
+    let app = main.app_handle();
+    let Some(path) = app.state::<LocalLogs>().directory.clone() else {
+        return Err(HostCommandError::host(
+            CommandFailureCode::HostOpenFailed,
+            stage::LOGGING,
+            "本地日志目录当前不可用",
+        ));
+    };
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::LOGGING,
+                "无法打开本地日志目录",
+            )
+        })
+}
+
+/// Opens a workspace file or directory inside a validated execution root with the OS default application.
+#[tauri::command]
+pub async fn shell_open_workspace_path(
+    main: MainWindow,
+    workspace_files: State<'_, WorkspaceFilesService>,
+    workspace_id: Uuid,
+    relative_path: String,
+    worktree_path: Option<String>,
+) -> HostResult<()> {
+    let canonical = workspace_files
+        .resolve_entry_path(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            relative_path,
+        )
+        .await
+        .map_err(HostCommandError::from)?;
+    main.app_handle()
+        .opener()
+        .open_path(canonical.to_string_lossy(), None::<&str>)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::HOST,
+                "无法使用系统默认应用打开该路径",
+            )
+        })
+}
+
+/// Reveals a workspace file or directory inside a validated execution root in the OS file manager.
+#[tauri::command]
+pub async fn shell_reveal_workspace_path(
+    main: MainWindow,
+    workspace_files: State<'_, WorkspaceFilesService>,
+    workspace_id: Uuid,
+    relative_path: String,
+    worktree_path: Option<String>,
+) -> HostResult<()> {
+    let canonical = workspace_files
+        .resolve_entry_path(
+            ExecutionRoot::new(workspace_id, worktree_path),
+            relative_path,
+        )
+        .await
+        .map_err(HostCommandError::from)?;
+    main.app_handle()
+        .opener()
+        .reveal_item_in_dir(&canonical)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::HOST,
+                "无法在系统文件管理器中定位该路径",
+            )
+        })
+}
+
+/// Opens an allowlisted official provider documentation URL in the default system browser.
+#[tauri::command]
+pub fn shell_open_provider_docs(main: MainWindow, provider_id: String) -> HostResult<()> {
+    let Some(url) = allowlisted_provider_docs_url(&provider_id) else {
+        return Err(HostCommandError::host(
+            CommandFailureCode::InvalidExternalUrl,
+            stage::HOST,
+            "不支持的 Provider 文档入口",
+        ));
+    };
+    main.app_handle()
+        .opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::HOST,
+                "无法打开官方文档链接",
+            )
+        })
+}
+
+/// Validates and opens an external `http:`, `https:`, or `mailto:` URL in the OS default handler.
+#[tauri::command]
+pub fn shell_open_external_url(main: MainWindow, url: String) -> HostResult<()> {
+    let validated = validate_external_url(&url).map_err(|summary| {
+        HostCommandError::host(CommandFailureCode::InvalidExternalUrl, stage::HOST, summary)
+    })?;
+    main.app_handle()
+        .opener()
+        .open_url(validated, None::<&str>)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::HOST,
+                "无法在系统浏览器中打开外部链接",
+            )
+        })
+}
+
+/// Validates that an untrusted URL string uses only `http`, `https`, or `mailto` with a well-formed target.
+pub fn validate_external_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err("仅允许打开格式有效的 http、https 或 mailto 链接");
+    }
+    let parsed = tauri::Url::parse(trimmed)
+        .map_err(|_| "仅允许打开格式有效的 http、https 或 mailto 链接")?;
+    match parsed.scheme() {
+        "http" | "https" => {
+            if !parsed.has_host() {
+                return Err("仅允许打开包含有效域名的 http 或 https 链接");
+            }
+        }
+        "mailto" => {
+            if parsed.path().trim().is_empty() {
+                return Err("仅允许打开包含收件地址的 mailto 链接");
+            }
+        }
+        _ => return Err("仅允许打开 http、https 或 mailto 协议链接"),
+    }
+    Ok(parsed.into())
+}
+
+/// Returns the static official documentation URL for a supported provider identifier.
+pub(super) fn allowlisted_provider_docs_url(provider_id: &str) -> Option<&'static str> {
+    match provider_id {
+        "codex" => Some("https://developers.openai.com/codex/cli"),
+        "claude" => Some("https://docs.anthropic.com/en/docs/claude-code/overview"),
+        "antigravity" => Some("https://antigravity.google/docs/cli/acp"),
+        "opencode" => Some("https://opencode.ai/docs"),
+        "pi" => Some("https://github.com/badlogic/pi-mono"),
+        _ => None,
+    }
+}
+
+crate::define_command_fragment!(
+    pub(crate) const COMMAND_FRAGMENT => [
+        shell_get_settings,
+        shell_update_settings,
+        shell_get_terminal_shell_info,
+        shell_get_worktrees_directory_info,
+        shell_host_info,
+        shell_open_log_dir,
+        shell_open_provider_docs,
+        shell_open_external_url,
+        shell_open_workspace_path,
+        shell_reveal_workspace_path,
+    ]
+);

@@ -1,0 +1,194 @@
+//! Tauri IPC command handlers for local Git repository status, 8 MiB single-file diff,
+//! file-level staging/unstaging, local commits, branch operations, and metadata watching.
+
+use tauri::State;
+use uuid::Uuid;
+
+use pamu_agent_runtime::{
+    ExecutionRoot,
+    git::{
+        GitBranchListResult, GitBranchMutationResult, GitCommitRequest, GitCommitResult,
+        GitDiffResult, GitDiffScope, GitService, GitStatusSnapshot,
+    },
+    pull_requests::{
+        GitPushBranchRequest, GitPushBranchResult, GitPushPreview, GitPushPreviewRequest,
+    },
+};
+
+use super::{HostCommandError, HostResult, MainWindow};
+
+/// Returns an aggregated local Git status snapshot (summary, unstaged, staged) for `(workspace_id, worktree_path?)`.
+#[tauri::command]
+pub async fn agent_git_status(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    worktree_path: Option<String>,
+) -> HostResult<GitStatusSnapshot> {
+    git.status(ExecutionRoot::new(workspace_id, worktree_path))
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Returns a bounded 8 MiB single-file unified diff for `path` in `scope`.
+#[tauri::command]
+pub async fn agent_git_diff(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    path: String,
+    scope: GitDiffScope,
+    worktree_path: Option<String>,
+) -> HostResult<GitDiffResult> {
+    git.diff(ExecutionRoot::new(workspace_id, worktree_path), path, scope)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Stages one or more validated paths and returns the refreshed Git status snapshot.
+#[tauri::command]
+pub async fn agent_git_stage_files(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    paths: Vec<String>,
+    worktree_path: Option<String>,
+) -> HostResult<GitStatusSnapshot> {
+    git.stage_files(ExecutionRoot::new(workspace_id, worktree_path), paths)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Unstages one or more validated paths (supporting unborn repos) and returns refreshed status.
+#[tauri::command]
+pub async fn agent_git_unstage_files(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    paths: Vec<String>,
+    worktree_path: Option<String>,
+) -> HostResult<GitStatusSnapshot> {
+    git.unstage_files(ExecutionRoot::new(workspace_id, worktree_path), paths)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Commits local repository changes honoring `includeUnstaged` vs `stagedOnly` subset isolation.
+#[tauri::command]
+pub async fn agent_git_commit(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    request: GitCommitRequest,
+) -> HostResult<GitCommitResult> {
+    git.commit(request).await.map_err(HostCommandError::from)
+}
+
+/// Lists all local Git branches sorted current-first then by committer timestamp.
+#[tauri::command]
+pub async fn agent_git_list_branches(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    worktree_path: Option<String>,
+) -> HostResult<GitBranchListResult> {
+    git.list_branches(ExecutionRoot::new(workspace_id, worktree_path))
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Switches HEAD to an existing local branch and returns structured conflict diagnostics on failure.
+#[tauri::command]
+pub async fn agent_git_switch_branch(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    branch_name: String,
+    worktree_path: Option<String>,
+) -> HostResult<GitBranchMutationResult> {
+    git.switch_branch(ExecutionRoot::new(workspace_id, worktree_path), branch_name)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Creates a new local branch (optionally from `start_point`) and switches HEAD to it.
+#[tauri::command]
+pub async fn agent_git_create_branch(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    branch_name: String,
+    start_point: Option<String>,
+    worktree_path: Option<String>,
+) -> HostResult<GitBranchMutationResult> {
+    git.create_branch(
+        ExecutionRoot::new(workspace_id, worktree_path),
+        branch_name,
+        start_point,
+    )
+    .await
+    .map_err(HostCommandError::from)
+}
+
+/// Switches the active `.git` metadata watcher to `(workspace_id, worktree_path?)`, or stops when `None`.
+#[tauri::command]
+pub async fn agent_git_watch_workspace(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Option<Uuid>,
+    worktree_path: Option<String>,
+) -> HostResult<()> {
+    git.watch_execution_root(workspace_id.map(|id| ExecutionRoot::new(id, worktree_path)))
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Previews target remote, branch mapping, default-branch warning, and pending commits before pushing.
+#[tauri::command]
+pub async fn git_preview_push(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    request: GitPushPreviewRequest,
+) -> HostResult<GitPushPreview> {
+    git.preview_git_push(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Executes a controlled non-force Git branch push reusing user-native Git/SSH credentials.
+#[tauri::command]
+pub async fn git_push_branch(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    request: GitPushBranchRequest,
+) -> HostResult<GitPushBranchResult> {
+    git.push_git_branch(request)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Cancels an in-flight controlled Git branch push and reclaims its subprocess tree.
+#[tauri::command]
+pub async fn git_cancel_push(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    operation_id: String,
+) -> HostResult<bool> {
+    Ok(git.cancel_git_push(&operation_id))
+}
+
+crate::define_command_fragment!(
+    pub(crate) const COMMAND_FRAGMENT => [
+        agent_git_status,
+        agent_git_diff,
+        agent_git_stage_files,
+        agent_git_unstage_files,
+        agent_git_commit,
+        agent_git_list_branches,
+        agent_git_switch_branch,
+        agent_git_create_branch,
+        agent_git_watch_workspace,
+        git_preview_push,
+        git_push_branch,
+        git_cancel_push,
+    ]
+);

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pamu",
+  "version": "0.1.0",
+  "identifier": "win.buktal.pamu",
+  "build": {
+    "beforeDevCommand": {
+      "cwd": "../../..",
+      "script": "bun run build:claude && bun run dev"
+    },
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": {
+      "cwd": "../../..",
+      "script": "bun run build:claude && bun run build"
+    },
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "create": false,
+        "label": "main",
+        "title": "Pamu",
+        "width": 1120,
+        "height": 740,
+        "minWidth": 800,
+        "minHeight": 560
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "category": "DeveloperTool",
+    "resources": {
+      "../../../core/adapters/claude/bridge/dist/claude-bridge.mjs": "providers/claude-bridge.mjs"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUzQUNBQUZFNzMzMDAxRUMKUldUc0FUQnovcXFzVXcxOW9ncTBnd2NWbUhTaEFEMFdZMjU3RWhHQmU0aDRWU0xnclFzSjlYY20K",
+      "endpoints": [
+        "https://github.com/Buktal/pamu/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}
