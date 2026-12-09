@@ -1,0 +1,1202 @@
+//! End-to-end integration tests for OpenCode 2.x exclusive adapter behavior through both the
+//! `ProviderAdapter` seam and the real `AgentRuntime` + `ProviderInstanceResolver` seam:
+//! - Deterministic OpenCode 1.x rejection (CLI and remote server) with structured diagnostics
+//! - Remote server Basic Auth (UTF-8 password, secret-free 401, Remote workspace binding)
+//! - Single local server multi-thread reuse, custom env injection, legacy env stripping, and cleanup
+//! - Structured reasoning blocks, tool calls/progress, non-zero exit failure, MCP failure, plan updates
+//! - Structured turn failure classification and secret redaction
+//! - Model catalog + custom models merge, native slash commands, and model hot-switching
+//! - Inline image attachments (data URI) + path reference degradation
+//! - Four-tier `PermissionMode` (`read_only` / `ask` / `auto_edit` / `full_access`) + hot-switching
+
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use pamu_adapter_opencode::OpenCodeAdapter;
+use pamu_adapter_support::process;
+use pamu_agent_runtime::{
+    AgentRuntime, RuntimeServices,
+    attachments::StageAttachmentInput,
+    model::{
+        CreateThread, FailureCategory, Interaction, InteractionReply, OpenCodeInstanceConfig,
+        PermissionMode, PlanStepStatus, ProviderAccentColor, ProviderDiagnosticSeverity,
+        ProviderDriverConfig, ProviderInstanceResolver, ProviderSettings, ProviderStatus,
+        ResolvedProviderInstance, ResolvedRuntimeContext, SlashCommandSource, ThreadChange,
+        ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
+        TurnInput, TurnItem, TurnStatus,
+    },
+};
+use pamu_provider_api::{
+    CompactionTrigger, ContextUsage, ProviderAdapter, ProviderCommand, ProviderEvent,
+    SessionContext,
+};
+use pamu_runtime_testing::{crash_scenarios, next_change, protocol_round_trip, send_complete};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::TcpListener,
+};
+use uuid::Uuid;
+
+/// Minimal valid 1x1 transparent PNG encoded as base64.
+const TINY_PNG_BASE64: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+/// Returns the path to the pure OpenCode 2.x fixture server script.
+fn v2_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/opencode-v2.js")
+}
+
+/// In-memory `ProviderInstanceResolver` hydrating OpenCode `runtime.environment` and `server_password`.
+struct TestResolver {
+    instances: Mutex<HashMap<String, ResolvedProviderInstance>>,
+}
+
+impl TestResolver {
+    /// Builds an empty test resolver.
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            instances: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// Registers one OpenCode instance with hydrated runtime environment, password, and secret values.
+    fn insert(
+        &self,
+        instance_id: &str,
+        config: OpenCodeInstanceConfig,
+        environment: Vec<(String, String)>,
+        server_password: Option<String>,
+        secret_values: Vec<String>,
+    ) {
+        let sanitized = ProviderSettings {
+            provider: "opencode".into(),
+            instance_id: Some(instance_id.into()),
+            executable_path: config.binary_path.as_deref().map(PathBuf::from),
+            server_url: config.server_url.clone(),
+            driver_config: Some(ProviderDriverConfig::OpenCode(config)),
+            runtime: ResolvedRuntimeContext::default(),
+        };
+        let mut runtime_settings = sanitized.clone();
+        runtime_settings.runtime = ResolvedRuntimeContext {
+            environment,
+            server_password,
+            api_key: None,
+            data_dir: None,
+            config_fingerprint: Some(format!("fp-{instance_id}")),
+            secret_values,
+            acp_registry_launch: None,
+        };
+        self.instances.lock().unwrap().insert(
+            instance_id.into(),
+            ResolvedProviderInstance {
+                instance_id: instance_id.into(),
+                display_name: instance_id.into(),
+                accent_color: Some(ProviderAccentColor::Violet),
+                enabled: true,
+                sanitized_settings: sanitized,
+                runtime_settings,
+            },
+        );
+    }
+}
+
+impl ProviderInstanceResolver for TestResolver {
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        self.instances
+            .lock()
+            .unwrap()
+            .get(instance_id)
+            .cloned()
+            .ok_or_else(|| format!("unknown instance {instance_id}"))
+    }
+}
+
+/// Spawns a minimal scripted HTTP server for 1.x detection and 401 Basic Auth probe verification.
+async fn spawn_http_stub(
+    handler: impl Fn(String, String) -> (u16, &'static str, String) + Send + Sync + 'static,
+) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let handler = Arc::new(handler);
+    let task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let handler = handler.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let raw = String::from_utf8_lossy(&buf[..n]);
+                let first_line = raw.lines().next().unwrap_or_default();
+                let path = first_line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/")
+                    .to_string();
+                let auth = raw
+                    .lines()
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("authorization")
+                            .then(|| v.trim().to_string())
+                    })
+                    .unwrap_or_default();
+                let (status, content_type, body) = handler(path, auth);
+                let reason = match status {
+                    200 => "OK",
+                    401 => "Unauthorized",
+                    404 => "Not Found",
+                    _ => "Error",
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            });
+        }
+    });
+    (format!("http://{addr}"), task)
+}
+
+/// Spawns `opencode-v2.js` as an external standalone HTTP/SSE server protected by `password`.
+async fn spawn_external_v2_server(password: &str) -> (String, process::ManagedChild) {
+    let mut cmd = process::cli_command(&v2_fixture()).unwrap();
+    cmd.args(["serve", "--port=0", "--print-url"])
+        .env_remove("OPENCODE_SERVER_PASSWORD")
+        .env("OPENCODE_PASSWORD", password)
+        .env("PAMU_TEST_CUSTOM_ENV", "external-server")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = process::ManagedChild::spawn(cmd).unwrap();
+    let stdout = child.take_stdout().unwrap();
+    let mut lines = BufReader::new(stdout).lines();
+    let url = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+        .await
+        .expect("timed out waiting for external OpenCode 2.x fixture URL")
+        .unwrap()
+        .expect("external OpenCode 2.x fixture exited without printing URL");
+    (url.trim().to_string(), child)
+}
+
+/// Sends a full `TurnInput` through `AgentRuntime`, waits for terminal state, and returns the turn.
+async fn send_turn_complete(
+    runtime: &AgentRuntime,
+    thread_id: Uuid,
+    input: TurnInput,
+) -> pamu_agent_runtime::model::Turn {
+    let turn_id = Uuid::new_v4();
+    let mut sub = runtime.subscribe(thread_id).await.unwrap();
+    runtime.send_turn(thread_id, turn_id, input).await.unwrap();
+    next_change(
+        &mut sub,
+        Duration::from_secs(20),
+        |event| matches!(event, ThreadChange::TurnState { status, .. } if status.is_terminal()),
+    )
+    .await;
+    runtime
+        .snapshot(thread_id)
+        .await
+        .unwrap()
+        .turns
+        .into_iter()
+        .find(|t| t.id == turn_id)
+        .unwrap()
+}
+
+/// Extracts `key=value` fields from the fixture's `whoami` response string.
+fn parse_whoami(response: &str) -> HashMap<String, String> {
+    response
+        .split(';')
+        .filter_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            Some((k.to_string(), v.to_string()))
+        })
+        .collect()
+}
+
+/// Verifies local OpenCode 1.x CLI is explicitly rejected in `probe` and `connect` with upgrade guidance.
+#[tokio::test]
+async fn rejects_local_opencode_v1_cli_with_upgrade_diagnostic() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("fake-opencode-v1.js");
+    fs::write(&script, "console.log('1.15.13');\n").unwrap();
+
+    let adapter = OpenCodeAdapter::default();
+    let mut settings = ProviderSettings::new("opencode");
+    settings.executable_path = Some(script);
+
+    let status = adapter.probe(settings.clone()).await;
+    match status {
+        ProviderStatus::Unavailable {
+            kind: _,
+            reason,
+            diagnostics,
+        } => {
+            assert!(
+                reason.contains("2.x") && reason.contains("1.15.13"),
+                "expected upgrade-to-2.x message mentioning detected 1.x version, got: {reason}"
+            );
+            let items = diagnostics.expect("expected structured diagnostic for 1.x CLI");
+            assert!(items.iter().any(|item| {
+                item.code == "opencode_v1_unsupported"
+                    && item.severity == ProviderDiagnosticSeverity::Error
+            }));
+        }
+        other => panic!("expected Unavailable for OpenCode 1.x CLI, got {other:?}"),
+    }
+
+    let mut session = adapter
+        .connect(SessionContext {
+            workspace: dir.path().to_path_buf(),
+            settings,
+            native_session: None,
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    let event = session.events.recv().await.expect("disconnect event");
+    match event {
+        ProviderEvent::Disconnected { reason } => {
+            assert!(
+                reason.contains("2.x") && reason.contains("1.15.13"),
+                "expected clear 2.x upgrade error on connect, got: {reason}"
+            );
+        }
+        other => panic!("expected Disconnected event on 1.x connect, got {other:?}"),
+    }
+}
+
+/// Verifies remote OpenCode 1.x server (HTML `/api/info` + JSON `/global/health`) is explicitly rejected.
+#[tokio::test]
+async fn rejects_remote_opencode_v1_server_with_upgrade_diagnostic() {
+    let (url, server) = spawn_http_stub(|path, _auth| match path.as_str() {
+        "/api/info" => (
+            200,
+            "text/html",
+            "<!doctype html><html><title>OpenCode</title></html>".into(),
+        ),
+        "/global/health" => (
+            200,
+            "application/json",
+            r#"{"healthy":true,"version":"1.18.32"}"#.into(),
+        ),
+        _ => (404, "text/plain", "not found".into()),
+    })
+    .await;
+
+    let adapter = OpenCodeAdapter::default();
+    let mut settings = ProviderSettings::new("opencode");
+    settings.server_url = Some(url);
+
+    let status = adapter.probe(settings).await;
+    server.abort();
+
+    match status {
+        ProviderStatus::Unavailable {
+            kind: _,
+            reason,
+            diagnostics,
+        } => {
+            assert!(
+                reason.contains("2.x") && reason.contains("1.18.32"),
+                "expected remote 1.x upgrade message, got: {reason}"
+            );
+            let items = diagnostics.expect("expected structured diagnostic for remote 1.x");
+            assert!(items.iter().any(|item| {
+                item.code == "opencode_v1_unsupported"
+                    && item.severity == ProviderDiagnosticSeverity::Error
+            }));
+        }
+        other => panic!("expected Unavailable for remote OpenCode 1.x server, got {other:?}"),
+    }
+}
+
+/// Verifies remote 2.x probe sends UTF-8 Basic auth from `runtime.server_password` and never leaks secrets on 401.
+#[tokio::test]
+async fn probes_remote_v2_with_utf8_basic_auth_and_redacts_401() {
+    let secret = "pässwörd-€-super-secret";
+    let expected_auth = format!(
+        "Basic {}",
+        pamu_provider_api::util::encode_base64(format!("opencode:{secret}").as_bytes())
+    );
+    let expected_clone = expected_auth.clone();
+    let (url, server) = spawn_http_stub(move |path, auth| {
+        if auth != expected_clone {
+            return (
+                401,
+                "application/json",
+                r#"{"_tag":"UnauthorizedError","message":"Authentication required"}"#.into(),
+            );
+        }
+        if path == "/api/info" {
+            return (
+                200,
+                "application/json",
+                r#"{"version":"2.2.5","pid":4242}"#.into(),
+            );
+        }
+        (404, "application/json", "{}".into())
+    })
+    .await;
+
+    let adapter = OpenCodeAdapter::default();
+
+    let mut good = ProviderSettings::new("opencode");
+    good.server_url = Some(url.clone());
+    good.runtime.server_password = Some(secret.into());
+    match adapter.probe(good).await {
+        ProviderStatus::Available { version, .. } => assert_eq!(version, "2.2.5"),
+        other => panic!("expected Available for authenticated remote 2.x server, got {other:?}"),
+    }
+
+    let mut bad = ProviderSettings::new("opencode");
+    bad.server_url = Some(url);
+    bad.runtime.server_password = Some("wrong-secret-value-xyz".into());
+    match adapter.probe(bad).await {
+        ProviderStatus::Unavailable { reason, .. } => {
+            assert!(
+                !reason.contains("wrong-secret-value-xyz"),
+                "401 error leaked password: {reason}"
+            );
+            assert!(
+                !reason.contains("127.0.0.1"),
+                "401 error should not echo raw server URL: {reason}"
+            );
+        }
+        other => panic!("expected Unavailable on 401, got {other:?}"),
+    }
+
+    server.abort();
+}
+
+/// Verifies local OpenCode 2.x shares one server process across concurrent threads of the same instance,
+/// isolates separate instances/environments, strips legacy `OPENCODE_SERVER_PASSWORD`, and cleans up on shutdown.
+#[tokio::test]
+async fn shares_single_local_server_across_threads_and_isolates_instances() {
+    let dir = tempfile::tempdir().unwrap();
+    let resolver = TestResolver::new();
+    let fixture = v2_fixture().to_string_lossy().into_owned();
+
+    resolver.insert(
+        "opencode-local-a",
+        OpenCodeInstanceConfig {
+            binary_path: Some(fixture.clone()),
+            server_url: None,
+            server_password_secret_ref: None,
+            custom_models: Vec::new(),
+        },
+        vec![
+            ("PAMU_TEST_CUSTOM_ENV".into(), "alpha".into()),
+            // Even if a user mistakenly configures the legacy 1.x var, the adapter must strip it.
+            (
+                "OPENCODE_SERVER_PASSWORD".into(),
+                "legacy-must-be-stripped".into(),
+            ),
+        ],
+        None,
+        Vec::new(),
+    );
+    resolver.insert(
+        "opencode-local-b",
+        OpenCodeInstanceConfig {
+            binary_path: Some(fixture),
+            server_url: None,
+            server_password_secret_ref: None,
+            custom_models: Vec::new(),
+        },
+        vec![("PAMU_TEST_CUSTOM_ENV".into(), "beta".into())],
+        None,
+        Vec::new(),
+    );
+
+    let runtime = AgentRuntime::open_with_resolver(
+        &dir.path().join("runtime.sqlite3"),
+        [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
+        resolver,
+    )
+    .unwrap();
+
+    let thread_a1 = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("opencode"),
+            instance_id: Some("opencode-local-a".into()),
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let thread_a2 = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("opencode"),
+            instance_id: Some("opencode-local-a".into()),
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let thread_b = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("opencode"),
+            instance_id: Some("opencode-local-b".into()),
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let limit = Duration::from_secs(20);
+    let (turn_a1, turn_a2, turn_b) = tokio::join!(
+        send_complete(&runtime, thread_a1, Uuid::new_v4(), "whoami", limit),
+        send_complete(&runtime, thread_a2, Uuid::new_v4(), "whoami", limit),
+        send_complete(&runtime, thread_b, Uuid::new_v4(), "whoami", limit),
+    );
+
+    let info_a1 = parse_whoami(&turn_a1.response);
+    let info_a2 = parse_whoami(&turn_a2.response);
+    let info_b = parse_whoami(&turn_b.response);
+
+    assert_eq!(info_a1.get("env").map(String::as_str), Some("alpha"));
+    assert_eq!(info_a2.get("env").map(String::as_str), Some("alpha"));
+    assert_eq!(info_b.get("env").map(String::as_str), Some("beta"));
+    assert_eq!(
+        info_a1.get("pid"),
+        info_a2.get("pid"),
+        "concurrent threads on the same local instance must share a single OpenCode 2.x server"
+    );
+    assert_ne!(
+        info_a1.get("pid"),
+        info_b.get("pid"),
+        "distinct instances must run isolated OpenCode 2.x servers"
+    );
+
+    runtime.shutdown().await;
+}
+
+/// Verifies remote `serverUrl` + `serverPassword` works end-to-end through `AgentRuntime`
+/// with Remote workspace binding and authenticated catalog discovery.
+#[tokio::test]
+async fn connects_to_remote_v2_server_with_basic_auth_and_remote_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let password = "remote-utf8-password-€";
+    let (url, _external_child) = spawn_external_v2_server(password).await;
+
+    let resolver = TestResolver::new();
+    resolver.insert(
+        "opencode-remote",
+        OpenCodeInstanceConfig {
+            binary_path: None,
+            server_url: Some(url),
+            server_password_secret_ref: Some("sec_remote_pw_test01".into()),
+            custom_models: vec!["custom-org/remote-model".into()],
+        },
+        Vec::new(),
+        Some(password.into()),
+        vec![password.into()],
+    );
+
+    let runtime = AgentRuntime::open_with_resolver(
+        &dir.path().join("runtime.sqlite3"),
+        [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
+        resolver,
+    )
+    .unwrap();
+
+    // Non-existent local path must be accepted because OpenCode remote uses Remote workspace binding.
+    let remote_workspace = PathBuf::from("/remote/nonexistent/project");
+    let catalog = runtime
+        .list_instance_catalog("opencode-remote", remote_workspace.clone(), true)
+        .await
+        .unwrap();
+    assert!(
+        catalog
+            .models
+            .iter()
+            .any(|m| m.id == "anthropic/claude-sonnet-4" && m.supports_vision)
+    );
+    assert!(
+        catalog
+            .models
+            .iter()
+            .any(|m| m.id == "custom-org/remote-model")
+    );
+    assert!(
+        catalog
+            .slash_commands
+            .iter()
+            .any(|c| c.name == "review" && c.source == SlashCommandSource::Native)
+    );
+
+    let thread_id = runtime
+        .create_thread(CreateThread {
+            workspace: remote_workspace,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("opencode"),
+            instance_id: Some("opencode-remote".into()),
+            permission_mode: Some(PermissionMode::Ask),
+            model_id: Some("anthropic/claude-sonnet-4".into()),
+            reasoning_effort: Some("high".into()),
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let turn = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "whoami",
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(turn.status, TurnStatus::Completed);
+    let info = parse_whoami(&turn.response);
+    assert_eq!(info.get("env").map(String::as_str), Some("external-server"));
+    assert_eq!(
+        info.get("model").map(String::as_str),
+        Some("anthropic/claude-sonnet-4:high")
+    );
+
+    runtime.shutdown().await;
+}
+
+/// Verifies OpenCode 2.x streams reasoning blocks, structured tool calls & progress, non-zero exit failures,
+/// MCP tool errors, `todowrite` plans, and classified/redacted turn-level failure details.
+#[tokio::test]
+async fn streams_reasoning_tools_plan_and_structured_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = AgentRuntime::open(
+        &dir.path().join("runtime.sqlite3"),
+        [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
+    )
+    .unwrap();
+
+    let mut provider = ProviderSettings::new("opencode");
+    provider.executable_path = Some(v2_fixture());
+    let thread_id = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::FullAccess),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let turn = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "reasoning-and-tools",
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(turn.status, TurnStatus::Completed);
+    assert_eq!(turn.response, "all tools completed");
+
+    let has_reasoning = turn.items.iter().any(|item| {
+        matches!(
+            item,
+            TurnItem::Reasoning {
+                text,
+                completed_at: Some(_),
+                ..
+            } if text == "Inspecting workspace and running checks."
+        )
+    });
+    assert!(
+        has_reasoning,
+        "expected completed reasoning block: {:?}",
+        turn.items
+    );
+
+    let sh_ok = turn
+        .items
+        .iter()
+        .find(|item| matches!(item, TurnItem::ToolCall { call_id, .. } if call_id == "call_sh_ok"));
+    assert!(
+        matches!(
+            sh_ok,
+            Some(TurnItem::ToolCall {
+                tool_kind: ToolKind::Command,
+                status: ToolCallStatus::Completed,
+                command: Some(cmd),
+                output: Some(out),
+                exit_code: Some(0),
+                ..
+            }) if cmd == "echo ok" && out.contains("ok")
+        ),
+        "unexpected shell success tool item: {sh_ok:?}"
+    );
+
+    let sh_fail = turn.items.iter().find(
+        |item| matches!(item, TurnItem::ToolCall { call_id, .. } if call_id == "call_sh_fail"),
+    );
+    assert!(
+        matches!(
+            sh_fail,
+            Some(TurnItem::ToolCall {
+                tool_kind: ToolKind::Command,
+                status: ToolCallStatus::Failed,
+                exit_code: Some(2),
+                error: Some(_),
+                ..
+            })
+        ),
+        "non-zero exit shell must map to Failed: {sh_fail:?}"
+    );
+
+    let mcp_fail = turn
+        .items
+        .iter()
+        .find(|item| matches!(item, TurnItem::ToolCall { call_id, .. } if call_id == "call_mcp"));
+    assert!(
+        matches!(
+            mcp_fail,
+            Some(TurnItem::ToolCall {
+                tool_kind: ToolKind::Mcp,
+                status: ToolCallStatus::Failed,
+                error: Some(err),
+                ..
+            }) if err == "issue not found"
+        ),
+        "unexpected MCP failed tool item: {mcp_fail:?}"
+    );
+
+    let snapshot = runtime.snapshot(thread_id).await.unwrap();
+    let plan = snapshot.plan.expect("expected todowrite execution plan");
+    assert_eq!(plan.steps.len(), 2);
+    assert_eq!(plan.steps[0].status, PlanStepStatus::Completed);
+    assert_eq!(plan.steps[1].status, PlanStepStatus::InProgress);
+
+    // Structured turn failure #1: rate limit + secret redaction.
+    let rate_limit_turn = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "fail-rate-limit",
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(rate_limit_turn.status, TurnStatus::Failed);
+    let detail = rate_limit_turn
+        .failure
+        .expect("expected structured FailureDetail for 429");
+    assert_eq!(detail.category, FailureCategory::RateLimit);
+    assert!(detail.retryable);
+    assert!(
+        !detail.summary.contains("sk-ant-secret1234567890"),
+        "secret leaked into failure summary: {}",
+        detail.summary
+    );
+
+    // Structured turn failure #2: `<none>` message recovered from HTML `<title>`.
+    let html_fail_turn = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "fail-html-none",
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(html_fail_turn.status, TurnStatus::Failed);
+    let html_detail = html_fail_turn
+        .failure
+        .expect("expected structured FailureDetail for 502");
+    assert_eq!(html_detail.category, FailureCategory::Network);
+    assert!(html_detail.retryable);
+    assert!(
+        html_detail.summary.contains("502 Bad Gateway") && !html_detail.summary.contains("<none>"),
+        "expected readable HTML title summary, got: {}",
+        html_detail.summary
+    );
+
+    runtime.shutdown().await;
+}
+
+/// Verifies model hot-switching, native slash commands (`/review`, `/compact`), and inline/path attachments.
+#[tokio::test]
+async fn supports_model_hot_switch_slash_commands_and_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = RuntimeServices::open(
+        &dir.path().join("runtime.sqlite3"),
+        [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
+    )
+    .unwrap();
+    let runtime = services.runtime;
+
+    let mut provider = ProviderSettings::new("opencode");
+    provider.executable_path = Some(v2_fixture());
+
+    let catalog = runtime
+        .list_provider_catalog(provider.clone(), dir.path().to_path_buf(), true)
+        .await
+        .unwrap();
+    assert_eq!(catalog.models.len(), 2);
+    assert_eq!(
+        catalog.models[0].effort_levels,
+        vec!["low", "medium", "high"]
+    );
+    assert_eq!(catalog.models[0].default_effort.as_deref(), Some("medium"));
+    assert_eq!(catalog.slash_commands.len(), 2);
+
+    let thread_id = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::Ask),
+            model_id: Some("anthropic/claude-sonnet-4".into()),
+            reasoning_effort: Some("medium".into()),
+        })
+        .await
+        .unwrap()
+        .id;
+
+    // Turn 1: initial model.
+    let t1 = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "whoami",
+        Duration::from_secs(20),
+    )
+    .await;
+    let info1 = parse_whoami(&t1.response);
+    assert_eq!(
+        info1.get("model").map(String::as_str),
+        Some("anthropic/claude-sonnet-4:medium")
+    );
+
+    // Hot-switch model and reasoning effort without reconnecting.
+    runtime
+        .set_thread_execution_settings(
+            thread_id,
+            None,
+            Some(Some("openai/gpt-5".into())),
+            Some(Some("high".into())),
+        )
+        .await
+        .unwrap();
+    let t2 = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "whoami",
+        Duration::from_secs(20),
+    )
+    .await;
+    let info2 = parse_whoami(&t2.response);
+    assert_eq!(info2.get("pid"), info1.get("pid"));
+    assert_eq!(
+        info2.get("model").map(String::as_str),
+        Some("openai/gpt-5:high")
+    );
+
+    // Native slash commands (`/review` and `/compact`).
+    let review = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "/review src/lib.rs",
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(review.response, "cmd:review:src/lib.rs");
+
+    let compact = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "/compact",
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(compact.status, TurnStatus::Completed);
+    assert!(
+        compact.response.is_empty(),
+        "OpenCode /compact must not emit plain assistant text, got {:?}",
+        compact.response
+    );
+
+    // Attachments: inline PNG + non-image text file (degrades to path reference).
+    let staged_png = services
+        .attachments
+        .stage(
+            thread_id.to_string(),
+            None,
+            StageAttachmentInput::InlineBytes {
+                file_name: "pixel.png".into(),
+                mime_type: Some("image/png".into()),
+                data_base64: TINY_PNG_BASE64.into(),
+                source: TurnAttachmentSource::Paste,
+            },
+        )
+        .await
+        .unwrap();
+    let staged_txt = services
+        .attachments
+        .stage(
+            thread_id.to_string(),
+            None,
+            StageAttachmentInput::Text {
+                file_name: Some("notes.txt".into()),
+                text: "hello attachment".into(),
+                source: TurnAttachmentSource::Picker,
+            },
+        )
+        .await
+        .unwrap();
+
+    let att_turn = send_turn_complete(
+        &runtime,
+        thread_id,
+        TurnInput {
+            prompt: "inspect-attachments".into(),
+            attachments: vec![
+                TurnAttachmentMeta {
+                    id: staged_png.id,
+                    file_name: staged_png.file_name,
+                    mime_type: staged_png.mime_type,
+                    size_bytes: staged_png.size_bytes,
+                    source: staged_png.source,
+                    delivery: TurnAttachmentDelivery::InlineImage,
+                    claimed_path: None,
+                    thumbnail_data_url: staged_png.thumbnail_data_url,
+                },
+                TurnAttachmentMeta {
+                    id: staged_txt.id,
+                    file_name: staged_txt.file_name,
+                    mime_type: staged_txt.mime_type,
+                    size_bytes: staged_txt.size_bytes,
+                    source: staged_txt.source,
+                    delivery: TurnAttachmentDelivery::PathReference,
+                    claimed_path: None,
+                    thumbnail_data_url: None,
+                },
+            ],
+            references: Vec::new(),
+            permission_mode: PermissionMode::Ask,
+            model_id: Some("openai/gpt-5".into()),
+            reasoning_effort: Some("high".into()),
+        },
+    )
+    .await;
+    assert_eq!(att_turn.status, TurnStatus::Completed);
+    let parsed: serde_json::Value = serde_json::from_str(&att_turn.response).unwrap();
+    assert_eq!(parsed["filesCount"], 1);
+    assert_eq!(parsed["firstUriPrefix"], "data:image/png;base64,");
+    assert_eq!(parsed["firstName"], "pixel.png");
+    assert!(parsed["text"].as_str().unwrap().contains("notes.txt"));
+
+    runtime.shutdown().await;
+}
+
+/// Verifies all 4 `PermissionMode` tiers (`ReadOnly`, `AutoEdit`, `Ask`, `FullAccess`) and hot-switching
+/// both server permission rules (`PATCH /api/session/{id}`) and client-side `permission.asked` gating.
+#[tokio::test]
+async fn enforces_four_tier_permission_modes_and_hot_switching() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src").join("app.ts"),
+        "export const x = 1;\n",
+    )
+    .unwrap();
+
+    let runtime = AgentRuntime::open(
+        &dir.path().join("runtime.sqlite3"),
+        [Arc::new(OpenCodeAdapter::default()) as Arc<dyn ProviderAdapter>],
+    )
+    .unwrap();
+
+    let mut provider = ProviderSettings::new("opencode");
+    provider.executable_path = Some(v2_fixture());
+    let thread_id = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let limit = Duration::from_secs(20);
+
+    // 1. ReadOnly: hard-rejects edits and shell without opening an approval prompt.
+    let ro_edit = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "perm-edit-inside",
+        limit,
+    )
+    .await;
+    assert!(
+        ro_edit.response.starts_with("decision=reject;"),
+        "ReadOnly must auto-reject file edits: {}",
+        ro_edit.response
+    );
+    let ro_shell = send_complete(&runtime, thread_id, Uuid::new_v4(), "perm-shell", limit).await;
+    assert!(
+        ro_shell.response.starts_with("decision=reject;"),
+        "ReadOnly must auto-reject shell: {}",
+        ro_shell.response
+    );
+
+    // 2. Hot-switch to AutoEdit: edits inside workspace auto-allow; outside workspace and shell prompt user.
+    runtime
+        .set_thread_permission_mode(thread_id, PermissionMode::AutoEdit)
+        .await
+        .unwrap();
+    let ae_rules = send_complete(&runtime, thread_id, Uuid::new_v4(), "whoami", limit).await;
+    assert!(
+        ae_rules.response.contains("edit=allow") && ae_rules.response.contains("shell=ask"),
+        "expected AutoEdit session rules patched: {}",
+        ae_rules.response
+    );
+    let ae_inside = send_complete(
+        &runtime,
+        thread_id,
+        Uuid::new_v4(),
+        "perm-edit-inside",
+        limit,
+    )
+    .await;
+    assert_eq!(ae_inside.response, "decision=once;msg=");
+
+    // Outside-workspace path in AutoEdit must prompt user!
+    let mut sub = runtime.subscribe(thread_id).await.unwrap();
+    let out_turn = Uuid::new_v4();
+    runtime
+        .send(thread_id, out_turn, "perm-edit-outside".into())
+        .await
+        .unwrap();
+    let ThreadChange::InteractionOpened { request } = next_change(&mut sub, limit, |c| {
+        matches!(c, ThreadChange::InteractionOpened { .. })
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    assert!(matches!(request.interaction, Interaction::Approval { .. }));
+    runtime
+        .respond(
+            thread_id,
+            request.id,
+            InteractionReply::Choose {
+                option_id: "reject".into(),
+            },
+        )
+        .await
+        .unwrap();
+    next_change(
+        &mut sub,
+        limit,
+        |c| matches!(c, ThreadChange::TurnState { status, .. } if status.is_terminal()),
+    )
+    .await;
+    let out_result = runtime
+        .snapshot(thread_id)
+        .await
+        .unwrap()
+        .turns
+        .into_iter()
+        .find(|t| t.id == out_turn)
+        .unwrap();
+    assert!(out_result.response.starts_with("decision=reject;"));
+
+    // 3. Hot-switch to Ask: even inside-workspace edits must prompt user.
+    runtime
+        .set_thread_permission_mode(thread_id, PermissionMode::Ask)
+        .await
+        .unwrap();
+    let ask_turn = Uuid::new_v4();
+    runtime
+        .send(thread_id, ask_turn, "perm-edit-inside".into())
+        .await
+        .unwrap();
+    let ThreadChange::InteractionOpened { request } = next_change(&mut sub, limit, |c| {
+        matches!(c, ThreadChange::InteractionOpened { .. })
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    runtime
+        .respond(
+            thread_id,
+            request.id,
+            InteractionReply::Choose {
+                option_id: "once".into(),
+            },
+        )
+        .await
+        .unwrap();
+    next_change(
+        &mut sub,
+        limit,
+        |c| matches!(c, ThreadChange::TurnState { status, .. } if status.is_terminal()),
+    )
+    .await;
+
+    // 4. Hot-switch to FullAccess: shell auto-allows without prompting.
+    runtime
+        .set_thread_permission_mode(thread_id, PermissionMode::FullAccess)
+        .await
+        .unwrap();
+    let fa_rules = send_complete(&runtime, thread_id, Uuid::new_v4(), "whoami", limit).await;
+    assert!(
+        fa_rules.response.contains("*=allow"),
+        "expected FullAccess rules patched: {}",
+        fa_rules.response
+    );
+    let fa_shell = send_complete(&runtime, thread_id, Uuid::new_v4(), "perm-shell", limit).await;
+    assert_eq!(fa_shell.response, "decision=once;msg=");
+
+    runtime.shutdown().await;
+}
+
+/// Verifies full protocol round trip against the OpenCode 2.x fixture server.
+#[tokio::test]
+async fn opencode_v2_round_trips_http_and_sse_protocol() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/opencode-v2.js");
+    protocol_round_trip(Arc::new(OpenCodeAdapter::default()), &fixture).await;
+}
+
+/// Verifies OpenCode 2.x `ProviderCommand::Compact` upgrades `/api/session/{id}/compact`
+/// into structured `CompactionStarted` -> `CompactionCompleted` without leaking plain `TextDelta`.
+#[tokio::test]
+async fn opencode_v2_compact_emits_structured_lifecycle_without_text_delta() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = OpenCodeAdapter::default();
+    let mut session = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: ProviderSettings {
+                provider: "opencode".into(),
+                executable_path: Some(v2_fixture()),
+                ..ProviderSettings::default()
+            },
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    session
+        .commands
+        .send(ProviderCommand::Compact {
+            turn_id,
+            custom_instructions: None,
+        })
+        .await
+        .unwrap();
+
+    let mut events = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let event = tokio::time::timeout(remaining, session.events.recv())
+            .await
+            .expect("opencode compact timed out")
+            .expect("opencode session closed prematurely");
+        let done = matches!(event, ProviderEvent::TurnFinished { .. });
+        events.push(event);
+        if done {
+            break;
+        }
+    }
+    let _ = session.commands.send(ProviderCommand::Shutdown).await;
+
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            ProviderEvent::CompactionStarted {
+                turn_id: id,
+                trigger: CompactionTrigger::Manual
+            } if id == &turn_id
+        )),
+        "expected CompactionStarted, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            ProviderEvent::CompactionCompleted {
+                turn_id: id,
+                summary: Some(summary),
+                usage: Some(ContextUsage {
+                    used_tokens: 9_600,
+                    max_tokens: Some(128_000),
+                }),
+            } if id == &turn_id && summary == "compacted"
+        )),
+        "expected CompactionCompleted with summary and usage, got {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ProviderEvent::TextDelta { .. })),
+        "OpenCode compaction must not emit plain TextDelta"
+    );
+}
+
+/// Verifies process death mid-turn and during approval fails cleanly and resumes after restart.
+#[tokio::test]
+async fn opencode_v2_recovers_from_crash_scenarios() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/opencode-v2.js");
+    crash_scenarios(Arc::new(OpenCodeAdapter::default()), &fixture).await;
+}
