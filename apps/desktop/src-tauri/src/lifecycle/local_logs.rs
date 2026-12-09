@@ -2,8 +2,7 @@
 //! File logging can degrade to stderr without preventing startup.
 
 use std::{
-    fs::{self, File, OpenOptions},
-    io,
+    fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -13,7 +12,10 @@ use log::{LevelFilter, Log, Metadata, Record};
 use pamu_agent_runtime::diagnostics::{self, LOG_TARGET, stage};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_log::{Builder, FileOpenStrategy, RotationStrategy, Target, TargetKind};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+
+use super::exit::ExitCoordinator;
 
 const LOG_NAME: &str = "pamu";
 pub(super) const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
@@ -75,17 +77,19 @@ pub fn start(app: &AppHandle, run_id: Uuid) -> LocalLogs {
     };
     let directory = app.path().app_log_dir().ok();
     if let Some(path) = &directory
-        && let Ok(lease) = prepare_directory(path)
+        && prepare_directory(path).is_ok()
         && let Ok(logger) = build_logger(app, &context, true)
     {
         let output = LogOutput(Arc::new(Mutex::new(Some(logger))));
         if tauri_plugin_log::attach_logger(LevelFilter::Info, Box::new(output.clone())).is_ok() {
-            tauri::async_runtime::spawn(maintain(
+            let coordinator = app.state::<ExitCoordinator>();
+            let shutdown = coordinator.shutdown_token();
+            coordinator.track_background_task(maintain(
                 app.clone(),
                 path.clone(),
                 context,
                 output,
-                lease,
+                shutdown,
             ));
             return LocalLogs {
                 directory,
@@ -106,17 +110,11 @@ pub fn start(app: &AppHandle, run_id: Uuid) -> LocalLogs {
     }
 }
 
-// Uses a separate lease for the log directory across operating-system sessions.
-fn prepare_directory(path: &Path) -> io::Result<File> {
+// Prepares the log directory and sweeps expired archives; single-instance enforcement owns exclusivity.
+fn prepare_directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
-    let lease = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(path.join("pamu-log.lock"))?;
-    lease.try_lock().map_err(io::Error::other)?;
     sweep(path, SystemTime::now(), true)?;
-    Ok(lease)
+    Ok(())
 }
 
 // Configures JSON lines and caps the active file plus nine archives at 50 MiB.
@@ -164,11 +162,14 @@ async fn maintain(
     directory: PathBuf,
     context: LogContext,
     output: LogOutput,
-    _lease: File,
+    shutdown: CancellationToken,
 ) {
     let mut rotated_at = Instant::now();
     loop {
-        tokio::time::sleep(SWEEP_INTERVAL).await;
+        tokio::select! {
+            _ = shutdown.cancelled() => return,
+            _ = tokio::time::sleep(SWEEP_INTERVAL) => {}
+        }
         let rotate = rotated_at.elapsed() >= ROTATION_INTERVAL;
         let Ok(mut sink) = output.0.lock() else {
             return;

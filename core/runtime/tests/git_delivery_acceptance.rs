@@ -29,6 +29,7 @@
 //!    remain `open`/`draft`, rejects with `ThreadPullRequestLimitReached`.
 //! 9. Two parallel managed worktrees pushing distinct branches concurrently without blocking each
 //!    other.
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

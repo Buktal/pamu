@@ -155,8 +155,7 @@ fn measure_database_bucket(data_dir: &Path, db_path: &Path) -> (u64, u64) {
             let name = name.to_string_lossy();
             if (name == "agent.sqlite3"
                 || name.starts_with("agent.sqlite3-")
-                || name.starts_with("agent.sqlite3.corrupt-")
-                || name == "agent.lock")
+                || name.starts_with("agent.sqlite3.corrupt-"))
                 && let Ok(meta) = entry.metadata()
                 && meta.is_file()
             {
@@ -283,10 +282,6 @@ fn clear_old_logs(
         if !meta.is_file() || meta.file_type().is_symlink() {
             continue;
         }
-        // Never unlink the active log directory lease lock file (`pamu-log.lock`).
-        if entry.file_name().to_string_lossy() == "pamu-log.lock" {
-            continue;
-        }
         if let Some(ref active) = active_canonical
             && dunce::canonicalize(&path).ok().as_ref() == Some(active)
         {
@@ -326,7 +321,7 @@ fn clear_old_backups_keeping_newest(data_dir: &Path) -> io::Result<QuickCleanupR
     })
 }
 
-/// Removes `agent.sqlite3`, sidecars, corrupt quarantines, `attachments/`, `backups/`, and `run.marker`.
+/// Removes `agent.sqlite3`, sidecars, corrupt quarantines, `attachments/`, `backups/`, and `running`.
 fn remove_database_and_backups(data_dir: &Path) -> io::Result<u64> {
     let mut freed = 0u64;
     if let Ok(entries) = fs::read_dir(data_dir) {
@@ -337,8 +332,7 @@ fn remove_database_and_backups(data_dir: &Path) -> io::Result<u64> {
             if name == "agent.sqlite3"
                 || name.starts_with("agent.sqlite3-")
                 || name.starts_with("agent.sqlite3.corrupt-")
-                || name == "agent.lock"
-                || name == "run.marker"
+                || name == "running"
             {
                 let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                 if fs::remove_file(&path).is_ok() {

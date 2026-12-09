@@ -69,7 +69,7 @@ impl LocalGitWriteExitSummaryProvider for WeakLocalGitWriteExitProvider {
         let mut items: Vec<_> = inner
             .active_writes
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .values()
             .cloned()
             .collect();
@@ -151,11 +151,7 @@ impl GitService {
 
     /// Overrides timeout and per-stream output bounds used by `push_git_branch`.
     pub fn set_push_bounds(&self, bounds: GitPushBounds) {
-        *self
-            .inner
-            .push_bounds
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = bounds;
+        *self.inner.push_bounds.write().expect("lock poisoned") = bounds;
     }
 
     /// Registers a callback invoked after a controlled push succeeds so PR caches can invalidate.
@@ -164,16 +160,12 @@ impl GitService {
             .inner
             .push_succeeded_hook
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+            .expect("lock poisoned") = Some(hook);
     }
 
     /// Registers an async callback synchronizing thread `worktree_branch` records when a worktree changes branches.
     pub(crate) fn set_worktree_branch_sync_hook(&self, hook: WorktreeBranchSyncHook) {
-        *self
-            .inner
-            .branch_sync_hook
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+        *self.inner.branch_sync_hook.write().expect("lock poisoned") = Some(hook);
     }
 
     /// Returns the shared active remote delivery registry coordinating push/PR exit barriers.
@@ -543,11 +535,7 @@ impl GitService {
             .unwrap_or_else(|| Uuid::new_v4().to_string());
         let target = ExecutionRoot::new(request.workspace_id, request.worktree_path.clone());
         let (resolved_root, _repo_guard, lease_guard) = self.acquire_write_lease(target).await?;
-        let bounds = *self
-            .inner
-            .push_bounds
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let bounds = *self.inner.push_bounds.read().expect("lock poisoned");
 
         let report = remote_push::run_push_for_resolved_root(
             Arc::clone(&self.inner.cli),
@@ -622,7 +610,7 @@ impl GitService {
             .inner
             .push_succeeded_hook
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
         if let Some(hook) = hook {
             hook(targets);
@@ -635,7 +623,7 @@ impl GitService {
             .inner
             .branch_sync_hook
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
         if let Some(hook) = hook {
             hook(worktree_path, branch).await;

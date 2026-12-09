@@ -216,21 +216,13 @@ impl InstallerEngine {
 
     /// Installs or replaces the progress event sink (e.g. Tauri `AppHandle::emit_to`).
     pub fn set_event_sink(&self, sink: EventSink) {
-        let mut guard = self
-            .inner
-            .sink
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.inner.sink.lock().expect("lock poisoned");
         *guard = Some(sink);
     }
 
     /// Installs or replaces the post-success cache invalidation / probe refresh hook.
     pub fn set_post_success_hook(&self, hook: PostSuccessHook) {
-        let mut guard = self
-            .inner
-            .post_success
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.inner.post_success.lock().expect("lock poisoned");
         *guard = Some(hook);
     }
 
@@ -287,11 +279,7 @@ impl InstallerEngine {
         let now = now_ms();
 
         let (handle, should_spawn_worker, queued_event) = {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.inner.state.lock().expect("lock poisoned");
             if state.shutting_down {
                 return Err("应用正在退出，无法启动新的安装或升级任务".into());
             }
@@ -391,11 +379,7 @@ impl InstallerEngine {
         let mut cancelled_queued: Option<InstallTaskSummary> = None;
 
         {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.inner.state.lock().expect("lock poisoned");
             if let Some(active) = state.active.as_mut()
                 && active.summary.task_id == task_id
             {
@@ -441,18 +425,11 @@ impl InstallerEngine {
 
     /// Returns a point-in-time snapshot of active, queued, and recent tasks plus bounded 64 KiB logs.
     pub fn snapshot(&self) -> InstallerSnapshot {
-        let state = self
-            .inner
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self.inner.state.lock().expect("lock poisoned");
         let active = state.active.as_ref().map(|job| job.summary.clone());
         let queued = state.queued.iter().map(|job| job.summary.clone()).collect();
         let (recent, log_lines, log_truncated) = if let Some(ref active_job) = state.active {
-            let collector = active_job
-                .collector
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let collector = active_job.collector.lock().expect("lock poisoned");
             (
                 state.recent.as_ref().map(|(s, _, _)| s.clone()),
                 collector.logs.lines(),
@@ -477,11 +454,7 @@ impl InstallerEngine {
     /// for active subprocess trees to terminate cleanly during desktop exit.
     pub async fn cancel_all_and_wait(&self, budget: Duration) {
         let drained_events: Vec<ProviderInstallProgressEvent> = {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.inner.state.lock().expect("lock poisoned");
             state.shutting_down = true;
             let now = now_ms();
             let mut events = Vec::new();
@@ -519,11 +492,7 @@ impl InstallerEngine {
         loop {
             let notified = self.inner.idle_notify.notified();
             let is_idle = {
-                let state = self
-                    .inner
-                    .state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let state = self.inner.state.lock().expect("lock poisoned");
                 !state.worker_running && state.active.is_none()
             };
             if is_idle {

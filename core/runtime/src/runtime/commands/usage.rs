@@ -25,11 +25,7 @@ impl AgentRuntime {
         self.inner
             .pricing_auto_refresh
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        *self
-            .inner
-            .pricing_resolver
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = resolver;
+        *self.inner.pricing_resolver.write().expect("lock poisoned") = resolver;
     }
 
     /// Installs an explicit `PricingCatalogService` (e.g. pointing to a deterministic test server)
@@ -37,11 +33,7 @@ impl AgentRuntime {
     pub fn set_pricing_catalog_service(&self, service: Arc<PricingCatalogService>) {
         let initial_status = service.status();
         let resolver: Arc<dyn PricingResolver> = service.clone();
-        *self
-            .inner
-            .pricing_service
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = service;
+        *self.inner.pricing_service.write().expect("lock poisoned") = service;
         self.set_pricing_resolver(resolver);
         self.inner
             .pricing_auto_refresh
@@ -54,7 +46,7 @@ impl AgentRuntime {
         self.inner
             .pricing_resolver
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone()
     }
 
@@ -63,26 +55,18 @@ impl AgentRuntime {
         self.inner
             .pricing_service
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone()
     }
 
     /// Updates cached pricing sync status metadata surfaced in dashboard and runtime status queries.
     pub(crate) fn set_pricing_sync_status(&self, status: PricingSyncStatus) {
-        *self
-            .inner
-            .pricing_status
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = status;
+        *self.inner.pricing_status.write().expect("lock poisoned") = status;
     }
 
     /// Updates cached external CLI scan status metadata surfaced in dashboard and runtime status queries.
     pub(crate) fn set_external_scan_status(&self, status: ExternalScanStatus) {
-        *self
-            .inner
-            .scan_status
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = status;
+        *self.inner.scan_status.write().expect("lock poisoned") = status;
     }
 
     /// Idempotently persists one normalized usage record (`origin = "pamu"` or `"external_cli"`).
@@ -124,10 +108,7 @@ impl AgentRuntime {
         tokio::spawn(async move {
             let status = service.sync(false).await;
             if let Some(inner) = weak.upgrade() {
-                *inner
-                    .pricing_status
-                    .write()
-                    .unwrap_or_else(|p| p.into_inner()) = status;
+                *inner.pricing_status.write().expect("lock poisoned") = status;
             }
         });
     }
@@ -143,13 +124,13 @@ impl AgentRuntime {
             .inner
             .pricing_status
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
         let scan_status = self
             .inner
             .scan_status
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
         let state = self.inner.state.lock().await;
         state.store.query_usage_dashboard(
@@ -190,25 +171,25 @@ impl AgentRuntime {
             .inner
             .instance_probes
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
         let failures = self
             .inner
             .instance_failures
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
         let pricing_status = self
             .inner
             .pricing_status
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
         let scan_status = self
             .inner
             .scan_status
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
 
         let state = self.inner.state.lock().await;
@@ -459,11 +440,7 @@ impl super::super::state::State {
         {
             return;
         }
-        let service = inner
-            .pricing_service
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
+        let service = inner.pricing_service.read().expect("lock poisoned").clone();
         if !service.should_refresh_for_unpriced_model(&record.provider, model_id, now_ms) {
             return;
         }
@@ -471,10 +448,7 @@ impl super::super::state::State {
         tokio::spawn(async move {
             let status = service.sync(false).await;
             if let Some(inner) = weak.upgrade() {
-                *inner
-                    .pricing_status
-                    .write()
-                    .unwrap_or_else(|p| p.into_inner()) = status;
+                *inner.pricing_status.write().expect("lock poisoned") = status;
             }
         });
     }
@@ -515,7 +489,7 @@ impl super::super::state::State {
             let pricing = inner
                 .pricing_resolver
                 .read()
-                .unwrap_or_else(|p| p.into_inner())
+                .expect("lock poisoned")
                 .clone();
             let _ = self
                 .store

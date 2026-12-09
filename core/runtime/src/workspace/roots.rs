@@ -240,7 +240,7 @@ impl InMemoryWorkspaceRoots {
     pub fn insert(&self, workspace_id: Uuid, path: PathBuf) {
         self.entries
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .insert(workspace_id, path);
     }
 
@@ -248,11 +248,11 @@ impl InMemoryWorkspaceRoots {
     pub fn remove(&self, workspace_id: Uuid) {
         self.entries
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(&workspace_id);
         self.known_thread_worktrees
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(&workspace_id);
     }
 
@@ -260,7 +260,7 @@ impl InMemoryWorkspaceRoots {
     pub fn add_managed_worktree_root(&self, root: PathBuf) {
         self.managed_roots
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .push(root);
     }
 
@@ -269,7 +269,7 @@ impl InMemoryWorkspaceRoots {
         let key = normalize_identity_key(&worktree_path.to_string_lossy().replace('\\', "/"));
         self.known_thread_worktrees
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .entry(workspace_id)
             .or_default()
             .insert(key);
@@ -279,7 +279,7 @@ impl InMemoryWorkspaceRoots {
     fn lookup(&self, workspace_id: Uuid) -> Result<PathBuf, RuntimeError> {
         self.entries
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .get(&workspace_id)
             .cloned()
             .ok_or(RuntimeError::Core(
@@ -293,10 +293,7 @@ impl InMemoryWorkspaceRoots {
         let canonical_key = dunce::canonicalize(worktree_path.trim())
             .ok()
             .map(|path| normalize_identity_key(&path.to_string_lossy().replace('\\', "/")));
-        let guard = self
-            .known_thread_worktrees
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.known_thread_worktrees.read().expect("lock poisoned");
         guard.get(&workspace_id).is_some_and(|set| {
             set.contains(&key)
                 || canonical_key
@@ -321,11 +318,7 @@ impl WorkspaceRootResolver for InMemoryWorkspaceRoots {
     /// Validates and resolves `target` against the in-memory workspace table and managed roots.
     fn resolve_execution_root(&self, target: ExecutionRoot) -> ExecutionRootFuture<'_> {
         let main_result = self.lookup(target.workspace_id);
-        let managed_roots = self
-            .managed_roots
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
+        let managed_roots = self.managed_roots.read().expect("lock poisoned").clone();
         let is_known = target
             .worktree_path
             .as_deref()

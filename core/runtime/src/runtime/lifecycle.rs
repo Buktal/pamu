@@ -105,7 +105,7 @@ impl AgentRuntime {
             .inner
             .worktree_exit_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .as_ref()
             .map(|provider| provider.active_worktree_creations())
             .unwrap_or_default();
@@ -114,7 +114,7 @@ impl AgentRuntime {
             .inner
             .checkpoint_exit_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .as_ref()
             .map(|provider| provider.active_checkpoint_restores())
             .unwrap_or_default();
@@ -123,7 +123,7 @@ impl AgentRuntime {
             .inner
             .git_delivery_exit_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .as_ref()
             .map(|provider| provider.active_git_deliveries())
             .unwrap_or_default();
@@ -132,7 +132,7 @@ impl AgentRuntime {
             .inner
             .local_git_write_exit_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .as_ref()
             .map(|provider| provider.active_local_git_writes())
             .unwrap_or_default();
@@ -146,7 +146,7 @@ impl AgentRuntime {
             .inner
             .terminal_exit_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .as_ref()
             .map(|provider| provider.active_terminals())
             .unwrap_or_default();
@@ -160,7 +160,7 @@ impl AgentRuntime {
             .inner
             .external_mcp_exit_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .as_ref()
             .map(|provider| {
                 (

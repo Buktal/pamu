@@ -295,11 +295,7 @@ pub(super) async fn finish_promoted_post_compaction_turn_dispatch(
         return;
     };
     let resolved = inner.instance_resolver.resolve_for_turn(&record);
-    let checkpoint_hook = inner
-        .checkpoint_hook
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
+    let checkpoint_hook = inner.checkpoint_hook.read().expect("lock poisoned").clone();
 
     let Some((runtime_settings, provider)) =
         prepare_promoted_post_compaction_turn(&inner, thread_id, &next, &record, resolved).await

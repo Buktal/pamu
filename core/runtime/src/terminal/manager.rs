@@ -52,7 +52,7 @@ impl TerminalExitSummaryProvider for WeakTerminalExitProvider {
         let mut sessions: Vec<TerminalSessionInfo> = inner
             .sessions
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .values()
             .map(|session| session.info())
             .filter(|info| info.status == TerminalStatus::Running)
@@ -197,11 +197,7 @@ impl TerminalManager {
 
         // Reserve the execution-root tab and global active PTY slots atomically before spawning OS processes.
         let session = {
-            let mut sessions = self
-                .inner
-                .sessions
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut sessions = self.inner.sessions.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
             self.check_execution_root_cap(&sessions, workspace_id, &execution_root_key)?;
             self.check_global_active_cap(&sessions)?;
@@ -248,7 +244,7 @@ impl TerminalManager {
                 self.inner
                     .sessions
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .expect("lock poisoned")
                     .remove(&terminal_id);
                 Err(error)
             }
@@ -261,7 +257,7 @@ impl TerminalManager {
             .inner
             .sessions
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .values()
             .filter(|session| workspace_id.is_none_or(|id| session.workspace_id() == id))
             .map(|session| session.info())
@@ -297,7 +293,7 @@ impl TerminalManager {
             .inner
             .sessions
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .values()
             .filter(|session| workspace_id.is_none_or(|id| session.workspace_id() == id))
             .filter(|session| match filter_wt_key.as_deref() {
@@ -333,7 +329,7 @@ impl TerminalManager {
         self.inner
             .sessions
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .values()
             .filter(|session| {
                 session.workspace_id() == workspace_id
@@ -453,11 +449,7 @@ impl TerminalManager {
 
         // Atomically enforce the global active PTY cap and reserve `Starting` before releasing `sessions`.
         {
-            let sessions = self
-                .inner
-                .sessions
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let sessions = self.inner.sessions.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
             if !sessions.contains_key(&terminal_id) {
                 return Err(RuntimeError::Terminal(
@@ -506,7 +498,7 @@ impl TerminalManager {
             .inner
             .sessions
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(&terminal_id)
             .ok_or(RuntimeError::Terminal(
                 crate::error::TerminalError::NotFound,
@@ -519,11 +511,7 @@ impl TerminalManager {
     pub async fn shutdown_all(&self) {
         self.inner.shutting_down.store(true, Ordering::Release);
         let sessions: Vec<Arc<SessionHandle>> = {
-            let mut guard = self
-                .inner
-                .sessions
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.inner.sessions.lock().expect("lock poisoned");
             guard.drain().map(|(_, session)| session).collect()
         };
 
@@ -553,7 +541,7 @@ impl TerminalManager {
         self.inner
             .sessions
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .get(&terminal_id)
             .cloned()
             .ok_or(RuntimeError::Terminal(

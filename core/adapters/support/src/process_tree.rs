@@ -13,7 +13,8 @@ use std::{
     },
 };
 
-use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
+use tokio::process::{ChildStderr, ChildStdin, ChildStdout, Command};
 
 /// Maximum number of simultaneously tracked Pamu-spawned subprocesses.
 /// Exceeding this bound rejects new spawns after pruning already-exited entries.
@@ -101,7 +102,7 @@ impl ProcessOwner {
 fn register_process_owner(owner: &Arc<ProcessOwner>) -> Result<u64, String> {
     let mut registry = global_registry()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .expect("process registry lock poisoned");
     match registry.register(Arc::clone(owner)) {
         Ok(id) => Ok(id),
         Err(error) => {
@@ -116,7 +117,7 @@ fn unregister_process_owner(id: u64, owner: &ProcessOwner) {
     owner.mark_reaped();
     let mut registry = global_registry()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .expect("process registry lock poisoned");
     registry.unregister(id);
 }
 
@@ -172,36 +173,56 @@ impl Drop for ManagedProcessGuard {
     }
 }
 
-/// Subprocess wrapper guaranteeing OS-verified tree ownership and automatic registry cleanup.
-/// Dropping or closing a `ManagedChild` cleans up the entire process subtree on Windows and Unix.
+/// Subprocess wrapper guaranteeing OS-verified tree ownership via `process-wrap` and automatic
+/// registry cleanup. Dropping or closing a `ManagedChild` cleans up the entire process subtree.
 pub struct ManagedChild {
     id: u64,
-    child: Child,
+    child: Box<dyn ChildWrapper>,
     owner: Arc<ProcessOwner>,
 }
 
 impl ManagedChild {
-    /// Spawns a command under OS-verified process-tree ownership and registers it for reclamation.
-    pub fn spawn(mut command: Command) -> Result<Self, String> {
-        prepare_command(&mut command);
+    /// Spawns a command under `process-wrap` process-tree ownership and registers it for reclamation.
+    pub fn spawn(command: Command) -> Result<Self, String> {
         // Reserve capacity before spawning so overflow never leaves an untracked child process.
         {
             let mut registry = global_registry()
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .expect("process registry lock poisoned");
             registry.prune_reaped();
             if registry.entries.len() >= MAX_MANAGED_PROCESSES {
                 return Err("受管子进程数量已达上限".into());
             }
         }
-        let child = command
+        let mut wrapped = CommandWrap::from(command);
+        #[cfg(windows)]
+        {
+            wrapped
+                .wrap(process_wrap::tokio::CreationFlags(
+                    windows::Win32::System::Threading::CREATE_NO_WINDOW,
+                ))
+                .wrap(process_wrap::tokio::JobObject);
+        }
+        #[cfg(unix)]
+        {
+            wrapped.wrap(process_wrap::tokio::ProcessGroup::leader());
+        }
+        wrapped.wrap(KillOnDrop);
+
+        let mut child = wrapped
             .spawn()
             .map_err(|error| format!("无法启动 Provider 进程：{error}"))?;
         let owner = Arc::new(ProcessOwner {
             reaped: AtomicBool::new(false),
-            platform: PlatformOwner::attach(&child),
+            platform: PlatformOwner::attach(child.as_ref()),
         });
-        let id = register_process_owner(&owner)?;
+        let id = match register_process_owner(&owner) {
+            Ok(id) => id,
+            Err(error) => {
+                let _ = child.start_kill();
+                return Err(error);
+            }
+        };
         Ok(Self { id, child, owner })
     }
 
@@ -212,17 +233,17 @@ impl ManagedChild {
 
     /// Takes the child's stdin pipe if configured as piped.
     pub fn take_stdin(&mut self) -> Option<ChildStdin> {
-        self.child.stdin.take()
+        self.child.stdin().take()
     }
 
     /// Takes the child's stdout pipe if configured as piped.
     pub fn take_stdout(&mut self) -> Option<ChildStdout> {
-        self.child.stdout.take()
+        self.child.stdout().take()
     }
 
     /// Takes the child's stderr pipe if configured as piped.
     pub fn take_stderr(&mut self) -> Option<ChildStderr> {
-        self.child.stderr.take()
+        self.child.stderr().take()
     }
 
     /// Polls for process exit without blocking, releasing ownership tracking once reaped.
@@ -243,9 +264,8 @@ impl ManagedChild {
 
     /// Terminates the verified process tree (child and descendants) and reaps the direct child.
     pub async fn kill_tree(&mut self) -> io::Result<()> {
+        let _ = self.child.start_kill();
         let _ = self.owner.terminate_tree();
-        // Ensure the direct child handle is killed and reaped even if platform job assignment fell back.
-        let _ = self.child.kill().await;
         let _ = self.child.wait().await;
         self.release_tracking();
         Ok(())
@@ -261,8 +281,8 @@ impl Drop for ManagedChild {
     // Terminates any still-live owned tree on drop and unregisters from the global table.
     fn drop(&mut self) {
         if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.owner.terminate_tree();
             let _ = self.child.start_kill();
+            let _ = self.owner.terminate_tree();
         }
         self.release_tracking();
     }
@@ -273,7 +293,7 @@ pub fn reclaim_all_managed_processes() -> usize {
     let owners = {
         let mut registry = global_registry()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("process registry lock poisoned");
         registry.snapshot_live()
     };
     let mut reclaimed = 0usize;
@@ -302,7 +322,7 @@ pub fn is_pamu_owned_pid(pid: u32) -> bool {
     let owners = {
         let mut registry = global_registry()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("process registry lock poisoned");
         registry.snapshot_live()
     };
     owners
@@ -312,9 +332,9 @@ pub fn is_pamu_owned_pid(pid: u32) -> bool {
 
 #[cfg(windows)]
 mod platform {
-    use std::{ffi::c_void, mem::size_of, ptr, sync::Mutex};
+    use std::{ffi::c_void, mem::size_of, os::windows::io::AsRawHandle, ptr, sync::Mutex};
 
-    use tokio::process::{Child, Command};
+    use process_wrap::tokio::ChildWrapper;
     use windows_sys::Win32::{
         Foundation::{
             CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED, GetLastError,
@@ -363,9 +383,6 @@ mod platform {
         handle: Mutex<Option<WindowsHandle>>,
     }
 
-    // Configures Windows child spawns; Job Object assignment happens right after spawn on the live handle.
-    pub(super) fn prepare_command(_command: &mut Command) {}
-
     // Checks whether an OS process with the given PID is currently alive on Windows.
     pub(super) fn is_process_alive(pid: u32) -> bool {
         if pid == 0 {
@@ -386,22 +403,23 @@ mod platform {
 
     impl PlatformOwner {
         // Binds the newly spawned child to a KILL_ON_JOB_CLOSE Job Object, falling back to a duplicated process handle.
-        pub(super) fn attach(child: &Child) -> Self {
+        pub(super) fn attach(child: &dyn ChildWrapper) -> Self {
             let pid = child.id();
-            let Some(raw_process) = child.raw_handle() else {
+            let Some(raw_handle) = child.process_handle().map(|handle| handle.as_raw_handle())
+            else {
                 return Self {
                     pid,
                     handle: Mutex::new(None),
                 };
             };
-            if let Some(job) = create_and_assign_job(raw_process as HANDLE) {
+            if let Some(job) = create_and_assign_job(raw_handle as HANDLE) {
                 return Self {
                     pid,
                     handle: Mutex::new(Some(WindowsHandle::Job(job))),
                 };
             }
             let fallback =
-                duplicate_process_handle(raw_process as HANDLE).map(WindowsHandle::Process);
+                duplicate_process_handle(raw_handle as HANDLE).map(WindowsHandle::Process);
             Self {
                 pid,
                 handle: Mutex::new(fallback),
@@ -436,10 +454,7 @@ mod platform {
             if self.pid == Some(pid) {
                 return true;
             }
-            let guard = self
-                .handle
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.handle.lock().expect("platform handle lock poisoned");
             let Some(WindowsHandle::Job(job)) = guard.as_ref() else {
                 return false;
             };
@@ -463,10 +478,7 @@ mod platform {
 
         // Terminates every process in the verified Job Object tree, or the verified child process handle on fallback.
         pub(super) fn terminate_tree(&self) -> bool {
-            let guard = self
-                .handle
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.handle.lock().expect("platform handle lock poisoned");
             match guard.as_ref() {
                 // SAFETY: `job.0` is an active Job Object handle protected by `self.handle`.
                 Some(WindowsHandle::Job(job)) => unsafe { TerminateJobObject(job.0, 1) != 0 },
@@ -539,16 +551,11 @@ mod platform {
 mod platform {
     use std::io;
 
-    use tokio::process::{Child, Command};
+    use process_wrap::tokio::ChildWrapper;
 
     /// Unix ownership handle backed by the child's isolated process group ID (`pgid == pid`).
     pub(crate) struct PlatformOwner {
         pgid: Option<libc::pid_t>,
-    }
-
-    // Places the child into its own process group so tree termination only affects Pamu descendants.
-    pub(super) fn prepare_command(command: &mut Command) {
-        command.process_group(0);
     }
 
     // Checks whether an OS process with the given PID is currently alive on Unix.
@@ -568,7 +575,7 @@ mod platform {
 
     impl PlatformOwner {
         // Records the child's process group identifier while the `Child` handle remains unreaped.
-        pub(super) fn attach(child: &Child) -> Self {
+        pub(super) fn attach(child: &dyn ChildWrapper) -> Self {
             let pgid = child
                 .id()
                 .and_then(|pid| libc::pid_t::try_from(pid).ok())
@@ -629,4 +636,3 @@ mod platform {
 }
 
 pub(crate) use platform::PlatformOwner;
-use platform::prepare_command;

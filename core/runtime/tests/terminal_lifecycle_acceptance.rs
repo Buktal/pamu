@@ -9,6 +9,7 @@
 //!    proving concurrent Agent conversation timeline projection events remain completely unblocked.
 //! 4. Host 15-second exit watchdog reclamation (`reclaim_all_managed_processes`) killing live PTY
 //!    shells and grandchildren with zero orphans even if `services.runtime.shutdown()` is bypassed.
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

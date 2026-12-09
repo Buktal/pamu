@@ -30,19 +30,13 @@ pub struct StartupRecoverySlot(Mutex<Option<StartupRecoveryState>>);
 impl StartupRecoverySlot {
     /// Records the active startup recovery context before opening the recovery WebView.
     pub fn set(&self, state: StartupRecoveryState) {
-        let mut guard = self
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.0.lock().expect("lock poisoned");
         *guard = Some(state);
     }
 
     /// Returns a cloned snapshot of the active startup recovery context, if any.
     pub fn get(&self) -> Option<StartupRecoveryState> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.0.lock().expect("lock poisoned").clone()
     }
 }
 

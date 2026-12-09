@@ -1,4 +1,5 @@
 //! Unit tests for OpenCode 2.x child session (`parentID`) subagent projection and interaction attribution.
+#![allow(clippy::disallowed_methods)]
 
 use pamu_provider_api::{ProviderEvent, SubagentItemKind, SubagentStatus, ToolCallStatus};
 use serde_json::json;

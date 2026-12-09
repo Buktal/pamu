@@ -117,19 +117,13 @@ impl ExternalMcpRouter {
 
     /// Replaces the `ExternalMcpResolver` used for in-memory secret hydration and redaction.
     pub fn set_resolver(&self, resolver: Arc<dyn ExternalMcpResolver>) {
-        let mut guard = self
-            .resolver
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.resolver.write().expect("lock poisoned");
         *guard = resolver;
     }
 
     /// Returns a cloned handle to the current `ExternalMcpResolver`.
     pub fn resolver(&self) -> Arc<dyn ExternalMcpResolver> {
-        self.resolver
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.resolver.read().expect("lock poisoned").clone()
     }
 
     /// Ensures the loopback `127.0.0.1` Streamable HTTP server is bound and returns its `/mcp` URL.
@@ -159,10 +153,7 @@ impl ExternalMcpRouter {
     ) -> Result<Option<InjectedMcpRouterEndpoint>, String> {
         if allowed_servers.is_empty() {
             if let Some(tid) = thread_id {
-                let mut sessions = self
-                    .sessions
-                    .write()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut sessions = self.sessions.write().expect("lock poisoned");
                 sessions.retain(|_, b| b.thread_id != Some(tid));
             }
             return Ok(None);
@@ -174,10 +165,7 @@ impl ExternalMcpRouter {
         }
 
         let token = {
-            let mut sessions = self
-                .sessions
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut sessions = self.sessions.write().expect("lock poisoned");
             let reusable_token = thread_id.and_then(|tid| {
                 sessions
                     .iter()
@@ -247,10 +235,7 @@ impl ExternalMcpRouter {
     pub async fn revoke_workspace_servers(&self, workspace_id: Uuid, item_key: Option<&str>) {
         let target_server_id = item_key.map(|k| format!("workspace:{k}"));
         {
-            let mut sessions = self
-                .sessions
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut sessions = self.sessions.write().expect("lock poisoned");
             for (token, binding) in sessions.iter_mut() {
                 if binding.workspace_id != Some(workspace_id) {
                     continue;
@@ -283,10 +268,7 @@ impl ExternalMcpRouter {
     pub async fn disable_server(&self, workspace_id: Option<Uuid>, server_id: &str) {
         let workspace_prefixed = format!("workspace:{server_id}");
         {
-            let mut sessions = self
-                .sessions
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut sessions = self.sessions.write().expect("lock poisoned");
             for (token, binding) in sessions.iter_mut() {
                 if let Some(ws_id) = workspace_id
                     && binding.workspace_id != Some(ws_id)
@@ -552,10 +534,7 @@ impl ExternalMcpRouter {
     /// Shuts down the loopback server, revokes all sessions, and terminates all upstream trees.
     pub async fn shutdown(&self) {
         {
-            let mut sessions = self
-                .sessions
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut sessions = self.sessions.write().expect("lock poisoned");
             sessions.clear();
         }
         if let Some(server) = self.server.lock().await.take() {
@@ -653,10 +632,7 @@ impl ExternalMcpRouter {
         workspace_only: bool,
     ) {
         let still_referenced: HashSet<UpstreamPoolKey> = {
-            let sessions = self
-                .sessions
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let sessions = self.sessions.read().expect("lock poisoned");
             let mut set = HashSet::new();
             for binding in sessions.values() {
                 if binding.revoked {
@@ -723,7 +699,7 @@ impl ExternalMcpExitSummaryProvider for ExternalMcpRouter {
         let mut items: Vec<_> = self
             .in_flight_calls
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .values()
             .cloned()
             .collect();

@@ -195,24 +195,7 @@ pub fn link_user_skills_into_profile(
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let abs_target =
-            std::path::absolute(user_skills_dir).unwrap_or_else(|_| user_skills_dir.to_path_buf());
-        let status = std::process::Command::new("cmd")
-            .creation_flags(util::WINDOWS_CREATE_NO_WINDOW)
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                &link.to_string_lossy(),
-                &abs_target.to_string_lossy(),
-            ])
-            .status()
-            .map_err(|err| format!("无法调用 mklink /J：{err}"))?;
-        if !status.success() {
-            return Err(format!("mklink /J 失败（{status}）"));
-        }
-        Ok(())
+        pamu_adapter_support::process::create_windows_junction(&link, user_skills_dir)
     }
 }
 

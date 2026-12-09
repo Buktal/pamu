@@ -17,6 +17,7 @@ use pamu_agent_runtime::{
     model::{ActiveInstallerTaskSummary, RuntimeExitSummary, UnsavedFileBufferSummary},
 };
 use tauri::{AppHandle, Emitter, Manager};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
     run_marker::RunMarker,
@@ -84,6 +85,8 @@ pub struct ExitCoordinator {
     phase: AtomicU8,
     host_settled: AtomicBool,
     unsaved_files: Mutex<Vec<UnsavedFileBufferSummary>>,
+    shutdown_token: CancellationToken,
+    background_tasks: TaskTracker,
 }
 
 /// Normalizes an optional execution root key or worktree path into a deterministic deduplication key.
@@ -168,7 +171,7 @@ impl ExitCoordinator {
         let mut guard = self
             .unsaved_files
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("unsaved files lock poisoned");
         *guard = bounded;
     }
 
@@ -176,7 +179,7 @@ impl ExitCoordinator {
     pub fn unsaved_files(&self) -> Vec<UnsavedFileBufferSummary> {
         self.unsaved_files
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("unsaved files lock poisoned")
             .clone()
     }
 
@@ -190,7 +193,7 @@ impl ExitCoordinator {
         let wanted = normalize_execution_root_dedup_key(Some(execution_root_key), None);
         self.unsaved_files
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("unsaved files lock poisoned")
             .iter()
             .filter(|item| {
                 item.workspace_id == workspace_id
@@ -344,6 +347,27 @@ impl ExitCoordinator {
     pub fn is_ready_to_exit(&self) -> bool {
         self.phase.load(Ordering::Acquire) == PHASE_READY_TO_EXIT
     }
+
+    /// Returns the shared cancellation token triggered once host shutdown begins.
+    pub fn shutdown_token(&self) -> CancellationToken {
+        self.shutdown_token.clone()
+    }
+
+    /// Spawns a lifecycle background task tracked until shutdown cancellation and bounded drain.
+    pub fn track_background_task<F>(&self, future: F)
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let tracked = self.background_tasks.track_future(future);
+        tauri::async_runtime::spawn(tracked);
+    }
+
+    /// Cancels all tracked lifecycle tasks and waits up to `budget` for them to exit cleanly.
+    pub(crate) async fn cancel_and_drain_background_tasks(&self, budget: Duration) {
+        self.shutdown_token.cancel();
+        self.background_tasks.close();
+        let _ = tokio::time::timeout(budget, self.background_tasks.wait()).await;
+    }
 }
 
 /// Marks the coordinator ready for immediate exit before fatal startup/UI termination.
@@ -404,24 +428,31 @@ pub fn execute_shutdown(app: AppHandle) {
     diagnostics::info(stage::EXIT, "开始执行安全退出");
     let _ = app.emit_to(MAIN_WINDOW, EXIT_SETTLING_EVENT, ());
 
-    // Hard 15-second OS watchdog prevents any hung thread or WebView from trapping the desktop process.
-    std::thread::spawn(|| {
-        std::thread::sleep(EXIT_TOTAL_BUDGET);
-        let reclaimed = pamu_adapters::reclaim_managed_processes();
-        diagnostics::failure(
-            stage::EXIT,
-            if reclaimed > 0 {
-                "退出总预算到期，已强制回收残留子进程"
-            } else {
-                "退出总预算到期，强制结束宿主进程"
-            },
-        );
-        log::logger().flush();
-        std::process::exit(0);
+    let settled = CancellationToken::new();
+    let watchdog_settled = settled.clone();
+    // Bounded async failsafe prevents hung threads or WebViews from trapping the desktop process.
+    tauri::async_runtime::spawn(async move {
+        tokio::select! {
+            _ = watchdog_settled.cancelled() => {}
+            _ = tokio::time::sleep(EXIT_TOTAL_BUDGET) => {
+                let reclaimed = pamu_adapters::reclaim_managed_processes();
+                diagnostics::failure(
+                    stage::EXIT,
+                    if reclaimed > 0 {
+                        "退出总预算到期，已强制回收残留子进程"
+                    } else {
+                        "退出总预算到期，强制结束宿主进程"
+                    },
+                );
+                log::logger().flush();
+                std::process::exit(0);
+            }
+        }
     });
 
     tauri::async_runtime::spawn(async move {
         settle_host_resources_bounded(&app, EXIT_TOTAL_BUDGET).await;
+        settled.cancel();
 
         app.state::<ExitCoordinator>().mark_ready_to_exit();
         diagnostics::info(stage::EXIT, "安全退出结算完成");
@@ -482,6 +513,11 @@ pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
     }
     if let Some(watcher) = app.try_state::<CodexAuthWatcher>() {
         watcher.stop();
+    }
+    if let Some(coordinator) = app.try_state::<ExitCoordinator>() {
+        coordinator
+            .cancel_and_drain_background_tasks(Duration::from_secs(2))
+            .await;
     }
 
     if let Some(installer) = app.try_state::<InstallerManager>() {

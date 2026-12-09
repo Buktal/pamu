@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::process::ManagedChild;
+use pamu_adapter_support::process::{ManagedChild, command as build_tokio_process_command};
 use pamu_provider_api::util::{find_executable_in_path, strip_outer_quotes};
 use serde::Deserialize;
 use tokio::{
@@ -209,7 +209,7 @@ fn fallback_gh_paths() -> Vec<PathBuf> {
 
 /// Builds a non-interactive `gh` `Command` with prompt suppression and no console window on Windows.
 fn build_gh_command(binary: &Path, cwd: Option<&Path>, args: &[&str]) -> Command {
-    let mut command = Command::new(binary);
+    let mut command = build_tokio_process_command(binary);
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }
@@ -222,11 +222,6 @@ fn build_gh_command(binary: &Path, cwd: Option<&Path>, args: &[&str]) -> Command
         .env("NO_COLOR", "1")
         .env("CLICOLOR", "0")
         .args(args);
-
-    #[cfg(windows)]
-    {
-        command.creation_flags(pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW);
-    }
 
     command
 }

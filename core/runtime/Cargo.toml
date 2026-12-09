@@ -18,6 +18,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio-util = { workspace = true }
 ts-rs = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }

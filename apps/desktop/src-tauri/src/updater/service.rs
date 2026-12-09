@@ -287,15 +287,11 @@ impl UpdateService {
         let inner = Arc::clone(&self.inner);
         let on_progress: DownloadProgressCallback = Arc::new(move |downloaded, total| {
             let next = compute_download_progress(downloaded, total);
-            let mut last = progress_state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut last = progress_state.lock().expect("lock poisoned");
             if should_emit_progress(*last, next) {
                 *last = Some(next);
                 let snapshot = {
-                    let mut guard = inner
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut guard = inner.lock().expect("lock poisoned");
                     guard.state = on_download_progress(&guard.state, next);
                     guard.state.clone()
                 };
@@ -449,9 +445,7 @@ impl UpdateService {
 
     /// Acquires the internal runtime mutex, recovering cleanly from poison if another thread panicked.
     fn lock_inner(&self) -> std::sync::MutexGuard<'_, UpdateRuntimeData> {
-        self.inner
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.inner.lock().expect("lock poisoned")
     }
 
     /// Mutates runtime state atomically, broadcasts the updated snapshot, and returns it.

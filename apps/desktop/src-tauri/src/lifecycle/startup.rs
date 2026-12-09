@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 pub use super::recovery::StartupRecoverySlot;
 use super::{
-    exit,
+    exit::{self, ExitCoordinator},
     local_logs::{self, LocalLogs},
     recovery::{
         classify_host_io_open_failure, classify_runtime_open_failure,
@@ -361,11 +361,16 @@ fn create_main_window(
 
 /// Arms the 20-second first-render timeout that falls back to a native error dialog if the WebView stalls.
 pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(UI_TIMEOUT).await;
-        let host = app.clone();
-        let _ = app.run_on_main_thread(move || {
+    let coordinator = app.state::<ExitCoordinator>();
+    let shutdown = coordinator.shutdown_token();
+    let app_handle = app.clone();
+    coordinator.track_background_task(async move {
+        tokio::select! {
+            _ = shutdown.cancelled() => return,
+            _ = tokio::time::sleep(UI_TIMEOUT) => {}
+        }
+        let host = app_handle.clone();
+        let _ = app_handle.run_on_main_thread(move || {
             fail_startup(
                 &host,
                 FailureNotice {
@@ -381,17 +386,23 @@ pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
 /// Forwards runtime physical disk-full degradation status changes to the primary WebView.
 fn spawn_disk_full_forwarder(app: AppHandle, runtime: AgentRuntime) {
     let mut receiver = runtime.subscribe_disk_full();
-    tauri::async_runtime::spawn(async move {
+    let coordinator = app.state::<ExitCoordinator>();
+    let shutdown = coordinator.shutdown_token();
+    let host = app.clone();
+    coordinator.track_background_task(async move {
         loop {
-            match receiver.recv().await {
-                Ok(status) => {
-                    let _ = app.emit_to(MAIN_WINDOW, DISK_FULL_EVENT, status);
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                next = receiver.recv() => match next {
+                    Ok(status) => {
+                        let _ = host.emit_to(MAIN_WINDOW, DISK_FULL_EVENT, status);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        let status = runtime.disk_full_status();
+                        let _ = host.emit_to(MAIN_WINDOW, DISK_FULL_EVENT, status);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    let status = runtime.disk_full_status();
-                    let _ = app.emit_to(MAIN_WINDOW, DISK_FULL_EVENT, status);
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             }
         }
     });
@@ -400,18 +411,49 @@ fn spawn_disk_full_forwarder(app: AppHandle, runtime: AgentRuntime) {
 /// Forwards runtime storage quota status transitions to the primary WebView.
 fn spawn_storage_quota_forwarder(app: AppHandle, runtime: AgentRuntime) {
     let mut receiver = runtime.subscribe_storage_quota();
-    tauri::async_runtime::spawn(async move {
+    let coordinator = app.state::<ExitCoordinator>();
+    let shutdown = coordinator.shutdown_token();
+    let host = app.clone();
+    coordinator.track_background_task(async move {
         loop {
-            match receiver.recv().await {
-                Ok(status) => {
-                    let _ = app.emit_to(MAIN_WINDOW, STORAGE_QUOTA_EVENT, status);
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    if let Ok(status) = runtime.storage_quota_status().await {
-                        let _ = app.emit_to(MAIN_WINDOW, STORAGE_QUOTA_EVENT, status);
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                next = receiver.recv() => match next {
+                    Ok(status) => {
+                        let _ = host.emit_to(MAIN_WINDOW, STORAGE_QUOTA_EVENT, status);
                     }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        if let Ok(status) = runtime.storage_quota_status().await {
+                            let _ = host.emit_to(MAIN_WINDOW, STORAGE_QUOTA_EVENT, status);
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
+/// Spawns a cancellable forwarder relaying broadcast events onto `event_name` for `MAIN_WINDOW`.
+fn spawn_broadcast_forwarder<T: serde::Serialize + Clone + Send + 'static>(
+    app: &AppHandle,
+    event_name: &'static str,
+    mut receiver: tokio::sync::broadcast::Receiver<T>,
+) {
+    let coordinator = app.state::<ExitCoordinator>();
+    let shutdown = coordinator.shutdown_token();
+    let host = app.clone();
+    coordinator.track_background_task(async move {
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                next = receiver.recv() => match next {
+                    Ok(event) => {
+                        let _ = host.emit_to(MAIN_WINDOW, event_name, event);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
             }
         }
     });
@@ -419,50 +461,25 @@ fn spawn_storage_quota_forwarder(app: AppHandle, runtime: AgentRuntime) {
 
 /// Forwards debounced expanded-directory filesystem change events to the primary WebView.
 fn spawn_workspace_dirs_forwarder(app: AppHandle, workspace_files: WorkspaceFilesService) {
-    let mut receiver = workspace_files.subscribe_directories_changed();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            match receiver.recv().await {
-                Ok(event) => {
-                    let _ = app.emit_to(MAIN_WINDOW, WORKSPACE_DIRS_CHANGED_EVENT, event);
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
+    spawn_broadcast_forwarder(
+        &app,
+        WORKSPACE_DIRS_CHANGED_EVENT,
+        workspace_files.subscribe_directories_changed(),
+    );
 }
 
 /// Forwards debounced Git metadata change notifications to the primary WebView.
 fn spawn_git_changed_forwarder(app: AppHandle, git: GitService) {
-    let mut receiver = git.subscribe_changed();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            match receiver.recv().await {
-                Ok(event) => {
-                    let _ = app.emit_to(MAIN_WINDOW, GIT_CHANGED_EVENT, event);
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
+    spawn_broadcast_forwarder(&app, GIT_CHANGED_EVENT, git.subscribe_changed());
 }
 
 /// Forwards live managed worktree creation progress and terminal outcomes to the primary WebView.
 fn spawn_worktree_creation_progress_forwarder(app: AppHandle, worktrees: ManagedWorktreeService) {
-    let mut receiver = worktrees.subscribe_creation_progress();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            match receiver.recv().await {
-                Ok(event) => {
-                    let _ = app.emit_to(MAIN_WINDOW, WORKTREE_CREATION_PROGRESS_EVENT, event);
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
+    spawn_broadcast_forwarder(
+        &app,
+        WORKTREE_CREATION_PROGRESS_EVENT,
+        worktrees.subscribe_creation_progress(),
+    );
 }
 
 /// Presents a last-resort native failure summary when an `AppHandle` could not be constructed.

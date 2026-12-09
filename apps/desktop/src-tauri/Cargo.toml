@@ -41,6 +41,7 @@ tauri-plugin-updater = { version = "2", default-features = false, features = ["n
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 zeroize = { workspace = true }
 

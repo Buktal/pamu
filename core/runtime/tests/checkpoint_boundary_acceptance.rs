@@ -17,6 +17,7 @@
 //! 5. Environment & concurrency isolation: non-Git directory (`non_git`), parallel managed
 //!    worktrees, `delete_thread` batch ref cleanup, and Windows Unicode paths / NTFS junction
 //!    & symlink safe deletion without ever following targets.
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

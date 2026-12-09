@@ -118,11 +118,7 @@ impl PricingCatalogService {
 
     /// Returns a snapshot of the current pricing sync status.
     pub fn status(&self) -> PricingSyncStatus {
-        self.state
-            .read()
-            .unwrap_or_else(|p| p.into_inner())
-            .status
-            .clone()
+        self.state.read().expect("lock poisoned").status.clone()
     }
 
     /// Returns whether `model_id` is absent from the loaded pricing catalog and a cooldown-gated
@@ -133,7 +129,7 @@ impl PricingCatalogService {
         model_id: &str,
         now_ms: i64,
     ) -> bool {
-        let guard = self.state.read().unwrap_or_else(|p| p.into_inner());
+        let guard = self.state.read().expect("lock poisoned");
         if lookup_model_pricing(&guard.models, provider, model_id).is_some() {
             return false;
         }
@@ -152,7 +148,7 @@ impl PricingCatalogService {
 
     /// Returns whether a query-path background refresh should run (honoring cooldown and 24h TTL).
     pub fn should_refresh_for_query(&self, has_unknown_turns: bool, now_ms: i64) -> bool {
-        let guard = self.state.read().unwrap_or_else(|p| p.into_inner());
+        let guard = self.state.read().expect("lock poisoned");
         if let Some(until) = guard.status.cooldown_until_ms
             && now_ms < until
         {
@@ -173,7 +169,7 @@ impl PricingCatalogService {
     pub async fn sync(&self, force: bool) -> PricingSyncStatus {
         let now_ms = now_epoch_millis();
         {
-            let guard = self.state.read().unwrap_or_else(|p| p.into_inner());
+            let guard = self.state.read().expect("lock poisoned");
             if !force {
                 if let Some(until) = guard.status.cooldown_until_ms
                     && now_ms < until
@@ -200,7 +196,7 @@ impl PricingCatalogService {
                 if let Ok(bytes) = serde_json::to_vec(&file_payload) {
                     let _ = atomic_write_pricing_cache(&self.cache_path, &bytes);
                 }
-                let mut guard = self.state.write().unwrap_or_else(|p| p.into_inner());
+                let mut guard = self.state.write().expect("lock poisoned");
                 guard.models = parsed_models;
                 guard.status = PricingSyncStatus {
                     synced_at_ms: Some(now_ms),
@@ -213,7 +209,7 @@ impl PricingCatalogService {
                 guard.status.clone()
             }
             Err(err) => {
-                let mut guard = self.state.write().unwrap_or_else(|p| p.into_inner());
+                let mut guard = self.state.write().expect("lock poisoned");
                 let has_cache = !guard.models.is_empty();
                 guard.status.using_cached_fallback = has_cache;
                 guard.status.cooldown_until_ms = Some(now_ms.saturating_add(self.cooldown_ms));
@@ -233,7 +229,7 @@ impl PricingResolver for PricingCatalogService {
         tokens: &UsageTokenBuckets,
         provider_reported_cost_usd: Option<f64>,
     ) -> ResolvedRecordCost {
-        let guard = self.state.read().unwrap_or_else(|p| p.into_inner());
+        let guard = self.state.read().expect("lock poisoned");
         let catalog_entry = model_id
             .map(str::trim)
             .filter(|m| !m.is_empty())

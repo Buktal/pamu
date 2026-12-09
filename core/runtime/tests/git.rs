@@ -1,6 +1,7 @@
 //! Black-box integration tests for Pamu's local Git CLI service, 8 MiB diff cap,
 //! mixed staged/unstaged commit semantics, branch conflict diagnostics, Write Lease
 //! mutual exclusion, and debounced `.git` metadata watcher.
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

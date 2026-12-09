@@ -219,10 +219,7 @@ impl PullRequestService {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
-            let mut cache = inner
-                .cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut cache = inner.cache.lock().expect("lock poisoned");
             for raw_url in &targets.remote_urls {
                 if let Some(repo) = parse_remote_repository(raw_url) {
                     for branch in &targets.branches {
@@ -238,7 +235,7 @@ impl PullRequestService {
         self.inner
             .cache
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .invalidate(host, repository_key, branch);
     }
 
@@ -310,7 +307,7 @@ impl PullRequestService {
                     .inner
                     .cache
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .expect("lock poisoned")
                     .record_failure(lookup.key, reason, message, lookup.now_ms);
                 status.retry_after_ms = Some(backoff_ms);
                 return Ok(status);
@@ -441,7 +438,7 @@ impl PullRequestService {
             .inner
             .cache
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .lookup(&lookup.key, lookup.now_ms);
         match entry {
             PullRequestCacheLookup::Hit(snapshot) => {
@@ -482,7 +479,7 @@ impl PullRequestService {
                 self.inner
                     .cache
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .expect("lock poisoned")
                     .record_success(lookup.key.clone(), snapshot.clone(), lookup.now_ms);
                 if let (Some(thread_id), Some(pr)) = (lookup.thread_id, snapshot.as_ref()) {
                     self.sync_thread_link_best_effort(ThreadLinkSync {
@@ -502,7 +499,7 @@ impl PullRequestService {
                     .inner
                     .cache
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .expect("lock poisoned")
                     .record_failure(lookup.key.clone(), reason, message.clone(), lookup.now_ms);
                 lookup.unavailable_status(reason, message, false, Some(backoff_ms))
             }

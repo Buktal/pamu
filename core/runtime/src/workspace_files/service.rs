@@ -89,9 +89,7 @@ impl WorkspaceFilesService {
     ) -> Result<WorkspaceFileSearchResponse, RuntimeError> {
         let index = self.inner.index.clone();
         tokio::task::spawn_blocking(move || {
-            let mut guard = index
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = index.lock().expect("lock poisoned");
             guard.search(&workspace_path, &query, force_rescan, limit)
         })
         .await
@@ -198,9 +196,7 @@ impl WorkspaceFilesService {
         let execution_root = resolved.execution_path;
         let file_lock = self.acquire_file_lock(&execution_root, &request.relative_path);
         tokio::task::spawn_blocking(move || {
-            let _guard = file_lock
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _guard = file_lock.lock().expect("lock poisoned");
             write_workspace_file(&execution_root, &request)
         })
         .await
@@ -246,9 +242,7 @@ impl WorkspaceFilesService {
         };
         let watcher = self.inner.dir_watcher.clone();
         tokio::task::spawn_blocking(move || {
-            let mut guard = watcher
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = watcher.lock().expect("lock poisoned");
             guard.sync_watches_for_root(resolved, &relative_dirs)?;
             Ok(())
         })
@@ -276,11 +270,7 @@ impl WorkspaceFilesService {
             .map(|clean| workspace_root.join(clean))
             .unwrap_or_else(|| workspace_root.join(relative_path.trim().replace('\\', "/")));
         let key = normalize_identity_key(&normalized_path.to_string_lossy());
-        let mut table = self
-            .inner
-            .file_locks
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut table = self.inner.file_locks.lock().expect("lock poisoned");
         table.retain(|_, weak| weak.strong_count() > 0);
         if let Some(existing) = table.get(&key).and_then(Weak::upgrade) {
             return existing;

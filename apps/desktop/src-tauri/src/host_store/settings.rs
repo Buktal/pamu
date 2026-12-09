@@ -205,10 +205,7 @@ impl SettingsStore {
 
     /// Returns a snapshot of the current desktop settings.
     pub fn current(&self) -> DesktopSettings {
-        self.current
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.current.lock().expect("lock poisoned").clone()
     }
 
     /// Validates an update, persists it atomically, and commits it to memory only on success.
@@ -231,10 +228,7 @@ impl SettingsStore {
     where
         E: From<SettingsError>,
     {
-        let mut guard = self
-            .current
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.current.lock().expect("lock poisoned");
         let mut next = guard.clone();
         let output = mutate(&mut next)?;
         next.version = CURRENT_SETTINGS_VERSION;

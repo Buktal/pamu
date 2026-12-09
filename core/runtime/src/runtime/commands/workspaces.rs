@@ -112,7 +112,7 @@ impl AgentRuntime {
         self.inner
             .instance_probes
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .insert(instance_key, cached_probe);
         Ok(status)
     }

@@ -2,6 +2,7 @@
 //! zero-mutation hidden ref capture, `.gitignore` & uncommitted nested repo handling,
 //! `HEAD` reflog attribution filtering, bounded 8 MiB diff truncation,
 //! scratch capture index LRU/TTL eviction, and atomic batch ref deletion.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     fs,

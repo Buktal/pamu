@@ -43,18 +43,15 @@ impl InFlightMcpCallGuard {
         tool_name: &str,
     ) -> Self {
         let call_id = Uuid::new_v4().to_string();
-        registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(
-                call_id.clone(),
-                ActiveMcpToolCallSummary {
-                    call_id: call_id.clone(),
-                    server_id: server_id.to_string(),
-                    server_name: server_name.to_string(),
-                    tool_name: tool_name.to_string(),
-                },
-            );
+        registry.lock().expect("lock poisoned").insert(
+            call_id.clone(),
+            ActiveMcpToolCallSummary {
+                call_id: call_id.clone(),
+                server_id: server_id.to_string(),
+                server_name: server_name.to_string(),
+                tool_name: tool_name.to_string(),
+            },
+        );
         Self { registry, call_id }
     }
 }
@@ -64,7 +61,7 @@ impl Drop for InFlightMcpCallGuard {
     fn drop(&mut self) {
         self.registry
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(&self.call_id);
     }
 }
@@ -175,10 +172,7 @@ impl ExternalMcpRouter {
     /// Aggregates `tools/list` across all currently authorized & enabled servers for `bearer_token`.
     async fn handle_downstream_tools_list(&self, bearer_token: &str, req_id: Value) -> Value {
         let snapshot = {
-            let sessions = self
-                .sessions
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let sessions = self.sessions.read().expect("lock poisoned");
             sessions.get(bearer_token).filter(|b| !b.revoked).map(|b| {
                 (
                     b.execution_root.clone(),
@@ -243,10 +237,7 @@ impl ExternalMcpRouter {
         };
 
         let target = {
-            let sessions = self
-                .sessions
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let sessions = self.sessions.read().expect("lock poisoned");
             sessions
                 .get(bearer_token)
                 .filter(|b| !b.revoked)
@@ -284,10 +275,7 @@ impl ExternalMcpRouter {
 
         // Re-check revocation one more time right before invoking upstream tool!
         let still_allowed = {
-            let sessions = self
-                .sessions
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let sessions = self.sessions.read().expect("lock poisoned");
             sessions
                 .get(bearer_token)
                 .is_some_and(|b| !b.revoked && b.servers.contains_key(&srv.server_id))
@@ -329,10 +317,7 @@ impl ExternalMcpRouter {
 impl DownstreamRpcHandler for ExternalMcpRouter {
     /// Validates `bearer_token` in constant time against active non-revoked sessions.
     fn is_valid_token(&self, bearer_token: &str) -> bool {
-        let sessions = self
-            .sessions
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let sessions = self.sessions.read().expect("lock poisoned");
         sessions
             .iter()
             .any(|(tok, binding)| !binding.revoked && constant_time_eq(tok, bearer_token))

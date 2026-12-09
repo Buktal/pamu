@@ -406,7 +406,7 @@ impl AgentRuntime {
             .inner
             .external_mcp_resolver
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = resolver;
+            .expect("lock poisoned") = resolver;
     }
 
     /// Returns the runtime-owned unified external MCP router handle.
@@ -427,7 +427,7 @@ impl AgentRuntime {
         self.inner
             .external_mcp_resolver
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone()
     }
 
@@ -440,7 +440,7 @@ impl AgentRuntime {
             .inner
             .external_mcp_exit_provider
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(provider);
+            .expect("lock poisoned") = Some(provider);
     }
 
     /// Installs a dynamic provider supplying the current deduplicated managed worktree root directories.
@@ -452,7 +452,7 @@ impl AgentRuntime {
             .inner
             .worktree_roots_provider
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = provider;
+            .expect("lock poisoned") = provider;
     }
 
     /// Returns the currently recognized managed worktree root directories from the active provider.
@@ -460,7 +460,7 @@ impl AgentRuntime {
         self.inner
             .worktree_roots_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .managed_worktree_roots()
     }
 
@@ -469,7 +469,7 @@ impl AgentRuntime {
         self.inner
             .worktree_roots_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .active_worktree_root()
     }
 
@@ -482,7 +482,7 @@ impl AgentRuntime {
             .inner
             .worktree_removal_gate
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = gate;
+            .expect("lock poisoned") = gate;
     }
 
     /// Returns a cloned handle to the active synchronous worktree removal gate.
@@ -492,7 +492,7 @@ impl AgentRuntime {
         self.inner
             .worktree_removal_gate
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone()
     }
 
@@ -505,7 +505,7 @@ impl AgentRuntime {
             .inner
             .worktree_exit_provider
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(provider);
+            .expect("lock poisoned") = Some(provider);
     }
 
     /// Rejects mutating operations if runtime shutdown has begun.
@@ -572,7 +572,7 @@ impl AgentRuntime {
         self.inner
             .last_disk_full
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone()
     }
 
@@ -597,11 +597,7 @@ impl AgentRuntime {
             available_bytes: available,
             detected_at_ms: Some(crate::support::now_epoch_millis()),
         };
-        *self
-            .inner
-            .last_disk_full
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = status.clone();
+        *self.inner.last_disk_full.write().expect("lock poisoned") = status.clone();
         let _ = self.inner.disk_full_events.send(status);
         true
     }
@@ -609,11 +605,7 @@ impl AgentRuntime {
     /// Re-checks disk availability and clears the runtime disk-full degradation state when space is available.
     pub fn clear_disk_full_status(&self) -> crate::storage::RuntimeDiskFullStatus {
         let status = crate::storage::RuntimeDiskFullStatus::default();
-        *self
-            .inner
-            .last_disk_full
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = status.clone();
+        *self.inner.last_disk_full.write().expect("lock poisoned") = status.clone();
         let _ = self.inner.disk_full_events.send(status.clone());
         status
     }
@@ -635,7 +627,7 @@ impl AgentRuntime {
         state.store.export_snapshot(target_path)
     }
 
-    /// Releases OS handles to `agent.sqlite3` and `agent.lock` after shutdown by swapping in a
+    /// Releases OS handles to `agent.sqlite3` after shutdown by swapping in a
     /// dormant in-memory store, enabling Windows-safe cold database replacement and cleanup.
     pub async fn release_storage_handles(&self) -> Result<(), RuntimeError> {
         let mut state = self.inner.state.lock().await;

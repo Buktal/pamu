@@ -151,7 +151,7 @@ impl SubscriberHub {
         let notify = Arc::clone(&queue.notify);
         self.queues
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .insert(subscription_id, queue);
         TerminalSubscription {
             subscription_id,
@@ -166,7 +166,7 @@ impl SubscriberHub {
         let removed = self
             .queues
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(&subscription_id);
         if let Some(queue) = removed {
             queue.notify.notify_one();
@@ -175,10 +175,7 @@ impl SubscriberHub {
 
     /// Publishes one event to every currently attached subscriber without blocking.
     pub(crate) fn publish(&self, event: TerminalStreamEvent) {
-        let mut queues = self
-            .queues
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut queues = self.queues.lock().expect("lock poisoned");
         for queue in queues.values_mut() {
             queue.push(event.clone());
         }
@@ -205,11 +202,7 @@ impl TerminalSubscription {
         loop {
             let notified = self.notify.notified();
             {
-                let mut queues = self
-                    .hub
-                    .queues
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut queues = self.hub.queues.lock().expect("lock poisoned");
                 let queue = queues.get_mut(&self.subscription_id)?;
                 if let Some(event) = queue.pop() {
                     return Some(event);
@@ -228,11 +221,7 @@ impl TerminalSubscription {
         loop {
             let notified = self.notify.notified();
             {
-                let mut queues = self
-                    .hub
-                    .queues
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut queues = self.hub.queues.lock().expect("lock poisoned");
                 let queue = queues.get_mut(&self.subscription_id)?;
                 if let Some(event) = queue.pop_control() {
                     return Some(event);

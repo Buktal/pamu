@@ -103,11 +103,7 @@ impl Drop for ActiveRestoreGuard {
     /// Removes the restore entry and notifies shutdown drain waiters when all restores settle.
     fn drop(&mut self) {
         let empty = {
-            let mut guard = self
-                .registry
-                .entries
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.registry.entries.lock().expect("lock poisoned");
             guard.remove(&self.tx_id);
             guard.is_empty()
         };
@@ -123,10 +119,7 @@ impl ActiveRestoreRegistry {
         self: &Arc<Self>,
         entry: ActiveRestoreEntry,
     ) -> Result<ActiveRestoreGuard, RuntimeError> {
-        let mut guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.entries.lock().expect("lock poisoned");
         let conflict = guard.values().any(|existing| {
             existing.thread_id == entry.thread_id
                 || roots_overlap(&existing.execution_root_key, &entry.execution_root_key)
@@ -144,10 +137,7 @@ impl ActiveRestoreRegistry {
 
     /// Returns whether any active restore currently targets `thread_id` or overlaps `root_key`.
     pub(super) fn has_active_for(&self, thread_id: Uuid, root_key: &str) -> bool {
-        let guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.entries.lock().expect("lock poisoned");
         guard.values().any(|entry| {
             entry.thread_id == thread_id || roots_overlap(&entry.execution_root_key, root_key)
         })
@@ -156,10 +146,7 @@ impl ActiveRestoreRegistry {
     /// Returns whether any active restore currently overlaps `root_key`.
     pub(super) fn has_active_for_root(&self, root_key: &str) -> bool {
         let normalized = normalize_identity_key(root_key);
-        let guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.entries.lock().expect("lock poisoned");
         guard
             .values()
             .any(|entry| roots_overlap(&entry.execution_root_key, &normalized))
@@ -170,10 +157,7 @@ impl ActiveRestoreRegistry {
         &self,
         title_lookup: impl Fn(Uuid) -> Option<String>,
     ) -> Vec<ActiveCheckpointRestoreSummary> {
-        let guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.entries.lock().expect("lock poisoned");
         let mut out: Vec<ActiveCheckpointRestoreSummary> = guard
             .values()
             .map(|entry| ActiveCheckpointRestoreSummary {
@@ -195,10 +179,7 @@ impl ActiveRestoreRegistry {
             loop {
                 let notified = self.drained.notified();
                 {
-                    let guard = self
-                        .entries
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let guard = self.entries.lock().expect("lock poisoned");
                     if guard.is_empty() {
                         return;
                     }
@@ -372,7 +353,7 @@ impl CheckpointLifecycleHook for ServiceLifecycleHook {
         inner
             .consecutive_timeouts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .get(&key)
             .copied()
             .unwrap_or(0)
@@ -418,11 +399,7 @@ impl CheckpointService {
     /// Installs a test-only fault hook invoked after restore writes and before verification/commit.
     #[cfg(test)]
     pub(crate) fn set_restore_fault_hook(&self, hook: Option<RestoreFaultHook>) {
-        *self
-            .inner
-            .restore_fault_hook
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+        *self.inner.restore_fault_hook.lock().expect("lock poisoned") = hook;
     }
 
     /// Returns a weak exit-summary provider reporting in-flight restores to `AgentRuntime::exit_summary`.

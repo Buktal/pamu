@@ -139,7 +139,7 @@ async fn resolve_runtime_execution_root(
     let managed_roots = inner
         .worktree_roots_provider
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .expect("lock poisoned")
         .managed_worktree_roots();
     tokio::task::spawn_blocking(move || {
         resolve_validated_execution_root(
@@ -298,7 +298,7 @@ impl AgentRuntime {
         self.inner
             .lifecycle_hooks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .push_shutdown(hook);
     }
 
@@ -307,7 +307,7 @@ impl AgentRuntime {
         self.inner
             .lifecycle_hooks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .push_workspace_removed(hook);
     }
 
@@ -317,7 +317,7 @@ impl AgentRuntime {
             .inner
             .lifecycle_hooks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .snapshot_shutdown();
         for hook in hooks {
             hook().await;
@@ -330,7 +330,7 @@ impl AgentRuntime {
             .inner
             .lifecycle_hooks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .snapshot_workspace_removed();
         for hook in hooks {
             hook(workspace_id).await;
@@ -346,7 +346,7 @@ impl AgentRuntime {
             .inner
             .checkpoint_exit_provider
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(provider);
+            .expect("lock poisoned") = Some(provider);
     }
 
     /// Installs the weak provider supplying active remote Git delivery summaries to `exit_summary()`.
@@ -358,7 +358,7 @@ impl AgentRuntime {
             .inner
             .git_delivery_exit_provider
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(provider);
+            .expect("lock poisoned") = Some(provider);
     }
 
     /// Installs the weak provider supplying in-flight local Git write summaries to `exit_summary()`.
@@ -370,7 +370,7 @@ impl AgentRuntime {
             .inner
             .local_git_write_exit_provider
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(provider);
+            .expect("lock poisoned") = Some(provider);
     }
 
     /// Installs the weak provider supplying running terminal session summaries to `exit_summary()`.
@@ -382,7 +382,7 @@ impl AgentRuntime {
             .inner
             .terminal_exit_provider
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(provider);
+            .expect("lock poisoned") = Some(provider);
     }
 
     /// Upserts one persisted thread-to-pull-request link for a visible local thread.
@@ -428,11 +428,7 @@ impl AgentRuntime {
 
     /// Installs the weak checkpoint lifecycle hook invoked at turn boundaries and thread/workspace deletions.
     pub(crate) fn set_checkpoint_lifecycle_hook(&self, hook: Arc<dyn CheckpointLifecycleHook>) {
-        *self
-            .inner
-            .checkpoint_hook
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(hook);
+        *self.inner.checkpoint_hook.write().expect("lock poisoned") = Some(hook);
     }
 
     /// Clones the currently installed checkpoint lifecycle hook, if any.
@@ -442,7 +438,7 @@ impl AgentRuntime {
         self.inner
             .checkpoint_hook
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone()
     }
 

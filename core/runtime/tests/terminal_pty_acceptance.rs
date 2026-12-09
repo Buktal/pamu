@@ -3,6 +3,7 @@
 //! invalid/out-of-boundary cwd rejection, write-lease non-blocking, 4/workspace & 8/global caps,
 //! exact 10,000-line / 4 MiB scrollback eviction safety, 256 KiB slow-subscriber resync under real
 //! PTY flood, and OS process-tree zero-orphan reclamation on stop, close, and `shutdown_all`.
+#![allow(clippy::disallowed_methods)]
 
 use std::{fs, path::Path, sync::Arc, time::Duration};
 

@@ -14,6 +14,8 @@ use std::{
     time::Duration,
 };
 
+use pamu_adapter_support::process::{StdManagedChild, spawn_std_wrapped, std_command};
+
 use pamu_provider_api::util::{
     find_executable_in_path, is_within_canonical_root, strip_outer_quotes,
 };
@@ -178,10 +180,7 @@ impl GitCli {
     /// Invalidates cached repository geometries matching `repo_root` so subsequent status checks refresh cleanly.
     pub(crate) fn invalidate_repo_cache(&self, repo_root: &Path) {
         let canonical = dunce::canonicalize(repo_root).unwrap_or_else(|_| repo_root.to_path_buf());
-        let mut cache = self
-            .repo_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut cache = self.repo_cache.lock().expect("lock poisoned");
         let matching_keys: Vec<PathBuf> = cache
             .entries
             .iter()
@@ -215,7 +214,7 @@ impl GitCli {
         let cached = self
             .repo_cache
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .get(&canonical_ws);
         if let Some(repo) = cached {
             if is_cached_repository_valid(&canonical_ws, &repo) {
@@ -223,7 +222,7 @@ impl GitCli {
             }
             self.repo_cache
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .expect("lock poisoned")
                 .remove(&canonical_ws);
         }
 
@@ -257,7 +256,7 @@ impl GitCli {
         let resolved = parse_rev_parse_repository(canonical_ws.clone(), &output.stdout_lossy())?;
         self.repo_cache
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .insert(canonical_ws, resolved.clone());
         Ok(resolved)
     }
@@ -274,8 +273,8 @@ impl GitCli {
         let binary = self
             .resolve_binary()
             .ok_or(RuntimeError::Git(crate::error::GitError::Unavailable))?;
-        let mut command = build_git_command(&binary, cwd, args, extra_env);
-        let mut child = command.spawn().map_err(|error| {
+        let command = build_git_command(&binary, cwd, args, extra_env);
+        let mut child = spawn_std_wrapped(command).map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
                 RuntimeError::Git(crate::error::GitError::Unavailable)
             } else {
@@ -283,12 +282,12 @@ impl GitCli {
             }
         })?;
 
-        let stdout_pipe = child.stdout.take().ok_or_else(|| {
+        let stdout_pipe = child.take_stdout().ok_or_else(|| {
             RuntimeError::Git(crate::error::GitError::CommandFailed(
                 "failed to capture git stdout".into(),
             ))
         })?;
-        let stderr_pipe = child.stderr.take().ok_or_else(|| {
+        let stderr_pipe = child.take_stderr().ok_or_else(|| {
             RuntimeError::Git(crate::error::GitError::CommandFailed(
                 "failed to capture git stderr".into(),
             ))
@@ -412,7 +411,7 @@ fn build_git_command(
     args: &[&str],
     extra_env: &[(&str, &str)],
 ) -> Command {
-    let mut command = Command::new(binary);
+    let mut command = std_command(binary);
     command
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -435,18 +434,12 @@ fn build_git_command(
         command.env(key, value);
     }
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW);
-    }
-
     command
 }
 
 /// Streams child `stdout` up to `max_stdout_bytes`, terminating the child early and retaining a safe prefix on overflow.
 fn stream_bounded_stdout(
-    child: &mut std::process::Child,
+    child: &mut StdManagedChild,
     mut stdout_pipe: std::process::ChildStdout,
     max_stdout_bytes: usize,
     truncate_prefix_bytes: Option<usize>,
@@ -476,9 +469,9 @@ fn stream_bounded_stdout(
                         } else {
                             stdout_buf.truncate(max_stdout_bytes);
                         }
-                        // Stop reading immediately once the cap is exceeded and terminate the child cleanly.
+                        // Stop reading immediately once the cap is exceeded and terminate the child tree cleanly.
                         drop(stdout_pipe);
-                        let _ = child.kill();
+                        let _ = child.kill_tree();
                         break;
                     }
                     stdout_buf.extend_from_slice(&chunk[..bytes_read]);
@@ -486,8 +479,7 @@ fn stream_bounded_stdout(
             }
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
             Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _ = child.kill_tree();
                 let _ = stderr_handle.join();
                 return Err(RuntimeError::Storage(crate::error::StorageError::Io(err)));
             }

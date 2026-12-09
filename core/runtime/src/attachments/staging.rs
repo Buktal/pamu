@@ -102,10 +102,7 @@ impl AttachmentManager {
             ));
         }
         {
-            let map = self
-                .in_flight
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let map = self.in_flight.lock().expect("lock poisoned");
             if let Some(flag) = map.get(attachment_id) {
                 flag.store(true, Ordering::Release);
             }

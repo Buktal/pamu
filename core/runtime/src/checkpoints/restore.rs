@@ -400,7 +400,7 @@ impl CheckpointService {
             .inner
             .restore_fault_hook
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
 
         self.run_blocking("checkpoint restore apply failed", move || {

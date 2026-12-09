@@ -4,6 +4,7 @@
 //! - turn-level fork truncation, `ForkNotice` divider persistence, capability honesty, and active-turn blocking
 //! - cross-provider historical segment forking against `thread_session_bindings` and deleted-instance rejection
 //! - `NewWorktree` managed worktree isolation + atomic zero-residue rollback on timeout and protocol error.
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

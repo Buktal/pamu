@@ -2,6 +2,7 @@
 //! SQLite v8 workspace extension trust & override persistence, 256/257 trust cap,
 //! managed worktree normalization to parent workspace, workspace removal cascade,
 //! Fail-Closed integrity verification, `ExternalMcpResolver` decoupling, and `activeMcpServers` exit seam.
+#![allow(clippy::disallowed_methods)]
 
 use std::{fs, path::Path, process::Command, sync::Arc};
 

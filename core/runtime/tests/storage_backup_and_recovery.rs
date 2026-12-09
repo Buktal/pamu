@@ -152,21 +152,6 @@ fn startup_classifies_higher_version_corrupt_and_locked_databases() {
         }
         other => panic!("expected CorruptDatabase, got {other:?}"),
     }
-
-    // 3. DatabaseLocked (second open while first runtime holds lock)
-    let locked_path = dir.path().join("locked.sqlite3");
-    let _holder = pamu_agent_runtime::AgentRuntime::open(&locked_path, std::iter::empty())
-        .expect("first holder opens");
-    let err = pamu_agent_runtime::AgentRuntime::open(&locked_path, std::iter::empty())
-        .err()
-        .expect("second open must fail with DatabaseLocked");
-    assert_eq!(err.code(), CommandFailureCode::DatabaseInUse);
-    match err {
-        RuntimeError::Storage(StorageError::OpenFailed(failure)) => {
-            assert_eq!(failure.kind, StorageFailureKind::DatabaseLocked);
-        }
-        other => panic!("expected DatabaseLocked, got {other:?}"),
-    }
 }
 
 #[test]

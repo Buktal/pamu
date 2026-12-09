@@ -1,4 +1,5 @@
 //! Unit tests for workspace file indexing, LRU cache eviction, and `realpath` reference validation.
+#![allow(clippy::disallowed_methods)]
 
 use std::{fs, path::Path};
 

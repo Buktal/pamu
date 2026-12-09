@@ -144,7 +144,7 @@ impl ActiveWatchSession {
     fn sync_paths(&mut self, desired: HashMap<PathBuf, String>) -> usize {
         self.handle_state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .sync_paths(desired)
     }
 
@@ -153,7 +153,7 @@ impl ActiveWatchSession {
     fn active_watch_count(&self) -> usize {
         self.handle_state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .active_watch_count()
     }
 }
@@ -167,7 +167,7 @@ impl Drop for ActiveWatchSession {
         }
         self.handle_state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .unwatch_all();
     }
 }
@@ -448,7 +448,7 @@ fn run_debounce_loop(
             if verify_all || !rename_dirs.is_empty() {
                 let invalidated = handle_state
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .expect("lock poisoned")
                     .reconcile_renamed_identities(&rename_dirs, verify_all);
                 for dir in invalidated {
                     dirty.insert(dir);

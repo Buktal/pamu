@@ -151,7 +151,7 @@ impl SessionHandle {
     pub(crate) fn relative_cwd(&self) -> Option<String> {
         self.state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .relative_cwd
             .clone()
     }
@@ -160,25 +160,21 @@ impl SessionHandle {
     pub(crate) fn explicit_shell(&self) -> Option<String> {
         self.state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .explicit_shell
             .clone()
     }
 
     /// Returns a cloned snapshot of the session's current metadata.
     pub(crate) fn info(&self) -> TerminalSessionInfo {
-        self.state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .info
-            .clone()
+        self.state.lock().expect("lock poisoned").info.clone()
     }
 
     /// Returns whether this session currently occupies an active PTY slot (`starting` or `running`).
     pub(crate) fn is_active_pty(&self) -> bool {
         self.state
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .info
             .status
             .is_active_pty()
@@ -186,10 +182,7 @@ impl SessionHandle {
 
     /// Atomically transitions a stopped/exited/errored session into `Starting` to reserve a global PTY slot.
     pub(crate) fn reserve_restart_slot(&self) -> Result<(), RuntimeError> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.state.lock().expect("lock poisoned");
         if state.closed {
             return Err(RuntimeError::Terminal(
                 crate::error::TerminalError::NotFound,
@@ -211,10 +204,7 @@ impl SessionHandle {
 
     /// Atomically captures a sequenced snapshot and registers a live subscriber without missing deltas.
     pub(crate) fn attach(&self) -> Result<TerminalSubscription, RuntimeError> {
-        let state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self.state.lock().expect("lock poisoned");
         if state.closed {
             return Err(RuntimeError::Terminal(
                 crate::error::TerminalError::NotFound,
@@ -266,7 +256,7 @@ impl SessionHandle {
         if let Some(previous) = self
             .live
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .replace(Arc::clone(&live))
         {
             previous.force_terminate_tree();
@@ -286,10 +276,7 @@ impl SessionHandle {
     /// Transitions the session into `Error` state unless the session has already been closed.
     pub(crate) fn mark_error(&self, message: String) -> TerminalSessionInfo {
         let event = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.state.lock().expect("lock poisoned");
             if state.closed {
                 return state.info.clone();
             }
@@ -310,10 +297,7 @@ impl SessionHandle {
     /// Writes validated UTF-8 bytes into the active PTY stdin without holding session metadata locks.
     pub(crate) fn write_bytes(&self, data: &[u8]) -> Result<(), RuntimeError> {
         let live = {
-            let state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let state = self.state.lock().expect("lock poisoned");
             if state.closed {
                 return Err(RuntimeError::Terminal(
                     crate::error::TerminalError::NotFound,
@@ -324,10 +308,7 @@ impl SessionHandle {
                     crate::error::TerminalError::NotRunning,
                 ));
             }
-            self.live
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
+            self.live.lock().expect("lock poisoned").clone()
         };
         let Some(live) = live else {
             return Err(RuntimeError::Terminal(
@@ -345,10 +326,7 @@ impl SessionHandle {
     /// Resizes the session's PTY dimensions and records the updated `{cols, rows}`.
     pub(crate) fn resize(&self, cols: u16, rows: u16) -> Result<TerminalSessionInfo, RuntimeError> {
         let (info, live) = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.state.lock().expect("lock poisoned");
             if state.closed {
                 return Err(RuntimeError::Terminal(
                     crate::error::TerminalError::NotFound,
@@ -357,11 +335,7 @@ impl SessionHandle {
             state.info.cols = cols;
             state.info.rows = rows;
             state.info.updated_at = now_epoch_millis();
-            let live = self
-                .live
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone();
+            let live = self.live.lock().expect("lock poisoned").clone();
             (state.info.clone(), live)
         };
 
@@ -374,10 +348,7 @@ impl SessionHandle {
     /// Clears the in-memory scrollback buffer and broadcasts `Cleared` to attached views.
     pub(crate) fn clear(&self) -> Result<(), RuntimeError> {
         let seq = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.state.lock().expect("lock poisoned");
             if state.closed {
                 return Err(RuntimeError::Terminal(
                     crate::error::TerminalError::NotFound,
@@ -398,19 +369,13 @@ impl SessionHandle {
     /// Also reclaims any process-tree guards retained from prior natural shell exits.
     pub(crate) async fn stop(&self) -> Result<TerminalSessionInfo, RuntimeError> {
         let live = {
-            let state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let state = self.state.lock().expect("lock poisoned");
             if state.closed {
                 return Err(RuntimeError::Terminal(
                     crate::error::TerminalError::NotFound,
                 ));
             }
-            self.live
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
+            self.live.lock().expect("lock poisoned").clone()
         };
 
         if let Some(live) = live {
@@ -423,20 +388,13 @@ impl SessionHandle {
     /// Marks the session closed, terminates and reclaims any active or retained PTY process trees, and closes subscribers.
     pub(crate) async fn close(&self) {
         let (seq, live) = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.state.lock().expect("lock poisoned");
             if state.closed {
                 return;
             }
             state.closed = true;
             state.seq = state.seq.saturating_add(1);
-            let live = self
-                .live
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take();
+            let live = self.live.lock().expect("lock poisoned").take();
             (state.seq, live)
         };
 
@@ -449,10 +407,7 @@ impl SessionHandle {
 
     /// Reads the configured `{cols, rows}` for a new spawn, failing if the session was already closed.
     fn read_dimensions_for_spawn(&self) -> Result<(u16, u16), RuntimeError> {
-        let state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let state = self.state.lock().expect("lock poisoned");
         if state.closed {
             return Err(RuntimeError::Terminal(
                 crate::error::TerminalError::NotFound,
@@ -469,10 +424,7 @@ impl SessionHandle {
         shell: &str,
         pid: Option<u32>,
     ) -> Result<(TerminalSessionInfo, u64), RuntimeError> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self.state.lock().expect("lock poisoned");
         if state.closed {
             return Err(RuntimeError::Terminal(
                 crate::error::TerminalError::NotFound,
@@ -494,10 +446,7 @@ impl SessionHandle {
     /// Retains a natural-exit `ManagedProcessGuard` until stop/restart/close/shutdown, or reclaims immediately if closed.
     fn retain_exited_guard(&self, guard: ManagedProcessGuard) {
         let reclaim_now = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.state.lock().expect("lock poisoned");
             if state.closed {
                 true
             } else {
@@ -514,10 +463,7 @@ impl SessionHandle {
     /// Terminates and reaps all process-tree guards retained from prior natural shell exits.
     async fn reclaim_retained_guards(&self) {
         let guards: Vec<ManagedProcessGuard> = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.state.lock().expect("lock poisoned");
             std::mem::take(&mut state.retained_guards)
         };
         if guards.is_empty() {
@@ -654,10 +600,7 @@ impl SessionHandle {
     /// Appends one coalesced UTF-8 output batch to scrollback and fans it out to attached subscribers.
     fn push_output(&self, generation: u64, data: String) {
         let seq = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.state.lock().expect("lock poisoned");
             if state.closed || state.generation != generation {
                 return;
             }
@@ -680,10 +623,7 @@ impl SessionHandle {
         exit_signal: Option<String>,
     ) {
         let event = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.state.lock().expect("lock poisoned");
             if state.closed || state.generation != generation {
                 return;
             }
@@ -703,10 +643,7 @@ impl SessionHandle {
         };
 
         {
-            let mut live_slot = self
-                .live
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut live_slot = self.live.lock().expect("lock poisoned");
             if live_slot
                 .as_ref()
                 .is_some_and(|current| current.generation == generation)

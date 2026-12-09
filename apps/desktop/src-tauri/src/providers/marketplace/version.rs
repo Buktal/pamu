@@ -338,10 +338,7 @@ impl MarketplaceProbeCoordinator {
         if force_refresh {
             return None;
         }
-        let guard = self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.cache.lock().expect("lock poisoned");
         guard
             .get(agent_id)
             .filter(|entry| now_ms.saturating_sub(entry.probed_at_ms) < self.ttl_ms)
@@ -350,19 +347,13 @@ impl MarketplaceProbeCoordinator {
 
     /// Stores a freshly computed probe outcome into the session cache.
     pub fn insert(&self, agent_id: String, probe: CachedAgentProbe) {
-        let mut guard = self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.cache.lock().expect("lock poisoned");
         guard.insert(agent_id, probe);
     }
 
     /// Invalidates one agent's cached probe (or all entries when `agent_id` is `None`).
     pub fn invalidate(&self, agent_id: Option<&str>) {
-        let mut guard = self
-            .cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.cache.lock().expect("lock poisoned");
         match agent_id {
             Some(id) => {
                 guard.remove(id);

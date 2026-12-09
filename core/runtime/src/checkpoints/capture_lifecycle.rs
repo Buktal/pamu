@@ -169,7 +169,7 @@ impl CheckpointService {
                 self.inner
                     .before_timestamps
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .expect("lock poisoned")
                     .insert(ctx.turn_id, snap.captured_at_secs);
                 let record = StoredTurnCheckpoint {
                     turn_id: ctx.turn_id,
@@ -269,7 +269,7 @@ impl CheckpointService {
             .inner
             .before_timestamps
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(&turn_id);
         let Some(before_commit) = existing.before_commit.clone() else {
             return Vec::new();
@@ -469,7 +469,7 @@ impl CheckpointService {
         self.inner
             .before_timestamps
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(&turn_id);
         let Ok(Some(mut existing)) = self.inner.runtime.turn_checkpoint(thread_id, turn_id).await
         else {
@@ -651,7 +651,7 @@ impl CheckpointService {
         self.inner
             .consecutive_timeouts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .get(root_key)
             .copied()
             .unwrap_or(0)
@@ -664,7 +664,7 @@ impl CheckpointService {
             .inner
             .consecutive_timeouts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("lock poisoned");
         let counter = map.entry(root_key.to_string()).or_insert(0);
         *counter = counter.saturating_add(1);
     }
@@ -674,7 +674,7 @@ impl CheckpointService {
         self.inner
             .consecutive_timeouts
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(root_key);
     }
 }

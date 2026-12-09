@@ -66,11 +66,7 @@ impl InstallerEngine {
     pub(super) async fn run_worker_loop(&self) {
         loop {
             let next = {
-                let mut state = self
-                    .inner
-                    .state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut state = self.inner.state.lock().expect("lock poisoned");
                 if state.shutting_down {
                     state.active = None;
                     state.worker_running = false;
@@ -259,11 +255,7 @@ impl InstallerEngine {
         Arc::new(move |line| {
             let now = now_ms();
             {
-                let mut state = engine
-                    .inner
-                    .state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let mut state = engine.inner.state.lock().expect("lock poisoned");
                 if let Some(active) = state.active.as_mut()
                     && active.summary.task_id == id.task_id
                 {
@@ -387,18 +379,12 @@ impl InstallerEngine {
     fn finish_job(&self, outcome: TerminalOutcome, collector: &Arc<Mutex<StreamCollector>>) {
         let now = now_ms();
         let (lines, truncated) = {
-            let guard = collector
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = collector.lock().expect("lock poisoned");
             (guard.logs.lines(), guard.logs.is_truncated())
         };
 
         {
-            let mut state = self
-                .inner
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = self.inner.state.lock().expect("lock poisoned");
             let started_at_ms = state
                 .active
                 .as_ref()
@@ -439,13 +425,7 @@ impl InstallerEngine {
 
     /// Emits a progress or terminal event to the registered sink, if any.
     pub(super) fn emit(&self, event: ProviderInstallProgressEvent) {
-        let sink = {
-            self.inner
-                .sink
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone()
-        };
+        let sink = { self.inner.sink.lock().expect("lock poisoned").clone() };
         if let Some(cb) = sink {
             cb(event);
         }
@@ -461,7 +441,7 @@ impl InstallerEngine {
             self.inner
                 .post_success
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .expect("lock poisoned")
                 .clone()
         };
         match hook {

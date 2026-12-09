@@ -1,0 +1,4 @@
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "Use pamu_adapter_support::process facade so all subprocesses inherit process-wrap supervision and Windows CREATE_NO_WINDOW." },
+    { path = "tokio::process::Command::new", reason = "Use pamu_adapter_support::process facade so all subprocesses inherit process-wrap supervision and Windows CREATE_NO_WINDOW." },
+]

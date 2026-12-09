@@ -169,10 +169,7 @@ impl GitMetadataWatcher {
                 if let Some(wt) = worktree_path.as_deref()
                     && (current_branch.is_some() || detached_head)
                 {
-                    let hook = branch_sync_hook
-                        .read()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .clone();
+                    let hook = branch_sync_hook.read().expect("lock poisoned").clone();
                     if let Some(hook) = hook {
                         hook(PathBuf::from(wt), current_branch.clone()).await;
                     }

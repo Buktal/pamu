@@ -121,11 +121,7 @@ impl ManagedWorktreeService {
 
     /// Installs the desktop host unsaved-editor-buffers provider used by the synchronous removal gate.
     pub fn set_unsaved_buffers_provider(&self, provider: Arc<dyn WorktreeUnsavedBuffersProvider>) {
-        *self
-            .inner
-            .unsaved_provider
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = provider;
+        *self.inner.unsaved_provider.write().expect("lock poisoned") = provider;
     }
 
     /// Returns a weak exit-summary provider reporting active creations to `AgentRuntime::exit_summary`.

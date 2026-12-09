@@ -1,6 +1,7 @@
 //! Integration tests for Pi adapter baseline capabilities, custom launch_args validation,
 //! model catalog & hot-switching, slash commands, attachments, structured tool/reasoning events,
 //! 4-tier permission enforcement via the real embedded extension, and native session file resume.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     path::{Path, PathBuf},

@@ -366,22 +366,6 @@ fn create_dir_link(link: &Path, target: &Path) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let abs_target = std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf());
-        let output = std::process::Command::new("cmd")
-            .creation_flags(pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW)
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                &link.to_string_lossy(),
-                &abs_target.to_string_lossy(),
-            ])
-            .output()
-            .map_err(|err| format!("无法调用 mklink /J：{err}"))?;
-        if !output.status.success() {
-            return Err(format!("mklink /J 失败（{}）", output.status));
-        }
-        Ok(())
+        pamu_adapter_support::process::create_windows_junction(link, target)
     }
 }

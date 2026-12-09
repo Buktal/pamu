@@ -49,10 +49,7 @@ mod entry_tests {
             let error_id = kvs
                 .get(log::kv::Key::from("error_id"))
                 .map(|v| v.to_string());
-            let mut guard = self
-                .records
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.records.lock().expect("lock poisoned");
             guard.push(CapturedDiagnostic {
                 level: record.level(),
                 stage,
@@ -79,10 +76,7 @@ mod entry_tests {
     /// Finds the captured `pamu::diagnostics` log entry matching `error_id`.
     fn find_logged_failure(error_id: Uuid) -> Option<CapturedDiagnostic> {
         let needle = error_id.to_string();
-        let guard = diagnostic_capture()
-            .records
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = diagnostic_capture().records.lock().expect("lock poisoned");
         guard
             .iter()
             .rev()

@@ -367,7 +367,7 @@ impl ManagedWorktreeService {
             .inner
             .unsaved_provider
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone();
         let mut unsaved =
             unsaved_provider.unsaved_files_for_execution_root(workspace_id, execution_root_key);

@@ -4,7 +4,7 @@
 use std::{
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -13,6 +13,8 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+use pamu_adapter_support::process::{StdManagedChild, spawn_std_wrapped, std_command};
 
 use crate::{
     RuntimeError,
@@ -112,14 +114,14 @@ impl<'a> CheckpointGitRunner<'a> {
         call: CheckpointGitCall<'_>,
     ) -> Result<CheckpointGitOutput, RuntimeError> {
         let binary = self.binary()?;
-        let mut command = build_checkpoint_git_command(
+        let command = build_checkpoint_git_command(
             &binary,
             call.cwd,
             call.args,
             call.extra_env,
             call.stdin.is_some(),
         );
-        let mut child = command.spawn().map_err(|error| {
+        let mut child = spawn_std_wrapped(command).map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
                 RuntimeError::Git(GitError::Unavailable)
             } else {
@@ -128,10 +130,10 @@ impl<'a> CheckpointGitRunner<'a> {
         })?;
 
         let stdin_handle = spawn_stdin_writer(&mut child, call.stdin);
-        let stdout_pipe = child.stdout.take().ok_or_else(|| {
+        let stdout_pipe = child.take_stdout().ok_or_else(|| {
             RuntimeError::Git(GitError::CommandFailed("missing git stdout".into()))
         })?;
-        let stderr_pipe = child.stderr.take().ok_or_else(|| {
+        let stderr_pipe = child.take_stderr().ok_or_else(|| {
             RuntimeError::Git(GitError::CommandFailed("missing git stderr".into()))
         })?;
 
@@ -147,8 +149,7 @@ impl<'a> CheckpointGitRunner<'a> {
 
         let wait_result = wait_child_with_timeout(&mut child, call.timeout, &stdout_overflowed);
         if wait_result.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = child.kill_tree();
         }
         if let Some(handle) = stdin_handle {
             let _ = handle.join();
@@ -284,7 +285,7 @@ fn build_checkpoint_git_command(
     extra_env: &[(&str, &str)],
     has_stdin: bool,
 ) -> Command {
-    let mut command = Command::new(binary);
+    let mut command = std_command(binary);
     command
         .current_dir(cwd)
         .stdin(if has_stdin {
@@ -312,19 +313,16 @@ fn build_checkpoint_git_command(
         command.env(key, value);
     }
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW);
-    }
-
     command
 }
 
 /// Spawns a helper thread to write optional `stdin` bytes and close the pipe without deadlocking.
-fn spawn_stdin_writer(child: &mut Child, stdin: Option<&[u8]>) -> Option<thread::JoinHandle<()>> {
+fn spawn_stdin_writer(
+    child: &mut StdManagedChild,
+    stdin: Option<&[u8]>,
+) -> Option<thread::JoinHandle<()>> {
     let bytes = stdin?.to_vec();
-    let mut pipe = child.stdin.take()?;
+    let mut pipe = child.take_stdin()?;
     Some(thread::spawn(move || {
         let _ = pipe.write_all(&bytes);
         let _ = pipe.flush();
@@ -387,7 +385,7 @@ fn read_bounded_stderr(mut pipe: impl Read) -> String {
 
 /// Waits for `child` to finish within `timeout`, terminating early if stdout overflowed or the deadline expired.
 fn wait_child_with_timeout(
-    child: &mut Child,
+    child: &mut StdManagedChild,
     timeout: Duration,
     stdout_overflowed: &AtomicBool,
 ) -> Result<(Option<i32>, bool), RuntimeError> {
@@ -400,15 +398,11 @@ fn wait_child_with_timeout(
             return Ok((status.code(), false));
         }
         if stdout_overflowed.load(Ordering::Acquire) {
-            let _ = child.kill();
-            let status = child
-                .wait()
-                .map_err(|err| RuntimeError::Storage(StorageError::Io(err)))?;
-            return Ok((status.code(), false));
+            let _ = child.kill_tree();
+            return Ok((None, false));
         }
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = child.kill_tree();
             return Ok((None, true));
         }
         let remaining = deadline.saturating_duration_since(Instant::now());

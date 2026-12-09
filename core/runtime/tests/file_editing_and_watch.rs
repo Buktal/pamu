@@ -1,6 +1,7 @@
 //! Integration tests exercising `WorkspaceFilesService`'s unified workspace path boundary,
 //! single-level lazy directory listing, 8 MiB read-only file preview, and controlled path resolution
 //! across both Git repositories and ordinary non-Git directories.
+#![allow(clippy::disallowed_methods)]
 
 use std::{fs, path::Path};
 

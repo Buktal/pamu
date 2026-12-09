@@ -45,19 +45,13 @@ pub struct DiagnosticBundlePreviewCache {
 impl DiagnosticBundlePreviewCache {
     /// Stores the latest built diagnostic bundle, replacing any previous preview archive.
     pub(crate) fn store(&self, built: BuiltDiagnosticBundle) {
-        let mut guard = self
-            .cached
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.cached.lock().expect("lock poisoned");
         *guard = Some(built);
     }
 
     /// Clones the currently previewed bundle so a cancelled save dialog can still retry exporting the exact preview.
     pub(crate) fn snapshot(&self) -> Option<(DiagnosticBundlePreview, Vec<u8>)> {
-        let guard = self
-            .cached
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.cached.lock().expect("lock poisoned");
         guard
             .as_ref()
             .map(|built| (built.preview.clone(), built.zip_bytes.clone()))
@@ -65,10 +59,7 @@ impl DiagnosticBundlePreviewCache {
 
     /// Clears the cached preview archive to release memory after a completed export.
     pub(crate) fn clear(&self) {
-        let mut guard = self
-            .cached
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.cached.lock().expect("lock poisoned");
         *guard = None;
     }
 }
@@ -83,19 +74,13 @@ impl ProviderProbeSummaryCache {
     /// Records the latest redacted probe summary for `instance_id` after `agent_probe_instance` completes.
     pub(crate) fn record(&self, instance_id: &str, status: &ProviderStatus) {
         let summary = summarize_provider_status(status);
-        let mut guard = self
-            .summaries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.summaries.lock().expect("lock poisoned");
         guard.insert(instance_id.to_string(), summary);
     }
 
     /// Returns the cached probe summary for `instance_id`, or `"not_probed"` if never probed this session.
     pub(crate) fn get(&self, instance_id: &str) -> DiagnosticProviderProbeSummary {
-        let guard = self
-            .summaries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.summaries.lock().expect("lock poisoned");
         guard.get(instance_id).cloned().unwrap_or_default()
     }
 }

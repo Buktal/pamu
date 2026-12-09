@@ -2,7 +2,9 @@
 //! version probing, and managed subprocess launching for provider adapters.
 
 use std::{
-    env, fmt,
+    env,
+    ffi::OsStr,
+    fmt,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -11,6 +13,7 @@ use std::{
 };
 
 use pamu_provider_api::{ProviderUnavailableKind, util};
+pub use process_wrap::std::ChildWrapper as StdChildWrapper;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -280,12 +283,112 @@ pub fn cli_command(path: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
+/// Constructs the single sanctioned `tokio::process::Command` with Pamu's non-interactive defaults.
+#[allow(clippy::disallowed_methods)]
 pub fn command(path: &Path) -> Command {
     let mut command = Command::new(path);
     command.kill_on_drop(true).env("MISE_OFFLINE", "1");
     #[cfg(windows)]
     command.creation_flags(util::WINDOWS_CREATE_NO_WINDOW);
     command
+}
+
+/// Constructs a sanitized `std::process::Command` with Windows hidden-console defaults.
+#[allow(clippy::disallowed_methods)]
+pub fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(util::WINDOWS_CREATE_NO_WINDOW);
+    }
+    command
+}
+
+/// Owned `std::process` child handle supervised by `process-wrap` (`JobObject` / `ProcessGroup`).
+/// Automatically terminates the process tree and reaps the child if dropped before exit.
+pub struct StdManagedChild(Box<dyn StdChildWrapper>);
+
+impl StdManagedChild {
+    /// Takes the child's stdin pipe if configured as piped.
+    pub fn take_stdin(&mut self) -> Option<std::process::ChildStdin> {
+        self.0.stdin().take()
+    }
+
+    /// Takes the child's stdout pipe if configured as piped.
+    pub fn take_stdout(&mut self) -> Option<std::process::ChildStdout> {
+        self.0.stdout().take()
+    }
+
+    /// Takes the child's stderr pipe if configured as piped.
+    pub fn take_stderr(&mut self) -> Option<std::process::ChildStderr> {
+        self.0.stderr().take()
+    }
+
+    /// Polls for process exit without blocking.
+    pub fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.0.try_wait()
+    }
+
+    /// Waits for the wrapped process (and job/group descendants) to exit.
+    pub fn wait(&mut self) -> std::io::Result<std::process::ExitStatus> {
+        self.0.wait()
+    }
+
+    /// Forcefully terminates the process tree (`JobObject` / `ProcessGroup`) and reaps the child.
+    pub fn kill_tree(&mut self) -> std::io::Result<()> {
+        let _ = self.0.start_kill();
+        let _ = self.0.wait();
+        Ok(())
+    }
+}
+
+impl Drop for StdManagedChild {
+    fn drop(&mut self) {
+        if self.0.try_wait().ok().flatten().is_none() {
+            let _ = self.kill_tree();
+        }
+    }
+}
+
+/// Spawns a `std::process::Command` under `process-wrap` JobObject / ProcessGroup supervision.
+pub fn spawn_std_wrapped(command: std::process::Command) -> std::io::Result<StdManagedChild> {
+    let mut wrapped = process_wrap::std::CommandWrap::from(command);
+    #[cfg(windows)]
+    {
+        wrapped
+            .wrap(process_wrap::std::CreationFlags(
+                windows::Win32::System::Threading::CREATE_NO_WINDOW,
+            ))
+            .wrap(process_wrap::std::JobObject);
+    }
+    #[cfg(unix)]
+    {
+        wrapped.wrap(process_wrap::std::ProcessGroup::leader());
+    }
+    wrapped.spawn().map(StdManagedChild)
+}
+
+/// Creates a Windows directory junction via `cmd /C mklink /J` under `process-wrap` supervision.
+#[cfg(windows)]
+pub fn create_windows_junction(link: &Path, target: &Path) -> Result<(), String> {
+    let abs_target = std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf());
+    let mut cmd = std_command("cmd");
+    cmd.args([
+        "/C",
+        "mklink",
+        "/J",
+        &link.to_string_lossy(),
+        &abs_target.to_string_lossy(),
+    ]);
+    let mut child = spawn_std_wrapped(cmd).map_err(|err| format!("无法调用 mklink /J：{err}"))?;
+    let status = child
+        .wait()
+        .map_err(|err| format!("等待 mklink /J 失败：{err}"))?;
+    if !status.success() {
+        return Err(format!("mklink /J 失败（{status}）"));
+    }
+    Ok(())
 }
 
 /// Runs `--version` against a CLI command with the default 6-second probe timeout.

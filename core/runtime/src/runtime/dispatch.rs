@@ -542,10 +542,7 @@ impl State {
         if let Some(inner) = self.weak_inner.upgrade()
             && let Ok(thread_record) = self.store.thread(thread_id)
         {
-            let mut failures = inner
-                .instance_failures
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut failures = inner.instance_failures.write().expect("lock poisoned");
             if let Some(detail) = &failure_detail {
                 failures.insert(
                     thread_record.instance_id,
@@ -639,7 +636,7 @@ impl State {
         let hook = inner
             .checkpoint_hook
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .clone()?;
         let record = self.store.turn_checkpoint(thread_id, turn_id).ok()??;
         let should_run = match record.status {
@@ -667,11 +664,7 @@ impl State {
             return None;
         }
         let inner = self.weak_inner.upgrade()?;
-        inner
-            .checkpoint_hook
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        inner.checkpoint_hook.read().expect("lock poisoned").clone()
     }
 
     /// Broadcasts deferred post-turn `TurnCheckpointUpdated` summaries right after terminal `TurnState`

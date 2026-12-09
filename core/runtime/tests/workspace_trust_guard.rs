@@ -2,6 +2,7 @@
 //! SHA-256 digest-anchored trust & `stale_digest` invalidation, managed worktree shared trust,
 //! backend-redacted review projections, malformed entry isolation, 64/65 & 256/257 upper bounds,
 //! honest native config notices, and Fail-Closed `WorkspaceSessionTrustPolicy` delivery on turns.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     fs,

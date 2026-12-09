@@ -1,5 +1,6 @@
 //! Unit tests for managed worktree porcelain parsing, ref-namespace collision fallback,
 //! synchronous removal gating, junction-safe `.git`-last deletion + restore, and bucket allocation.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     fs, io,

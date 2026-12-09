@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use pamu_adapter_support::process::ManagedChild;
+use pamu_adapter_support::process::{ManagedChild, command as build_tokio_process_command};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -136,10 +136,7 @@ impl ActiveCreationRegistry {
             updated_at: now_ms,
         };
         {
-            let mut guard = self
-                .entries
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.entries.lock().expect("lock poisoned");
             guard.insert(
                 operation_id,
                 CreationEntry {
@@ -164,10 +161,7 @@ impl ActiveCreationRegistry {
         execution_path: String,
     ) {
         let snapshot = {
-            let mut guard = self
-                .entries
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.entries.lock().expect("lock poisoned");
             let Some(entry) = guard.get_mut(&operation_id) else {
                 return;
             };
@@ -188,10 +182,7 @@ impl ActiveCreationRegistry {
             return;
         }
         let snapshot = {
-            let mut guard = self
-                .entries
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.entries.lock().expect("lock poisoned");
             let Some(entry) = guard.get_mut(&operation_id) else {
                 return;
             };
@@ -217,10 +208,7 @@ impl ActiveCreationRegistry {
         error_detail: Option<String>,
     ) {
         let snapshot = {
-            let mut guard = self
-                .entries
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.entries.lock().expect("lock poisoned");
             let Some(entry) = guard.get_mut(&operation_id) else {
                 return;
             };
@@ -241,10 +229,7 @@ impl ActiveCreationRegistry {
     /// Requests cancellation of one active creation operation, returning `true` if it was active.
     pub(crate) fn cancel(&self, operation_id: Uuid) -> bool {
         let handle = {
-            let guard = self
-                .entries
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.entries.lock().expect("lock poisoned");
             guard
                 .get(&operation_id)
                 .filter(|entry| entry.record.phase == WorktreeCreationPhase::Creating)
@@ -261,10 +246,7 @@ impl ActiveCreationRegistry {
     /// Signals cancellation to every currently active creation operation (invoked during shutdown).
     pub(crate) fn cancel_all(&self) {
         let handles: Vec<CreationCancelHandle> = {
-            let guard = self
-                .entries
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let guard = self.entries.lock().expect("lock poisoned");
             guard
                 .values()
                 .filter(|entry| entry.record.phase == WorktreeCreationPhase::Creating)
@@ -278,10 +260,7 @@ impl ActiveCreationRegistry {
 
     /// Lists all active and recently retained creation records, optionally filtered by `workspace_id`.
     pub(crate) fn list(&self, workspace_id: Option<Uuid>) -> Vec<WorktreeCreationRecord> {
-        let guard = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.entries.lock().expect("lock poisoned");
         let mut records: Vec<WorktreeCreationRecord> = guard
             .values()
             .filter(|entry| workspace_id.is_none_or(|id| entry.record.workspace_id == id))
@@ -386,7 +365,7 @@ pub(crate) struct WorktreeAddSpec<'a> {
 /// Builds the hardened async `git worktree add --lock --reason pamu-create-<opId>` command.
 fn build_worktree_add_command(binary: &Path, spec: &WorktreeAddSpec<'_>) -> Command {
     let lock_reason = format!("{PAMU_CREATE_LOCK_REASON_PREFIX}{}", spec.operation_id);
-    let mut command = Command::new(binary);
+    let mut command = build_tokio_process_command(binary);
     command
         .current_dir(&spec.source.checkout_root)
         .stdin(Stdio::null())

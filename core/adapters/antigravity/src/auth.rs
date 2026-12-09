@@ -288,10 +288,7 @@ impl AntigravityAuthController {
 
         let (cancel_tx, cancel_rx) = oneshot::channel();
         {
-            let mut active = self
-                .in_flight
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut active = self.in_flight.lock().expect("lock poisoned");
             if active.contains_key(&instance_id) {
                 return Err("该 Antigravity 实例已有正在进行的登录流程".into());
             }
@@ -334,7 +331,7 @@ impl AntigravityAuthController {
         let sender = self
             .in_flight
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(instance_id);
         if let Some(tx) = sender {
             let _ = tx.send(());
@@ -346,10 +343,7 @@ impl AntigravityAuthController {
 
     /// Cancels all active Antigravity login flows (called during desktop host shutdown).
     pub fn cancel_all(&self) {
-        let mut active = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut active = self.in_flight.lock().expect("lock poisoned");
         for (_, tx) in active.drain() {
             let _ = tx.send(());
         }

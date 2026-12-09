@@ -1,4 +1,5 @@
 //! Unit tests for local Git service coordination, repository geometry cache, and metadata watcher.
+#![allow(clippy::disallowed_methods)]
 
 mod service {
     use std::{fs, path::Path, process::Command, sync::Arc, time::Duration};

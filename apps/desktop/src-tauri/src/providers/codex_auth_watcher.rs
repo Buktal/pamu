@@ -136,12 +136,7 @@ impl CodexAuthWatcher {
 
     /// Signals the background Codex credential watcher task to exit cleanly during host shutdown.
     pub fn stop(&self) {
-        if let Some(tx) = self
-            .shutdown
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        {
+        if let Some(tx) = self.shutdown.lock().expect("lock poisoned").take() {
             let _ = tx.send(true);
         }
     }

@@ -490,7 +490,7 @@ pub(in crate::runtime) async fn prepare_session_mcp_endpoint_inner(
     let user_configs = inner
         .external_mcp_resolver
         .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .expect("lock poisoned")
         .list_configs();
 
     let (trusts, overrides) = match record.workspace_id {

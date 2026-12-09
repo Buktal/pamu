@@ -136,7 +136,7 @@ fn builds_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
     fs::create_dir_all(log_dir.join("secrets")).unwrap();
 
     // Non-whitelisted files that must NEVER appear inside the archive.
-    fs::write(log_dir.join("pamu-log.lock"), "lock").unwrap();
+    fs::write(log_dir.join("running"), "run-id").unwrap();
     fs::write(
         log_dir.join("agent.sqlite3"),
         "SQLite format 3 chat history",

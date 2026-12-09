@@ -130,19 +130,16 @@ impl ActiveLocalGitWriteGuard {
         detail: Option<String>,
     ) -> Self {
         let operation_id = Uuid::new_v4().to_string();
-        registry
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(
-                operation_id.clone(),
-                ActiveLocalGitWriteSummary {
-                    operation_id: operation_id.clone(),
-                    workspace_id,
-                    workspace_name: None,
-                    kind,
-                    detail,
-                },
-            );
+        registry.lock().expect("lock poisoned").insert(
+            operation_id.clone(),
+            ActiveLocalGitWriteSummary {
+                operation_id: operation_id.clone(),
+                workspace_id,
+                workspace_name: None,
+                kind,
+                detail,
+            },
+        );
         Self {
             registry,
             operation_id,
@@ -155,7 +152,7 @@ impl Drop for ActiveLocalGitWriteGuard {
     fn drop(&mut self) {
         self.registry
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expect("lock poisoned")
             .remove(&self.operation_id);
     }
 }

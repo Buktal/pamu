@@ -114,10 +114,7 @@ impl AttachmentManager {
     /// Returns or creates the per-scope semaphore enforcing at most 2 concurrent staging jobs,
     /// pruning idle entries whenever tracked scopes exceed `MAX_TRACKED_STAGING_SCOPES`.
     pub(super) fn scope_semaphore(&self, scope_key: &str) -> Arc<Semaphore> {
-        let mut map = self
-            .scope_semaphores
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut map = self.scope_semaphores.lock().expect("lock poisoned");
         if map.len() >= MAX_TRACKED_STAGING_SCOPES && !map.contains_key(scope_key) {
             prune_idle_semaphores_locked(&mut map);
         }
@@ -128,10 +125,7 @@ impl AttachmentManager {
 
     /// Prunes idle scope semaphores if the tracked map exceeds `MAX_TRACKED_STAGING_SCOPES`.
     pub(super) fn prune_idle_scope_semaphores(&self) {
-        let mut map = self
-            .scope_semaphores
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut map = self.scope_semaphores.lock().expect("lock poisoned");
         if map.len() > MAX_TRACKED_STAGING_SCOPES {
             prune_idle_semaphores_locked(&mut map);
         }
@@ -140,20 +134,14 @@ impl AttachmentManager {
     /// Registers an in-flight cancellation flag for `staged_id`, replacing any prior stale handle.
     pub(super) fn register_in_flight(&self, staged_id: &str) -> Arc<AtomicBool> {
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut map = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut map = self.in_flight.lock().expect("lock poisoned");
         map.insert(staged_id.to_string(), cancel.clone());
         cancel
     }
 
     /// Removes the in-flight cancellation flag once staging finishes or aborts.
     pub(super) fn clear_in_flight(&self, staged_id: &str) {
-        let mut map = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut map = self.in_flight.lock().expect("lock poisoned");
         map.remove(staged_id);
     }
 
@@ -202,10 +190,7 @@ impl AttachmentManager {
         if bytes == 0 {
             return;
         }
-        let mut by_dir = self
-            .claimed_bytes_by_dir
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut by_dir = self.claimed_bytes_by_dir.lock().expect("lock poisoned");
         let entry = by_dir.entry(thread_id.to_string()).or_insert(0);
         *entry = entry.saturating_add(bytes);
         let next_total = self
@@ -222,10 +207,7 @@ impl AttachmentManager {
             return;
         }
         let key = thread_id.to_string();
-        let mut by_dir = self
-            .claimed_bytes_by_dir
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut by_dir = self.claimed_bytes_by_dir.lock().expect("lock poisoned");
         let previous = by_dir.get(&key).copied().unwrap_or(0);
         let actual_removed = previous.min(bytes);
         let remaining = previous - actual_removed;
@@ -253,10 +235,7 @@ impl AttachmentManager {
         };
         let key = thread_id.to_string();
         {
-            let mut by_dir = self
-                .claimed_bytes_by_dir
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut by_dir = self.claimed_bytes_by_dir.lock().expect("lock poisoned");
             let previous = by_dir.remove(&key).unwrap_or(0);
             let remaining = if removed_all { 0 } else { sum_dir_bytes(&dir) };
             if remaining > 0 {
@@ -269,10 +248,7 @@ impl AttachmentManager {
             self.claimed_bytes_total
                 .store(next_total, Ordering::Release);
         }
-        let mut map = self
-            .scope_semaphores
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut map = self.scope_semaphores.lock().expect("lock poisoned");
         map.remove(&key);
     }
 

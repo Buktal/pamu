@@ -7,6 +7,7 @@
 //! discovery with zero prompt injection -> redacted review & grant -> real Node.js MCP tool
 //! call -> managed worktree shared trust -> `.mcp.json` edit `stale_digest` -> instant
 //! revocation & zero orphan PID -> failure diagnostics & redacted diagnostic bundle export.
+#![allow(clippy::disallowed_methods)]
 
 use std::{
     collections::BTreeMap,

@@ -77,11 +77,7 @@ impl Drop for ActiveGitDeliveryGuard {
     /// Removes the active operation and wakes shutdown drain waiters once the registry empties.
     fn drop(&mut self) {
         let empty = {
-            let mut entries = self
-                .registry
-                .entries
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut entries = self.registry.entries.lock().expect("lock poisoned");
             entries.remove(&self.operation_id);
             entries.is_empty()
         };
@@ -108,10 +104,7 @@ impl ActiveGitDeliveryRegistry {
         let operation_id = entry.operation_id.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let cancel_notify = Arc::new(Notify::new());
-        let mut entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut entries = self.entries.lock().expect("lock poisoned");
         entries.insert(
             operation_id.clone(),
             ActiveDeliverySlot {
@@ -134,10 +127,7 @@ impl ActiveGitDeliveryRegistry {
         if trimmed.is_empty() {
             return false;
         }
-        let entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entries = self.entries.lock().expect("lock poisoned");
         let Some(slot) = entries.get(trimmed) else {
             return false;
         };
@@ -148,10 +138,7 @@ impl ActiveGitDeliveryRegistry {
 
     /// Signals cancellation for every active remote delivery operation during runtime shutdown.
     pub(crate) fn cancel_all(&self) -> usize {
-        let entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entries = self.entries.lock().expect("lock poisoned");
         let count = entries.len();
         for slot in entries.values() {
             slot.cancelled.store(true, Ordering::Release);
@@ -166,10 +153,7 @@ impl ActiveGitDeliveryRegistry {
             loop {
                 let notified = self.drained.notified();
                 {
-                    let entries = self
-                        .entries
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let entries = self.entries.lock().expect("lock poisoned");
                     if entries.is_empty() {
                         return;
                     }
@@ -205,10 +189,7 @@ impl ActiveGitDeliveryRegistry {
         &self,
         workspace_name_lookup: impl Fn(Uuid) -> Option<String>,
     ) -> Vec<ActiveGitDeliverySummary> {
-        let entries = self
-            .entries
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entries = self.entries.lock().expect("lock poisoned");
         let mut out: Vec<ActiveGitDeliverySummary> = entries
             .values()
             .map(|slot| ActiveGitDeliverySummary {

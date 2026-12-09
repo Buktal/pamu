@@ -52,11 +52,7 @@ pub(super) struct ForegroundStartupGuard {
 
 impl Drop for ForegroundStartupGuard {
     fn drop(&mut self) {
-        let mut slots = self
-            .coordinator
-            .slots
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut slots = self.coordinator.slots.lock().expect("lock poisoned");
         if let Some(slot) = slots.get_mut(&self.instance_id) {
             slot.active_foreground = slot.active_foreground.saturating_sub(1);
             if slot.active_foreground == 0 && slot.preempt_tx.receiver_count() == 0 {
@@ -84,10 +80,7 @@ impl ProbePreemptionCoordinator {
     pub(super) fn begin_foreground(self: &Arc<Self>, instance_id: &str) -> ForegroundStartupGuard {
         let key = instance_id.trim().to_string();
         {
-            let mut slots = self
-                .slots
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut slots = self.slots.lock().expect("lock poisoned");
             let slot = slots.entry(key.clone()).or_insert_with(|| {
                 let (tx, _) = watch::channel(0u64);
                 InstanceProbeSlot {
@@ -112,10 +105,7 @@ impl ProbePreemptionCoordinator {
         instance_id: &str,
     ) -> Option<BackgroundProbeTicket> {
         let key = instance_id.trim().to_string();
-        let mut slots = self
-            .slots
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut slots = self.slots.lock().expect("lock poisoned");
         let slot = slots.entry(key).or_insert_with(|| {
             let (tx, _) = watch::channel(0u64);
             InstanceProbeSlot {

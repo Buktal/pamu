@@ -20,10 +20,7 @@ mod turns;
 mod usage;
 mod workspaces;
 
-use std::{
-    fs::{File, OpenOptions},
-    path::Path,
-};
+use std::path::Path;
 
 use rusqlite::{Connection, Transaction, params};
 use uuid::Uuid;
@@ -91,11 +88,10 @@ pub(crate) struct SqlitePageMetrics {
     pub freelist_count: u64,
 }
 
-/// Persists workspaces, threads, turns, turn items, and execution plans behind an exclusive file lock.
+/// Persists workspaces, threads, turns, turn items, and execution plans.
 /// Owned exclusively by the runtime so no other process or module writes `agent.sqlite3`.
 pub(crate) struct Store {
     pub(super) connection: Connection,
-    _lock: Option<File>,
     write_tx_count: usize,
 }
 
@@ -112,7 +108,6 @@ impl Store {
         path: &Path,
         probe: &dyn DiskSpaceProbe,
     ) -> Result<(Self, Vec<ReconciledTurn>), RuntimeError> {
-        let lock = acquire_lock(path)?;
         let data_dir = path.parent().unwrap_or_else(|| Path::new("."));
         let backups_dir = backups_dir_for_data_dir(data_dir);
         let now = std::time::SystemTime::now();
@@ -199,7 +194,6 @@ impl Store {
         Ok((
             Self {
                 connection,
-                _lock: Some(lock),
                 write_tx_count: 0,
             },
             reconciled,
@@ -212,7 +206,6 @@ impl Store {
         let connection = Connection::open_in_memory()?;
         Ok(Self {
             connection,
-            _lock: None,
             write_tx_count: 0,
         })
     }
@@ -497,57 +490,6 @@ fn classify_migration_runtime_error(
             supported_version: CURRENT_SCHEMA_VERSION,
         }),
     }
-}
-
-/// Acquires an exclusive sidecar lock file so only one runtime writes the database at a time.
-fn acquire_lock(path: &Path) -> Result<File, RuntimeError> {
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path.with_extension("lock"))
-        .map_err(|err| {
-            let kind = if crate::error::StorageError::is_disk_full_io(&err) {
-                StorageFailureKind::DiskFull
-            } else {
-                StorageFailureKind::DatabaseLocked
-            };
-            open_failure_err(StorageOpenFailure {
-                kind,
-                summary: if kind == StorageFailureKind::DiskFull {
-                    "磁盘空间不足，无法创建数据库锁文件".into()
-                } else {
-                    "无法访问或创建数据库锁文件".into()
-                },
-                required_bytes: None,
-                available_bytes: None,
-                pre_migration_backup: None,
-                found_version: None,
-                supported_version: CURRENT_SCHEMA_VERSION,
-            })
-        })?;
-    lock.try_lock().map_err(|error| match error {
-        std::fs::TryLockError::WouldBlock => open_failure_err(StorageOpenFailure {
-            kind: StorageFailureKind::DatabaseLocked,
-            summary: "已有一个 Pamu 进程打开此数据库".into(),
-            required_bytes: None,
-            available_bytes: None,
-            pre_migration_backup: None,
-            found_version: None,
-            supported_version: CURRENT_SCHEMA_VERSION,
-        }),
-        std::fs::TryLockError::Error(error) => open_failure_err(StorageOpenFailure {
-            kind: StorageFailureKind::DatabaseLocked,
-            summary: format!("无法锁定会话数据库：{error}"),
-            required_bytes: None,
-            available_bytes: None,
-            pre_migration_backup: None,
-            found_version: None,
-            supported_version: CURRENT_SCHEMA_VERSION,
-        }),
-    })?;
-    Ok(lock)
 }
 
 #[cfg(test)]

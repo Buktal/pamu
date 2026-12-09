@@ -8,6 +8,7 @@
 //! 3. Same-physical-directory FIFO Write Lease (concurrent `read_only`, strict FIFO write serialization across
 //!    path alias & Windows case variation, mid-wait cancel, exit summary & shutdown, and crash-restart
 //!    reconciliation of persisted `Queued` turns).
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

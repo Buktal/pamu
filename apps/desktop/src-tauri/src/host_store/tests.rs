@@ -938,9 +938,7 @@ mod data_recovery_tests {
         fs::write(data_dir.join("agent.sqlite3"), vec![1u8; 256]).unwrap();
         fs::write(cache_dir.join("temp.bin"), vec![2u8; 128]).unwrap();
         let active_log = log_dir.join("pamu.log");
-        let log_lock = log_dir.join("pamu-log.lock");
         fs::write(&active_log, b"active-log").unwrap();
-        fs::write(&log_lock, b"").unwrap();
         fs::write(log_dir.join("pamu.log.1"), b"archived-log-12345").unwrap();
         fs::write(
             backups_dir.join("manual-20260101T000000Z-v9.sqlite3"),
@@ -990,7 +988,6 @@ mod data_recovery_tests {
         .unwrap();
         assert!(logs_res.removed_items >= 1);
         assert!(active_log.exists());
-        assert!(log_lock.exists());
         assert!(!log_dir.join("pamu.log.1").exists());
 
         // Quick cleanup OldBackups deletes older snapshots while strictly preserving the newest 1.

@@ -6,14 +6,13 @@
 use std::{
     env,
     ffi::OsString,
+    path::Path,
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use pamu_adapter_support::process::ManagedChild;
-#[cfg(windows)]
-use pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW;
+use pamu_adapter_support::process::{ManagedChild, command as build_managed_tokio_command};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -117,8 +116,6 @@ impl StreamCollector {
 /// and registration in Pamu's global shutdown reclamation registry on both Windows and Unix.
 struct IsolatedChild {
     inner: ManagedChild,
-    #[cfg(windows)]
-    pid: Option<u32>,
 }
 
 impl IsolatedChild {
@@ -127,24 +124,10 @@ impl IsolatedChild {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        #[cfg(windows)]
-        {
-            command.creation_flags(WINDOWS_CREATE_NO_WINDOW);
-            let inner =
-                ManagedChild::spawn(command).map_err(|err| format!("无法启动安装进程：{err}"))?;
-            let pid = inner.id();
-            Ok(Self { inner, pid })
-        }
-
-        #[cfg(not(windows))]
-        {
-            let inner =
-                ManagedChild::spawn(command).map_err(|err| format!("无法启动安装进程：{err}"))?;
-            Ok(Self { inner })
-        }
+            .stderr(Stdio::piped());
+        let inner =
+            ManagedChild::spawn(command).map_err(|err| format!("无法启动安装进程：{err}"))?;
+        Ok(Self { inner })
     }
 
     /// Takes the child's stdout handle.
@@ -165,31 +148,13 @@ impl IsolatedChild {
     /// Forcefully terminates the child and all descendant processes, reaping the direct child.
     async fn kill_tree(&mut self) {
         let _ = self.inner.kill_tree().await;
-        #[cfg(windows)]
-        if let Some(pid) = self.pid {
-            // Belt-and-suspenders fallback in case Job Object assignment ever fell back.
-            let _ = run_taskkill_fallback(pid).await;
-        }
     }
-}
-
-#[cfg(windows)]
-/// Invokes `taskkill /PID <pid> /T /F` silently as a secondary Windows process-tree kill fallback.
-async fn run_taskkill_fallback(pid: u32) -> std::io::Result<()> {
-    let mut cmd = Command::new("taskkill");
-    cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
-        .creation_flags(WINDOWS_CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let _ = timeout(Duration::from_secs(3), cmd.status()).await;
-    Ok(())
 }
 
 /// Builds a sanitized `tokio::process::Command` from `CommandSpec`, stripping sensitive host secrets
 /// and prepending any anchored tool directory to `PATH`.
 pub fn build_tokio_command(spec: &CommandSpec) -> Command {
-    let mut cmd = Command::new(&spec.program);
+    let mut cmd = build_managed_tokio_command(Path::new(&spec.program));
     cmd.args(&spec.args);
 
     for key in STRIPPED_SECRET_ENV_VARS {
@@ -340,9 +305,7 @@ fn dispatch_raw_line(
         return;
     };
     let to_emit = {
-        let mut guard = collector
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = collector.lock().expect("lock poisoned");
         guard.ingest(cleaned)
     };
     if let Some(line) = to_emit {
@@ -356,9 +319,7 @@ fn flush_throttled(
     on_output: &Arc<dyn Fn(String) + Send + Sync>,
 ) {
     let trailing = {
-        let mut guard = collector
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = collector.lock().expect("lock poisoned");
         guard.flush()
     };
     if let Some(line) = trailing {
@@ -395,19 +356,5 @@ async fn drain_reader_tasks(
 #[cfg(test)]
 /// Checks whether an OS process with the given PID is currently alive.
 pub(crate) fn is_pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let mut cmd = std::process::Command::new("tasklist");
-        cmd.args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]);
-        let Ok(output) = cmd.output() else {
-            return false;
-        };
-        let text = String::from_utf8_lossy(&output.stdout);
-        text.contains(&format!("\"{pid}\""))
-    }
-    #[cfg(unix)]
-    {
-        // SAFETY: Signal 0 only tests process existence without delivering a signal.
-        unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
-    }
+    pamu_adapter_support::process::is_process_alive(pid)
 }

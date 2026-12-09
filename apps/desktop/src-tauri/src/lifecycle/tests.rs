@@ -698,6 +698,37 @@ mod exit_tests {
             ExitRequestDecision::Prompt(summary) if summary.active_installer_tasks.len() == 1
         ));
     }
+
+    // Verifies tracked lifecycle background tasks cancel cleanly via shutdown_token and drain before timeout.
+    #[test]
+    fn exit_coordinator_cancels_and_drains_tracked_background_tasks() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let coordinator = ExitCoordinator::default();
+        let token = coordinator.shutdown_token();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled_flag = Arc::clone(&cancelled);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+
+        coordinator.track_background_task(async move {
+            let _ = started_tx.send(());
+            token.cancelled().await;
+            cancelled_flag.store(true, Ordering::Release);
+        });
+
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("tracked background task should start");
+        assert!(!cancelled.load(Ordering::Acquire));
+
+        tauri::async_runtime::block_on(
+            coordinator.cancel_and_drain_background_tasks(std::time::Duration::from_secs(2)),
+        );
+        assert!(cancelled.load(Ordering::Acquire));
+    }
 }
 
 mod local_logs_tests {

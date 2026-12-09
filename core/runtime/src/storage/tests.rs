@@ -452,27 +452,6 @@ fn rejects_newer_database_version_without_modifying_file() {
     assert_eq!(threads_table, None);
 }
 
-/// Verifies a second store open against the same database path fails with DatabaseInUse.
-#[test]
-fn rejects_concurrent_database_open() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("agent.sqlite3");
-    let (_first, _) = Store::open(&path).unwrap();
-    let error = match Store::open(&path) {
-        Ok(_) => panic!("expected second open to fail with lock conflict"),
-        Err(error) => error,
-    };
-    assert_eq!(
-        error.code(),
-        crate::host_contracts::CommandFailureCode::DatabaseInUse
-    );
-    assert!(matches!(
-        error,
-        RuntimeError::Storage(crate::error::StorageError::OpenFailed(ref failure))
-            if failure.kind == StorageFailureKind::DatabaseLocked
-    ));
-}
-
 /// Verifies the registered migration table covers versions 1..=CURRENT_SCHEMA_VERSION without gaps.
 #[test]
 fn migration_table_is_strictly_contiguous() {

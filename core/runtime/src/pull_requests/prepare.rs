@@ -203,7 +203,7 @@ impl PullRequestService {
             self.inner
                 .cache
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .expect("lock poisoned")
                 .record_success(key, Some(pr.clone()), now_ms);
             if let Some(tid) = thread_id {
                 self.sync_thread_link_best_effort(ThreadLinkSync {

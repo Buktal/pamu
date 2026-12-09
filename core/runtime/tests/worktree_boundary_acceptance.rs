@@ -9,6 +9,7 @@
 //!    with capacity re-opening cleanly after removing an old-root worktree.
 //! 4. In-flight worktree creation blocking synchronous removal (`WorktreeRemovalBlockerKind::Creating`)
 //!    and verifying zero leftover managed directories / branches after cancellation and timeout rollback.
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

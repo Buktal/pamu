@@ -73,10 +73,7 @@ impl LivePty {
 
     /// Writes `data` directly to the PTY stdin writer if still open.
     pub(super) fn write_all(&self, data: &[u8]) -> std::io::Result<bool> {
-        let mut writer_guard = self
-            .writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut writer_guard = self.writer.lock().expect("lock poisoned");
         let Some(writer) = writer_guard.as_mut() else {
             return Ok(false);
         };
@@ -87,10 +84,7 @@ impl LivePty {
 
     /// Resizes the underlying `MasterPty` grid if still open.
     pub(super) fn resize(&self, cols: u16, rows: u16) {
-        let master_guard = self
-            .master
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let master_guard = self.master.lock().expect("lock poisoned");
         if let Some(master) = master_guard.as_ref() {
             let _ = master.resize(PtySize {
                 rows,
@@ -108,20 +102,14 @@ impl LivePty {
 
     /// Signals the reader/coalescer completion condition variable once EOF has been fully flushed.
     pub(super) fn mark_reader_done(&self) {
-        let mut done = self
-            .reader_done
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut done = self.reader_done.lock().expect("lock poisoned");
         *done = true;
         self.reader_done_cv.notify_all();
     }
 
     /// Waits up to `timeout` for the reader/coalescer pipeline to finish draining output after exit.
     pub(super) fn wait_reader_drained(&self, timeout: Duration) {
-        let mut done = self
-            .reader_done
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut done = self.reader_done.lock().expect("lock poisoned");
         let deadline = Instant::now() + timeout;
         while !*done {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -130,7 +118,7 @@ impl LivePty {
             let (guard, result) = self
                 .reader_done_cv
                 .wait_timeout(done, remaining)
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                .expect("lock poisoned");
             done = guard;
             if result.timed_out() {
                 break;
@@ -140,16 +128,8 @@ impl LivePty {
 
     /// Drops the PTY writer and master handles, triggering `ClosePseudoConsole` on Windows and EOF on Unix.
     pub(super) fn close_pty_handles(&self) {
-        let _ = self
-            .writer
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        let _ = self
-            .master
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
+        let _ = self.writer.lock().expect("lock poisoned").take();
+        let _ = self.master.lock().expect("lock poisoned").take();
     }
 
     /// Sends a graceful interrupt (`Ctrl+C` byte, PTY close, and Unix process-group `SIGHUP`/`SIGTERM`).
@@ -157,10 +137,7 @@ impl LivePty {
         self.stop_requested.store(true, Ordering::Release);
         let _ = self.write_all(b"\x03");
         self.close_pty_handles();
-        let guard = self
-            .process_guard
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.process_guard.lock().expect("lock poisoned");
         if let Some(process_guard) = guard.as_ref() {
             let _ = process_guard.terminate_graceful();
         }
@@ -171,10 +148,7 @@ impl LivePty {
         self.stop_requested.store(true, Ordering::Release);
         self.close_pty_handles();
         {
-            let mut guard = self
-                .process_guard
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut guard = self.process_guard.lock().expect("lock poisoned");
             if let Some(process_guard) = guard.take() {
                 let _ = process_guard.terminate_tree();
                 process_guard.mark_reaped();
@@ -189,10 +163,7 @@ impl LivePty {
     /// On natural shell exit (`stop_requested == false`), returns the still-active guard so the
     /// owning session keeps Unix PGID / Windows Job reclamation alive until stop, restart, close, or shutdown.
     pub(super) fn release_guard_after_exit(&self) -> Option<ManagedProcessGuard> {
-        let mut guard = self
-            .process_guard
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.process_guard.lock().expect("lock poisoned");
         let process_guard = guard.take()?;
         if self.stop_requested.load(Ordering::Acquire) {
             let _ = process_guard.terminate_tree();

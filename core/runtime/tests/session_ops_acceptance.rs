@@ -14,6 +14,7 @@
 //!      exit barrier `active_compactions`, and timeout/watchdog settlement;
 //!    - Native Session Import: 500/501 scan truncation, 200/201 turns, 4 MiB / 4 MiB + 1 B history cap;
 //!    - Subagents: 128/129 FIFO pruning with exact `total_count` preservation.
+#![allow(clippy::disallowed_methods)]
 
 mod common;
 

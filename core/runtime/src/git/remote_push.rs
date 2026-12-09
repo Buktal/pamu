@@ -4,7 +4,7 @@
 
 use std::{collections::VecDeque, path::Path, process::Stdio, sync::Arc, time::Duration};
 
-use pamu_adapter_support::process::ManagedChild;
+use pamu_adapter_support::process::{ManagedChild, command as build_tokio_process_command};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
@@ -430,7 +430,7 @@ pub(crate) async fn execute_controlled_push(
 
 /// Builds a non-force `git push` `Command` with explicit refspec and user-native credential env.
 fn build_push_command(params: &ControlledPushParams<'_>) -> Command {
-    let mut command = Command::new(params.git_binary);
+    let mut command = build_tokio_process_command(params.git_binary);
     command
         .current_dir(params.repo_root)
         .stdin(Stdio::null())
@@ -454,11 +454,6 @@ fn build_push_command(params: &ControlledPushParams<'_>) -> Command {
     command.arg("--").arg(params.remote_name).arg(refspec);
 
     apply_interactive_remote_git_env_async(&mut command);
-
-    #[cfg(windows)]
-    {
-        command.creation_flags(pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW);
-    }
 
     command
 }

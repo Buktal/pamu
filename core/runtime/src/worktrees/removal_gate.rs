@@ -50,11 +50,7 @@ pub struct RemovalOperationGuard {
 impl Drop for RemovalOperationGuard {
     /// Decrements the in-flight operation count and wakes any remover awaiting `settle()`.
     fn drop(&mut self) {
-        let mut guard = self
-            .gate
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.gate.state.lock().expect("lock poisoned");
         guard.inflight_ops = guard.inflight_ops.saturating_sub(1);
         if guard.inflight_ops == 0 {
             self.gate.settled.notify_waiters();
@@ -67,10 +63,7 @@ impl WorktreeRemovalGate {
     /// removal lease is already held.
     pub fn try_acquire(self: &Arc<Self>, worktree_root: &Path) -> Option<RemovalLeaseGuard> {
         let root_key = canonical_or_normalized_key(worktree_root);
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.state.lock().expect("lock poisoned");
         if guard
             .leases
             .iter()
@@ -88,10 +81,7 @@ impl WorktreeRemovalGate {
     /// Returns whether `path` matches or resides beneath any worktree currently holding a removal lease.
     pub fn is_removing(&self, path: &Path) -> bool {
         let key = canonical_or_normalized_key(path);
-        let guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let guard = self.state.lock().expect("lock poisoned");
         guard.leases.iter().any(|root| key_inside_root(root, &key))
     }
 
@@ -103,10 +93,7 @@ impl WorktreeRemovalGate {
         path: &Path,
     ) -> Result<RemovalOperationGuard, RuntimeError> {
         let key = canonical_or_normalized_key(path);
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.state.lock().expect("lock poisoned");
         if guard.leases.iter().any(|root| key_inside_root(root, &key)) {
             return Err(RuntimeError::Worktree(WorktreeError::Removing));
         }
@@ -121,10 +108,7 @@ impl WorktreeRemovalGate {
         loop {
             let notified = self.settled.notified();
             {
-                let guard = self
-                    .state
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let guard = self.state.lock().expect("lock poisoned");
                 if guard.inflight_ops == 0 {
                     return;
                 }
@@ -135,10 +119,7 @@ impl WorktreeRemovalGate {
 
     /// Releases a previously claimed removal lease key.
     fn release_key(&self, root_key: &str) {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut guard = self.state.lock().expect("lock poisoned");
         guard.leases.remove(root_key);
     }
 }
