@@ -1,0 +1,562 @@
+//! Codex work package replay: app-server protocol approvals, cancellation, structured events,
+//! and native session resume.
+
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+
+use pamu_adapter_codex::CodexAdapter;
+use pamu_agent_runtime::{
+    AgentRuntime, RuntimeServices,
+    attachments::{StageAttachmentInput, StagedAttachment},
+    model::{
+        CreateThread, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput,
+        TurnItem,
+    },
+};
+use pamu_provider_api::{
+    CompactionTrigger, ContextUsage, FailureCategory, PermissionMode, PlanStepStatus,
+    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderSettings, SessionContext,
+    ToolCallStatus, ToolKind, TurnStatus,
+};
+use pamu_runtime_testing::{protocol_round_trip, send_complete};
+use uuid::Uuid;
+
+// The peer is a node script fixture and depends on system Node.
+#[tokio::test]
+async fn codex_round_trips_native_approvals_cancellation_and_resume() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    protocol_round_trip(Arc::new(CodexAdapter), &peer).await;
+}
+
+/// Verifies Codex structured events: reasoning, streaming command execution (success & non-zero exit),
+/// fileChange, mcpToolCall, webSearch, turn/plan/updated, deduplication on turn/completed, and structured failure.
+#[tokio::test]
+async fn codex_replays_structured_events_plans_and_failures() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(CodexAdapter);
+    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "codex".into(),
+                executable_path: Some(peer),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let limit = Duration::from_secs(25);
+
+    let turn = send_complete(&runtime, thread, Uuid::new_v4(), "structured", limit).await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    assert_eq!(turn.response, "All Codex items replayed.");
+
+    // Reasoning item must be deduplicated across deltas, item/completed, and turn/completed.
+    let reasonings: Vec<&str> = turn
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            TurnItem::Reasoning {
+                text, completed_at, ..
+            } => {
+                assert!(completed_at.is_some());
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasonings, vec!["Checking workspace tests."]);
+
+    let mut tools = HashMap::new();
+    for item in &turn.items {
+        if let TurnItem::ToolCall {
+            call_id,
+            tool_kind,
+            title,
+            status,
+            command,
+            output,
+            result,
+            exit_code,
+            error,
+            ..
+        } = item
+        {
+            assert!(
+                tools
+                    .insert(
+                        call_id.clone(),
+                        (
+                            *tool_kind,
+                            title.clone(),
+                            *status,
+                            command.clone(),
+                            output.clone(),
+                            result.clone(),
+                            *exit_code,
+                            error.clone(),
+                        )
+                    )
+                    .is_none(),
+                "Duplicate tool call item for {call_id}"
+            );
+        }
+    }
+
+    assert_eq!(tools["cmd-ok"].0, ToolKind::Command);
+    assert_eq!(tools["cmd-ok"].2, ToolCallStatus::Completed);
+    assert_eq!(tools["cmd-ok"].3.as_deref(), Some("cargo test --quiet"));
+    assert_eq!(tools["cmd-ok"].4.as_deref(), Some("running 2 tests\nok\n"));
+    assert_eq!(tools["cmd-ok"].6, Some(0));
+
+    assert_eq!(tools["cmd-fail"].0, ToolKind::Command);
+    assert_eq!(tools["cmd-fail"].2, ToolCallStatus::Failed);
+    assert_eq!(tools["cmd-fail"].6, Some(101));
+    assert_eq!(
+        tools["cmd-fail"].4.as_deref(),
+        Some("error: unused variable\n")
+    );
+    assert!(tools["cmd-fail"].7.is_some());
+
+    assert_eq!(tools["fc-1"].0, ToolKind::FileChange);
+    assert_eq!(tools["fc-1"].1, "src/main.rs (+1 files)");
+    assert_eq!(tools["fc-1"].2, ToolCallStatus::Completed);
+    assert_eq!(
+        tools["fc-1"].4.as_deref(),
+        Some("Applied patch to 2 files\n")
+    );
+    assert!(
+        tools["fc-1"]
+            .5
+            .as_deref()
+            .unwrap_or("")
+            .contains("src/main.rs")
+    );
+
+    assert_eq!(tools["mcp-1"].0, ToolKind::Mcp);
+    assert_eq!(tools["mcp-1"].1, "linear/list_issues");
+    assert_eq!(tools["mcp-1"].2, ToolCallStatus::Completed);
+    assert!(
+        tools["mcp-1"]
+            .5
+            .as_deref()
+            .unwrap_or("")
+            .contains("\"count\": 4")
+    );
+
+    assert_eq!(tools["web-1"].0, ToolKind::Web);
+    assert_eq!(tools["web-1"].1, "rust tokio select");
+    assert_eq!(tools["web-1"].2, ToolCallStatus::Completed);
+
+    // Plan update reflected on thread snapshot.
+    let snap = runtime.snapshot(thread).await.unwrap();
+    let plan = snap
+        .plan
+        .expect("Expected thread execution plan from turn/plan/updated");
+    assert_eq!(
+        plan.explanation.as_deref(),
+        Some("Execute build and inspect changes")
+    );
+    assert_eq!(plan.steps.len(), 3);
+    assert_eq!(plan.steps[0].status, PlanStepStatus::Completed);
+    assert_eq!(plan.steps[1].status, PlanStepStatus::InProgress);
+    assert_eq!(plan.steps[2].status, PlanStepStatus::Pending);
+
+    // Structured failure mapping from codexErrorInfo HTTP 429.
+    let failed = send_complete(&runtime, thread, Uuid::new_v4(), "fail", limit).await;
+    assert_eq!(failed.status, TurnStatus::Failed);
+    let failure = failed.failure.expect("Expected structured FailureDetail");
+    assert_eq!(failure.category, FailureCategory::RateLimit);
+    assert_eq!(
+        failure.code.as_deref(),
+        Some("responseTooManyFailedAttempts")
+    );
+    assert!(failure.retryable);
+    assert!(failure.summary.contains("Too many requests"));
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Codex per-turn `sandboxPolicy` + `approvalPolicy` across all 4 permission modes
+/// and verifies switching permission mode calls `thread/resume` to invalidate session approval caches.
+#[tokio::test]
+async fn codex_applies_per_turn_permission_policies_and_invalidates_cache_on_switch() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(CodexAdapter);
+    let services = RuntimeServices::open(&database, [adapter]).unwrap();
+    let runtime = services.runtime;
+    let limit = Duration::from_secs(25);
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "codex".into(),
+                executable_path: Some(peer),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let ro = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(ro.status, TurnStatus::Completed, "{:?}", ro.error);
+    let ro_json: serde_json::Value = serde_json::from_str(&ro.response).unwrap();
+    assert_eq!(ro_json["approvalPolicy"], "untrusted");
+    assert_eq!(ro_json["sandboxPolicy"]["type"], "readOnly");
+    assert_eq!(ro_json["resumeCount"], 0);
+
+    runtime
+        .set_thread_permission_mode(thread, PermissionMode::Ask)
+        .await
+        .unwrap();
+    let ask = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    let ask_json: serde_json::Value = serde_json::from_str(&ask.response).unwrap();
+    assert_eq!(ask_json["approvalPolicy"], "untrusted");
+    assert_eq!(ask_json["sandboxPolicy"]["type"], "workspaceWrite");
+    assert_eq!(ask_json["resumeCount"], 1);
+
+    runtime
+        .set_thread_permission_mode(thread, PermissionMode::AutoEdit)
+        .await
+        .unwrap();
+    let auto = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    let auto_json: serde_json::Value = serde_json::from_str(&auto.response).unwrap();
+    assert_eq!(auto_json["approvalPolicy"], "on-request");
+    assert_eq!(auto_json["sandboxPolicy"]["type"], "workspaceWrite");
+    assert_eq!(auto_json["resumeCount"], 2);
+
+    runtime
+        .set_thread_permission_mode(thread, PermissionMode::FullAccess)
+        .await
+        .unwrap();
+    let full = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    let full_json: serde_json::Value = serde_json::from_str(&full.response).unwrap();
+    assert_eq!(full_json["sandboxPolicy"]["type"], "dangerFullAccess");
+    assert_eq!(
+        full_json["approvalPolicy"]["granular"]["mcp_elicitations"],
+        true
+    );
+    assert_eq!(
+        full_json["approvalPolicy"]["granular"]["request_permissions"],
+        false
+    );
+    assert_eq!(full_json["resumeCount"], 3);
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Codex paginated `model/list` catalog discovery (with effort levels and zero fabricated
+/// slash commands) and per-turn `"model"` / `"effort"` passthrough on `turn/start`.
+#[tokio::test]
+async fn codex_discovers_paginated_models_and_passes_model_effort_per_turn() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(CodexAdapter);
+    let services = RuntimeServices::open(&database, [adapter]).unwrap();
+    let runtime = services.runtime;
+    let limit = Duration::from_secs(25);
+    let settings = ProviderSettings {
+        provider: "codex".into(),
+        executable_path: Some(peer),
+        ..ProviderSettings::default()
+    };
+
+    let catalog = runtime
+        .list_provider_catalog(settings.clone(), folder.path().into(), false)
+        .await
+        .unwrap();
+    assert!(!catalog.stale);
+    assert!(catalog.error.is_none());
+    let model_ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(model_ids, vec!["gpt-5.4", "gpt-5.4-mini"]);
+    assert!(catalog.models[0].supports_vision);
+    assert!(!catalog.models[1].supports_vision);
+    assert_eq!(
+        catalog.models[0].effort_levels,
+        vec!["low", "medium", "high"]
+    );
+    assert_eq!(catalog.models[0].default_effort.as_deref(), Some("medium"));
+    assert!(
+        catalog.slash_commands.is_empty(),
+        "Codex must not fabricate unimplemented native slash commands"
+    );
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: settings,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: Some("gpt-5.4".into()),
+            reasoning_effort: Some("high".into()),
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let first = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    let first_json: serde_json::Value = serde_json::from_str(&first.response).unwrap();
+    assert_eq!(first_json["model"], "gpt-5.4");
+    assert_eq!(first_json["effort"], "high");
+
+    // Switch model & effort for the next turn without restarting or losing the session.
+    runtime
+        .set_thread_execution_settings(
+            thread,
+            None,
+            Some(Some("gpt-5.4-mini".into())),
+            Some(Some("low".into())),
+        )
+        .await
+        .unwrap();
+    let second = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    let second_json: serde_json::Value = serde_json::from_str(&second.response).unwrap();
+    assert_eq!(second_json["model"], "gpt-5.4-mini");
+    assert_eq!(second_json["effort"], "low");
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Codex `turn/start` input delivery: sends data URL image entries for raster images,
+/// degrades non-images (PDF/text) to appended claimed paths, and preserves leading `/command` text.
+#[tokio::test]
+async fn codex_delivers_data_url_images_and_degrades_non_images_to_paths() {
+    const TINY_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(CodexAdapter);
+    let services = RuntimeServices::open(&database, [adapter]).unwrap();
+    let runtime = services.runtime;
+    let limit = Duration::from_secs(25);
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "codex".into(),
+                executable_path: Some(peer),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let pdf_path = folder.path().join("spec.pdf");
+    std::fs::write(&pdf_path, b"%PDF-1.4\n<< /Type /Page >>\n").unwrap();
+
+    let staged_img = services
+        .attachments
+        .stage(
+            thread.to_string(),
+            None,
+            StageAttachmentInput::InlineBytes {
+                file_name: "ui.png".into(),
+                mime_type: Some("image/png".into()),
+                data_base64: TINY_PNG_BASE64.into(),
+                source: TurnAttachmentSource::Paste,
+            },
+        )
+        .await
+        .unwrap();
+    let staged_pdf = services
+        .attachments
+        .stage(
+            thread.to_string(),
+            None,
+            StageAttachmentInput::LocalFile {
+                path: pdf_path.to_string_lossy().into_owned(),
+                source: TurnAttachmentSource::Picker,
+            },
+        )
+        .await
+        .unwrap();
+
+    let to_meta = |s: &StagedAttachment| TurnAttachmentMeta {
+        id: s.id.clone(),
+        file_name: s.file_name.clone(),
+        mime_type: s.mime_type.clone(),
+        size_bytes: s.size_bytes,
+        source: s.source,
+        delivery: TurnAttachmentDelivery::PathReference,
+        claimed_path: None,
+        thumbnail_data_url: s.thumbnail_data_url.clone(),
+    };
+
+    let turn_id = Uuid::new_v4();
+    runtime
+        .send_turn(
+            thread,
+            turn_id,
+            TurnInput {
+                prompt: "/inspect-attachments analyze".into(),
+                attachments: vec![to_meta(&staged_img), to_meta(&staged_pdf)],
+                references: Vec::new(),
+                permission_mode: PermissionMode::ReadOnly,
+                model_id: None,
+                reasoning_effort: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let deadline = tokio::time::Instant::now() + limit;
+    let completed = loop {
+        let snap = runtime.snapshot(thread).await.unwrap();
+        if let Some(turn) = snap.turns.iter().find(|t| t.id == turn_id)
+            && turn.status.is_terminal()
+        {
+            break turn.clone();
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "codex attachment turn timed out"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(
+        completed.status,
+        TurnStatus::Completed,
+        "{:?}",
+        completed.error
+    );
+    let payload: serde_json::Value = serde_json::from_str(&completed.response).unwrap();
+    let items = payload["input"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "expected 1 text item + 1 inline image item");
+    let text = items[0]["text"].as_str().unwrap();
+    assert!(text.starts_with("/inspect-attachments analyze"));
+    assert!(text.contains("ui.png"));
+    assert!(text.contains("spec.pdf"));
+    assert_eq!(items[1]["type"], "image");
+    assert_eq!(items[1]["urlPrefix"], "data:image/png;base64,iVBORw0KGg");
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Codex native `thread/compact/start` protocol: emits `CompactionStarted` ->
+/// `CompactionCompleted` -> filtered `ContextUsageUpdated` -> `TurnFinished(Completed)`
+/// while suppressing 0-token noise and never leaking plain `TextDelta`.
+#[tokio::test]
+async fn codex_compact_maps_context_compaction_and_filters_zero_token_noise() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let adapter = CodexAdapter;
+    let mut session = adapter
+        .connect(SessionContext {
+            workspace: folder.path().into(),
+            native_session: None,
+            settings: ProviderSettings {
+                provider: "codex".into(),
+                executable_path: Some(peer),
+                ..ProviderSettings::default()
+            },
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    session
+        .commands
+        .send(ProviderCommand::Compact {
+            turn_id,
+            custom_instructions: None,
+        })
+        .await
+        .unwrap();
+
+    let mut events = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let event = tokio::time::timeout(remaining, session.events.recv())
+            .await
+            .expect("codex compact timed out")
+            .expect("codex session closed prematurely");
+        let done = matches!(event, ProviderEvent::TurnFinished { .. });
+        events.push(event);
+        if done {
+            break;
+        }
+    }
+    let _ = session.commands.send(ProviderCommand::Shutdown).await;
+
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            ProviderEvent::CompactionStarted {
+                turn_id: id,
+                trigger: CompactionTrigger::Manual
+            } if id == &turn_id
+        )),
+        "expected CompactionStarted, got {events:?}"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            ProviderEvent::CompactionCompleted {
+                turn_id: id,
+                summary: Some(summary),
+                ..
+            } if id == &turn_id && summary == "Compacted Codex context."
+        )),
+        "expected CompactionCompleted with summary, got {events:?}"
+    );
+    let usages: Vec<ContextUsage> = events
+        .iter()
+        .filter_map(|e| match e {
+            ProviderEvent::ContextUsageUpdated { usage, .. } => Some(*usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        usages,
+        vec![ContextUsage {
+            used_tokens: 14_200,
+            max_tokens: Some(258_400),
+        }],
+        "0-token noise must be filtered out"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ProviderEvent::TextDelta { .. })),
+        "compaction must not leak TextDelta"
+    );
+}

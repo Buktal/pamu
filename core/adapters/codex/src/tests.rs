@@ -1,0 +1,462 @@
+//! Unit tests for the Codex adapter catalog, home isolation, and probe helpers.
+
+mod catalog {
+    use serde_json::json;
+
+    use crate::catalog::*;
+
+    /// Verifies `model/list` response parsing extracts model IDs, display names, vision support, efforts, and pagination cursor.
+    #[test]
+    fn parses_codex_model_list_page_with_efforts_and_cursor() {
+        let page = json!({
+            "data": [
+                {
+                    "model": "gpt-5.4",
+                    "displayName": "GPT-5.4",
+                    "description": "Flagship coding model",
+                    "inputModalities": ["text", "image"],
+                    "defaultReasoningEffort": "medium",
+                    "supportedReasoningEfforts": [
+                        { "reasoningEffort": "low" },
+                        { "reasoningEffort": "medium" },
+                        { "reasoningEffort": "high" },
+                        { "reasoningEffort": "xhigh" }
+                    ]
+                }
+            ],
+            "nextCursor": "page-2"
+        });
+        let (models, cursor) = parse_model_list_page(&page);
+        assert_eq!(cursor.as_deref(), Some("page-2"));
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "gpt-5.4");
+        assert_eq!(models[0].display_name, "GPT-5.4");
+        assert!(models[0].supports_vision);
+        assert_eq!(
+            models[0].effort_levels,
+            vec!["low", "medium", "high", "xhigh"]
+        );
+        assert_eq!(models[0].default_effort.as_deref(), Some("medium"));
+    }
+}
+
+mod home {
+    use std::fs;
+
+    use pamu_provider_api::{CodexInstanceConfig, ProviderDriverConfig, ProviderSettings};
+
+    use crate::home::*;
+
+    /// Verifies `prepare_codex_home` links shared subdirectories into `shadow_home_path`
+    /// while leaving `auth.json`, `auth.lock`, and `models_cache.json` isolated.
+    #[test]
+    fn prepares_shadow_home_links_without_linking_auth_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base");
+        let shadow = dir.path().join("shadow");
+        fs::create_dir_all(base.join("skills")).unwrap();
+        fs::write(base.join("skills").join("a.md"), "shared").unwrap();
+        fs::write(base.join("auth.json"), "base-auth").unwrap();
+        fs::write(base.join("auth.lock"), "base-lock").unwrap();
+        fs::write(base.join("models_cache.json"), "base-models").unwrap();
+
+        let settings = ProviderSettings {
+            provider: "codex".into(),
+            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+                binary_path: None,
+                home_path: Some(base.to_string_lossy().into_owned()),
+                shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
+                custom_models: vec!["gpt-5.4-custom".into()],
+            })),
+            ..ProviderSettings::default()
+        };
+
+        let resolved = prepare_codex_home(&settings);
+        assert_eq!(resolved.codex_home.as_deref(), Some(shadow.as_path()));
+        assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+        assert_eq!(
+            fs::read_to_string(shadow.join("skills").join("a.md")).unwrap(),
+            "shared"
+        );
+        assert!(!shadow.join("auth.json").exists());
+        assert!(!shadow.join("auth.lock").exists());
+        assert!(!shadow.join("models_cache.json").exists());
+    }
+
+    /// Verifies `resolve_codex_auth_file_path` prefers `shadowHomePath` over `homePath` and `fingerprint_auth_file`
+    /// detects creation, modification, and deletion cleanly without reading secret contents.
+    #[test]
+    fn resolves_auth_path_and_fingerprints_create_modify_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("base");
+        let shadow = dir.path().join("shadow");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&shadow).unwrap();
+
+        let with_shadow = ProviderSettings {
+            provider: "codex".into(),
+            driver_config: Some(ProviderDriverConfig::Codex(CodexInstanceConfig {
+                binary_path: None,
+                home_path: Some(base.to_string_lossy().into_owned()),
+                shadow_home_path: Some(shadow.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            })),
+            ..ProviderSettings::default()
+        };
+        let auth_path = resolve_codex_auth_file_path(&with_shadow).unwrap();
+        assert_eq!(auth_path, shadow.join("auth.json"));
+
+        let fp_absent = fingerprint_auth_file(&auth_path);
+        assert!(!fp_absent.exists);
+
+        fs::write(&auth_path, r#"{"tokens":{"access_token":"a"}}"#).unwrap();
+        let fp_created = fingerprint_auth_file(&auth_path);
+        assert!(fp_created.exists);
+        assert_ne!(fp_absent, fp_created);
+
+        fs::write(
+            &auth_path,
+            r#"{"tokens":{"access_token":"longer-rotated-token-value"}}"#,
+        )
+        .unwrap();
+        let fp_modified = fingerprint_auth_file(&auth_path);
+        assert!(fp_modified.exists);
+        assert_ne!(fp_created, fp_modified);
+
+        fs::remove_file(&auth_path).unwrap();
+        let fp_deleted = fingerprint_auth_file(&auth_path);
+        assert!(!fp_deleted.exists);
+        assert_ne!(fp_modified, fp_deleted);
+    }
+}
+
+mod probe {
+    use pamu_provider_api::ProviderAuthStatus;
+    use serde_json::json;
+
+    use crate::probe::*;
+
+    /// Verifies `account/read` payloads distinguish authenticated, unauthenticated, and unknown states.
+    #[test]
+    fn parses_account_read_variants() {
+        assert_eq!(
+            parse_account_read_response(&json!({
+                "account": { "type": "chatgpt", "planType": "plus", "email": "dev@example.com" },
+                "requiresOpenaiAuth": true
+            })),
+            ProviderAuthStatus::Authenticated {
+                label: Some("ChatGPT Plus".into()),
+                account: Some("dev@example.com".into()),
+            }
+        );
+
+        assert_eq!(
+            parse_account_read_response(&json!({
+                "account": { "type": "apiKey" },
+                "requiresOpenaiAuth": true
+            })),
+            ProviderAuthStatus::Authenticated {
+                label: Some("OpenAI API Key".into()),
+                account: None,
+            }
+        );
+
+        assert_eq!(
+            parse_account_read_response(&json!({
+                "account": null,
+                "requiresOpenaiAuth": true
+            })),
+            ProviderAuthStatus::Unauthenticated { detail: None }
+        );
+
+        assert_eq!(
+            parse_account_read_response(&json!({
+                "account": null,
+                "requiresOpenaiAuth": false
+            })),
+            ProviderAuthStatus::Unknown { detail: None }
+        );
+
+        assert_eq!(
+            parse_account_read_response(&json!({})),
+            ProviderAuthStatus::Unknown { detail: None }
+        );
+    }
+
+    /// Verifies `codex login status` fallback parses safe keywords without leaking raw text.
+    #[test]
+    fn parses_login_status_fallback_output() {
+        assert_eq!(
+            parse_login_status_output(true, "Logged in using ChatGPT\n", ""),
+            ProviderAuthStatus::Authenticated {
+                label: Some("ChatGPT".into()),
+                account: None,
+            }
+        );
+        assert_eq!(
+            parse_login_status_output(true, "Logged in using an API key\n", ""),
+            ProviderAuthStatus::Authenticated {
+                label: Some("OpenAI API Key".into()),
+                account: None,
+            }
+        );
+        assert_eq!(
+            parse_login_status_output(false, "", "Not logged in"),
+            ProviderAuthStatus::Unauthenticated { detail: None }
+        );
+        assert_eq!(
+            parse_login_status_output(false, "unexpected output with sk-secret", ""),
+            ProviderAuthStatus::Unknown { detail: None }
+        );
+    }
+}
+
+mod events_tests {
+    use pamu_provider_api::ContextUsage;
+    use serde_json::json;
+
+    use crate::events::*;
+
+    /// Verifies `parse_codex_token_usage` filters 0-token compaction noise and extracts `last` + `modelContextWindow`.
+    #[test]
+    fn filters_zero_token_noise_and_parses_last_usage() {
+        assert_eq!(
+            parse_codex_token_usage(&json!({
+                "tokenUsage": {
+                    "total": { "totalTokens": 0, "inputTokens": 0 },
+                    "last": { "totalTokens": 0, "inputTokens": 0 },
+                    "modelContextWindow": 258400
+                }
+            })),
+            None
+        );
+
+        assert_eq!(
+            parse_codex_token_usage(&json!({
+                "tokenUsage": {
+                    "total": { "totalTokens": 99000 },
+                    "last": { "totalTokens": 18500, "inputTokens": 15000, "cachedInputTokens": 2500, "outputTokens": 1000 },
+                    "modelContextWindow": 258400
+                }
+            })),
+            Some(ContextUsage {
+                used_tokens: 18500,
+                max_tokens: Some(258400),
+            })
+        );
+    }
+}
+
+mod subagents_tests {
+    use pamu_provider_api::{ProviderEvent, SubagentItemKind, SubagentStatus, ToolCallStatus};
+    use serde_json::json;
+    use uuid::Uuid;
+
+    use crate::subagents::CodexSubagentTracker;
+
+    /// Verifies Codex `collabAgentToolCall`, child `threadId` streaming, approval bubbling, and cancel targeting.
+    #[test]
+    fn tracks_collab_subagent_child_stream_waiting_origin_and_cancel_target() {
+        let mut tracker = CodexSubagentTracker::default();
+        let turn_id = Uuid::new_v4();
+        let spawn = tracker.handle_parent_collab_item(
+            turn_id,
+            &json!({
+                "id": "call-collab-1",
+                "type": "collabAgentToolCall",
+                "tool": "spawn_agent",
+                "receiverThreadIds": ["child-thread-1"],
+                "agentType": "explorer",
+                "nickname": "Scout",
+                "prompt": "Find all runtime hooks",
+                "status": "inProgress"
+            }),
+            false,
+        );
+        assert_eq!(spawn.len(), 1);
+        assert!(tracker.contains_child_thread("child-thread-1"));
+
+        let started = tracker.handle_child_notification(
+            turn_id,
+            "child-thread-1",
+            "turn/started",
+            &json!({ "turn": { "id": "child-turn-9" } }),
+        );
+        assert_eq!(started.len(), 1);
+        assert_eq!(
+            tracker.cancel_target("child-thread-1"),
+            Some(("child-thread-1".into(), Some("child-turn-9".into())))
+        );
+
+        let tool_ev = tracker.handle_child_notification(
+            turn_id,
+            "child-thread-1",
+            "item/started",
+            &json!({ "item": { "id": "cmd-1", "type": "commandExecution", "command": "git status" } }),
+        );
+        assert!(tool_ev.iter().any(|ev| matches!(
+            ev,
+            ProviderEvent::SubagentItemDelta { delta, .. }
+                if delta.kind == SubagentItemKind::ToolCall
+                    && delta.status == Some(ToolCallStatus::Running)
+        )));
+
+        let req_id = Uuid::new_v4();
+        let (origin, waiting_ev) = tracker
+            .begin_child_interaction(turn_id, "child-thread-1", req_id)
+            .unwrap();
+        assert_eq!(origin.subagent_id, "child-thread-1");
+        assert_eq!(origin.name, "Scout");
+        assert!(matches!(
+            waiting_ev,
+            ProviderEvent::SubagentLifecycle { update, .. } if update.status == SubagentStatus::Waiting
+        ));
+
+        let resumed_ev = tracker.end_child_interaction(turn_id, req_id).unwrap();
+        assert!(matches!(
+            resumed_ev,
+            ProviderEvent::SubagentLifecycle { update, .. } if update.status == SubagentStatus::Running
+        ));
+
+        let done = tracker.handle_child_notification(
+            turn_id,
+            "child-thread-1",
+            "turn/completed",
+            &json!({ "turn": { "status": "completed" } }),
+        );
+        assert!(matches!(
+            done.first(),
+            Some(ProviderEvent::SubagentLifecycle { update, .. })
+                if update.status == SubagentStatus::Completed
+        ));
+    }
+
+    #[test]
+    fn builds_codex_inject_items_wire_payload() {
+        use pamu_provider_api::{HistoryInjectionItem, HistoryInjectionRole};
+        let payload = crate::handoff::build_inject_items_params(
+            "codex-thread-9",
+            &[
+                HistoryInjectionItem {
+                    role: HistoryInjectionRole::System,
+                    content: "prior summary".into(),
+                },
+                HistoryInjectionItem {
+                    role: HistoryInjectionRole::User,
+                    content: "goal".into(),
+                },
+                HistoryInjectionItem {
+                    role: HistoryInjectionRole::Assistant,
+                    content: "done".into(),
+                },
+            ],
+        );
+        assert_eq!(payload["threadId"], "codex-thread-9");
+        let items = payload["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["role"], "system");
+        assert_eq!(items[1]["role"], "user");
+        assert_eq!(items[1]["content"][0]["text"], "goal");
+        assert_eq!(items[2]["role"], "assistant");
+    }
+
+    /// Verifies Codex passes `trust_level="untrusted"` and per-server `mcp_servers.<name>.enabled=false`
+    /// flags for untrusted workspaces and omits them once trusted.
+    #[test]
+    fn builds_codex_untrusted_workspace_cli_overrides() {
+        use pamu_provider_api::WorkspaceSessionTrustPolicy;
+        let dir = tempfile::tempdir().unwrap();
+        let untrusted = WorkspaceSessionTrustPolicy {
+            workspace_extensions_trusted: false,
+            disabled_workspace_mcp_names: vec!["repo-db".into(), "custom.server".into()],
+            injected_mcp_endpoint: None,
+        };
+        let args = crate::home::build_codex_trust_args(dir.path(), &untrusted);
+        assert!(
+            args.iter()
+                .any(|arg| arg.contains("trust_level=\"untrusted\"")),
+            "expected untrusted project override in {args:?}"
+        );
+        assert!(args.contains(&"mcp_servers.repo-db.enabled=false".to_string()));
+        assert!(args.contains(&"mcp_servers.\"custom.server\".enabled=false".to_string()));
+
+        let trusted = WorkspaceSessionTrustPolicy {
+            workspace_extensions_trusted: true,
+            disabled_workspace_mcp_names: Vec::new(),
+            injected_mcp_endpoint: Some(pamu_provider_api::InjectedMcpRouterEndpoint {
+                server_name: "pamu".into(),
+                url: "http://127.0.0.1:43210/mcp".into(),
+                bearer_token: "ephemeral-session-token".into(),
+                stdio_bridge_command: None,
+                stdio_bridge_args: Vec::new(),
+            }),
+        };
+        let injected_args = crate::home::build_codex_trust_args(dir.path(), &trusted);
+        assert!(
+            injected_args
+                .contains(&"mcp_servers.pamu.url=\"http://127.0.0.1:43210/mcp\"".to_string())
+        );
+        assert!(injected_args.contains(
+            &"mcp_servers.pamu.bearer_token_env_var=\"PAMU_MCP_ROUTER_TOKEN\"".to_string()
+        ));
+        assert!(
+            !injected_args
+                .iter()
+                .any(|a| a.contains("ephemeral-session-token"))
+        );
+    }
+
+    #[test]
+    fn codex_usage_snapshots_subtract_overlapping_cache_and_reasoning_and_parse_429_reset() {
+        use serde_json::json;
+
+        let t1 = json!({
+            "tokenUsage": {
+                "total": {
+                    "inputTokens": 1_000,
+                    "cachedInputTokens": 400,
+                    "cacheWriteInputTokens": 100,
+                    "outputTokens": 500,
+                    "reasoningOutputTokens": 200
+                }
+            }
+        });
+        let (total1, _) = crate::events::parse_codex_usage_snapshots(&t1);
+        let b1 = total1.expect("total1");
+        assert_eq!(b1.input_tokens, 600);
+        assert_eq!(b1.cache_read_tokens, 400);
+        assert_eq!(b1.cache_write_tokens, 100);
+        assert_eq!(b1.output_tokens, 300);
+        assert_eq!(b1.reasoning_tokens, 200);
+
+        let t2 = json!({
+            "tokenUsage": {
+                "total": {
+                    "inputTokens": 1_500,
+                    "cachedInputTokens": 700,
+                    "cacheWriteInputTokens": 100,
+                    "outputTokens": 750,
+                    "reasoningOutputTokens": 250
+                }
+            }
+        });
+        let (total2, _) = crate::events::parse_codex_usage_snapshots(&t2);
+        let delta = total2.expect("total2").saturating_sub(b1);
+        assert_eq!(delta.input_tokens, 200);
+        assert_eq!(delta.cache_read_tokens, 300);
+        assert_eq!(delta.output_tokens, 200);
+        assert_eq!(delta.reasoning_tokens, 50);
+
+        let err = json!({
+            "message": "Usage limit reached. Try again in 90 seconds (2026-07-01T00:00:00Z).",
+            "codexErrorInfo": { "UsageLimitExceeded": { "httpStatusCode": 429 } }
+        });
+        let failure = crate::events::parse_codex_failure(&err, "failed");
+        assert_eq!(
+            failure.category,
+            pamu_provider_api::FailureCategory::RateLimit
+        );
+        assert_eq!(failure.retry_after_ms, Some(90_000));
+        assert!(failure.reset_at_ms.is_some());
+    }
+}
