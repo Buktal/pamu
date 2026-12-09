@@ -1,0 +1,110 @@
+import { describe, expect, test } from "bun:test";
+import { buildProviderFailure } from "../src/classify";
+import {
+  type ClaudeModelUsageSnapshot,
+  extractClaudeRateLimitTiming,
+  extractClaudeTurnUsage,
+} from "../src/turns";
+
+describe("Claude bridge usage normalization & rate-limit extraction", () => {
+  test("diffs cumulative modelUsage across turns without double counting and ignores unpriced zero cost", () => {
+    const snapshots = new Map<string, ClaudeModelUsageSnapshot>();
+
+    const turn1 = extractClaudeTurnUsage({
+      modelUsage: {
+        "claude-sonnet-4-20250514": {
+          inputTokens: 1200,
+          outputTokens: 400,
+          cacheReadInputTokens: 3000,
+          cacheCreation: {
+            ephemeral_5m_input_tokens: 500,
+            ephemeral_1h_input_tokens: 200,
+          },
+          thinkingTokens: 150,
+          costUSD: 0.042,
+        },
+      },
+      fallbackUsage: null,
+      durationMs: 2100,
+      previousSnapshots: snapshots,
+    });
+
+    expect(turn1).toEqual({
+      inputTokens: 1200,
+      outputTokens: 400,
+      cacheReadTokens: 3000,
+      cacheWriteTokens: 700,
+      reasoningTokens: 150,
+      modelId: "claude-sonnet-4-20250514",
+      providerReportedCostUsd: 0.042,
+      durationMs: 2100,
+    });
+
+    // Second turn in the same streaming QueryRun: cumulative counters include turn 1.
+    const turn2 = extractClaudeTurnUsage({
+      modelUsage: {
+        "claude-sonnet-4-20250514": {
+          inputTokens: 1700,
+          outputTokens: 650,
+          cacheReadInputTokens: 5000,
+          cacheCreationInputTokens: 700,
+          thinkingTokens: 200,
+          costUSD: 0.062,
+        },
+      },
+      fallbackUsage: null,
+      durationMs: 1100,
+      previousSnapshots: snapshots,
+    });
+
+    expect(turn2).toEqual({
+      inputTokens: 500,
+      outputTokens: 250,
+      cacheReadTokens: 2000,
+      cacheWriteTokens: 0,
+      reasoningTokens: 50,
+      modelId: "claude-sonnet-4-20250514",
+      providerReportedCostUsd: expect.closeTo(0.02, 9),
+      durationMs: 1100,
+    });
+
+    // Unpriced model must report null cost (never 0).
+    const unpriced = extractClaudeTurnUsage({
+      modelUsage: {
+        "custom-local-claude": {
+          inputTokens: 300,
+          outputTokens: 100,
+          costUSD: 0,
+          costBasis: "unpriced",
+        },
+      },
+      fallbackUsage: null,
+      durationMs: 400,
+      previousSnapshots: new Map(),
+    });
+    expect(unpriced?.providerReportedCostUsd).toBeNull();
+  });
+
+  test("extracts resetsAt and retryAfterMs from SDKRateLimitEvent and 429 text", () => {
+    const timing = extractClaudeRateLimitTiming({
+      type: "rate_limit_event",
+      rate_limit_info: {
+        resetsAt: 1_760_000_500,
+        retryAfterMs: 45_000,
+      },
+    });
+    expect(timing).toEqual({
+      resetAtMs: 1_760_000_500_000,
+      retryAfterMs: 45_000,
+    });
+
+    const failure = buildProviderFailure({
+      code: "rate_limit_exceeded",
+      summary: "HTTP 429 rate limit exceeded. Try again in 2m 15s.",
+      resetAtMs: timing?.resetAtMs,
+    });
+    expect(failure.category).toBe("rate_limit");
+    expect(failure.resetAtMs).toBe(1_760_000_500_000);
+    expect(failure.retryAfterMs).toBe(135_000);
+  });
+});

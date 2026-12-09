@@ -1,0 +1,1100 @@
+//! Claude work package replay: bidirectional round trip through the SDK bridge with restart
+//! recovery; the real-CLI case is ignored by default.
+
+use std::{path::Path, sync::Arc, time::Duration};
+
+use pamu_adapter_claude::ClaudeAdapter;
+use pamu_agent_runtime::{
+    INTERRUPTED_BY_EXIT_REASON, RuntimeError, RuntimeServices,
+    attachments::{StageAttachmentInput, StagedAttachment},
+    model::{
+        CreateThread, Interaction, InteractionReply, ThreadChange, TurnAttachmentDelivery,
+        TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnItem,
+    },
+};
+use pamu_provider_api::{
+    FailureCategory, PermissionMode, PlanStepStatus, ProviderAdapter, ProviderSettings,
+    ToolCallStatus, ToolKind, TurnStatus,
+};
+use pamu_runtime_testing::{new_thread, protocol_round_trip, reopen_runtime, send_complete};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+// Depends on system Node and the built SDK bridge (bun run build:claude).
+#[tokio::test]
+async fn claude_round_trips_sdk_bridge_and_resumes_the_session() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    protocol_round_trip(
+        Arc::new(ClaudeAdapter::new(bridge)),
+        &crate_root.join("tests/fixtures/claude-cli.js"),
+    )
+    .await;
+}
+
+/// Verifies Claude structured events: thinking, all 7 ToolKinds, deduplication, plan tracking,
+/// nested subagent projection (`parent_tool_use_id != null` routed to `thread_subagents` without
+/// leaking into main thread prose), and structured turn failure.
+#[tokio::test]
+async fn claude_replays_structured_events_subagent_filtering_and_failures() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let fixture = crate_root.join("tests/fixtures/claude-cli.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
+    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [adapter]).unwrap();
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "claude".into(),
+                executable_path: Some(fixture),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let limit = Duration::from_secs(25);
+
+    let structured = send_complete(&runtime, thread, Uuid::new_v4(), "structured", limit).await;
+    assert_eq!(
+        structured.status,
+        TurnStatus::Completed,
+        "{:?}",
+        structured.error
+    );
+    assert_eq!(structured.response, "Structured complete.");
+    assert!(
+        !structured.response.contains("CHILD_SECRET_TEXT"),
+        "Nested subagent text leaked into main thread response"
+    );
+
+    // Verify single deduplicated reasoning item with no subagent thinking leaked.
+    let reasonings: Vec<&str> = structured
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            TurnItem::Reasoning {
+                text, completed_at, ..
+            } => {
+                assert!(completed_at.is_some(), "Reasoning item should be completed");
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reasonings, vec!["Inspecting workspace state."]);
+
+    // Verify all 7 ToolKinds and deduplication, plus absence of child-tool-1.
+    let mut tools = std::collections::HashMap::new();
+    for item in &structured.items {
+        if let TurnItem::ToolCall {
+            call_id,
+            tool_kind,
+            status,
+            command,
+            output,
+            result,
+            exit_code,
+            error,
+            ..
+        } = item
+        {
+            assert!(
+                tools
+                    .insert(
+                        call_id.clone(),
+                        (
+                            *tool_kind,
+                            *status,
+                            command.clone(),
+                            output.clone(),
+                            result.clone(),
+                            *exit_code,
+                            error.clone()
+                        )
+                    )
+                    .is_none(),
+                "Duplicate tool call item emitted for {call_id}"
+            );
+        }
+    }
+    assert!(
+        !tools.contains_key("child-tool-1"),
+        "Subagent tool leaked into main thread"
+    );
+    assert_eq!(tools["tool-cmd-1"].0, ToolKind::Command);
+    assert_eq!(tools["tool-cmd-1"].1, ToolCallStatus::Completed);
+    assert_eq!(tools["tool-cmd-1"].2.as_deref(), Some("echo hi"));
+    assert_eq!(tools["tool-cmd-1"].3.as_deref(), Some("hi\n"));
+    assert_eq!(tools["tool-cmd-1"].5, Some(0));
+
+    assert_eq!(tools["tool-cmd-fail"].0, ToolKind::Command);
+    assert_eq!(tools["tool-cmd-fail"].1, ToolCallStatus::Failed);
+    assert_eq!(tools["tool-cmd-fail"].5, Some(2));
+    assert!(
+        tools["tool-cmd-fail"]
+            .6
+            .as_deref()
+            .unwrap_or("")
+            .contains("permission denied")
+    );
+
+    assert_eq!(tools["tool-read-1"].0, ToolKind::FileRead);
+    assert_eq!(tools["tool-read-1"].4.as_deref(), Some("# Pamu"));
+    assert_eq!(tools["tool-edit-1"].0, ToolKind::FileChange);
+    assert_eq!(tools["tool-search-1"].0, ToolKind::Search);
+    assert_eq!(tools["tool-web-1"].0, ToolKind::Web);
+    assert_eq!(tools["tool-mcp-1"].0, ToolKind::Mcp);
+    assert_eq!(tools["tool-agent-1"].0, ToolKind::Other);
+    assert_eq!(tools["tool-agent-1"].1, ToolCallStatus::Completed);
+    assert_eq!(
+        tools["tool-agent-1"].4.as_deref(),
+        Some("Subagent finished summary")
+    );
+
+    // Verify TodoWrite + TaskCreate + TaskUpdate produced the final 3-step plan on the thread.
+    let snap = runtime.snapshot(thread).await.unwrap();
+    let plan = snap
+        .plan
+        .expect("Expected thread plan from TodoWrite/TaskCreate/TaskUpdate");
+    assert_eq!(plan.steps.len(), 3);
+    assert_eq!(plan.steps[0].content, "Inspect repository");
+    assert_eq!(plan.steps[0].status, PlanStepStatus::Completed);
+    assert_eq!(plan.steps[1].content, "Run tests");
+    assert_eq!(plan.steps[1].status, PlanStepStatus::InProgress);
+    assert_eq!(plan.steps[2].content, "Verify build");
+    assert_eq!(plan.steps[2].status, PlanStepStatus::Completed);
+
+    // Verify nested `parent_tool_use_id: "tool-agent-1"` frames projected into `thread_subagents`
+    // and `thread_subagent_items` instead of being discarded or leaking into main thread prose.
+    let subagents = runtime.list_thread_subagents(thread).await.unwrap();
+    assert_eq!(subagents.total_count, 1);
+    let subagent = &subagents.subagents[0];
+    assert_eq!(subagent.native_subagent_id, "tool-agent-1");
+    assert_eq!(
+        subagent.status,
+        pamu_provider_api::SubagentStatus::Completed
+    );
+    assert!(subagent.has_detailed_stream);
+    let detail = runtime
+        .get_thread_subagent_detail(thread, subagent.id)
+        .await
+        .unwrap();
+    assert!(detail.items.iter().any(|item| {
+        item.kind == pamu_provider_api::SubagentItemKind::Reasoning
+            && item
+                .text
+                .as_deref()
+                .unwrap_or("")
+                .contains("CHILD_SECRET_THINKING")
+    }));
+    assert!(detail.items.iter().any(|item| {
+        item.kind == pamu_provider_api::SubagentItemKind::ToolCall
+            && item.item_id == "tool:child-tool-1"
+            && item.status == Some(ToolCallStatus::Completed)
+    }));
+    assert!(detail.items.iter().any(|item| {
+        item.kind == pamu_provider_api::SubagentItemKind::AssistantText
+            && item
+                .text
+                .as_deref()
+                .unwrap_or("")
+                .contains("CHILD_SECRET_TEXT")
+    }));
+
+    // Verify structured turn failure classification (`rate_limit` -> RateLimit, retryable).
+    let failed = send_complete(&runtime, thread, Uuid::new_v4(), "fail", limit).await;
+    assert_eq!(failed.status, TurnStatus::Failed);
+    let failure = failed.failure.expect("Expected structured FailureDetail");
+    assert_eq!(failure.category, FailureCategory::RateLimit);
+    assert_eq!(failure.code.as_deref(), Some("rate_limit"));
+    assert!(failure.retryable);
+    assert!(failure.summary.contains("429"));
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Claude permission enforcement across all 4 modes:
+/// `read_only` hard-denies Write without prompting UI, `ask`/`auto_edit`/`full_access` map SDK flags,
+/// changing permission mode restarts and resumes the native session, and workspace settings disabling
+/// bypass mode fail closed without passing `--dangerously-skip-permissions`.
+#[tokio::test]
+async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let fixture = crate_root.join("tests/fixtures/claude-cli.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge.clone()));
+    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [adapter]).unwrap();
+    let limit = Duration::from_secs(25);
+
+    // 1. Thread starts in `read_only`: inspect CLI flags and verify Write is hard-denied with zero approval UI.
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "claude".into(),
+                executable_path: Some(fixture.clone()),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let mut sub = runtime.subscribe(thread).await.unwrap();
+
+    let ro_policy_turn =
+        send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(
+        ro_policy_turn.status,
+        TurnStatus::Completed,
+        "{:?}",
+        ro_policy_turn.error
+    );
+    let ro_policy: serde_json::Value = serde_json::from_str(&ro_policy_turn.response).unwrap();
+    assert!(ro_policy["tools"].as_str().unwrap_or("").contains("Read"));
+    assert!(
+        ro_policy["disallowedTools"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Write")
+    );
+    assert_eq!(ro_policy["dangerouslySkipPermissions"], false);
+    let ro_pid = ro_policy["pid"].as_i64().unwrap();
+    let initial_session = runtime
+        .snapshot(thread)
+        .await
+        .unwrap()
+        .thread
+        .native_session
+        .expect("expected native session binding");
+
+    // Attempting a Write tool call in `read_only` must be hard-denied immediately without opening an interaction.
+    let denied_turn = send_complete(&runtime, thread, Uuid::new_v4(), "write", limit).await;
+    assert_eq!(denied_turn.status, TurnStatus::Completed);
+    assert_eq!(denied_turn.response, "Declined");
+    while let Ok(ev) = sub.events.try_recv() {
+        assert!(
+            !matches!(ev.change, ThreadChange::InteractionOpened { .. }),
+            "read_only must hard-deny Write without opening an approval interaction"
+        );
+    }
+
+    // 2. Switch to `auto_edit` on the SAME thread: bridge must restart query (new PID) and pass `--resume`.
+    runtime
+        .set_thread_permission_mode(thread, PermissionMode::AutoEdit)
+        .await
+        .unwrap();
+    let auto_turn = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(
+        auto_turn.status,
+        TurnStatus::Completed,
+        "{:?}",
+        auto_turn.error
+    );
+    let auto_policy: serde_json::Value = serde_json::from_str(&auto_turn.response).unwrap();
+    assert_eq!(auto_policy["permissionMode"], "acceptEdits");
+    assert_eq!(auto_policy["dangerouslySkipPermissions"], false);
+    assert_eq!(
+        auto_policy["resume"].as_str(),
+        Some(initial_session.as_str())
+    );
+    assert_ne!(auto_policy["pid"].as_i64().unwrap(), ro_pid);
+
+    // 3. Switch to `full_access`: passes `bypassPermissions` + `--dangerously-skip-permissions`.
+    runtime
+        .set_thread_permission_mode(thread, PermissionMode::FullAccess)
+        .await
+        .unwrap();
+    let full_turn = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(
+        full_turn.status,
+        TurnStatus::Completed,
+        "{:?}",
+        full_turn.error
+    );
+    let full_policy: serde_json::Value = serde_json::from_str(&full_turn.response).unwrap();
+    assert_eq!(full_policy["permissionMode"], "bypassPermissions");
+    assert_eq!(full_policy["dangerouslySkipPermissions"], true);
+
+    // 4. Local workspace settings disabling bypass mode must fail closed on `full_access`.
+    let restricted_ws = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(restricted_ws.path().join(".claude")).unwrap();
+    std::fs::write(
+        restricted_ws.path().join(".claude/settings.json"),
+        r#"{"permissions":{"disableBypassPermissionsMode":"disable"}}"#,
+    )
+    .unwrap();
+    let restricted_thread = runtime
+        .create_thread(CreateThread {
+            workspace: restricted_ws.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "claude".into(),
+                executable_path: Some(fixture),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: Some(PermissionMode::FullAccess),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let downgraded = send_complete(
+        &runtime,
+        restricted_thread,
+        Uuid::new_v4(),
+        "inspect-policy",
+        limit,
+    )
+    .await;
+    assert_eq!(
+        downgraded.status,
+        TurnStatus::Completed,
+        "{:?}",
+        downgraded.error
+    );
+    let downgraded_policy: serde_json::Value = serde_json::from_str(&downgraded.response).unwrap();
+    assert_ne!(downgraded_policy["permissionMode"], "bypassPermissions");
+    assert_eq!(downgraded_policy["dangerouslySkipPermissions"], false);
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Claude on-demand catalog discovery (models, effort levels, vision, native slash commands),
+/// live `setModel` hot-switching, effort change restart-and-resume preserving `native_session`,
+/// and verbatim `/<cmd> [args]` passthrough at prompt start.
+#[tokio::test]
+async fn claude_discovers_catalog_switches_model_effort_and_passes_slash_commands_verbatim() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let fixture = crate_root.join("tests/fixtures/claude-cli.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
+    let services = RuntimeServices::open(&database, [adapter]).unwrap();
+    let runtime = services.runtime;
+    let limit = Duration::from_secs(25);
+    let settings = ProviderSettings {
+        provider: "claude".into(),
+        executable_path: Some(fixture),
+        ..ProviderSettings::default()
+    };
+
+    // 1. On-demand catalog query returns dynamic models (excluding synthetic `default`) & native slash commands.
+    let catalog = runtime
+        .list_provider_catalog(settings.clone(), folder.path().into(), false)
+        .await
+        .unwrap();
+    assert!(!catalog.stale);
+    assert!(catalog.error.is_none());
+    let model_ids: Vec<&str> = catalog.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(model_ids, vec!["claude-sonnet-4-6", "claude-opus-4-6"]);
+    assert!(catalog.models[0].supports_vision);
+    assert_eq!(
+        catalog.models[1].effort_levels,
+        vec!["low", "medium", "high", "max"]
+    );
+    let cmd_names: Vec<&str> = catalog
+        .slash_commands
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(cmd_names, vec!["review", "init"]);
+
+    // 2. Create thread with initial model + effort, inspect policy, then hot-switch model only (same PID).
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: settings,
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: Some("claude-sonnet-4-6".into()),
+            reasoning_effort: Some("medium".into()),
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let first = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(first.status, TurnStatus::Completed, "{:?}", first.error);
+    let first_policy: serde_json::Value = serde_json::from_str(&first.response).unwrap();
+    assert_eq!(first_policy["model"], "claude-sonnet-4-6");
+    assert_eq!(first_policy["effort"], "medium");
+    let initial_pid = first_policy["pid"].as_i64().unwrap();
+    let initial_session = runtime
+        .snapshot(thread)
+        .await
+        .unwrap()
+        .thread
+        .native_session
+        .expect("expected native session");
+
+    // Hot-switch model only via setModel without restarting process.
+    runtime
+        .set_thread_execution_settings(thread, None, Some(Some("claude-opus-4-6".into())), None)
+        .await
+        .unwrap();
+    let hot = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    let hot_policy: serde_json::Value = serde_json::from_str(&hot.response).unwrap();
+    assert_eq!(hot_policy["pid"].as_i64().unwrap(), initial_pid);
+    assert_eq!(hot_policy["hotSwitchedModel"], "claude-opus-4-6");
+
+    // Changing effort restarts SDK query preserving `--resume <native_session>` and `--effort max`.
+    runtime
+        .set_thread_execution_settings(thread, None, None, Some(Some("max".into())))
+        .await
+        .unwrap();
+    let restarted = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    let restarted_policy: serde_json::Value = serde_json::from_str(&restarted.response).unwrap();
+    assert_ne!(restarted_policy["pid"].as_i64().unwrap(), initial_pid);
+    assert_eq!(restarted_policy["effort"], "max");
+    assert_eq!(restarted_policy["model"], "claude-opus-4-6");
+    assert_eq!(
+        restarted_policy["resume"].as_str(),
+        Some(initial_session.as_str())
+    );
+
+    // 3. Verbatim native `/<cmd> [args]` passthrough without prepended prefix text.
+    let slash_turn = send_complete(
+        &runtime,
+        thread,
+        Uuid::new_v4(),
+        "/review src/main.rs --strict",
+        limit,
+    )
+    .await;
+    assert_eq!(slash_turn.status, TurnStatus::Completed);
+    assert_eq!(slash_turn.response, "VERBATIM:/review src/main.rs --strict");
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Claude attachment delivery: preserves leading `/command`, appends all claimed paths,
+/// inlines PNG images and PDFs within the 28 MiB / 100-page session budget, and degrades over-budget PDFs
+/// and generic text files to path-only references.
+#[tokio::test]
+async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pdfs() {
+    const TINY_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let fixture = crate_root.join("tests/fixtures/claude-cli.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
+    let services = RuntimeServices::open(&database, [adapter]).unwrap();
+    let runtime = services.runtime;
+    let limit = Duration::from_secs(25);
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "claude".into(),
+                executable_path: Some(fixture),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    // Create a 3-page PDF, a 99-page PDF, and a plain text log.
+    let small_pdf = folder.path().join("brief.pdf");
+    std::fs::write(
+        &small_pdf,
+        b"%PDF-1.4\n<< /Type /Pages /Count 3 >>\n<< /Type /Page >>\n<< /Type /Page >>\n<< /Type /Page >>\n",
+    )
+    .unwrap();
+    let big_pdf = folder.path().join("manual.pdf");
+    std::fs::write(&big_pdf, b"%PDF-1.4\n<< /Type /Pages /Count 99 >>\n").unwrap();
+    let note_txt = folder.path().join("notes.txt");
+    std::fs::write(&note_txt, "hello notes").unwrap();
+
+    let staged_img = services
+        .attachments
+        .stage(
+            thread.to_string(),
+            None,
+            StageAttachmentInput::InlineBytes {
+                file_name: "shot.png".into(),
+                mime_type: Some("image/png".into()),
+                data_base64: TINY_PNG_BASE64.into(),
+                source: TurnAttachmentSource::Paste,
+            },
+        )
+        .await
+        .unwrap();
+    let staged_pdf = services
+        .attachments
+        .stage(
+            thread.to_string(),
+            None,
+            StageAttachmentInput::LocalFile {
+                path: small_pdf.to_string_lossy().into_owned(),
+                source: TurnAttachmentSource::Picker,
+            },
+        )
+        .await
+        .unwrap();
+    let staged_txt = services
+        .attachments
+        .stage(
+            thread.to_string(),
+            None,
+            StageAttachmentInput::LocalFile {
+                path: note_txt.to_string_lossy().into_owned(),
+                source: TurnAttachmentSource::Drop,
+            },
+        )
+        .await
+        .unwrap();
+
+    let to_meta = |s: &StagedAttachment| TurnAttachmentMeta {
+        id: s.id.clone(),
+        file_name: s.file_name.clone(),
+        mime_type: s.mime_type.clone(),
+        size_bytes: s.size_bytes,
+        source: s.source,
+        delivery: TurnAttachmentDelivery::PathReference,
+        claimed_path: None,
+        thumbnail_data_url: s.thumbnail_data_url.clone(),
+    };
+
+    // Turn 1: image + 3-page PDF inline; txt degrades to path; leading `/inspect-attachments` preserved.
+    let turn1 = Uuid::new_v4();
+    runtime
+        .send_turn(
+            thread,
+            turn1,
+            TurnInput {
+                prompt: "/inspect-attachments check these".into(),
+                attachments: vec![
+                    to_meta(&staged_img),
+                    to_meta(&staged_pdf),
+                    to_meta(&staged_txt),
+                ],
+                references: Vec::new(),
+                permission_mode: PermissionMode::ReadOnly,
+                model_id: None,
+                reasoning_effort: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let t1 = timeout(limit, async {
+        loop {
+            let snap = runtime.snapshot(thread).await.unwrap();
+            if let Some(turn) = snap.turns.iter().find(|t| t.id == turn1)
+                && turn.status.is_terminal()
+            {
+                return turn.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(t1.status, TurnStatus::Completed, "{:?}", t1.error);
+    let payload1: serde_json::Value = serde_json::from_str(&t1.response).unwrap();
+    assert_eq!(payload1["isArray"], true);
+    let blocks1 = payload1["blocks"].as_array().unwrap();
+    assert_eq!(
+        blocks1.len(),
+        3,
+        "expected text + image + pdf document blocks"
+    );
+    let text1 = blocks1[0]["text"].as_str().unwrap();
+    assert!(
+        text1.starts_with("/inspect-attachments check these"),
+        "leading slash command must never be prefixed: {text1}"
+    );
+    assert!(text1.contains("shot.png"));
+    assert!(text1.contains("brief.pdf"));
+    assert!(text1.contains("notes.txt"));
+    assert_eq!(blocks1[1]["type"], "image");
+    assert_eq!(blocks1[1]["mediaType"], "image/png");
+    assert_eq!(blocks1[2]["type"], "document");
+    assert_eq!(blocks1[2]["mediaType"], "application/pdf");
+
+    // Turn 2: 99-page PDF exceeds remaining 97-page session budget -> degrades cleanly to path-only.
+    let staged_big_pdf = services
+        .attachments
+        .stage(
+            thread.to_string(),
+            None,
+            StageAttachmentInput::LocalFile {
+                path: big_pdf.to_string_lossy().into_owned(),
+                source: TurnAttachmentSource::Picker,
+            },
+        )
+        .await
+        .unwrap();
+    let turn2 = Uuid::new_v4();
+    runtime
+        .send_turn(
+            thread,
+            turn2,
+            TurnInput {
+                prompt: "/inspect-attachments second".into(),
+                attachments: vec![to_meta(&staged_big_pdf)],
+                references: Vec::new(),
+                permission_mode: PermissionMode::ReadOnly,
+                model_id: None,
+                reasoning_effort: None,
+            },
+        )
+        .await
+        .unwrap();
+    let t2 = timeout(limit, async {
+        loop {
+            let snap = runtime.snapshot(thread).await.unwrap();
+            if let Some(turn) = snap.turns.iter().find(|t| t.id == turn2)
+                && turn.status.is_terminal()
+            {
+                return turn.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(t2.status, TurnStatus::Completed, "{:?}", t2.error);
+    let payload2: serde_json::Value = serde_json::from_str(&t2.response).unwrap();
+    assert_eq!(
+        payload2["isArray"], false,
+        "over-budget PDF must degrade to text path reference only"
+    );
+    let text2 = payload2["blocks"][0]["text"].as_str().unwrap();
+    assert!(text2.starts_with("/inspect-attachments second"));
+    assert!(text2.contains("manual.pdf"));
+
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "uses the existing Claude Code installation and its model access"]
+async fn claude_streams_and_restores_the_native_session() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("bridge/dist/claude-bridge.mjs");
+    let claude: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
+    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [claude.clone()]).unwrap();
+    let thread = new_thread(&runtime, folder.path(), "claude").await;
+    let limit = Duration::from_secs(90);
+    let first = send_complete(
+        &runtime,
+        thread,
+        Uuid::new_v4(),
+        "Remember the test marker PAMU-4N7K. Return only that marker, using no tools.",
+        limit,
+    )
+    .await;
+    assert_eq!(first.status, TurnStatus::Completed, "{:?}", first.error);
+    assert!(first.response.contains("PAMU-4N7K"));
+    let binding = runtime
+        .snapshot(thread)
+        .await
+        .unwrap()
+        .thread
+        .native_session;
+    assert!(binding.is_some());
+    runtime.shutdown().await;
+    drop(runtime);
+
+    let reopened = reopen_runtime(&database, claude).await;
+    let second = send_complete(
+        &reopened,
+        thread,
+        Uuid::new_v4(),
+        "Return the marker from our previous exchange, using no tools.",
+        limit,
+    )
+    .await;
+    assert_eq!(second.status, TurnStatus::Completed, "{:?}", second.error);
+    assert!(second.response.contains("PAMU-4N7K"));
+    assert_eq!(
+        reopened
+            .snapshot(thread)
+            .await
+            .unwrap()
+            .thread
+            .native_session,
+        binding
+    );
+    reopened.shutdown().await;
+}
+
+/// Exercises real Claude Code tool approval (verbatim option ID) and live interruption during a pending approval.
+#[tokio::test]
+#[ignore = "uses the existing Claude Code installation and its model access"]
+async fn claude_handles_real_tool_approval_and_interrupt() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("bridge/dist/claude-bridge.mjs");
+    let claude: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
+    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [claude]).unwrap();
+    let thread = new_thread(&runtime, folder.path(), "claude").await;
+    let mut sub = runtime.subscribe(thread).await.unwrap();
+    let limit = Duration::from_secs(90);
+
+    // Turn 1: prompt a file write so Claude triggers canUseTool approval, then approve with the verbatim option ID.
+    let approval_turn = Uuid::new_v4();
+    runtime
+        .send(
+            thread,
+            approval_turn,
+            "Use the Write tool to create a file named pamu-approval-ok.txt containing exactly OK-08, then reply DONE.".into(),
+        )
+        .await
+        .unwrap();
+
+    let mut approved_once = false;
+    timeout(limit, async {
+        loop {
+            let event = sub.events.recv().await.unwrap();
+            match event.change {
+                ThreadChange::InteractionOpened { request } => {
+                    let Interaction::Approval { options, .. } = &request.interaction else {
+                        panic!(
+                            "Expected approval interaction, got {:?}",
+                            request.interaction
+                        );
+                    };
+                    let allow = options
+                        .iter()
+                        .find(|option| option.id == "allow")
+                        .expect("Expected verbatim allow option");
+                    runtime
+                        .respond(
+                            thread,
+                            request.id,
+                            InteractionReply::Choose {
+                                option_id: allow.id.clone(),
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    // Immediate duplicate reply on the settled request must be rejected cleanly.
+                    assert!(matches!(
+                        runtime
+                            .respond(thread, request.id, InteractionReply::Dismiss)
+                            .await,
+                        Err(RuntimeError::Core(
+                            pamu_agent_runtime::RuntimeCoreError::RequestClosed
+                        ))
+                    ));
+                    approved_once = true;
+                }
+                ThreadChange::TurnState {
+                    turn_id, status, ..
+                } if turn_id == approval_turn && status.is_terminal() => {
+                    assert_eq!(status, TurnStatus::Completed);
+                    break;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("Timed out waiting for approved Claude turn");
+    assert!(approved_once, "Claude did not request tool approval");
+    assert!(folder.path().join("pamu-approval-ok.txt").is_file());
+
+    // Turn 2: prompt another write and interrupt as soon as approval opens, verifying clean settlement and closed request.
+    let interrupt_turn = Uuid::new_v4();
+    runtime
+        .send(
+            thread,
+            interrupt_turn,
+            "Use the Write tool to create a file named pamu-interrupt-stop.txt containing STOP-08."
+                .into(),
+        )
+        .await
+        .unwrap();
+
+    let mut stale_request_id = None;
+    timeout(limit, async {
+        loop {
+            let event = sub.events.recv().await.unwrap();
+            match event.change {
+                ThreadChange::InteractionOpened { request }
+                    if request.turn_id == interrupt_turn =>
+                {
+                    stale_request_id = Some(request.id);
+                    runtime.interrupt(thread, interrupt_turn).await.unwrap();
+                }
+                ThreadChange::TurnState {
+                    turn_id, status, ..
+                } if turn_id == interrupt_turn && status.is_terminal() => {
+                    assert_eq!(status, TurnStatus::Interrupted);
+                    break;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("Timed out waiting for interrupted Claude turn");
+
+    let snap = runtime.snapshot(thread).await.unwrap();
+    assert!(snap.requests.is_empty());
+    if let Some(request_id) = stale_request_id {
+        assert!(matches!(
+            runtime
+                .respond(thread, request_id, InteractionReply::Dismiss)
+                .await,
+            Err(RuntimeError::Core(
+                pamu_agent_runtime::RuntimeCoreError::RequestClosed
+            ))
+        ));
+    }
+
+    // Turn 3: follow-up turn after interrupt must still resume the same thread cleanly.
+    let follow_up = send_complete(
+        &runtime,
+        thread,
+        Uuid::new_v4(),
+        "Reply only RESUMED-08 using no tools.",
+        limit,
+    )
+    .await;
+    assert_eq!(
+        follow_up.status,
+        TurnStatus::Completed,
+        "{:?}",
+        follow_up.error
+    );
+    assert!(follow_up.response.contains("RESUMED-08"));
+    runtime.shutdown().await;
+}
+
+/// Exercises safe-exit against real Claude Code: exit while awaiting tool approval, invalidate stale approval,
+/// reclaim managed child processes, reopen SQLite, and resume the native session only after explicit follow-up.
+#[tokio::test]
+#[ignore = "uses the existing Claude Code installation and its model access"]
+async fn claude_exit_while_pending_approval_reclaims_and_resumes_after_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let bridge = Path::new(env!("CARGO_MANIFEST_DIR")).join("bridge/dist/claude-bridge.mjs");
+    let claude: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
+    let limit = Duration::from_secs(90);
+
+    let (thread, stale_request_id, bound_session) = {
+        let runtime = pamu_agent_runtime::AgentRuntime::open(&database, [claude.clone()]).unwrap();
+        let thread = new_thread(&runtime, folder.path(), "claude").await;
+
+        let setup = send_complete(
+            &runtime,
+            thread,
+            Uuid::new_v4(),
+            "Remember the recovery marker PAMU-EXIT-09. Reply ONLY OK using no tools.",
+            limit,
+        )
+        .await;
+        assert_eq!(setup.status, TurnStatus::Completed, "{:?}", setup.error);
+        let bound_session = runtime
+            .snapshot(thread)
+            .await
+            .unwrap()
+            .thread
+            .native_session
+            .expect("Expected Claude to bind a native session");
+
+        let mut sub = runtime.subscribe(thread).await.unwrap();
+        let blocked_turn = Uuid::new_v4();
+        runtime
+            .send(
+                thread,
+                blocked_turn,
+                "Use the Write tool to create pamu-exit-unwritten.txt containing NEVER.".into(),
+            )
+            .await
+            .unwrap();
+
+        let request_id = timeout(limit, async {
+            loop {
+                let event = sub.events.recv().await.unwrap();
+                if let ThreadChange::InteractionOpened { request } = event.change
+                    && request.turn_id == blocked_turn
+                {
+                    return request.id;
+                }
+            }
+        })
+        .await
+        .expect("Timed out waiting for Claude approval request before exit");
+
+        let summary = runtime.exit_summary().await;
+        assert!(summary.has_pending_work());
+        assert_eq!(summary.active_turns.len(), 1);
+        assert_eq!(summary.pending_interactions.len(), 1);
+        assert_eq!(summary.pending_interactions[0].request_id, request_id);
+
+        let outcome = runtime.shutdown().await;
+        assert!(outcome.graceful, "Expected graceful Claude shutdown");
+        let snap = runtime.snapshot(thread).await.unwrap();
+        assert!(snap.requests.is_empty());
+        assert_eq!(snap.turns.last().unwrap().status, TurnStatus::Interrupted);
+        assert_eq!(
+            snap.turns.last().unwrap().error.as_deref(),
+            Some(INTERRUPTED_BY_EXIT_REASON)
+        );
+        assert!(!folder.path().join("pamu-exit-unwritten.txt").exists());
+        (thread, request_id, bound_session)
+    };
+
+    // Reopen fresh runtime: stale approval fails and explicit follow-up resumes the preserved native session.
+    let reopened = reopen_runtime(&database, claude).await;
+    assert!(matches!(
+        reopened
+            .respond(
+                thread,
+                stale_request_id,
+                InteractionReply::Choose {
+                    option_id: "allow".into(),
+                }
+            )
+            .await,
+        Err(RuntimeError::Core(
+            pamu_agent_runtime::RuntimeCoreError::RequestClosed
+        ))
+    ));
+    assert_eq!(
+        reopened
+            .snapshot(thread)
+            .await
+            .unwrap()
+            .thread
+            .native_session
+            .as_deref(),
+        Some(bound_session.as_str())
+    );
+
+    let resumed = send_complete(
+        &reopened,
+        thread,
+        Uuid::new_v4(),
+        "Reply ONLY with the recovery marker from earlier in this session, using no tools.",
+        limit,
+    )
+    .await;
+    assert_eq!(resumed.status, TurnStatus::Completed, "{:?}", resumed.error);
+    assert!(resumed.response.contains("PAMU-EXIT-09"));
+    reopened.shutdown().await;
+}
+
+/// Verifies live Claude SDK bridge sessions receive isolated `CLAUDE_CONFIG_DIR` and custom env
+/// without overwriting global `HOME`/`USERPROFILE` and without leaking host Claude session vars.
+#[tokio::test]
+async fn claude_live_session_isolates_config_dir_and_env() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let fixture = crate_root.join("tests/fixtures/claude-cli.js");
+    let folder = tempfile::tempdir().unwrap();
+    let home_dir = folder.path().join("claude-isolated-home");
+    let database = folder.path().join("runtime.sqlite3");
+
+    let mut settings = ProviderSettings {
+        provider: "claude".into(),
+        instance_id: Some("claude-work".into()),
+        driver_config: Some(pamu_provider_api::ProviderDriverConfig::Claude(
+            pamu_provider_api::ClaudeInstanceConfig {
+                binary_path: Some(fixture.to_string_lossy().into_owned()),
+                home_path: Some(home_dir.to_string_lossy().into_owned()),
+                custom_models: vec![],
+            },
+        )),
+        ..ProviderSettings::default()
+    };
+    settings
+        .runtime
+        .environment
+        .push(("PAMU_CLAUDE_CUSTOM_TAG".into(), "work-isolated".into()));
+
+    let resolver = Arc::new(pamu_runtime_testing::MapInstanceResolver::single(
+        pamu_provider_api::ResolvedProviderInstance {
+            instance_id: "claude-work".into(),
+            display_name: "Claude Work".into(),
+            accent_color: None,
+            enabled: true,
+            sanitized_settings: settings.sanitized(),
+            runtime_settings: settings,
+        },
+    ));
+
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
+    let runtime =
+        pamu_agent_runtime::AgentRuntime::open_with_resolver(&database, [adapter], resolver)
+            .unwrap();
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("claude"),
+            instance_id: Some("claude-work".into()),
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let turn = send_complete(
+        &runtime,
+        thread,
+        Uuid::new_v4(),
+        "inspect-env",
+        Duration::from_secs(25),
+    )
+    .await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    let observed: serde_json::Value = serde_json::from_str(&turn.response).unwrap();
+    assert_eq!(
+        observed["claudeConfigDir"].as_str(),
+        Some(home_dir.to_string_lossy().as_ref())
+    );
+    assert_eq!(observed["customTag"].as_str(), Some("work-isolated"));
+    assert_eq!(observed["hasHome"].as_bool(), Some(true));
+    assert!(observed["leakedClaudeCode"].is_null());
+    assert!(observed["leakedSessionId"].is_null());
+    assert!(observed["leakedElectron"].is_null());
+
+    runtime.shutdown().await;
+}

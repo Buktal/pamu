@@ -1,0 +1,280 @@
+//! Short-lived Claude Agent SDK bridge subprocess RPC helpers for `--list-sessions` and
+//! `--read-session-history`.
+
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::timeout,
+};
+
+use pamu_adapter_support::{process, sessions::DEFAULT_SCAN_MAX_TOTAL};
+use pamu_provider_api::{
+    ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionOpError,
+    NativeSessionSummary, ProviderSettings,
+};
+
+use crate::{env, locate};
+
+/// Bounded timeout for standalone Claude SDK bridge session discovery / history commands.
+const CLAUDE_BRIDGE_SESSION_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Builds a configured Node + Claude bridge subcommand invocation with isolated Claude environment.
+pub(crate) async fn build_bridge_command(
+    bridge: &Path,
+    subcommand_flag: &str,
+    workspace: Option<&Path>,
+    settings: &ProviderSettings,
+) -> Result<tokio::process::Command, NativeSessionOpError> {
+    let paths = locate(bridge, settings)
+        .await
+        .map_err(NativeSessionOpError::Io)?;
+    let mut command = process::command(&paths.node);
+    command.arg(bridge).arg(&paths.claude).arg(subcommand_flag);
+    if let Some(dir) = workspace.filter(|p| p.is_dir()) {
+        command.current_dir(dir);
+    }
+    env::apply_claude_env(&mut command, settings);
+    Ok(command)
+}
+
+/// Invokes the bundled Claude SDK bridge `--list-sessions` subcommand when runtime deps are present.
+pub(super) async fn query_bridge_list_sessions(
+    bridge: &Path,
+    workspace: Option<&Path>,
+    settings: &ProviderSettings,
+) -> Result<Vec<NativeSessionSummary>, NativeSessionOpError> {
+    let command = build_bridge_command(bridge, "--list-sessions", workspace, settings).await?;
+    let payload = json!({
+        "dir": workspace.map(|p| p.to_string_lossy().into_owned()),
+        "limit": DEFAULT_SCAN_MAX_TOTAL,
+    });
+    let parsed = run_bridge_json_command(command, &payload).await?;
+    let rows = parsed
+        .get("sessions")
+        .and_then(Value::as_array)
+        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 会话列表返回格式无效".into()))?;
+
+    let mut results = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(native_session) = row
+            .get("nativeSession")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        results.push(NativeSessionSummary {
+            native_session: native_session.to_string(),
+            title: row.get("title").and_then(Value::as_str).map(str::to_string),
+            preview: row
+                .get("preview")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            workspace_path: row
+                .get("workspacePath")
+                .and_then(Value::as_str)
+                .map(PathBuf::from),
+            updated_at: row.get("updatedAt").and_then(Value::as_i64),
+            created_at: row.get("createdAt").and_then(Value::as_i64),
+            message_count: row
+                .get("messageCount")
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok()),
+            model_id: row
+                .get("modelId")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            external_lock_pid: None,
+        });
+    }
+    Ok(results)
+}
+
+/// Invokes the bundled Claude SDK bridge `--read-session-history` subcommand.
+pub(super) async fn query_bridge_read_history(
+    bridge: &Path,
+    native_session: &str,
+    workspace: Option<&Path>,
+    settings: &ProviderSettings,
+) -> Result<NativeSessionHistory, NativeSessionOpError> {
+    let command =
+        build_bridge_command(bridge, "--read-session-history", workspace, settings).await?;
+    let payload = json!({
+        "nativeSession": native_session,
+        "dir": workspace.map(|p| p.to_string_lossy().into_owned()),
+    });
+    let parsed = run_bridge_json_command(command, &payload).await?;
+    let history = parsed
+        .get("history")
+        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 历史读取缺少结果对象".into()))?;
+    let turns = history
+        .get("turns")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(parse_bridge_turn).collect())
+        .unwrap_or_default();
+
+    Ok(NativeSessionHistory {
+        native_session: native_session.to_string(),
+        title: history
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        workspace_path: history
+            .get("workspacePath")
+            .and_then(Value::as_str)
+            .map(PathBuf::from),
+        turns,
+        truncated: history
+            .get("truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        omitted_turns: history
+            .get("omittedTurns")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0),
+        source_permission_mode: None,
+    })
+}
+
+/// Spawns one short-lived Claude bridge JSON command under `ManagedChild` process-tree ownership
+/// with a custom timeout and parses its final stdout JSON object.
+pub(crate) async fn run_bridge_json_command_with_timeout(
+    command: tokio::process::Command,
+    payload: &Value,
+    op_timeout: Duration,
+    timeout_message: &str,
+) -> Result<Value, NativeSessionOpError> {
+    let payload_bytes = serde_json::to_vec(payload)
+        .map_err(|err| NativeSessionOpError::Protocol(err.to_string()))?;
+    let (mut child, mut stdin, mut stdout) =
+        process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
+    let write_res = stdin.write_all(&payload_bytes).await;
+    let _ = stdin.shutdown().await;
+    drop(stdin);
+    if let Err(err) = write_res {
+        let _ = child.kill_tree().await;
+        return Err(NativeSessionOpError::Io(format!(
+            "写入 Claude 桥接请求失败：{err}"
+        )));
+    }
+
+    let read_and_wait = async {
+        let mut raw_stdout = Vec::new();
+        stdout
+            .read_to_end(&mut raw_stdout)
+            .await
+            .map_err(|err| NativeSessionOpError::Io(format!("读取 Claude 桥接输出失败：{err}")))?;
+        let _ = child.wait().await;
+        Ok::<Vec<u8>, NativeSessionOpError>(raw_stdout)
+    };
+    let raw_stdout = match timeout(op_timeout, read_and_wait).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(err)) => {
+            let _ = child.kill_tree().await;
+            return Err(err);
+        }
+        Err(_) => {
+            let _ = child.kill_tree().await;
+            return Err(NativeSessionOpError::Timeout(timeout_message.to_string()));
+        }
+    };
+
+    let stdout_text = String::from_utf8_lossy(&raw_stdout);
+    let last_line = stdout_text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 桥接未返回有效结果".into()))?;
+    let parsed: Value = serde_json::from_str(last_line)
+        .map_err(|_| NativeSessionOpError::Protocol("Claude 桥接响应 JSON 无效".into()))?;
+    if parsed.get("ok").and_then(Value::as_bool) != Some(true) {
+        let message = parsed
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("Claude 桥接操作失败")
+            .to_string();
+        return match parsed.get("kind").and_then(Value::as_str) {
+            Some("not_found") => Err(NativeSessionOpError::NotFound(message)),
+            Some("unsupported") => Err(NativeSessionOpError::Unsupported),
+            _ => Err(NativeSessionOpError::Protocol(message)),
+        };
+    }
+    Ok(parsed)
+}
+
+/// Spawns one short-lived Claude bridge JSON command under `ManagedChild` process-tree ownership
+/// with the default session-query timeout.
+async fn run_bridge_json_command(
+    command: tokio::process::Command,
+    payload: &Value,
+) -> Result<Value, NativeSessionOpError> {
+    run_bridge_json_command_with_timeout(
+        command,
+        payload,
+        CLAUDE_BRIDGE_SESSION_TIMEOUT,
+        "Claude 原生会话查询超时",
+    )
+    .await
+}
+
+/// Converts one bridge-normalized turn JSON object into `ImportedTurnRecord`.
+fn parse_bridge_turn(value: &Value) -> Option<ImportedTurnRecord> {
+    let prompt = value
+        .get("prompt")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let response = value
+        .get("response")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if prompt.is_empty() && response.is_empty() {
+        return None;
+    }
+    let tool_summaries = value
+        .get("toolSummaries")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let tool_name = item.get("toolName").and_then(Value::as_str)?.to_string();
+                    let title = item
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&tool_name)
+                        .to_string();
+                    let summary = item
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    Some(ImportedToolSummary {
+                        tool_name,
+                        title,
+                        summary,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(ImportedTurnRecord {
+        prompt,
+        response,
+        tool_summaries,
+        native_turn_ref: value
+            .get("nativeTurnRef")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        started_at: value.get("startedAt").and_then(Value::as_i64),
+        completed_at: value.get("completedAt").and_then(Value::as_i64),
+    })
+}
