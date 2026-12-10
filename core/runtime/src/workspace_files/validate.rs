@@ -16,10 +16,7 @@ use pamu_provider_api::{
 
 use crate::RuntimeError;
 
-use super::{
-    WorkspaceFilePathChangeReason, WorkspaceReferenceIssue, WorkspaceReferenceValidation,
-    canonicalize_workspace_root,
-};
+use super::{WorkspaceFilePathChangeReason, WorkspaceReferenceIssue, WorkspaceReferenceValidation};
 
 /// Maximum symlink indirection hops inspected when diagnosing a broken or cyclic symlink.
 const MAX_SYMLINK_DIAGNOSTIC_HOPS: usize = 40;
@@ -539,4 +536,46 @@ pub(crate) fn contains_git_metadata_relative(canonical_root: &Path, resolved: &P
             _ => None,
         })
         .any(is_git_metadata_name)
+}
+
+/// Validates a batch of structured workspace references against `workspace_root` using `realpath` boundary,
+/// existence, and read-accessibility checks.
+pub(crate) fn validate_workspace_references(
+    workspace_root: &Path,
+    references: &[WorkspaceReference],
+) -> Result<Vec<WorkspaceReferenceValidation>, RuntimeError> {
+    let canonical_root = canonicalize_workspace_root(workspace_root)?;
+    Ok(references
+        .iter()
+        .map(|reference| validate_single_reference(&canonical_root, reference))
+        .collect())
+}
+
+/// Validates structural relative-path hygiene for remote workspaces where local `realpath` is unavailable.
+pub(crate) fn validate_remote_workspace_references(
+    references: &[WorkspaceReference],
+) -> Result<(), RuntimeError> {
+    for reference in references {
+        if parse_safe_relative_path(&reference.relative_path).is_none() {
+            return Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::InvalidReference,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Canonicalizes a local workspace root directory, returning `WorkspaceNotFound` when missing or non-directory.
+pub(crate) fn canonicalize_workspace_root(workspace_root: &Path) -> Result<PathBuf, RuntimeError> {
+    if workspace_root.as_os_str().is_empty() {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::WorkspaceNotFound,
+        ));
+    }
+    dunce::canonicalize(workspace_root)
+        .ok()
+        .filter(|path| path.is_dir())
+        .ok_or(RuntimeError::Core(
+            crate::error::RuntimeCoreError::WorkspaceNotFound,
+        ))
 }

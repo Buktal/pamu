@@ -5,6 +5,8 @@ use std::{fs, path::Path};
 
 use pamu_provider_api::{WorkspaceReference, WorkspaceReferenceKind};
 
+use crate::RuntimeError;
+
 use super::*;
 
 /// Verifies search excludes `.git`, `node_modules`, and `target`, and supports single zero-hit forced rescan.
@@ -85,12 +87,12 @@ fn workspace_index_cache_enforces_lru_bound() {
     assert!(
         cache
             .indices
-            .contains_key(&dunce::canonicalize(&roots[0]).unwrap())
+            .contains(&dunce::canonicalize(&roots[0]).unwrap())
     );
     assert!(
         !cache
             .indices
-            .contains_key(&dunce::canonicalize(&roots[1]).unwrap())
+            .contains(&dunce::canonicalize(&roots[1]).unwrap())
     );
 }
 
