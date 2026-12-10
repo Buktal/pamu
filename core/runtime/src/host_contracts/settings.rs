@@ -51,11 +51,6 @@ pub struct WindowState {
     pub maximized: bool,
 }
 
-/// Returns the backward-compatible default for `autoCheckUpdates` in settings schema v4.
-pub fn default_auto_check_updates() -> bool {
-    true
-}
-
 /// Versioned desktop shell preferences stored in `settings.json` (schema v5).
 /// Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -69,15 +64,10 @@ pub struct DesktopSettings {
     pub provider_instances: BTreeMap<String, ProviderInstanceConfig>,
     pub default_provider_instance_id: Option<String>,
     pub onboarding_dismissed: bool,
-    #[serde(default)]
     pub terminal_shell: Option<String>,
-    #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
-    #[serde(default)]
     pub worktrees_directory: Option<String>,
-    #[serde(default)]
     pub previous_worktrees_directories: Vec<String>,
-    #[serde(default)]
     pub external_mcp_servers: BTreeMap<String, ExternalMcpServerConfig>,
 }
 
@@ -93,7 +83,7 @@ impl Default for DesktopSettings {
             default_provider_instance_id: None,
             onboarding_dismissed: false,
             terminal_shell: None,
-            auto_check_updates: default_auto_check_updates(),
+            auto_check_updates: true,
             worktrees_directory: None,
             previous_worktrees_directories: Vec::new(),
             external_mcp_servers: BTreeMap::new(),

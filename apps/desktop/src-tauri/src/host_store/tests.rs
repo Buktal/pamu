@@ -23,15 +23,16 @@ mod settings_tests {
         assert!(!dir.path().join(SETTINGS_FILE_NAME).exists());
     }
 
-    /// Verifies v4 multi-instance settings persist atomically and reload cleanly without `.tmp` leftovers.
+    /// Verifies current settings persist atomically and reload cleanly without temporary leftovers.
     #[test]
-    fn persists_and_reloads_v4_multi_instance_settings_atomically() {
+    fn persists_and_reloads_current_settings_atomically() {
         let dir = tempfile::tempdir().unwrap();
         let store = SettingsStore::load(dir.path()).unwrap();
         let updated = store
             .update(|settings| {
                 settings.theme = ThemePreference::Dark;
                 settings.language = LanguagePreference::EnUs;
+                settings.auto_check_updates = false;
                 settings.window = Some(WindowState {
                     width: 1280,
                     height: 800,
@@ -159,42 +160,54 @@ mod settings_tests {
         assert_eq!(store.current().provider_instances.len(), 64);
     }
 
-    /// Verifies newer settings versions (> 4) are rejected before typed decoding and never modified.
+    /// Verifies newer settings versions are rejected before typed decoding and never modified.
     #[test]
     fn rejects_newer_settings_version_even_with_breaking_schema() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(SETTINGS_FILE_NAME);
-        let raw = r#"{"version": 99, "theme": {"mode": "midnight"}, "unknown": true}"#;
-        fs::write(&path, raw).unwrap();
+        for version in [99, u64::from(u32::MAX) + 1, u64::MAX] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(SETTINGS_FILE_NAME);
+            let raw = serde_json::json!({
+                "version": version,
+                "theme": { "mode": "midnight" },
+                "unknown": true,
+            })
+            .to_string();
+            fs::write(&path, &raw).unwrap();
 
-        let error = match SettingsStore::load(dir.path()) {
-            Ok(_) => panic!("expected newer settings version to be rejected"),
-            Err(error) => error,
-        };
-        assert_eq!(error, SettingsError::UnsupportedVersion);
-        assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+            let error = match SettingsStore::load(dir.path()) {
+                Ok(_) => panic!("expected newer settings version to be rejected"),
+                Err(error) => error,
+            };
+            assert_eq!(error, SettingsError::UnsupportedVersion);
+            assert_eq!(fs::read_to_string(&path).unwrap(), raw);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
-    /// Verifies pre-release v3 settings cleanly upgrade to v4 preserving shell prefs and seeding 5 defaults.
+    /// Rejects every retired settings version without rewriting or quarantining the original file.
     #[test]
-    fn upgrades_prerelease_v3_settings_cleanly_to_v4() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(SETTINGS_FILE_NAME);
-        fs::write(
-            &path,
-            r#"{"version":3,"theme":"dark","language":"en-us","window":null,"providers":{"gemini":{"executablePath":"/old/gemini"}},"defaultProvider":"gemini","onboardingDismissed":true}"#,
-        )
-        .unwrap();
+    fn rejects_retired_settings_versions_without_modifying_originals() {
+        for version in 1..CURRENT_SETTINGS_VERSION {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(SETTINGS_FILE_NAME);
+            let settings = DesktopSettings {
+                version,
+                ..DesktopSettings::default()
+            };
+            let original = serde_json::to_vec(&settings).unwrap();
+            fs::write(&path, &original).unwrap();
 
-        let store = SettingsStore::load(dir.path()).unwrap();
-        let current = store.current();
-        assert_eq!(current.version, CURRENT_SETTINGS_VERSION);
-        assert_eq!(current.theme, ThemePreference::Dark);
-        assert_eq!(current.language, LanguagePreference::EnUs);
-        assert!(current.onboarding_dismissed);
-        assert_eq!(current.provider_instances.len(), 5);
-        assert!(!current.provider_instances.contains_key("gemini"));
-        assert!(!current.provider_instances.contains_key("acp"));
+            let error = match SettingsStore::load(dir.path()) {
+                Ok(_) => panic!("retired settings version {version} must be rejected"),
+                Err(error) => error,
+            };
+            assert_eq!(
+                error.code(),
+                pamu_agent_runtime::CommandFailureCode::UnsupportedDataVersion
+            );
+            assert_eq!(fs::read(&path).unwrap(), original);
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 
     /// Verifies malformed settings files are quarantined aside and replaced in memory by defaults.
@@ -238,9 +251,9 @@ mod settings_tests {
         assert!(!path.exists());
     }
 
-    /// Verifies legacy v4 settings files omitting `terminalShell` load seamlessly without migration or quarantine.
+    /// Verifies the nullable terminal shell is optional within the current settings version.
     #[test]
-    fn loads_existing_v4_settings_without_terminal_shell_field() {
+    fn loads_current_settings_with_an_omitted_nullable_terminal_shell() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(SETTINGS_FILE_NAME);
         let mut raw_value = serde_json::to_value(DesktopSettings::default()).unwrap();
@@ -254,32 +267,40 @@ mod settings_tests {
         assert!(path.exists());
     }
 
-    /// Verifies legacy v4 settings files omitting `autoCheckUpdates` load seamlessly with default `true` and persist updates cleanly.
+    /// Quarantines current settings missing required fields while preserving the original bytes.
     #[test]
-    fn loads_existing_v4_settings_without_auto_check_updates_field() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(SETTINGS_FILE_NAME);
-        let mut raw_value = serde_json::to_value(DesktopSettings::default()).unwrap();
-        raw_value
-            .as_object_mut()
-            .unwrap()
-            .remove("autoCheckUpdates");
-        fs::write(&path, serde_json::to_string_pretty(&raw_value).unwrap()).unwrap();
+    fn quarantines_current_settings_with_missing_required_fields() {
+        for field in [
+            "autoCheckUpdates",
+            "previousWorktreesDirectories",
+            "externalMcpServers",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(SETTINGS_FILE_NAME);
+            let mut raw_value = serde_json::to_value(DesktopSettings::default()).unwrap();
+            raw_value.as_object_mut().unwrap().remove(field);
+            let original = serde_json::to_vec(&raw_value).unwrap();
+            fs::write(&path, &original).unwrap();
 
-        let store = SettingsStore::load(dir.path()).unwrap();
-        assert_eq!(store.current().version, CURRENT_SETTINGS_VERSION);
-        assert!(store.current().auto_check_updates);
-        assert!(path.exists());
-
-        let updated = store
-            .update(|settings| {
-                settings.auto_check_updates = false;
-            })
-            .unwrap();
-        assert!(!updated.auto_check_updates);
-
-        let reloaded = SettingsStore::load(dir.path()).unwrap();
-        assert!(!reloaded.current().auto_check_updates);
+            let store = SettingsStore::load(dir.path()).unwrap();
+            assert_eq!(store.current(), DesktopSettings::default());
+            assert!(
+                !path.exists(),
+                "missing required field {field} must be quarantined"
+            );
+            let quarantined = fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(CORRUPT_PREFIX)
+                })
+                .unwrap();
+            assert_eq!(fs::read(quarantined).unwrap(), original);
+        }
     }
 
     /// Verifies `terminalShell` persistence and validation bounds (exact 1,024 ok; 1,025 / NUL / newline / blank rejected).

@@ -4,7 +4,7 @@
 
 - [ADR 0001 · Agent CLI 发现优先与原渠道命令引导](0001-use-user-agent-cli.md)
 - [ADR 0002 · 原生集成 Provider 与通用 ACP 接入](0002-two-track-provider-access.md)
-- [ADR 0003 · 本地数据所有权与版本保护](0003-local-data-ownership.md)
+- [ADR 0003 · 本地数据所有权与版本保护](0003-local-data-ownership.md)：当前设置版本与原文件保护。
 - [ADR 0004 · 轮次项合批流式持久化与工具输出上界分层](0004-batched-turn-items-and-bounded-tool-output.md)
 - [ADR 0005 · 线程硬删除、FTS5 检索与有界草稿持久化](0005-thread-storage-fts5-and-quota.md)
 - [ADR 0006 · 轮次附件受管存储、权限模式与同工作区写租约](0006-composer-attachments-permissions-and-write-lease.md)

@@ -3,7 +3,7 @@
 //! Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::HashSet,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -20,7 +20,6 @@ pub use pamu_agent_runtime::host_contracts::{
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
     diagnostics::{self, UNSUPPORTED_DATA_VERSION_SUMMARY, stage},
-    host_contracts::settings::default_auto_check_updates,
     is_valid_terminal_shell, is_valid_worktrees_directory, managed_worktree_roots_union,
     model::{
         MAX_PROVIDER_INSTANCES, default_builtin_instances, is_valid_instance_id,
@@ -29,7 +28,7 @@ use pamu_agent_runtime::{
     normalize_and_validate_worktrees_directory, normalize_identity_key,
 };
 use pamu_provider_api::validate_external_mcp_config;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
 /// Filename for desktop shell preferences inside the Pamu user data directory.
@@ -43,6 +42,7 @@ pub(super) const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 /// All variants expose controlled summaries without dynamic filesystem payloads.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SettingsError {
+    ObsoleteVersion,
     UnsupportedVersion,
     InstanceLimitReached,
     ExternalMcpLimitReached,
@@ -55,7 +55,7 @@ impl SettingsError {
     /// Maps this settings failure exhaustively to its stable `CommandFailureCode`.
     pub const fn code(&self) -> pamu_agent_runtime::CommandFailureCode {
         match self {
-            Self::UnsupportedVersion => {
+            Self::ObsoleteVersion | Self::UnsupportedVersion => {
                 pamu_agent_runtime::CommandFailureCode::UnsupportedDataVersion
             }
             Self::InstanceLimitReached => {
@@ -75,6 +75,7 @@ impl SettingsError {
     /// Returns a controlled summary suitable for diagnostics and native startup prompts.
     pub fn summary(&self) -> &'static str {
         match self {
+            Self::ObsoleteVersion => "Pamu 设置版本已停用，请先重置设置文件后重试",
             Self::UnsupportedVersion => UNSUPPORTED_DATA_VERSION_SUMMARY,
             Self::InstanceLimitReached => "Provider 实例数量已达上限（最多 64 个）",
             Self::ExternalMcpLimitReached => "用户级外部 MCP 数量已达上限（最多 64 个）",
@@ -100,20 +101,19 @@ enum ReadOutcome {
     Bytes(Vec<u8>),
 }
 
-/// Outcome of validating and upgrading a raw JSON document in memory.
+/// Outcome of validating the current settings version in memory.
 /// Produced without side effects so callers can gate startup before mutating disk.
 enum ParsedSettings {
     Ready(DesktopSettings),
-    Migrated(DesktopSettings),
+    ObsoleteVersion,
     UnsupportedVersion,
     Corrupt,
 }
 
 /// Deferred action selected during read-only inspection and applied on commit.
-/// Keeps migration writes and corruption quarantine out of the version-check phase.
+/// Keeps corruption quarantine out of the version-check phase.
 enum PendingAction {
     Ready(DesktopSettings),
-    WriteMigrated(DesktopSettings),
     QuarantineCorrupt,
 }
 
@@ -125,21 +125,17 @@ pub struct PendingSettings {
 }
 
 impl PendingSettings {
-    /// Inspects `settings.json` without modifying disk, rejecting newer versions immediately.
+    /// Inspects `settings.json` without modifying disk and rejects every unsupported version.
     pub fn inspect(data_directory: &Path) -> Result<Self, SettingsError> {
         let path = data_directory.join(SETTINGS_FILE_NAME);
         let action = inspect_path(&path)?;
         Ok(Self { path, action })
     }
 
-    /// Commits any pending migration write or corrupt-file quarantine and opens the live store.
+    /// Commits pending corrupt-file quarantine and opens the live settings store.
     pub fn commit(self) -> Result<SettingsStore, SettingsError> {
         let settings = match self.action {
             PendingAction::Ready(settings) => settings,
-            PendingAction::WriteMigrated(settings) => {
-                write_atomic(&self.path, &settings)?;
-                settings
-            }
             PendingAction::QuarantineCorrupt => {
                 quarantine_corrupt(&self.path)?;
                 DesktopSettings::default()
@@ -249,9 +245,9 @@ fn inspect_path(path: &Path) -> Result<PendingAction, SettingsError> {
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
         return Ok(PendingAction::QuarantineCorrupt);
     };
-    match parse_and_upgrade(value, CURRENT_SETTINGS_VERSION) {
+    match parse_current_settings(value) {
         ParsedSettings::Ready(settings) => Ok(PendingAction::Ready(settings)),
-        ParsedSettings::Migrated(settings) => Ok(PendingAction::WriteMigrated(settings)),
+        ParsedSettings::ObsoleteVersion => Err(SettingsError::ObsoleteVersion),
         ParsedSettings::UnsupportedVersion => Err(SettingsError::UnsupportedVersion),
         ParsedSettings::Corrupt => Ok(PendingAction::QuarantineCorrupt),
     }
@@ -272,34 +268,24 @@ fn read_bounded(path: &Path) -> Result<ReadOutcome, SettingsError> {
     Ok(ReadOutcome::Bytes(bytes))
 }
 
-/// Checks the version field before typed decoding so breaking newer schemas are never marked corrupt.
-/// Pre-release versions (`1..4`) perform a clean break to v4 preserving shell preferences and seeding
-/// the five built-in default instances without carrying retired 17-vendor ACP compatibility baggage.
-fn parse_and_upgrade(value: Value, current_version: u32) -> ParsedSettings {
+/// Checks the exact supported version before decoding or changing any persisted settings.
+fn parse_current_settings(value: Value) -> ParsedSettings {
     let Some(version) = value
         .as_object()
         .and_then(|object| object.get(VERSION_FIELD))
         .and_then(Value::as_u64)
-        .and_then(|raw| u32::try_from(raw).ok())
     else {
         return ParsedSettings::Corrupt;
     };
-    // Unlike SQLite (where user_version 0 represents legacy v0 databases), settings.json starts at version 1.
     if version == 0 {
         return ParsedSettings::Corrupt;
     }
-    if version > current_version {
+    if version > u64::from(CURRENT_SETTINGS_VERSION) {
         return ParsedSettings::UnsupportedVersion;
     }
 
-    if version < current_version {
-        let Some(upgraded) = upgrade_prerelease_to_v5(value) else {
-            return ParsedSettings::Corrupt;
-        };
-        if validate_settings(&upgraded).is_err() {
-            return ParsedSettings::Corrupt;
-        }
-        return ParsedSettings::Migrated(upgraded);
+    if version < u64::from(CURRENT_SETTINGS_VERSION) {
+        return ParsedSettings::ObsoleteVersion;
     }
 
     let Ok(mut settings) = serde_json::from_value::<DesktopSettings>(value) else {
@@ -310,38 +296,6 @@ fn parse_and_upgrade(value: Value, current_version: u32) -> ParsedSettings {
         return ParsedSettings::Corrupt;
     }
     ParsedSettings::Ready(settings)
-}
-
-/// Performs a clean pre-release upgrade from v1..v4 into v5, preserving theme/language/window/onboarding
-/// and seeding the 5 built-in default instances with an empty external MCP map (zero backward-compat shims).
-fn upgrade_prerelease_to_v5(value: Value) -> Option<DesktopSettings> {
-    let object: &Map<String, Value> = value.as_object()?;
-    let theme: ThemePreference = serde_json::from_value(object.get("theme")?.clone()).ok()?;
-    let language: LanguagePreference =
-        serde_json::from_value(object.get("language")?.clone()).ok()?;
-    let window: Option<WindowState> = match object.get("window") {
-        Some(raw) => serde_json::from_value(raw.clone()).ok()?,
-        None => None,
-    };
-    let onboarding_dismissed = object
-        .get("onboardingDismissed")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-
-    Some(DesktopSettings {
-        version: CURRENT_SETTINGS_VERSION,
-        theme,
-        language,
-        window,
-        provider_instances: default_builtin_instances(),
-        default_provider_instance_id: None,
-        onboarding_dismissed,
-        terminal_shell: None,
-        auto_check_updates: default_auto_check_updates(),
-        worktrees_directory: None,
-        previous_worktrees_directories: Vec::new(),
-        external_mcp_servers: BTreeMap::new(),
-    })
 }
 
 /// Validates and applies a custom `worktreesDirectory` update, archiving the previously configured
@@ -379,7 +333,7 @@ pub(crate) fn apply_worktrees_directory_update(
     Ok(())
 }
 
-/// Ensures the five built-in default provider instances exist when loading a v4 settings file.
+/// Ensures the five built-in default provider instances exist in current-version settings.
 fn ensure_builtin_defaults_present(settings: &mut DesktopSettings) {
     for (id, default_instance) in default_builtin_instances() {
         settings
