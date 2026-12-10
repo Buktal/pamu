@@ -330,20 +330,27 @@ class FilePreviewActions {
         (!paths || paths.includes(tab.relativePath)),
     );
     await Promise.all(
-      targets.map((tab) => this.load(rootKey, tab.relativePath)),
+      targets.map((tab) => this.load(rootKey, tab.relativePath, true)),
     );
   };
 
   // Loads one tab or awaits its coalesced request using a monotonic ownership token.
-  private load(rootKey: string, relativePath: string): Promise<void> {
+  private load(
+    rootKey: string,
+    relativePath: string,
+    replacePending = false,
+  ): Promise<void> {
     const state = this.store.get();
     const root = state.byRoot[rootKey];
     const tab =
       root.tabs[
         root.tabs.findIndex((item) => item.relativePath === relativePath)
       ];
+    if (replacePending) this.reads.cancel(rootKey, relativePath);
     const token =
-      tab.status.kind === "loading" ? tab.status.token : ++this.token;
+      !replacePending && tab.status.kind === "loading"
+        ? tab.status.token
+        : ++this.token;
     const pending = this.reads.enqueue({
       workspaceId: root.target.workspaceId,
       worktreePath: root.target.worktreePath,

@@ -38,12 +38,16 @@ test("read-only tabs isolate previews and view settings by execution root", asyn
     readPreview: async (request) =>
       textPreview(request.relativePath, request.worktreePath ?? "main"),
   });
-  await store.getState().openFileTab({ ...mainRoot, relativePath: "same.txt" });
+  await store.getState().openFileTab({
+    ...mainRoot,
+    relativePath: "same.txt",
+  });
   store.getState().setTabViewMode(mainRoot.rootKey, "same.txt", "source");
   store.getState().toggleTabWrapLines(mainRoot.rootKey, "same.txt");
-  await store
-    .getState()
-    .openFileTab({ ...worktreeRoot, relativePath: "same.txt" });
+  await store.getState().openFileTab({
+    ...worktreeRoot,
+    relativePath: "same.txt",
+  });
 
   const main = store.getState().byRoot[mainRoot.rootKey].tabs[0];
   const worktree = store.getState().byRoot[worktreeRoot.rootKey].tabs[0];
@@ -74,11 +78,15 @@ test("the global tab limit closes the least recently selected root", async () =>
     }),
   );
   for (const root of roots.slice(0, 64))
-    await store.getState().openFileTab({ ...root, relativePath: "file.txt" });
+    await store.getState().openFileTab({
+      ...root,
+      relativePath: "file.txt",
+    });
   await store.getState().selectFileTab(roots[0].rootKey, "file.txt");
-  await store
-    .getState()
-    .openFileTab({ ...roots[64], relativePath: "file.txt" });
+  await store.getState().openFileTab({
+    ...roots[64],
+    relativePath: "file.txt",
+  });
   const retained = store.getState().byRoot;
   expect(Object.keys(retained)).toHaveLength(64);
   expect(retained[roots[0].rootKey].activeTabPath).toBe("file.txt");
@@ -108,9 +116,10 @@ test("queued reads remain serial and closed or evicted tabs never receive late d
     },
   });
   const reads = Array.from({ length: 66 }, (_, index) =>
-    store
-      .getState()
-      .openFileTab({ ...mainRoot, relativePath: `file-${index}.txt` }),
+    store.getState().openFileTab({
+      ...mainRoot,
+      relativePath: `file-${index}.txt`,
+    }),
   );
   await Promise.resolve();
   expect(store.getState().byRoot[mainRoot.rootKey].tabs).toHaveLength(64);
@@ -142,11 +151,17 @@ test("payload overflow evicts inactive content and preserves display settings on
     },
   });
   for (const relativePath of ["a.txt", "b.txt", "c.txt", "d.txt"])
-    await store.getState().openFileTab({ ...mainRoot, relativePath });
+    await store.getState().openFileTab({
+      ...mainRoot,
+      relativePath,
+    });
   store.getState().setTabViewMode(mainRoot.rootKey, "b.txt", "source");
   store.getState().toggleTabWrapLines(mainRoot.rootKey, "b.txt");
   await store.getState().selectFileTab(mainRoot.rootKey, "a.txt");
-  await store.getState().openFileTab({ ...mainRoot, relativePath: "e.txt" });
+  await store.getState().openFileTab({
+    ...mainRoot,
+    relativePath: "e.txt",
+  });
   const before = store.getState().byRoot[mainRoot.rootKey].tabs;
   expect(before.filter((tab) => tab.status.kind === "ready")).toHaveLength(4);
   expect(before.find((tab) => tab.relativePath === "b.txt")?.status.kind).toBe(
@@ -184,7 +199,10 @@ test("read failures remain visible and can be retried without allocating empty r
   });
   await store.getState().setActiveRoot(mainRoot.rootKey);
   expect(Object.keys(store.getState().byRoot)).toHaveLength(0);
-  await store.getState().openFileTab({ ...mainRoot, relativePath: "file.txt" });
+  await store.getState().openFileTab({
+    ...mainRoot,
+    relativePath: "file.txt",
+  });
   expect(store.getState().byRoot[mainRoot.rootKey].tabs[0].status).toEqual({
     kind: "error",
     error: "/unreadable file",
@@ -195,4 +213,41 @@ test("read failures remain visible and can be retried without allocating empty r
   ).toMatchObject({ kind: "ready", preview: { content: "recovered" } });
   store.getState().closeExecutionRootTabs(mainRoot.rootKey);
   expect(Object.keys(store.getState().byRoot)).toHaveLength(0);
+});
+
+test("explicit refresh replaces an in-flight preview and coalesces queued replacements", async () => {
+  let settleFirst!: (preview: WorkspaceFilePreview) => void;
+  const firstRead = new Promise<WorkspaceFilePreview>((resolve) => {
+    settleFirst = resolve;
+  });
+  let calls = 0;
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: (request) => {
+      calls += 1;
+      return calls === 1
+        ? firstRead
+        : Promise.resolve(
+            textPreview(request.relativePath, "latest disk contents"),
+          );
+    },
+  });
+  const opened = store
+    .getState()
+    .openFileTab({ ...mainRoot, relativePath: "refresh.txt" });
+  await Promise.resolve();
+  const firstRefresh = store
+    .getState()
+    .refreshExecutionRoot(mainRoot.rootKey, ["refresh.txt"]);
+  const latestRefresh = store
+    .getState()
+    .refreshExecutionRoot(mainRoot.rootKey, ["refresh.txt"]);
+  settleFirst(textPreview("refresh.txt", "stale disk contents"));
+  await Promise.all([opened, firstRefresh, latestRefresh]);
+  expect(calls).toBe(2);
+  expect(
+    store.getState().byRoot[mainRoot.rootKey].tabs[0].status,
+  ).toMatchObject({
+    kind: "ready",
+    preview: { content: "latest disk contents" },
+  });
 });
