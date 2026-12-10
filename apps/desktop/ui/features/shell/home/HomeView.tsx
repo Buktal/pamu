@@ -28,7 +28,7 @@ import {
 } from "@/features/providers";
 import { useStorageQuota } from "@/features/storage";
 import { TurnSubmitGuard } from "@/features/threads";
-import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard";
+
 import {
   openWorkspaceWithPicker,
   relocateWorkspaceWithPicker,
@@ -71,9 +71,7 @@ export function HomeView() {
   const openArchiveSettings = useNavigationStore(
     (state) => state.openArchiveSettings,
   );
-  const requestWorkspaceSwitch = useUnsavedGuardStore(
-    (state) => state.requestWorkspaceSwitch,
-  );
+
   const { isReadOnly: quotaReadOnly } = useStorageQuota();
   const { enabledInstances, activeInstance, selectDefaultInstance } =
     useProviderInstances();
@@ -273,14 +271,8 @@ export function HomeView() {
               if (composerError) setComposerError(null);
             }}
             onSelectWorkspace={(id) => {
-              requestWorkspaceSwitch({
-                fromWorkspaceId: activeWorkspace?.id ?? null,
-                toWorkspaceId: id,
-                onProceed: () => {
-                  selectWorkspace(id);
-                  setNoticeVisible(false);
-                },
-              });
+              selectWorkspace(id);
+              setNoticeVisible(false);
             }}
             onOpenWorkspacePicker={() => void openWorkspaceWithPicker()}
             onRelocateWorkspace={(id) => void relocateWorkspaceWithPicker(id)}

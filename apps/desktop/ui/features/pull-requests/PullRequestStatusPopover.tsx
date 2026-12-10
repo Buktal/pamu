@@ -31,7 +31,6 @@ import { cn } from "@/lib/utils";
 import { useNavigationStore, useNoticeStore } from "@/state";
 import { PullRequestChecksList } from "./PullRequestChecksList";
 import {
-  type NavigateToLinkedThreadOptions,
   navigateToPullRequestLinkedThread,
   PullRequestLinkedThreads,
 } from "./PullRequestLinkedThreads";
@@ -64,7 +63,6 @@ export interface PullRequestStatusPopoverBodyProps {
 
 export interface PullRequestStatusPopoverProps {
   pullRequest: PullRequestSnapshot;
-  requestWorkspaceSwitch?: NavigateToLinkedThreadOptions["requestWorkspaceSwitch"];
 }
 
 // Renders a compact semantic review-decision icon for toolbar trigger pills.
@@ -353,7 +351,6 @@ function PullRequestStatusTrigger({
 // Controlled toolbar PR status pill + floating popover showing reviews, grouped CI checks, and linked threads.
 export function PullRequestStatusPopover({
   pullRequest,
-  requestWorkspaceSwitch,
 }: PullRequestStatusPopoverProps) {
   const { t } = useTranslation();
   const [showCompletedChecks, setShowCompletedChecks] = useState(false);
@@ -386,7 +383,6 @@ export function PullRequestStatusPopover({
     navigateToPullRequestLinkedThread(thread, {
       onBeforeNavigate: () =>
         pullRequestStore.getState().setStatusPopoverOpen(false),
-      requestWorkspaceSwitch,
     });
   };
 

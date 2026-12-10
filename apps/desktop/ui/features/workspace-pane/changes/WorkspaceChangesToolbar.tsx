@@ -25,10 +25,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { hasMatchingBranchUpstream } from "@/features/git";
-import {
-  type NavigateToLinkedThreadOptions,
-  PullRequestStatusPopover,
-} from "@/features/pull-requests";
+import { PullRequestStatusPopover } from "@/features/pull-requests";
 import { cn } from "@/lib/utils";
 
 export interface WorkspaceChangesToolbarProps {
@@ -53,7 +50,6 @@ export interface WorkspaceChangesToolbarProps {
   onOpenCommitDialog: () => void;
   onOpenPushDialog: () => void;
   onOpenCreatePullRequest: () => void;
-  requestWorkspaceSwitch?: NavigateToLinkedThreadOptions["requestWorkspaceSwitch"];
   onManualRefresh: () => void;
   onDismissMutationError: () => void;
 }
@@ -114,7 +110,6 @@ interface ChangesDeliveryActionsProps {
   mutating: boolean;
   onOpenPushDialog: () => void;
   onOpenCreatePullRequest: () => void;
-  requestWorkspaceSwitch?: NavigateToLinkedThreadOptions["requestWorkspaceSwitch"];
 }
 
 // Renders compact Push (with ahead count badge) and PR (Create PR or `#number` status popover) toolbar controls.
@@ -167,10 +162,7 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
       </Tooltip>
 
       {props.branchPullRequest ? (
-        <PullRequestStatusPopover
-          pullRequest={props.branchPullRequest}
-          requestWorkspaceSwitch={props.requestWorkspaceSwitch}
-        />
+        <PullRequestStatusPopover pullRequest={props.branchPullRequest} />
       ) : (
         <Tooltip>
           <TooltipTrigger
@@ -423,7 +415,6 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
             mutating={props.mutating}
             onOpenPushDialog={props.onOpenPushDialog}
             onOpenCreatePullRequest={props.onOpenCreatePullRequest}
-            requestWorkspaceSwitch={props.requestWorkspaceSwitch}
           />
 
           <Tooltip>

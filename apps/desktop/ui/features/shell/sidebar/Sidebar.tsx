@@ -91,9 +91,6 @@ export function Sidebar() {
   );
   const theme = useSettingsStore((state) => state.settings.theme);
   const cycleTheme = useSettingsStore((state) => state.cycleTheme);
-  const requestWorkspaceSwitch = useUnsavedGuardStore(
-    (state) => state.requestWorkspaceSwitch,
-  );
   const requestRemoveWorkspace = useUnsavedGuardStore(
     (state) => state.requestRemoveWorkspace,
   );
@@ -143,18 +140,12 @@ export function Sidebar() {
     }));
   };
 
-  // Creates a new thread bound to a specific workspace, guarding cross-workspace switches with unsaved buffers.
+  // Creates a new thread bound to the selected workspace.
   const handleQuickNewThread = (workspace: Workspace) => {
     if (quotaReadOnly) return;
-    requestWorkspaceSwitch({
-      fromWorkspaceId: activeWorkspaceId,
-      toWorkspaceId: workspace.id,
-      onProceed: () => {
-        void createWorkspaceThread({
-          workspace,
-          instanceId: activeInstance.instance.id,
-        });
-      },
+    void createWorkspaceThread({
+      workspace,
+      instanceId: activeInstance.instance.id,
     });
   };
 
@@ -421,19 +412,9 @@ export function Sidebar() {
                     onToggleCollapse={() =>
                       toggleWorkspaceCollapsed(workspace.id)
                     }
-                    onSelectWorkspace={() =>
-                      requestWorkspaceSwitch({
-                        fromWorkspaceId: activeWorkspaceId,
-                        toWorkspaceId: workspace.id,
-                        onProceed: () => startNewTask(workspace.id),
-                      })
-                    }
+                    onSelectWorkspace={() => startNewTask(workspace.id)}
                     onSelectThread={(thread) =>
-                      requestWorkspaceSwitch({
-                        fromWorkspaceId: activeWorkspaceId,
-                        toWorkspaceId: workspace.id,
-                        onProceed: () => selectThread(thread.id, workspace.id),
-                      })
+                      selectThread(thread.id, workspace.id)
                     }
                     onQuickNewThread={() => handleQuickNewThread(workspace)}
                     onImportNativeSessions={() =>

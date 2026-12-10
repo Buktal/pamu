@@ -30,38 +30,16 @@ export interface PullRequestLinkedThreadsProps {
 
 export interface NavigateToLinkedThreadOptions {
   onBeforeNavigate?: () => void;
-  requestWorkspaceSwitch?: (params: {
-    fromWorkspaceId: string | null;
-    toWorkspaceId: string | null;
-    onProceed: () => void;
-  }) => boolean;
 }
 
-// Navigates directly to a PR-linked local thread via `useNavigationStore`, optionally guarding cross-workspace switches.
+// Navigates to a PR-linked local thread after closing its source overlay.
 export function navigateToPullRequestLinkedThread(
   thread: PullRequestLinkedThread,
   options?: NavigateToLinkedThreadOptions,
 ): void {
   const nav = useNavigationStore.getState();
-  const proceed = () => {
-    options?.onBeforeNavigate?.();
-    nav.selectThread(thread.threadId, thread.workspaceId ?? undefined);
-  };
-
-  if (
-    options?.requestWorkspaceSwitch &&
-    thread.workspaceId !== null &&
-    nav.activeWorkspaceId !== thread.workspaceId
-  ) {
-    options.requestWorkspaceSwitch({
-      fromWorkspaceId: nav.activeWorkspaceId,
-      toWorkspaceId: thread.workspaceId,
-      onProceed: proceed,
-    });
-    return;
-  }
-
-  proceed();
+  options?.onBeforeNavigate?.();
+  nav.selectThread(thread.threadId, thread.workspaceId ?? undefined);
 }
 
 // Renders a single clickable linked-thread item with active, archived, and worktree indicators.

@@ -27,7 +27,7 @@ import {
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { useLayoutStore, useNoticeStore } from "@/state";
 import { fileTreeRevealStore } from "../file-tree/fileTreeRevealStore";
-import { useUnsavedGuardStore } from "../unsaved-guard";
+
 import { useWideSplitPane } from "../useWideSplitPane";
 import { useWorkspacePathActions } from "../useWorkspacePathActions";
 import { GitChangeList } from "./GitChangeList";
@@ -70,9 +70,6 @@ export function WorkspaceChangesPane({
   const diffError = useWorkspaceGitStore((state) => state.diffError);
   const activeDiff = useWorkspaceGitStore((state) => state.activeDiff);
   const prByRoot = usePullRequestStore((state) => state.byRoot);
-  const requestWorkspaceSwitch = useUnsavedGuardStore(
-    (state) => state.requestWorkspaceSwitch,
-  );
 
   const prSlice = getExecutionRootPullRequestSlice(
     prByRoot,
@@ -258,7 +255,6 @@ export function WorkspaceChangesPane({
         onOpenCreatePullRequest={() =>
           void pullRequestStore.getState().openCreatePullRequestDialog()
         }
-        requestWorkspaceSwitch={requestWorkspaceSwitch}
         onManualRefresh={handleManualRefresh}
         onDismissMutationError={() =>
           workspaceGitStore.getState().dismissMutationError()

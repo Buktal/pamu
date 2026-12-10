@@ -49,7 +49,7 @@ import {
   BatchThreadDeleteDialog,
   ThreadDeleteDialog,
 } from "@/features/shell/sidebar";
-import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard";
+
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   deleteArchivedWorkspaceThreads,
@@ -87,13 +87,7 @@ export function ArchiveManagementSection({
 }: ArchiveManagementSectionProps) {
   const { t, i18n } = useTranslation();
   const sortLabelId = useId();
-  const activeWorkspaceId = useNavigationStore(
-    (state) => state.activeWorkspaceId,
-  );
   const selectThread = useNavigationStore((state) => state.selectThread);
-  const requestWorkspaceSwitch = useUnsavedGuardStore(
-    (state) => state.requestWorkspaceSwitch,
-  );
 
   const { workspaces } = useWorkspacesQuery();
   const { archivedThreads: allArchivedThreads } = useArchivedThreadsQuery();
@@ -154,16 +148,12 @@ export function ArchiveManagementSection({
     (option) => option.id === effectiveWorkspaceFilter,
   );
 
-  // Opens an archived thread directly in the main workspace canvas, guarding cross-workspace switches with unsaved buffers.
+  // Opens the selected archived thread in its workspace canvas.
   const handleOpenThread = useCallback(
     (thread: Thread) => {
-      requestWorkspaceSwitch({
-        fromWorkspaceId: activeWorkspaceId,
-        toWorkspaceId: thread.workspaceId,
-        onProceed: () => selectThread(thread.id, thread.workspaceId),
-      });
+      selectThread(thread.id, thread.workspaceId);
     },
-    [activeWorkspaceId, requestWorkspaceSwitch, selectThread],
+    [selectThread],
   );
 
   // Restores one archived thread back into its workspace's active list.
