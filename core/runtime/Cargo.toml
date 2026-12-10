@@ -8,9 +8,12 @@ publish = false
 pamu-adapter-support = { path = "../adapters/support" }
 pamu-provider-api = { path = "../provider-api" }
 dunce = { workspace = true }
+file-id = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true, features = ["kv"] }
-notify = "8"
+lru = { workspace = true }
+notify = { workspace = true }
+notify-debouncer-full = { workspace = true }
 portable-pty = "0.9"
 r2d2 = { workspace = true }
 r2d2_sqlite = { workspace = true }

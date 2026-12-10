@@ -13,6 +13,34 @@ use super::{
     time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp},
 };
 
+/// Verifies native identities retain recent entries and clear removed subtrees.
+#[test]
+fn native_identity_cache_evicts_least_recent_entries_at_its_limit() {
+    use super::observed_debouncer::BoundedFileIds;
+    use notify_debouncer_full::FileIdCache;
+
+    let directory = tempfile::tempdir().unwrap();
+    let paths: Vec<_> = ["first", "second", "third", "fourth"]
+        .into_iter()
+        .map(|name| directory.path().join(name))
+        .collect();
+    for path in &paths {
+        std::fs::write(path, "identity").unwrap();
+    }
+    let mut ids = BoundedFileIds::new(std::num::NonZeroUsize::new(2).unwrap());
+    ids.add_single_path(&paths[0]);
+    ids.add_single_path(&paths[1]);
+    assert!(ids.cached_file_id(&paths[0]).is_some());
+    ids.add_single_path(&paths[2]);
+    assert!(ids.cached_file_id(&paths[1]).is_none());
+    assert!(ids.cached_file_id(&paths[0]).is_some());
+    ids.add_single_path(&paths[3]);
+    assert!(ids.cached_file_id(&paths[2]).is_none());
+    ids.remove_path(directory.path());
+    assert!(ids.cached_file_id(&paths[0]).is_none());
+    assert!(ids.cached_file_id(&paths[3]).is_none());
+}
+
 /// Verifies retryable error classification covers PermissionDenied, ResourceBusy, and Windows 5/32/33 only.
 #[test]
 fn classifies_retryable_and_non_retryable_rename_errors() {

@@ -1,472 +1,310 @@
-//! On-demand non-recursive directory watcher for expanded workspace folders and open-file parent directories.
-//! Watches strictly the requested relative directories of the active workspace
-//! (`RecursiveMode::NonRecursive`, bounded by `MAX_WATCHED_DIRS`), validates every target through
-//! the unified workspace path boundary, coalesces noisy bursts with trailing debounce plus a
-//! `maxWait` anti-starvation ceiling, verifies directory identity on rename/remove events to drop
-//! or rebuild stale handles, and immediately releases OS watch handles on collapse, workspace switch,
-//! or runtime shutdown.
+//! Owns non-recursive watches for expanded workspace directories.
+//! Native rename stitching uses the shared file-ID-aware debouncer; raw events
+//! establish a bounded refresh deadline that continuous changes cannot postpone.
 
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, mpsc},
-    thread::{self, JoinHandle},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
-use notify::{Event, EventKind, event::ModifyKind};
-use tokio::sync::broadcast;
-use uuid::Uuid;
+use notify::{ErrorKind, Event, RecursiveMode};
+use notify_debouncer_full::DebounceEventResult;
+use tokio::sync::{Notify, broadcast};
+use tokio_util::task::AbortOnDropHandle;
 
-use crate::RuntimeError;
-
-use super::WorkspaceDirectoriesChangedEvent;
-
-use super::{
-    canonicalize_workspace_root,
-    validate::{is_root_relative_spec, parse_safe_relative_path, resolve_workspace_directory_path},
-    watcher_identity::{SharedWatchedMap, WatchHandleState, normalize_watch_key},
+use crate::{
+    RuntimeError, diagnostics,
+    support::observed_debouncer::{ObservedDebouncer, new_observed_debouncer},
+    workspace::{ResolvedExecutionRoot, normalize_identity_key},
 };
 
-/// Upper bound on simultaneously watched directories for the active workspace.
+use super::{WorkspaceDirectoriesChangedEvent, validate::resolve_workspace_directory_path};
+
+/// Maximum number of requested non-recursive directory watches.
 pub const MAX_WATCHED_DIRS: usize = 64;
-
-/// Default debounce window coalescing bursts of filesystem events before notifying the UI.
+/// Quiet-period delay before publishing native directory changes.
 pub const WORKSPACE_DIR_WATCH_DEBOUNCE: Duration = Duration::from_millis(250);
-
-/// Maximum wait ceiling before flushing dirty directory signals during continuous writes.
-pub const WORKSPACE_DIR_WATCH_MAX_WAIT: Duration = Duration::from_millis(1_000);
-
-/// Broadcast buffer capacity for debounced workspace directory change events.
+/// Maximum time from the first pending change to a published refresh.
+pub const WORKSPACE_DIR_WATCH_MAX_WAIT: Duration = Duration::from_millis(2_000);
+/// Bounded channel capacity for directory refresh batches.
 pub const WORKSPACE_DIR_EVENT_CAPACITY: usize = 64;
 
-/// Internal signal delivered from the `notify` callback to the session debounce worker thread.
-enum WatcherSignal {
-    DirChanged {
-        relative_dir: String,
-        saw_rename: bool,
-    },
-    VerifyAllIdentities,
-    Shutdown,
+/// Stores at most 64 watched directory keys and their pending refresh labels.
+#[derive(Default)]
+struct PendingDirectories {
+    watched: HashMap<String, String>,
+    dirty: BTreeSet<String>,
+    started: Option<Instant>,
 }
 
-/// Active OS watch session bound to a single execution root and its currently watched directories.
+impl PendingDirectories {
+    /// Records changes affecting a watched directory or one of its direct children.
+    fn observe(&mut self, event: &Event) -> bool {
+        let was_pending = self.started.is_some();
+        for path in &event.paths {
+            for candidate in std::iter::once(path.as_path()).chain(path.parent()) {
+                if let Some(relative_dir) = self.watched.get(&watch_key(candidate)) {
+                    self.dirty.insert(relative_dir.clone());
+                }
+            }
+        }
+        if !self.dirty.is_empty() && !was_pending {
+            self.started = Some(Instant::now());
+        }
+        !was_pending && self.started.is_some()
+    }
+
+    /// Replaces active keys and removes pending labels that are no longer watched.
+    fn replace_paths(&mut self, paths: &HashMap<PathBuf, String>) {
+        self.watched = paths
+            .iter()
+            .map(|(path, label)| (watch_key(path), label.clone()))
+            .collect();
+        let labels: BTreeSet<_> = paths.values().cloned().collect();
+        self.dirty.retain(|label| labels.contains(label));
+        if self.dirty.is_empty() {
+            self.started = None;
+        }
+    }
+
+    /// Takes the current sorted refresh batch and clears its deadline.
+    fn take_changes(&mut self) -> Vec<String> {
+        self.started = None;
+        std::mem::take(&mut self.dirty).into_iter().collect()
+    }
+}
+
+/// Owns one root's native watches and its bounded refresh task.
 struct ActiveWatchSession {
-    workspace_id: Uuid,
-    worktree_path: Option<String>,
-    execution_root_key: String,
-    canonical_root: PathBuf,
-    handle_state: Arc<Mutex<WatchHandleState>>,
-    signal_tx: mpsc::Sender<WatcherSignal>,
-    debounce_thread: Option<JoinHandle<()>>,
+    // Stop the refresh task before dropping native watcher resources.
+    _worker: AbortOnDropHandle<()>,
+    debouncer: ObservedDebouncer,
+    root: ResolvedExecutionRoot,
+    paths: HashMap<PathBuf, String>,
+    pending: Arc<Mutex<PendingDirectories>>,
+    wake: Arc<Notify>,
 }
 
 impl ActiveWatchSession {
-    /// Creates a fresh non-recursive `notify` watcher and debounce/`maxWait` worker thread for one execution root.
-    fn start(
-        workspace_id: Uuid,
-        worktree_path: Option<String>,
-        execution_root_key: String,
-        canonical_root: PathBuf,
-        debounce: Duration,
-        max_wait: Duration,
+    /// Starts a file-ID-aware watcher and a two-second maximum-wait task.
+    fn new(
+        root: ResolvedExecutionRoot,
         events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
     ) -> Result<Self, RuntimeError> {
-        let lookup_by_key: SharedWatchedMap = Arc::new(Mutex::new(HashMap::new()));
-        let (signal_tx, signal_rx) = mpsc::channel::<WatcherSignal>();
-
-        let callback_lookup = lookup_by_key.clone();
-        let callback_tx = signal_tx.clone();
-        let watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
-            let Ok(event) = result else {
-                let _ = callback_tx.send(WatcherSignal::VerifyAllIdentities);
-                return;
-            };
-            if !is_relevant_event_kind(&event.kind) {
-                return;
+        let pending = Arc::new(Mutex::new(PendingDirectories::default()));
+        let wake = Arc::new(Notify::new());
+        let raw_pending = pending.clone();
+        let raw_wake = wake.clone();
+        let raw_observer = Arc::new(move |result: &notify::Result<Event>| {
+            if let Ok(event) = result
+                && raw_pending.lock().expect("lock poisoned").observe(event)
+            {
+                raw_wake.notify_one();
             }
-            let saw_rename = is_rename_or_remove_event(&event.kind);
-            let matched = resolve_affected_relative_dirs(&callback_lookup, &event.paths);
-            if matched.is_empty() && saw_rename {
-                let _ = callback_tx.send(WatcherSignal::VerifyAllIdentities);
-                return;
-            }
-            for relative_dir in matched {
-                let _ = callback_tx.send(WatcherSignal::DirChanged {
-                    relative_dir,
-                    saw_rename,
-                });
-            }
-        })
-        .map_err(|error| {
-            RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
-                error.to_string(),
-            )))
-        })?;
-
-        let handle_state = Arc::new(Mutex::new(WatchHandleState::new(
-            canonical_root.clone(),
-            lookup_by_key,
-            watcher,
-        )));
-
-        let worker_handles = handle_state.clone();
-        let worker_worktree = worktree_path.clone();
-        let worker_root_key = execution_root_key.clone();
-        let debounce_thread = thread::Builder::new()
-            .name("pamu-workspace-dir-debounce".into())
-            .spawn(move || {
-                run_debounce_loop(
-                    workspace_id,
-                    worker_worktree,
-                    worker_root_key,
-                    debounce,
-                    max_wait,
-                    worker_handles,
-                    signal_rx,
-                    events,
-                );
-            })
-            .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
-
+        });
+        let batch_pending = pending.clone();
+        let batch_wake = wake.clone();
+        let batch_events = events.clone();
+        let batch_root = root.clone();
+        let debouncer = new_observed_debouncer(
+            WORKSPACE_DIR_WATCH_DEBOUNCE,
+            raw_observer,
+            move |result: DebounceEventResult| match result {
+                Ok(_) => {
+                    publish_changes(&batch_root, &batch_pending, &batch_events);
+                    batch_wake.notify_one();
+                }
+                Err(_) => {
+                    diagnostics::failure(
+                        diagnostics::stage::RUNTIME,
+                        "Workspace directory watcher failed",
+                    );
+                }
+            },
+        )
+        .map_err(watch_error)?;
+        let worker = tokio::spawn(run_max_wait(
+            root.clone(),
+            pending.clone(),
+            wake.clone(),
+            events,
+        ));
         Ok(Self {
-            workspace_id,
-            worktree_path,
-            execution_root_key,
-            canonical_root,
-            handle_state,
-            signal_tx,
-            debounce_thread: Some(debounce_thread),
+            _worker: AbortOnDropHandle::new(worker),
+            debouncer,
+            root,
+            paths: HashMap::new(),
+            pending,
+            wake,
         })
     }
 
-    /// Reconciles registered non-recursive OS watches against `desired` canonical paths.
-    fn sync_paths(&mut self, desired: HashMap<PathBuf, String>) -> usize {
-        self.handle_state
+    /// Reconciles the requested path set without retaining stale native handles.
+    fn sync_paths(&mut self, desired: HashMap<PathBuf, String>) -> Result<usize, RuntimeError> {
+        self.pending
             .lock()
             .expect("lock poisoned")
-            .sync_paths(desired)
-    }
-
-    /// Returns the number of currently active watched directories in this session.
-    #[cfg(test)]
-    fn active_watch_count(&self) -> usize {
-        self.handle_state
-            .lock()
-            .expect("lock poisoned")
-            .active_watch_count()
-    }
-}
-
-impl Drop for ActiveWatchSession {
-    /// Stops the debounce worker thread and releases all OS watch handles on drop.
-    fn drop(&mut self) {
-        let _ = self.signal_tx.send(WatcherSignal::Shutdown);
-        if let Some(handle) = self.debounce_thread.take() {
-            let _ = handle.join();
+            .replace_paths(&desired);
+        self.wake.notify_one();
+        for path in self
+            .paths
+            .keys()
+            .filter(|path| !desired.contains_key(*path))
+        {
+            match self.debouncer.unwatch(path) {
+                Ok(()) => {}
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        ErrorKind::WatchNotFound | ErrorKind::PathNotFound
+                    ) => {}
+                Err(error) => return Err(watch_error(error)),
+            }
         }
-        self.handle_state
+        let mut installed = HashMap::new();
+        for (path, label) in desired {
+            if !self.paths.contains_key(&path) {
+                match self.debouncer.watch(&path, RecursiveMode::NonRecursive) {
+                    Ok(()) => {}
+                    Err(error) if matches!(error.kind, ErrorKind::PathNotFound) => continue,
+                    Err(error) => return Err(watch_error(error)),
+                }
+            }
+            installed.insert(path, label);
+        }
+        self.pending
             .lock()
             .expect("lock poisoned")
-            .unwatch_all();
+            .replace_paths(&installed);
+        self.paths = installed;
+        Ok(self.paths.len())
     }
 }
 
-/// Manages on-demand non-recursive directory watches for the currently active workspace.
+/// Manages a single active execution root's bounded directory subscriptions.
 pub(crate) struct WorkspaceDirectoryWatcher {
     events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
-    debounce: Duration,
-    max_wait: Duration,
     active: Option<ActiveWatchSession>,
 }
 
 impl WorkspaceDirectoryWatcher {
-    /// Constructs a watcher emitting debounced events with `WORKSPACE_DIR_WATCH_DEBOUNCE` and `WORKSPACE_DIR_WATCH_MAX_WAIT`.
+    /// Creates an idle directory watcher with a bounded event sender.
     pub(crate) fn new(events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>) -> Self {
-        Self::with_timings(
-            events,
-            WORKSPACE_DIR_WATCH_DEBOUNCE,
-            WORKSPACE_DIR_WATCH_MAX_WAIT,
-        )
-    }
-
-    /// Constructs a watcher with an explicit debounce duration and default `maxWait` ceiling.
-    #[cfg(test)]
-    pub(crate) fn with_debounce(
-        events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
-        debounce: Duration,
-    ) -> Self {
-        Self::with_timings(events, debounce, WORKSPACE_DIR_WATCH_MAX_WAIT)
-    }
-
-    /// Constructs a watcher with explicit debounce and `maxWait` durations (used by deterministic tests).
-    pub(crate) fn with_timings(
-        events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
-        debounce: Duration,
-        max_wait: Duration,
-    ) -> Self {
         Self {
             events,
-            debounce,
-            max_wait,
             active: None,
         }
     }
 
-    /// Releases all active OS directory watches immediately.
+    /// Releases native watches and cancels the maximum-wait task.
     pub(crate) fn clear(&mut self) {
         self.active = None;
     }
 
-    /// Returns the number of currently active watched directories for deterministic test assertions.
-    #[cfg(test)]
-    pub(crate) fn active_watch_count(&self) -> usize {
-        self.active
-            .as_ref()
-            .map_or(0, ActiveWatchSession::active_watch_count)
-    }
-
-    /// Synchronizes non-recursive watches for `target` execution root and its requested `relative_dirs`.
-    /// Passing `None` or an empty `relative_dirs` list releases all active watches.
+    /// Resolves at most 64 requested paths and reconciles the active execution root.
     pub(crate) fn sync_watches_for_root(
         &mut self,
-        target: Option<crate::workspace::ResolvedExecutionRoot>,
+        root: Option<ResolvedExecutionRoot>,
         relative_dirs: &[String],
     ) -> Result<usize, RuntimeError> {
-        let Some(resolved) = target else {
+        let Some(root) = root else {
             self.clear();
             return Ok(0);
         };
-        if relative_dirs.is_empty() {
-            self.clear();
-            return Ok(0);
-        }
-
-        let canonical_root = canonicalize_workspace_root(&resolved.execution_path)?;
-        let desired = resolve_desired_watch_dirs(&canonical_root, relative_dirs)?;
-        if desired.is_empty() {
-            self.clear();
-            return Ok(0);
-        }
-
-        let reuse_session = self.active.as_ref().is_some_and(|session| {
-            session.workspace_id == resolved.workspace_id
-                && session.worktree_path == resolved.worktree_path
-                && session.execution_root_key == resolved.execution_root_key
-                && session.canonical_root == canonical_root
-        });
-        if !reuse_session {
-            self.active = None;
-            let session = ActiveWatchSession::start(
-                resolved.workspace_id,
-                resolved.worktree_path,
-                resolved.execution_root_key,
-                canonical_root,
-                self.debounce,
-                self.max_wait,
-                self.events.clone(),
-            )?;
-            self.active = Some(session);
-        }
-
-        let Some(session) = self.active.as_mut() else {
-            return Ok(0);
-        };
-        Ok(session.sync_paths(desired))
-    }
-
-    /// Synchronizes non-recursive watches for a main workspace directory (test helper wrapper).
-    #[cfg(test)]
-    pub(crate) fn sync_watches(
-        &mut self,
-        target: Option<(Uuid, PathBuf)>,
-        relative_dirs: &[String],
-    ) -> Result<usize, RuntimeError> {
-        let resolved = target.map(|(workspace_id, workspace_path)| {
-            let execution_root_key =
-                crate::workspace::normalize_identity_key(&workspace_path.to_string_lossy());
-            crate::workspace::ResolvedExecutionRoot {
-                workspace_id,
-                execution_path: workspace_path.clone(),
-                workspace_path,
-                worktree_path: None,
-                execution_root_key,
+        let desired = resolve_watch_paths(&root.execution_path, relative_dirs)?;
+        match &self.active {
+            Some(active)
+                if active.root.workspace_id == root.workspace_id
+                    && active.root.execution_root_key == root.execution_root_key
+                    && active.root.execution_path == root.execution_path => {}
+            _ => {
+                self.clear();
+                self.active = Some(ActiveWatchSession::new(root, self.events.clone())?);
             }
-        });
-        self.sync_watches_for_root(resolved, relative_dirs)
+        }
+        let result = self
+            .active
+            .as_mut()
+            .expect("active root initialized")
+            .sync_paths(desired);
+        if result.is_err() {
+            self.clear();
+        }
+        result
     }
 }
 
-/// Validates and bounds requested directories through the unified workspace path boundary.
-fn resolve_desired_watch_dirs(
-    canonical_root: &Path,
-    relative_dirs: &[String],
+/// Validates the retained watch targets through the shared workspace path boundary.
+fn resolve_watch_paths(
+    root: &Path,
+    requested: &[String],
 ) -> Result<HashMap<PathBuf, String>, RuntimeError> {
-    let mut desired = HashMap::new();
-    for raw in relative_dirs {
-        let trimmed = raw.trim();
-        let is_root = is_root_relative_spec(trimmed);
-        if !is_root && parse_safe_relative_path(trimmed).is_none() {
-            return Err(RuntimeError::WorkspaceFile(
-                crate::error::WorkspaceFileError::InvalidPath,
-            ));
-        }
-
-        match resolve_workspace_directory_path(canonical_root, Some(trimmed)) {
+    let mut paths = HashMap::new();
+    for relative_dir in requested.iter().take(MAX_WATCHED_DIRS) {
+        match resolve_workspace_directory_path(root, Some(relative_dir)) {
             Ok(resolved) => {
-                if desired.contains_key(&resolved.canonical_path) {
-                    continue;
-                }
-                if desired.len() >= MAX_WATCHED_DIRS {
-                    break;
-                }
-                desired.insert(resolved.canonical_path, resolved.relative_path);
+                paths.insert(resolved.canonical_path, resolved.relative_path);
             }
-            // Reject workspace escape / `.git` targets strictly; skip transiently deleted or non-dir entries gracefully.
-            Err(RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::InvalidPath)) => {
-                return Err(RuntimeError::WorkspaceFile(
-                    crate::error::WorkspaceFileError::InvalidPath,
-                ));
-            }
-            Err(_) => continue,
+            Err(RuntimeError::WorkspaceFile(
+                crate::error::WorkspaceFileError::EntryNotFound
+                | crate::error::WorkspaceFileError::PathNotDirectory,
+            )) => {}
+            Err(error) => return Err(error),
         }
     }
-    Ok(desired)
+    Ok(paths)
 }
 
-/// Filters `notify` event kinds to filesystem mutations that can change directory listings or file contents.
-fn is_relevant_event_kind(kind: &EventKind) -> bool {
-    !matches!(kind, EventKind::Access(_))
+/// Normalizes canonical native paths for lookup without additional filesystem I/O.
+fn watch_key(path: &Path) -> String {
+    normalize_identity_key(&dunce::simplified(path).to_string_lossy())
 }
 
-/// Identifies rename, removal, or generic event kinds that warrant re-checking watched directory identities.
-fn is_rename_or_remove_event(kind: &EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::Modify(ModifyKind::Name(_))
-            | EventKind::Remove(_)
-            | EventKind::Any
-            | EventKind::Other
-    )
-}
-
-/// Resolves which watched relative directories were affected by one `notify` event's reported paths.
-fn resolve_affected_relative_dirs(
-    lookup_by_key: &SharedWatchedMap,
-    paths: &[PathBuf],
-) -> Vec<String> {
-    let Ok(guard) = lookup_by_key.lock() else {
-        return Vec::new();
-    };
-    if guard.is_empty() {
-        return Vec::new();
+/// Publishes pending refresh labels once, allowing subscriptions to be absent while idle.
+fn publish_changes(
+    root: &ResolvedExecutionRoot,
+    pending: &Mutex<PendingDirectories>,
+    events: &broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
+) {
+    let relative_dirs = pending.lock().expect("lock poisoned").take_changes();
+    if !relative_dirs.is_empty() {
+        let _ = events.send(WorkspaceDirectoriesChangedEvent {
+            workspace_id: root.workspace_id,
+            worktree_path: root.worktree_path.clone(),
+            execution_root_key: root.execution_root_key.clone(),
+            relative_dirs,
+        });
     }
-
-    let mut matched = BTreeSet::new();
-    for raw_path in paths {
-        let direct_key = normalize_watch_key(raw_path);
-        if let Some(rel) = guard.get(&direct_key) {
-            matched.insert(rel.clone());
-        }
-        if let Some(parent) = raw_path.parent() {
-            let parent_key = normalize_watch_key(parent);
-            if let Some(rel) = guard.get(&parent_key) {
-                matched.insert(rel.clone());
-            }
-        }
-    }
-    matched.into_iter().collect()
 }
 
-/// Coalesces incoming directory change signals over `debounce` with a `max_wait` anti-starvation ceiling
-/// and batched rename identity verification before publishing one sorted event batch.
-#[allow(clippy::too_many_arguments)]
-fn run_debounce_loop(
-    workspace_id: Uuid,
-    worktree_path: Option<String>,
-    execution_root_key: String,
-    debounce: Duration,
-    max_wait: Duration,
-    handle_state: Arc<Mutex<WatchHandleState>>,
-    signal_rx: mpsc::Receiver<WatcherSignal>,
+/// Flushes the first pending change after two seconds even during continuous native events.
+async fn run_max_wait(
+    root: ResolvedExecutionRoot,
+    pending: Arc<Mutex<PendingDirectories>>,
+    wake: Arc<Notify>,
     events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
 ) {
-    let mut dirty = BTreeSet::new();
-    let mut rename_dirs = BTreeSet::new();
-    let mut verify_all = false;
-    let mut batch_started_at: Option<Instant> = None;
-
     loop {
-        if batch_started_at.is_none() {
-            match signal_rx.recv() {
-                Ok(WatcherSignal::DirChanged {
-                    relative_dir,
-                    saw_rename,
-                }) => {
-                    if saw_rename {
-                        rename_dirs.insert(relative_dir.clone());
-                    }
-                    dirty.insert(relative_dir);
-                    batch_started_at = Some(Instant::now());
-                }
-                Ok(WatcherSignal::VerifyAllIdentities) => {
-                    verify_all = true;
-                    batch_started_at = Some(Instant::now());
-                }
-                Ok(WatcherSignal::Shutdown) | Err(_) => break,
-            }
-            continue;
-        }
-
-        let started = batch_started_at.unwrap_or_else(Instant::now);
-        let remaining_max = max_wait.saturating_sub(started.elapsed());
-        let should_flush = if remaining_max.is_zero() {
-            true
-        } else {
-            let wait = debounce.min(remaining_max);
-            match signal_rx.recv_timeout(wait) {
-                Ok(WatcherSignal::DirChanged {
-                    relative_dir,
-                    saw_rename,
-                }) => {
-                    if saw_rename {
-                        rename_dirs.insert(relative_dir.clone());
-                    }
-                    dirty.insert(relative_dir);
-                    started.elapsed() >= max_wait
-                }
-                Ok(WatcherSignal::VerifyAllIdentities) => {
-                    verify_all = true;
-                    started.elapsed() >= max_wait
-                }
-                Ok(WatcherSignal::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => true,
-            }
-        };
-
-        if should_flush {
-            if verify_all || !rename_dirs.is_empty() {
-                let invalidated = handle_state
-                    .lock()
-                    .expect("lock poisoned")
-                    .reconcile_renamed_identities(&rename_dirs, verify_all);
-                for dir in invalidated {
-                    dirty.insert(dir);
-                }
-            }
-            if !dirty.is_empty() {
-                let relative_dirs: Vec<String> = dirty.iter().cloned().collect();
-                let _ = events.send(WorkspaceDirectoriesChangedEvent {
-                    workspace_id,
-                    worktree_path: worktree_path.clone(),
-                    execution_root_key: execution_root_key.clone(),
-                    relative_dirs,
-                });
-            }
-            dirty.clear();
-            rename_dirs.clear();
-            verify_all = false;
-            batch_started_at = None;
+        let deadline = pending
+            .lock()
+            .expect("lock poisoned")
+            .started
+            .map(|started| tokio::time::Instant::from_std(started + WORKSPACE_DIR_WATCH_MAX_WAIT));
+        match deadline {
+            Some(deadline) => tokio::select! {
+                _ = wake.notified() => {}
+                _ = tokio::time::sleep_until(deadline) => publish_changes(&root, &pending, &events),
+            },
+            None => wake.notified().await,
         }
     }
+}
+
+/// Maps native watcher failures into the common runtime storage error channel.
+fn watch_error(error: notify::Error) -> RuntimeError {
+    RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
+        error.to_string(),
+    )))
 }
