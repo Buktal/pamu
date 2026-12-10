@@ -20,6 +20,7 @@ export const ALLOWED_SPDX_IDENTIFIERS = new Set([
   "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
+  "BSL-1.0",
   "BlueOak-1.0.0",
   "CC0-1.0",
   "ISC",

@@ -32,10 +32,12 @@ describe("check-licenses.mjs", () => {
       true,
     );
     expect(isAllowedLicenseExpression("MPL-2.0")).toBe(true);
+    expect(isAllowedLicenseExpression("BSL-1.0")).toBe(true);
 
     // Reject strong copyleft, missing, malformed, and mixed disallowed AND clauses.
     expect(isAllowedLicenseExpression("")).toBe(false);
     expect(isAllowedLicenseExpression("GPL-3.0-only")).toBe(false);
+    expect(isAllowedLicenseExpression("BUSL-1.1")).toBe(false);
     expect(isAllowedLicenseExpression("AGPL-3.0-or-later")).toBe(false);
     expect(isAllowedLicenseExpression("MIT AND GPL-3.0-only")).toBe(false);
     expect(isAllowedLicenseExpression("(MIT OR Apache-2.0")).toBe(false);
