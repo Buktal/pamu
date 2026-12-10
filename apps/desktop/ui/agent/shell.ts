@@ -68,7 +68,6 @@ export const {
   requestAppExit,
   cancelAppExit,
   confirmAppExit,
-  syncUnsavedBuffers,
   subscribeExitPrompt,
   subscribeExitSettling,
   getStartupRecoveryState,

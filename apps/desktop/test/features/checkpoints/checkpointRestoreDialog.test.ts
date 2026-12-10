@@ -90,11 +90,11 @@ function makeFullPreview(
       reason: "modified_on_disk",
     }),
     makeFile({
-      path: "src/unsaved.ts",
+      path: "src/secondary-conflict.ts",
       kind: "modified",
-      classification: "unsaved_in_editor",
+      classification: "external_modified",
       defaultSelected: false,
-      reason: "unsaved_in_editor",
+      reason: "modified_on_disk",
     }),
     makeFile({
       path: "sub/module",
@@ -113,7 +113,6 @@ function makeFullPreview(
     files,
     safeCount: 3,
     externalModifiedCount: 1,
-    unsavedInEditorCount: 1,
     unavailableCount: 1,
     canApply: true,
     blockedReason: null,
@@ -202,7 +201,7 @@ describe("CheckpointRestoreDialogBody", () => {
     expect(zhHtml).toContain("删除新建文件");
     expect(zhHtml).toContain("恢复已删文件");
     expect(zhHtml).toContain("外部已修改");
-    expect(zhHtml).toContain("编辑器未保存");
+    expect(zhHtml).not.toContain("编辑器未保存");
     expect(zhHtml).toContain("不支持自动恢复 Git 子模块");
     // No secondary overwrite gate when only safe files are selected.
     expect(zhHtml).not.toContain(
@@ -219,7 +218,7 @@ describe("CheckpointRestoreDialogBody", () => {
     expect(enHtml).toContain("Delete created file");
     expect(enHtml).toContain("Restore deleted file");
     expect(enHtml).toContain("Modified externally");
-    expect(enHtml).toContain("Unsaved in editor");
+    expect(enHtml).not.toContain("Unsaved in editor");
   });
 
   test("renders inline CodeView diff with restore_preview/turn mode toggle, 8 MiB truncation warning, and binary notice", async () => {

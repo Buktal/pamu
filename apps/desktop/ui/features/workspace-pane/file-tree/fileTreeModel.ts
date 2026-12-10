@@ -79,11 +79,10 @@ export function createEmptyFileTreeState(
   };
 }
 
-// Builds the bounded union of watched directories: root `""`, dirty/open file parent dirs first, then expanded folders.
+// Builds the bounded union of watched directories: root `""`, open file parent dirs first, then expanded folders.
 export function getWatchedWorkspaceDirs(params: {
   expandedDirs: ReadonlySet<string>;
   openFilePaths?: readonly string[];
-  dirtyFilePaths?: readonly string[];
   maxWatched?: number;
 }): string[] {
   const limit = Math.max(1, params.maxWatched ?? MAX_WATCHED_EXPANDED_DIRS);
@@ -104,9 +103,6 @@ export function getWatchedWorkspaceDirs(params: {
     }
   };
 
-  if (params.dirtyFilePaths && params.dirtyFilePaths.length > 0) {
-    appendSortedDirs(params.dirtyFilePaths.map(getParentRelativeDir));
-  }
   if (params.openFilePaths && params.openFilePaths.length > 0) {
     appendSortedDirs(params.openFilePaths.map(getParentRelativeDir));
   }

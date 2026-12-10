@@ -24,7 +24,6 @@ describe("createCheckpointCommands", () => {
       threadId: "thread-1",
       turnId: "turn-1",
       scope: "cumulative",
-      unsavedPaths: ["src/dirty.ts"],
     });
     await commands.restoreCheckpoint({
       threadId: "thread-1",
@@ -32,7 +31,6 @@ describe("createCheckpointCommands", () => {
       scope: "turn",
       selectedPaths: ["src/app.ts"],
       allowOverwriteConflicts: false,
-      unsavedPaths: [],
     });
 
     expect(fake.invokes).toEqual([
@@ -55,7 +53,6 @@ describe("createCheckpointCommands", () => {
             threadId: "thread-1",
             turnId: "turn-1",
             scope: "cumulative",
-            unsavedPaths: ["src/dirty.ts"],
           },
         },
       },
@@ -68,7 +65,6 @@ describe("createCheckpointCommands", () => {
             scope: "turn",
             selectedPaths: ["src/app.ts"],
             allowOverwriteConflicts: false,
-            unsavedPaths: [],
           },
         },
       },
@@ -97,7 +93,6 @@ describe("createCheckpointCommands", () => {
         scope: "turn",
         selectedPaths: ["src/app.ts"],
         allowOverwriteConflicts: false,
-        unsavedPaths: [],
       });
     } catch (error) {
       conflictErr = error;

@@ -12,12 +12,7 @@ import {
 } from "@/features/workspace-pane/file-preview/filePreviewModel";
 
 const EIGHT_MIB = 8 * 1024 * 1024;
-const BASE_TEXT_META = {
-  revision: "0".repeat(64),
-  modifiedUnixMs: 1_700_000_000_000,
-  hasUtf8Bom: false,
-  lineEnding: "lf" as const,
-};
+const BASE_TEXT_META = {};
 
 describe("filePreviewModel", () => {
   test("routes normal code and high-line code with automatic highLineMode toggle", () => {
@@ -82,7 +77,6 @@ describe("filePreviewModel", () => {
       limitBytes: EIGHT_MIB,
       extension: "mdx",
       ...BASE_TEXT_META,
-      revision: null,
     });
     expect(truncated.kind).toBe("markdown");
     if (truncated.kind === "markdown") {
@@ -121,7 +115,6 @@ describe("filePreviewModel", () => {
       limitBytes: EIGHT_MIB,
       extension: "svg",
       ...BASE_TEXT_META,
-      revision: null,
     });
     expect(truncated.kind).toBe("svg");
     if (truncated.kind === "svg") {
@@ -171,7 +164,6 @@ describe("filePreviewModel", () => {
       limitBytes: EIGHT_MIB,
       extension: "txt",
       ...BASE_TEXT_META,
-      revision: null,
     });
     expect(truncatedText.kind).toBe("code");
     if (truncatedText.kind === "code") {

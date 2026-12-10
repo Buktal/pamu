@@ -42,7 +42,7 @@ import {
   executeForkThread,
   useThreadExport,
 } from "@/features/threads";
-import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard";
+
 import {
   archiveWorkspaceThread,
   collectArchivedWorkspaceIds,
@@ -91,9 +91,6 @@ export function Sidebar() {
   );
   const theme = useSettingsStore((state) => state.settings.theme);
   const cycleTheme = useSettingsStore((state) => state.cycleTheme);
-  const requestRemoveWorkspace = useUnsavedGuardStore(
-    (state) => state.requestRemoveWorkspace,
-  );
 
   const { activeInstance, instances } = useProviderInstances();
   const availableInstanceIds = useMemo(
@@ -429,14 +426,9 @@ export function Sidebar() {
                     onRelocate={() =>
                       void relocateWorkspaceWithPicker(workspace.id)
                     }
-                    onRemoveEmpty={() =>
-                      requestRemoveWorkspace({
-                        workspaceId: workspace.id,
-                        onProceed: () => {
-                          void removeEmptyWorkspace(workspace.id);
-                        },
-                      })
-                    }
+                    onRemoveEmpty={() => {
+                      void removeEmptyWorkspace(workspace.id);
+                    }}
                     onRenameThread={handleRenameThread}
                     onForkThread={handleForkThread}
                     resolveForkAvailability={(thread) =>

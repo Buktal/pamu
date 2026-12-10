@@ -1,11 +1,7 @@
 //! Thin Tauri IPC command handlers for desktop startup readiness, UI failure reporting,
-//! unified safe-exit confirmation/settlement, unsaved buffer sync, and startup turn recovery.
+//! unified safe-exit confirmation/settlement, and startup turn recovery.
 
-use pamu_agent_runtime::{
-    AgentRuntime,
-    host_contracts::UiFailure,
-    model::{ReconciledTurn, UnsavedFileBufferSummary},
-};
+use pamu_agent_runtime::{AgentRuntime, host_contracts::UiFailure, model::ReconciledTurn};
 use tauri::Manager;
 use uuid::Uuid;
 
@@ -47,18 +43,6 @@ pub fn shell_confirm_exit(main: MainWindow) -> HostResult<()> {
     Ok(())
 }
 
-/// Synchronizes the main window's bounded list of unsaved editor buffers into the host exit and update barriers.
-#[tauri::command]
-pub fn shell_sync_unsaved_buffers(
-    main: MainWindow,
-    files: Vec<UnsavedFileBufferSummary>,
-) -> HostResult<()> {
-    main.app_handle()
-        .state::<exit::ExitCoordinator>()
-        .set_unsaved_files(files);
-    Ok(())
-}
-
 /// Returns turns reconciled from unfinished states to `interrupted` when this run opened SQLite.
 #[tauri::command]
 pub fn shell_startup_recovery(main: MainWindow) -> HostResult<Vec<ReconciledTurn>> {
@@ -76,7 +60,6 @@ crate::define_command_fragment!(
         shell_request_exit,
         shell_cancel_exit,
         shell_confirm_exit,
-        shell_sync_unsaved_buffers,
         shell_startup_recovery,
     ]
 );

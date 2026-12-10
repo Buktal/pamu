@@ -248,20 +248,6 @@ export const shellLocale = defineLocaleBundle({
       stayAction: "继续停留",
       confirmAction: "确认退出",
       settlingButton: "正在退出…",
-      unsavedFilesHeading: "未保存文件（{{count}}）",
-      unsavedStatusModified: "未保存",
-      unsavedStatusConflict: "存在冲突",
-      unsavedStatusMissing: "路径已变化",
-      unsavedOnlyTitle: "有未保存的文件修改，确认退出？",
-      unsavedOnlyDescription:
-        "退出前可先将全部未保存文件写入磁盘，或放弃未保存修改直接退出。",
-      unsavedWithWorkTitle: "仍有在途轮次与未保存文件，确认退出？",
-      unsavedWithWorkDescription:
-        "可先保存全部未保存文件后再安全停止在途轮次并退出，或放弃未保存修改直接退出。",
-      unsavedReturnAction: "返回编辑",
-      unsavedDiscardAndExitAction: "放弃未保存修改并退出",
-      unsavedSaveAndExitAction: "全部保存后退出",
-      unsavedSavingButton: "正在保存…",
     },
     deleteThreadDialog: {
       title: "永久删除会话？",
@@ -563,20 +549,6 @@ export const shellLocale = defineLocaleBundle({
       stayAction: "Stay",
       confirmAction: "Confirm quit",
       settlingButton: "Quitting…",
-      unsavedFilesHeading: "Unsaved files ({{count}})",
-      unsavedStatusModified: "Unsaved",
-      unsavedStatusConflict: "Conflict",
-      unsavedStatusMissing: "Path changed",
-      unsavedOnlyTitle: "You have unsaved file changes. Quit Pamu?",
-      unsavedOnlyDescription:
-        "Save all unsaved files to disk before quitting, or discard your unsaved changes and quit.",
-      unsavedWithWorkTitle: "Active work and unsaved files remain. Quit Pamu?",
-      unsavedWithWorkDescription:
-        "Save all unsaved files before settling active sessions and quitting, or discard unsaved changes and quit.",
-      unsavedReturnAction: "Return to editing",
-      unsavedDiscardAndExitAction: "Discard & quit",
-      unsavedSaveAndExitAction: "Save all & quit",
-      unsavedSavingButton: "Saving…",
     },
     deleteThreadDialog: {
       title: "Delete session permanently?",

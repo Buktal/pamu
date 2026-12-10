@@ -19,16 +19,6 @@ describe("createWorkspaceFileCommands", () => {
       workspaceId: "ws-1",
       relativeDirs: ["", "src/ui"],
     });
-    await commands.writeWorkspaceFile({
-      workspaceId: "ws-1",
-      relativePath: "README.md",
-      content: "# Pamu\n",
-      expectedRevision: "rev-1",
-      hasUtf8Bom: false,
-      lineEnding: "lf",
-      force: false,
-      allowCreateIfMissing: false,
-    });
     await commands.searchWorkspaceFiles({
       workspaceId: "ws-1",
       query: "app",
@@ -54,21 +44,6 @@ describe("createWorkspaceFileCommands", () => {
           workspaceId: "ws-1",
           worktreePath: null,
           relativeDirs: ["", "src/ui"],
-        },
-      },
-      {
-        command: "agent_write_workspace_file",
-        args: {
-          request: {
-            workspaceId: "ws-1",
-            relativePath: "README.md",
-            content: "# Pamu\n",
-            expectedRevision: "rev-1",
-            hasUtf8Bom: false,
-            lineEnding: "lf",
-            force: false,
-            allowCreateIfMissing: false,
-          },
         },
       },
       {

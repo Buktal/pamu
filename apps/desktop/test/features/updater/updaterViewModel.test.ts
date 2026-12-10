@@ -1,3 +1,4 @@
+import { createExitSummary } from "../../support/runtimeFixtures";
 /**
  * Unit tests for `updaterViewModel.ts`:
  * - Canonical `isManualDownloadOnly` semantics across packaging kinds and in-app support flags
@@ -7,7 +8,6 @@
 
 import { describe, expect, test } from "bun:test";
 import type { DesktopUpdateState, HostInfo } from "@pamu/contracts";
-import type { PendingUpdateInstallConfirmation } from "@/features/updater/updaterStore";
 import {
   deriveAboutUpdateViewModel,
   deriveUpdateDialogViewModel,
@@ -242,74 +242,23 @@ describe("deriveUpdateDialogViewModel", () => {
     expect(preparing.bodyMode).toBe("settling");
     expect(preparing.settlingStatusKey).toBe("updater.statusPreparing");
   });
-
-  test("classifies unsaved_only, active_work_only, and combined install confirmations via continuationBarrier", () => {
-    const baseState = makeState({
+  test("derives active-work confirmation from the host install outcome", () => {
+    const state = makeState({
       status: "downloaded",
       availableVersion: "0.2.0",
       downloadedVersion: "0.2.0",
     });
-
-    const unsavedOnlyConfirm: PendingUpdateInstallConfirmation = {
-      activeTurns: 0,
-      pendingApprovals: 0,
-      unsavedFiles: 1,
-      summary: {
-        shuttingDown: false,
-        activeTurns: [],
-        pendingInteractions: [],
-        unsavedFiles: [
-          {
-            workspaceId: "ws-1",
-            workspaceName: "Pamu",
-            relativePath: "src/a.ts",
-            hasConflict: false,
-            missingOnDisk: false,
-          },
-        ],
-        activeGitDeliveries: [],
-        activeCompactions: [],
-      },
-    };
-    const unsavedVm = deriveUpdateDialogViewModel({
-      state: baseState,
-      pendingInstallConfirmation: unsavedOnlyConfirm,
-      savingUnsaved: true,
-    });
-    expect(unsavedVm.confirmationMode).toBe("unsaved_only");
-    expect(unsavedVm.titleKey).toBe("updater.unsavedDialogTitleOnly");
-    expect(unsavedVm.footerMode).toBe("confirm_unsaved");
-    expect(unsavedVm.locked).toBe(true);
-
-    const combinedVm = deriveUpdateDialogViewModel({
-      state: baseState,
-      pendingInstallConfirmation: {
-        ...unsavedOnlyConfirm,
-        activeTurns: 1,
-      },
-    });
-    expect(combinedVm.confirmationMode).toBe("combined");
-    expect(combinedVm.titleKey).toBe("updater.unsavedDialogTitleWithWork");
-    expect(combinedVm.footerMode).toBe("confirm_unsaved");
-
-    const activeWorkOnlyVm = deriveUpdateDialogViewModel({
-      state: baseState,
+    const view = deriveUpdateDialogViewModel({
+      state,
       pendingInstallConfirmation: {
         activeTurns: 1,
-        pendingApprovals: 1,
-        unsavedFiles: 0,
-        summary: {
-          shuttingDown: false,
-          activeTurns: [],
-          pendingInteractions: [],
-          unsavedFiles: [],
-          activeGitDeliveries: [],
-          activeCompactions: [],
-        },
+        pendingApprovals: 0,
+        summary: createExitSummary(),
       },
     });
-    expect(activeWorkOnlyVm.confirmationMode).toBe("active_work_only");
-    expect(activeWorkOnlyVm.titleKey).toBe("updater.dialogTitleConfirmExit");
-    expect(activeWorkOnlyVm.footerMode).toBe("confirm_active_work");
+    expect(view.confirmationMode).toBe("active_work_only");
+    expect(view.titleKey).toBe("updater.dialogTitleConfirmExit");
+    expect(view.footerMode).toBe("confirm_active_work");
+    expect(view.locked).toBe(false);
   });
 });

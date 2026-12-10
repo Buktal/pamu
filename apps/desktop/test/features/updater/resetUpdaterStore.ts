@@ -14,7 +14,6 @@ export function resetUpdaterStoreForTesting(): void {
     state: createInitialUpdateState(),
     dialogOpen: false,
     actionPending: false,
-    savingUnsaved: false,
     pendingInstallConfirmation: null,
   });
 }

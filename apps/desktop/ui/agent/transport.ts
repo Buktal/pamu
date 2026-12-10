@@ -136,7 +136,6 @@ import type {
   TurnInput,
   TurnItemDetail,
   UiFailure,
-  UnsavedFileBufferSummary,
   UpdateExternalMcpServerInput,
   UpdateProviderInstanceInput,
   UsageDashboardQuery,
@@ -150,13 +149,11 @@ import type {
   WorkspaceExtensionTrustRecord,
   WorkspaceFilePreview,
   WorkspaceFileSearchResponse,
-  WorkspaceFileWriteResult,
   WorkspaceReference,
   WorkspaceReferenceValidation,
   WorktreeCreationProgressEvent,
   WorktreeCreationRecord,
   WorktreeStartRefsResult,
-  WriteWorkspaceFileRequest,
 } from "@pamu/contracts";
 
 export type UnlistenFn = () => void;
@@ -225,9 +222,6 @@ export interface AgentTransport {
     relativePath: string;
     worktreePath?: string | null;
   }): Promise<WorkspaceFilePreview>;
-  writeWorkspaceFile(
-    request: WriteWorkspaceFileRequest,
-  ): Promise<WorkspaceFileWriteResult>;
   watchWorkspaceDirectories(params: {
     workspaceId: string | null;
     relativeDirs: string[];
@@ -596,7 +590,6 @@ export interface ShellTransport {
   requestAppExit(): Promise<void>;
   cancelAppExit(): Promise<void>;
   confirmAppExit(): Promise<void>;
-  syncUnsavedBuffers(files: UnsavedFileBufferSummary[]): Promise<void>;
   subscribeExitPrompt(
     onPrompt: (summary: RuntimeExitSummary) => void,
   ): Promise<UnlistenFn>;

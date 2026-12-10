@@ -34,12 +34,10 @@ fn serializes_install_outcome_tagged_union() {
     let outcome = DesktopUpdateInstallOutcome::NeedsConfirmation {
         active_turns: 2,
         pending_approvals: 1,
-        unsaved_files: 3,
         summary: RuntimeExitSummary::default(),
     };
     let value = serde_json::to_value(&outcome).unwrap();
     assert_eq!(value["kind"], "needs_confirmation");
     assert_eq!(value["activeTurns"], 2);
     assert_eq!(value["pendingApprovals"], 1);
-    assert_eq!(value["unsavedFiles"], 3);
 }

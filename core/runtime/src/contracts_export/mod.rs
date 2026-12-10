@@ -75,7 +75,7 @@ use crate::{
         PendingInteractionSummary, ReconciledTurn, RuntimeExitSummary, StreamMessage, Thread,
         ThreadChange, ThreadDeletePreview, ThreadEvent, ThreadExecutionSettingsPatch,
         ThreadHistoryPage, ThreadSnapshot, Turn, TurnItem, TurnItemDeltaField, TurnItemDetail,
-        TurnQueueSummary, UnsavedFileBufferSummary, Workspace,
+        TurnQueueSummary, Workspace,
     },
     pull_requests::{
         ActiveGitDeliverySummary, BranchPullRequestStatus, BranchPullRequestStatusRequest,
@@ -116,10 +116,8 @@ use crate::{
     },
     workspace_files::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
-        WorkspaceFileConflictDiskContent, WorkspaceFileEntry, WorkspaceFilePathChangeReason,
-        WorkspaceFilePreview, WorkspaceFileSearchResponse, WorkspaceFileWriteResult,
-        WorkspaceLineEnding, WorkspaceReferenceIssue, WorkspaceReferenceValidation,
-        WriteWorkspaceFileRequest,
+        WorkspaceFileEntry, WorkspaceFilePreview, WorkspaceFileSearchResponse,
+        WorkspaceReferenceIssue, WorkspaceReferenceValidation,
     },
     worktrees::{
         ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
@@ -342,18 +340,13 @@ fn export_secondary_runtime_types(cfg: &Config, names: &mut BTreeSet<String>) {
         TurnItemDeltaField,
         TurnItemDetail,
         TurnQueueSummary,
-        UnsavedFileBufferSummary,
         Workspace,
         WorkspaceDirectoriesChangedEvent,
         WorkspaceDirectoryEntry,
         WorkspaceDirectoryListing,
-        WorkspaceFileConflictDiskContent,
         WorkspaceFileEntry,
-        WorkspaceFilePathChangeReason,
         WorkspaceFilePreview,
         WorkspaceFileSearchResponse,
-        WorkspaceFileWriteResult,
-        WorkspaceLineEnding,
         WorkspaceReferenceIssue,
         WorkspaceReferenceValidation,
         WorktreeCreationPhase,
@@ -364,7 +357,6 @@ fn export_secondary_runtime_types(cfg: &Config, names: &mut BTreeSet<String>) {
         WorktreeRemovalBlockerKind,
         WorktreeStartHead,
         WorktreeStartRefsResult,
-        WriteWorkspaceFileRequest,
     ];
 }
 

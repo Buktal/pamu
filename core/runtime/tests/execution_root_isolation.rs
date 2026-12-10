@@ -26,10 +26,7 @@ use pamu_agent_runtime::{
         ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
     },
     terminal::CreateTerminalInput,
-    workspace_files::{
-        WorkspaceFilePreview, WorkspaceFileWriteResult, WorkspaceLineEnding,
-        WriteWorkspaceFileRequest,
-    },
+    workspace_files::WorkspaceFilePreview,
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
@@ -285,7 +282,7 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
     let main_root = ExecutionRoot::main(workspace.id);
     let wt_root = ExecutionRoot::worktree(workspace.id, wt_managed_str.clone());
 
-    // 1. WorkspaceFilesService: directory listing, preview, CAS write, search, reference validation, and `.git` rejection.
+    // 1. WorkspaceFilesService: directory listing, preview, external refresh, search, reference validation, and `.git` rejection.
     let main_entries = services
         .workspace_files
         .list_directory(main_root.clone(), None)
@@ -312,38 +309,25 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
         .read_file_preview(wt_root.clone(), "wt-only.txt".into())
         .await
         .unwrap();
-    let wt_rev = match wt_preview {
-        WorkspaceFilePreview::Text {
-            content, revision, ..
-        } => {
-            assert_eq!(content, "worktree only\n");
-            revision.unwrap()
-        }
+    match wt_preview {
+        WorkspaceFilePreview::Text { content, .. } => assert_eq!(content, "worktree only\n"),
         other => panic!("expected text preview, got {other:?}"),
-    };
-
-    let write_res = services
+    }
+    fs::write(
+        wt_managed_canonical.join("wt-only.txt"),
+        "external worktree change\n",
+    )
+    .unwrap();
+    let external_preview = services
         .workspace_files
-        .write_file(WriteWorkspaceFileRequest {
-            workspace_id: workspace.id,
-            worktree_path: Some(wt_managed_str.clone()),
-            relative_path: "wt-only.txt".into(),
-            content: "edited in worktree\n".into(),
-            expected_revision: Some(wt_rev),
-            has_utf8_bom: false,
-            line_ending: WorkspaceLineEnding::Lf,
-            force: false,
-            allow_create_if_missing: false,
-        })
+        .read_file_preview(wt_root.clone(), "wt-only.txt".into())
         .await
         .unwrap();
-    assert!(matches!(write_res, WorkspaceFileWriteResult::Saved { .. }));
-    assert_eq!(
-        fs::read_to_string(wt_managed_canonical.join("wt-only.txt")).unwrap(),
-        "edited in worktree\n"
+    assert!(
+        matches!(external_preview, WorkspaceFilePreview::Text { content, .. }
+        if content == "external worktree change\n")
     );
     assert!(!repo.join("wt-only.txt").exists());
-
     // Reference validation & search scoped to worktree execution root.
     let validated = services
         .workspace_files
@@ -419,7 +403,7 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
         )
         .await
         .unwrap();
-    assert!(wt_diff.patch.contains("edited in worktree"));
+    assert!(wt_diff.patch.contains("external worktree change"));
 
     let staged_snap = services
         .git
@@ -804,7 +788,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
             .await
             .unwrap()
             .unwrap(),
-        turn_a2
+        turn_a2,
     );
     adapter.release(turn_a2).await;
     assert_eq!(

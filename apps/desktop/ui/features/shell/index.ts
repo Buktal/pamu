@@ -10,17 +10,9 @@ export {
 } from "./diagnostics";
 export { HomeProviderSwitcher, HomeView } from "./home";
 export {
-  type ContinuationBarrierDeps,
-  type ContinuationBarrierScope,
-  classifyExitContinuationMode,
   DesktopHostRequiredNotice,
   ExitConfirmDialog,
   ExitPendingWorkSummary,
-  registerExitSettlingReleaser,
-  releaseExitSettlingLock,
-  runDiscardAndContinueBarrier,
-  runSaveAndContinueBarrier,
-  saveAllDirtyAndFocusFailure,
   useLifecycleStore,
   useShellRuntime,
 } from "./lifecycle";

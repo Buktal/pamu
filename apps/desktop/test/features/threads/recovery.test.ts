@@ -314,17 +314,16 @@ describe("isRuntimeExitSummary", () => {
             summary: "Run git status",
           },
         ],
-        unsavedFiles: [
-          {
-            workspaceId: "ws-1",
-            workspaceName: "Pamu",
-            relativePath: "src/main.rs",
-            hasConflict: false,
-            missingOnDisk: false,
-          },
-        ],
         activeGitDeliveries: [],
         activeCompactions: [],
+
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+        activeTerminals: [],
+        activeLocalGitWrites: [],
+        activeMcpToolCalls: [],
+        activeInstallerTasks: [],
+        activeMcpServers: 0,
       }),
     ).toBe(true);
     // Missing required `activeGitDeliveries` array must be rejected.
@@ -334,7 +333,14 @@ describe("isRuntimeExitSummary", () => {
         activeTurns: [],
         pendingInteractions: [],
         activeCompactions: [],
-        unsavedFiles: [],
+
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+        activeTerminals: [],
+        activeLocalGitWrites: [],
+        activeMcpToolCalls: [],
+        activeInstallerTasks: [],
+        activeMcpServers: 0,
       }),
     ).toBe(false);
     expect(isRuntimeExitSummary(null)).toBe(false);
@@ -354,7 +360,15 @@ describe("isRuntimeExitSummary", () => {
         ],
         pendingInteractions: [],
         activeCompactions: [],
-        unsavedFiles: [],
+
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+        activeGitDeliveries: [],
+        activeTerminals: [],
+        activeLocalGitWrites: [],
+        activeMcpToolCalls: [],
+        activeInstallerTasks: [],
+        activeMcpServers: 0,
       }),
     ).toBe(false);
     expect(
@@ -372,7 +386,15 @@ describe("isRuntimeExitSummary", () => {
           },
         ],
         activeCompactions: [],
-        unsavedFiles: [],
+
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+        activeGitDeliveries: [],
+        activeTerminals: [],
+        activeLocalGitWrites: [],
+        activeMcpToolCalls: [],
+        activeInstallerTasks: [],
+        activeMcpServers: 0,
       }),
     ).toBe(false);
     expect(
@@ -381,7 +403,15 @@ describe("isRuntimeExitSummary", () => {
         activeTurns: [],
         pendingInteractions: [],
         activeCompactions: [],
-        unsavedFiles: [{ workspaceId: "ws-1", relativePath: 42 }],
+
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+        activeGitDeliveries: [],
+        activeTerminals: [{ terminalId: "terminal-1" }],
+        activeLocalGitWrites: [],
+        activeMcpToolCalls: [],
+        activeInstallerTasks: [],
+        activeMcpServers: 0,
       }),
     ).toBe(false);
   });

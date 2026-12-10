@@ -3,7 +3,7 @@
  * Serializes native watch registrations and refreshes read-only tabs on filesystem, focus, and turn events.
  */
 import type { WorkspaceDirectoriesChangedEvent } from "@pamu/contracts";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { StoreApi } from "zustand";
 import { createStore } from "zustand/vanilla";
 import {
@@ -274,13 +274,32 @@ export function useWorkspaceFileExternalSync(
   executionRoot: ExecutionRootTarget | null,
   previewStore: StoreApi<WorkspaceFilePreviewStoreState> = useWorkspaceFilePreviewStore,
 ): void {
+  const workspaceId = executionRoot?.workspaceId ?? null;
+  const worktreePath = executionRoot?.worktreePath ?? null;
+  const rootKey = executionRoot?.rootKey ?? "";
+  const executionRootKey = executionRoot?.executionRootKey ?? "";
+  const target = useMemo(
+    () =>
+      workspaceId === null
+        ? null
+        : {
+            workspaceId,
+            worktreePath,
+            rootKey,
+            executionRootKey,
+          },
+    [workspaceId, worktreePath, rootKey, executionRootKey],
+  );
   useEffect(() => {
-    const binding = createWorkspaceFileSync({ executionRoot, previewStore });
+    const binding = createWorkspaceFileSync({
+      executionRoot: target,
+      previewStore,
+    });
     void binding
       .start()
       .catch((error) =>
         useNoticeStore.getState().setErrorMessage(extractErrorMessage(error)),
       );
     return binding.dispose;
-  }, [executionRoot, previewStore]);
+  }, [target, previewStore]);
 }

@@ -16,7 +16,7 @@ use minisign::{KeyPair, PublicKey, PublicKeyBox, SignatureBox};
 use pamu_agent_runtime::{
     model::{
         ActiveTurnSummary, PendingInteractionKind, PendingInteractionSummary, RuntimeExitSummary,
-        TurnStatus, UnsavedFileBufferSummary,
+        TurnStatus,
     },
     updater::{
         DesktopUpdateErrorContext, DesktopUpdateInstallOutcome, DesktopUpdatePackagingKind,
@@ -541,7 +541,6 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
             kind: PendingInteractionKind::Approval,
             summary: "Run cargo test".into(),
         }],
-        unsaved_files: Vec::new(),
         active_worktree_creations: Vec::new(),
         active_checkpoint_restores: Vec::new(),
         active_git_deliveries: Vec::new(),
@@ -555,12 +554,10 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
         DesktopUpdateInstallOutcome::NeedsConfirmation {
             active_turns,
             pending_approvals,
-            unsaved_files,
             ..
         } => {
             assert_eq!(active_turns, 1);
             assert_eq!(pending_approvals, 1);
-            assert_eq!(unsaved_files, 0);
         }
         other => panic!("expected NeedsConfirmation, got {other:?}"),
     }
@@ -568,47 +565,7 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
     assert_eq!(transport.install_calls.load(Ordering::SeqCst), 0);
     assert_eq!(service.get_state().status, DesktopUpdateStatus::Downloaded);
 
-    // Zero active turns + zero pending interactions + unsaved file buffers MUST still gate update install.
-    *hooks.exit_summary.lock().unwrap() = RuntimeExitSummary {
-        shutting_down: false,
-        active_turns: Vec::new(),
-        pending_interactions: Vec::new(),
-        unsaved_files: vec![UnsavedFileBufferSummary {
-            workspace_id: Uuid::new_v4(),
-            worktree_path: None,
-            execution_root_key: None,
-            workspace_name: Some("Pamu".into()),
-            relative_path: "src/lib.rs".into(),
-            has_conflict: false,
-            missing_on_disk: false,
-        }],
-        active_worktree_creations: Vec::new(),
-        active_checkpoint_restores: Vec::new(),
-        active_git_deliveries: Vec::new(),
-        active_compactions: Vec::new(),
-        active_mcp_servers: 0,
-        ..RuntimeExitSummary::default()
-    };
-    let unsaved_gated = service.install_update_and_restart(false).await;
-    match unsaved_gated {
-        DesktopUpdateInstallOutcome::NeedsConfirmation {
-            active_turns,
-            pending_approvals,
-            unsaved_files,
-            summary,
-        } => {
-            assert_eq!(active_turns, 0);
-            assert_eq!(pending_approvals, 0);
-            assert_eq!(unsaved_files, 1);
-            assert_eq!(summary.unsaved_files.len(), 1);
-            assert_eq!(summary.unsaved_files[0].relative_path, "src/lib.rs");
-        }
-        other => panic!("expected NeedsConfirmation for unsaved buffers, got {other:?}"),
-    }
-    assert_eq!(hooks.settle_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(transport.install_calls.load(Ordering::SeqCst), 0);
-
-    // Zero active turns + zero pending interactions + zero unsaved files + active worktree creation MUST still gate update install.
+    // Zero active turns + zero pending interactions + active worktree creation MUST still gate update install.
     let wt_creation = pamu_agent_runtime::worktrees::ActiveWorktreeCreationSummary {
         operation_id: Uuid::new_v4(),
         workspace_id: Uuid::new_v4(),
@@ -620,7 +577,6 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
         shutting_down: false,
         active_turns: Vec::new(),
         pending_interactions: Vec::new(),
-        unsaved_files: Vec::new(),
         active_worktree_creations: vec![wt_creation.clone()],
         active_checkpoint_restores: Vec::new(),
         active_git_deliveries: Vec::new(),
@@ -633,12 +589,10 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
         DesktopUpdateInstallOutcome::NeedsConfirmation {
             active_turns,
             pending_approvals,
-            unsaved_files,
             summary,
         } => {
             assert_eq!(active_turns, 0);
             assert_eq!(pending_approvals, 0);
-            assert_eq!(unsaved_files, 0);
             assert_eq!(summary.active_worktree_creations, vec![wt_creation]);
         }
         other => panic!("expected NeedsConfirmation for active worktree creation, got {other:?}"),
@@ -659,7 +613,6 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
         shutting_down: false,
         active_turns: Vec::new(),
         pending_interactions: Vec::new(),
-        unsaved_files: Vec::new(),
         active_worktree_creations: Vec::new(),
         active_checkpoint_restores: vec![active_restore.clone()],
         active_git_deliveries: Vec::new(),
@@ -672,12 +625,10 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
         DesktopUpdateInstallOutcome::NeedsConfirmation {
             active_turns,
             pending_approvals,
-            unsaved_files,
             summary,
         } => {
             assert_eq!(active_turns, 0);
             assert_eq!(pending_approvals, 0);
-            assert_eq!(unsaved_files, 0);
             assert_eq!(summary.active_checkpoint_restores, vec![active_restore]);
         }
         other => panic!("expected NeedsConfirmation for active checkpoint restore, got {other:?}"),
@@ -699,7 +650,6 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
         shutting_down: false,
         active_turns: Vec::new(),
         pending_interactions: Vec::new(),
-        unsaved_files: Vec::new(),
         active_worktree_creations: Vec::new(),
         active_checkpoint_restores: Vec::new(),
         active_git_deliveries: vec![active_delivery.clone()],
@@ -712,12 +662,10 @@ async fn signed_loopback_update_completes_and_enforces_safe_exit_barrier() {
         DesktopUpdateInstallOutcome::NeedsConfirmation {
             active_turns,
             pending_approvals,
-            unsaved_files,
             summary,
         } => {
             assert_eq!(active_turns, 0);
             assert_eq!(pending_approvals, 0);
-            assert_eq!(unsaved_files, 0);
             assert_eq!(summary.active_git_deliveries, vec![active_delivery]);
         }
         other => panic!("expected NeedsConfirmation for active git delivery, got {other:?}"),

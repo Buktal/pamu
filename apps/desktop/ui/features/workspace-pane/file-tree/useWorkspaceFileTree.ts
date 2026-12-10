@@ -61,6 +61,7 @@ export function useWorkspaceFileTree(params: {
   const workspaceId = executionRoot?.workspaceId ?? null;
   const worktreePath = executionRoot?.worktreePath ?? null;
   const rootKey = executionRoot?.rootKey ?? null;
+  const executionRootKey = executionRoot?.executionRootKey ?? "";
 
   const callbacksRef = useRef<WorkspaceFileTreeControllerCallbacks>({});
   const controllerRef = useRef<WorkspaceFileTreeController | null>(null);
@@ -110,10 +111,10 @@ export function useWorkspaceFileTree(params: {
 
   // Bridges mounted tree state into the shell-level external sync controller without clearing open-tab watches on unmount.
   useEffect(() => {
-    if (!executionRoot) return;
+    if (!rootKey) return;
     const unbind = bindWorkspaceFileTree(
-      executionRoot.rootKey,
-      executionRoot.executionRootKey,
+      rootKey,
+      executionRootKey,
       controller.getState().tree.expandedDirs,
     );
     const unsubscribe = workspaceFileSyncStore.subscribe((state, previous) => {
@@ -132,7 +133,7 @@ export function useWorkspaceFileTree(params: {
       unsubscribe();
       unbind();
     };
-  }, [controller, rootKey, executionRoot]);
+  }, [controller, rootKey, executionRootKey]);
 
   const nodes = useMemo(() => buildTreeNodes(state), [state]);
   const actions = controller.getState();

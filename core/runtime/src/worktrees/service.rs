@@ -6,7 +6,7 @@ use std::{
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{Arc, RwLock as StdRwLock, Weak},
+    sync::{Arc, Weak},
 };
 
 use tokio::sync::{Mutex, OwnedMutexGuard, broadcast};
@@ -20,8 +20,7 @@ use crate::{
 };
 
 use super::{
-    NoopUnsavedBuffersProvider, WorktreeExitSummaryProvider, WorktreePolicy,
-    WorktreeUnsavedBuffersProvider,
+    WorktreeExitSummaryProvider, WorktreePolicy,
     creation::{
         ActiveCreationRegistry, CreationCancelHandle, WorktreeAddSpec, allocate_bucket_dir,
         ensure_active_managed_root, rollback_failed_creation, run_cancellable_worktree_add,
@@ -52,7 +51,6 @@ pub(super) struct ManagedWorktreeInner {
     pub(super) progress_tx: broadcast::Sender<WorktreeCreationProgressEvent>,
     pub(super) common_dir_locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     pub(super) admission_lock: Mutex<()>,
-    pub(super) unsaved_provider: StdRwLock<Arc<dyn WorktreeUnsavedBuffersProvider>>,
 }
 
 /// Host-independent sibling service coordinating Pamu-managed Git worktrees.
@@ -114,14 +112,8 @@ impl ManagedWorktreeService {
                 progress_tx,
                 common_dir_locks: Mutex::new(HashMap::new()),
                 admission_lock: Mutex::new(()),
-                unsaved_provider: StdRwLock::new(Arc::new(NoopUnsavedBuffersProvider)),
             }),
         }
-    }
-
-    /// Installs the desktop host unsaved-editor-buffers provider used by the synchronous removal gate.
-    pub fn set_unsaved_buffers_provider(&self, provider: Arc<dyn WorktreeUnsavedBuffersProvider>) {
-        *self.inner.unsaved_provider.write().expect("lock poisoned") = provider;
     }
 
     /// Returns a weak exit-summary provider reporting active creations to `AgentRuntime::exit_summary`.

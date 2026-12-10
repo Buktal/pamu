@@ -182,7 +182,6 @@ impl AgentRuntime {
             shutting_down,
             active_turns,
             pending_interactions,
-            unsaved_files: Vec::new(),
             active_worktree_creations,
             active_checkpoint_restores,
             active_git_deliveries,

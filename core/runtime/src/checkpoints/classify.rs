@@ -1,5 +1,5 @@
 //! Git tree inspection, batched `git hash-object` blob verification, repo-relative path safety,
-//! and per-file restore conflict classification (`safe` / `external_modified` / `unsaved_in_editor` / `unavailable`).
+//! and per-file restore conflict classification (`safe` / `external_modified` / `unavailable`).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -84,7 +84,6 @@ struct ClassifyContext<'a> {
     repo_root: &'a Path,
     missing_commits: &'a HashSet<String>,
     tree_cache: &'a HashMap<String, HashMap<String, TreeEntry>>,
-    unsaved_set: &'a HashSet<String>,
     disk_hashes: &'a HashMap<String, String>,
     timeout: Duration,
 }
@@ -122,13 +121,11 @@ pub(super) fn is_safe_repo_relative_path(path: &str) -> bool {
 }
 
 /// Aggregates affected files across `checkpoints`, loads tree blobs and live disk hashes in batches,
-/// and classifies every path into `safe` / `external_modified` / `unsaved_in_editor` / `unavailable`.
+/// and classifies every path into `safe` / `external_modified` / `unavailable`.
 pub(super) fn classify_scope_entries(
     cli: &GitCli,
     repo_root: &Path,
-    execution_root: &Path,
     checkpoints: &[StoredTurnCheckpoint],
-    unsaved_paths: &[String],
     timeout: Duration,
 ) -> Result<ScopeClassificationResult, RuntimeError> {
     let missing_commits = collect_missing_commits(cli, repo_root, checkpoints, timeout)?;
@@ -148,14 +145,12 @@ pub(super) fn classify_scope_entries(
     }
 
     let tree_cache = load_needed_trees(cli, repo_root, &specs, &missing_commits, timeout)?;
-    let unsaved_set = build_normalized_unsaved_set(cli, execution_root, unsaved_paths);
     let disk_hashes = batch_hash_candidate_files(cli, repo_root, &specs, timeout)?;
     let ctx = ClassifyContext {
         cli,
         repo_root,
         missing_commits: &missing_commits,
         tree_cache: &tree_cache,
-        unsaved_set: &unsaved_set,
         disk_hashes: &disk_hashes,
         timeout,
     };
@@ -377,7 +372,7 @@ fn batch_hash_candidate_files(
     hash_worktree_files_batch(cli, repo_root, &regular_paths, timeout)
 }
 
-/// Classifies one aggregated file entry against ref presence, submodules, unsaved buffers, and live disk state.
+/// Classifies one aggregated file entry against ref presence, submodules, and live disk state.
 fn classify_single_spec(
     ctx: &ClassifyContext<'_>,
     spec: AggregatedFileSpec,
@@ -461,18 +456,6 @@ fn compute_file_classification(
             Some(CheckpointRestoreFileReason::SubmoduleUnsupported),
         );
     }
-    if is_path_in_unsaved_set(&spec.path, ctx.unsaved_set)
-        || spec
-            .old_path
-            .as_deref()
-            .is_some_and(|p| is_path_in_unsaved_set(p, ctx.unsaved_set))
-    {
-        return (
-            CheckpointRestoreFileClassification::UnsavedInEditor,
-            Some(CheckpointRestoreFileReason::UnsavedInEditor),
-        );
-    }
-
     let primary = inspect_disk_against_expected(ctx, &spec.path, trees.after);
     if primary.0 != CheckpointRestoreFileClassification::Safe {
         return primary;
@@ -556,52 +539,6 @@ fn inspect_disk_against_expected(
             CheckpointRestoreFileClassification::ExternalModified,
             Some(CheckpointRestoreFileReason::ModifiedOnDisk),
         )
-    }
-}
-
-/// Normalizes execution-root-relative (and optionally repo-relative) unsaved buffer paths for matching.
-fn build_normalized_unsaved_set(
-    cli: &GitCli,
-    execution_root: &Path,
-    unsaved_paths: &[String],
-) -> HashSet<String> {
-    let prefix = cli
-        .resolve_repository(execution_root)
-        .ok()
-        .and_then(|r| r.workspace_prefix);
-    let mut set = HashSet::new();
-    for raw in unsaved_paths {
-        let norm = normalize_rel_path(raw);
-        if norm.is_empty() {
-            continue;
-        }
-        set.insert(canonical_path_key(&norm));
-        if let Some(ref p) = prefix {
-            let prefixed = if norm == *p || norm.starts_with(&format!("{p}/")) {
-                norm.clone()
-            } else {
-                format!("{p}/{norm}")
-            };
-            set.insert(canonical_path_key(&prefixed));
-        }
-    }
-    set
-}
-
-/// Checks whether repo-relative `path` matches any normalized entry in `unsaved_set`.
-fn is_path_in_unsaved_set(path: &str, unsaved_set: &HashSet<String>) -> bool {
-    unsaved_set.contains(&canonical_path_key(path))
-}
-
-/// Case-folds paths on Windows for case-insensitive path matching while keeping POSIX case-sensitive.
-fn canonical_path_key(path: &str) -> String {
-    #[cfg(windows)]
-    {
-        path.to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        path.to_string()
     }
 }
 

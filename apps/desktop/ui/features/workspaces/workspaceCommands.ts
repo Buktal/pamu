@@ -2,7 +2,7 @@
  * React-free workspace and thread lifecycle command module.
  * Owns workspace registration/relocation/removal, thread creation/renaming/pinning/archiving/
  * restoring/deletion, renderer cache cleanup, fallback thread selection, query invalidation,
- * unsaved-buffer switch guards, and shared global command busy state.
+ * preview cleanup, and shared global command busy state.
  */
 
 import type {
@@ -16,7 +16,7 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import type { QueryClient } from "@tanstack/react-query";
-import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { create } from "zustand";
 import {
   archiveThread,
   createThread,
@@ -36,11 +36,7 @@ import {
 } from "@/agent/shell";
 import { buildInstanceProviderSettings } from "@/features/providers";
 import { STORAGE_QUOTA_QUERY_KEY } from "@/features/storage";
-import { useWorkspaceFileEditorStore } from "@/features/workspace-pane/file-editor";
-import {
-  type UnsavedGuardStoreState,
-  useUnsavedGuardStore,
-} from "@/features/workspace-pane/unsaved-guard";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
 import {
@@ -132,27 +128,17 @@ export function reconcileActiveWorkspaceSelection(
   }
 }
 
-// Selects a relocated workspace while guarding cross-workspace switches away from dirty active workspaces.
+// Selects a relocated workspace after its directory has been updated.
 export function selectRelocatedWorkspace(
   workspaceId: string,
   deps?: {
-    fromWorkspaceId?: string | null;
     selectWorkspace?: (id: string | null) => void;
-    guardStore?: UseBoundStore<StoreApi<UnsavedGuardStoreState>>;
   },
 ): boolean {
-  const fromWorkspaceId =
-    deps?.fromWorkspaceId !== undefined
-      ? deps.fromWorkspaceId
-      : useNavigationStore.getState().activeWorkspaceId;
   const select =
     deps?.selectWorkspace ?? useNavigationStore.getState().selectWorkspace;
-  const guard = deps?.guardStore ?? useUnsavedGuardStore;
-  return guard.getState().requestWorkspaceSwitch({
-    fromWorkspaceId,
-    toWorkspaceId: workspaceId,
-    onProceed: () => select(workspaceId),
-  });
+  select(workspaceId);
+  return true;
 }
 
 // Evicts renderer projection caches and invokes all registered ephemeral cleaners for a removed or archived thread.
@@ -214,12 +200,7 @@ export async function openWorkspaceWithPicker(
     try {
       const registered = await registerWorkspace(picked);
       await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
-      useUnsavedGuardStore.getState().requestWorkspaceSwitch({
-        fromWorkspaceId: useNavigationStore.getState().activeWorkspaceId,
-        toWorkspaceId: registered.id,
-        onProceed: () =>
-          useNavigationStore.getState().startNewTask(registered.id),
-      });
+      useNavigationStore.getState().startNewTask(registered.id);
       return registered;
     } catch (error) {
       useNoticeStore
@@ -246,7 +227,7 @@ export async function relocateWorkspaceWithPicker(
   });
 }
 
-// Removes an empty workspace from the recent list, closing its open editor tabs and clearing selection if active.
+// Removes an empty workspace from the recent list, closes its previews, and clears active selection.
 export async function removeEmptyWorkspace(
   workspaceId: string,
   deps?: WorkspaceCommandDeps,
@@ -256,7 +237,7 @@ export async function removeEmptyWorkspace(
     "errors.removeWorkspaceFailed",
     async () => {
       await removeWorkspace(workspaceId);
-      useWorkspaceFileEditorStore.getState().closeWorkspaceTabs(workspaceId);
+      useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs(workspaceId);
       await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
       const nav = useNavigationStore.getState();
       if (nav.activeWorkspaceId === workspaceId) {
@@ -390,7 +371,7 @@ export async function deleteWorkspaceThread(
       thread.workspaceId &&
       thread.worktreePath
     ) {
-      useWorkspaceFileEditorStore
+      useWorkspaceFilePreviewStore
         .getState()
         .closeExecutionRootTabs(
           buildExecutionRootKey(thread.workspaceId, thread.worktreePath),

@@ -1,9 +1,5 @@
 //! Tauri IPC command handlers for workspace checkpoints: bounded turn/restore diff inspection,
 //! pre-flight restore conflict classification preview, and selective file restore.
-//! Automatically merges live unsaved editor buffer paths from `ExitCoordinator` for the thread's
-//! execution root into preview and restore requests.
-
-use std::collections::HashSet;
 
 use pamu_agent_runtime::{
     CheckpointService,
@@ -13,37 +9,8 @@ use pamu_agent_runtime::{
     },
 };
 use tauri::State;
-use uuid::Uuid;
-
-use crate::lifecycle::exit::ExitCoordinator;
 
 use super::{HostCommandError, HostResult, MainWindow};
-
-/// Merges `ExitCoordinator` unsaved editor paths for `thread_id`'s execution root into `unsaved_paths`.
-async fn merge_host_unsaved_paths(
-    checkpoints: &CheckpointService,
-    exit_coordinator: &ExitCoordinator,
-    thread_id: Uuid,
-    unsaved_paths: &mut Vec<String>,
-) {
-    let Ok(Some((workspace_id, root_keys))) =
-        checkpoints.resolve_thread_unsaved_scope(thread_id).await
-    else {
-        return;
-    };
-    let mut seen: HashSet<String> = unsaved_paths
-        .iter()
-        .map(|p| p.trim().replace('\\', "/"))
-        .collect();
-    for key in root_keys {
-        for item in exit_coordinator.unsaved_files_for_execution_root(workspace_id, &key) {
-            let normalized = item.relative_path.trim().replace('\\', "/");
-            if !normalized.is_empty() && seen.insert(normalized.clone()) {
-                unsaved_paths.push(normalized);
-            }
-        }
-    }
-}
 
 /// Returns a bounded unified diff (<= 8 MiB) for one turn's checkpoint or restore impact preview.
 #[tauri::command]
@@ -63,16 +30,8 @@ pub async fn agent_get_checkpoint_diff(
 pub async fn agent_preview_checkpoint_restore(
     _main: MainWindow,
     checkpoints: State<'_, CheckpointService>,
-    exit_coordinator: State<'_, ExitCoordinator>,
-    mut request: PreviewCheckpointRestoreRequest,
+    request: PreviewCheckpointRestoreRequest,
 ) -> HostResult<CheckpointRestorePreview> {
-    merge_host_unsaved_paths(
-        &checkpoints,
-        &exit_coordinator,
-        request.thread_id,
-        &mut request.unsaved_paths,
-    )
-    .await;
     checkpoints
         .preview_checkpoint_restore(request)
         .await
@@ -84,16 +43,8 @@ pub async fn agent_preview_checkpoint_restore(
 pub async fn agent_restore_checkpoint(
     _main: MainWindow,
     checkpoints: State<'_, CheckpointService>,
-    exit_coordinator: State<'_, ExitCoordinator>,
-    mut request: RestoreCheckpointRequest,
+    request: RestoreCheckpointRequest,
 ) -> HostResult<RestoreCheckpointResult> {
-    merge_host_unsaved_paths(
-        &checkpoints,
-        &exit_coordinator,
-        request.thread_id,
-        &mut request.unsaved_paths,
-    )
-    .await;
     checkpoints
         .restore_checkpoint(request)
         .await

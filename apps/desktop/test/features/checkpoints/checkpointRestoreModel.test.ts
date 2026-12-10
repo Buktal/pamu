@@ -62,9 +62,6 @@ function makePreview(
     externalModifiedCount: files.filter(
       (f) => f.classification === "external_modified",
     ).length,
-    unsavedInEditorCount: files.filter(
-      (f) => f.classification === "unsaved_in_editor",
-    ).length,
     unavailableCount: files.filter((f) => f.classification === "unavailable")
       .length,
     canApply: true,
@@ -147,9 +144,9 @@ describe("checkpointRestoreModel grouping, selection, and confirmation gates", (
     const unsaved = makePreviewFile({
       path: "src/draft.ts",
       kind: "modified",
-      classification: "unsaved_in_editor",
+      classification: "external_modified",
       defaultSelected: false,
-      reason: "unsaved_in_editor",
+      reason: "modified_on_disk",
     });
     const unavailable = makePreviewFile({
       path: "sub/mod",
@@ -194,9 +191,9 @@ describe("checkpointRestoreModel grouping, selection, and confirmation gates", (
       }),
       makePreviewFile({
         path: "src/draft.ts",
-        classification: "unsaved_in_editor",
+        classification: "external_modified",
         defaultSelected: false,
-        reason: "unsaved_in_editor",
+        reason: "modified_on_disk",
       }),
       makePreviewFile({
         path: "sub/mod",
@@ -291,7 +288,7 @@ describe("checkpointRestoreModel grouping, selection, and confirmation gates", (
       { classification: "external_modified", reason: "modified_on_disk" },
       { classification: "external_modified", reason: "deleted_on_disk" },
       { classification: "external_modified", reason: "recreated_on_disk" },
-      { classification: "unsaved_in_editor", reason: "unsaved_in_editor" },
+      { classification: "external_modified", reason: "modified_on_disk" },
       { classification: "unavailable", reason: "invalid_path" },
       { classification: "unavailable", reason: "checkpoint_ref_missing" },
       { classification: "unavailable", reason: "submodule_unsupported" },

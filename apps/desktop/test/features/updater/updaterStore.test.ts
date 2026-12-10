@@ -76,9 +76,16 @@ function makeBusyExitSummary(): RuntimeExitSummary {
         summary: "Run cargo test --workspace",
       },
     ],
-    unsavedFiles: [],
     activeGitDeliveries: [],
     activeCompactions: [],
+
+    activeWorktreeCreations: [],
+    activeCheckpointRestores: [],
+    activeTerminals: [],
+    activeLocalGitWrites: [],
+    activeMcpToolCalls: [],
+    activeInstallerTasks: [],
+    activeMcpServers: 0,
   };
 }
 
@@ -168,7 +175,6 @@ describe("useUpdaterStore lifecycle and safe-exit install flow", () => {
 
     installTestTransports({
       shell: {
-        syncUnsavedBuffers: async () => {},
         checkForUpdates: async () => availableState,
         downloadUpdate: async () => downloadedState,
         installUpdateAndRestart: async (options) => {
@@ -179,7 +185,6 @@ describe("useUpdaterStore lifecycle and safe-exit install flow", () => {
               kind: "needs_confirmation",
               activeTurns: busySummary.activeTurns.length,
               pendingApprovals: busySummary.pendingInteractions.length,
-              unsavedFiles: busySummary.unsavedFiles.length,
               summary: busySummary,
             };
           }
@@ -208,7 +213,6 @@ describe("useUpdaterStore lifecycle and safe-exit install flow", () => {
     expect(useUpdaterStore.getState().pendingInstallConfirmation).toEqual({
       activeTurns: 1,
       pendingApprovals: 1,
-      unsavedFiles: 0,
       summary: busySummary,
     });
     expect(useUpdaterStore.getState().dialogOpen).toBe(true);
@@ -511,9 +515,16 @@ describe("updaterFormat helpers", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeGitDeliveries: [],
       activeCompactions: [],
+
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     });
     await useLifecycleStore.getState().cancelExit();
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();

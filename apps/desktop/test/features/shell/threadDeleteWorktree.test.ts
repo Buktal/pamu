@@ -2,9 +2,9 @@
  * Tests for coupled managed worktree removal during single-thread deletion:
  * - Clean exclusive worktree defaults checked (`removeWorktree: true, forceRemoveWorktree: false`)
  * - Dirty/locked exclusive worktree defaults unchecked with warning alert; checking escalates `forceRemoveWorktree: true`
- * - Blocked exclusive worktree (active terminal / unsaved file) disables checkbox and surfaces blocker reasons
+ * - Blocked exclusive worktree disables the checkbox and surfaces active-resource reasons
  * - Non-exclusive thread omits the coupled worktree removal section
- * - `deleteWorkspaceThread` forwards `DeleteThreadOptions` and closes removed worktree editor tabs
+ * - `deleteWorkspaceThread` forwards `DeleteThreadOptions` and closes removed worktree previews
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type {
@@ -22,10 +22,13 @@ import {
   deriveExclusiveWorktreeDeleteState,
   ThreadDeleteDialogBody,
 } from "@/features/shell/sidebar/ThreadDeleteDialog";
-import { useWorkspaceFileEditorStore } from "@/features/workspace-pane/file-editor";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import { deleteWorkspaceThread } from "@/features/workspaces";
 import i18n from "@/i18n";
-import { buildExecutionRootKey } from "@/lib/executionRoot";
+import {
+  buildExecutionRootKey,
+  createExecutionRootTarget,
+} from "@/lib/executionRoot";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { installTestTransports } from "../../support/transportHarness";
 
@@ -125,7 +128,7 @@ async function renderInLocale(
 
 afterEach(() => {
   resetAppStateForTests();
-  useWorkspaceFileEditorStore.setState({ byRoot: {} });
+  useWorkspaceFilePreviewStore.setState({ byRoot: {} });
 });
 
 describe("exclusive worktree coupled thread deletion state & options", () => {
@@ -182,10 +185,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     // Blocked exclusive worktree disables checkbox and forces removeWorktree=false.
     const blocked = makeExclusiveWorktree({
       defaultRemoveChecked: false,
-      blockers: [
-        { kind: "active_terminal", count: 1, labels: ["pwsh"] },
-        { kind: "unsaved_file", count: 1, labels: ["src/app.ts"] },
-      ],
+      blockers: [{ kind: "active_terminal", count: 1, labels: ["pwsh"] }],
     });
     const blockedState = deriveExclusiveWorktreeDeleteState(blocked);
     expect(blockedState).toMatchObject({
@@ -263,7 +263,6 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
             defaultRemoveChecked: false,
             blockers: [
               { kind: "active_terminal", count: 2, labels: ["zsh", "bash"] },
-              { kind: "unsaved_file", count: 1, labels: ["README.md"] },
             ],
           }),
         ),
@@ -278,11 +277,11 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
       'data-testid="delete-thread-worktree-blockers"',
     );
     expect(blockedHtml).toContain("2 active terminal session(s)");
-    expect(blockedHtml).toContain("1 unsaved editor file(s)");
+    expect(blockedHtml).not.toContain("unsaved editor file(s)");
     expect(blockedHtml).toContain("disabled");
   });
 
-  test("deleteWorkspaceThread forwards DeleteThreadOptions and closes editor tabs for removed worktree root", async () => {
+  test("deleteWorkspaceThread forwards DeleteThreadOptions and closes previews for the removed worktree root", async () => {
     const thread = makeWorktreeThread();
     const receivedCalls: Array<{
       threadId: string;
@@ -290,19 +289,16 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     }> = [];
     const rootKey = buildExecutionRootKey("ws-1", thread.worktreePath);
 
-    useWorkspaceFileEditorStore.setState({
+    useWorkspaceFilePreviewStore.setState({
       byRoot: {
         [rootKey]: {
-          workspaceId: "ws-1",
-          worktreePath: thread.worktreePath,
-          rootKey,
-          executionRootKey: thread.worktreePath ?? "",
-          workspaceName: "Pamu",
-          workspacePath: "/repo/pamu",
-          executionPath: thread.worktreePath,
+          target: createExecutionRootTarget({
+            workspaceId: "ws-1",
+            worktreePath: thread.worktreePath,
+            workspacePath: "/repo/pamu",
+          }),
           tabs: [],
           activeTabPath: null,
-          notice: null,
         },
       },
     });
@@ -346,7 +342,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
       },
     ]);
     expect(
-      useWorkspaceFileEditorStore.getState().byRoot[rootKey],
+      useWorkspaceFilePreviewStore.getState().byRoot[rootKey],
     ).toBeUndefined();
   });
 });

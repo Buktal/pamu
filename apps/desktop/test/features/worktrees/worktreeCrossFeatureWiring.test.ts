@@ -17,8 +17,7 @@ import type {
   ManagedWorktreeListResult,
 } from "@pamu/contracts";
 import { registerShellModalPredicates } from "@/features/shell/lifecycle/shellRuntime";
-import { useWorkspaceFileEditorStore } from "@/features/workspace-pane/file-editor";
-import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import {
   buildThreadWorktreeStrategy,
   consumePendingStartInWorktree,
@@ -35,7 +34,6 @@ import {
   subscribeOpenManageWorktrees,
   useManagedWorktreesDialogStore,
 } from "@/features/worktrees/manage";
-import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { isBlockingModalOpen, useNavigationStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { installTestTransports } from "../../support/transportHarness";
@@ -94,8 +92,7 @@ function makeListResult(
 afterEach(() => {
   resetAppStateForTests();
   useManagedWorktreesDialogStore.getState().closeDialog();
-  useUnsavedGuardStore.getState().resetForTests();
-  useWorkspaceFileEditorStore.setState({ byRoot: {} });
+  useWorkspaceFilePreviewStore.setState({ byRoot: {} });
 });
 
 describe("Cross-feature Worktree UI wiring", () => {
@@ -198,70 +195,5 @@ describe("Cross-feature Worktree UI wiring", () => {
     } finally {
       unsub();
     }
-  });
-
-  test("Cross-workspace 'New session here' respects unsaved editor buffers before switching workspace", async () => {
-    const wt = makeWorktree({ workspaceId: "ws-target", bucket: "99887766" });
-    useNavigationStore.getState().selectThread("thread-a", "ws-dirty");
-
-    // Seed one dirty editor buffer in `ws-dirty`.
-    installTestTransports({
-      agent: {
-        readWorkspaceFilePreview: async () => ({
-          kind: "text",
-          relativePath: "src/app.ts",
-          content: "const v = 1;\n",
-          revision: "rev-1",
-          modifiedUnixMs: 1_000,
-          byteLength: 13,
-          lineCount: 1,
-          truncated: false,
-          limitBytes: 8 * 1024 * 1024,
-          extension: "ts",
-          hasUtf8Bom: false,
-          lineEnding: "lf",
-        }),
-      },
-      shell: {
-        syncUnsavedBuffers: async () => {},
-      },
-    });
-    const dirtyRootKey = buildExecutionRootKey("ws-dirty", null);
-    await useWorkspaceFileEditorStore.getState().openFileTab({
-      workspaceId: "ws-dirty",
-      workspaceName: "DirtyWS",
-      workspacePath: "/repos/dirty",
-      worktreePath: null,
-      relativePath: "src/app.ts",
-    });
-    useWorkspaceFileEditorStore
-      .getState()
-      .enterEditMode(dirtyRootKey, "src/app.ts");
-    useWorkspaceFileEditorStore
-      .getState()
-      .updateDraftContent(dirtyRootKey, "src/app.ts", "const v = 2;\n");
-
-    // Mirrors ManagedWorktreesDialog.handleStartThreadInWorktree through the unsaved guard seam.
-    useUnsavedGuardStore.getState().requestWorkspaceSwitch({
-      fromWorkspaceId: "ws-dirty",
-      toWorkspaceId: wt.workspaceId,
-      onProceed: () => {
-        useNavigationStore.getState().startNewTask(wt.workspaceId);
-        dispatchStartFromManageDialog(wt.workspaceId, wt.path);
-      },
-    });
-
-    // Guard MUST intercept instead of immediately switching workspace or dispatching handoff.
-    expect(useUnsavedGuardStore.getState().prompt?.kind).toBe(
-      "switch_workspace",
-    );
-    expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-dirty");
-    expect(consumePendingStartInWorktree(wt.workspaceId)).toBeNull();
-
-    // Discarding unsaved changes proceeds to Home with target worktree pre-selected.
-    await useUnsavedGuardStore.getState().discardAndContinue();
-    expect(useNavigationStore.getState().activeView).toBe("home");
-    expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-target");
-    expect(consumePendingStartInWorktree("ws-target")).toBe(wt.path);
   });
 });

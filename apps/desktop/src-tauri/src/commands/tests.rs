@@ -9,7 +9,7 @@ mod entry_tests {
     use log::{Level, LevelFilter, Log, Metadata, Record};
     use pamu_agent_runtime::{
         CommandFailureCode, CommandFailureEnvelope, DiagnosticBundleError, GitError,
-        RuntimeCoreError, RuntimeError, TerminalError, WorkspaceFileError,
+        RuntimeCoreError, RuntimeError, TerminalError,
         diagnostics::{LOG_TARGET, stage},
     };
 
@@ -164,14 +164,6 @@ mod entry_tests {
         let logged_provider =
             find_logged_failure(missing_provider.error_id()).expect("provider logged");
         assert!(!logged_provider.summary.contains("secret-id-123"));
-
-        let oversized = HostCommandError::from(RuntimeError::WorkspaceFile(
-            WorkspaceFileError::FileTooLarge,
-        ));
-        assert_eq!(
-            serde_json::to_value(&oversized).unwrap()["code"],
-            "workspace_file_too_large"
-        );
     }
 
     /// Verifies `SettingsError`, `DiagnosticBundleError`, and `HostCommandError::host_with_message`

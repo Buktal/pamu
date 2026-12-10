@@ -263,10 +263,10 @@ impl UpdateHostHooks for TauriUpdateHostHooks {
         let _ = self.app.emit_to(MAIN_WINDOW, UPDATER_STATE_EVENT, state);
     }
 
-    /// Queries active turns, pending interactions, active installer tasks, and registered unsaved editor buffers before update install.
+    /// Queries active turns, pending interactions, and active installer tasks before update install.
     fn exit_summary(&self) -> BoxFuture<'_, RuntimeExitSummary> {
         Box::pin(async move {
-            let runtime_summary = match self.app.try_state::<AgentRuntime>() {
+            let mut runtime_summary = match self.app.try_state::<AgentRuntime>() {
                 Some(runtime) => runtime.exit_summary().await,
                 None => RuntimeExitSummary::default(),
             };
@@ -275,9 +275,8 @@ impl UpdateHostHooks for TauriUpdateHostHooks {
                 .try_state::<crate::providers::installer::InstallerManager>()
                 .map(|installer| installer.active_exit_summaries())
                 .unwrap_or_default();
-            self.app
-                .state::<ExitCoordinator>()
-                .merge_host_exit_summary(runtime_summary, installer_tasks)
+            runtime_summary.active_installer_tasks = installer_tasks;
+            runtime_summary
         })
     }
 

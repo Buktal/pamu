@@ -89,7 +89,7 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreEmptyPreview: "当前范围内没有可恢复的文件更改。",
       restoreGroupSafeTitle: "可安全恢复（{{count}}）",
       restoreGroupSafeHint: "磁盘内容与该轮结束状态一致，默认勾选恢复。",
-      restoreGroupConflictsTitle: "存在外部或编辑器修改（{{count}}）",
+      restoreGroupConflictsTitle: "存在外部修改（{{count}}）",
       restoreGroupConflictsHint:
         "默认不勾选以保留当前版本；展开对比差异后可按需勾选覆盖。",
       restoreGroupUnavailableTitle: "不可自动恢复（{{count}}）",
@@ -102,13 +102,10 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreActionRevertRename: "还原重命名",
       restoreClassificationSafe: "可安全恢复",
       restoreClassificationExternal: "外部已修改",
-      restoreClassificationUnsaved: "编辑器未保存",
       restoreClassificationUnavailable: "不可恢复",
       restoreReasonModifiedOnDisk: "该轮结束后磁盘文件已被再次修改",
       restoreReasonDeletedOnDisk: "该轮结束后磁盘文件已被删除",
       restoreReasonRecreatedOnDisk: "该轮结束后同路径文件被重新创建",
-      restoreReasonUnsavedInEditor:
-        "Pamu 编辑器中存在未保存修改（覆盖将丢弃草稿）",
       restoreReasonInvalidPath: "路径越界或包含不允许访问的目录",
       restoreReasonRefMissing: "检查点快照引用缺失或已被清理",
       restoreReasonSubmoduleUnsupported: "不支持自动恢复 Git 子模块",
@@ -121,7 +118,7 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreDiffModeImpact: "恢复影响（当前 → 检查点前）",
       restoreDiffModeTurn: "本轮改动（检查点前 → 后）",
       restoreOverwriteConfirmLabel:
-        "我已核对冲突差异，确认覆盖所选 {{count}} 个存在外部修改或未保存草稿的文件。",
+        "我已核对冲突差异，确认覆盖所选 {{count}} 个存在外部修改的文件。",
       restoreToctouNoticeTitle: "检测到磁盘文件刚发生外部修改，预览已刷新",
       restoreToctouNoticeDescription:
         "为防止覆盖最新改动，系统已取消提交并重新核对文件状态。请复核后再次确认恢复。",
@@ -234,8 +231,7 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreGroupSafeTitle: "Safe to restore ({{count}})",
       restoreGroupSafeHint:
         "Disk content matches the turn end snapshot and is selected by default.",
-      restoreGroupConflictsTitle:
-        "External or editor changes detected ({{count}})",
+      restoreGroupConflictsTitle: "External changes detected ({{count}})",
       restoreGroupConflictsHint:
         "Unchecked by default to preserve your current version. Inspect the diff and check individual files to overwrite.",
       restoreGroupUnavailableTitle: "Cannot restore automatically ({{count}})",
@@ -249,7 +245,6 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreActionRevertRename: "Revert rename",
       restoreClassificationSafe: "Safe",
       restoreClassificationExternal: "Modified externally",
-      restoreClassificationUnsaved: "Unsaved in editor",
       restoreClassificationUnavailable: "Unavailable",
       restoreReasonModifiedOnDisk:
         "Modified on disk after this checkpoint completed",
@@ -257,8 +252,6 @@ export const checkpointsLocale = defineLocaleBundle({
         "Deleted on disk after this checkpoint completed",
       restoreReasonRecreatedOnDisk:
         "Recreated on disk after this checkpoint completed",
-      restoreReasonUnsavedInEditor:
-        "Unsaved edits exist in Pamu editor (overwriting discards the draft)",
       restoreReasonInvalidPath:
         "Path escapes the workspace or targets a restricted directory",
       restoreReasonRefMissing:
@@ -276,7 +269,7 @@ export const checkpointsLocale = defineLocaleBundle({
       restoreDiffModeImpact: "Restore impact (disk → before)",
       restoreDiffModeTurn: "Turn changes (before → after)",
       restoreOverwriteConfirmLabel:
-        "I reviewed the conflict diffs and confirm overwriting {{count}} externally modified or unsaved file(s).",
+        "I reviewed the conflict diffs and confirm overwriting {{count}} externally modified file(s).",
       restoreToctouNoticeTitle:
         "External file changes detected; preview refreshed",
       restoreToctouNoticeDescription:

@@ -138,9 +138,16 @@ describe("queued turn status, projection, and per-thread permission isolation", 
           },
         ],
         pendingInteractions: [],
-        unsavedFiles: [],
         activeGitDeliveries: [],
         activeCompactions: [],
+
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+        activeTerminals: [],
+        activeLocalGitWrites: [],
+        activeMcpToolCalls: [],
+        activeInstallerTasks: [],
+        activeMcpServers: 0,
       }),
     ).toBe(true);
   });

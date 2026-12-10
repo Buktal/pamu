@@ -383,13 +383,12 @@ impl UpdateService {
             (discovered, verified.bytes.clone())
         };
 
-        // Check active turns, pending interactions, and unsaved editor buffers BEFORE mutating updater or exit state.
+        // Check active work before mutating updater or exit state.
         let summary = self.hooks.exit_summary().await;
         if !confirmed && summary.has_pending_work() {
             return DesktopUpdateInstallOutcome::NeedsConfirmation {
                 active_turns: summary.active_turns.len(),
                 pending_approvals: summary.pending_interactions.len(),
-                unsaved_files: summary.unsaved_files.len(),
                 summary,
             };
         }

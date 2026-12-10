@@ -410,32 +410,6 @@ impl CheckpointService {
         }
     }
 
-    /// Resolves `(workspace_id, execution_root_keys)` for `thread_id` so the desktop host can inject
-    /// matching unsaved editor buffer paths from `ExitCoordinator` before previewing or restoring.
-    pub async fn resolve_thread_unsaved_scope(
-        &self,
-        thread_id: Uuid,
-    ) -> Result<Option<(Uuid, Vec<String>)>, RuntimeError> {
-        let thread = self.inner.runtime.thread_record(thread_id).await?;
-        let Some(workspace_id) = thread.workspace_id else {
-            return Ok(None);
-        };
-        let mut keys = Vec::new();
-        let exec_str = thread.execution_root().to_string_lossy().into_owned();
-        if let Some(wt) = thread.worktree_path.as_deref() {
-            let wt_str = wt.to_string_lossy().into_owned();
-            keys.push(exec_str.clone());
-            if normalize_identity_key(&wt_str) != normalize_identity_key(&exec_str) {
-                keys.push(wt_str);
-            }
-        } else {
-            // Empty key matches workspace main directory registrations in `ExitCoordinator`.
-            keys.push(String::new());
-            keys.push(exec_str);
-        }
-        Ok(Some((workspace_id, keys)))
-    }
-
     /// Runs a blocking Git/filesystem closure on Tokio's blocking thread pool with unified error mapping.
     pub(super) async fn run_blocking<T, F>(
         &self,

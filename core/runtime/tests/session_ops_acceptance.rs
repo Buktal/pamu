@@ -824,7 +824,6 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
             thread_id: thread.id,
             turn_id: oc_turn_id,
             scope: CheckpointRestoreScope::Turn,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -836,7 +835,6 @@ async fn session_ops_cross_feature_e2e_import_compact_fork_switch_subagent_and_c
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec!["app.txt".into()],
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();

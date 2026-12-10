@@ -2,7 +2,7 @@
 //! deletion and concurrent turn submissions, thread creations, or terminal launches.
 //! Removal-gate protocol: callers register in-flight entry BEFORE checking
 //! `is_removing`, and removers synchronously claim a lease then `settle()` all prior in-flight entries
-//! before inspecting active turns, terminals, and unsaved buffers.
+//! before inspecting active turns and terminals.
 
 use std::{
     collections::HashSet,

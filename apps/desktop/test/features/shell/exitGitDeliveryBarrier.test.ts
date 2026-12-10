@@ -13,14 +13,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
-import { classifyExitContinuationMode } from "@/features/shell/lifecycle/continuationBarrier";
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
+import { countPendingExitBarrierItems } from "@/features/storage/storageUtils";
 import { UpdateStatusDialogBody } from "@/features/updater/UpdateStatusDialog";
 import {
   createInitialUpdateState,
   useUpdaterStore,
 } from "@/features/updater/updaterStore";
 import i18n from "@/i18n";
+import { createExitSummary } from "../../support/runtimeFixtures";
 import {
   installTestTransports,
   resetTestTransports,
@@ -69,39 +70,34 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
     const delivery = makeGitDeliverySummary();
 
     expect(
-      classifyExitContinuationMode({
-        activeTurns: [],
-        pendingInteractions: [],
-        unsavedFiles: [],
-        activeGitDeliveries: [delivery],
-      }),
-    ).toBe("active_work_only");
+      countPendingExitBarrierItems(
+        createExitSummary({
+          activeTurns: [],
+          pendingInteractions: [],
+          activeGitDeliveries: [delivery],
+        }),
+      ),
+    ).toBeGreaterThan(0);
 
     expect(
-      classifyExitContinuationMode({
-        activeTurns: 0,
-        pendingApprovals: 0,
-        unsavedFiles: 1,
-        summary: {
+      countPendingExitBarrierItems(
+        createExitSummary({
           shuttingDown: false,
           activeTurns: [],
           pendingInteractions: [],
-          unsavedFiles: [
-            {
-              workspaceId: "ws-1",
-              workspaceName: "Pamu",
-              relativePath: "src/app.ts",
-              hasConflict: false,
-              missingOnDisk: false,
-            },
-          ],
           activeWorktreeCreations: [],
           activeCheckpointRestores: [],
           activeGitDeliveries: [delivery],
           activeCompactions: [],
-        },
-      }),
-    ).toBe("combined");
+
+          activeTerminals: [],
+          activeLocalGitWrites: [],
+          activeMcpToolCalls: [],
+          activeInstallerTasks: [],
+          activeMcpServers: 0,
+        }),
+      ),
+    ).toBeGreaterThan(0);
   });
 
   test("ExitConfirmDialogBody renders activeGitDeliveries for push and PR creation in zh-CN and en-US", async () => {
@@ -109,7 +105,6 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
       activeGitDeliveries: [
@@ -122,6 +117,12 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
         }),
       ],
       activeCompactions: [],
+
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     };
 
     const zhHtml = await renderInLocale(
@@ -129,11 +130,8 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
       createElement(ExitConfirmDialogBody, {
         exitPrompt: summary,
         exitSettling: false,
-        exitSaving: false,
         onCancelExit: () => {},
         onConfirmExit: () => {},
-        onSaveAllAndExit: () => {},
-        onDiscardUnsavedAndExit: () => {},
       }),
     );
     expect(zhHtml).toContain('data-testid="exit-git-deliveries-section"');
@@ -149,11 +147,8 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
       createElement(ExitConfirmDialogBody, {
         exitPrompt: summary,
         exitSettling: false,
-        exitSaving: false,
         onCancelExit: () => {},
         onConfirmExit: () => {},
-        onSaveAllAndExit: () => {},
-        onDiscardUnsavedAndExit: () => {},
       }),
     );
     expect(enHtml).toContain("Remote Git deliveries in progress (2)");
@@ -173,21 +168,24 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
       activeGitDeliveries: [delivery],
       activeCompactions: [],
+
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     };
 
     installTestTransports({
       shell: {
-        syncUnsavedBuffers: async () => {},
         installUpdateAndRestart: async () => ({
           kind: "needs_confirmation",
           activeTurns: 0,
           pendingApprovals: 0,
-          unsavedFiles: 0,
           summary,
         }),
       },

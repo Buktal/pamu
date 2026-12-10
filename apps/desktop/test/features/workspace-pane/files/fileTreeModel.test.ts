@@ -57,7 +57,7 @@ describe("fileTreeModel", () => {
     expect(watched[1]).toBe("dir-000");
   });
 
-  test("unions open and dirty tab parent directories into the bounded watch set even when folders are collapsed", () => {
+  test("retains open tab parent directories in the bounded watch set when folders are collapsed", () => {
     expect(getParentRelativeDir("README.md")).toBe("");
     expect(getParentRelativeDir("src/app.ts")).toBe("src");
     expect(getParentRelativeDir("./deep\\nested\\file.ts")).toBe("deep/nested");
@@ -69,14 +69,13 @@ describe("fileTreeModel", () => {
 
     const watched = getWatchedWorkspaceDirs({
       expandedDirs: manyExpanded,
-      openFilePaths: ["z-open/clean.ts", "README.md"],
-      dirtyFilePaths: ["z-dirty/nested/edit.ts"],
+      openFilePaths: ["z-open/clean.ts", "README.md", "z-other/nested/view.ts"],
     });
 
     expect(watched.length).toBe(MAX_WATCHED_EXPANDED_DIRS);
     expect(watched[0]).toBe("");
-    // Dirty and open tab parent directories must never be starved out by alphabetically earlier expanded folders.
-    expect(watched).toContain("z-dirty/nested");
+    // Open tab parent directories take precedence over expanded folders.
+    expect(watched).toContain("z-other/nested");
     expect(watched).toContain("z-open");
     // No duplicates when root file or already-expanded dir overlaps.
     expect(new Set(watched).size).toBe(watched.length);

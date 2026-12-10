@@ -3,7 +3,7 @@
 //! `AgentRuntime`, and `CheckpointService` APIs across normal, interrupted, at-limit, and
 //! over-limit scenarios:
 //! 1. Three-way coexistence (user unstaged + staged edits, Agent turn modify/create/delete,
-//!    subsequent external edits, unsaved editor buffers, selective safe restore, explicit
+//!    subsequent external edits, selective safe restore, explicit
 //!    conflict overwrite, and TOCTOU rejection).
 //! 2. Cumulative multi-turn restore and `HEAD` reflog attribution filtering (`git pull` /
 //!    `git checkout` / `git merge` upstream imports excluded).
@@ -383,7 +383,7 @@ fn create_dir_link_or_junction(link: &Path, target: &Path) {
 }
 
 /// Verifies the core three-way coexistence scenario: existing staged + unstaged user edits,
-/// Agent turn edits (modify/create/delete), subsequent external edits, and unsaved editor buffers.
+/// Agent turn edits (modify/create/delete), and subsequent external edits.
 #[tokio::test]
 async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes() {
     let dir = tempfile::tempdir().unwrap();
@@ -393,7 +393,7 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
     fs::write(repo.join("agent_modify.txt"), "before modify\n").unwrap();
     fs::write(repo.join("agent_delete.txt"), "before delete\n").unwrap();
     fs::write(repo.join("ext_conflict.txt"), "before ext\n").unwrap();
-    fs::write(repo.join("editor_unsaved.txt"), "before unsaved\n").unwrap();
+    fs::write(repo.join("secondary_conflict.txt"), "before secondary\n").unwrap();
     fs::write(repo.join("toctou.txt"), "before toctou\n").unwrap();
     run_git(&repo, &["add", "-A"]);
     run_git(&repo, &["commit", "-m", "seed tracked files"]);
@@ -431,7 +431,7 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
         fs::write(ws.join("generated/agent_created.txt"), "agent created\n").unwrap();
         fs::remove_file(ws.join("agent_delete.txt")).unwrap();
         fs::write(ws.join("ext_conflict.txt"), "agent ext v1\n").unwrap();
-        fs::write(ws.join("editor_unsaved.txt"), "agent unsaved v1\n").unwrap();
+        fs::write(ws.join("secondary_conflict.txt"), "agent secondary v1\n").unwrap();
     })
     .await;
 
@@ -442,7 +442,7 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
     assert!(cp_paths.contains("generated/agent_created.txt"));
     assert!(cp_paths.contains("agent_delete.txt"));
     assert!(cp_paths.contains("ext_conflict.txt"));
-    assert!(cp_paths.contains("editor_unsaved.txt"));
+    assert!(cp_paths.contains("secondary_conflict.txt"));
     assert!(
         !cp_paths.contains("user_work.txt") && !cp_paths.contains("user_notes.txt"),
         "user's original edits must never be attributed to the Agent turn"
@@ -456,8 +456,13 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
         reflog_before
     );
 
-    // 3. Subsequent external modification on disk + unsaved editor buffer reported by host.
+    // 3. Subsequent external tools modify two files on disk.
     fs::write(repo.join("ext_conflict.txt"), "external edit v2\n").unwrap();
+    fs::write(
+        repo.join("secondary_conflict.txt"),
+        "external secondary v2\n",
+    )
+    .unwrap();
 
     let preview = services
         .checkpoints
@@ -465,15 +470,13 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
             thread_id: thread.id,
             turn_id,
             scope: CheckpointRestoreScope::Turn,
-            unsaved_paths: vec!["editor_unsaved.txt".into()],
         })
         .await
         .unwrap();
     assert!(preview.can_apply);
     assert_eq!(preview.blocked_reason, None);
     assert_eq!(preview.safe_count, 3);
-    assert_eq!(preview.external_modified_count, 1);
-    assert_eq!(preview.unsaved_in_editor_count, 1);
+    assert_eq!(preview.external_modified_count, 2);
 
     let by_path: HashMap<&str, _> = preview.files.iter().map(|f| (f.path.as_str(), f)).collect();
     assert_eq!(
@@ -495,10 +498,10 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
     );
     assert!(!by_path["ext_conflict.txt"].default_selected);
     assert_eq!(
-        by_path["editor_unsaved.txt"].classification,
-        CheckpointRestoreFileClassification::UnsavedInEditor
+        by_path["secondary_conflict.txt"].classification,
+        CheckpointRestoreFileClassification::ExternalModified
     );
-    assert!(!by_path["editor_unsaved.txt"].default_selected);
+    assert!(!by_path["secondary_conflict.txt"].default_selected);
 
     // 4. Attempting to overwrite conflict without explicit confirmation is rejected cleanly.
     let unconfirmed_err = services
@@ -509,7 +512,6 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec!["agent_modify.txt".into(), "ext_conflict.txt".into()],
             allow_overwrite_conflicts: false,
-            unsaved_paths: vec!["editor_unsaved.txt".into()],
         })
         .await
         .unwrap_err();
@@ -535,7 +537,6 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
                 "agent_delete.txt".into(),
             ],
             allow_overwrite_conflicts: false,
-            unsaved_paths: vec!["editor_unsaved.txt".into()],
         })
         .await
         .unwrap();
@@ -553,7 +554,7 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
         fs::read_to_string(repo.join("agent_delete.txt")).unwrap(),
         "before delete\n"
     );
-    // User unstaged + staged + untracked + external conflict + editor unsaved all preserved 100%.
+    // User unstaged, staged, untracked, and external changes are preserved.
     assert_eq!(
         fs::read_to_string(repo.join("user_work.txt")).unwrap(),
         "user staged line\nuser unstaged line\n"
@@ -568,8 +569,8 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
         "external edit v2\n"
     );
     assert_eq!(
-        fs::read_to_string(repo.join("editor_unsaved.txt")).unwrap(),
-        "agent unsaved v1\n"
+        fs::read_to_string(repo.join("secondary_conflict.txt")).unwrap(),
+        "external secondary v2\n"
     );
 
     // 6. Explicit overwrite restores `ext_conflict.txt` while still preserving staging area.
@@ -581,7 +582,6 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec!["ext_conflict.txt".into()],
             allow_overwrite_conflicts: true,
-            unsaved_paths: vec!["editor_unsaved.txt".into()],
         })
         .await
         .unwrap();
@@ -603,7 +603,6 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
             thread_id: thread.id,
             turn_id: turn_toctou,
             scope: CheckpointRestoreScope::Turn,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -618,7 +617,6 @@ async fn three_way_coexistence_preserves_user_edits_staging_and_external_changes
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec!["toctou.txt".into()],
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap_err();
@@ -705,7 +703,6 @@ async fn cumulative_restore_and_head_movement_attribution() {
             thread_id: thread.id,
             turn_id: turn1_id,
             scope: CheckpointRestoreScope::Cumulative,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -725,7 +722,6 @@ async fn cumulative_restore_and_head_movement_attribution() {
                 "turn2_only.txt".into(),
             ],
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -827,7 +823,6 @@ async fn midway_restore_failure_triggers_automatic_pre_restore_rollback() {
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec!["a.txt".into(), "locked_dir/ephemeral.txt".into()],
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap_err();
@@ -947,7 +942,6 @@ async fn thread_checkpoint_fifo_pruning_at_64_and_65() {
             thread_id: thread.id,
             turn_id: turn_ids[0],
             scope: CheckpointRestoreScope::Turn,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -999,7 +993,6 @@ async fn thread_checkpoint_fifo_pruning_at_64_and_65() {
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec!["step_02.txt".into()],
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -1246,7 +1239,6 @@ async fn summary_truncation_at_500_and_501_files_still_restores_501st_file() {
             thread_id: thread.id,
             turn_id: turn_501,
             scope: CheckpointRestoreScope::Turn,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -1263,7 +1255,6 @@ async fn summary_truncation_at_500_and_501_files_still_restores_501st_file() {
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec![file_501.into()],
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -1292,7 +1283,6 @@ async fn summary_truncation_at_500_and_501_files_still_restores_501st_file() {
             scope: CheckpointRestoreScope::Turn,
             selected_paths: all_501_paths,
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -1447,7 +1437,6 @@ async fn environment_and_isolation_edges_non_git_parallel_worktrees_thread_delet
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec!["wt_a_only.txt".into()],
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -1497,7 +1486,6 @@ async fn environment_and_isolation_edges_non_git_parallel_worktrees_thread_delet
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec![unicode_rel.into()],
             allow_overwrite_conflicts: false,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap();
@@ -1528,7 +1516,6 @@ async fn environment_and_isolation_edges_non_git_parallel_worktrees_thread_delet
             scope: CheckpointRestoreScope::Turn,
             selected_paths: vec!["link_parent/victim.txt".into()],
             allow_overwrite_conflicts: true,
-            unsaved_paths: Vec::new(),
         })
         .await
         .unwrap_err();

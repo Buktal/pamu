@@ -13,11 +13,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
-import { classifyExitContinuationMode } from "@/features/shell/lifecycle/continuationBarrier";
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
+import { countPendingExitBarrierItems } from "@/features/storage/storageUtils";
 import { UpdateStatusDialogBody } from "@/features/updater/UpdateStatusDialog";
 import { createInitialUpdateState } from "@/features/updater/updaterStore";
 import i18n from "@/i18n";
+import { createExitSummary } from "../../support/runtimeFixtures";
 
 // Builds one deterministic active/queued compaction summary for exit/update barrier tests.
 function makeCompactionSummary(
@@ -57,30 +58,24 @@ describe("safe-exit and updater barrier for active context compactions", () => {
     const compaction = makeCompactionSummary();
 
     expect(
-      classifyExitContinuationMode({
-        activeTurns: [],
-        pendingInteractions: [],
-        unsavedFiles: [],
-        activeCompactions: [compaction],
-      }),
-    ).toBe("active_work_only");
+      countPendingExitBarrierItems(
+        createExitSummary({
+          activeTurns: [],
+          pendingInteractions: [],
+          activeCompactions: [compaction],
+        }),
+      ),
+    ).toBeGreaterThan(0);
 
     expect(
-      classifyExitContinuationMode({
-        activeTurns: [],
-        pendingInteractions: [],
-        unsavedFiles: [
-          {
-            workspaceId: "ws-1",
-            workspaceName: "Pamu",
-            relativePath: "README.md",
-            hasConflict: false,
-            missingOnDisk: false,
-          },
-        ],
-        activeCompactions: [compaction],
-      }),
-    ).toBe("combined");
+      countPendingExitBarrierItems(
+        createExitSummary({
+          activeTurns: [],
+          pendingInteractions: [],
+          activeCompactions: [compaction],
+        }),
+      ),
+    ).toBeGreaterThan(0);
   });
 
   test("ExitConfirmDialogBody renders active and queued compactions in zh-CN and en-US", async () => {
@@ -88,7 +83,6 @@ describe("safe-exit and updater barrier for active context compactions", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeGitDeliveries: [],
       activeCompactions: [
         makeCompactionSummary({ status: "running" }),
@@ -100,6 +94,14 @@ describe("safe-exit and updater barrier for active context compactions", () => {
           status: "queued",
         }),
       ],
+
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     };
     const noop = () => {};
 
@@ -108,11 +110,8 @@ describe("safe-exit and updater barrier for active context compactions", () => {
       createElement(ExitConfirmDialogBody, {
         exitPrompt,
         exitSettling: false,
-        exitSaving: false,
         onCancelExit: noop,
         onConfirmExit: noop,
-        onSaveAllAndExit: noop,
-        onDiscardUnsavedAndExit: noop,
       }),
     );
     expect(zhHtml).toContain('data-testid="exit-compactions-section"');
@@ -126,11 +125,8 @@ describe("safe-exit and updater barrier for active context compactions", () => {
       createElement(ExitConfirmDialogBody, {
         exitPrompt,
         exitSettling: false,
-        exitSaving: false,
         onCancelExit: noop,
         onConfirmExit: noop,
-        onSaveAllAndExit: noop,
-        onDiscardUnsavedAndExit: noop,
       }),
     );
     expect(enHtml).toContain("Context compactions in progress (2)");
@@ -148,9 +144,16 @@ describe("safe-exit and updater barrier for active context compactions", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeGitDeliveries: [],
       activeCompactions: [makeCompactionSummary()],
+
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     };
     const noop = () => {};
 
@@ -162,7 +165,6 @@ describe("safe-exit and updater barrier for active context compactions", () => {
         pendingInstallConfirmation: {
           activeTurns: 0,
           pendingApprovals: 0,
-          unsavedFiles: 0,
           summary,
         },
         onClose: noop,

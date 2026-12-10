@@ -5,10 +5,6 @@
  */
 
 import type { DesktopUpdateState, HostInfo } from "@pamu/contracts";
-import {
-  classifyExitContinuationMode,
-  type ExitContinuationMode,
-} from "@/features/shell/lifecycle";
 import type { TranslationKey } from "@/i18n";
 import {
   formatDownloadProgressSummary,
@@ -104,14 +100,14 @@ export interface UpdateDialogViewModel {
   headerVersion: string;
   hostLocked: boolean;
   locked: boolean;
-  confirmationMode: ExitContinuationMode;
+  confirmationMode: "active_work_only" | "none";
   headerTone: "warning" | "info" | "brand";
   titleKey: TranslationKey;
   descriptionKey: TranslationKey;
   bodyMode: "confirm_exit" | "settling" | "downloading" | "release_notes";
   showManualDownloadBanner: boolean;
   externalDownloadUrl: string;
-  footerMode: "confirm_unsaved" | "confirm_active_work" | "standard";
+  footerMode: "confirm_active_work" | "standard";
   secondaryActionLabelKey:
     | "updater.backgroundDownloadAction"
     | "updater.laterAction";
@@ -257,21 +253,8 @@ export function deriveAboutUpdateViewModel(params: {
 function resolveUpdateDialogCopyKeys(
   state: DesktopUpdateState,
   pendingInstallConfirmation: PendingUpdateInstallConfirmation | null,
-  confirmationMode: ExitContinuationMode,
 ): { titleKey: TranslationKey; descriptionKey: TranslationKey } {
   if (pendingInstallConfirmation) {
-    if (confirmationMode === "unsaved_only") {
-      return {
-        titleKey: "updater.unsavedDialogTitleOnly",
-        descriptionKey: "updater.unsavedDialogDescriptionOnly",
-      };
-    }
-    if (confirmationMode === "combined") {
-      return {
-        titleKey: "updater.unsavedDialogTitleWithWork",
-        descriptionKey: "updater.unsavedDialogDescriptionWithWork",
-      };
-    }
     return {
       titleKey: "updater.dialogTitleConfirmExit",
       descriptionKey: "updater.dialogDescriptionConfirmExit",
@@ -368,28 +351,24 @@ function deriveUpdateDialogPrimaryAction(
 export function deriveUpdateDialogViewModel(params: {
   state: DesktopUpdateState;
   pendingInstallConfirmation: PendingUpdateInstallConfirmation | null;
-  savingUnsaved?: boolean;
 }): UpdateDialogViewModel {
-  const { state, pendingInstallConfirmation, savingUnsaved = false } = params;
+  const { state, pendingInstallConfirmation } = params;
   const targetVersion = resolveTargetUpdateVersion(state);
   const hostLocked = isUpdateDialogLocked(state.status);
-  const locked = hostLocked || savingUnsaved;
-  const confirmationMode = classifyExitContinuationMode(
-    pendingInstallConfirmation,
-  );
+  const locked = hostLocked;
+  const confirmationMode = pendingInstallConfirmation
+    ? "active_work_only"
+    : "none";
   const { titleKey, descriptionKey } = resolveUpdateDialogCopyKeys(
     state,
     pendingInstallConfirmation,
-    confirmationMode,
   );
   const showManualDownloadBanner =
     isManualDownloadOnly(state) &&
     (state.availableVersion !== null || state.status === "available");
 
   const footerMode = pendingInstallConfirmation
-    ? confirmationMode === "unsaved_only" || confirmationMode === "combined"
-      ? "confirm_unsaved"
-      : "confirm_active_work"
+    ? "confirm_active_work"
     : "standard";
 
   return {

@@ -1,29 +1,23 @@
-/**
- * Real-time workbench synchronization helpers invoked immediately after checkpoint restores or
- * interrupted-restore rollbacks. Collects dirty paths per execution root, reloads affected clean
- * editor tabs silently (or marks deleted tabs missing), preserves unchecked dirty tabs untouched,
- * resets explicitly overwritten `unsaved_in_editor` tabs + resyncs host unsaved summaries,
- * invalidates/refreshes `workspaceGitStore`, and notifies the mounted file tree for affected dirs.
- */
-import type { UnsavedFileBufferSummary } from "@pamu/contracts";
+/** Refreshes affected read-only previews, Git state, and the mounted tree after checkpoint mutations. */
 import type { StoreApi } from "zustand";
-import { syncUnsavedBuffers } from "@/agent/shell";
 import {
   type WorkspaceGitStoreState,
   workspaceGitStore,
 } from "@/features/git/workspaceGitStore";
 import {
-  useWorkspaceFileEditorStore,
-  type WorkspaceFileEditorSlice,
-  type WorkspaceFileEditorStoreState,
-} from "@/features/workspace-pane/file-editor";
-import { notifyFileTreeDirsChanged } from "@/features/workspace-pane/unsaved-guard";
+  useWorkspaceFilePreviewStore,
+  type WorkspaceFilePreviewStoreState,
+} from "@/features/workspace-pane/file-preview/filePreviewStore";
+import {
+  refreshWorkspaceFiles,
+  workspaceFileSyncStore,
+} from "@/features/workspace-pane/file-preview/workspaceFileSync";
+import { getParentRelativeDir } from "@/features/workspace-pane/file-tree/fileTreeModel";
 import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
 
 export interface CheckpointWorkbenchSyncDeps {
-  editorStore?: StoreApi<WorkspaceFileEditorStoreState>;
+  previewStore?: StoreApi<WorkspaceFilePreviewStoreState>;
   gitStore?: StoreApi<WorkspaceGitStoreState>;
-  syncUnsavedFn?: (files: UnsavedFileBufferSummary[]) => Promise<void>;
   notifyFileTreeDirsFn?: (params: {
     executionRoot: string;
     rootKey: string | null;
@@ -35,183 +29,87 @@ export interface SyncWorkbenchAfterCheckpointParams
   extends CheckpointWorkbenchSyncDeps {
   executionRoot: string;
   affectedPaths: readonly string[];
-  overwrittenUnsavedPaths?: readonly string[];
   refreshFileTree?: boolean;
 }
 
-// Normalizes a workspace-relative path to clean POSIX form for cross-store matching.
-function normalizeRelPath(raw: string): string {
-  return raw
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/^\.\/+/, "")
-    .replace(/^\/+/, "")
-    .replace(/\/+$/, "");
-}
-
-// Extracts the POSIX parent directory (`""` for root-level files) of a workspace-relative path.
-function parentRelativeDir(relativePath: string): string {
-  const normalized = normalizeRelPath(relativePath);
-  const slash = normalized.lastIndexOf("/");
-  return slash === -1 ? "" : normalized.slice(0, slash);
-}
-
-// Resolves the `fileEditorStore` bucket key matching a physical `executionRoot` path, or null.
-export function resolveEditorRootKeyForExecutionRoot(
-  byRoot: Record<string, WorkspaceFileEditorSlice>,
+// Resolves the exact preview root matching a canonical physical execution directory.
+export function resolvePreviewRootKeyForExecutionRoot(
+  byRoot: WorkspaceFilePreviewStoreState["byRoot"],
   executionRoot: string,
 ): string | null {
-  const targetKey = normalizeExecutionRootPathKey(executionRoot);
-  if (!targetKey) return null;
-  for (const [rootKey, slice] of Object.entries(byRoot)) {
-    const candidates = [
-      slice.executionRootKey,
-      slice.executionPath,
-      slice.worktreePath,
-      slice.workspacePath,
-    ];
-    for (const candidate of candidates) {
-      if (candidate && normalizeExecutionRootPathKey(candidate) === targetKey) {
-        return slice.rootKey || rootKey;
-      }
-    }
-  }
-  return null;
-}
-
-// Collects all dirty relative paths currently held in `fileEditorStore` for `executionRoot`.
-export function collectDirtyPathsForExecutionRoot(
-  executionRoot: string,
-  editorStore: StoreApi<WorkspaceFileEditorStoreState> = useWorkspaceFileEditorStore,
-): string[] {
-  const state = editorStore.getState();
-  const rootKey = resolveEditorRootKeyForExecutionRoot(
-    state.byRoot,
-    executionRoot,
+  const target = normalizeExecutionRootPathKey(executionRoot);
+  return (
+    Object.entries(byRoot).find(
+      ([, root]) => root.target.executionRootKey === target,
+    )?.[0] ?? null
   );
-  if (!rootKey) return [];
-  return state.getDirtyPathsForRoot(rootKey);
 }
 
-// Computes sorted unique parent directories for all affected relative paths so the file tree refreshes minimally.
+// Returns sorted unique parent directories of backend-validated relative paths.
 export function collectAffectedParentDirs(
   affectedPaths: readonly string[],
 ): string[] {
-  const dirs = new Set<string>();
-  for (const rawPath of affectedPaths) {
-    const normalized = normalizeRelPath(rawPath);
-    if (!normalized) continue;
-    dirs.add(parentRelativeDir(normalized));
-  }
-  return [...dirs].sort((left, right) => left.localeCompare(right));
-}
-
-// Checks whether the active `workspaceGitStore` binding points to `executionRoot`.
-function doesGitStoreMatchExecutionRoot(
-  gitState: WorkspaceGitStoreState,
-  executionRoot: string,
-): boolean {
-  if (!gitState.rootKey) return false;
-  const targetKey = normalizeExecutionRootPathKey(executionRoot);
-  if (!targetKey) return false;
-  const candidates = [
-    gitState.executionRootKey,
-    gitState.worktreePath,
-    gitState.status?.executionRootKey,
-    gitState.status?.summary.repoRoot,
-  ];
-  return candidates.some(
-    (candidate) =>
-      candidate && normalizeExecutionRootPathKey(candidate) === targetKey,
+  return [...new Set(affectedPaths.map(getParentRelativeDir))].sort(
+    (left, right) => left.localeCompare(right),
   );
 }
 
-// Immediately synchronizes open editor tabs, host unsaved summaries, Git status/diff cache, and file tree nodes.
+// Compares the active Git binding to the checkpoint's physical execution directory.
+function doesGitStoreMatchExecutionRoot(
+  state: WorkspaceGitStoreState,
+  executionRoot: string,
+): boolean {
+  if (!state.rootKey) return false;
+  const target = normalizeExecutionRootPathKey(executionRoot);
+  return [
+    state.executionRootKey,
+    state.worktreePath,
+    state.status?.executionRootKey,
+  ].some(
+    (candidate) =>
+      candidate && normalizeExecutionRootPathKey(candidate) === target,
+  );
+}
+
+// Refreshes restored previews once, invalidates Git diffs, and emits a tree-only refresh signal.
 export async function syncWorkbenchAfterCheckpointMutation(
   params: SyncWorkbenchAfterCheckpointParams,
 ): Promise<void> {
-  const editorStore = params.editorStore ?? useWorkspaceFileEditorStore;
+  const previewStore = params.previewStore ?? useWorkspaceFilePreviewStore;
   const gitStore = params.gitStore ?? workspaceGitStore;
-  const syncUnsavedFn = params.syncUnsavedFn ?? syncUnsavedBuffers;
-  const notifyFileTreeDirsFn =
-    params.notifyFileTreeDirsFn ?? notifyFileTreeDirsChanged;
-
-  const affectedSet = new Set(
-    params.affectedPaths.map(normalizeRelPath).filter(Boolean),
-  );
-  const overwrittenSet = new Set(
-    (params.overwrittenUnsavedPaths ?? [])
-      .map(normalizeRelPath)
-      .filter(Boolean),
-  );
-  for (const path of overwrittenSet) {
-    affectedSet.add(path);
-  }
-
-  const editorState = editorStore.getState();
-  const editorRootKey = resolveEditorRootKeyForExecutionRoot(
-    editorState.byRoot,
+  const rootKey = resolvePreviewRootKeyForExecutionRoot(
+    previewStore.getState().byRoot,
     params.executionRoot,
   );
-
-  let reloadedOverwrittenTab = false;
-  const editorReloads: Array<Promise<void>> = [];
-  if (editorRootKey && affectedSet.size > 0) {
-    const slice = editorState.byRoot[editorRootKey];
-    for (const tab of slice?.tabs ?? []) {
-      if (!affectedSet.has(tab.relativePath)) continue;
-      if (overwrittenSet.has(tab.relativePath)) {
-        reloadedOverwrittenTab = true;
-        editorReloads.push(
-          editorStore
-            .getState()
-            .refreshTabFromDisk(editorRootKey, tab.relativePath, {
-              silent: true,
-              forceClean: true,
-            }),
-        );
-      } else if (!tab.dirty) {
-        editorReloads.push(
-          editorStore
-            .getState()
-            .refreshTabFromDisk(editorRootKey, tab.relativePath, {
-              silent: true,
-            }),
-        );
-      }
-      // Unchecked dirty tabs remain untouched in memory to preserve the user's unsaved edits.
-    }
-  }
-
+  if (rootKey)
+    await previewStore
+      .getState()
+      .refreshExecutionRoot(rootKey, params.affectedPaths);
   const gitState = gitStore.getState();
   const gitMatches = doesGitStoreMatchExecutionRoot(
     gitState,
     params.executionRoot,
   );
-  const gitRefresh = gitMatches
-    ? gitStore
-        .getState()
-        .refreshStatus({ silent: true, invalidateDiffs: true })
-        .then(() => {})
-    : Promise.resolve();
-
-  await Promise.all([...editorReloads, gitRefresh]);
-
-  if (reloadedOverwrittenTab) {
-    const summaries = editorStore.getState().getUnsavedFileSummaries();
-    await syncUnsavedFn(summaries).catch(() => {});
-  }
-
-  if (params.refreshFileTree !== false && affectedSet.size > 0) {
-    const relativeDirs = collectAffectedParentDirs([...affectedSet]);
-    if (relativeDirs.length > 0) {
-      const targetRootKey =
-        editorRootKey ?? (gitMatches ? gitState.rootKey : null);
-      notifyFileTreeDirsFn({
-        executionRoot: params.executionRoot,
-        rootKey: targetRootKey,
-        relativeDirs,
-      });
-    }
-  }
+  if (gitMatches)
+    await gitStore
+      .getState()
+      .refreshStatus({ silent: true, invalidateDiffs: true });
+  if (params.refreshFileTree === false || params.affectedPaths.length === 0)
+    return;
+  const tree = workspaceFileSyncStore.getState().tree;
+  const treeMatches =
+    tree?.executionRootKey ===
+    normalizeExecutionRootPathKey(params.executionRoot);
+  const targetRootKey =
+    rootKey ??
+    (gitMatches ? gitState.rootKey : treeMatches ? tree.rootKey : null);
+  const relativeDirs = collectAffectedParentDirs(params.affectedPaths);
+  if (params.notifyFileTreeDirsFn)
+    params.notifyFileTreeDirsFn({
+      executionRoot: params.executionRoot,
+      rootKey: targetRootKey,
+      relativeDirs,
+    });
+  else if (targetRootKey)
+    refreshWorkspaceFiles(targetRootKey, relativeDirs, false);
 }

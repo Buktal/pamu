@@ -343,7 +343,7 @@ struct RemovalTarget {
 
 impl ManagedWorktreeService {
     /// Removes a managed worktree through the synchronous removal gate, enforcing blockers
-    /// (creating, turns, interactions, terminals, unsaved buffers), dirty/locked/submodule confirmation,
+    /// (creating, turns, interactions, terminals), dirty/locked/submodule confirmation,
     /// and Windows NTFS junction-safe `.git`-last removal while always preserving the Git local branch.
     pub async fn remove(
         &self,

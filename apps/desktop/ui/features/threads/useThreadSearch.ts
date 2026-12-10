@@ -5,7 +5,6 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isTargetInsideCodeEditor } from "@/features/workspace-pane/file-editor";
 import { isImeComposing, useShortcut } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
@@ -139,13 +138,10 @@ export function useThreadSearch({
     }
   }, []);
 
-  // Registers scoped Mod+F shortcut while yielding to focused CodeMirror 6 editors.
+  // Registers the scoped Mod+F shortcut for thread search.
   useShortcut(
     "find-in-thread",
-    (event) => {
-      if (isTargetInsideCodeEditor(event.target)) {
-        return false;
-      }
+    () => {
       openSearch();
       return true;
     },

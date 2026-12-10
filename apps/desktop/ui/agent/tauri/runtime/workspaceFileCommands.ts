@@ -10,7 +10,6 @@ import {
   type WorkspaceDirectoryListing,
   type WorkspaceFilePreview,
   type WorkspaceFileSearchResponse,
-  type WorkspaceFileWriteResult,
   type WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import { isWorkspaceDirectoriesChangedEvent } from "../../eventGuards";
@@ -32,7 +31,6 @@ export type WorkspaceFileCommands = Pick<
   | "validateWorkspaceReferences"
   | "listWorkspaceDirectory"
   | "readWorkspaceFilePreview"
-  | "writeWorkspaceFile"
   | "watchWorkspaceDirectories"
   | "onWorkspaceDirectoriesChanged"
 >;
@@ -91,11 +89,6 @@ export function createWorkspaceFileCommands(
         workspaceId: params.workspaceId,
         relativePath: params.relativePath,
         worktreePath: params.worktreePath ?? null,
-      }),
-    // Atomically writes one UTF-8 text file (<= 2 MiB) inside a validated execution root with CAS revision validation.
-    writeWorkspaceFile: (request) =>
-      invoke<WorkspaceFileWriteResult>("agent_write_workspace_file", {
-        request,
       }),
     // Synchronizes non-recursive OS directory watches strictly for currently expanded execution-root directories.
     watchWorkspaceDirectories: async (params) => {

@@ -53,7 +53,6 @@ export {
   getRestoreBlockedReasonKey,
   getRestoreFileReasonKey,
   getSelectedConflictPaths,
-  getSelectedUnsavedPaths,
   groupCheckpointRestoreFiles,
   hasLaterRestorableCheckpoint,
   isConflictClassification,
@@ -67,8 +66,7 @@ export {
 export {
   type CheckpointWorkbenchSyncDeps,
   collectAffectedParentDirs,
-  collectDirtyPathsForExecutionRoot,
-  resolveEditorRootKeyForExecutionRoot,
+  resolvePreviewRootKeyForExecutionRoot,
   type SyncWorkbenchAfterCheckpointParams,
   syncWorkbenchAfterCheckpointMutation,
 } from "./checkpointWorkbenchSync";

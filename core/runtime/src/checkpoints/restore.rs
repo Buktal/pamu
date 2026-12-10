@@ -122,12 +122,7 @@ impl CheckpointService {
         }
 
         let plan = self
-            .build_restore_plan(
-                request.thread_id,
-                request.turn_id,
-                request.scope,
-                &request.unsaved_paths,
-            )
+            .build_restore_plan(request.thread_id, request.turn_id, request.scope)
             .await?;
         let ops = validate_and_build_ops(
             &plan,
@@ -401,10 +396,7 @@ fn validate_and_build_ops(
             CheckpointRestoreFileClassification::Unavailable => {
                 return Err(RuntimeError::Checkpoint(CheckpointError::Unavailable));
             }
-            CheckpointRestoreFileClassification::ExternalModified
-            | CheckpointRestoreFileClassification::UnsavedInEditor
-                if !allow_overwrite_conflicts =>
-            {
+            CheckpointRestoreFileClassification::ExternalModified if !allow_overwrite_conflicts => {
                 return Err(RuntimeError::Checkpoint(
                     CheckpointError::ConflictConfirmationRequired,
                 ));

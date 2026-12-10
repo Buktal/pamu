@@ -18,6 +18,7 @@ import {
   getExecutionRootFilePreviewSlice,
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
+  type WorkspaceFilePreviewTab,
 } from "./filePreviewStore";
 import { WorkspaceFilePreviewBody } from "./WorkspaceFilePreviewBody";
 import { WorkspaceFilePreviewHeader } from "./WorkspaceFilePreviewHeader";
@@ -60,14 +61,33 @@ function useCopyPreview(
   };
 }
 
-// Mounts one execution root's persistent tab strip and active read-only preview.
-export function WorkspaceFilePreviewPane({
+// Derives display controls from the current preview without storing redundant metadata.
+function describeActivePreview(
+  tab: WorkspaceFilePreviewTab,
+  classified: ReturnType<typeof classifyWorkspaceFilePreview> | null,
+) {
+  const segments = splitBreadcrumbSegments(tab.relativePath);
+  return {
+    segments,
+    fileName: segments[segments.length - 1],
+    content: classified && "content" in classified ? classified.content : null,
+    modeToggle:
+      (classified?.kind === "markdown" && !classified.truncated) ||
+      (classified?.kind === "svg" && classified.safeDataUrl !== null),
+    codeView:
+      classified?.kind === "code" ||
+      ((classified?.kind === "markdown" || classified?.kind === "svg") &&
+        tab.viewMode === "source"),
+  };
+}
+
+// Binds shared preview state and root-scoped path actions to local image dimensions.
+function usePreviewPaneModel({
   executionRoot,
   previewStore = useWorkspaceFilePreviewStore,
   onNotice,
   onError,
 }: WorkspaceFilePreviewPaneProps) {
-  const { t } = useTranslation();
   const byRoot = previewStore((state) => state.byRoot);
   const fileTreeCollapsed = previewStore((state) => state.fileTreeCollapsed);
   const actions = previewStore.getState();
@@ -76,7 +96,6 @@ export function WorkspaceFilePreviewPane({
   const activeTab = slice.tabs.find(
     (tab) => tab.relativePath === slice.activeTabPath,
   );
-  const activePath = activeTab?.relativePath ?? null;
   const preview =
     activeTab?.status.kind === "ready" ? activeTab.status.preview : null;
   const classified = useMemo(
@@ -87,7 +106,6 @@ export function WorkspaceFilePreviewPane({
     width: number;
     height: number;
   } | null>(null);
-  const copy = useCopyPreview(onNotice, onError);
   const paths = useWorkspacePathActions({ executionRoot, onNotice, onError });
   const toggleTree = () => actions.setFileTreeCollapsed(!fileTreeCollapsed);
 
@@ -96,40 +114,69 @@ export function WorkspaceFilePreviewPane({
     setImageDimensions(null);
   }, [preview, rootKey]);
 
-  if (!activeTab || !activePath) {
-    return (
-      <section
-        data-testid="workspace-file-preview-empty"
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
-      >
-        <header className="flex h-10 shrink-0 items-center border-b border-border-subtle px-2.5">
-          <FileTreeToggleButton
-            collapsed={fileTreeCollapsed}
-            onToggle={toggleTree}
-          />
-        </header>
-        <EmptyState
-          compact
-          icon={<FileCode2 className="size-4" />}
-          title={t("files.previewEmptyTitle")}
-          description={t("files.previewEmptyDescription")}
-          className="min-h-0 flex-1"
-        />
-      </section>
-    );
-  }
-  const segments = splitBreadcrumbSegments(activePath);
-  const fileName = segments[segments.length - 1];
-  const content =
-    classified && "content" in classified ? classified.content : null;
-  const modeToggle =
-    classified?.kind === "markdown" ||
-    (classified?.kind === "svg" && classified.safeDataUrl !== null);
-  const codeView =
-    classified?.kind === "code" ||
-    (modeToggle && activeTab.viewMode === "source");
-  const reveal = () => paths.revealPathInFileManager(activePath);
-  const open = () => paths.openPathExternal(activePath);
+  return {
+    rootKey,
+    slice,
+    actions,
+    classified,
+    fileTreeCollapsed,
+    toggleTree,
+    paths,
+    imageDimensions,
+    setImageDimensions,
+    onNotice,
+    onError,
+    active: activeTab
+      ? {
+          tab: activeTab,
+          display: describeActivePreview(activeTab, classified),
+        }
+      : null,
+  };
+}
+
+type PreviewPaneModel = ReturnType<typeof usePreviewPaneModel>;
+type ActivePreviewPaneModel = PreviewPaneModel & {
+  active: NonNullable<PreviewPaneModel["active"]>;
+};
+
+// Renders the empty preview selection with its file-tree control.
+function EmptyFilePreview({
+  collapsed,
+  onToggle,
+}: {
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <section
+      data-testid="workspace-file-preview-empty"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+    >
+      <header className="flex h-10 shrink-0 items-center border-b border-border-subtle px-2.5">
+        <FileTreeToggleButton collapsed={collapsed} onToggle={onToggle} />
+      </header>
+      <EmptyState
+        compact
+        icon={<FileCode2 className="size-4" />}
+        title={t("files.previewEmptyTitle")}
+        description={t("files.previewEmptyDescription")}
+        className="min-h-0 flex-1"
+      />
+    </section>
+  );
+}
+
+// Renders the active tab's read-only controls and body with file-scoped copy feedback.
+function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
+  const { t } = useTranslation();
+  const { tab, display } = model.active;
+  const { rootKey, actions, classified } = model;
+  const activePath = tab.relativePath;
+  const copy = useCopyPreview(model.onNotice, model.onError);
+  const reveal = () => model.paths.revealPathInFileManager(activePath);
+  const open = () => model.paths.openPathExternal(activePath);
 
   return (
     <section
@@ -138,22 +185,22 @@ export function WorkspaceFilePreviewPane({
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       <WorkspaceFileTabBar
-        tabs={slice.tabs}
+        tabs={model.slice.tabs}
         activeTabPath={activePath}
         onSelectTab={(path) => void actions.selectFileTab(rootKey, path)}
         onCloseTab={(path) => actions.closeFileTab(rootKey, path)}
       />
       <WorkspaceFilePreviewHeader
-        fileName={fileName}
-        segments={segments}
-        fileTreeCollapsed={fileTreeCollapsed}
-        onToggleFileTree={toggleTree}
+        fileName={display.fileName}
+        segments={display.segments}
+        fileTreeCollapsed={model.fileTreeCollapsed}
+        onToggleFileTree={model.toggleTree}
         highLineMode={classified?.kind === "code" && classified.highLineMode}
-        supportsModeToggle={modeToggle}
-        viewMode={activeTab.viewMode}
-        showingCodeView={codeView}
-        wrapLines={activeTab.wrapLines}
-        canCopyContent={content !== null}
+        supportsModeToggle={display.modeToggle}
+        viewMode={tab.viewMode}
+        showingCodeView={display.codeView}
+        wrapLines={tab.wrapLines}
+        canCopyContent={display.content !== null}
         copied={copy.copied}
         onViewModeChange={(mode) =>
           actions.setTabViewMode(rootKey, activePath, mode)
@@ -162,29 +209,42 @@ export function WorkspaceFilePreviewPane({
           actions.toggleTabWrapLines(rootKey, activePath)
         }
         onCopyContent={() => {
-          if (content !== null) void copy.copy(content);
+          if (display.content !== null) void copy.copy(display.content);
         }}
         onRevealInFileManager={reveal}
         onOpenExternal={open}
       />
       <WorkspaceFilePreviewBody
-        fileName={fileName}
-        loading={
-          activeTab.status.kind === "loading" ||
-          activeTab.status.kind === "evicted"
-        }
-        error={
-          activeTab.status.kind === "error" ? activeTab.status.error : null
-        }
+        fileName={display.fileName}
+        loading={tab.status.kind === "loading" || tab.status.kind === "evicted"}
+        error={tab.status.kind === "error" ? tab.status.error : null}
         classified={classified}
-        viewMode={activeTab.viewMode}
-        wrapLines={activeTab.wrapLines}
-        imageDimensions={imageDimensions}
-        onImageDimensionsChange={setImageDimensions}
+        viewMode={tab.viewMode}
+        wrapLines={tab.wrapLines}
+        imageDimensions={model.imageDimensions}
+        onImageDimensionsChange={model.setImageDimensions}
         onRevealInFileManager={reveal}
         onOpenExternal={open}
         onRetry={() => void actions.refreshExecutionRoot(rootKey, [activePath])}
       />
     </section>
+  );
+}
+
+// Mounts one execution root's persistent tab strip and active read-only preview.
+export function WorkspaceFilePreviewPane(props: WorkspaceFilePreviewPaneProps) {
+  const model = usePreviewPaneModel(props);
+  if (!model.active)
+    return (
+      <EmptyFilePreview
+        collapsed={model.fileTreeCollapsed}
+        onToggle={model.toggleTree}
+      />
+    );
+  return (
+    <ActiveFilePreview
+      key={`${model.rootKey}:${model.active.tab.relativePath}`}
+      model={{ ...model, active: model.active }}
+    />
   );
 }

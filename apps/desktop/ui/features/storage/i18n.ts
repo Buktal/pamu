@@ -170,10 +170,9 @@ export const storageLocale = defineLocaleBundle({
         "此操作绝不会删除任何用户工作区目录、受管 Worktree、外部 CLI 程序或外部登录凭据（如 ~/.claude、~/.codex 等）。",
       wizardWorktreesPathLabel:
         "受保护的受管 Worktree 目录（将保留由您自行处理）：{{path}}",
-      pendingWorkWarningTitle:
-        "当前存在 {{count}} 项正在进行的任务或未保存内容",
+      pendingWorkWarningTitle: "当前存在 {{count}} 项正在进行的任务",
       pendingWorkWarningBody:
-        "继续执行将触发完整退出屏障，停止运行中的轮次、终端、Git 写入、MCP 调用或安装任务，未保存的编辑缓冲不会被自动保存。请先保存重要文件，或点击取消返回工作区。",
+        "继续执行将触发完整退出屏障，停止运行中的轮次、终端、Git 写入、MCP 调用或安装任务。点击取消可返回工作区。",
       wizardProceedAction: "下一步：确认清理",
       wizardFinalConfirmTitle: "最终确认：立即执行本地数据清理？",
       wizardFinalConfirmDescription:
@@ -361,10 +360,9 @@ export const storageLocale = defineLocaleBundle({
         "This never deletes user workspaces, Managed Worktrees, external CLI binaries, or external CLI credentials (~/.claude, ~/.codex, etc.).",
       wizardWorktreesPathLabel:
         "Protected Managed Worktrees path (preserved for you to manage): {{path}}",
-      pendingWorkWarningTitle:
-        "{{count}} active task(s) or unsaved item(s) in progress",
+      pendingWorkWarningTitle: "{{count}} active task(s) in progress",
       pendingWorkWarningBody:
-        "Continuing runs the full exit barrier, stopping active turns, terminals, Git writes, MCP calls, or installer tasks. Unsaved editor buffers will not be auto-saved. Cancel to finish saving first, or confirm to stop and proceed.",
+        "Continuing runs the full exit barrier, stopping active turns, terminals, Git writes, MCP calls, or installer tasks. Cancel to return to the workspace.",
       wizardProceedAction: "Next: Confirm cleanup",
       wizardFinalConfirmTitle: "Final confirmation: clean selected local data?",
       wizardFinalConfirmDescription:

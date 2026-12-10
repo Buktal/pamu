@@ -12,7 +12,6 @@ import {
   ExternalLink,
   RefreshCw,
   RotateCcw,
-  Save,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
@@ -50,17 +49,13 @@ import {
 export interface UpdateStatusDialogBodyProps {
   state: DesktopUpdateState;
   actionPending: boolean;
-  savingUnsaved?: boolean;
   pendingInstallConfirmation: PendingUpdateInstallConfirmation | null;
   onClose: () => void;
   onCheckForUpdates: () => void;
   onDownloadUpdate: () => void;
   onRequestInstall: () => void;
   onConfirmInstall: () => void;
-  onSaveAllAndConfirmInstall?: () => void;
-  onDiscardAndConfirmInstall?: () => void;
   onCancelConfirmation: () => void;
-  onReturnToEditing?: () => void;
   onOpenExternalUrl: (url: string) => void;
   onReportUpdateError: () => void;
 }
@@ -84,7 +79,6 @@ function UpdateDialogExitConfirmSection({
   const activeLocalGitWrites = confirmation.summary.activeLocalGitWrites ?? [];
   const activeMcpToolCalls = confirmation.summary.activeMcpToolCalls ?? [];
   const activeInstallerTasks = confirmation.summary.activeInstallerTasks ?? [];
-  const unsavedFiles = confirmation.summary.unsavedFiles;
   const hasDetailedItems =
     activeTurns.length > 0 ||
     pendingInteractions.length > 0 ||
@@ -95,8 +89,7 @@ function UpdateDialogExitConfirmSection({
     activeTerminals.length > 0 ||
     activeLocalGitWrites.length > 0 ||
     activeMcpToolCalls.length > 0 ||
-    activeInstallerTasks.length > 0 ||
-    unsavedFiles.length > 0;
+    activeInstallerTasks.length > 0;
 
   return (
     <div
@@ -108,18 +101,10 @@ function UpdateDialogExitConfirmSection({
           tone="warning"
           icon={<AlertTriangle />}
           className="rounded-xl px-3.5 py-2.5"
-          description={
-            confirmation.unsavedFiles > 0
-              ? t("updater.unsavedConfirmSummary", {
-                  turns: confirmation.activeTurns,
-                  approvals: confirmation.pendingApprovals,
-                  unsaved: confirmation.unsavedFiles,
-                })
-              : t("updater.confirmActiveSummary", {
-                  turns: confirmation.activeTurns,
-                  approvals: confirmation.pendingApprovals,
-                })
-          }
+          description={t("updater.confirmActiveSummary", {
+            turns: confirmation.activeTurns,
+            approvals: confirmation.pendingApprovals,
+          })}
         />
       )}
       <ExitPendingWorkSummary
@@ -133,7 +118,6 @@ function UpdateDialogExitConfirmSection({
         activeLocalGitWrites={activeLocalGitWrites}
         activeMcpToolCalls={activeMcpToolCalls}
         activeInstallerTasks={activeInstallerTasks}
-        unsavedFiles={unsavedFiles}
       />
     </div>
   );
@@ -228,16 +212,12 @@ function UpdateDialogPrimaryAction({
 function UpdateDialogFooter({
   viewModel,
   actionPending,
-  savingUnsaved = false,
   onClose,
   onCheckForUpdates,
   onDownloadUpdate,
   onRequestInstall,
   onConfirmInstall,
-  onSaveAllAndConfirmInstall,
-  onDiscardAndConfirmInstall,
   onCancelConfirmation,
-  onReturnToEditing,
   onOpenExternalUrl,
 }: Omit<
   UpdateStatusDialogBodyProps,
@@ -246,55 +226,6 @@ function UpdateDialogFooter({
   viewModel: UpdateDialogViewModel;
 }) {
   const { t } = useTranslation();
-
-  if (viewModel.footerMode === "confirm_unsaved") {
-    return (
-      <DialogFooter className="flex-wrap gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          data-testid="update-unsaved-return-button"
-          disabled={actionPending}
-          onClick={onReturnToEditing ?? onCancelConfirmation}
-        >
-          {t("updater.unsavedReturnAction")}
-        </Button>
-        <Button
-          type="button"
-          variant="destructive-outline"
-          data-testid="update-unsaved-discard-button"
-          disabled={actionPending}
-          onClick={onDiscardAndConfirmInstall ?? onConfirmInstall}
-        >
-          {t("updater.unsavedDiscardAndRestartAction")}
-        </Button>
-        <Button
-          type="button"
-          variant="default"
-          data-testid="update-unsaved-save-button"
-          disabled={actionPending}
-          onClick={onSaveAllAndConfirmInstall ?? onConfirmInstall}
-        >
-          {savingUnsaved ? (
-            <>
-              <Spinner className="size-3.5" />
-              <span>{t("updater.unsavedSavingAction")}</span>
-            </>
-          ) : actionPending ? (
-            <>
-              <Spinner className="size-3.5" />
-              <span>{t("updater.unsavedSaveAndRestartAction")}</span>
-            </>
-          ) : (
-            <>
-              <Save data-icon="inline-start" />
-              <span>{t("updater.unsavedSaveAndRestartAction")}</span>
-            </>
-          )}
-        </Button>
-      </DialogFooter>
-    );
-  }
 
   if (viewModel.footerMode === "confirm_active_work") {
     return (
@@ -486,13 +417,12 @@ function UpdateDialogMainContent({
 
 // Pure dialog content tree shared between the mounted portal dialog and static-markup tests.
 export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
-  const { state, pendingInstallConfirmation, savingUnsaved = false } = props;
+  const { state, pendingInstallConfirmation } = props;
   const { t } = useTranslation();
   const packagingLabel = formatPackagingKindLabel(state.packagingKind, t);
   const viewModel = deriveUpdateDialogViewModel({
     state,
     pendingInstallConfirmation,
-    savingUnsaved,
   });
 
   return (
@@ -527,16 +457,12 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
       <UpdateDialogFooter
         viewModel={viewModel}
         actionPending={props.actionPending}
-        savingUnsaved={savingUnsaved}
         onClose={props.onClose}
         onCheckForUpdates={props.onCheckForUpdates}
         onDownloadUpdate={props.onDownloadUpdate}
         onRequestInstall={props.onRequestInstall}
         onConfirmInstall={props.onConfirmInstall}
-        onSaveAllAndConfirmInstall={props.onSaveAllAndConfirmInstall}
-        onDiscardAndConfirmInstall={props.onDiscardAndConfirmInstall}
         onCancelConfirmation={props.onCancelConfirmation}
-        onReturnToEditing={props.onReturnToEditing}
         onOpenExternalUrl={props.onOpenExternalUrl}
       />
     </>
@@ -548,7 +474,6 @@ export function UpdateStatusDialog() {
   const state = useUpdaterStore((store) => store.state);
   const open = useUpdaterStore((store) => store.dialogOpen);
   const actionPending = useUpdaterStore((store) => store.actionPending);
-  const savingUnsaved = useUpdaterStore((store) => store.savingUnsaved);
   const pendingInstallConfirmation = useUpdaterStore(
     (store) => store.pendingInstallConfirmation,
   );
@@ -558,21 +483,13 @@ export function UpdateStatusDialog() {
   const installUpdateAndRestart = useUpdaterStore(
     (store) => store.installUpdateAndRestart,
   );
-  const saveAllAndInstallUpdate = useUpdaterStore(
-    (store) => store.saveAllAndInstallUpdate,
-  );
-  const discardUnsavedAndInstallUpdate = useUpdaterStore(
-    (store) => store.discardUnsavedAndInstallUpdate,
-  );
   const clearPendingInstallConfirmation = useUpdaterStore(
     (store) => store.clearPendingInstallConfirmation,
   );
-  const returnToEditing = useUpdaterStore((store) => store.returnToEditing);
 
   const viewModel = deriveUpdateDialogViewModel({
     state,
     pendingInstallConfirmation,
-    savingUnsaved,
   });
 
   return (
@@ -584,19 +501,13 @@ export function UpdateStatusDialog() {
         <UpdateStatusDialogBody
           state={state}
           actionPending={actionPending}
-          savingUnsaved={savingUnsaved}
           pendingInstallConfirmation={pendingInstallConfirmation}
           onClose={() => setDialogOpen(false)}
           onCheckForUpdates={() => void checkForUpdates()}
           onDownloadUpdate={() => void downloadUpdate()}
           onRequestInstall={() => void installUpdateAndRestart(false)}
           onConfirmInstall={() => void installUpdateAndRestart(true)}
-          onSaveAllAndConfirmInstall={() => void saveAllAndInstallUpdate()}
-          onDiscardAndConfirmInstall={() =>
-            void discardUnsavedAndInstallUpdate()
-          }
           onCancelConfirmation={clearPendingInstallConfirmation}
-          onReturnToEditing={returnToEditing}
           onOpenExternalUrl={(url) => void openExternalUrl(url)}
           onReportUpdateError={() =>
             openBugReport({

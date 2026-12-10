@@ -29,7 +29,6 @@ export const TERMINAL_MIN_COLS = 2;
 export const TERMINAL_MIN_ROWS = 1;
 export const WORKSPACE_DIR_MAX_ENTRIES = 2000;
 export const WORKSPACE_PREVIEW_MAX_BYTES = 8388608;
-export const WORKSPACE_EDIT_MAX_BYTES = 2097152;
 export const MAX_WATCHED_DIRS = 64;
 export const MAX_MANAGED_WORKTREES_PER_WORKSPACE = 16;
 export const MAX_MANAGED_WORKTREES_GLOBAL = 64;
@@ -52,7 +51,6 @@ export const PR_CACHE_MAX_ENTRIES = 128;
 export const PR_CACHE_TTL_MS = 60000;
 export const DIAGNOSTIC_BUNDLE_MAX_BYTES = 10485760;
 export const DIAGNOSTIC_BUNDLE_PREVIEW_MAX_EXCERPT_BYTES = 32768;
-export const MAX_UNSAVED_EXIT_BUFFERS = 128;
 export const AUTO_UPDATE_STARTUP_DELAY_MS = 15000;
 export const CONTEXT_HANDOFF_MAX_TOKENS = 16000;
 export const CONTEXT_HANDOFF_MAX_BYTES = 65536;
@@ -190,7 +188,6 @@ export const COMMAND_FAILURE_CODES = [
   "workspace_path_not_directory",
   "workspace_path_not_file",
   "workspace_entry_unreadable",
-  "workspace_file_too_large",
   "git_write_lease_busy",
   "git_unavailable",
   "git_not_repository",

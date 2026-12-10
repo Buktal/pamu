@@ -24,7 +24,6 @@ export type AppLifecycleCommands = Pick<
   | "requestAppExit"
   | "cancelAppExit"
   | "confirmAppExit"
-  | "syncUnsavedBuffers"
   | "subscribeExitPrompt"
   | "subscribeExitSettling"
   | "reportUiFailure"
@@ -52,10 +51,6 @@ export function createAppLifecycleCommands(
     // Confirms desktop exit and begins bounded 15-second settlement and child process reclamation.
     confirmAppExit: async () => {
       await invoke("shell_confirm_exit");
-    },
-    // Synchronizes the main window's bounded list of unsaved editor buffers into the host exit and update barriers.
-    syncUnsavedBuffers: async (files) => {
-      await invoke("shell_sync_unsaved_buffers", { files });
     },
     // Subscribes to host exit confirmation prompts carrying active turns and pending interactions.
     subscribeExitPrompt: (onPrompt) =>

@@ -2,19 +2,13 @@
 //! child process tree reclamation, and startup recovery reporting.
 
 use std::{
-    collections::HashSet,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU8, Ordering},
     time::Duration,
 };
 
 pub use pamu_agent_runtime::host_contracts::{EXIT_PROMPT_EVENT, EXIT_SETTLING_EVENT};
 use pamu_agent_runtime::{
-    AgentRuntime, MAX_UNSAVED_EXIT_BUFFERS, diagnostics,
-    diagnostics::stage,
-    model::{ActiveInstallerTaskSummary, RuntimeExitSummary, UnsavedFileBufferSummary},
+    AgentRuntime, diagnostics, diagnostics::stage, model::RuntimeExitSummary,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -41,13 +35,7 @@ const PHASE_SHUTTING_DOWN: u8 = 2;
 const PHASE_INSTALLING_UPDATE: u8 = 3;
 const PHASE_READY_TO_EXIT: u8 = 4;
 
-/// Maximum UTF-8 character count retained per synced unsaved relative path.
-const MAX_UNSAVED_PATH_CHARS: usize = 1_024;
-
-/// Maximum UTF-8 character count retained per synced workspace display name.
-const MAX_UNSAVED_WORKSPACE_NAME_CHARS: usize = 256;
-
-/// Decision produced when evaluating a desktop exit request against runtime and editor state.
+/// Decision produced when evaluating a desktop exit request against runtime task state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExitRequestDecision {
     AlreadyShuttingDown,
@@ -78,164 +66,18 @@ pub fn classify_window_close(is_macos: bool, is_fullscreen: bool) -> WindowClose
     }
 }
 
-/// Owns the single-transition desktop exit state machine and bounded unsaved editor buffer registry
+/// Owns the single-transition desktop exit state machine for runtime and host task settlement
 /// shared across window, menu, updater, and IPC handlers.
 #[derive(Default)]
 pub struct ExitCoordinator {
     phase: AtomicU8,
     host_settled: AtomicBool,
-    unsaved_files: Mutex<Vec<UnsavedFileBufferSummary>>,
     shutdown_token: CancellationToken,
     background_tasks: TaskTracker,
 }
 
-/// Normalizes an optional execution root key or worktree path into a deterministic deduplication key.
-/// Empty string represents the workspace's main directory.
-fn normalize_execution_root_dedup_key(
-    execution_root_key: Option<&str>,
-    worktree_path: Option<&str>,
-) -> String {
-    let source = execution_root_key
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .or_else(|| {
-            worktree_path
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-        });
-    let Some(raw) = source else {
-        return String::new();
-    };
-    let unified = raw.replace('\\', "/");
-    let stripped = unified.trim_end_matches('/');
-    #[cfg(windows)]
-    {
-        stripped.to_lowercase()
-    }
-    #[cfg(not(windows))]
-    {
-        stripped.to_string()
-    }
-}
-
 impl ExitCoordinator {
-    /// Replaces the bounded list of unsaved editor buffers registered by the main window.
-    /// Deduplicates by `(workspace_id, execution_root_key, relative_path)` so identical relative paths
-    /// across distinct worktrees of the same workspace never overwrite each other, and caps total
-    /// entries at `MAX_UNSAVED_EXIT_BUFFERS`.
-    pub fn set_unsaved_files(&self, files: Vec<UnsavedFileBufferSummary>) {
-        let mut seen = HashSet::new();
-        let mut bounded = Vec::with_capacity(files.len().min(MAX_UNSAVED_EXIT_BUFFERS));
-        for mut item in files {
-            let trimmed_path = item.relative_path.trim().replace('\\', "/");
-            if trimmed_path.is_empty() {
-                continue;
-            }
-            let clean_path: String = trimmed_path.chars().take(MAX_UNSAVED_PATH_CHARS).collect();
-            item.worktree_path = item
-                .worktree_path
-                .map(|wt| {
-                    wt.trim()
-                        .chars()
-                        .take(MAX_UNSAVED_PATH_CHARS)
-                        .collect::<String>()
-                })
-                .filter(|wt| !wt.is_empty());
-            let clean_root_key = normalize_execution_root_dedup_key(
-                item.execution_root_key.as_deref(),
-                item.worktree_path.as_deref(),
-            );
-            if !seen.insert((
-                item.workspace_id,
-                clean_root_key.clone(),
-                clean_path.clone(),
-            )) {
-                continue;
-            }
-            item.execution_root_key = (!clean_root_key.is_empty()).then_some(clean_root_key);
-            item.relative_path = clean_path;
-            item.workspace_name = item
-                .workspace_name
-                .map(|name| {
-                    name.trim()
-                        .chars()
-                        .take(MAX_UNSAVED_WORKSPACE_NAME_CHARS)
-                        .collect::<String>()
-                })
-                .filter(|name| !name.is_empty());
-            bounded.push(item);
-            if bounded.len() >= MAX_UNSAVED_EXIT_BUFFERS {
-                break;
-            }
-        }
-        let mut guard = self
-            .unsaved_files
-            .lock()
-            .expect("unsaved files lock poisoned");
-        *guard = bounded;
-    }
-
-    /// Returns a cloned snapshot of currently registered unsaved editor buffers.
-    pub fn unsaved_files(&self) -> Vec<UnsavedFileBufferSummary> {
-        self.unsaved_files
-            .lock()
-            .expect("unsaved files lock poisoned")
-            .clone()
-    }
-
-    /// Returns registered unsaved editor buffers scoped to `(workspace_id, execution_root_key)`
-    /// (passing an empty `execution_root_key` matches the workspace main directory).
-    pub fn unsaved_files_for_execution_root(
-        &self,
-        workspace_id: uuid::Uuid,
-        execution_root_key: &str,
-    ) -> Vec<UnsavedFileBufferSummary> {
-        let wanted = normalize_execution_root_dedup_key(Some(execution_root_key), None);
-        self.unsaved_files
-            .lock()
-            .expect("unsaved files lock poisoned")
-            .iter()
-            .filter(|item| {
-                item.workspace_id == workspace_id
-                    && normalize_execution_root_dedup_key(
-                        item.execution_root_key.as_deref(),
-                        item.worktree_path.as_deref(),
-                    ) == wanted
-            })
-            .cloned()
-            .collect()
-    }
-
-    /// Returns whether any unsaved editor buffer is currently registered for `(workspace_id, execution_root_key)`.
-    #[allow(dead_code)]
-    pub fn has_unsaved_files_for_execution_root(
-        &self,
-        workspace_id: uuid::Uuid,
-        execution_root_key: &str,
-    ) -> bool {
-        !self
-            .unsaved_files_for_execution_root(workspace_id, execution_root_key)
-            .is_empty()
-    }
-
-    /// Merges the main window's registered unsaved editor buffers into a runtime exit summary.
-    pub fn merge_exit_summary(&self, mut summary: RuntimeExitSummary) -> RuntimeExitSummary {
-        summary.unsaved_files = self.unsaved_files();
-        summary
-    }
-
-    /// Merges unsaved editor buffers and host-managed active installer tasks into a runtime exit summary.
-    pub fn merge_host_exit_summary(
-        &self,
-        mut summary: RuntimeExitSummary,
-        active_installer_tasks: Vec<ActiveInstallerTaskSummary>,
-    ) -> RuntimeExitSummary {
-        summary.unsaved_files = self.unsaved_files();
-        summary.active_installer_tasks = active_installer_tasks;
-        summary
-    }
-
-    /// Evaluates an exit request against runtime active work plus registered unsaved editor buffers,
+    /// Evaluates an exit request against runtime active work,
     /// transitioning `IDLE -> PROMPTING` when confirmation is required.
     pub fn evaluate_exit_request(
         &self,
@@ -245,7 +87,7 @@ impl ExitCoordinator {
         if self.is_shutting_down() {
             return ExitRequestDecision::AlreadyShuttingDown;
         }
-        let summary = self.merge_exit_summary(runtime_summary);
+        let summary = runtime_summary;
         if !summary.has_pending_work() || !ui_ready {
             return ExitRequestDecision::ShutdownImmediately;
         }

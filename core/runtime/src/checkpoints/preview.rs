@@ -55,12 +55,7 @@ impl CheckpointService {
     ) -> Result<CheckpointRestorePreview, RuntimeError> {
         let thread = self.inner.runtime.thread_record(request.thread_id).await?;
         let plan = self
-            .build_restore_plan(
-                request.thread_id,
-                request.turn_id,
-                request.scope,
-                &request.unsaved_paths,
-            )
+            .build_restore_plan(request.thread_id, request.turn_id, request.scope)
             .await?;
 
         let blocked_reason = self
@@ -69,7 +64,6 @@ impl CheckpointService {
 
         let mut safe_count = 0u32;
         let mut external_modified_count = 0u32;
-        let mut unsaved_in_editor_count = 0u32;
         let mut unavailable_count = 0u32;
 
         let files: Vec<CheckpointRestorePreviewFile> = plan
@@ -80,9 +74,6 @@ impl CheckpointService {
                     CheckpointRestoreFileClassification::Safe => safe_count += 1,
                     CheckpointRestoreFileClassification::ExternalModified => {
                         external_modified_count += 1
-                    }
-                    CheckpointRestoreFileClassification::UnsavedInEditor => {
-                        unsaved_in_editor_count += 1
                     }
                     CheckpointRestoreFileClassification::Unavailable => unavailable_count += 1,
                 }
@@ -110,7 +101,6 @@ impl CheckpointService {
             files,
             safe_count,
             external_modified_count,
-            unsaved_in_editor_count,
             unavailable_count,
             can_apply: blocked_reason.is_none(),
             blocked_reason,
@@ -301,9 +291,7 @@ impl CheckpointService {
         requested_path: Option<&str>,
         max_bytes: usize,
     ) -> Result<BoundedDiffOutput, RuntimeError> {
-        let plan = self
-            .build_restore_plan(thread_id, turn_id, scope, &[])
-            .await?;
+        let plan = self.build_restore_plan(thread_id, turn_id, scope).await?;
         if plan.checkpoint_ref_missing || !plan.repo_root.is_dir() {
             return Err(RuntimeError::Checkpoint(CheckpointError::Unavailable));
         }
@@ -345,13 +333,12 @@ impl CheckpointService {
         .await
     }
 
-    /// Resolves scope checkpoints, aggregates paths, and classifies every file against live disk & unsaved buffers.
+    /// Resolves scope checkpoints, aggregates paths, and classifies every file against live disk state.
     pub(super) async fn build_restore_plan(
         &self,
         thread_id: Uuid,
         turn_id: Uuid,
         scope: CheckpointRestoreScope,
-        unsaved_paths: &[String],
     ) -> Result<ComputedRestorePlan, RuntimeError> {
         let target = self
             .inner
@@ -395,21 +382,12 @@ impl CheckpointService {
 
         let cli = Arc::clone(&self.inner.cli);
         let timeout = self.inner.policy.git_op_timeout;
-        let exec_path = PathBuf::from(&execution_root);
-        let unsaved_owned: Vec<String> = unsaved_paths.to_vec();
         let checkpoints_clone = included_checkpoints.clone();
         let repo_clone = repo_root.clone();
 
         let classified = self
             .run_blocking("checkpoint preview classification failed", move || {
-                classify_scope_entries(
-                    &cli,
-                    &repo_clone,
-                    &exec_path,
-                    &checkpoints_clone,
-                    &unsaved_owned,
-                    timeout,
-                )
+                classify_scope_entries(&cli, &repo_clone, &checkpoints_clone, timeout)
             })
             .await?;
 

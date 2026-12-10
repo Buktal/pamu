@@ -80,19 +80,6 @@ export const updaterLocale = defineLocaleBundle({
         "当前共有 {{turns}} 个活跃会话轮次、{{approvals}} 条待处理交互请求。",
       confirmBackAction: "返回",
       confirmRestartAction: "确认重启并安装",
-      unsavedDialogTitleOnly: "有未保存的文件修改，确认重启安装更新？",
-      unsavedDialogDescriptionOnly:
-        "重启安装更新前可先保存全部未保存文件，或放弃未保存修改直接重启安装。",
-      unsavedDialogTitleWithWork:
-        "仍有在途轮次与未保存文件，确认重启安装更新？",
-      unsavedDialogDescriptionWithWork:
-        "可先保存全部未保存文件后再安全停止在途轮次并安装更新，或放弃未保存修改直接重启安装。",
-      unsavedReturnAction: "返回编辑",
-      unsavedDiscardAndRestartAction: "放弃未保存修改并重启安装",
-      unsavedSaveAndRestartAction: "全部保存并重启安装",
-      unsavedSavingAction: "正在保存…",
-      unsavedConfirmSummary:
-        "当前共有 {{turns}} 个在途轮次、{{approvals}} 条待处理交互请求与 {{unsaved}} 个未保存文件。",
     },
   },
   "en-US": {
@@ -175,19 +162,6 @@ export const updaterLocale = defineLocaleBundle({
         "{{turns}} active session turn(s) and {{approvals}} pending request(s) are still open.",
       confirmBackAction: "Back",
       confirmRestartAction: "Confirm restart & install",
-      unsavedDialogTitleOnly:
-        "Unsaved file changes before restarting for update",
-      unsavedDialogDescriptionOnly:
-        "Save all unsaved files before restarting to install the update, or discard your unsaved changes and restart.",
-      unsavedDialogTitleWithWork: "Active work and unsaved files before update",
-      unsavedDialogDescriptionWithWork:
-        "Save all unsaved files before settling active sessions and installing the update, or discard unsaved changes and restart.",
-      unsavedReturnAction: "Return to editing",
-      unsavedDiscardAndRestartAction: "Discard & restart",
-      unsavedSaveAndRestartAction: "Save all & restart",
-      unsavedSavingAction: "Saving…",
-      unsavedConfirmSummary:
-        "{{turns}} active session turn(s), {{approvals}} pending request(s), and {{unsaved}} unsaved file(s) remain open.",
     },
   },
 });

@@ -1,11 +1,10 @@
 //! Sibling `WorkspaceFilesService` handle owning workspace `@` file search, reference validation,
-//! lazy directory listing, 8 MiB read-only previews, 2 MiB CAS atomic writes, controlled path
+//! lazy directory listing, 8 MiB read-only previews, controlled path
 //! resolution, and non-recursive expanded-directory watching without coupling to `AgentRuntime`.
 
 use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex as StdMutex, Weak},
+    path::PathBuf,
+    sync::{Arc, Mutex as StdMutex},
 };
 
 use pamu_provider_api::WorkspaceReference;
@@ -13,26 +12,23 @@ use tokio::sync::broadcast;
 
 use crate::{
     RuntimeError,
-    workspace::{ExecutionRoot, WorkspaceRoots, normalize_identity_key},
+    workspace::{ExecutionRoot, WorkspaceRoots},
 };
 
 use super::{
     WORKSPACE_DIR_EVENT_CAPACITY, WorkspaceDirectoryWatcher, WorkspaceFileIndexCache,
-    list_workspace_directory, parse_safe_relative_path, read_workspace_file_preview,
-    resolve_workspace_entry,
+    list_workspace_directory, read_workspace_file_preview, resolve_workspace_entry,
     types::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryListing, WorkspaceFilePreview,
-        WorkspaceFileSearchResponse, WorkspaceFileWriteResult, WorkspaceReferenceValidation,
-        WriteWorkspaceFileRequest,
+        WorkspaceFileSearchResponse, WorkspaceReferenceValidation,
     },
-    validate_workspace_references, write_workspace_file,
+    validate_workspace_references,
 };
 
-/// Shared interior state of `WorkspaceFilesService` holding caches, per-file CAS locks, and watcher.
+/// Shared state for workspace search caching and directory notifications.
 struct WorkspaceFilesInner {
     workspace_roots: WorkspaceRoots,
     index: Arc<StdMutex<WorkspaceFileIndexCache>>,
-    file_locks: Arc<StdMutex<HashMap<String, Weak<StdMutex<()>>>>>,
     dir_events: broadcast::Sender<WorkspaceDirectoriesChangedEvent>,
     dir_watcher: Arc<StdMutex<WorkspaceDirectoryWatcher>>,
 }
@@ -42,7 +38,7 @@ fn task_failed(task: &'static str) -> RuntimeError {
     RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(task)))
 }
 
-/// Host-independent sibling service owning local workspace file browsing, editing, search, and watches.
+/// Owns local workspace file browsing, search, and directory notifications.
 #[derive(Clone)]
 pub struct WorkspaceFilesService {
     inner: Arc<WorkspaceFilesInner>,
@@ -59,7 +55,6 @@ impl WorkspaceFilesService {
             inner: Arc::new(WorkspaceFilesInner {
                 workspace_roots,
                 index: Arc::new(StdMutex::new(WorkspaceFileIndexCache::default())),
-                file_locks: Arc::new(StdMutex::new(HashMap::new())),
                 dir_events,
                 dir_watcher,
             }),
@@ -70,10 +65,8 @@ impl WorkspaceFilesService {
     pub(crate) fn weak_shutdown_callback(&self) -> impl Fn() + Send + Sync + 'static {
         let weak = Arc::downgrade(&self.inner);
         move || {
-            if let Some(inner) = weak.upgrade()
-                && let Ok(mut watcher) = inner.dir_watcher.lock()
-            {
-                watcher.clear();
+            if let Some(inner) = weak.upgrade() {
+                inner.dir_watcher.lock().expect("lock poisoned").clear();
             }
         }
     }
@@ -179,30 +172,6 @@ impl WorkspaceFilesService {
         .map_err(|_| task_failed("workspace file preview task failed"))?
     }
 
-    /// Atomically writes one UTF-8 text file inside a validated `ExecutionRoot` under the unified
-    /// path boundary and single-file optimistic locking (CAS), without acquiring the workspace write lease.
-    pub async fn write_file(
-        &self,
-        request: WriteWorkspaceFileRequest,
-    ) -> Result<WorkspaceFileWriteResult, RuntimeError> {
-        let resolved = self
-            .inner
-            .workspace_roots
-            .resolve_execution_root_for_write(ExecutionRoot::new(
-                request.workspace_id,
-                request.worktree_path.clone(),
-            ))
-            .await?;
-        let execution_root = resolved.execution_path;
-        let file_lock = self.acquire_file_lock(&execution_root, &request.relative_path);
-        tokio::task::spawn_blocking(move || {
-            let _guard = file_lock.lock().expect("lock poisoned");
-            write_workspace_file(&execution_root, &request)
-        })
-        .await
-        .map_err(|_| task_failed("workspace file write task failed"))?
-    }
-
     /// Resolves an entry inside a validated `ExecutionRoot` to its canonical host path under the
     /// unified path boundary for controlled OS default-app open and file-manager reveal operations.
     pub async fn resolve_entry_path(
@@ -259,24 +228,10 @@ impl WorkspaceFilesService {
 
     /// Immediately clears all active OS directory watches.
     pub fn clear_watches(&self) {
-        if let Ok(mut watcher) = self.inner.dir_watcher.lock() {
-            watcher.clear();
-        }
-    }
-
-    /// Obtains a weak-referenced per-file mutex serializing concurrent in-process CAS writes on the same path.
-    fn acquire_file_lock(&self, workspace_root: &Path, relative_path: &str) -> Arc<StdMutex<()>> {
-        let normalized_path = parse_safe_relative_path(relative_path)
-            .map(|clean| workspace_root.join(clean))
-            .unwrap_or_else(|| workspace_root.join(relative_path.trim().replace('\\', "/")));
-        let key = normalize_identity_key(&normalized_path.to_string_lossy());
-        let mut table = self.inner.file_locks.lock().expect("lock poisoned");
-        table.retain(|_, weak| weak.strong_count() > 0);
-        if let Some(existing) = table.get(&key).and_then(Weak::upgrade) {
-            return existing;
-        }
-        let created = Arc::new(StdMutex::new(()));
-        table.insert(key, Arc::downgrade(&created));
-        created
+        self.inner
+            .dir_watcher
+            .lock()
+            .expect("lock poisoned")
+            .clear();
     }
 }

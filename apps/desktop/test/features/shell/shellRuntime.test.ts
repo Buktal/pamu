@@ -15,7 +15,6 @@ import {
 } from "@/features/shell/lifecycle/shellRuntime";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { useUpdaterStore } from "@/features/updater/updaterStore";
-import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard/unsavedGuardStore";
 import i18n, { extractErrorMessage } from "@/i18n";
 import { createShortcutRegistry } from "@/lib/shortcuts";
 import {
@@ -60,7 +59,6 @@ afterEach(() => {
   resetTestTransports();
   resetUpdaterStoreForTesting();
   useDialogStore.getState().reset();
-  useUnsavedGuardStore.getState().resetForTests();
   useTerminalStore.getState().resetForTests();
   gitWorkflowStore.setState({
     createBranchOpen: false,
@@ -72,7 +70,6 @@ afterEach(() => {
   useLifecycleStore.setState({
     exitPrompt: null,
     exitSettling: false,
-    exitSaving: false,
   });
   useNavigationStore.setState({
     activeView: "home",
@@ -189,7 +186,7 @@ describe("registerGlobalShellShortcuts", () => {
 });
 
 describe("registerShellModalPredicates & subscribeHostMenuActions", () => {
-  test("observes updater, exit, unsaved-guard, and git-workflow modals via isBlockingModalOpen", () => {
+  test("observes updater, exit, and git-workflow modals via isBlockingModalOpen", () => {
     const dispose = registerShellModalPredicates();
     try {
       expect(isBlockingModalOpen()).toBe(false);
@@ -203,9 +200,16 @@ describe("registerShellModalPredicates & subscribeHostMenuActions", () => {
         shuttingDown: false,
         activeTurns: [],
         pendingInteractions: [],
-        unsavedFiles: [],
         activeGitDeliveries: [],
         activeCompactions: [],
+
+        activeWorktreeCreations: [],
+        activeCheckpointRestores: [],
+        activeTerminals: [],
+        activeLocalGitWrites: [],
+        activeMcpToolCalls: [],
+        activeInstallerTasks: [],
+        activeMcpServers: 0,
       });
       expect(isBlockingModalOpen()).toBe(true);
       useLifecycleStore.setState({ exitPrompt: null });
@@ -274,9 +278,16 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeGitDeliveries: [],
       activeCompactions: [],
+
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     });
     expect(useLifecycleStore.getState().exitPrompt).not.toBeNull();
 
@@ -289,9 +300,16 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeGitDeliveries: [],
       activeCompactions: [],
+
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     });
     settlingChannel.emit(undefined);
     expect(useLifecycleStore.getState().exitPrompt).toBeNull();

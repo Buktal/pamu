@@ -21,8 +21,7 @@ use pamu_agent_runtime::host_contracts::{
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, GitService, ManagedWorktreeRootsProvider,
     ManagedWorktreeService, RuntimeServices, StorageOpenFailure, WorkspaceFilesService,
-    WorktreeUnsavedBuffersProvider, default_worktrees_directory, diagnostics,
-    model::UnsavedFileBufferSummary,
+    default_worktrees_directory, diagnostics,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, path::BaseDirectory};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -228,25 +227,6 @@ impl ManagedWorktreeRootsProvider for DesktopManagedWorktreeRootsProvider {
     }
 }
 
-/// Host-side unsaved-buffer bridge allowing `ManagedWorktreeService`'s synchronous removal gate
-/// to inspect registered unsaved editor buffers stored in Tauri's `ExitCoordinator`.
-struct DesktopUnsavedBuffersProvider {
-    app: AppHandle,
-}
-
-impl WorktreeUnsavedBuffersProvider for DesktopUnsavedBuffersProvider {
-    /// Queries `ExitCoordinator` for unsaved buffers registered under `(workspace_id, execution_root_key)`.
-    fn unsaved_files_for_execution_root(
-        &self,
-        workspace_id: Uuid,
-        execution_root_key: &str,
-    ) -> Vec<UnsavedFileBufferSummary> {
-        self.app
-            .state::<exit::ExitCoordinator>()
-            .unsaved_files_for_execution_root(workspace_id, execution_root_key)
-    }
-}
-
 /// Inspects settings read-only, opens SQLite with a deferred instance resolver, and commits settings
 /// only after both version gates pass so higher-version files are never modified on disk.
 pub(super) fn open_storage_at(
@@ -308,9 +288,6 @@ fn create_main_window(
     spawn_workspace_dirs_forwarder(app.clone(), services.workspace_files.clone());
     spawn_git_changed_forwarder(app.clone(), services.git.clone());
     spawn_worktree_creation_progress_forwarder(app.clone(), services.worktrees.clone());
-    services
-        .worktrees
-        .set_unsaved_buffers_provider(Arc::new(DesktopUnsavedBuffersProvider { app: app.clone() }));
     app.manage(CodexAuthWatcher::start(
         app.clone(),
         settings.clone(),

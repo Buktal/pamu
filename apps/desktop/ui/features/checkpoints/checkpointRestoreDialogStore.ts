@@ -26,17 +26,13 @@ import { extractErrorMessage } from "@/i18n";
 import {
   canSubmitCheckpointRestore,
   createDefaultRestoreSelection,
-  getSelectedUnsavedPaths,
   type ParsedCheckpointError,
   parseCheckpointError,
   requiresConflictOverwriteConfirmation,
   setSafeFilesSelection,
   toggleRestoreFileSelection,
 } from "./checkpointRestoreModel";
-import {
-  collectDirtyPathsForExecutionRoot,
-  syncWorkbenchAfterCheckpointMutation,
-} from "./checkpointWorkbenchSync";
+import { syncWorkbenchAfterCheckpointMutation } from "./checkpointWorkbenchSync";
 
 export interface CheckpointRestoreDialogRequest {
   threadId: string;
@@ -55,7 +51,6 @@ export interface OpenCheckpointRestoreDialogInput {
 }
 
 export interface CheckpointRestoreDialogDeps {
-  collectDirtyPaths?: (executionRoot: string) => string[];
   previewCheckpointRestore?: (
     request: PreviewCheckpointRestoreRequest,
   ) => Promise<CheckpointRestorePreview>;
@@ -68,7 +63,6 @@ export interface CheckpointRestoreDialogDeps {
   syncWorkbench?: (params: {
     executionRoot: string;
     affectedPaths: readonly string[];
-    overwrittenUnsavedPaths?: readonly string[];
   }) => Promise<void>;
 }
 
@@ -174,8 +168,6 @@ function collectAffectedRestorePaths(
 export function createCheckpointRestoreDialogStore(
   deps: CheckpointRestoreDialogDeps = {},
 ) {
-  const collectDirtyPaths =
-    deps.collectDirtyPaths ?? collectDirtyPathsForExecutionRoot;
   const fetchPreview =
     deps.previewCheckpointRestore ?? previewCheckpointRestore;
   const runRestore = deps.restoreCheckpoint ?? restoreCheckpoint;
@@ -278,12 +270,10 @@ export function createCheckpointRestoreDialogStore(
       });
 
       try {
-        const unsavedPaths = collectDirtyPaths(request.executionRoot);
         const preview = await fetchPreview({
           threadId: request.threadId,
           turnId: request.turnId,
           scope,
-          unsavedPaths,
         });
         if (previewGen !== activePreviewGen || !get().open) {
           return null;
@@ -496,10 +486,6 @@ export function createCheckpointRestoreDialogStore(
         const selectedList = preview.files
           .filter((file) => state.selectedPaths.has(file.path))
           .map((file) => file.path);
-        const overwrittenUnsavedPaths = getSelectedUnsavedPaths(
-          preview.files,
-          state.selectedPaths,
-        );
         const hasConflictsSelected = requiresConflictOverwriteConfirmation(
           preview.files,
           state.selectedPaths,
@@ -515,7 +501,6 @@ export function createCheckpointRestoreDialogStore(
         });
 
         try {
-          const unsavedPaths = collectDirtyPaths(request.executionRoot);
           const result = await runRestore({
             threadId: request.threadId,
             turnId: request.turnId,
@@ -523,7 +508,6 @@ export function createCheckpointRestoreDialogStore(
             selectedPaths: selectedList,
             allowOverwriteConflicts:
               hasConflictsSelected && state.confirmOverwriteConflicts,
-            unsavedPaths,
           });
           const affectedPaths = collectAffectedRestorePaths(
             preview,
@@ -533,7 +517,6 @@ export function createCheckpointRestoreDialogStore(
           await syncWorkbench({
             executionRoot: request.executionRoot,
             affectedPaths,
-            overwrittenUnsavedPaths,
           });
           set({
             submitting: false,

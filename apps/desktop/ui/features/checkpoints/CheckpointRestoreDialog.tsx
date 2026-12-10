@@ -1,7 +1,7 @@
 /**
  * Host-mounted checkpoint restore preview and external-modification conflict resolution modal.
  * Collects current execution-root dirty paths on open and scope switch, groups files into `safe`
- * (checked by default), `external_modified` / `unsaved_in_editor` (unchecked by default with
+ * (checked by default), `external_modified` (unchecked by default with
  * inline conflict reasons and secondary overwrite-confirmation gate), and `unavailable` (disabled),
  * embeds inline dual-mode `<CodeView type="diff" />` inspection, handles TOCTOU preview refreshes,
  * locks dismissal during submission, and exports `CheckpointRestoreDialogBody` for static tests.

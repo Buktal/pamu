@@ -1,6 +1,6 @@
 /**
  * Shared active-turn, pending-interaction, in-flight worktree creation, checkpoint restore,
- * remote Git delivery, and unsaved-file summary list rendered inside both `ExitConfirmDialog`
+ * remote Git delivery summary list rendered inside both `ExitConfirmDialog`
  * and `UpdateStatusDialog` before guarded shutdown or installer handoff.
  */
 
@@ -16,7 +16,6 @@ import type {
   ActiveWorktreeCreationSummary,
   PendingInteractionSummary,
   TurnStatus,
-  UnsavedFileBufferSummary,
 } from "@pamu/contracts";
 import {
   CloudUpload,
@@ -29,7 +28,6 @@ import { useTranslation } from "react-i18next";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Separator } from "@/components/ui/separator";
 import { ExitExtraWorkSections } from "@/features/shell/lifecycle/ExitExtraWorkSections";
-import { UnsavedFileList } from "@/features/workspace-pane/unsaved-guard";
 import { providerDisplayLabel } from "@/features/workspaces";
 import type { TranslationKey } from "@/i18n";
 
@@ -201,7 +199,7 @@ function ExitCompactionsSection({
   );
 }
 
-// Renders active turns, pending approvals/questions, worktree creations, checkpoint restores, remote Git deliveries, active compactions, active terminals, local Git writes, in-flight MCP calls, installer tasks, and unsaved files shared by quit and update-restart guards.
+// Renders active runtime and host tasks shared by quit and update-restart confirmation.
 export function ExitPendingWorkSummary({
   activeTurns,
   pendingInteractions,
@@ -213,7 +211,6 @@ export function ExitPendingWorkSummary({
   activeLocalGitWrites = [],
   activeMcpToolCalls = [],
   activeInstallerTasks = [],
-  unsavedFiles = [],
 }: {
   activeTurns: readonly ActiveTurnSummary[];
   pendingInteractions: readonly PendingInteractionSummary[];
@@ -225,7 +222,6 @@ export function ExitPendingWorkSummary({
   activeLocalGitWrites?: readonly ActiveLocalGitWriteSummary[];
   activeMcpToolCalls?: readonly ActiveMcpToolCallSummary[];
   activeInstallerTasks?: readonly ActiveInstallerTaskSummary[];
-  unsavedFiles?: readonly UnsavedFileBufferSummary[];
 }) {
   const { t } = useTranslation();
   const hasTurnOrInteractionWork =
@@ -238,12 +234,6 @@ export function ExitPendingWorkSummary({
     hasPriorBeforeGitDeliveries || activeGitDeliveries.length > 0;
   const hasPriorBeforeExtras =
     hasPriorBeforeCompactions || activeCompactions.length > 0;
-  const hasRuntimeWork =
-    hasPriorBeforeExtras ||
-    activeTerminals.length > 0 ||
-    activeLocalGitWrites.length > 0 ||
-    activeMcpToolCalls.length > 0 ||
-    activeInstallerTasks.length > 0;
 
   return (
     <>
@@ -389,28 +379,6 @@ export function ExitPendingWorkSummary({
         activeMcpToolCalls={activeMcpToolCalls}
         activeInstallerTasks={activeInstallerTasks}
       />
-
-      {hasRuntimeWork && unsavedFiles.length > 0 && <Separator />}
-
-      {unsavedFiles.length > 0 && (
-        <UnsavedFileList
-          files={unsavedFiles}
-          headingText={t("exit.unsavedFilesHeading", {
-            count: unsavedFiles.length,
-          })}
-          statusKeys={{
-            modified: "exit.unsavedStatusModified",
-            conflict: "exit.unsavedStatusConflict",
-            missing: "exit.unsavedStatusMissing",
-          }}
-          sectionTestId="exit-unsaved-files-section"
-          getItemTestId={(file) =>
-            `exit-unsaved-file-${file.workspaceId}-${file.relativePath}`
-          }
-          fallbackWorkspaceId
-          className="flex flex-col gap-1.5"
-        />
-      )}
     </>
   );
 }

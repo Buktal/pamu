@@ -9,8 +9,7 @@ use pamu_agent_runtime::{
     model::WorkspaceReference,
     workspace_files::{
         WorkspaceDirectoryListing, WorkspaceFilePreview, WorkspaceFileSearchResponse,
-        WorkspaceFileWriteResult, WorkspaceFilesService, WorkspaceReferenceValidation,
-        WriteWorkspaceFileRequest,
+        WorkspaceFilesService, WorkspaceReferenceValidation,
     },
 };
 
@@ -89,19 +88,6 @@ pub async fn agent_read_workspace_file_preview(
         .map_err(HostCommandError::from)
 }
 
-/// Atomically writes one UTF-8 text file (<= 2 MiB) inside a validated execution root with CAS revision checks.
-#[tauri::command]
-pub async fn agent_write_workspace_file(
-    _main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
-    request: WriteWorkspaceFileRequest,
-) -> HostResult<WorkspaceFileWriteResult> {
-    workspace_files
-        .write_file(request)
-        .await
-        .map_err(HostCommandError::from)
-}
-
 /// Synchronizes on-demand non-recursive directory watches for the currently expanded folders of an execution root.
 #[tauri::command]
 pub async fn agent_watch_workspace_directories(
@@ -126,7 +112,6 @@ crate::define_command_fragment!(
         agent_validate_workspace_references,
         agent_list_workspace_directory,
         agent_read_workspace_file_preview,
-        agent_write_workspace_file,
         agent_watch_workspace_directories,
     ]
 );

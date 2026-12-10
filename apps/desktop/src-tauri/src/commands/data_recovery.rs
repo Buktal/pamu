@@ -65,7 +65,7 @@ pub fn shell_get_startup_recovery_state(
 #[tauri::command]
 pub async fn shell_get_pending_exit_summary(main: MainWindow) -> HostResult<RuntimeExitSummary> {
     let app = main.app_handle();
-    let runtime_summary = match app.try_state::<AgentRuntime>() {
+    let mut runtime_summary = match app.try_state::<AgentRuntime>() {
         Some(runtime) => runtime.exit_summary().await,
         None => RuntimeExitSummary::default(),
     };
@@ -73,9 +73,8 @@ pub async fn shell_get_pending_exit_summary(main: MainWindow) -> HostResult<Runt
         .try_state::<InstallerManager>()
         .map(|installer| installer.active_exit_summaries())
         .unwrap_or_default();
-    Ok(app
-        .state::<ExitCoordinator>()
-        .merge_host_exit_summary(runtime_summary, active_installers))
+    runtime_summary.active_installer_tasks = active_installers;
+    Ok(runtime_summary)
 }
 
 /// Opens Pamu's OS user data directory in the native file manager.

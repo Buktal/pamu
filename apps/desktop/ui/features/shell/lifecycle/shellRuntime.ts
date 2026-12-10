@@ -19,7 +19,6 @@ import {
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
 import { useUpdaterStore } from "@/features/updater/updaterStore";
-import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   THREADS_QUERY_KEY,
@@ -106,10 +105,6 @@ export function registerShellModalPredicates(): () => void {
     registerModalPredicate(
       "exit-confirm-dialog",
       () => useLifecycleStore.getState().exitPrompt !== null,
-    ),
-    registerModalPredicate(
-      "unsaved-guard-dialog",
-      () => useUnsavedGuardStore.getState().prompt !== null,
     ),
     registerModalPredicate("git-workflow-dialogs", () => {
       const git = gitWorkflowStore.getState();

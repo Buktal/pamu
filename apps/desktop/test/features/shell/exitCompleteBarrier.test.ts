@@ -10,11 +10,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { isRuntimeExitSummary } from "@/agent/eventGuards";
 import { Dialog } from "@/components/ui/dialog";
-import { classifyExitContinuationMode } from "@/features/shell/lifecycle/continuationBarrier";
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
+import { countPendingExitBarrierItems } from "@/features/storage/storageUtils";
 import { UpdateStatusDialogBody } from "@/features/updater/UpdateStatusDialog";
 import { createInitialUpdateState } from "@/features/updater/updaterStore";
 import i18n from "@/i18n";
+import { createExitSummary } from "../../support/runtimeFixtures";
 
 // Builds a baseline idle RuntimeExitSummary for complete exit barrier tests.
 function makeBaseSummary(
@@ -24,7 +25,6 @@ function makeBaseSummary(
     shuttingDown: false,
     activeTurns: [],
     pendingInteractions: [],
-    unsavedFiles: [],
     activeGitDeliveries: [],
     activeCompactions: [],
     activeMcpServers: 0,
@@ -32,6 +32,9 @@ function makeBaseSummary(
     activeLocalGitWrites: [],
     activeMcpToolCalls: [],
     activeInstallerTasks: [],
+    activeWorktreeCreations: [],
+    activeCheckpointRestores: [],
+
     ...overrides,
   };
 }
@@ -59,70 +62,78 @@ describe("Complete exit barrier", () => {
   test("idle connected MCP servers alone do not require exit confirmation, while all 4 new active blockers do", () => {
     const idleMcp = makeBaseSummary({ activeMcpServers: 3 });
     expect(isRuntimeExitSummary(idleMcp)).toBe(true);
-    expect(classifyExitContinuationMode(idleMcp)).toBe("none");
+    expect(countPendingExitBarrierItems(createExitSummary(idleMcp))).toBe(0);
 
     expect(
-      classifyExitContinuationMode(
-        makeBaseSummary({
-          activeTerminals: [
-            {
-              terminalId: "term-1",
-              workspaceId: "ws-1",
-              workspaceName: "Pamu",
-              title: "pwsh",
-              shell: "pwsh.exe",
-            },
-          ],
-        }),
+      countPendingExitBarrierItems(
+        createExitSummary(
+          makeBaseSummary({
+            activeTerminals: [
+              {
+                terminalId: "term-1",
+                workspaceId: "ws-1",
+                workspaceName: "Pamu",
+                title: "pwsh",
+                shell: "pwsh.exe",
+              },
+            ],
+          }),
+        ),
       ),
-    ).toBe("active_work_only");
+    ).toBeGreaterThan(0);
 
     expect(
-      classifyExitContinuationMode(
-        makeBaseSummary({
-          activeLocalGitWrites: [
-            {
-              operationId: "git-op-1",
-              workspaceId: "ws-1",
-              workspaceName: "Pamu",
-              kind: "commit",
-              detail: null,
-            },
-          ],
-        }),
+      countPendingExitBarrierItems(
+        createExitSummary(
+          makeBaseSummary({
+            activeLocalGitWrites: [
+              {
+                operationId: "git-op-1",
+                workspaceId: "ws-1",
+                workspaceName: "Pamu",
+                kind: "commit",
+                detail: null,
+              },
+            ],
+          }),
+        ),
       ),
-    ).toBe("active_work_only");
+    ).toBeGreaterThan(0);
 
     expect(
-      classifyExitContinuationMode(
-        makeBaseSummary({
-          activeMcpToolCalls: [
-            {
-              callId: "call-1",
-              serverId: "mcp-1",
-              serverName: "github",
-              toolName: "create_issue",
-            },
-          ],
-        }),
+      countPendingExitBarrierItems(
+        createExitSummary(
+          makeBaseSummary({
+            activeMcpToolCalls: [
+              {
+                callId: "call-1",
+                serverId: "mcp-1",
+                serverName: "github",
+                toolName: "create_issue",
+              },
+            ],
+          }),
+        ),
       ),
-    ).toBe("active_work_only");
+    ).toBeGreaterThan(0);
 
     expect(
-      classifyExitContinuationMode(
-        makeBaseSummary({
-          activeInstallerTasks: [
-            {
-              taskId: "inst-1",
-              targetId: "claude",
-              displayName: "Claude Code",
-              action: "upgrade",
-              stage: "running",
-            },
-          ],
-        }),
+      countPendingExitBarrierItems(
+        createExitSummary(
+          makeBaseSummary({
+            activeInstallerTasks: [
+              {
+                taskId: "inst-1",
+                targetId: "claude",
+                displayName: "Claude Code",
+                action: "upgrade",
+                stage: "running",
+              },
+            ],
+          }),
+        ),
       ),
-    ).toBe("active_work_only");
+    ).toBeGreaterThan(0);
   });
 
   test("ExitConfirmDialogBody and UpdateStatusDialogBody render all 4 extra blocker sections in zh-CN and en-US", async () => {
@@ -171,11 +182,8 @@ describe("Complete exit barrier", () => {
       createElement(ExitConfirmDialogBody, {
         exitPrompt: summary,
         exitSettling: false,
-        exitSaving: false,
         onCancelExit: noop,
         onConfirmExit: noop,
-        onSaveAllAndExit: noop,
-        onDiscardUnsavedAndExit: noop,
       }),
     );
     expect(zhHtml).toContain('data-testid="exit-terminals-section"');
@@ -199,18 +207,14 @@ describe("Complete exit barrier", () => {
         pendingInstallConfirmation: {
           activeTurns: 0,
           pendingApprovals: 0,
-          unsavedFiles: 0,
           summary,
         },
         actionPending: false,
-        savingUnsaved: false,
         onClose: noop,
         onCheckForUpdates: noop,
         onDownloadUpdate: noop,
         onRequestInstall: noop,
         onConfirmInstall: noop,
-        onSaveAllAndConfirmInstall: noop,
-        onDiscardAndConfirmInstall: noop,
         onCancelConfirmation: noop,
         onOpenExternalUrl: noop,
         onReportUpdateError: noop,

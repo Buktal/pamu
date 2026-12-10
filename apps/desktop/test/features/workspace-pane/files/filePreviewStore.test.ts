@@ -25,10 +25,6 @@ function textPreview(
     truncated: false,
     limitBytes: 8_388_608,
     extension: "txt",
-    revision: null,
-    modifiedUnixMs: null,
-    hasUtf8Bom: false,
-    lineEnding: "lf" as const,
   };
   return preview;
 }

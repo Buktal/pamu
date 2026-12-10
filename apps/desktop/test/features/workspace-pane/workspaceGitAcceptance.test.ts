@@ -1,7 +1,7 @@
 /**
  * Workspace Files & Git Frontend Four-Category Capacity Boundary & Scenario Regression Matrix:
  * 1. Four-Category 8 MiB Capacity Boundary (Normal / Interrupted / Exact 8 MiB / Over 8 MiB + 1 byte)
- *    for BOTH single-file read-only preview (`createWorkspaceFileEditorStore` + `classifyWorkspaceFilePreview`)
+ *    for BOTH single-file read-only preview (`createWorkspaceFilePreviewStore` + `classifyWorkspaceFilePreview`)
  *    AND single-file Git diff (`createWorkspaceGitStore` + `classifyGitDiffView` + `codeViewModel`).
  * 2. Interrupted / Cancelled In-Flight Protection: rapid file switching, scope switching (`unstaged` <-> `staged`),
  *    refresh-nonce bumps, workspace switching, and `onGitChanged` revision bumps discard stale late resolves
@@ -39,14 +39,13 @@ import {
 } from "@/features/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/git/writeLeaseStore";
 import {
-  createWorkspaceFileEditorStore,
-  getExecutionRootFileEditorSlice,
-  type WorkspaceFileEditorTransport,
-} from "@/features/workspace-pane/file-editor/fileEditorStore";
-import {
   classifyWorkspaceFilePreview,
   formatFileByteSize,
 } from "@/features/workspace-pane/file-preview/filePreviewModel";
+import {
+  createWorkspaceFilePreviewStore,
+  getExecutionRootFilePreviewSlice,
+} from "@/features/workspace-pane/file-preview/filePreviewStore";
 import {
   applyDirectoryListing,
   createEmptyFileTreeState,
@@ -184,12 +183,7 @@ afterEach(() => {
 });
 
 describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Preview", () => {
-  const baseTextMeta = {
-    revision: "a".repeat(64),
-    modifiedUnixMs: 1_700_000_000_000,
-    hasUtf8Bom: false,
-    lineEnding: "lf" as const,
-  };
+  const baseTextMeta = {};
 
   test("Normal: loads UTF-8 code, Markdown, safe base64 SVG, and static raster image cleanly", async () => {
     const fixtures: Record<string, WorkspaceFilePreview> = {
@@ -229,29 +223,26 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Previe
       },
     };
 
-    const store = createWorkspaceFileEditorStore({
-      readWorkspaceFilePreview: async ({ relativePath }) => {
+    const store = createWorkspaceFilePreviewStore({
+      readPreview: async ({ relativePath }) => {
         const hit = fixtures[relativePath];
         if (!hit) throw new Error(`missing fixture ${relativePath}`);
         return hit;
-      },
-      writeWorkspaceFile: async () => {
-        throw new Error("unexpected write");
       },
     });
 
     const root1 = buildExecutionRootKey("ws-1", null);
     await store.getState().openFileTab({
-      workspaceId: "ws-1",
+      ...createExecutionRootTarget({ workspaceId: "ws-1" }),
       relativePath: "src/app.ts",
     });
-    const appTab = getExecutionRootFileEditorSlice(
+    const appTab = getExecutionRootFilePreviewSlice(
       store.getState().byRoot,
       root1,
     ).tabs.find((tab) => tab.relativePath === "src/app.ts");
-    expect(appTab?.loading).toBe(false);
-    expect(appTab?.previewError).toBeNull();
-    const appPreview = appTab?.preview;
+    expect(appTab?.status.kind === "loading").toBe(false);
+    expect(previewError(appTab)).toBeNull();
+    const appPreview = loadedPreview(appTab);
     if (!appPreview) throw new Error("expected loaded preview for src/app.ts");
     const code = classifyWorkspaceFilePreview(appPreview);
     expect(code.kind).toBe("code");
@@ -262,24 +253,24 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Previe
     }
 
     await store.getState().openFileTab({
-      workspaceId: "ws-1",
+      ...createExecutionRootTarget({ workspaceId: "ws-1" }),
       relativePath: "README.md",
     });
-    const readmeTab = getExecutionRootFileEditorSlice(
+    const readmeTab = getExecutionRootFilePreviewSlice(
       store.getState().byRoot,
       root1,
     ).tabs.find((tab) => tab.relativePath === "README.md");
     expect(readmeTab?.viewMode).toBe("rendered");
 
     await store.getState().openFileTab({
-      workspaceId: "ws-1",
+      ...createExecutionRootTarget({ workspaceId: "ws-1" }),
       relativePath: "assets/badge.svg",
     });
-    const svgTab = getExecutionRootFileEditorSlice(
+    const svgTab = getExecutionRootFilePreviewSlice(
       store.getState().byRoot,
       root1,
     ).tabs.find((tab) => tab.relativePath === "assets/badge.svg");
-    const svgPreview = svgTab?.preview;
+    const svgPreview = loadedPreview(svgTab);
     if (!svgPreview) {
       throw new Error("expected loaded preview for assets/badge.svg");
     }
@@ -289,139 +280,6 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Previe
       expect(svg.safeDataUrl).toStartWith("data:image/svg+xml;base64,");
       expect(svg.defaultMode).toBe("rendered");
     }
-  });
-
-  test("Interrupted / Cancelled: rapid file switching, tab reload, and late errors never clobber latest preview", async () => {
-    const slowA = createDeferred<WorkspaceFilePreview>();
-    const slowRejectB = createDeferred<WorkspaceFilePreview>();
-    const staleRefresh = createDeferred<WorkspaceFilePreview>();
-    let callIndex = 0;
-
-    const transport: WorkspaceFileEditorTransport = {
-      readWorkspaceFilePreview: async ({ relativePath }) => {
-        callIndex += 1;
-        if (relativePath === "src/slow-resolve.ts") {
-          return slowA.promise;
-        }
-        if (relativePath === "src/slow-reject.ts") {
-          return slowRejectB.promise;
-        }
-        if (relativePath === "src/refreshed.ts" && callIndex === 4) {
-          return staleRefresh.promise;
-        }
-        return {
-          kind: "text",
-          relativePath,
-          content: `// latest ${relativePath} #${callIndex}\n`,
-          byteLength: 32,
-          lineCount: 1,
-          truncated: false,
-          limitBytes: EIGHT_MIB,
-          extension: "ts",
-          ...baseTextMeta,
-        };
-      },
-      writeWorkspaceFile: async () => {
-        throw new Error("unexpected write");
-      },
-    };
-
-    const root1 = buildExecutionRootKey("ws-1", null);
-    const store = createWorkspaceFileEditorStore(transport);
-
-    // 1. Rapidly switch slow-resolve -> slow-reject -> fast-final before either slow promise settles.
-    const p1 = store.getState().openFileTab({
-      workspaceId: "ws-1",
-      relativePath: "src/slow-resolve.ts",
-    });
-    const p2 = store.getState().openFileTab({
-      workspaceId: "ws-1",
-      relativePath: "src/slow-reject.ts",
-    });
-    const p3 = store.getState().openFileTab({
-      workspaceId: "ws-1",
-      relativePath: "src/fast-final.ts",
-    });
-
-    await p3;
-    const sliceAfterFast = getExecutionRootFileEditorSlice(
-      store.getState().byRoot,
-      root1,
-    );
-    expect(sliceAfterFast.activeTabPath).toBe("src/fast-final.ts");
-    const fastTab = sliceAfterFast.tabs.find(
-      (tab) => tab.relativePath === "src/fast-final.ts",
-    );
-    expect(fastTab?.preview?.relativePath).toBe("src/fast-final.ts");
-    expect(fastTab?.previewError).toBeNull();
-
-    // Close superseded slow tabs, then settle their promises -> neither may overwrite active tab or resurrect closed tabs.
-    store.getState().closeTab(root1, "src/slow-resolve.ts");
-    store.getState().closeTab(root1, "src/slow-reject.ts");
-    slowA.resolve({
-      kind: "text",
-      relativePath: "src/slow-resolve.ts",
-      content: "// STALE CONTENT\n",
-      byteLength: 17,
-      lineCount: 1,
-      truncated: false,
-      limitBytes: EIGHT_MIB,
-      extension: "ts",
-      ...baseTextMeta,
-    });
-    slowRejectB.reject(new Error("STALE I/O FAILURE"));
-    await Promise.all([p1, p2]);
-
-    const sliceAfterStale = getExecutionRootFileEditorSlice(
-      store.getState().byRoot,
-      root1,
-    );
-    expect(sliceAfterStale.activeTabPath).toBe("src/fast-final.ts");
-    expect(sliceAfterStale.tabs.map((tab) => tab.relativePath)).toEqual([
-      "src/fast-final.ts",
-    ]);
-    expect(sliceAfterStale.tabs[0]?.previewError).toBeNull();
-    expect(sliceAfterStale.tabs[0]?.loading).toBe(false);
-
-    // 2. Newer reload cancels an older in-flight load of the exact same file.
-    const r1 = store.getState().openFileTab({
-      workspaceId: "ws-1",
-      relativePath: "src/refreshed.ts",
-    });
-    const r2 = store
-      .getState()
-      .refreshTabFromDisk(root1, "src/refreshed.ts", { silent: false });
-    await r2;
-    staleRefresh.resolve({
-      kind: "text",
-      relativePath: "src/refreshed.ts",
-      content: "// stale nonce 1\n",
-      byteLength: 17,
-      lineCount: 1,
-      truncated: false,
-      limitBytes: EIGHT_MIB,
-      extension: "ts",
-      ...baseTextMeta,
-    });
-    await r1;
-    const refreshedTab = getExecutionRootFileEditorSlice(
-      store.getState().byRoot,
-      root1,
-    ).tabs.find((tab) => tab.relativePath === "src/refreshed.ts");
-    const refreshedPreview = refreshedTab?.preview;
-    expect(
-      refreshedPreview?.kind === "text" ? refreshedPreview.content : "",
-    ).toContain("#5");
-
-    // 3. Closing all tabs clears active selection cleanly.
-    store.getState().closeTab(root1, "src/refreshed.ts");
-    store.getState().closeTab(root1, "src/fast-final.ts");
-    const clearedSlice = getExecutionRootFileEditorSlice(
-      store.getState().byRoot,
-      root1,
-    );
-    expect(clearedSlice.activeTabPath).toBeNull();
-    expect(clearedSlice.tabs).toHaveLength(0);
   });
 
   test("Exact Upper Bound (8 MiB = 8,388,608 B) & Over Upper Bound (8 MiB + 1 B) route accurately without binary misclassification", async () => {
@@ -461,24 +319,20 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Read-Only Previe
       limitBytes: EIGHT_MIB,
       extension: "md",
       ...baseTextMeta,
-      revision: null,
     };
-    const store = createWorkspaceFileEditorStore({
-      readWorkspaceFilePreview: async () => over8MText,
-      writeWorkspaceFile: async () => {
-        throw new Error("unexpected write");
-      },
+    const store = createWorkspaceFilePreviewStore({
+      readPreview: async () => over8MText,
     });
     await store.getState().openFileTab({
-      workspaceId: "ws-1",
+      ...createExecutionRootTarget({ workspaceId: "ws-1" }),
       relativePath: "docs/over_8m_cjk.md",
     });
-    const overTab = getExecutionRootFileEditorSlice(
+    const overTab = getExecutionRootFilePreviewSlice(
       store.getState().byRoot,
       buildExecutionRootKey("ws-1", null),
     ).tabs.find((tab) => tab.relativePath === "docs/over_8m_cjk.md");
     expect(overTab?.viewMode).toBe("source");
-    const overPreview = overTab?.preview;
+    const overPreview = loadedPreview(overTab);
     if (!overPreview) {
       throw new Error("expected loaded preview for docs/over_8m_cjk.md");
     }
@@ -586,10 +440,10 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Git Diff", () =>
       workspaceId: "ws-diff",
       worktreePath: null,
       executionRootKey: "",
+      revision: 2,
       repoRoot: "/workspace/repo",
       currentBranch: "main",
       detachedHead: false,
-      revision: 42,
     });
     expect(store.getState().activeDiff?.patch).toContain("new-rev2-staged");
 
@@ -765,8 +619,8 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
       expect(isGitWorkflowAvailable(gitStore.getState().status)).toBe(false);
 
       // File preview still works cleanly on the exact same workspace.
-      const editorStore = createWorkspaceFileEditorStore({
-        readWorkspaceFilePreview: async ({ relativePath }) => ({
+      const previewStore = createWorkspaceFilePreviewStore({
+        readPreview: async ({ relativePath }) => ({
           kind: "text",
           relativePath,
           content: "plain workspace readable\n",
@@ -775,25 +629,18 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
           truncated: false,
           limitBytes: EIGHT_MIB,
           extension: "txt",
-          revision: "b".repeat(64),
-          modifiedUnixMs: 1_700_000_000_000,
-          hasUtf8Bom: false,
-          lineEnding: "lf",
         }),
-        writeWorkspaceFile: async () => {
-          throw new Error("unexpected write");
-        },
       });
-      await editorStore.getState().openFileTab({
-        workspaceId: wsId,
+      await previewStore.getState().openFileTab({
+        ...createExecutionRootTarget({ workspaceId: wsId }),
         relativePath: "notes.txt",
       });
-      const notesTab = getExecutionRootFileEditorSlice(
-        editorStore.getState().byRoot,
+      const notesTab = getExecutionRootFilePreviewSlice(
+        previewStore.getState().byRoot,
         wsRoot.rootKey,
       ).tabs.find((tab) => tab.relativePath === "notes.txt");
-      expect(notesTab?.preview?.kind).toBe("text");
-      expect(notesTab?.previewError).toBeNull();
+      expect(loadedPreview(notesTab)?.kind).toBe("text");
+      expect(previewError(notesTab)).toBeNull();
     }
   });
 
@@ -873,3 +720,19 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
     );
   });
 });
+
+function loadedPreview(
+  tab:
+    | import("@/features/workspace-pane/file-preview/filePreviewStore").WorkspaceFilePreviewTab
+    | undefined,
+): WorkspaceFilePreview | null {
+  return tab?.status.kind === "ready" ? tab.status.preview : null;
+}
+
+function previewError(
+  tab:
+    | import("@/features/workspace-pane/file-preview/filePreviewStore").WorkspaceFilePreviewTab
+    | undefined,
+): string | null {
+  return tab?.status.kind === "error" ? tab.status.error : null;
+}

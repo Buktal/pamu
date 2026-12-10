@@ -16,11 +16,8 @@ pub mod types;
 
 use std::time::Duration;
 
-use uuid::Uuid;
-
 use crate::{
-    MAX_MANAGED_WORKTREES_GLOBAL, MAX_MANAGED_WORKTREES_PER_WORKSPACE,
-    WORKTREE_CREATE_TIMEOUT_SECS, model::UnsavedFileBufferSummary,
+    MAX_MANAGED_WORKTREES_GLOBAL, MAX_MANAGED_WORKTREES_PER_WORKSPACE, WORKTREE_CREATE_TIMEOUT_SECS,
 };
 
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
@@ -53,32 +50,6 @@ impl Default for WorktreePolicy {
             max_global: MAX_MANAGED_WORKTREES_GLOBAL,
             create_timeout: Duration::from_secs(WORKTREE_CREATE_TIMEOUT_SECS),
         }
-    }
-}
-
-/// Host-supplied seam reporting unsaved editor buffers registered for a specific execution root,
-/// keeping `core/runtime` decoupled from Tauri's `ExitCoordinator`.
-pub trait WorktreeUnsavedBuffersProvider: Send + Sync {
-    /// Returns unsaved editor buffers currently registered for `(workspace_id, execution_root_key)`.
-    fn unsaved_files_for_execution_root(
-        &self,
-        workspace_id: Uuid,
-        execution_root_key: &str,
-    ) -> Vec<UnsavedFileBufferSummary>;
-}
-
-/// Default no-op unsaved buffers provider used when no desktop editor host is attached.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NoopUnsavedBuffersProvider;
-
-impl WorktreeUnsavedBuffersProvider for NoopUnsavedBuffersProvider {
-    /// Reports no unsaved editor buffers.
-    fn unsaved_files_for_execution_root(
-        &self,
-        _workspace_id: Uuid,
-        _execution_root_key: &str,
-    ) -> Vec<UnsavedFileBufferSummary> {
-        Vec::new()
     }
 }
 

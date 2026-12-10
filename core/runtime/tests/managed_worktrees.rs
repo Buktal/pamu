@@ -23,11 +23,9 @@ use pamu_agent_runtime::{
     CommandFailureCode, ExecutionRoot, MAX_MANAGED_WORKTREES_GLOBAL,
     MAX_MANAGED_WORKTREES_PER_WORKSPACE, RuntimeError, RuntimeServices, RuntimeServicesOptions,
     StaticManagedWorktreeRoots, WORKTREE_CREATE_TIMEOUT_SECS, WorktreeError, WorktreePolicy,
-    WorktreeUnsavedBuffersProvider,
     model::{
         CreateThread, Interaction, InteractionRequest, PermissionMode, ProviderAuthStatus,
         ProviderCapabilities, ProviderDescription, ProviderSettings, ProviderStatus, TurnStatus,
-        UnsavedFileBufferSummary,
     },
     terminal::CreateTerminalInput,
     worktrees::{
@@ -251,46 +249,6 @@ impl ProviderAdapter for GatedWorktreeAdapter {
             });
             Ok(ProviderSession { commands, events })
         })
-    }
-}
-
-/// Injectable unsaved-editor-buffers provider used to test the synchronous removal gate.
-#[derive(Default)]
-struct MockUnsavedBuffers {
-    files: StdMutex<Vec<UnsavedFileBufferSummary>>,
-}
-
-impl MockUnsavedBuffers {
-    /// Replaces the currently registered unsaved editor buffer list.
-    fn set(&self, files: Vec<UnsavedFileBufferSummary>) {
-        *self.files.lock().unwrap() = files;
-    }
-}
-
-impl WorktreeUnsavedBuffersProvider for MockUnsavedBuffers {
-    /// Filters registered unsaved files matching `(workspace_id, execution_root_key)`.
-    fn unsaved_files_for_execution_root(
-        &self,
-        workspace_id: Uuid,
-        execution_root_key: &str,
-    ) -> Vec<UnsavedFileBufferSummary> {
-        let wanted = execution_root_key.replace('\\', "/").to_lowercase();
-        self.files
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|item| {
-                item.workspace_id == workspace_id
-                    && item
-                        .execution_root_key
-                        .as_deref()
-                        .unwrap_or("")
-                        .replace('\\', "/")
-                        .to_lowercase()
-                        == wanted
-            })
-            .cloned()
-            .collect()
     }
 }
 
@@ -1197,7 +1155,7 @@ async fn anomaly_discovery_previous_roots_and_branch_sync() {
 }
 
 /// Verifies synchronous removal gate blockers (active turn, queued turn, pending interaction,
-/// active terminal, unsaved editor buffer), dirty detection ignoring `status.showUntrackedFiles=no`,
+/// active terminal), dirty detection ignoring `status.showUntrackedFiles=no`,
 /// Windows NTFS junction-safe removal preserving link targets & local branches, read-only state
 /// after removal, and explicit `rebuild_thread_worktree` recovery.
 #[tokio::test]
@@ -1220,10 +1178,6 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
         .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
             managed_root.clone()
         ])));
-    let mock_unsaved = Arc::new(MockUnsavedBuffers::default());
-    services.worktrees.set_unsaved_buffers_provider(
-        Arc::clone(&mock_unsaved) as Arc<dyn WorktreeUnsavedBuffersProvider>
-    );
 
     let thread1 = services
         .worktrees
@@ -1336,37 +1290,6 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
             .any(|b| b.kind == WorktreeRemovalBlockerKind::ActiveTerminal)
     );
     services.terminals.close(term.terminal_id).await.unwrap();
-
-    // 3. Unsaved editor buffer blocks removal.
-    let listed_info = services.worktrees.list(ws_id).await.unwrap();
-    let exec_root_key = listed_info.worktrees[0].execution_root_key.clone();
-    mock_unsaved.set(vec![UnsavedFileBufferSummary {
-        workspace_id: ws_id,
-        worktree_path: Some(wt_str.clone()),
-        execution_root_key: Some(exec_root_key),
-        workspace_name: Some("repo".into()),
-        relative_path: "README.md".into(),
-        has_conflict: false,
-        missing_on_disk: false,
-    }]);
-    let blocked_unsaved = services
-        .worktrees
-        .remove(RemoveManagedWorktreeRequest {
-            workspace_id: ws_id,
-            worktree_path: wt_str.clone(),
-            force: true,
-        })
-        .await
-        .unwrap();
-    assert_eq!(blocked_unsaved.status, RemoveManagedWorktreeStatus::Blocked);
-    assert!(
-        blocked_unsaved
-            .blockers
-            .iter()
-            .any(|b| b.kind == WorktreeRemovalBlockerKind::UnsavedFile
-                && b.labels == vec!["README.md".to_string()])
-    );
-    mock_unsaved.set(Vec::new());
 
     // 4. Dirty detection overrides `status.showUntrackedFiles=no`: 1 staged + 1 unstaged + 1 untracked.
     fs::write(wt_path.join("staged.txt"), "staged\n").unwrap();

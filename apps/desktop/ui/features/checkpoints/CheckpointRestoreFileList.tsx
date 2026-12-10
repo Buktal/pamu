@@ -1,6 +1,6 @@
 /**
  * Grouped selectable file list and expandable preview row components for `CheckpointRestoreDialog`.
- * Renders `safe` (checked by default), `conflicts` (`external_modified` / `unsaved_in_editor`,
+ * Renders `safe` (checked by default), `conflicts` (`external_modified`,
  * unchecked by default), and `unavailable` (disabled) file sections with action badges, explicit
  * conflict reasons, and embedded dual-mode `<CheckpointRestoreInlineDiff>` panels.
  */
@@ -69,9 +69,7 @@ function RestoreFileRowTrailingBadges({
     <div className="flex shrink-0 items-center gap-1.5">
       {conflict && (
         <StatusBadge tone="warning" className="font-normal">
-          {file.classification === "unsaved_in_editor"
-            ? t("checkpoints.restoreClassificationUnsaved")
-            : t("checkpoints.restoreClassificationExternal")}
+          {t("checkpoints.restoreClassificationExternal")}
         </StatusBadge>
       )}
       {!unavailable && (

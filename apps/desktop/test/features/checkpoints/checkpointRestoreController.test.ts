@@ -85,9 +85,6 @@ function makePreview(
     externalModifiedCount: files.filter(
       (f) => f.classification === "external_modified",
     ).length,
-    unsavedInEditorCount: files.filter(
-      (f) => f.classification === "unsaved_in_editor",
-    ).length,
     unavailableCount: files.filter((f) => f.classification === "unavailable")
       .length,
     canApply: true,
@@ -103,7 +100,6 @@ describe("checkpointRestoreDialogStore async controller", () => {
     let callCount = 0;
 
     const store = createCheckpointRestoreDialogStore({
-      collectDirtyPaths: () => ["src/unsaved.ts"],
       previewCheckpointRestore: (req) => {
         previewRequests.push(req);
         callCount += 1;
@@ -122,10 +118,10 @@ describe("checkpointRestoreDialogStore async controller", () => {
                 sourceTurnId: "turn-2",
               }),
               makeFile({
-                path: "src/unsaved.ts",
-                classification: "unsaved_in_editor",
+                path: "src/secondary-conflict.ts",
+                classification: "external_modified",
                 defaultSelected: false,
-                reason: "unsaved_in_editor",
+                reason: "modified_on_disk",
               }),
             ],
             {
@@ -179,13 +175,11 @@ describe("checkpointRestoreDialogStore async controller", () => {
         threadId: "thread-1",
         turnId: "turn-1",
         scope: "turn",
-        unsavedPaths: ["src/unsaved.ts"],
       },
       {
         threadId: "thread-1",
         turnId: "turn-1",
         scope: "cumulative",
-        unsavedPaths: ["src/unsaved.ts"],
       },
     ]);
   });
@@ -195,7 +189,6 @@ describe("checkpointRestoreDialogStore async controller", () => {
     const syncCalls: Array<{
       executionRoot: string;
       affectedPaths: readonly string[];
-      overwrittenUnsavedPaths?: readonly string[];
     }> = [];
     let resolveRestore!: (result: RestoreCheckpointResult) => void;
 
@@ -207,15 +200,14 @@ describe("checkpointRestoreDialogStore async controller", () => {
         classification: "safe",
       }),
       makeFile({
-        path: "src/unsaved.ts",
-        classification: "unsaved_in_editor",
+        path: "src/secondary-conflict.ts",
+        classification: "external_modified",
         defaultSelected: false,
-        reason: "unsaved_in_editor",
+        reason: "modified_on_disk",
       }),
     ]);
 
     const store = createCheckpointRestoreDialogStore({
-      collectDirtyPaths: () => ["src/unsaved.ts"],
       previewCheckpointRestore: async () => previewData,
       restoreCheckpoint: (req) => {
         restoreCalls.push(req);
@@ -240,7 +232,7 @@ describe("checkpointRestoreDialogStore async controller", () => {
     await store.getState().loadPreview();
 
     // Check the unsaved conflict file -> submit blocked until overwrite confirmed.
-    store.getState().toggleFileSelection("src/unsaved.ts");
+    store.getState().toggleFileSelection("src/secondary-conflict.ts");
     expect(await store.getState().submitRestore()).toBeNull();
     expect(restoreCalls).toHaveLength(0);
 
@@ -260,7 +252,7 @@ describe("checkpointRestoreDialogStore async controller", () => {
       turnId: "turn-1",
       scope: "turn",
       status: "restored",
-      restoredPaths: ["src/renamed.ts", "src/unsaved.ts"],
+      restoredPaths: ["src/renamed.ts", "src/secondary-conflict.ts"],
       skippedPaths: [],
       restoredAt: 2000,
     });
@@ -275,16 +267,18 @@ describe("checkpointRestoreDialogStore async controller", () => {
         threadId: "thread-1",
         turnId: "turn-1",
         scope: "turn",
-        selectedPaths: ["src/renamed.ts", "src/unsaved.ts"],
+        selectedPaths: ["src/renamed.ts", "src/secondary-conflict.ts"],
         allowOverwriteConflicts: true,
-        unsavedPaths: ["src/unsaved.ts"],
       },
     ]);
     expect(syncCalls).toEqual([
       {
         executionRoot: "/repo/pamu",
-        affectedPaths: ["src/renamed.ts", "src/unsaved.ts", "src/original.ts"],
-        overwrittenUnsavedPaths: ["src/unsaved.ts"],
+        affectedPaths: [
+          "src/renamed.ts",
+          "src/secondary-conflict.ts",
+          "src/original.ts",
+        ],
       },
     ]);
   });
@@ -293,7 +287,6 @@ describe("checkpointRestoreDialogStore async controller", () => {
     let previewCall = 0;
     let restoreCall = 0;
     const store = createCheckpointRestoreDialogStore({
-      collectDirtyPaths: () => [],
       previewCheckpointRestore: async () => {
         previewCall += 1;
         if (previewCall === 1) {
@@ -364,7 +357,6 @@ describe("checkpointRestoreDialogStore async controller", () => {
   test("loads, caches, and switches inline diff modes between restore_preview and turn", async () => {
     const diffCalls: CheckpointDiffRequest[] = [];
     const store = createCheckpointRestoreDialogStore({
-      collectDirtyPaths: () => [],
       previewCheckpointRestore: async () =>
         makePreview([makeFile({ path: "src/app.ts", classification: "safe" })]),
       restoreCheckpoint: async () => {
@@ -421,7 +413,6 @@ describe("checkpointRestoreDialogStore async controller", () => {
   test("passes cumulative scope and target turnId when inspecting later-turn file in inline turn diff mode", async () => {
     const diffCalls: CheckpointDiffRequest[] = [];
     const store = createCheckpointRestoreDialogStore({
-      collectDirtyPaths: () => [],
       previewCheckpointRestore: async (req) =>
         makePreview(
           [

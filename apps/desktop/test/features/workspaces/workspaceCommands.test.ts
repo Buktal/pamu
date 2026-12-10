@@ -1,7 +1,6 @@
 /**
  * Headless unit tests for `workspaceCommands.ts`, verifying workspace/thread lifecycle commands,
- * shared command busy tracking, unified ephemeral cleanup, fallback thread selection, unsaved-switch
- * guards, and query invalidation without mounting React components.
+ * shared command busy tracking, unified ephemeral cleanup, fallback thread selection, and query invalidation without mounting React components.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -9,8 +8,7 @@ import "@/i18n";
 import type { Thread, Workspace } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { threadSubmitRegistry } from "@/features/threads";
-import { useWorkspaceFileEditorStore } from "@/features/workspace-pane/file-editor/fileEditorStore";
-import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard/unsavedGuardStore";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview/filePreviewStore";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   archiveWorkspaceThread,
@@ -94,9 +92,8 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 afterEach(() => {
   resetAppStateForTests();
   useWorkspaceCommandStore.getState().reset();
-  useWorkspaceFileEditorStore.getState().closeWorkspaceTabs("ws-1");
-  useWorkspaceFileEditorStore.getState().closeWorkspaceTabs("ws-3");
-  useUnsavedGuardStore.setState({ prompt: null });
+  useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs("ws-1");
+  useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs("ws-3");
 });
 
 describe("workspaceCommands", () => {

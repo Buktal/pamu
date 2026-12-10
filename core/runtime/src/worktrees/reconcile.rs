@@ -302,7 +302,7 @@ impl ManagedWorktreeService {
     }
 
     /// Collects all live occupancy blockers for one worktree (`Creating`, `ActiveTurn`, `QueuedTurn`,
-    /// `PendingInteraction`, `ActiveTerminal`, `UnsavedFile`), optionally ignoring `exclude_thread_id`.
+    /// `PendingInteraction`, `ActiveTerminal`), optionally ignoring `exclude_thread_id`.
     pub(super) async fn collect_blockers(
         &self,
         workspace_id: Uuid,
@@ -360,36 +360,6 @@ impl ManagedWorktreeService {
                 kind: WorktreeRemovalBlockerKind::ActiveTerminal,
                 count: terminal_labels.len(),
                 labels: terminal_labels,
-            });
-        }
-
-        let unsaved_provider = self
-            .inner
-            .unsaved_provider
-            .read()
-            .expect("lock poisoned")
-            .clone();
-        let mut unsaved =
-            unsaved_provider.unsaved_files_for_execution_root(workspace_id, execution_root_key);
-        let toplevel_key = normalize_identity_key(&worktree_toplevel.to_string_lossy());
-        if toplevel_key != execution_root_key {
-            let mut seen_paths: HashSet<String> = unsaved
-                .iter()
-                .map(|item| item.relative_path.clone())
-                .collect();
-            for item in
-                unsaved_provider.unsaved_files_for_execution_root(workspace_id, &toplevel_key)
-            {
-                if seen_paths.insert(item.relative_path.clone()) {
-                    unsaved.push(item);
-                }
-            }
-        }
-        if !unsaved.is_empty() {
-            blockers.push(WorktreeRemovalBlocker {
-                kind: WorktreeRemovalBlockerKind::UnsavedFile,
-                count: unsaved.len(),
-                labels: unsaved.into_iter().map(|item| item.relative_path).collect(),
             });
         }
 

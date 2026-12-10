@@ -110,17 +110,17 @@ export type CheckpointRestoreBlockedReason = "turn_active" | "turn_queued" | "pe
 /**
  * Per-file safety classification computed during `preview_checkpoint_restore` and re-verified before write.
  */
-export type CheckpointRestoreFileClassification = "safe" | "external_modified" | "unsaved_in_editor" | "unavailable";
+export type CheckpointRestoreFileClassification = "safe" | "external_modified" | "unavailable";
 
 /**
  * Structured reason explaining why a previewed checkpoint file has a conflict or is unavailable.
  */
-export type CheckpointRestoreFileReason = "modified_on_disk" | "deleted_on_disk" | "recreated_on_disk" | "unsaved_in_editor" | "invalid_path" | "checkpoint_ref_missing" | "submodule_unsupported" | "unreadable_disk_entry" | "type_incompatible";
+export type CheckpointRestoreFileReason = "modified_on_disk" | "deleted_on_disk" | "recreated_on_disk" | "invalid_path" | "checkpoint_ref_missing" | "submodule_unsupported" | "unreadable_disk_entry" | "type_incompatible";
 
 /**
  * Pre-flight classification preview returned by `agent_preview_checkpoint_restore`.
  */
-export type CheckpointRestorePreview = { threadId: string, turnId: string, scope: CheckpointRestoreScope, executionRoot: string, includedTurnIds: Array<string>, files: Array<CheckpointRestorePreviewFile>, safeCount: number, externalModifiedCount: number, unsavedInEditorCount: number, unavailableCount: number, canApply: boolean, blockedReason: CheckpointRestoreBlockedReason | null, };
+export type CheckpointRestorePreview = { threadId: string, turnId: string, scope: CheckpointRestoreScope, executionRoot: string, includedTurnIds: Array<string>, files: Array<CheckpointRestorePreviewFile>, safeCount: number, externalModifiedCount: number, unavailableCount: number, canApply: boolean, blockedReason: CheckpointRestoreBlockedReason | null, };
 
 /**
  * Per-file restore preview row carrying classification, default selection, and optional unavailability reason.
@@ -241,7 +241,7 @@ export type DesktopUpdateErrorContext = "check" | "download" | "verify" | "insta
 /**
  * Result returned when the UI requests installing a verified update and restarting Pamu.
  */
-export type DesktopUpdateInstallOutcome = { "kind": "needs_confirmation", activeTurns: number, pendingApprovals: number, unsavedFiles: number, summary: RuntimeExitSummary, } | { "kind": "started", state: DesktopUpdateState, } | { "kind": "failed", state: DesktopUpdateState, };
+export type DesktopUpdateInstallOutcome = { "kind": "needs_confirmation", activeTurns: number, pendingApprovals: number, summary: RuntimeExitSummary, } | { "kind": "started", state: DesktopUpdateState, } | { "kind": "failed", state: DesktopUpdateState, };
 
 /**
  * Packaging format detected for the running desktop binary.
@@ -584,7 +584,7 @@ export type PreparePullRequestResult = { ready: boolean, unavailableReason: Pull
 /**
  * Request payload for `agent_preview_checkpoint_restore`.
  */
-export type PreviewCheckpointRestoreRequest = { threadId: string, turnId: string, scope: CheckpointRestoreScope, unsavedPaths: Array<string>, };
+export type PreviewCheckpointRestoreRequest = { threadId: string, turnId: string, scope: CheckpointRestoreScope, };
 
 /**
  * Status of the remote dynamic model pricing catalog and local disk cache.
@@ -741,7 +741,7 @@ export type RemoveManagedWorktreeStatus = "removed" | "blocked" | "requires_forc
 /**
  * Request payload for `agent_restore_checkpoint`.
  */
-export type RestoreCheckpointRequest = { threadId: string, turnId: string, scope: CheckpointRestoreScope, selectedPaths: Array<string>, allowOverwriteConflicts: boolean, unsavedPaths: Array<string>, };
+export type RestoreCheckpointRequest = { threadId: string, turnId: string, scope: CheckpointRestoreScope, selectedPaths: Array<string>, allowOverwriteConflicts: boolean, };
 
 /**
  * Outcome returned after a transactional checkpoint restore commits.
@@ -759,12 +759,12 @@ export type RevokeWorkspaceExtensionTrustRequest = { workspaceId: string, worktr
 export type RuntimeDiskFullStatus = { diskFull: boolean, message: string | null, requiredBytes: number | null, availableBytes: number | null, detectedAtMs: number | null, };
 
 /**
- * Snapshot of active turns, pending interactions, unsaved editor buffers, active terminal
+ * Snapshot of active turns, pending interactions, active terminal
  * sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
  * deliveries, context compactions, in-flight MCP tool calls, and installer tasks queried by
  * the desktop exit and update barriers.
  */
-export type RuntimeExitSummary = { shuttingDown: boolean, activeTurns: Array<ActiveTurnSummary>, pendingInteractions: Array<PendingInteractionSummary>, unsavedFiles: Array<UnsavedFileBufferSummary>, activeWorktreeCreations?: Array<ActiveWorktreeCreationSummary>, activeCheckpointRestores?: Array<ActiveCheckpointRestoreSummary>, activeGitDeliveries: Array<ActiveGitDeliverySummary>, activeCompactions: Array<ActiveCompactionSummary>, activeMcpServers?: number, activeTerminals?: Array<ActiveTerminalSummary>, activeLocalGitWrites?: Array<ActiveLocalGitWriteSummary>, activeMcpToolCalls?: Array<ActiveMcpToolCallSummary>, activeInstallerTasks?: Array<ActiveInstallerTaskSummary>, };
+export type RuntimeExitSummary = { shuttingDown: boolean, activeTurns: Array<ActiveTurnSummary>, pendingInteractions: Array<PendingInteractionSummary>, activeWorktreeCreations: Array<ActiveWorktreeCreationSummary>, activeCheckpointRestores: Array<ActiveCheckpointRestoreSummary>, activeGitDeliveries: Array<ActiveGitDeliverySummary>, activeCompactions: Array<ActiveCompactionSummary>, activeMcpServers: number, activeTerminals: Array<ActiveTerminalSummary>, activeLocalGitWrites: Array<ActiveLocalGitWriteSummary>, activeMcpToolCalls: Array<ActiveMcpToolCallSummary>, activeInstallerTasks: Array<ActiveInstallerTaskSummary>, };
 
 /**
  * Most recent structured turn failure observed on a provider instance for Runtime Status display.
@@ -977,11 +977,6 @@ export type TurnKind = "standard" | "compaction" | "imported";
 export type TurnQueueSummary = { position: number, holderThreadId: string, holderThreadTitle: string | null, };
 
 /**
- * Summary of one unsaved in-memory file buffer registered by the renderer with the host exit and update barriers.
- */
-export type UnsavedFileBufferSummary = { workspaceId: string, worktreePath?: string | null, executionRootKey?: string | null, workspaceName: string | null, relativePath: string, hasConflict: boolean, missingOnDisk: boolean, };
-
-/**
  * Three-state cost summary accumulating exact integer nanodollars and keeping known,
  * estimated, and unknown turn counts explicitly separated.
  */
@@ -1087,43 +1082,21 @@ export type WorkspaceExtensionTrustStatus = "untrusted" | "trusted" | "stale_dig
 export type WorkspaceExtensionsSnapshot = { workspaceId: string | null, executionRoot: string | null, isManagedWorktree: boolean, providerInstanceId: string | null, rules: Array<ProjectRuleEntry>, rulesTruncated: boolean, skills: Array<SkillEntry>, skillsTruncated: boolean, mcpServers: Array<McpServerState>, workspaceMcpTruncated: boolean, nativeConfigNotices: Array<WorkspaceNativeConfigNotice>, diagnostics: Array<ExtensionDiscoveryDiagnostic>, untrustedCount: number, failedMcpCount: number, untrustedDigest: string, };
 
 /**
- * Bounded snapshot of the current on-disk file returned when an optimistic-locked write hits a revision conflict.
- */
-export type WorkspaceFileConflictDiskContent = { "kind": "text", content: string, hasUtf8Bom: boolean, lineEnding: WorkspaceLineEnding, } | { "kind": "too_large", limitBytes: number, } | { "kind": "binary" };
-
-/**
  * One indexed file or directory inside a canonical local workspace returned by `@` reference search.
  */
 export type WorkspaceFileEntry = { relativePath: string, label: string, kind: WorkspaceReferenceKind, };
 
 /**
- * Reason a target workspace file path could not be updated because its filesystem identity changed.
- */
-export type WorkspaceFilePathChangeReason = "deleted" | "replaced_by_directory" | "not_regular_file";
-
-/**
  * Bounded read-only file preview response enforcing the 8 MiB hard upper bound.
  * Text over 8 MiB returns a safe 256 KiB UTF-8 prefix; raster images <= 8 MiB return base64 data;
  * SVG <= 8 MiB is returned as UTF-8 text (`extension: Some("svg")`) so UI can toggle preview/source.
- * Non-truncated UTF-8 text includes a SHA-256 content revision, modification timestamp, UTF-8 BOM
- * flag, and detected line ending convention to support optimistic-locked editing up to 2 MiB.
  */
-export type WorkspaceFilePreview = { "kind": "text", relativePath: string, content: string, byteLength: number, lineCount: number, truncated: boolean, limitBytes: number, extension: string | null, revision: string | null, modifiedUnixMs: number | null, hasUtf8Bom: boolean, lineEnding: WorkspaceLineEnding, } | { "kind": "image", relativePath: string, mimeType: string, byteLength: number, dataBase64: string, } | { "kind": "too_large_image", relativePath: string, mimeType: string, byteLength: number, limitBytes: number, } | { "kind": "binary", relativePath: string, byteLength: number, extension: string | null, mimeType: string | null, };
+export type WorkspaceFilePreview = { "kind": "text", relativePath: string, content: string, byteLength: number, lineCount: number, truncated: boolean, limitBytes: number, extension: string | null, } | { "kind": "image", relativePath: string, mimeType: string, byteLength: number, dataBase64: string, } | { "kind": "too_large_image", relativePath: string, mimeType: string, byteLength: number, limitBytes: number, } | { "kind": "binary", relativePath: string, byteLength: number, extension: string | null, mimeType: string | null, };
 
 /**
  * Bounded response returned by `WorkspaceFilesService::search_files`.
  */
 export type WorkspaceFileSearchResponse = { query: string, entries: Array<WorkspaceFileEntry>, truncated: boolean, rescanned: boolean, };
-
-/**
- * Discriminated result returned by optimistic-locked atomic workspace file writes.
- */
-export type WorkspaceFileWriteResult = { "kind": "saved", relativePath: string, revision: string, byteLength: number, modifiedUnixMs: number | null, hasUtf8Bom: boolean, lineEnding: WorkspaceLineEnding, } | { "kind": "conflict", relativePath: string, currentRevision: string, currentByteLength: number, currentModifiedUnixMs: number | null, diskContent: WorkspaceFileConflictDiskContent, } | { "kind": "path_changed", relativePath: string, reason: WorkspaceFilePathChangeReason, };
-
-/**
- * Dominant line ending style detected in a workspace UTF-8 text file.
- */
-export type WorkspaceLineEnding = "lf" | "crlf";
 
 /**
  * Read-only risk notice emitted when a workspace holds native provider config files that
@@ -1169,7 +1142,7 @@ export type WorktreeRemovalBlocker = { kind: WorktreeRemovalBlockerKind, count: 
 /**
  * Classification of one active resource blocking managed worktree removal.
  */
-export type WorktreeRemovalBlockerKind = "creating" | "active_turn" | "queued_turn" | "pending_interaction" | "active_terminal" | "unsaved_file" | "removing";
+export type WorktreeRemovalBlockerKind = "creating" | "active_turn" | "queued_turn" | "pending_interaction" | "active_terminal" | "removing";
 
 /**
  * Current HEAD commit and optional local branch reported as the default start reference.
@@ -1180,8 +1153,3 @@ export type WorktreeStartHead = { oid: string, shortOid: string, branch: string 
  * Local branches, remote-tracking branches, and HEAD available as start refs without running `git fetch`.
  */
 export type WorktreeStartRefsResult = { workspaceId: string, isGitRepo: boolean, head: WorktreeStartHead | null, localBranches: Array<string>, remoteBranches: Array<string>, };
-
-/**
- * Request payload for optimistic-locked atomic workspace file writes.
- */
-export type WriteWorkspaceFileRequest = { workspaceId: string, worktreePath?: string | null, relativePath: string, content: string, expectedRevision: string | null, hasUtf8Bom: boolean, lineEnding: WorkspaceLineEnding, force: boolean, allowCreateIfMissing: boolean, };

@@ -80,7 +80,6 @@ pub use marketplace::{
     parse_and_validate_registry_for_targets, parse_npm_package_spec, parse_pypi_package_spec,
     registry_executable_candidates, validate_https_url, validate_registry_icon_url,
 };
-pub use model::MAX_UNSAVED_EXIT_BUFFERS;
 pub use pamu_provider_api::{
     DEFAULT_PRICING_CATALOG_URL, DefaultExternalMcpResolver, EXTERNAL_MCP_PING_TIMEOUT_MS,
     EXTERNAL_MCP_PROBE_MAX_CONCURRENCY, EXTERNAL_MCP_PROBE_TIMEOUT_MS,
@@ -166,12 +165,9 @@ pub use workspace::{
     normalize_identity_key, verify_linked_git_worktree,
 };
 pub use workspace_files::{
-    MAX_WATCHED_DIRS, WORKSPACE_DIR_MAX_ENTRIES, WORKSPACE_EDIT_MAX_BYTES,
-    WORKSPACE_INDEX_MAX_CACHED_WORKSPACES, WORKSPACE_INDEX_MAX_ENTRIES, WORKSPACE_INDEX_TTL,
-    WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES,
-    WORKSPACE_SEARCH_DEFAULT_LIMIT, WORKSPACE_SEARCH_MAX_LIMIT, WorkspaceFilesService,
+    MAX_WATCHED_DIRS, WORKSPACE_DIR_MAX_ENTRIES, WORKSPACE_INDEX_MAX_CACHED_WORKSPACES,
+    WORKSPACE_INDEX_MAX_ENTRIES, WORKSPACE_INDEX_TTL, WORKSPACE_PREVIEW_MAX_BYTES,
+    WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES, WORKSPACE_SEARCH_DEFAULT_LIMIT,
+    WORKSPACE_SEARCH_MAX_LIMIT, WorkspaceFilesService,
 };
-pub use worktrees::{
-    ManagedWorktreeService, NoopUnsavedBuffersProvider, WorktreePolicy, WorktreeRemovalGate,
-    WorktreeUnsavedBuffersProvider,
-};
+pub use worktrees::{ManagedWorktreeService, WorktreePolicy, WorktreeRemovalGate};

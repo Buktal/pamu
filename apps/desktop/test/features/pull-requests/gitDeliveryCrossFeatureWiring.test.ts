@@ -49,14 +49,15 @@ import {
   PullRequestStatusPopoverBody,
   pullRequestStore,
 } from "@/features/pull-requests";
-import { classifyExitContinuationMode } from "@/features/shell/lifecycle/continuationBarrier";
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
+import { countPendingExitBarrierItems } from "@/features/storage/storageUtils";
 import { WorkspaceChangesToolbar } from "@/features/workspace-pane/changes/WorkspaceChangesToolbar";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { useLayoutStore, useNavigationStore, useNoticeStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
+import { createExitSummary } from "../../support/runtimeFixtures";
 import { installTestTransports } from "../../support/transportHarness";
 
 const NOOP = () => {};
@@ -989,25 +990,29 @@ describe("Git remote delivery cross-feature wiring", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeWorktreeCreations: [],
       activeCheckpointRestores: [],
       activeGitDeliveries: activeDeliveries,
       activeCompactions: [],
+
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     };
 
-    expect(classifyExitContinuationMode(exitSummary)).toBe("active_work_only");
+    expect(
+      countPendingExitBarrierItems(createExitSummary(exitSummary)),
+    ).toBeGreaterThan(0);
 
     const enHtml = await renderMarkup(
       "en-US",
       createElement(ExitConfirmDialogBody, {
         exitPrompt: exitSummary,
         exitSettling: false,
-        exitSaving: false,
         onCancelExit: NOOP,
         onConfirmExit: NOOP,
-        onSaveAllAndExit: NOOP,
-        onDiscardUnsavedAndExit: NOOP,
       }),
       { inDialog: true },
     );
@@ -1023,11 +1028,8 @@ describe("Git remote delivery cross-feature wiring", () => {
       createElement(ExitConfirmDialogBody, {
         exitPrompt: exitSummary,
         exitSettling: false,
-        exitSaving: false,
         onCancelExit: NOOP,
         onConfirmExit: NOOP,
-        onSaveAllAndExit: NOOP,
-        onDiscardUnsavedAndExit: NOOP,
       }),
       { inDialog: true },
     );

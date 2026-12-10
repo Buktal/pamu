@@ -15,14 +15,10 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON, RuntimeError, RuntimeServices,
+    AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON, RuntimeError,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
         ProviderDescription, ProviderSettings, ProviderStatus, ThreadChange, TurnStatus,
-    },
-    workspace_files::{
-        WorkspaceFilePreview, WorkspaceFileWriteResult, WorkspaceLineEnding,
-        WriteWorkspaceFileRequest,
     },
 };
 use pamu_provider_api::{
@@ -730,87 +726,5 @@ async fn delete_thread_waits_for_provider_teardown_before_promoting_next_writer(
     );
     assert_eq!(adapter.max_concurrent.load(Ordering::SeqCst), 1);
 
-    runtime.shutdown().await;
-}
-
-/// Verifies `write_workspace_file` uses file-level optimistic locking (CAS) rather than acquiring
-/// the workspace-wide Write Lease, so users can save files while an Agent write turn is active.
-#[tokio::test]
-async fn write_workspace_file_is_not_blocked_by_active_agent_write_lease() {
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join("lease-free-write");
-    std::fs::create_dir_all(&repo).unwrap();
-    std::fs::write(repo.join("notes.txt"), "initial\n").unwrap();
-
-    let (adapter, mut started_rx) = ControlledLeaseAdapter::new();
-    let services = RuntimeServices::open(
-        &dir.path().join("runtime.sqlite3"),
-        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
-    )
-    .unwrap();
-    let runtime = &services.runtime;
-    let ws = runtime.register_workspace(repo.clone()).await.unwrap();
-
-    // Start an AutoEdit Agent turn that holds the workspace Write Lease open.
-    let holder_thread = create_thread_with_mode(runtime, &repo, PermissionMode::AutoEdit).await;
-    let holder_turn = Uuid::new_v4();
-    runtime
-        .send(holder_thread, holder_turn, "hold write lease".into())
-        .await
-        .unwrap();
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
-            .await
-            .unwrap()
-            .unwrap(),
-        holder_turn
-    );
-
-    // While the Agent turn still holds the workspace Write Lease, file save completes immediately via CAS.
-    let initial_rev = match services
-        .workspace_files
-        .read_file_preview(
-            pamu_agent_runtime::ExecutionRoot::main(ws.id),
-            "notes.txt".into(),
-        )
-        .await
-        .unwrap()
-    {
-        WorkspaceFilePreview::Text { revision, .. } => revision.unwrap(),
-        other => panic!("expected Text preview, got {other:?}"),
-    };
-    let write_outcome = tokio::time::timeout(
-        Duration::from_secs(2),
-        services
-            .workspace_files
-            .write_file(WriteWorkspaceFileRequest {
-                workspace_id: ws.id,
-                worktree_path: None,
-                relative_path: "notes.txt".into(),
-                content: "saved during active agent turn\n".into(),
-                expected_revision: Some(initial_rev),
-                has_utf8_bom: false,
-                line_ending: WorkspaceLineEnding::Lf,
-                force: false,
-                allow_create_if_missing: false,
-            }),
-    )
-    .await
-    .expect("write_workspace_file must not block on the workspace Write Lease")
-    .unwrap();
-    assert!(matches!(
-        write_outcome,
-        WorkspaceFileWriteResult::Saved { .. }
-    ));
-    assert_eq!(
-        std::fs::read_to_string(repo.join("notes.txt")).unwrap(),
-        "saved during active agent turn\n"
-    );
-
-    adapter.release(holder_turn, "complete").await;
-    assert_eq!(
-        wait_turn_terminal(runtime, holder_thread, holder_turn).await,
-        TurnStatus::Completed
-    );
     runtime.shutdown().await;
 }

@@ -1,7 +1,7 @@
 /**
  * Seam unit tests for the application lifecycle command shard `createAppLifecycleCommands(bridge)` of the desktop adapter.
  * Verifies exact IPC command names and payload shapes for startup recovery, main-window readiness,
- * UI failure reports, unsaved buffer sync, and the exit requests, plus the runtime event guard on the
+ * UI failure reports and exit requests, plus the runtime event guard on the
  * exit prompt channel and the unguarded exit settling channel, all against the injectable in-memory
  * `TauriBridge` without mocking global modules.
  */
@@ -15,37 +15,13 @@ import { createAppLifecycleCommands } from "@/agent/tauri/host/appLifecycleComma
 import { createFakeTauriBridge } from "../../../support/fakeTauriBridge";
 
 describe("createAppLifecycleCommands", () => {
-  test("sends exact command names and payload shapes for unsaved buffers, UI failure, and main-window readiness", async () => {
+  test("sends lifecycle command names and payloads for UI failure and main-window readiness", async () => {
     const fake = createFakeTauriBridge();
     const commands = createAppLifecycleCommands(fake.bridge);
-
-    await commands.syncUnsavedBuffers([
-      {
-        workspaceId: "ws-1",
-        workspaceName: "pamu",
-        relativePath: "src/app.ts",
-        hasConflict: false,
-        missingOnDisk: false,
-      },
-    ]);
     await commands.reportUiFailure("render");
     await commands.notifyMainWindowReady();
 
     expect(fake.invokes).toEqual([
-      {
-        command: "shell_sync_unsaved_buffers",
-        args: {
-          files: [
-            {
-              workspaceId: "ws-1",
-              workspaceName: "pamu",
-              relativePath: "src/app.ts",
-              hasConflict: false,
-              missingOnDisk: false,
-            },
-          ],
-        },
-      },
       {
         command: "report_ui_failure",
         args: { kind: "render" },
@@ -95,8 +71,15 @@ describe("createAppLifecycleCommands", () => {
       activeTurns: [],
       pendingInteractions: [],
       activeCompactions: [],
-      unsavedFiles: [],
       activeWorktreeCreations: [{ operationId: 123 }],
+
+      activeCheckpointRestores: [],
+      activeGitDeliveries: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     });
     expect(exitPrompts).toEqual([]);
     expect(settlingCount).toBe(0);
@@ -106,7 +89,6 @@ describe("createAppLifecycleCommands", () => {
       shuttingDown: false,
       activeTurns: [],
       pendingInteractions: [],
-      unsavedFiles: [],
       activeWorktreeCreations: [
         {
           operationId: "op-1",
@@ -118,6 +100,13 @@ describe("createAppLifecycleCommands", () => {
       ],
       activeGitDeliveries: [],
       activeCompactions: [],
+
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeInstallerTasks: [],
+      activeMcpServers: 0,
     };
     fake.emit(EXIT_PROMPT_EVENT, validExit);
     fake.emit(EXIT_SETTLING_EVENT, null);

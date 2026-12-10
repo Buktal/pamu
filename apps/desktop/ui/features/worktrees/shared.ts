@@ -41,7 +41,6 @@ const BLOCKER_TRANSLATION_KEYS: Record<
   queued_turn: "worktreeManage.blockers.queued_turn",
   pending_interaction: "worktreeManage.blockers.pending_interaction",
   active_terminal: "worktreeManage.blockers.active_terminal",
-  unsaved_file: "worktreeManage.blockers.unsaved_file",
   removing: "worktreeManage.blockers.removing",
 };
 

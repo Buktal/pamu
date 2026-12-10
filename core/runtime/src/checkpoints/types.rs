@@ -204,7 +204,6 @@ impl CheckpointRestoreScope {
 pub enum CheckpointRestoreFileClassification {
     Safe,
     ExternalModified,
-    UnsavedInEditor,
     Unavailable,
 }
 
@@ -216,7 +215,6 @@ pub enum CheckpointRestoreFileReason {
     ModifiedOnDisk,
     DeletedOnDisk,
     RecreatedOnDisk,
-    UnsavedInEditor,
     InvalidPath,
     CheckpointRefMissing,
     SubmoduleUnsupported,
@@ -304,8 +302,6 @@ pub struct PreviewCheckpointRestoreRequest {
     pub turn_id: Uuid,
     #[serde(default)]
     pub scope: CheckpointRestoreScope,
-    #[serde(default)]
-    pub unsaved_paths: Vec<String>,
 }
 
 /// Pre-flight classification preview returned by `agent_preview_checkpoint_restore`.
@@ -321,7 +317,6 @@ pub struct CheckpointRestorePreview {
     pub files: Vec<CheckpointRestorePreviewFile>,
     pub safe_count: u32,
     pub external_modified_count: u32,
-    pub unsaved_in_editor_count: u32,
     pub unavailable_count: u32,
     pub can_apply: bool,
     pub blocked_reason: Option<CheckpointRestoreBlockedReason>,
@@ -339,8 +334,6 @@ pub struct RestoreCheckpointRequest {
     pub selected_paths: Vec<String>,
     #[serde(default)]
     pub allow_overwrite_conflicts: bool,
-    #[serde(default)]
-    pub unsaved_paths: Vec<String>,
 }
 
 /// Outcome returned after a transactional checkpoint restore commits.

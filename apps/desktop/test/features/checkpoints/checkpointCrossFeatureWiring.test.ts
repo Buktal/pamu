@@ -34,7 +34,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   CheckpointRestoreDialogBody,
   checkpointRestoreDialogStore,
-  collectDirtyPathsForExecutionRoot,
   createCheckpointRestoreDialogStore,
   openCheckpointRestoreDialog,
   syncWorkbenchAfterCheckpointMutation,
@@ -42,8 +41,9 @@ import {
 } from "@/features/checkpoints";
 import { createWorkspaceGitStore } from "@/features/git/workspaceGitStore";
 import { registerShellModalPredicates } from "@/features/shell/lifecycle/shellRuntime";
-import { createWorkspaceFileEditorStore } from "@/features/workspace-pane/file-editor";
+import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import i18n from "@/i18n";
+import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { isBlockingModalOpen } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { installTestTransports } from "../../support/transportHarness";
@@ -79,7 +79,7 @@ const CONFLICT_TURN_PATCH = [
 function makeTextPreview(
   relativePath: string,
   content: string,
-  revision: string,
+  _revision: string,
 ): WorkspaceFilePreview {
   return {
     kind: "text",
@@ -90,10 +90,6 @@ function makeTextPreview(
     truncated: false,
     limitBytes: 8 * 1024 * 1024,
     extension: "ts",
-    revision,
-    modifiedUnixMs: 1_000,
-    hasUtf8Bom: false,
-    lineEnding: "lf",
   };
 }
 
@@ -138,7 +134,7 @@ function makeCheckpointSummary(
         afterBlob: "a-ext",
       },
       {
-        path: "src/dirty.ts",
+        path: "src/secondary-conflict.ts",
         oldPath: null,
         kind: "modified",
         additions: 2,
@@ -343,7 +339,7 @@ afterEach(async () => {
 });
 
 describe("Cross-feature Checkpoint UI wiring", () => {
-  test("executes TurnCheckpointCard -> RestoreDialog preview & inline CodeView diff -> selective safe restore -> editor/Git sync -> partially_restored card", async () => {
+  test("executes TurnCheckpointCard -> RestoreDialog preview & inline CodeView diff -> selective safe restore -> preview/Git sync -> partially_restored card", async () => {
     // 1. Seed simulated workspace disk, fileEditorStore (clean, created, dirty tabs), and workspaceGitStore.
     const disk = new Map<string, WorkspaceFilePreview | "deleted">([
       [
@@ -359,13 +355,17 @@ describe("Cross-feature Checkpoint UI wiring", () => {
         ),
       ],
       [
-        "src/dirty.ts",
-        makeTextPreview("src/dirty.ts", "export const d = 'agent';\n", "rev-d"),
+        "src/secondary-conflict.ts",
+        makeTextPreview(
+          "src/secondary-conflict.ts",
+          "export const d = 'agent';\n",
+          "rev-d",
+        ),
       ],
     ]);
 
-    const editorStore = createWorkspaceFileEditorStore({
-      readWorkspaceFilePreview: async ({ relativePath }) => {
+    const previewStore = createWorkspaceFilePreviewStore({
+      readPreview: async ({ relativePath }) => {
         const entry = disk.get(relativePath);
         if (!entry || entry === "deleted") {
           throw new CommandFailure({
@@ -376,34 +376,29 @@ describe("Cross-feature Checkpoint UI wiring", () => {
         }
         return entry;
       },
-      writeWorkspaceFile: async () => {
-        throw new Error("Unused");
-      },
     });
 
-    for (const relPath of ["src/clean.ts", "src/created.ts", "src/dirty.ts"]) {
-      await editorStore.getState().openFileTab({
-        workspaceId: "ws-1",
-        workspacePath: EXEC_ROOT,
-        executionPath: EXEC_ROOT,
+    for (const relPath of [
+      "src/clean.ts",
+      "src/created.ts",
+      "src/secondary-conflict.ts",
+    ]) {
+      await previewStore.getState().openFileTab({
+        ...createExecutionRootTarget({
+          workspaceId: "ws-1",
+          workspacePath: EXEC_ROOT,
+          executionPath: EXEC_ROOT,
+        }),
         relativePath: relPath,
       });
     }
-    editorStore.getState().enterEditMode(ROOT_KEY, "src/dirty.ts");
-    editorStore
-      .getState()
-      .updateDraftContent(
-        ROOT_KEY,
-        "src/dirty.ts",
-        "export const d = 'my-unsaved-draft';\n",
-      );
 
     let gitRefreshCount = 0;
     let currentUnstaged = [
       "src/clean.ts",
       "src/created.ts",
       "src/ext-conflict.ts",
-      "src/dirty.ts",
+      "src/secondary-conflict.ts",
     ];
     const gitStore = createWorkspaceGitStore({
       getGitStatus: async () => {
@@ -513,25 +508,20 @@ describe("Cross-feature Checkpoint UI wiring", () => {
                 sourceTurnId: TURN_ID,
               },
               {
-                path: "src/dirty.ts",
+                path: "src/secondary-conflict.ts",
                 oldPath: null,
                 kind: "modified",
-                classification: req.unsavedPaths.includes("src/dirty.ts")
-                  ? "unsaved_in_editor"
-                  : "safe",
-                defaultSelected: !req.unsavedPaths.includes("src/dirty.ts"),
+                classification: "external_modified",
+                defaultSelected: false,
                 additions: 2,
                 deletions: 0,
                 isBinary: false,
-                reason: req.unsavedPaths.includes("src/dirty.ts")
-                  ? "unsaved_in_editor"
-                  : null,
+                reason: "modified_on_disk",
                 sourceTurnId: TURN_ID,
               },
             ],
             safeCount: 2,
-            externalModifiedCount: 1,
-            unsavedInEditorCount: 1,
+            externalModifiedCount: 2,
             unavailableCount: 0,
             canApply: true,
             blockedReason: null,
@@ -566,7 +556,10 @@ describe("Cross-feature Checkpoint UI wiring", () => {
             ),
           );
           disk.set("src/created.ts", "deleted");
-          currentUnstaged = ["src/ext-conflict.ts", "src/dirty.ts"];
+          currentUnstaged = [
+            "src/ext-conflict.ts",
+            "src/secondary-conflict.ts",
+          ];
 
           // Simulate backend broadcasting `turnCheckpointUpdated` (`partially_restored`).
           fakeProj.push({
@@ -586,26 +579,21 @@ describe("Cross-feature Checkpoint UI wiring", () => {
             scope: req.scope,
             status: "partially_restored",
             restoredPaths: [...req.selectedPaths],
-            skippedPaths: ["src/ext-conflict.ts", "src/dirty.ts"],
+            skippedPaths: ["src/ext-conflict.ts", "src/secondary-conflict.ts"],
             restoredAt: 3_000,
           };
         },
       },
-      shell: {
-        syncUnsavedBuffers: async () => {},
-      },
+      shell: {},
     });
 
     const disposeModalPredicates = registerShellModalPredicates();
     const dialogStore = createCheckpointRestoreDialogStore({
-      collectDirtyPaths: (root) =>
-        collectDirtyPathsForExecutionRoot(root, editorStore),
       syncWorkbench: (params) =>
         syncWorkbenchAfterCheckpointMutation({
           ...params,
-          editorStore,
+          previewStore,
           gitStore,
-          syncUnsavedFn: async () => {},
           notifyFileTreeDirsFn: (evt) => {
             notifiedTreeDirs.push([...evt.relativeDirs]);
           },
@@ -635,9 +623,7 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       });
       const preview = await dialogStore.getState().loadPreview();
       expect(preview?.safeCount).toBe(2);
-      expect(preview?.externalModifiedCount).toBe(1);
-      expect(preview?.unsavedInEditorCount).toBe(1);
-      expect(previewRequests[0]?.unsavedPaths).toEqual(["src/dirty.ts"]);
+      expect(preview?.externalModifiedCount).toBe(2);
       expect([...dialogStore.getState().selectedPaths]).toEqual([
         "src/clean.ts",
         "src/created.ts",
@@ -717,25 +703,24 @@ describe("Cross-feature Checkpoint UI wiring", () => {
 
       // Verify `fileEditorStore`: clean tab reloaded silently, created tab marked missing, dirty tab preserved!
       const tabsAfterRestore =
-        editorStore.getState().byRoot[ROOT_KEY]?.tabs ?? [];
+        previewStore.getState().byRoot[ROOT_KEY]?.tabs ?? [];
       const tabByPath = new Map(
         tabsAfterRestore.map((tab) => [tab.relativePath, tab]),
       );
-      expect(tabByPath.get("src/clean.ts")?.baseContent).toBe(
-        "export const v = 'before-turn';\n",
-      );
-      expect(tabByPath.get("src/clean.ts")?.dirty).toBe(false);
-      expect(tabByPath.get("src/created.ts")?.editState.kind).toBe("missing");
-      expect(tabByPath.get("src/dirty.ts")?.dirty).toBe(true);
-      expect(tabByPath.get("src/dirty.ts")?.draftContent).toBe(
-        "export const d = 'my-unsaved-draft';\n",
-      );
-
+      expect(tabByPath.get("src/clean.ts")?.status).toMatchObject({
+        kind: "ready",
+        preview: { content: "export const v = 'before-turn';\n" },
+      });
+      expect(tabByPath.get("src/created.ts")?.status.kind).toBe("error");
+      expect(tabByPath.get("src/secondary-conflict.ts")?.status).toMatchObject({
+        kind: "ready",
+        preview: { content: "export const d = 'agent';\n" },
+      });
       // Verify `workspaceGitStore` refreshed immediately and file tree notified.
       expect(gitRefreshCount).toBe(2);
       expect(gitStore.getState().status?.unstaged.map((u) => u.path)).toEqual([
         "src/ext-conflict.ts",
-        "src/dirty.ts",
+        "src/secondary-conflict.ts",
       ]);
       expect(notifiedTreeDirs).toEqual([["src"]]);
 

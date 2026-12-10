@@ -24,7 +24,7 @@ import {
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { useUnsavedGuardStore } from "@/features/workspace-pane/unsaved-guard";
+
 import { useWorkspacesQuery } from "@/features/workspaces";
 import { useModalScope, useNavigationStore } from "@/state";
 import {
@@ -212,37 +212,21 @@ function useManagedWorktreesNavigationHandlers(
   workspaceId: string | null,
   closeDialog: () => void,
 ) {
-  const activeWorkspaceId = useNavigationStore(
-    (state) => state.activeWorkspaceId,
-  );
   const selectThread = useNavigationStore((state) => state.selectThread);
   const startNewTask = useNavigationStore((state) => state.startNewTask);
-  const requestWorkspaceSwitch = useUnsavedGuardStore(
-    (state) => state.requestWorkspaceSwitch,
-  );
 
   // Navigates to a linked thread from the dialog, respecting unsaved-buffer guards across workspaces.
   const handleOpenThread = (thread: ManagedWorktreeThreadRef) => {
     if (!workspaceId) return;
     closeDialog();
-    requestWorkspaceSwitch({
-      fromWorkspaceId: activeWorkspaceId,
-      toWorkspaceId: workspaceId,
-      onProceed: () => selectThread(thread.threadId, workspaceId),
-    });
+    selectThread(thread.threadId, workspaceId);
   };
 
   // Switches to the workspace Home view and dispatches `pamu:start-thread-in-worktree` for composer pre-selection.
   const handleStartThreadInWorktree = (worktree: ManagedWorktreeInfo) => {
     closeDialog();
-    requestWorkspaceSwitch({
-      fromWorkspaceId: activeWorkspaceId,
-      toWorkspaceId: worktree.workspaceId,
-      onProceed: () => {
-        startNewTask(worktree.workspaceId);
-        dispatchStartThreadInWorktree(worktree.workspaceId, worktree.path);
-      },
-    });
+    startNewTask(worktree.workspaceId);
+    dispatchStartThreadInWorktree(worktree.workspaceId, worktree.path);
   };
 
   // Reveals a managed worktree root directory in the OS file manager via validated workspace IPC.

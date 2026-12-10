@@ -37,7 +37,6 @@ import {
   type RuntimeExitSummary,
   type StorageQuotaStatus,
   type TurnStatus,
-  type UnsavedFileBufferSummary,
   type WorkspaceDirectoriesChangedEvent,
   type WorktreeCreationPhase,
   type WorktreeCreationProgressEvent,
@@ -287,23 +286,6 @@ export function isDesktopUpdateState(
   );
 }
 
-// Validates an UnsavedFileBufferSummary item delivered across the host exit barrier seam.
-function isUnsavedFileBufferSummary(
-  value: unknown,
-): value is UnsavedFileBufferSummary {
-  const item = asRecord(value);
-  return (
-    item !== null &&
-    typeof item.workspaceId === "string" &&
-    isOptionalNullableString(item.worktreePath) &&
-    isOptionalNullableString(item.executionRootKey) &&
-    isNullableString(item.workspaceName) &&
-    typeof item.relativePath === "string" &&
-    typeof item.hasConflict === "boolean" &&
-    typeof item.missingOnDisk === "boolean"
-  );
-}
-
 // Validates an ActiveWorktreeCreationSummary item delivered across the host exit barrier seam.
 function isActiveWorktreeCreationSummary(
   value: unknown,
@@ -456,38 +438,27 @@ export function isRuntimeExitSummary(
   return (
     payload !== null &&
     typeof payload.shuttingDown === "boolean" &&
+    typeof payload.activeMcpServers === "number" &&
     Array.isArray(payload.activeTurns) &&
     payload.activeTurns.every(isActiveTurnSummary) &&
     Array.isArray(payload.pendingInteractions) &&
     payload.pendingInteractions.every(isPendingInteractionSummary) &&
-    Array.isArray(payload.unsavedFiles) &&
-    payload.unsavedFiles.every(isUnsavedFileBufferSummary) &&
-    (payload.activeWorktreeCreations === undefined ||
-      (Array.isArray(payload.activeWorktreeCreations) &&
-        payload.activeWorktreeCreations.every(
-          isActiveWorktreeCreationSummary,
-        ))) &&
-    (payload.activeCheckpointRestores === undefined ||
-      (Array.isArray(payload.activeCheckpointRestores) &&
-        payload.activeCheckpointRestores.every(
-          isActiveCheckpointRestoreSummary,
-        ))) &&
+    Array.isArray(payload.activeWorktreeCreations) &&
+    payload.activeWorktreeCreations.every(isActiveWorktreeCreationSummary) &&
+    Array.isArray(payload.activeCheckpointRestores) &&
+    payload.activeCheckpointRestores.every(isActiveCheckpointRestoreSummary) &&
     Array.isArray(payload.activeGitDeliveries) &&
     payload.activeGitDeliveries.every(isActiveGitDeliverySummary) &&
     Array.isArray(payload.activeCompactions) &&
     payload.activeCompactions.every(isActiveCompactionSummary) &&
-    (payload.activeTerminals === undefined ||
-      (Array.isArray(payload.activeTerminals) &&
-        payload.activeTerminals.every(isActiveTerminalSummary))) &&
-    (payload.activeLocalGitWrites === undefined ||
-      (Array.isArray(payload.activeLocalGitWrites) &&
-        payload.activeLocalGitWrites.every(isActiveLocalGitWriteSummary))) &&
-    (payload.activeMcpToolCalls === undefined ||
-      (Array.isArray(payload.activeMcpToolCalls) &&
-        payload.activeMcpToolCalls.every(isActiveMcpToolCallSummary))) &&
-    (payload.activeInstallerTasks === undefined ||
-      (Array.isArray(payload.activeInstallerTasks) &&
-        payload.activeInstallerTasks.every(isActiveInstallerTaskSummary)))
+    Array.isArray(payload.activeTerminals) &&
+    payload.activeTerminals.every(isActiveTerminalSummary) &&
+    Array.isArray(payload.activeLocalGitWrites) &&
+    payload.activeLocalGitWrites.every(isActiveLocalGitWriteSummary) &&
+    Array.isArray(payload.activeMcpToolCalls) &&
+    payload.activeMcpToolCalls.every(isActiveMcpToolCallSummary) &&
+    Array.isArray(payload.activeInstallerTasks) &&
+    payload.activeInstallerTasks.every(isActiveInstallerTaskSummary)
   );
 }
 

@@ -236,10 +236,7 @@ mod window_tests {
 }
 
 mod exit_tests {
-    use pamu_agent_runtime::{
-        MAX_UNSAVED_EXIT_BUFFERS,
-        model::{RuntimeExitSummary, UnsavedFileBufferSummary},
-    };
+    use pamu_agent_runtime::model::RuntimeExitSummary;
 
     use super::super::exit::*;
 
@@ -306,156 +303,6 @@ mod exit_tests {
         );
     }
 
-    // Verifies zero active turns + unsaved editor buffers still enter exit confirmation,
-    // support cancelling back to idle or confirming shutdown, and enforce the bounded buffer cap.
-    #[test]
-    fn exit_barrier_gates_on_unsaved_buffers_with_zero_active_turns_and_enforces_bound() {
-        let coordinator = ExitCoordinator::default();
-        let ws_id = uuid::Uuid::new_v4();
-
-        // Idle runtime with no unsaved buffers exits immediately.
-        assert_eq!(
-            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
-            ExitRequestDecision::ShutdownImmediately
-        );
-
-        // Registering unsaved buffers with zero active turns and zero pending interactions MUST gate exit.
-        coordinator.set_unsaved_files(vec![
-            UnsavedFileBufferSummary {
-                workspace_id: ws_id,
-                worktree_path: None,
-                execution_root_key: None,
-                workspace_name: Some("Pamu".into()),
-                relative_path: "src/main.rs".into(),
-                has_conflict: false,
-                missing_on_disk: false,
-            },
-            // Duplicate path in the same execution root must be deduplicated cleanly.
-            UnsavedFileBufferSummary {
-                workspace_id: ws_id,
-                worktree_path: None,
-                execution_root_key: None,
-                workspace_name: Some("Pamu".into()),
-                relative_path: "src\\main.rs".into(),
-                has_conflict: true,
-                missing_on_disk: false,
-            },
-        ]);
-
-        let decision = coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true);
-        match decision {
-            ExitRequestDecision::Prompt(summary) => {
-                assert!(summary.active_turns.is_empty());
-                assert!(summary.pending_interactions.is_empty());
-                assert_eq!(summary.unsaved_files.len(), 1);
-                assert_eq!(summary.unsaved_files[0].relative_path, "src/main.rs");
-            }
-            other => panic!("expected Prompt with unsaved buffer, got {other:?}"),
-        }
-
-        // User can cancel the prompt and return to editing.
-        assert!(coordinator.cancel_prompt());
-        assert!(!coordinator.is_shutting_down());
-
-        // Re-triggering prompt and confirming shutdown works cleanly.
-        assert!(matches!(
-            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
-            ExitRequestDecision::Prompt(_)
-        ));
-        assert!(coordinator.begin_shutdown());
-        assert_eq!(
-            coordinator.evaluate_exit_request(RuntimeExitSummary::default(), true),
-            ExitRequestDecision::AlreadyShuttingDown
-        );
-
-        // Verify upper bound cap at MAX_UNSAVED_EXIT_BUFFERS.
-        let fresh = ExitCoordinator::default();
-        let overflow: Vec<UnsavedFileBufferSummary> = (0..(MAX_UNSAVED_EXIT_BUFFERS + 20))
-            .map(|idx| UnsavedFileBufferSummary {
-                workspace_id: ws_id,
-                worktree_path: None,
-                execution_root_key: None,
-                workspace_name: Some("Pamu".into()),
-                relative_path: format!("file-{idx}.txt"),
-                has_conflict: false,
-                missing_on_disk: false,
-            })
-            .collect();
-        fresh.set_unsaved_files(overflow);
-        assert_eq!(fresh.unsaved_files().len(), MAX_UNSAVED_EXIT_BUFFERS);
-
-        // Clearing unsaved buffers allows immediate exit again.
-        fresh.set_unsaved_files(Vec::new());
-        assert_eq!(
-            fresh.evaluate_exit_request(RuntimeExitSummary::default(), true),
-            ExitRequestDecision::ShutdownImmediately
-        );
-    }
-
-    // Verifies ExitCoordinator deduplicates unsaved buffers by `(workspace_id, execution_root_key, relative_path)`
-    // so identical relative paths across main workspace and distinct worktrees stay isolated.
-    #[test]
-    fn exit_coordinator_isolates_unsaved_buffers_by_execution_root_key() {
-        let coordinator = ExitCoordinator::default();
-        let ws_id = uuid::Uuid::new_v4();
-        let wt_a = r"D:\Worktrees\1111aaaa\repo";
-        let wt_b = r"D:\Worktrees\2222bbbb\repo";
-
-        coordinator.set_unsaved_files(vec![
-            UnsavedFileBufferSummary {
-                workspace_id: ws_id,
-                worktree_path: None,
-                execution_root_key: None,
-                workspace_name: Some("repo".into()),
-                relative_path: "src/lib.rs".into(),
-                has_conflict: false,
-                missing_on_disk: false,
-            },
-            UnsavedFileBufferSummary {
-                workspace_id: ws_id,
-                worktree_path: Some(wt_a.into()),
-                execution_root_key: None,
-                workspace_name: Some("repo".into()),
-                relative_path: "src/lib.rs".into(),
-                has_conflict: false,
-                missing_on_disk: false,
-            },
-            // Duplicate within wt_a using alternate slash/trailing separator must deduplicate.
-            UnsavedFileBufferSummary {
-                workspace_id: ws_id,
-                worktree_path: Some("D:/Worktrees/1111aaaa/repo/".into()),
-                execution_root_key: None,
-                workspace_name: Some("repo".into()),
-                relative_path: "src\\lib.rs".into(),
-                has_conflict: true,
-                missing_on_disk: false,
-            },
-            UnsavedFileBufferSummary {
-                workspace_id: ws_id,
-                worktree_path: Some(wt_b.into()),
-                execution_root_key: None,
-                workspace_name: Some("repo".into()),
-                relative_path: "src/lib.rs".into(),
-                has_conflict: false,
-                missing_on_disk: false,
-            },
-        ]);
-
-        let all = coordinator.unsaved_files();
-        assert_eq!(all.len(), 3);
-        assert_eq!(
-            coordinator
-                .unsaved_files_for_execution_root(ws_id, "")
-                .len(),
-            1
-        );
-        assert!(coordinator.has_unsaved_files_for_execution_root(ws_id, wt_a));
-        assert!(coordinator.has_unsaved_files_for_execution_root(ws_id, wt_b));
-        assert!(
-            !coordinator.has_unsaved_files_for_execution_root(ws_id, r"D:\Worktrees\3333cccc\repo")
-        );
-    }
-
     // Verifies ExitCoordinator gates exit with Prompt while only worktree creations are in flight.
     #[test]
     fn exit_coordinator_blocks_exit_while_worktree_creation_in_flight() {
@@ -473,7 +320,6 @@ mod exit_tests {
                 shutting_down: false,
                 active_turns: Vec::new(),
                 pending_interactions: Vec::new(),
-                unsaved_files: Vec::new(),
                 active_worktree_creations: vec![creation.clone()],
                 active_checkpoint_restores: Vec::new(),
                 active_git_deliveries: Vec::new(),
@@ -487,7 +333,6 @@ mod exit_tests {
             ExitRequestDecision::Prompt(summary) => {
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
-                assert!(summary.unsaved_files.is_empty());
                 assert_eq!(summary.active_worktree_creations, vec![creation]);
             }
             other => {
@@ -520,7 +365,6 @@ mod exit_tests {
                 shutting_down: false,
                 active_turns: Vec::new(),
                 pending_interactions: Vec::new(),
-                unsaved_files: Vec::new(),
                 active_worktree_creations: Vec::new(),
                 active_checkpoint_restores: vec![restore.clone()],
                 active_git_deliveries: Vec::new(),
@@ -534,7 +378,6 @@ mod exit_tests {
             ExitRequestDecision::Prompt(summary) => {
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
-                assert!(summary.unsaved_files.is_empty());
                 assert!(summary.active_worktree_creations.is_empty());
                 assert_eq!(summary.active_checkpoint_restores, vec![restore]);
             }
@@ -569,7 +412,6 @@ mod exit_tests {
                 shutting_down: false,
                 active_turns: Vec::new(),
                 pending_interactions: Vec::new(),
-                unsaved_files: Vec::new(),
                 active_worktree_creations: Vec::new(),
                 active_checkpoint_restores: Vec::new(),
                 active_git_deliveries: vec![delivery.clone()],
@@ -583,7 +425,6 @@ mod exit_tests {
             ExitRequestDecision::Prompt(summary) => {
                 assert!(summary.active_turns.is_empty());
                 assert!(summary.pending_interactions.is_empty());
-                assert!(summary.unsaved_files.is_empty());
                 assert!(summary.active_worktree_creations.is_empty());
                 assert!(summary.active_checkpoint_restores.is_empty());
                 assert_eq!(summary.active_git_deliveries, vec![delivery]);
@@ -690,8 +531,10 @@ mod exit_tests {
             action: InstallAction::Upgrade,
             stage: InstallStage::Running,
         };
-        let merged = coordinator
-            .merge_host_exit_summary(RuntimeExitSummary::default(), vec![installer_task.clone()]);
+        let merged = RuntimeExitSummary {
+            active_installer_tasks: vec![installer_task.clone()],
+            ..RuntimeExitSummary::default()
+        };
         assert_eq!(merged.active_installer_tasks, vec![installer_task]);
         assert!(matches!(
             coordinator.evaluate_exit_request(merged, true),

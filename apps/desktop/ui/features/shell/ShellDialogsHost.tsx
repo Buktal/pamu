@@ -1,6 +1,6 @@
 /**
  * Centralized host mounting all shell-level modal dialogs (About, Updater, Diagnostics, Exit,
- * Unsaved Changes, Thread Search, Git Workflow, and banner-triggered Thread Delete confirmation).
+ * Thread Search, Git Workflow, and banner-triggered Thread Delete confirmation).
  */
 import type { DeleteThreadOptions, Thread } from "@pamu/contracts";
 import { useCallback } from "react";
@@ -10,7 +10,6 @@ import { GitWorkflowHost } from "@/features/git";
 import { PullRequestHost } from "@/features/pull-requests";
 import { NativeSessionImportDialog } from "@/features/session-import";
 import { UpdateStatusDialog } from "@/features/updater";
-import { UnsavedChangesDialog } from "@/features/workspace-pane";
 import {
   deleteWorkspaceThread,
   FolderTrustDialog,
@@ -46,7 +45,6 @@ export function ShellDialogsHost({
       <DiagnosticBundleDialog />
       <ExitConfirmDialog />
       <FolderTrustDialog />
-      <UnsavedChangesDialog />
       <ThreadSearchDialog />
       <GitWorkflowHost />
       <PullRequestHost />

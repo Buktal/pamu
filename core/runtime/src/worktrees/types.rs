@@ -193,7 +193,6 @@ pub enum WorktreeRemovalBlockerKind {
     QueuedTurn,
     PendingInteraction,
     ActiveTerminal,
-    UnsavedFile,
     Removing,
 }
 

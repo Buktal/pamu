@@ -165,10 +165,10 @@ describe("shortcuts", () => {
     ).toBeNull();
     expect(
       matchAppShortcut(keyEvent({ key: "s", ctrlKey: true }), "windows"),
-    ).toBe("save-file");
+    ).toBeNull();
     expect(
       matchAppShortcut(keyEvent({ key: "S", metaKey: true }), "macos"),
-    ).toBe("save-file");
+    ).toBeNull();
     expect(
       matchAppShortcut(keyEvent({ key: "s", ctrlKey: true }), "macos"),
     ).toBeNull();

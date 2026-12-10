@@ -23,8 +23,6 @@ pub enum WorkspaceFileError {
     PathNotFile,
     #[error("无法读取指定的工作区文件或目录")]
     EntryUnreadable,
-    #[error("单文件编辑保存不能超过 2 MiB")]
-    FileTooLarge,
 }
 
 impl WorkspaceFileError {
@@ -37,7 +35,6 @@ impl WorkspaceFileError {
             Self::PathNotDirectory => CommandFailureCode::WorkspacePathNotDirectory,
             Self::PathNotFile => CommandFailureCode::WorkspacePathNotFile,
             Self::EntryUnreadable => CommandFailureCode::WorkspaceEntryUnreadable,
-            Self::FileTooLarge => CommandFailureCode::WorkspaceFileTooLarge,
         }
     }
 
@@ -50,7 +47,6 @@ impl WorkspaceFileError {
             Self::PathNotDirectory => "目标路径不是目录",
             Self::PathNotFile => "目标路径不是文件",
             Self::EntryUnreadable => "无法读取工作区文件或目录",
-            Self::FileTooLarge => "单文件编辑保存超过 2 MiB 上限",
         }
     }
 }
@@ -415,7 +411,7 @@ pub enum WorktreeError {
     CreateCancelled,
     #[error("该受管 Worktree 正在移除中，暂不可发起新操作")]
     Removing,
-    #[error("该受管 Worktree 正被活跃轮次、终端或未保存编辑缓冲占用，无法移除")]
+    #[error("该受管 Worktree 正被活跃轮次或终端占用，无法移除")]
     Busy,
     #[error("该受管 Worktree 存在未提交或未跟踪改动，需要强制确认后移除")]
     Dirty,

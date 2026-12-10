@@ -1152,7 +1152,6 @@ mod service_tests {
                 thread_id,
                 turn_id: turn_ids[0],
                 scope: CheckpointRestoreScope::Turn,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -1163,8 +1162,8 @@ mod service_tests {
         );
     }
 
-    /// Core 3-way coexistence acceptance: user unstaged + user staged + Agent edits + external edits +
-    /// unsaved editor buffer -> verifies classification, diff preview, TOCTOU check, and worktree-only
+    /// Core three-way coexistence acceptance verifies classification, diff preview, TOCTOU checks,
+    /// and worktree-only restore across user unstaged, user staged, Agent, and external edits.
     /// selective restore preserving user unstaged, user staging area, and unconfirmed conflicts.
     #[tokio::test]
     async fn three_way_coexistence_preview_toctou_and_selective_worktree_only_restore() {
@@ -1177,8 +1176,8 @@ mod service_tests {
         )
         .unwrap();
         fs::write(
-            repo_dir.path().join("agent_unsaved.txt"),
-            "unsaved-before\n",
+            repo_dir.path().join("secondary_conflict.txt"),
+            "secondary-before\n",
         )
         .unwrap();
         fs::write(
@@ -1220,7 +1219,7 @@ mod service_tests {
         provider.on_turn(turn_id, |ws| {
             fs::write(ws.join("agent_safe.txt"), "safe-after-agent\n").unwrap();
             fs::write(ws.join("agent_conflict.txt"), "conflict-after-agent\n").unwrap();
-            fs::write(ws.join("agent_unsaved.txt"), "unsaved-after-agent\n").unwrap();
+            fs::write(ws.join("secondary_conflict.txt"), "secondary-after-agent\n").unwrap();
             fs::remove_file(ws.join("agent_deleted.txt")).unwrap();
             fs::create_dir_all(ws.join("nested/deep")).unwrap();
             fs::write(ws.join("nested/deep/agent_added.txt"), "new-by-agent\n").unwrap();
@@ -1240,6 +1239,11 @@ mod service_tests {
             "external-later-edit\n",
         )
         .unwrap();
+        fs::write(
+            repo_dir.path().join("secondary_conflict.txt"),
+            "secondary-external-edit\n",
+        )
+        .unwrap();
 
         let preview = services
             .checkpoints
@@ -1247,15 +1251,13 @@ mod service_tests {
                 thread_id,
                 turn_id,
                 scope: CheckpointRestoreScope::Turn,
-                unsaved_paths: vec!["agent_unsaved.txt".into()],
             })
             .await
             .unwrap();
         assert!(preview.can_apply);
         assert_eq!(preview.blocked_reason, None);
         assert_eq!(preview.safe_count, 3);
-        assert_eq!(preview.external_modified_count, 1);
-        assert_eq!(preview.unsaved_in_editor_count, 1);
+        assert_eq!(preview.external_modified_count, 2);
         assert_eq!(preview.unavailable_count, 0);
 
         let class_of = |p: &str| {
@@ -1282,8 +1284,8 @@ mod service_tests {
             Some((CheckpointRestoreFileClassification::ExternalModified, false))
         );
         assert_eq!(
-            class_of("agent_unsaved.txt"),
-            Some((CheckpointRestoreFileClassification::UnsavedInEditor, false))
+            class_of("secondary_conflict.txt"),
+            Some((CheckpointRestoreFileClassification::ExternalModified, false))
         );
         assert!(class_of("user_unstaged.txt").is_none());
         assert!(class_of("user_staged.txt").is_none());
@@ -1326,7 +1328,6 @@ mod service_tests {
                 scope: CheckpointRestoreScope::Turn,
                 selected_paths: Vec::new(),
                 allow_overwrite_conflicts: false,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap_err();
@@ -1344,7 +1345,6 @@ mod service_tests {
                 scope: CheckpointRestoreScope::Turn,
                 selected_paths: vec!["agent_conflict.txt".into()],
                 allow_overwrite_conflicts: false,
-                unsaved_paths: vec!["agent_unsaved.txt".into()],
             })
             .await
             .unwrap_err();
@@ -1363,7 +1363,6 @@ mod service_tests {
                 scope: CheckpointRestoreScope::Turn,
                 selected_paths: vec!["agent_safe.txt".into()],
                 allow_overwrite_conflicts: false,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap_err();
@@ -1391,7 +1390,6 @@ mod service_tests {
                     "agent_deleted.txt".into(),
                 ],
                 allow_overwrite_conflicts: false,
-                unsaved_paths: vec!["agent_unsaved.txt".into()],
             })
             .await
             .unwrap();
@@ -1430,20 +1428,19 @@ mod service_tests {
             "external-later-edit\n"
         );
         assert_eq!(
-            fs::read_to_string(repo_dir.path().join("agent_unsaved.txt")).unwrap(),
-            "unsaved-after-agent\n"
+            fs::read_to_string(repo_dir.path().join("secondary_conflict.txt")).unwrap(),
+            "secondary-external-edit\n"
         );
 
-        // Explicit confirmation overwrites the conflicting and unsaved files accurately.
+        // Explicit confirmation overwrites both externally modified files accurately.
         let overwrite_res = services
             .checkpoints
             .restore_checkpoint(RestoreCheckpointRequest {
                 thread_id,
                 turn_id,
                 scope: CheckpointRestoreScope::Turn,
-                selected_paths: vec!["agent_conflict.txt".into(), "agent_unsaved.txt".into()],
+                selected_paths: vec!["agent_conflict.txt".into(), "secondary_conflict.txt".into()],
                 allow_overwrite_conflicts: true,
-                unsaved_paths: vec!["agent_unsaved.txt".into()],
             })
             .await
             .unwrap();
@@ -1453,8 +1450,8 @@ mod service_tests {
             "conflict-before\n"
         );
         assert_eq!(
-            fs::read_to_string(repo_dir.path().join("agent_unsaved.txt")).unwrap(),
-            "unsaved-before\n"
+            fs::read_to_string(repo_dir.path().join("secondary_conflict.txt")).unwrap(),
+            "secondary-before\n"
         );
         assert_eq!(
             git(repo_dir.path(), &["diff", "--cached"]),
@@ -1516,7 +1513,6 @@ mod service_tests {
                 thread_id,
                 turn_id: turn_1,
                 scope: CheckpointRestoreScope::Cumulative,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -1532,7 +1528,6 @@ mod service_tests {
                 scope: CheckpointRestoreScope::Cumulative,
                 selected_paths: vec!["a.txt".into(), "b.txt".into()],
                 allow_overwrite_conflicts: false,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -1600,7 +1595,6 @@ mod service_tests {
                 scope: CheckpointRestoreScope::Turn,
                 selected_paths: vec!["base.txt".into(), "added.txt".into()],
                 allow_overwrite_conflicts: false,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap_err();
@@ -1677,7 +1671,6 @@ mod service_tests {
                     scope: CheckpointRestoreScope::Turn,
                     selected_paths: vec!["base.txt".into()],
                     allow_overwrite_conflicts: false,
-                    unsaved_paths: Vec::new(),
                 })
                 .await
         });
@@ -1699,7 +1692,6 @@ mod service_tests {
                 thread_id,
                 turn_id,
                 scope: CheckpointRestoreScope::Turn,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -1717,7 +1709,6 @@ mod service_tests {
                 scope: CheckpointRestoreScope::Turn,
                 selected_paths: vec!["base.txt".into()],
                 allow_overwrite_conflicts: false,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap_err();
@@ -1973,7 +1964,6 @@ mod service_tests {
                 thread_id,
                 turn_id,
                 scope: CheckpointRestoreScope::Turn,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -2002,7 +1992,6 @@ mod service_tests {
                 scope: CheckpointRestoreScope::Turn,
                 selected_paths: vec!["zzz_rename_target.txt".into()],
                 allow_overwrite_conflicts: false,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -2153,7 +2142,6 @@ mod service_tests {
                 scope: CheckpointRestoreScope::Cumulative,
                 selected_paths: vec!["t1.txt".into(), "t2_revert.txt".into()],
                 allow_overwrite_conflicts: false,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -2288,7 +2276,6 @@ mod service_tests {
                 thread_id,
                 turn_id,
                 scope: CheckpointRestoreScope::Turn,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();
@@ -2307,7 +2294,6 @@ mod service_tests {
                 thread_id,
                 turn_id,
                 scope: CheckpointRestoreScope::Turn,
-                unsaved_paths: Vec::new(),
             })
             .await
             .unwrap();

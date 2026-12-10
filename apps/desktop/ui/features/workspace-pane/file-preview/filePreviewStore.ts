@@ -191,6 +191,12 @@ class FilePreviewActions {
         request.relativePath,
         (current) => ({
           ...current,
+          viewMode:
+            result.kind === "ready" &&
+            result.preview.kind === "text" &&
+            result.preview.truncated
+              ? "source"
+              : current.viewMode,
           status:
             result.kind === "ready"
               ? {

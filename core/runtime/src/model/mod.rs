@@ -5,9 +5,8 @@ mod exit;
 
 pub use exit::{
     ActiveInstallerTaskSummary, ActiveLocalGitWriteSummary, ActiveMcpToolCallSummary,
-    ActiveTerminalSummary, ActiveTurnSummary, LocalGitWriteKind, MAX_UNSAVED_EXIT_BUFFERS,
-    PendingInteractionKind, PendingInteractionSummary, ReconciledTurn, RuntimeExitSummary,
-    UnsavedFileBufferSummary,
+    ActiveTerminalSummary, ActiveTurnSummary, LocalGitWriteKind, PendingInteractionKind,
+    PendingInteractionSummary, ReconciledTurn, RuntimeExitSummary,
 };
 
 use std::path::PathBuf;

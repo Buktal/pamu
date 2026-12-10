@@ -89,14 +89,13 @@ pub enum CommandFailureCode {
     AttachmentCancelled,
     AttachmentInvalid,
 
-    // Workspace file browsing, reference validation, preview, and editing failures.
+    // Workspace file browsing, reference validation, and preview failures.
     InvalidWorkspaceReference,
     InvalidWorkspacePath,
     WorkspaceEntryNotFound,
     WorkspacePathNotDirectory,
     WorkspacePathNotFile,
     WorkspaceEntryUnreadable,
-    WorkspaceFileTooLarge,
 
     // Local Git workflow failures.
     GitWriteLeaseBusy,
@@ -284,7 +283,6 @@ impl CommandFailureCode {
         Self::WorkspacePathNotDirectory,
         Self::WorkspacePathNotFile,
         Self::WorkspaceEntryUnreadable,
-        Self::WorkspaceFileTooLarge,
         Self::GitWriteLeaseBusy,
         Self::GitUnavailable,
         Self::GitNotRepository,
@@ -453,7 +451,6 @@ impl CommandFailureCode {
             Self::WorkspacePathNotDirectory => "workspace_path_not_directory",
             Self::WorkspacePathNotFile => "workspace_path_not_file",
             Self::WorkspaceEntryUnreadable => "workspace_entry_unreadable",
-            Self::WorkspaceFileTooLarge => "workspace_file_too_large",
             Self::GitWriteLeaseBusy => "git_write_lease_busy",
             Self::GitUnavailable => "git_unavailable",
             Self::GitNotRepository => "git_not_repository",

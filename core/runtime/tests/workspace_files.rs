@@ -9,7 +9,7 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    RuntimeError, RuntimeServices, WorkspaceFilesService, WorkspaceRoots,
+    ExecutionRoot, RuntimeError, RuntimeServices, WorkspaceFilesService, WorkspaceRoots,
     model::{
         PermissionMode, ProviderCapabilities, ProviderDescription, ProviderSettings,
         ProviderStatus, TurnInput, TurnStatus, WorkspaceReference, WorkspaceReferenceKind,
@@ -24,6 +24,36 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use common::{new_thread, wait_turn_terminal};
+
+/// Verifies read-only previews expose display data without editing revision metadata.
+#[tokio::test]
+async fn read_only_preview_exposes_only_bounded_display_data() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("note.txt"), "\u{feff}hello\r\n").unwrap();
+    let workspace_id = Uuid::new_v4();
+    let files = WorkspaceFilesService::new(WorkspaceRoots::in_memory([(
+        workspace_id,
+        directory.path().to_path_buf(),
+    )]));
+    let preview = files
+        .read_file_preview(ExecutionRoot::new(workspace_id, None), "note.txt".into())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        serde_json::to_value(preview).unwrap(),
+        serde_json::json!({
+            "kind": "text",
+            "relativePath": "note.txt",
+            "content": "hello\r\n",
+            "byteLength": 10,
+            "lineCount": 1,
+            "truncated": false,
+            "limitBytes": 8 * 1024 * 1024,
+            "extension": "txt"
+        })
+    );
+}
 
 /// Minimal mock provider recording received `TurnInput` payloads and completing turns immediately.
 struct RecordingAdapter {

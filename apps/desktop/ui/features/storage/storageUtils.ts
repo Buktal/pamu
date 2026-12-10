@@ -47,7 +47,6 @@ export function countPendingExitBarrierItems(
   return (
     summary.activeTurns.length +
     summary.pendingInteractions.length +
-    summary.unsavedFiles.length +
     (summary.activeWorktreeCreations?.length ?? 0) +
     (summary.activeCheckpointRestores?.length ?? 0) +
     summary.activeGitDeliveries.length +

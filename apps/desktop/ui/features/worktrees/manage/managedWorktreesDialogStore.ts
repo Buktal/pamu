@@ -21,7 +21,7 @@ import {
   removeManagedWorktree,
 } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
-import { useWorkspaceFileEditorStore } from "@/features/workspace-pane/file-editor";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   THREADS_QUERY_KEY,
@@ -115,7 +115,7 @@ const defaultDeps: ManagedWorktreesDialogDeps = {
   removeManagedWorktree,
   pruneManagedWorktrees,
   closeExecutionRootTabs: (rootKey) => {
-    useWorkspaceFileEditorStore.getState().closeExecutionRootTabs(rootKey);
+    useWorkspaceFilePreviewStore.getState().closeExecutionRootTabs(rootKey);
   },
   invalidateWorkspaceQueries: async () => {
     await Promise.all([

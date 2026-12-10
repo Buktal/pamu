@@ -106,11 +106,10 @@ pub struct DesktopUpdateState {
 )]
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum DesktopUpdateInstallOutcome {
-    /// Active turns, pending approvals, or unsaved file buffers require explicit user confirmation before settling.
+    /// Active work requires explicit user confirmation before settling.
     NeedsConfirmation {
         active_turns: usize,
         pending_approvals: usize,
-        unsaved_files: usize,
         summary: RuntimeExitSummary,
     },
     /// Safe-exit settlement completed and installer handoff started.

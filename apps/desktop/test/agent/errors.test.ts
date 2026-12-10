@@ -123,7 +123,6 @@ describe("CommandFailure single-point decoder and type guards", () => {
       "terminal_global_limit_reached",
       "terminal_write_too_large",
       "terminal_not_found",
-      "workspace_file_too_large",
       "workspace_entry_not_found",
       "workspace_path_not_file",
       "invalid_workspace_reference",

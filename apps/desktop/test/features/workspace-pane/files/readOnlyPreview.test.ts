@@ -51,10 +51,6 @@ function markdownPreview(relativePath: string): WorkspaceFilePreview {
     truncated: false,
     limitBytes: 8_388_608,
     extension: "md",
-    revision: null,
-    modifiedUnixMs: null,
-    hasUtf8Bom: false,
-    lineEnding: "lf",
   };
 }
 

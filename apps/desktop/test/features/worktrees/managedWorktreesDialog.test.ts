@@ -22,7 +22,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
-import { useWorkspaceFileEditorStore } from "@/features/workspace-pane/file-editor";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import {
   createManagedWorktreesDialogStore,
   dispatchOpenManageWorktrees,
@@ -124,7 +124,7 @@ async function renderInLocale(
 
 afterEach(() => {
   resetAppStateForTests();
-  useWorkspaceFileEditorStore.setState({ byRoot: {} });
+  useWorkspaceFilePreviewStore.setState({ byRoot: {} });
 });
 
 describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () => {
@@ -737,9 +737,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
           hasSubmodules: false,
           serverRequiresForce: false,
           forceConfirmed: false,
-          blockers: [
-            { kind: "unsaved_file", count: 1, labels: ["src/main.ts"] },
-          ],
+          blockers: [{ kind: "active_terminal", count: 1, labels: ["pwsh"] }],
           errorMessage: null,
         },
         removing: false,
@@ -751,7 +749,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
     expect(dirtyHtml).toContain('data-testid="remove-worktree-dirty-warning"');
     expect(dirtyHtml).toContain('data-testid="remove-worktree-force-checkbox"');
     expect(dirtyHtml).toContain('data-testid="remove-worktree-blockers-alert"');
-    expect(dirtyHtml).toContain("src/main.ts");
+    expect(dirtyHtml).toContain("pwsh");
     expect(dirtyHtml).toContain("disabled");
   });
 });

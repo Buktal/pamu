@@ -8,7 +8,7 @@
 import type { HostPlatform } from "@pamu/contracts";
 import { useEffect, useRef } from "react";
 
-export type ShortcutScope = "global" | "thread" | "composer" | "editor";
+export type ShortcutScope = "global" | "thread" | "composer";
 
 export type ShortcutLabelKey =
   | "settings.shortcutNewTask"
@@ -17,7 +17,6 @@ export type ShortcutLabelKey =
   | "settings.shortcutToggleSidePane"
   | "settings.shortcutToggleTerminal"
   | "settings.shortcutFindInThread"
-  | "settings.shortcutSaveFile"
   | "settings.shortcutOpenModelPicker"
   | "settings.shortcutCycleReasoningEffort"
   | "settings.shortcutCyclePermissionMode"
@@ -32,7 +31,6 @@ export type ShortcutId =
   | "toggle-side-pane"
   | "toggle-terminal"
   | "find-in-thread"
-  | "save-file"
   | "open-model-picker"
   | "cycle-reasoning-effort"
   | "cycle-permission-mode"
@@ -95,7 +93,6 @@ const SCOPE_DEFAULT_PRIORITY: Record<ShortcutScope, number> = {
   global: 10,
   thread: 20,
   composer: 30,
-  editor: 40,
 };
 
 // Single source of truth for registered application shortcuts.
@@ -145,13 +142,6 @@ export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
     key: "f",
     requiresMod: true,
     scope: "thread",
-  },
-  {
-    id: "save-file",
-    labelKey: "settings.shortcutSaveFile",
-    key: "s",
-    requiresMod: true,
-    scope: "editor",
   },
   {
     id: "open-model-picker",

@@ -1,6 +1,6 @@
 /**
  * Pure domain model for the checkpoint restore preview dialog.
- * Groups preview entries into `safe`, `conflicts` (`external_modified` / `unsaved_in_editor`),
+ * Groups preview entries into `safe`, `conflicts` (`external_modified`),
  * and `unavailable`, manages selection invariants and overwrite-confirmation gates, maps backend
  * reason tags and action kinds to localized keys, detects cumulative scope availability, and
  * parses structured TOCTOU / Pamu Error ID command failures.
@@ -56,7 +56,6 @@ const FILE_REASON_KEYS: Readonly<
   modified_on_disk: "checkpoints.restoreReasonModifiedOnDisk",
   deleted_on_disk: "checkpoints.restoreReasonDeletedOnDisk",
   recreated_on_disk: "checkpoints.restoreReasonRecreatedOnDisk",
-  unsaved_in_editor: "checkpoints.restoreReasonUnsavedInEditor",
   invalid_path: "checkpoints.restoreReasonInvalidPath",
   checkpoint_ref_missing: "checkpoints.restoreReasonRefMissing",
   submodule_unsupported: "checkpoints.restoreReasonSubmoduleUnsupported",
@@ -64,14 +63,11 @@ const FILE_REASON_KEYS: Readonly<
   type_incompatible: "checkpoints.restoreReasonTypeIncompatible",
 };
 
-// Returns whether a preview file classification represents an external or unsaved-editor conflict.
+// Returns whether a preview file represents an external modification conflict.
 export function isConflictClassification(
   classification: CheckpointRestoreFileClassification,
 ): boolean {
-  return (
-    classification === "external_modified" ||
-    classification === "unsaved_in_editor"
-  );
+  return classification === "external_modified";
 }
 
 // Partitions preview files into `safe`, `conflicts`, and `unavailable` groups while preserving server order.
@@ -143,7 +139,7 @@ export function setSafeFilesSelection(
   return next;
 }
 
-// Returns all currently selected paths classified as `external_modified` or `unsaved_in_editor`.
+// Returns all currently selected paths classified as `external_modified`.
 export function getSelectedConflictPaths(
   files: readonly CheckpointRestorePreviewFile[],
   selectedPaths: ReadonlySet<string>,
@@ -152,20 +148,6 @@ export function getSelectedConflictPaths(
     .filter(
       (file) =>
         isConflictClassification(file.classification) &&
-        selectedPaths.has(file.path),
-    )
-    .map((file) => file.path);
-}
-
-// Returns all currently selected paths classified as `unsaved_in_editor` so editor tabs can reload cleanly after overwrite.
-export function getSelectedUnsavedPaths(
-  files: readonly CheckpointRestorePreviewFile[],
-  selectedPaths: ReadonlySet<string>,
-): string[] {
-  return files
-    .filter(
-      (file) =>
-        file.classification === "unsaved_in_editor" &&
         selectedPaths.has(file.path),
     )
     .map((file) => file.path);
@@ -242,9 +224,6 @@ export function getRestoreFileReasonKey(
   if (classification === "safe") return null;
   if (reason) {
     return FILE_REASON_KEYS[reason];
-  }
-  if (classification === "unsaved_in_editor") {
-    return "checkpoints.restoreReasonUnsavedInEditor";
   }
   if (classification === "external_modified") {
     return "checkpoints.restoreReasonModifiedOnDisk";

@@ -33,7 +33,6 @@ export const {
   validateWorkspaceReferences,
   listWorkspaceDirectory,
   readWorkspaceFilePreview,
-  writeWorkspaceFile,
   watchWorkspaceDirectories,
   onWorkspaceDirectoriesChanged,
   listThreads,
