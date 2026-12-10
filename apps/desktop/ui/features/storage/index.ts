@@ -1,5 +1,5 @@
 /**
- * Public entry point for SQLite history storage quota monitoring, runtime disk-full banners,
+ * Public entry point for runtime disk-full banners
  * and Settings -> Data & Backup workbench.
  */
 export {
@@ -12,17 +12,8 @@ export {
   PreUninstallCleanupDialog,
 } from "./PreUninstallCleanupDialog";
 export { RuntimeDiskFullBanner } from "./RuntimeDiskFullBanner";
-export { StorageQuotaBanner } from "./StorageQuotaBanner";
-export { StorageQuotaCard } from "./StorageQuotaCard";
-export {
-  computeStorageUsagePercent,
-  formatStorageBytes,
-} from "./storageUtils";
+export { formatStorageBytes } from "./storageUtils";
 export {
   DISK_FULL_STATUS_QUERY_KEY,
   useRuntimeDiskFull,
 } from "./useRuntimeDiskFull";
-export {
-  STORAGE_QUOTA_QUERY_KEY,
-  useStorageQuota,
-} from "./useStorageQuota";

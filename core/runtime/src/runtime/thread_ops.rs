@@ -385,7 +385,6 @@ impl AgentRuntime {
                 for &thread_id in &target_ids {
                     state.attachments.delete_thread_dir(thread_id);
                 }
-                state.publish_quota_if_changed();
             }
             // Release any held write leases only after provider teardown completes so promoted writers never overlap.
             for &thread_id in &target_ids {
@@ -516,7 +515,6 @@ impl AgentRuntime {
                 .with_writer_sync(|store| store.delete_thread(thread_id));
             if delete_result.is_ok() {
                 state.attachments.delete_thread_dir(thread_id);
-                state.publish_quota_if_changed();
             }
             if state.write_leases.holds_lease(thread_id) {
                 state.release_write_lease_and_promote(thread_id, None);

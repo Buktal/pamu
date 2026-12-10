@@ -3,7 +3,7 @@
 //! - Single active `(instance_id, native_session)` deduplication against `threads` (released on provider switch)
 //! - External live process lock rejection (`NativeSessionExternalLockHeld`) + `import_as_copy` clone
 //! - Mandatory `FullAccess` permission clamping, 200/201 turns & 4 MiB / 4 MiB+1 B history truncation
-//! - Zero workspace file mutations, zero forged checkpoints, 1 GiB storage quota gate, and direct
+//! - Zero workspace file mutations, zero forged checkpoints, and direct
 //!   native `resume` on the first follow-up turn without handoff prefix.
 
 mod common;
@@ -18,7 +18,7 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, ImportPolicy, NATIVE_SESSION_IMPORT_MAX_BYTES,
-    NATIVE_SESSION_IMPORT_MAX_TURNS, RuntimeOptions, StorageQuotaConfig,
+    NATIVE_SESSION_IMPORT_MAX_TURNS, RuntimeOptions,
     model::{
         PermissionMode, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
         ProviderSettings, ProviderStatus, TurnStatus,
@@ -762,48 +762,4 @@ async fn import_clamps_full_access_enforces_200_turns_4mib_zero_disk_edits_and_d
     assert_eq!(dispatches[0].native_session.as_deref(), Some("sess-200"));
     assert_eq!(dispatches[0].prompt, "Continue right here");
     assert_eq!(dispatches[0].permission_mode, PermissionMode::Ask);
-}
-
-#[tokio::test]
-async fn import_rejects_when_storage_quota_exceeded() {
-    let temp = tempfile::tempdir().unwrap();
-    let workspace = temp.path().join("repo");
-    fs::create_dir_all(&workspace).unwrap();
-
-    let adapter = Arc::new(MockImportAdapter::new("mock-quota"));
-    adapter.histories.lock().unwrap().insert(
-        "sess-quota".into(),
-        NativeSessionHistory {
-            native_session: "sess-quota".into(),
-            title: Some("Quota Blocked".into()),
-            workspace_path: Some(workspace.clone()),
-            turns: vec![],
-            truncated: false,
-            omitted_turns: 0,
-            source_permission_mode: None,
-        },
-    );
-
-    // 1-byte hard quota forces SQLite into read-only exceeded state immediately.
-    let runtime = AgentRuntime::open_with_quota(
-        &temp.path().join("quota.sqlite3"),
-        [adapter as Arc<dyn ProviderAdapter>],
-        StorageQuotaConfig::new(1, 85),
-    )
-    .unwrap();
-
-    let err = runtime
-        .import_native_sessions(ImportNativeSessionsRequest {
-            instance_id: "mock-quota".into(),
-            items: vec![ImportNativeSessionItem {
-                native_session: "sess-quota".into(),
-                workspace_id: None,
-                workspace_path: Some(workspace),
-                import_as_copy: false,
-            }],
-        })
-        .await
-        .expect_err("exceeded storage quota must reject native session import");
-    assert_eq!(err.code(), CommandFailureCode::StorageQuotaExceeded);
-    assert!(runtime.threads().await.unwrap().is_empty());
 }

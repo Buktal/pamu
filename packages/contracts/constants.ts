@@ -10,8 +10,6 @@ export const SEARCH_MAX_QUERY_CHARS = 200;
 export const SEARCH_FTS_MIN_CHARS = 3;
 export const SEARCH_MAX_RESULTS = 50;
 export const SEARCH_SNIPPET_MAX_CHARS = 240;
-export const DEFAULT_HISTORY_QUOTA_BYTES = 1073741824;
-export const DEFAULT_WARNING_THRESHOLD_PERCENT = 85;
 export const MAX_TURN_ATTACHMENTS = 8;
 export const MAX_TURN_ATTACHMENTS_TOTAL_BYTES = 52428800;
 export const OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES = 15360;
@@ -112,7 +110,6 @@ export const GIT_CHANGED_EVENT = "pamu://git-changed";
 export const MENU_ACTION_EVENT = "pamu://menu-action";
 export const PROVIDER_AUTH_CHANGED_EVENT = "pamu://provider-auth-changed";
 export const PROVIDER_INSTALL_PROGRESS_EVENT = "pamu://provider-install-progress";
-export const STORAGE_QUOTA_EVENT = "pamu://storage-quota-changed";
 export const DISK_FULL_EVENT = "pamu://disk-full-changed";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
@@ -168,7 +165,6 @@ export const COMMAND_FAILURE_CODES = [
   "worktree_locked",
   "worktree_has_submodules",
   "worktree_removal_failed",
-  "storage_quota_exceeded",
   "disk_full",
   "corrupt_database",
   "invalid_backup",

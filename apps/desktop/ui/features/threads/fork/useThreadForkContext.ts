@@ -36,7 +36,6 @@ export interface UseThreadForkContextParams {
   workspace: Workspace | null;
   liveCapabilities: ProviderCapabilities | null;
   hasActiveWork: boolean;
-  quotaReadOnly: boolean;
 }
 
 // Produces a stable `ThreadForkContext` bridging turn-tail fork controls and `ForkNoticeDivider` jumps.
@@ -46,7 +45,6 @@ export function useThreadForkContext({
   workspace,
   liveCapabilities,
   hasActiveWork,
-  quotaReadOnly,
 }: UseThreadForkContextParams): ThreadForkContext {
   const { instances } = useProviderInstances();
   const [forkingTurnId, setForkingTurnId] = useState<string | null>(null);
@@ -65,14 +63,12 @@ export function useThreadForkContext({
         workspace,
         liveCapabilities,
         hasActiveWork,
-        quotaReadOnly,
         availableInstanceIds,
       }),
     [
       availableInstanceIds,
       hasActiveWork,
       liveCapabilities,
-      quotaReadOnly,
       thread,
       turns,
       workspace,

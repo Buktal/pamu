@@ -354,13 +354,13 @@ describe("subscribeSettingsLanguageSync & notice error formatter wiring", () => 
       await i18n.changeLanguage("en-US");
       useNoticeStore.getState().setErrorFromUnknown(
         new CommandFailure({
-          code: "storage_quota_exceeded",
+          code: "disk_full",
           errorId: "123e4567-e89b-12d3-a456-426614174000",
           message: "后端中文兜底",
         }),
         "errors.saveSettingsFailed",
       );
-      expect(useNoticeStore.getState().errorMessage).toContain("storage quota");
+      expect(useNoticeStore.getState().errorMessage).toContain("disk space");
       expect(useNoticeStore.getState().errorMessage).toContain(
         "Pamu Error ID: 123e4567-e89b-12d3-a456-426614174000",
       );

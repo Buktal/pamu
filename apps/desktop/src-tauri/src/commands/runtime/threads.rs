@@ -2,8 +2,7 @@
 //! execution settings, storage quota inspection, and native file export.
 
 use pamu_agent_runtime::{
-    AgentRuntime, ManagedWorktreeService, RuntimeError, StorageQuotaStatus, ThreadSearchQuery,
-    ThreadSearchResponse,
+    AgentRuntime, ManagedWorktreeService, RuntimeError, ThreadSearchQuery, ThreadSearchResponse,
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
@@ -177,18 +176,6 @@ pub async fn agent_delete_thread(
         .map_err(HostCommandError::from)
 }
 
-/// Returns current local SQLite history storage consumption and 1 GiB quota gate state.
-#[tauri::command]
-pub async fn agent_storage_quota(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-) -> HostResult<StorageQuotaStatus> {
-    runtime
-        .storage_quota_status()
-        .await
-        .map_err(HostCommandError::from)
-}
-
 /// Exports one thread's complete history to Markdown or JSON at a user-selected native Save path.
 /// The host owns the OS save dialog so the renderer can never supply arbitrary filesystem targets.
 #[tauri::command]
@@ -289,7 +276,6 @@ crate::define_command_fragment!(
         agent_delete_archived_threads,
         agent_preview_thread_delete,
         agent_delete_thread,
-        agent_storage_quota,
         agent_export_thread,
     ]
 );

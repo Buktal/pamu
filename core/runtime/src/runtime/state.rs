@@ -52,7 +52,6 @@ use super::{
     fork::ForkPolicy,
     hooks::{CheckpointExitSummaryProvider, CheckpointLifecycleHook, LifecycleHooks},
     import::ImportPolicy,
-    quota::{StorageQuotaConfig, StorageQuotaStatus},
     resolver::RuntimeInstanceResolver,
     session_ops::PendingHandoff,
     write_lease::{QueuePositionUpdate, WriteLeaseRegistry, finish_promoted_turn_dispatch},
@@ -95,12 +94,10 @@ pub(super) struct RuntimeInner {
     pub instance_probes: StdRwLock<HashMap<String, CachedInstanceProbe>>,
     pub instance_failures: StdRwLock<HashMap<String, RuntimeInstanceFailureSummary>>,
     pub store: StoreHandle,
-    pub quota: StorageQuotaConfig,
     pub history_page: HistoryPagePolicy,
     pub search: SearchPolicy,
     pub attachments: AttachmentManager,
     pub probe_coordinator: Arc<ProbePreemptionCoordinator>,
-    pub quota_events: broadcast::Sender<StorageQuotaStatus>,
     pub disk_full_events: broadcast::Sender<RuntimeDiskFullStatus>,
     pub last_disk_full: StdRwLock<RuntimeDiskFullStatus>,
     pub data_dir: PathBuf,
@@ -113,10 +110,7 @@ pub(super) struct State {
     pub weak_inner: Weak<RuntimeInner>,
     pub store: StoreHandle,
     pub attachments: AttachmentManager,
-    pub quota: StorageQuotaConfig,
     pub history_page: HistoryPagePolicy,
-    pub quota_events: broadcast::Sender<StorageQuotaStatus>,
-    pub last_quota_status: Option<StorageQuotaStatus>,
     pub connections: HashMap<Uuid, Connection>,
     pub live_turns: HashMap<Uuid, LiveTurnState>,
     pub live_turn_timers: HashMap<Uuid, LiveTurnTimers>,
@@ -316,7 +310,6 @@ impl State {
             store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
         })?;
         live.mark_persisted();
-        self.publish_quota_if_changed();
         Ok(())
     }
 
@@ -400,7 +393,6 @@ impl State {
             self.store.with_writer_sync(|store| {
                 store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
             })?;
-            self.publish_quota_if_changed();
         }
         if status.is_terminal() {
             self.live_turns.remove(&thread_id);
@@ -633,7 +625,7 @@ impl State {
         }
     }
 
-    /// Validates thread mutability, archive status, turn-id idempotency, and writable storage quota.
+    /// Validates thread mutability, archive status, and turn-id idempotency.
     /// Returns `Ok(None)` when `turn_id` is an idempotent duplicate retry of the same prompt.
     pub(super) fn validate_send_turn_state(
         &mut self,
@@ -660,7 +652,6 @@ impl State {
                     crate::error::RuntimeCoreError::CommandConflict,
                 ));
         }
-        self.ensure_writable_quota()?;
         Ok(Some(record))
     }
 

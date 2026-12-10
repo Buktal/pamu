@@ -58,8 +58,6 @@ export const {
   getThreadHistoryAroundTurn,
   getTurnItemDetail,
   subscribeThread,
-  getStorageQuota,
-  subscribeStorageQuota,
   exportThread,
   getGitStatus,
   getGitDiff,

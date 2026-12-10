@@ -149,7 +149,7 @@ afterEach(async () => {
 });
 
 describe("fork availability gating", () => {
-  test("gates sidebar thread fork on native session, deleted instance, quota, and ACP live capability", () => {
+  test("gates sidebar thread fork on native session, deleted instance, and ACP live capability", () => {
     const workspace = makeWorkspace();
     const instances = new Set(["claude-default", "acp-1"]);
 
@@ -157,7 +157,6 @@ describe("fork availability gating", () => {
       evaluateSidebarThreadForkAvailability({
         thread: makeThread(),
         workspace,
-        quotaReadOnly: false,
         availableInstanceIds: instances,
       }),
     ).toEqual({
@@ -170,7 +169,6 @@ describe("fork availability gating", () => {
       evaluateSidebarThreadForkAvailability({
         thread: makeThread({ nativeSession: null }),
         workspace,
-        quotaReadOnly: false,
         availableInstanceIds: instances,
       }).disabledReasonKey,
     ).toBe("thread.forkDisabledNoNativeSession");
@@ -179,19 +177,9 @@ describe("fork availability gating", () => {
       evaluateSidebarThreadForkAvailability({
         thread: makeThread({ instanceDeleted: true }),
         workspace,
-        quotaReadOnly: false,
         availableInstanceIds: instances,
       }).disabledReasonKey,
     ).toBe("thread.forkDisabledInstanceDeleted");
-
-    expect(
-      evaluateSidebarThreadForkAvailability({
-        thread: makeThread(),
-        workspace,
-        quotaReadOnly: true,
-        availableInstanceIds: instances,
-      }).disabledReasonKey,
-    ).toBe("thread.forkDisabledQuotaReadOnly");
 
     // Cold ACP thread without live snapshot allows attempting the live `initialize` fork probe.
     const acpThread = makeThread({
@@ -209,7 +197,6 @@ describe("fork availability gating", () => {
         thread: acpThread,
         workspace,
         liveCapabilities: null,
-        quotaReadOnly: false,
         availableInstanceIds: instances,
       }).allowed,
     ).toBe(true);
@@ -224,7 +211,6 @@ describe("fork availability gating", () => {
         thread: acpThread,
         workspace,
         liveCapabilities: acpNoFork,
-        quotaReadOnly: false,
         availableInstanceIds: instances,
       }).disabledReasonKey,
     ).toBe("thread.forkDisabledUnsupported");
@@ -282,7 +268,6 @@ describe("fork availability gating", () => {
         workspace,
         liveCapabilities: acpWithFork,
         hasActiveWork: false,
-        quotaReadOnly: false,
         availableInstanceIds: new Set(["acp-1"]),
       }),
     ).toEqual({
@@ -300,7 +285,6 @@ describe("fork availability gating", () => {
         workspace,
         liveCapabilities: acpWithFork,
         hasActiveWork: false,
-        quotaReadOnly: false,
         availableInstanceIds: new Set(["acp-1"]),
       }).allowed,
     ).toBe(true);
@@ -314,7 +298,6 @@ describe("fork availability gating", () => {
         workspace,
         liveCapabilities: getDefaultDriverCapabilities("claude"),
         hasActiveWork: false,
-        quotaReadOnly: false,
         availableInstanceIds: new Set(["claude-default"]),
       }).disabledReasonKey,
     ).toBe("thread.forkDisabledInstanceDeleted");
@@ -328,7 +311,6 @@ describe("fork availability gating", () => {
         workspace,
         liveCapabilities: getDefaultDriverCapabilities("claude"),
         hasActiveWork: true,
-        quotaReadOnly: false,
         availableInstanceIds: new Set(["claude-default", "acp-1"]),
       }).disabledReasonKey,
     ).toBe("thread.forkDisabledActiveTurn");

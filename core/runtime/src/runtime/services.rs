@@ -19,7 +19,7 @@ use crate::{
     worktrees::{ManagedWorktreeService, WorktreePolicy, WorktreeRemovalGate},
 };
 
-use super::{AgentRuntime, RuntimeOptions, StorageQuotaConfig};
+use super::{AgentRuntime, RuntimeOptions};
 
 /// Configurable policies injected when opening the full `RuntimeServices` sibling bundle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -54,25 +54,6 @@ impl RuntimeServices {
         providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
     ) -> Result<Self, RuntimeError> {
         Self::open_with_options(database_path, providers, RuntimeServicesOptions::default())
-    }
-
-    /// Opens the sibling bundle with an explicit storage quota configuration.
-    pub fn open_with_quota(
-        database_path: &Path,
-        providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
-        quota: StorageQuotaConfig,
-    ) -> Result<Self, RuntimeError> {
-        Self::open_with_options(
-            database_path,
-            providers,
-            RuntimeServicesOptions {
-                runtime: RuntimeOptions {
-                    quota,
-                    ..RuntimeOptions::default()
-                },
-                ..RuntimeServicesOptions::default()
-            },
-        )
     }
 
     /// Opens the sibling bundle with an explicit host `ProviderInstanceResolver` and default policies.

@@ -58,9 +58,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
       "550e8400-e29b-41d4-a716-446655440000",
     );
     expect(hasCommandFailureCode(decoded, "git_write_lease_busy")).toBe(true);
-    expect(hasCommandFailureCode(decoded, "storage_quota_exceeded")).toBe(
-      false,
-    );
+    expect(hasCommandFailureCode(decoded, "disk_full")).toBe(false);
   });
 
   test("wraps arbitrary non-envelope rejections as unknown_failure", () => {
@@ -82,27 +80,27 @@ describe("CommandFailure single-point decoder and type guards", () => {
 
   test("localizes high-frequency operational failure codes in zh-CN and en-US with correlated Pamu Error ID", async () => {
     const errorId = "123e4567-e89b-12d3-a456-426614174000";
-    const quotaError = new CommandFailure({
-      code: "storage_quota_exceeded",
+    const diskFullError = new CommandFailure({
+      code: "disk_full",
       errorId,
-      message: "本地历史存储已达上限",
+      message: "物理磁盘空间不足",
     });
 
     await i18n.changeLanguage("en-US");
-    const enFormatted = extractErrorMessage(quotaError);
-    expect(enFormatted).toContain("storage quota");
+    const enFormatted = extractErrorMessage(diskFullError);
+    expect(enFormatted).toContain("disk space");
     expect(enFormatted).toContain(`Pamu Error ID: ${errorId}`);
-    expect(enFormatted).not.toContain("本地历史存储");
+    expect(enFormatted).not.toContain("物理磁盘");
 
-    const enParts = formatCommandFailureParts(quotaError);
-    expect(enParts.code).toBe("storage_quota_exceeded");
+    const enParts = formatCommandFailureParts(diskFullError);
+    expect(enParts.code).toBe("disk_full");
     expect(enParts.errorId).toBe(errorId);
-    expect(enParts.message).toContain("storage quota");
+    expect(enParts.message).toContain("disk space");
     expect(enParts.message).not.toContain(errorId);
 
     await i18n.changeLanguage("zh-CN");
-    const zhFormatted = extractErrorMessage(quotaError);
-    expect(zhFormatted).toContain("本地历史存储");
+    const zhFormatted = extractErrorMessage(diskFullError);
+    expect(zhFormatted).toContain("物理磁盘");
     expect(zhFormatted).toContain(`Pamu 错误编号：${errorId}`);
 
     // Low-level rare errors fall back to the sanitized backend message + Pamu Error ID.
@@ -117,7 +115,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
 
     // Verify high-frequency operational & interactive codes render English copy in en-US without leaking Chinese fallback text.
     const localizedCodes = [
-      "storage_quota_exceeded",
+      "disk_full",
       "git_write_lease_busy",
       "terminal_workspace_limit_reached",
       "terminal_global_limit_reached",

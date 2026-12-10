@@ -25,8 +25,7 @@ use super::{
 /// Tracks claimed files written during Phase 2 so a failed SQLite commit rolls back cleanly.
 pub(crate) struct ClaimedBatch {
     pub attachments: Vec<TurnAttachmentMeta>,
-    thread_id: Uuid,
-    claimed_files: Vec<(PathBuf, u64)>,
+    claimed_files: Vec<PathBuf>,
     consumed_staged_ids: Vec<String>,
 }
 
@@ -53,7 +52,6 @@ impl AttachmentManager {
         if requested.is_empty() {
             return Ok(ClaimedBatch {
                 attachments: Vec::new(),
-                thread_id,
                 claimed_files: Vec::new(),
                 consumed_staged_ids: Vec::new(),
             });
@@ -70,10 +68,9 @@ impl AttachmentManager {
         fs::create_dir_all(&thread_dir)?;
 
         let mut claimed_attachments = Vec::with_capacity(verified.len());
-        let mut claimed_files: Vec<(PathBuf, u64)> = Vec::with_capacity(verified.len());
+        let mut claimed_files: Vec<PathBuf> = Vec::with_capacity(verified.len());
         let mut consumed_staged_ids = Vec::with_capacity(verified.len());
         let mut inline_used_bytes = 0u64;
-        let mut batch_claimed_bytes = 0u64;
 
         for entry in verified {
             let ext = safe_extension(&entry.file_name, &entry.mime_type);
@@ -84,7 +81,7 @@ impl AttachmentManager {
             let dest_path = thread_dir.join(&claimed_id);
             if let Err(err) = claim_copy_atomic(&entry.staged_path, &dest_path) {
                 // Roll back any files already copied for this turn before propagating error.
-                for (path, _) in &claimed_files {
+                for path in &claimed_files {
                     remove_if_exists(path);
                 }
                 return Err(err);
@@ -97,8 +94,7 @@ impl AttachmentManager {
             );
             let canonical_dest =
                 dunce::canonicalize(&dest_path).unwrap_or_else(|_| dest_path.clone());
-            batch_claimed_bytes = batch_claimed_bytes.saturating_add(entry.size_bytes);
-            claimed_files.push((dest_path, entry.size_bytes));
+            claimed_files.push(dest_path);
             consumed_staged_ids.push(entry.staged_id);
             claimed_attachments.push(TurnAttachmentMeta {
                 id: claimed_id,
@@ -112,11 +108,8 @@ impl AttachmentManager {
             });
         }
 
-        self.add_claimed_bytes(thread_id, batch_claimed_bytes);
-
         Ok(ClaimedBatch {
             attachments: claimed_attachments,
-            thread_id,
             claimed_files,
             consumed_staged_ids,
         })
@@ -131,20 +124,11 @@ impl AttachmentManager {
         }
     }
 
-    /// Deletes all claimed copies written for a turn when SQLite persistence fails before commit
-    /// and reconciles the incremental claimed-byte accounting cache.
+    /// Deletes all claimed copies written for a turn when SQLite persistence fails before commit.
     pub(crate) fn rollback_claimed(&self, batch: &ClaimedBatch) {
-        let mut removed_bytes = 0u64;
-        for (path, size_bytes) in &batch.claimed_files {
-            match fs::remove_file(path) {
-                Ok(()) => removed_bytes = removed_bytes.saturating_add(*size_bytes),
-                Err(err) if err.kind() == ErrorKind::NotFound => {
-                    removed_bytes = removed_bytes.saturating_add(*size_bytes);
-                }
-                Err(_) => {}
-            }
+        for path in &batch.claimed_files {
+            remove_if_exists(path);
         }
-        self.subtract_claimed_bytes(batch.thread_id, removed_bytes);
     }
 }
 

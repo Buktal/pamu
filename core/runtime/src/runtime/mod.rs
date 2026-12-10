@@ -10,7 +10,6 @@ mod fork;
 mod hooks;
 mod import;
 mod lifecycle;
-mod quota;
 mod resolver;
 mod services;
 mod session_ops;
@@ -56,10 +55,6 @@ pub(crate) use self::hooks::{
     CheckpointExitSummaryProvider, CheckpointHookFuture, CheckpointLifecycleHook,
 };
 pub use self::import::ImportPolicy;
-pub use self::quota::{
-    DEFAULT_HISTORY_QUOTA_BYTES, DEFAULT_WARNING_THRESHOLD_PERCENT, HISTORY_QUOTA_ENV_VAR,
-    StorageQuotaConfig, StorageQuotaLevel, StorageQuotaStatus,
-};
 pub use self::resolver::DefaultProviderInstanceResolver;
 pub use self::services::{RuntimeServices, RuntimeServicesOptions};
 use self::{
@@ -67,7 +62,6 @@ use self::{
     compaction::CompactionRegistry,
     connection::ProbePreemptionCoordinator,
     hooks::LifecycleHooks,
-    quota::QUOTA_EVENT_CAPACITY,
     resolver::{HostInstanceResolver, RuntimeInstanceResolver},
     state::{RuntimeInner, State},
     write_lease::WriteLeaseRegistry,
@@ -76,6 +70,9 @@ use self::{
 /// Per-thread broadcast buffer upper bound for live subscribers.
 /// Slow subscribers that lag beyond this limit must re-fetch a sequenced snapshot.
 pub const SUBSCRIPTION_BUFFER_CAPACITY: usize = 512;
+
+/// Maximum pending physical disk-full updates retained for each subscriber.
+const DISK_FULL_EVENT_CAPACITY: usize = 64;
 
 /// Maximum graceful wait for active provider sessions to settle during runtime shutdown.
 pub const RUNTIME_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(9);
@@ -88,12 +85,11 @@ pub struct ShutdownOutcome {
 }
 
 /// Configurable conversation-core policies injected when opening `AgentRuntime`.
-/// Production hosts use `Default` (or `open` / `open_with_quota`); tests configure tighter limits
+/// Production hosts use `Default`; tests configure tighter limits
 /// through the same public seam without touching internal state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RuntimeOptions {
     pub streaming: StreamingConfig,
-    pub quota: StorageQuotaConfig,
     pub history_page: HistoryPagePolicy,
     pub search: SearchPolicy,
     pub catalog: CatalogCachePolicy,
@@ -104,11 +100,10 @@ pub struct RuntimeOptions {
 }
 
 impl Default for RuntimeOptions {
-    /// Builds production runtime options, reading `PAMU_HISTORY_QUOTA_BYTES` when configured.
+    /// Builds production runtime policies.
     fn default() -> Self {
         Self {
             streaming: StreamingConfig::default(),
-            quota: StorageQuotaConfig::from_env(),
             history_page: HistoryPagePolicy::default(),
             search: SearchPolicy::default(),
             catalog: CatalogCachePolicy::default(),
@@ -141,22 +136,6 @@ impl AgentRuntime {
         Self::open_with_options(database_path, providers, RuntimeOptions::default())
     }
 
-    /// Opens the runtime with an explicit storage quota configuration for deterministic quota enforcement and testing.
-    pub fn open_with_quota(
-        database_path: &Path,
-        providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
-        quota: StorageQuotaConfig,
-    ) -> Result<Self, RuntimeError> {
-        Self::open_with_options(
-            database_path,
-            providers,
-            RuntimeOptions {
-                quota,
-                ..RuntimeOptions::default()
-            },
-        )
-    }
-
     /// Opens the runtime with an explicit host `ProviderInstanceResolver` and default options.
     pub fn open_with_resolver(
         database_path: &Path,
@@ -171,7 +150,7 @@ impl AgentRuntime {
         )
     }
 
-    /// Opens the runtime with explicit streaming, storage quota, pagination, and search policies
+    /// Opens the runtime with explicit streaming, pagination, and search policies
     /// using `DefaultProviderInstanceResolver`.
     pub fn open_with_options(
         database_path: &Path,
@@ -243,8 +222,7 @@ impl AgentRuntime {
         let attachments = AttachmentManager::for_database(database_path);
         // Perform a non-fatal startup sweep of expired `.part` (>1h) and unclaimed staged (>24h) files.
         let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
-        let (quota_events, _) = broadcast::channel(QUOTA_EVENT_CAPACITY);
-        let (disk_full_events, _) = broadcast::channel(QUOTA_EVENT_CAPACITY);
+        let (disk_full_events, _) = broadcast::channel(DISK_FULL_EVENT_CAPACITY);
         let data_dir = database_path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -303,12 +281,10 @@ impl AgentRuntime {
             instance_probes: StdRwLock::new(HashMap::new()),
             instance_failures: StdRwLock::new(HashMap::new()),
             store: store.clone(),
-            quota: options.quota,
             history_page: options.history_page,
             search: options.search,
             attachments: attachments.clone(),
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
-            quota_events: quota_events.clone(),
             disk_full_events,
             last_disk_full: StdRwLock::new(RuntimeDiskFullStatus::default()),
             data_dir: data_dir.to_path_buf(),
@@ -317,10 +293,7 @@ impl AgentRuntime {
                 weak_inner: weak_inner.clone(),
                 store,
                 attachments,
-                quota: options.quota,
                 history_page: options.history_page,
-                quota_events,
-                last_quota_status: None,
                 connections: HashMap::new(),
                 live_turns: HashMap::new(),
                 live_turn_timers: HashMap::new(),

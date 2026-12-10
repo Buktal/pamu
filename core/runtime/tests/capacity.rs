@@ -2,20 +2,16 @@
 //! closing all bounded-resource cells across:
 //! 1. History pagination (`200 turns / 2 MiB`) & subscription buffer (`512 / 513`),
 //! 2. Workspace full-text search (`10,000 candidates / 50 hits / 240 chars / 20,000 short-scan`),
-//! 3. History storage quota (`85% warning / 1 GiB read-only gate`), export, and vacuum recovery.
 
 mod common;
 
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
-    AgentRuntime, DEFAULT_HISTORY_QUOTA_BYTES, DEFAULT_WARNING_THRESHOLD_PERCENT,
-    HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy, RuntimeError,
+    AgentRuntime, HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy,
     RuntimeOptions, SEARCH_CANDIDATE_LIMIT, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
     SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS, SUBSCRIPTION_BUFFER_CAPACITY, SearchPolicy,
-    StorageQuotaConfig, StorageQuotaLevel, ThreadSearchMode, ThreadSearchQuery,
-    export::ThreadExportFormat,
-    model::{ArchivedThreadsQuery, CreateThread, HistoryPageDirection},
+    ThreadSearchMode, ThreadSearchQuery, model::HistoryPageDirection,
 };
 use pamu_provider_api::{
     ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
@@ -161,21 +157,6 @@ async fn send_and_wait_terminal(
     (turn_id, status)
 }
 
-/// Builds a `CreateThread` input targeting the capacity fixture provider.
-fn capacity_thread_input(workspace: &Path) -> CreateThread {
-    CreateThread {
-        workspace: workspace.to_path_buf(),
-        worktree_path: None,
-        worktree_branch: None,
-        worktree_strategy: None,
-        provider: ProviderSettings::new("capacity-fixture"),
-        instance_id: None,
-        permission_mode: None,
-        model_id: None,
-        reasoning_effort: None,
-    }
-}
-
 /// Verifies ADR 0005 production capacity constants remain locked to spec values.
 #[test]
 fn verifies_storage_and_history_capacity_constants() {
@@ -187,8 +168,6 @@ fn verifies_storage_and_history_capacity_constants() {
     assert_eq!(SEARCH_MAX_RESULTS, 50);
     assert_eq!(SEARCH_SNIPPET_MAX_CHARS, 240);
     assert_eq!(SEARCH_MAX_QUERY_CHARS, 200);
-    assert_eq!(DEFAULT_HISTORY_QUOTA_BYTES, 1_073_741_824);
-    assert_eq!(DEFAULT_WARNING_THRESHOLD_PERCENT, 85);
 }
 
 /// Covers the four sample classes (normal, interrupted, exact byte cap, over-cap anchor)
@@ -624,186 +603,4 @@ async fn search_four_class_boundary_matrix() {
         .await
         .unwrap();
     assert!(over_short_cap.truncated);
-}
-
-/// Covers writable Warning state, full read-only capability matrix (paging, anchor, search,
-/// export, interrupt), and batch-archive vacuum recovery. (Exact threshold math is unit-tested in `runtime::quota`.)
-#[tokio::test]
-async fn storage_quota_four_class_boundary_matrix() {
-    // End-to-end runtime verification: Warning remains writable; Exceeded allows search, paging,
-    // anchor load, export, interrupt, and batch archive deletion lifts read-only without restart.
-    let dir = tempfile::tempdir().unwrap();
-    let workspace = dir.path().join("ws-quota");
-    std::fs::create_dir_all(&workspace).unwrap();
-    let db_path = dir.path().join("quota-matrix.sqlite3");
-
-    // Seed baseline DB size first.
-    let probe_rt = AgentRuntime::open_with_quota(
-        &db_path,
-        [Arc::new(CapacityFixtureAdapter::new().0) as _],
-        StorageQuotaConfig::new(10 * 1024 * 1024, 85),
-    )
-    .unwrap();
-    let base_used = probe_rt.storage_quota_status().await.unwrap().used_bytes;
-    drop(probe_rt);
-
-    // Warning state (~90% used): creating a thread and sending a turn MUST still succeed.
-    let warn_limit = (base_used * 100) / 90;
-    let warn_rt = AgentRuntime::open_with_quota(
-        &db_path,
-        [Arc::new(CapacityFixtureAdapter::new().0) as _],
-        StorageQuotaConfig::new(warn_limit, 85),
-    )
-    .unwrap();
-    let warn_status = warn_rt.storage_quota_status().await.unwrap();
-    assert_eq!(warn_status.level, StorageQuotaLevel::Warning);
-    assert!(!warn_status.read_only);
-    let warn_thread = warn_rt
-        .create_thread(capacity_thread_input(&workspace))
-        .await
-        .unwrap();
-    let (_, warn_turn_status) =
-        send_and_wait_terminal(&warn_rt, warn_thread.id, "warning-state-write-ok").await;
-    assert_eq!(warn_turn_status, TurnStatus::Completed);
-    drop(warn_rt);
-
-    // Reopen with tight budget to fill an archived heavy thread, enter Exceeded, and verify full read-only matrix.
-    let tight_limit = base_used + 256 * 1024;
-    let (adapter, active_ready) = CapacityFixtureAdapter::new();
-    let rt = AgentRuntime::open_with_quota(
-        &db_path,
-        [Arc::new(adapter) as _],
-        StorageQuotaConfig::new(tight_limit, 85),
-    )
-    .unwrap();
-
-    let heavy_archived = rt
-        .create_thread(capacity_thread_input(&workspace))
-        .await
-        .unwrap();
-    let active_thread = rt
-        .create_thread(capacity_thread_input(&workspace))
-        .await
-        .unwrap();
-    rt.rename_thread(active_thread.id, "ActiveReadOnlyThread".into())
-        .await
-        .unwrap();
-    let (searchable_turn, _) =
-        send_and_wait_terminal(&rt, active_thread.id, "ReadOnlySearchAnchorToken").await;
-
-    // Start an in-flight turn before crossing quota so we verify interrupt while read-only.
-    let inflight_turn = Uuid::new_v4();
-    rt.send(
-        active_thread.id,
-        inflight_turn,
-        "hold-partial:在途配额中断验证".into(),
-    )
-    .await
-    .unwrap();
-    tokio::time::timeout(Duration::from_secs(3), active_ready.notified())
-        .await
-        .expect("inflight turn should start");
-
-    for idx in 0..20 {
-        match rt
-            .send(heavy_archived.id, Uuid::new_v4(), format!("bulk:{idx}"))
-            .await
-        {
-            Ok(()) => {
-                // Wait for the latest turn on heavy_archived to settle before checking quota.
-                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-                loop {
-                    let snap = rt.snapshot(heavy_archived.id).await.unwrap();
-                    if snap.turns.last().is_some_and(|t| t.status.is_terminal()) {
-                        break;
-                    }
-                    assert!(tokio::time::Instant::now() < deadline);
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                if rt.storage_quota_status().await.unwrap().read_only {
-                    break;
-                }
-            }
-            Err(RuntimeError::Storage(pamu_agent_runtime::StorageError::QuotaExceeded)) => break,
-            Err(other) => panic!("unexpected error filling quota: {other:?}"),
-        }
-    }
-    assert!(rt.storage_quota_status().await.unwrap().read_only);
-
-    // While read-only: create_thread and send are blocked.
-    assert!(matches!(
-        rt.create_thread(capacity_thread_input(&workspace)).await,
-        Err(RuntimeError::Storage(
-            pamu_agent_runtime::StorageError::QuotaExceeded
-        ))
-    ));
-    assert!(matches!(
-        rt.send(warn_thread.id, Uuid::new_v4(), "blocked".into())
-            .await,
-        Err(RuntimeError::Storage(
-            pamu_agent_runtime::StorageError::QuotaExceeded
-        ))
-    ));
-
-    // While read-only: search (FTS5 & short-scan), anchor load, export (.md & .json), interrupt, and archive ALL succeed.
-    let fts_hits = rt
-        .search_threads(ThreadSearchQuery {
-            query: "ReadOnlySearchAnchorToken".into(),
-            workspace_id: active_thread.workspace_id,
-            limit: None,
-        })
-        .await
-        .unwrap();
-    assert_eq!(fts_hits.hits.len(), 1);
-    assert_eq!(fts_hits.hits[0].turn_id, Some(searchable_turn));
-
-    let anchored = rt
-        .get_thread_history_around_turn(active_thread.id, searchable_turn)
-        .await
-        .unwrap();
-    assert_eq!(anchored.anchor_turn_id, Some(searchable_turn));
-
-    let md = rt
-        .export_thread_content(heavy_archived.id, ThreadExportFormat::Markdown)
-        .await
-        .unwrap();
-    assert!(md.turn_count >= 1);
-    let json = rt
-        .export_thread_content(heavy_archived.id, ThreadExportFormat::Json)
-        .await
-        .unwrap();
-    assert_eq!(json.turn_count, md.turn_count);
-
-    rt.interrupt(active_thread.id, inflight_turn).await.unwrap();
-    assert_eq!(
-        wait_turn_terminal(&rt, active_thread.id, inflight_turn).await,
-        TurnStatus::Interrupted
-    );
-
-    // Archive `heavy_archived`, verify it appears in archived list, then batch-delete it to reclaim pages and recover writes.
-    rt.archive_thread(heavy_archived.id).await.unwrap();
-    let archived = rt
-        .list_archived_threads(ArchivedThreadsQuery::default())
-        .await
-        .unwrap();
-    assert!(archived.iter().any(|t| t.id == heavy_archived.id));
-
-    let batch = rt
-        .delete_archived_threads(vec![heavy_archived.id])
-        .await
-        .unwrap();
-    assert_eq!(batch.deleted_thread_ids, vec![heavy_archived.id]);
-    assert!(batch.reclaimed_pages > 0);
-
-    let after_recovery = rt.storage_quota_status().await.unwrap();
-    assert!(!after_recovery.read_only);
-    assert!(after_recovery.used_bytes < after_recovery.limit_bytes);
-
-    let post_thread = rt
-        .create_thread(capacity_thread_input(&workspace))
-        .await
-        .unwrap();
-    let (_, post_status) =
-        send_and_wait_terminal(&rt, post_thread.id, "post-batch-recovery-ok").await;
-    assert_eq!(post_status, TurnStatus::Completed);
 }

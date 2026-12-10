@@ -105,7 +105,6 @@ fn insert_compaction_turn(
     state.store.with_writer_sync(|store| {
         store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
     })?;
-    state.publish_quota_if_changed();
     Ok(turn)
 }
 
@@ -121,7 +120,6 @@ fn validate_compact_preconditions(
     if record.archived_at.is_some() {
         return Err(RuntimeError::Core(RuntimeCoreError::ArchivedThreadReadOnly));
     }
-    state.ensure_writable_quota()?;
     if state.compactions.is_any_active(thread_id) {
         return Err(RuntimeError::SessionOps(
             SessionOpsError::CompactionInProgress,

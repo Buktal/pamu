@@ -270,9 +270,8 @@ impl AttachmentWriteGate for RuntimeAttachmentWriteGate {
     fn check_writable(&self) -> AttachmentGateFuture<'_> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let mut state = inner.state.lock().await;
+            let state = inner.state.lock().await;
             state.ensure_not_shutting_down()?;
-            state.ensure_writable_quota()?;
             Ok(())
         })
     }

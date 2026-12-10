@@ -68,7 +68,6 @@ export const shellLocale = defineLocaleBundle({
       exportMarkdown: "导出为 Markdown (.md)",
       exportJson: "导出为 JSON (.json)",
       deleteThread: "删除",
-      newThreadBlockedByQuota: "本地历史存储已达上限，请先清理后再新建会话",
       pinnedBadge: "已置顶",
       showMoreThreads: "显示更多（剩余 {{count}} 条）",
       renameInputLabel: "重命名会话",
@@ -356,8 +355,6 @@ export const shellLocale = defineLocaleBundle({
       exportMarkdown: "Export as Markdown (.md)",
       exportJson: "Export as JSON (.json)",
       deleteThread: "Delete",
-      newThreadBlockedByQuota:
-        "Local history storage is full; free space before creating a new session",
       pinnedBadge: "Pinned",
       showMoreThreads: "Show more ({{count}} remaining)",
       renameInputLabel: "Rename thread",

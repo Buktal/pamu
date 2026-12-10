@@ -392,8 +392,6 @@ async fn previews_and_hard_deletes_idle_thread_reclaiming_sqlite_pages() {
     assert!(preview.has_native_session);
     assert!(!preview.is_archived);
 
-    let quota_before = runtime.storage_quota_status().await.unwrap();
-
     let result = runtime.delete_thread(victim_id).await.unwrap();
     assert_eq!(result.thread_id, victim_id);
     assert!(!result.stopped_active_turn);
@@ -402,10 +400,6 @@ async fn previews_and_hard_deletes_idle_thread_reclaiming_sqlite_pages() {
         result.reclaimed_pages > 0,
         "expected incremental_vacuum to reclaim freed pages after deleting populated thread"
     );
-
-    let quota_after = runtime.storage_quota_status().await.unwrap();
-    assert!(quota_after.total_file_bytes < quota_before.total_file_bytes);
-    assert_eq!(quota_after.reclaimable_bytes, 0);
 
     // Victim is completely gone from threads, turns, turn_items, and FTS5, while survivor remains intact.
     assert!(matches!(
@@ -730,8 +724,6 @@ async fn filters_archived_threads_blocks_workspace_removal_and_batch_deletes_wit
     assert_eq!(preview.active_turn_count, 0);
     assert_eq!(preview.pending_interaction_count, 0);
 
-    let quota_before = runtime.storage_quota_status().await.unwrap();
-
     // Batch delete t1, t2, plus an active thread (must be skipped) and unknown ID (must be skipped).
     let missing_id = Uuid::new_v4();
     let batch_result = runtime
@@ -744,10 +736,6 @@ async fn filters_archived_threads_blocks_workspace_removal_and_batch_deletes_wit
         batch_result.reclaimed_pages > 0,
         "expected incremental_vacuum to reclaim pages after batch delete"
     );
-
-    let quota_after = runtime.storage_quota_status().await.unwrap();
-    assert!(quota_after.total_file_bytes < quota_before.total_file_bytes);
-    assert_eq!(quota_after.reclaimable_bytes, 0);
 
     // Active sibling in beta and archived t3 in beta remain intact.
     assert_eq!(runtime.threads().await.unwrap().len(), 1);

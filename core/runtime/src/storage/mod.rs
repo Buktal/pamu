@@ -82,14 +82,6 @@ use self::{
     turns::{TURN_COLUMNS, read_turn},
 };
 
-/// Raw SQLite pager counters read from `PRAGMA page_size`, `page_count`, and `freelist_count`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SqlitePageMetrics {
-    pub page_size: u64,
-    pub page_count: u64,
-    pub freelist_count: u64,
-}
-
 /// Persists workspaces, threads, turns, turn items, and execution plans.
 /// Owned exclusively by the runtime so no other process or module writes `agent.sqlite3`.
 pub(crate) struct Store {
@@ -269,24 +261,6 @@ impl Store {
     #[cfg(test)]
     pub fn write_tx_count(&self) -> usize {
         self.write_tx_count
-    }
-
-    /// Queries SQLite pager PRAGMAs to report current file size, active pages, and freelist pages.
-    pub fn storage_page_metrics(&self) -> Result<SqlitePageMetrics, RuntimeError> {
-        let page_size: i64 = self
-            .connection
-            .pragma_query_value(None, "page_size", |row| row.get(0))?;
-        let page_count: i64 = self
-            .connection
-            .pragma_query_value(None, "page_count", |row| row.get(0))?;
-        let freelist_count: i64 =
-            self.connection
-                .pragma_query_value(None, "freelist_count", |row| row.get(0))?;
-        Ok(SqlitePageMetrics {
-            page_size: page_size.max(0) as u64,
-            page_count: page_count.max(0) as u64,
-            freelist_count: freelist_count.max(0) as u64,
-        })
     }
 }
 

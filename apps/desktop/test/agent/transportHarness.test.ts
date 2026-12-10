@@ -129,9 +129,9 @@ describe("scoped test transport injection seam", () => {
     const agent: Partial<AgentTransport> = {
       listWorkspaces: async () => {
         throw createCommandFailure(
-          "storage_quota_exceeded",
-          "History storage quota reached",
-          "PAMU-TEST-QUOTA",
+          "disk_full",
+          "Physical disk space exhausted",
+          "PAMU-TEST-DISK-FULL",
         );
       },
     };
@@ -146,7 +146,7 @@ describe("scoped test transport injection seam", () => {
     } catch (error) {
       caught = error;
     }
-    expect(hasCommandFailureCode(caught, "storage_quota_exceeded")).toBe(true);
+    expect(hasCommandFailureCode(caught, "disk_full")).toBe(true);
 
     const seen: string[] = [];
     const unlisten = await subscribeUpdateState((state) => {

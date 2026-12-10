@@ -71,8 +71,7 @@ pub enum CommandFailureCode {
     WorktreeHasSubmodules,
     WorktreeRemovalFailed,
 
-    // History storage, quota, and persistence failures.
-    StorageQuotaExceeded,
+    // History storage and persistence failures.
     DiskFull,
     CorruptDatabase,
     InvalidBackup,
@@ -263,7 +262,6 @@ impl CommandFailureCode {
         Self::WorktreeLocked,
         Self::WorktreeHasSubmodules,
         Self::WorktreeRemovalFailed,
-        Self::StorageQuotaExceeded,
         Self::DiskFull,
         Self::CorruptDatabase,
         Self::InvalidBackup,
@@ -431,7 +429,6 @@ impl CommandFailureCode {
             Self::WorktreeLocked => "worktree_locked",
             Self::WorktreeHasSubmodules => "worktree_has_submodules",
             Self::WorktreeRemovalFailed => "worktree_removal_failed",
-            Self::StorageQuotaExceeded => "storage_quota_exceeded",
             Self::DiskFull => "disk_full",
             Self::CorruptDatabase => "corrupt_database",
             Self::InvalidBackup => "invalid_backup",

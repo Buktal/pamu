@@ -22,7 +22,7 @@ import {
   type TitleBarThreadChrome,
   useAppShellStage,
 } from "@/features/shell";
-import { RuntimeDiskFullBanner, StorageQuotaBanner } from "@/features/storage";
+import { RuntimeDiskFullBanner } from "@/features/storage";
 import { ThreadExportMenu, ThreadView } from "@/features/threads";
 import {
   relocateWorkspaceWithPicker,
@@ -147,7 +147,6 @@ function App() {
         hideWindowControls={stage.showRightSidePane}
       />
       <RuntimeDiskFullBanner />
-      <StorageQuotaBanner activeThread={stage.projectedActiveThread} />
       <ShellNoticeBanners />
       <ShellWorkspaceBody
         activeView={stage.activeView}

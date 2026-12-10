@@ -228,7 +228,6 @@ impl AgentRuntime {
             return Err(error);
         }
         state.attachments.commit_claimed(&claimed_batch);
-        state.publish_quota_if_changed();
         state
             .live_turns
             .insert(thread_id, LiveTurnState::new(&turn));

@@ -113,7 +113,6 @@ import type {
   SetWorkspaceExtensionOverrideRequest,
   StageAttachmentInput,
   StagedAttachment,
-  StorageQuotaStatus,
   StreamMessage,
   TerminalSessionInfo,
   TerminalShellInfo,
@@ -296,10 +295,6 @@ export interface AgentTransport {
     threadId: string,
     onMessage: (message: StreamMessage) => void,
   ): Promise<ThreadSubscriptionHandle>;
-  getStorageQuota(): Promise<StorageQuotaStatus>;
-  subscribeStorageQuota(
-    onStatus: (status: StorageQuotaStatus) => void,
-  ): Promise<UnlistenFn>;
   exportThread(params: {
     threadId: string;
     format: ThreadExportFormat;

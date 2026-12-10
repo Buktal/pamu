@@ -1,30 +1,23 @@
 /**
  * Thread command shard of the Tauri desktop adapter Runtime side.
  * Maps thread CRUD, pinning, permission and execution settings, archive, deletion previews, export,
- * and history storage quota onto their `agent_*` Rust IPC commands and host event through the
+ * onto their `agent_*` Rust IPC commands through the
  * injectable `TauriBridge`.
  */
-import {
-  type BatchDeleteThreadsResult,
-  type BatchThreadDeletePreview,
-  type DeleteThreadResult,
-  STORAGE_QUOTA_EVENT,
-  type StorageQuotaStatus,
-  type Thread,
-  type ThreadDeletePreview,
-  type ThreadExecutionSettingsPatch,
-  type ThreadExportResult,
-  type ThreadSearchResponse,
+import type {
+  BatchDeleteThreadsResult,
+  BatchThreadDeletePreview,
+  DeleteThreadResult,
+  Thread,
+  ThreadDeletePreview,
+  ThreadExecutionSettingsPatch,
+  ThreadExportResult,
+  ThreadSearchResponse,
 } from "@pamu/contracts";
-import { isStorageQuotaStatus } from "../../eventGuards";
 import type { AgentTransport } from "../../transport";
-import {
-  createBridgeInvoker,
-  listenGuarded,
-  type TauriBridge,
-} from "../bridge";
+import { createBridgeInvoker, type TauriBridge } from "../bridge";
 
-/** Thread CRUD, settings, archive, deletion, export, and storage quota commands of the Runtime seam. */
+/** Thread CRUD, settings, archive, deletion, and export commands of the Runtime seam. */
 export type ThreadCommands = Pick<
   AgentTransport,
   | "listThreads"
@@ -42,8 +35,6 @@ export type ThreadCommands = Pick<
   | "previewThreadDelete"
   | "deleteThread"
   | "exportThread"
-  | "getStorageQuota"
-  | "subscribeStorageQuota"
 >;
 
 // Creates the thread command shard bound to `bridge`.
@@ -130,15 +121,5 @@ export function createThreadCommands(bridge: TauriBridge): ThreadCommands {
         threadId: params.threadId,
         format: params.format,
       }),
-    // Queries current local SQLite history storage consumption and read-only quota gate state.
-    getStorageQuota: () => invoke<StorageQuotaStatus>("agent_storage_quota"),
-    // Subscribes to live storage quota transitions pushed from the desktop runtime host.
-    subscribeStorageQuota: (onStatus) =>
-      listenGuarded(
-        bridge,
-        STORAGE_QUOTA_EVENT,
-        isStorageQuotaStatus,
-        onStatus,
-      ),
   };
 }

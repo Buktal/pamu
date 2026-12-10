@@ -1,7 +1,7 @@
 /**
  * Pure capability and state availability models for whole-thread (sidebar) and turn-level
  * (assistant message tail) native session forking. Enforces honest provider capability gates,
- * historical binding instance checks, active-turn isolation, and storage quota constraints.
+ * historical binding instance checks and active-turn isolation.
  */
 
 import type {
@@ -23,7 +23,6 @@ export interface SidebarForkAvailabilityInput {
   thread: Thread;
   workspace: Workspace | null;
   liveCapabilities?: ProviderCapabilities | null;
-  quotaReadOnly: boolean;
   availableInstanceIds?: ReadonlySet<string>;
 }
 
@@ -34,7 +33,6 @@ export interface TurnForkAvailabilityInput {
   workspace: Workspace | null;
   liveCapabilities?: ProviderCapabilities | null;
   hasActiveWork: boolean;
-  quotaReadOnly: boolean;
   availableInstanceIds?: ReadonlySet<string>;
 }
 
@@ -91,11 +89,10 @@ function forkResult(
   return { allowed, disabledReasonKey, requiresTurnFork };
 }
 
-// Evaluates shared thread/workspace/quota preconditions common to sidebar and turn-level fork actions.
+// Evaluates shared thread/workspace preconditions common to sidebar and turn-level fork actions.
 function evaluateCommonForkPreconditions(
   thread: Thread,
   workspace: Workspace | null,
-  quotaReadOnly: boolean,
   requiresTurnFork: boolean,
 ): ForkAvailability | null {
   if (thread.archivedAt !== null) {
@@ -105,13 +102,6 @@ function evaluateCommonForkPreconditions(
     return forkResult(
       false,
       "thread.forkDisabledWorkspaceMissing",
-      requiresTurnFork,
-    );
-  }
-  if (quotaReadOnly) {
-    return forkResult(
-      false,
-      "thread.forkDisabledQuotaReadOnly",
       requiresTurnFork,
     );
   }
@@ -154,15 +144,9 @@ export function evaluateSidebarThreadForkAvailability({
   thread,
   workspace,
   liveCapabilities,
-  quotaReadOnly,
   availableInstanceIds,
 }: SidebarForkAvailabilityInput): ForkAvailability {
-  const blocked = evaluateCommonForkPreconditions(
-    thread,
-    workspace,
-    quotaReadOnly,
-    false,
-  );
+  const blocked = evaluateCommonForkPreconditions(thread, workspace, false);
   if (blocked) return blocked;
 
   const activeInstanceMissing =
@@ -193,14 +177,12 @@ export function evaluateTurnForkAvailability({
   workspace,
   liveCapabilities,
   hasActiveWork,
-  quotaReadOnly,
   availableInstanceIds,
 }: TurnForkAvailabilityInput): ForkAvailability {
   const requiresTurnFork = isEarlierTurnInBinding(turns, turn);
   const blocked = evaluateCommonForkPreconditions(
     thread,
     workspace,
-    quotaReadOnly,
     requiresTurnFork,
   );
   if (blocked) return blocked;

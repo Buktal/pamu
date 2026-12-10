@@ -9,14 +9,7 @@ import type {
   ImportNativeSessionsResult,
   NativeSessionImportCandidate,
 } from "@pamu/contracts";
-import {
-  AlertCircle,
-  AlertTriangle,
-  Download,
-  Info,
-  RefreshCw,
-  Search,
-} from "lucide-react";
+import { AlertCircle, Download, Info, RefreshCw, Search } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -39,7 +32,6 @@ import {
   resolveAccentDotClass,
   useProviderInstances,
 } from "@/features/providers";
-import { useStorageQuota } from "@/features/storage";
 import { useThreadsQuery, useWorkspacesQuery } from "@/features/workspaces";
 import { cn } from "@/lib/utils";
 import { useModalScope, useNavigationStore } from "@/state";
@@ -74,7 +66,6 @@ export interface NativeSessionImportDialogBodyProps {
   importingCopySessionId: string | null;
   importError: string | null;
   report: ImportNativeSessionsResult | null;
-  quotaReadOnly: boolean;
   locale: string;
   nowMs?: number;
   onSelectInstance: (instanceId: string) => void;
@@ -281,7 +272,6 @@ function ImportCandidatesList({
   loading,
   loadingMore,
   loadError,
-  quotaReadOnly,
   importing,
   importingCopySessionId,
   locale,
@@ -297,7 +287,6 @@ function ImportCandidatesList({
   loading: boolean;
   loadingMore: boolean;
   loadError: string | null;
-  quotaReadOnly: boolean;
   importing: boolean;
   importingCopySessionId: string | null;
   locale: string;
@@ -355,7 +344,6 @@ function ImportCandidatesList({
           candidate={candidate}
           selected={selectedSet.has(candidate.nativeSession)}
           locale={locale}
-          quotaReadOnly={quotaReadOnly}
           importing={importing}
           importingCopy={importingCopySessionId === candidate.nativeSession}
           onToggleSelect={onToggleSelect}
@@ -391,7 +379,6 @@ function ImportCandidatesList({
 function ImportSelectionFooter({
   selectedCount,
   visibleSelectableIds,
-  quotaReadOnly,
   importing,
   importingCount,
   onSelectAllVisible,
@@ -401,7 +388,6 @@ function ImportSelectionFooter({
 }: {
   selectedCount: number;
   visibleSelectableIds: readonly string[];
-  quotaReadOnly: boolean;
   importing: boolean;
   importingCount: number;
   onSelectAllVisible: (nativeSessions: readonly string[]) => void;
@@ -423,7 +409,7 @@ function ImportSelectionFooter({
             selectable: visibleSelectableIds.length,
           })}
         </span>
-        {visibleSelectableIds.length > 0 && !quotaReadOnly && (
+        {visibleSelectableIds.length > 0 && (
           <Button
             type="button"
             variant="ghost"
@@ -458,7 +444,7 @@ function ImportSelectionFooter({
         <Button
           type="button"
           size="sm"
-          disabled={quotaReadOnly || importing || selectedCount === 0}
+          disabled={importing || selectedCount === 0}
           data-testid="import-submit-selected-button"
           onClick={onImportSelected}
         >
@@ -514,16 +500,6 @@ function ImportScanWorkspacePane({
         onReload={props.onReload}
       />
 
-      {props.quotaReadOnly && (
-        <StatusAlert
-          tone="warning"
-          icon={<AlertTriangle />}
-          title={t("sessionImport.quotaBlockedTitle")}
-          description={t("sessionImport.quotaBlockedDescription")}
-          className="rounded-xl px-3.5 py-2.5"
-        />
-      )}
-
       {props.importError && (
         <StatusAlert
           tone="destructive"
@@ -553,7 +529,6 @@ function ImportScanWorkspacePane({
           loading={props.loading}
           loadingMore={props.loadingMore}
           loadError={props.loadError}
-          quotaReadOnly={props.quotaReadOnly}
           importing={props.importing}
           importingCopySessionId={props.importingCopySessionId}
           locale={props.locale}
@@ -568,7 +543,6 @@ function ImportScanWorkspacePane({
       <ImportSelectionFooter
         selectedCount={props.selectedIds.length}
         visibleSelectableIds={visibleSelectableIds}
-        quotaReadOnly={props.quotaReadOnly}
         importing={props.importing}
         importingCount={props.importingCount}
         onSelectAllVisible={props.onSelectAllVisible}
@@ -658,7 +632,6 @@ export function NativeSessionImportDialog() {
   const { instances } = useProviderInstances();
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
-  const { isReadOnly: quotaReadOnly } = useStorageQuota();
   const selectThread = useNavigationStore((nav) => nav.selectThread);
   const setActiveView = useNavigationStore((nav) => nav.setActiveView);
 
@@ -744,7 +717,6 @@ export function NativeSessionImportDialog() {
           importingCopySessionId={state.importingCopySessionId}
           importError={state.importError}
           report={state.report}
-          quotaReadOnly={quotaReadOnly}
           locale={i18n.language}
           onSelectInstance={(id) => void state.selectInstance(id)}
           onChangeScope={(next) => void state.setScope(next)}

@@ -13,7 +13,6 @@ import { notifyMainWindowReady } from "@/agent/startup";
 import { checkpointRestoreDialogStore } from "@/features/checkpoints";
 import { gitWorkflowStore } from "@/features/git";
 import { isPullRequestDialogOpen } from "@/features/pull-requests";
-import { STORAGE_QUOTA_QUERY_KEY } from "@/features/storage";
 import {
   type TerminalExecutionRootRef,
   useTerminalStore,
@@ -242,7 +241,6 @@ export function useShellRuntime(params: {
       void queryClient.invalidateQueries({
         queryKey: ARCHIVED_THREADS_QUERY_KEY,
       });
-      void queryClient.invalidateQueries({ queryKey: STORAGE_QUOTA_QUERY_KEY });
     });
   }, [queryClient]);
 }

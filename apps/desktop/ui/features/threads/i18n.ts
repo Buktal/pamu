@@ -227,7 +227,6 @@ export const threadsLocale = defineLocaleBundle({
       forkDisabledArchived: "已归档会话为只读状态，请先恢复后再分叉",
       forkDisabledWorkspaceMissing:
         "当前工作区目录不可用，请先重新定位目录后再分叉",
-      forkDisabledQuotaReadOnly: "本地历史存储已达上限，请先清理后再分叉",
     },
     subagents: {
       statusPending: "排队中",
@@ -478,8 +477,6 @@ export const threadsLocale = defineLocaleBundle({
       forkDisabledArchived: "Restore this archived thread before forking",
       forkDisabledWorkspaceMissing:
         "Workspace folder is unavailable; relocate it before forking",
-      forkDisabledQuotaReadOnly:
-        "Local history storage is full; free space before forking",
     },
     subagents: {
       statusPending: "Pending",

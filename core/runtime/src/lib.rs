@@ -1,5 +1,5 @@
 //! Host-independent Rust agent runtime crate owning workspace registration, thread orchestration,
-//! live turn streaming, SQLite persistence, FTS5 search, storage quota gating, thread export,
+//! live turn streaming, SQLite persistence, FTS5 search, thread export,
 //! and sibling services for integrated terminals, local Git, workspace files, and attachments.
 
 pub mod attachments;
@@ -101,11 +101,10 @@ pub use redaction::{
 };
 pub use runtime::{
     AgentRuntime, CatalogCachePolicy, CompactionPolicy, DEFAULT_CATALOG_TTL,
-    DEFAULT_HISTORY_QUOTA_BYTES, DEFAULT_WARNING_THRESHOLD_PERCENT,
-    DefaultProviderInstanceResolver, ForkPolicy, HISTORY_QUOTA_ENV_VAR, INTERRUPT_DEADLINE,
-    ImportPolicy, MAX_CATALOG_WORKSPACES_PER_PROVIDER, RUNTIME_SHUTDOWN_DEADLINE, RuntimeOptions,
+    DefaultProviderInstanceResolver, ForkPolicy, INTERRUPT_DEADLINE, ImportPolicy,
+    MAX_CATALOG_WORKSPACES_PER_PROVIDER, RUNTIME_SHUTDOWN_DEADLINE, RuntimeOptions,
     RuntimeServices, RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY, ShutdownOutcome,
-    StorageQuotaConfig, StorageQuotaLevel, StorageQuotaStatus, ThreadSubscription,
+    ThreadSubscription,
 };
 pub use session_ops::{
     CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS, CONTEXT_COMPACTION_TIMEOUT_MS,

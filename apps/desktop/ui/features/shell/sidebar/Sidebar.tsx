@@ -36,7 +36,6 @@ import {
 } from "@/components/ui/tooltip";
 import { useProviderInstances } from "@/features/providers";
 import { openNativeSessionImportDialog } from "@/features/session-import";
-import { useStorageQuota } from "@/features/storage";
 import {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
@@ -97,7 +96,6 @@ export function Sidebar() {
     () => new Set(instances.map((entry) => entry.instance.id)),
     [instances],
   );
-  const { isReadOnly: quotaReadOnly } = useStorageQuota();
   const { runExport } = useThreadExport();
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
@@ -139,7 +137,6 @@ export function Sidebar() {
 
   // Creates a new thread bound to the selected workspace.
   const handleQuickNewThread = (workspace: Workspace) => {
-    if (quotaReadOnly) return;
     void createWorkspaceThread({
       workspace,
       instanceId: activeInstance.instance.id,
@@ -405,7 +402,6 @@ export function Sidebar() {
                     hasArchivedThreads={archivedWorkspaceIds.has(workspace.id)}
                     locale={i18n.language}
                     hostActionsAvailable={hostActionsAvailable}
-                    quotaReadOnly={quotaReadOnly}
                     onToggleCollapse={() =>
                       toggleWorkspaceCollapsed(workspace.id)
                     }
@@ -435,7 +431,6 @@ export function Sidebar() {
                       evaluateSidebarThreadForkAvailability({
                         thread,
                         workspace,
-                        quotaReadOnly,
                         availableInstanceIds,
                       })
                     }

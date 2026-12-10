@@ -803,7 +803,6 @@ describe("WorkspaceSidebarGroup overflow menu & cross-feature window events", ()
       hasArchivedThreads: false,
       locale: "zh-CN",
       hostActionsAvailable: true,
-      quotaReadOnly: false,
       onToggleCollapse: () => {},
       onSelectWorkspace: () => {},
       onSelectThread: () => {},

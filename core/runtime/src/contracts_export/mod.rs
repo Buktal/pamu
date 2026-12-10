@@ -87,7 +87,6 @@ use crate::{
         PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerState,
         PullRequestSnapshot, PullRequestState, PullRequestUnavailableReason, ThreadPullRequestLink,
     },
-    runtime::{StorageQuotaLevel, StorageQuotaStatus},
     session_ops::{
         ActiveCompactionSummary, CommitProviderSwitchRequest, CommitProviderSwitchResult,
         CompactThreadRequest, CompactThreadResult, CompactionStatus, ContextHandoffStatus,
@@ -308,8 +307,6 @@ fn export_secondary_runtime_types(cfg: &Config, names: &mut BTreeSet<String>) {
         StorageOpenFailure,
         StageAttachmentInput,
         StagedAttachment,
-        StorageQuotaLevel,
-        StorageQuotaStatus,
         StreamMessage,
         TerminalSessionInfo,
         TerminalShellInfo,

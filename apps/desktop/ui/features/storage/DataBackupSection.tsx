@@ -51,7 +51,6 @@ import {
   formatSnapshotTimestamp,
   formatStorageBytes,
 } from "./storageUtils";
-import { STORAGE_QUOTA_QUERY_KEY } from "./useStorageQuota";
 
 /** Shared React Query cache key for Settings -> Data & Backup overview. */
 export const DATA_BACKUP_OVERVIEW_QUERY_KEY = [
@@ -287,7 +286,6 @@ export function DataBackupSection() {
       queryClient.invalidateQueries({
         queryKey: DATA_BACKUP_OVERVIEW_QUERY_KEY,
       }),
-      queryClient.invalidateQueries({ queryKey: STORAGE_QUOTA_QUERY_KEY }),
     ]);
   };
 

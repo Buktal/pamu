@@ -14,7 +14,6 @@ export type ThreadActivityPhase =
   | "stopping"
   | "queued"
   | "streaming"
-  | "quota_readonly"
   | "workspace_missing"
   | "worktree_missing"
   | "recovering"
@@ -23,7 +22,6 @@ export type ThreadActivityPhase =
 export type ThreadComposerMode =
   | "archived"
   | "instance_deleted"
-  | "quota_readonly"
   | "worktree_missing"
   | "hidden_by_interaction"
   | "interactive";
@@ -34,7 +32,6 @@ export interface ThreadActivityInput {
   activeTurn: Turn | null;
   hasPendingInteraction: boolean;
   hasPendingRecovery: boolean;
-  quotaReadOnly: boolean;
   workspaceMissing: boolean;
   worktreeMissing?: boolean;
   exitSettling: boolean;
@@ -84,7 +81,6 @@ function derivePhase(
   if (isStopping) return "stopping";
   if (input.activeTurn?.status === "queued") return "queued";
   if (activeTurnRunning) return "streaming";
-  if (input.quotaReadOnly) return "quota_readonly";
   if (input.workspaceMissing) return "workspace_missing";
   if (input.worktreeMissing) return "worktree_missing";
   if (input.hasPendingRecovery) return "recovering";
@@ -101,7 +97,6 @@ function deriveComposerMode(
   }
   if (input.isArchived) return "archived";
   if (input.isInstanceDeleted) return "instance_deleted";
-  if (input.quotaReadOnly && !activeTurnRunning) return "quota_readonly";
   if (input.worktreeMissing && !activeTurnRunning) return "worktree_missing";
   return "interactive";
 }
@@ -110,7 +105,6 @@ function deriveComposerMode(
 export function isThreadComposerAttachmentsDisabled(params: {
   isArchived: boolean;
   isInstanceDeleted: boolean;
-  quotaReadOnly: boolean;
   worktreeMissing?: boolean;
   activeTurnRunning: boolean;
   exitSettling: boolean;
@@ -118,7 +112,6 @@ export function isThreadComposerAttachmentsDisabled(params: {
   return (
     params.isArchived ||
     params.isInstanceDeleted ||
-    params.quotaReadOnly ||
     Boolean(params.worktreeMissing) ||
     params.activeTurnRunning ||
     params.exitSettling
@@ -139,7 +132,6 @@ export function deriveThreadActivity(
     input.isArchived ||
     input.isInstanceDeleted ||
     input.hasPendingInteraction ||
-    input.quotaReadOnly ||
     input.workspaceMissing ||
     worktreeMissing ||
     activeTurnRunning ||
@@ -168,19 +160,14 @@ export function deriveThreadActivity(
     composerEditable:
       !input.isArchived &&
       !input.isInstanceDeleted &&
-      !input.quotaReadOnly &&
       !worktreeMissing &&
       !input.exitSettling &&
       !input.hasPendingInteraction,
     composerPlusDisabled:
-      activeTurnRunning ||
-      input.exitSettling ||
-      input.quotaReadOnly ||
-      worktreeMissing,
+      activeTurnRunning || input.exitSettling || worktreeMissing,
     attachmentsDisabled: isThreadComposerAttachmentsDisabled({
       isArchived: input.isArchived,
       isInstanceDeleted: input.isInstanceDeleted,
-      quotaReadOnly: input.quotaReadOnly,
       worktreeMissing,
       activeTurnRunning,
       exitSettling: input.exitSettling,
@@ -195,7 +182,6 @@ export function deriveThreadActivity(
     showRecoveryBanner:
       !input.isArchived &&
       !input.isInstanceDeleted &&
-      !input.quotaReadOnly &&
       !worktreeMissing &&
       input.hasPendingRecovery &&
       !input.hasPendingInteraction,

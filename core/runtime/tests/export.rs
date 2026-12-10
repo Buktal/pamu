@@ -7,7 +7,7 @@ mod common;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
-    AgentRuntime, StorageQuotaConfig,
+    AgentRuntime,
     export::ThreadExportFormat,
     model::{
         CreateThread, PlanStep, PlanStepStatus, ProviderAuthStatus, ProviderCapabilities,
@@ -317,9 +317,9 @@ async fn exports_220_turn_thread_completely_as_markdown_and_json() {
     assert_eq!(parsed["plan"]["explanation"], "Export verification plan");
 }
 
-/// Verifies archived threads can be exported AND export still succeeds while storage quota is exceeded.
+/// Verifies archived threads retain complete exportable history after reopening.
 #[tokio::test]
-async fn exports_archived_thread_even_when_quota_read_only() {
+async fn exports_archived_thread_after_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("ws");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -342,16 +342,13 @@ async fn exports_archived_thread_even_when_quota_read_only() {
     rt.archive_thread(thread.id).await.unwrap();
     drop(rt);
 
-    // Reopen with a tiny 1-byte quota so runtime immediately starts in read-only exceeded state.
-    let readonly_rt = AgentRuntime::open_with_quota(
+    let reopened_rt = AgentRuntime::open(
         &db_path,
         [Arc::new(ExportFixtureAdapter) as Arc<dyn ProviderAdapter>],
-        StorageQuotaConfig::new(1, 85),
     )
     .unwrap();
-    assert!(readonly_rt.storage_quota_status().await.unwrap().read_only);
 
-    let exported = readonly_rt
+    let exported = reopened_rt
         .export_thread_content(thread.id, ThreadExportFormat::Markdown)
         .await
         .unwrap();

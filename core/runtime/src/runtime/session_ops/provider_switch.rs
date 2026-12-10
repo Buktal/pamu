@@ -229,7 +229,6 @@ fn broadcast_provider_switch_updates(state: &mut State, updated_thread: &Thread,
             reasoning_effort: updated_thread.reasoning_effort.clone(),
         },
     );
-    state.publish_quota_if_changed();
 }
 
 /// Persists a committed switch's audit handoff row and stages `PendingHandoff` for the next turn.
@@ -335,7 +334,6 @@ impl AgentRuntime {
         let (target_resolved, target_adapter) =
             resolve_target_instance(self, &request.target_instance_id)?;
         let mut state = self.inner.state.lock().await;
-        state.ensure_writable_quota()?;
 
         let plan = compute_switch_plan(
             self,

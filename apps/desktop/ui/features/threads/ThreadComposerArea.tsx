@@ -1,6 +1,6 @@
 /**
  * Bottom composer footer for ThreadView: renders archived read-only notice, deleted-instance
- * notice, storage-quota read-only gate, or the shared `ComposerTray` driven by `ThreadActivityState`.
+ * notice, or the shared `ComposerTray` driven by `ThreadActivityState`.
  */
 
 import type {
@@ -12,10 +12,8 @@ import type {
 import {
   AlertTriangle,
   Archive,
-  ArrowRight,
   ArrowUp,
   FolderGit2,
-  HardDrive,
   RotateCcw,
   Square,
   X,
@@ -69,7 +67,6 @@ export interface ThreadComposerAreaProps {
   composerEditorRef?: RefObject<ComposerEditorHandle | null>;
   onRestoreArchived: () => void;
   onRebuildWorktree?: () => void;
-  onOpenArchiveSettings: () => void;
   onOpenProviderSettings?: () => void;
   onPermissionModeChange: (nextMode: PermissionMode) => void;
   onExecutionSettingsChange?: (next: {
@@ -93,7 +90,7 @@ export interface ThreadComposerAreaProps {
   onOpenFullUsageStats?: () => void;
 }
 
-// Renders the active thread's bottom footer in archived, deleted-instance, quota read-only, or interactive mode.
+// Renders the active thread's bottom footer in archived, deleted-instance, interactive mode.
 export function ThreadComposerArea({
   thread,
   workspacePath,
@@ -118,7 +115,6 @@ export function ThreadComposerArea({
   composerEditorRef,
   onRestoreArchived,
   onRebuildWorktree,
-  onOpenArchiveSettings,
   onOpenProviderSettings,
   onPermissionModeChange,
   onExecutionSettingsChange,
@@ -243,42 +239,6 @@ export function ThreadComposerArea({
                 {t("home.manageProviders")}
               </Button>
             )}
-          </div>
-        </div>
-      ) : activity.composerMode === "quota_readonly" ? (
-        <div
-          data-testid="quota-composer-readonly"
-          className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive bg-destructive-surface px-4 py-3 text-destructive-surface-foreground"
-        >
-          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-            <HardDrive className="mt-0.5 size-4 shrink-0 text-destructive" />
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-ui-control font-semibold">
-                {t("storage.composerReadOnlyTitle")}
-              </span>
-              <span className="text-ui-sm">
-                {t("storage.composerReadOnlyDescription")}
-              </span>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <ThreadExportMenu
-              thread={thread}
-              label={t("export.exportCurrentSession")}
-              buttonVariant="outline"
-              testId="quota-composer-export"
-            />
-            <Button
-              type="button"
-              data-testid="quota-composer-cleanup"
-              size="sm"
-              variant="secondary"
-              onClick={onOpenArchiveSettings}
-              className="shrink-0 gap-1.5"
-            >
-              <span>{t("storage.goToCleanupAction")}</span>
-              <ArrowRight />
-            </Button>
           </div>
         </div>
       ) : activity.composerMode === "worktree_missing" ? (

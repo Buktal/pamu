@@ -1,6 +1,6 @@
 /**
  * Reusable single-thread export trigger menu and action hook offering Markdown (`.md`) and JSON (`.json`) formats.
- * Used across the thread title bar, archived banner, quota read-only dock, sidebar, and archive management rows.
+ * Used across the thread title bar, archived banner, sidebar, and archive management rows.
  */
 
 import type {

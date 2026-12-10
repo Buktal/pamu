@@ -32,7 +32,6 @@ export interface NativeSessionCandidateRowProps {
   candidate: NativeSessionImportCandidate;
   selected: boolean;
   locale: string;
-  quotaReadOnly: boolean;
   importing: boolean;
   importingCopy: boolean;
   onToggleSelect: (nativeSession: string) => void;
@@ -44,14 +43,12 @@ export interface NativeSessionCandidateRowProps {
 function CandidateExternalLockBanner({
   candidate,
   lockPid,
-  quotaReadOnly,
   importing,
   importingCopy,
   onImportAsCopy,
 }: {
   candidate: NativeSessionImportCandidate;
   lockPid: number | null;
-  quotaReadOnly: boolean;
   importing: boolean;
   importingCopy: boolean;
   onImportAsCopy: (candidate: NativeSessionImportCandidate) => void;
@@ -75,7 +72,7 @@ function CandidateExternalLockBanner({
         type="button"
         variant="outline"
         size="xs"
-        disabled={quotaReadOnly || importing}
+        disabled={importing}
         data-testid={`native-session-import-copy-${candidate.nativeSession}`}
         onClick={() => onImportAsCopy(candidate)}
         className="shrink-0 gap-1 border-warning bg-card text-foreground"
@@ -100,7 +97,6 @@ export function NativeSessionCandidateRow({
   candidate,
   selected,
   locale,
-  quotaReadOnly,
   importing,
   importingCopy,
   onToggleSelect,
@@ -116,7 +112,7 @@ export function NativeSessionCandidateRow({
   const alreadyImported = candidate.existingThreadId !== null;
   const externallyLocked = isCandidateExternallyLocked(candidate);
   const lockPid = getCandidateExternalLockPid(candidate);
-  const selectable = isCandidateDirectlySelectable(candidate) && !quotaReadOnly;
+  const selectable = isCandidateDirectlySelectable(candidate);
 
   return (
     <div
@@ -219,7 +215,6 @@ export function NativeSessionCandidateRow({
         <CandidateExternalLockBanner
           candidate={candidate}
           lockPid={lockPid}
-          quotaReadOnly={quotaReadOnly}
           importing={importing}
           importingCopy={importingCopy}
           onImportAsCopy={onImportAsCopy}

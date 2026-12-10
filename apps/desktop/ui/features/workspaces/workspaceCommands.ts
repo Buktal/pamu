@@ -35,7 +35,6 @@ import {
   pickWorkspaceDirectory,
 } from "@/agent/shell";
 import { buildInstanceProviderSettings } from "@/features/providers";
-import { STORAGE_QUOTA_QUERY_KEY } from "@/features/storage";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
@@ -166,21 +165,15 @@ async function purgeThreadAndSelectFallback(
   }
 }
 
-// Invalidates all workspace, active-thread, archived-thread, and optional storage-quota queries in parallel.
+// Invalidates all workspace, active-thread, archived-thread, queries in parallel.
 async function invalidateWorkspaceThreadQueries(
   queryClient: QueryClient,
-  includeQuota: boolean,
 ): Promise<void> {
   const tasks: Array<Promise<void>> = [
     queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
     queryClient.invalidateQueries({ queryKey: ARCHIVED_THREADS_QUERY_KEY }),
     queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
   ];
-  if (includeQuota) {
-    tasks.push(
-      queryClient.invalidateQueries({ queryKey: STORAGE_QUOTA_QUERY_KEY }),
-    );
-  }
   await Promise.all(tasks);
 }
 
@@ -221,7 +214,7 @@ export async function relocateWorkspaceWithPicker(
     const picked = await pickWorkspaceDirectory();
     if (!picked) return null;
     const workspace = await relocateWorkspace(workspaceId, picked);
-    await invalidateWorkspaceThreadQueries(queryClient, false);
+    await invalidateWorkspaceThreadQueries(queryClient);
     selectRelocatedWorkspace(workspace.id);
     return workspace;
   });
@@ -290,7 +283,6 @@ export async function createWorkspaceThread(
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
       queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
-      queryClient.invalidateQueries({ queryKey: STORAGE_QUOTA_QUERY_KEY }),
     ]);
     if (params.initialDraft && params.initialDraft.trim().length > 0) {
       useDraftStore.getState().setThreadDraft(thread.id, params.initialDraft);
@@ -337,7 +329,7 @@ export async function archiveWorkspaceThread(
   return runWorkspaceCommand("errors.archiveThreadFailed", async () => {
     const archived = await archiveThread(thread.id);
     await purgeThreadAndSelectFallback(thread, queryClient);
-    await invalidateWorkspaceThreadQueries(queryClient, false);
+    await invalidateWorkspaceThreadQueries(queryClient);
     return archived;
   });
 }
@@ -350,7 +342,7 @@ export async function restoreWorkspaceThread(
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.restoreThreadFailed", async () => {
     const restored = await restoreThread(threadId);
-    await invalidateWorkspaceThreadQueries(queryClient, false);
+    await invalidateWorkspaceThreadQueries(queryClient);
     if (useNavigationStore.getState().activeThreadId === restored.id) {
       await threadProjectionStore.getState().syncActiveThreadSnapshot();
     }
@@ -358,7 +350,7 @@ export async function restoreWorkspaceThread(
   });
 }
 
-// Permanently deletes a local thread, optionally removes its exclusive managed worktree, cleans up caches, and refreshes quota.
+// Permanently deletes a local thread, optionally removes its exclusive managed worktree, cleans up caches.
 export async function deleteWorkspaceThread(
   thread: Thread,
   deps?: WorkspaceCommandDeps & { options?: DeleteThreadOptions },
@@ -378,7 +370,7 @@ export async function deleteWorkspaceThread(
         );
     }
     await purgeThreadAndSelectFallback(thread, queryClient);
-    await invalidateWorkspaceThreadQueries(queryClient, true);
+    await invalidateWorkspaceThreadQueries(queryClient);
     return result;
   });
 }
@@ -399,14 +391,14 @@ export async function deleteArchivedWorkspaceThreads(
     if (nav.activeThreadId !== null && deletedSet.has(nav.activeThreadId)) {
       nav.startNewTask(nav.activeWorkspaceId);
     }
-    await invalidateWorkspaceThreadQueries(queryClient, true);
+    await invalidateWorkspaceThreadQueries(queryClient);
     return result;
   });
 }
 
-// Re-checks workspace availability, Git branch state, thread lists, and storage quota from the host.
+// Re-checks workspace availability, Git branch state, thread lists from the host.
 export async function refreshWorkspaces(
   deps?: WorkspaceCommandDeps,
 ): Promise<void> {
-  await invalidateWorkspaceThreadQueries(resolveQueryClient(deps), true);
+  await invalidateWorkspaceThreadQueries(resolveQueryClient(deps));
 }

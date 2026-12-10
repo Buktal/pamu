@@ -111,7 +111,6 @@ interface UseThreadActionsParams {
   isArchived: boolean;
   isInstanceDeleted: boolean;
   hasPendingInteraction: boolean;
-  quotaReadOnly: boolean;
   workspaceMissing: boolean;
   worktreeMissing?: boolean;
   exitSettling: boolean;
@@ -144,7 +143,6 @@ export function useThreadActions({
   isArchived,
   isInstanceDeleted,
   hasPendingInteraction,
-  quotaReadOnly,
   workspaceMissing,
   worktreeMissing = false,
   exitSettling,
@@ -196,7 +194,6 @@ export function useThreadActions({
         activeTurn,
         hasPendingInteraction,
         hasPendingRecovery: pendingRecovery !== null,
-        quotaReadOnly,
         workspaceMissing,
         worktreeMissing,
         exitSettling,
@@ -221,7 +218,6 @@ export function useThreadActions({
       isSubmitting,
       latestTurnId,
       pendingRecovery,
-      quotaReadOnly,
       retriedFailedTurnId,
       workspaceMissing,
       worktreeMissing,
@@ -424,7 +420,6 @@ export function useThreadActions({
         isArchived ||
         isInstanceDeleted ||
         hasPendingInteraction ||
-        quotaReadOnly ||
         workspaceMissing ||
         worktreeMissing ||
         exitSettling ||
@@ -489,7 +484,6 @@ export function useThreadActions({
       isInstanceDeleted,
       isSubmitting,
       projectedThreadId,
-      quotaReadOnly,
       setThreadDraft,
       setThreadSendError,
       t,

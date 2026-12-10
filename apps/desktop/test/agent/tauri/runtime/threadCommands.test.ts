@@ -6,12 +6,11 @@
  * `TauriBridge` without mocking global modules.
  */
 import { describe, expect, test } from "bun:test";
-import { STORAGE_QUOTA_EVENT } from "@pamu/contracts";
 import { createThreadCommands } from "@/agent/tauri/runtime/threadCommands";
 import { createFakeTauriBridge } from "../../../support/fakeTauriBridge";
 
 describe("createThreadCommands", () => {
-  test("sends exact command names and expanded payloads for thread rename and storage quota commands", async () => {
+  test("sends exact command names and expanded payloads for thread rename and deletion commands", async () => {
     const fake = createFakeTauriBridge();
     const commands = createThreadCommands(fake.bridge);
 
@@ -21,7 +20,6 @@ describe("createThreadCommands", () => {
       removeWorktree: true,
       forceRemoveWorktree: false,
     });
-    await commands.getStorageQuota();
 
     expect(fake.invokes).toEqual([
       {
@@ -42,7 +40,6 @@ describe("createThreadCommands", () => {
           },
         },
       },
-      { command: "agent_storage_quota", args: undefined },
     ]);
   });
 
@@ -64,37 +61,5 @@ describe("createThreadCommands", () => {
     expect(patch).toEqual({ modelId: null });
     expect("permissionMode" in patch).toBe(false);
     expect("reasoningEffort" in patch).toBe(false);
-  });
-
-  test("guards the storage quota channel, dropping malformed payloads and forwarding valid ones", async () => {
-    const fake = createFakeTauriBridge();
-    const commands = createThreadCommands(fake.bridge);
-
-    const quotaEvents: unknown[] = [];
-    const unlistenQuota = await commands.subscribeStorageQuota((ev) =>
-      quotaEvents.push(ev),
-    );
-    expect(fake.listenerCount(STORAGE_QUOTA_EVENT)).toBe(1);
-
-    // Malformed payloads are ignored safely without invoking callbacks.
-    fake.emit(STORAGE_QUOTA_EVENT, { level: "invalid", usedBytes: 0 });
-    expect(quotaEvents).toEqual([]);
-
-    // Valid payloads matching Rust contracts are forwarded verbatim.
-    const validQuota = {
-      level: "warning",
-      usedBytes: 800,
-      limitBytes: 1000,
-      warningBytes: 800,
-      totalFileBytes: 900,
-      reclaimableBytes: 100,
-      usageRatio: 0.8,
-      readOnly: false,
-    };
-    fake.emit(STORAGE_QUOTA_EVENT, validQuota);
-    expect(quotaEvents).toEqual([validQuota]);
-
-    unlistenQuota();
-    expect(fake.listenerCount(STORAGE_QUOTA_EVENT)).toBe(0);
   });
 });

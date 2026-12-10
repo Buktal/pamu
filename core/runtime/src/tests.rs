@@ -164,10 +164,6 @@ fn attachment_errors_map_to_stable_codes_and_sanitized_summaries() {
 fn storage_errors_map_to_stable_codes_and_sanitized_summaries() {
     assert_mappings(&[
         (
-            StorageError::QuotaExceeded.into(),
-            CommandFailureCode::StorageQuotaExceeded,
-        ),
-        (
             StorageError::InvalidHistoryCursor.into(),
             CommandFailureCode::InvalidHistoryCursor,
         ),

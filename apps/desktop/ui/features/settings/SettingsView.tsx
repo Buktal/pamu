@@ -34,7 +34,7 @@ import {
   ExternalMcpSection,
   RulesAndSkillsSection,
 } from "@/features/extensions";
-import { DataBackupSection, StorageQuotaCard } from "@/features/storage";
+import { DataBackupSection } from "@/features/storage";
 import { UsageStatsSection } from "@/features/usage";
 import type { TranslationKey } from "@/i18n";
 import { APP_SHORTCUTS, formatShortcutKeys } from "@/lib/shortcuts";
@@ -280,9 +280,7 @@ export function SettingsView({ section: sectionOverride }: SettingsViewProps) {
 
         {section === "usage" && <UsageStatsSection />}
 
-        {section === "archive" && (
-          <ArchiveManagementSection headerSlot={<StorageQuotaCard />} />
-        )}
+        {section === "archive" && <ArchiveManagementSection />}
 
         {section === "data-backup" && <DataBackupSection />}
 

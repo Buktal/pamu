@@ -58,7 +58,6 @@ export interface WorkspaceSidebarGroupProps {
   hasArchivedThreads: boolean;
   locale: string;
   hostActionsAvailable: boolean;
-  quotaReadOnly: boolean;
   onToggleCollapse: () => void;
   onSelectWorkspace: () => void;
   onSelectThread: (thread: Thread) => void;
@@ -87,7 +86,6 @@ export function WorkspaceSidebarGroup({
   hasArchivedThreads,
   locale,
   hostActionsAvailable,
-  quotaReadOnly,
   onToggleCollapse,
   onSelectWorkspace,
   onSelectThread,
@@ -189,17 +187,12 @@ export function WorkspaceSidebarGroup({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                disabled={quotaReadOnly}
                 aria-label={t("sidebar.newThreadInWorkspace", {
                   name: workspace.name,
                 })}
-                title={
-                  quotaReadOnly
-                    ? t("sidebar.newThreadBlockedByQuota")
-                    : t("sidebar.newThreadInWorkspace", {
-                        name: workspace.name,
-                      })
-                }
+                title={t("sidebar.newThreadInWorkspace", {
+                  name: workspace.name,
+                })}
                 onClick={onQuickNewThread}
                 className="text-subtle-foreground opacity-0 transition-opacity focus-visible:opacity-100 disabled:pointer-events-none disabled:opacity-40 group-hover:opacity-100"
               >

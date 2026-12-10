@@ -35,7 +35,7 @@ Claude SDK 桥接进程仅负责 SDK 调用与双向 NDJSON 转发，Rust 始终
 ## Runtime 核心编排与宿主协同
 
 - **工作区登记与容量淘汰（`core/runtime/src/storage/workspaces.rs`）**：路径规范化防同一物理目录重复登记。本地已登记工作区上限 `MAX_WORKSPACES = 200`；超出时优先淘汰最旧的零线程工作区，若全部已登记工作区均持有线程则拒绝新增并返回 `WorkspaceLimitReached`。
-- **事件转换、脱敏、提交与分页**：Runtime 在落库、广播与导出前使用实例活跃凭据值执行全量脱敏（`[REDACTED]`）。命令按命令 ID 幂等判重，事务提交状态并单调递增线程 `seq` 后派发副作用；订阅返回带序号快照与增量事件（单线程 **512 条**缓冲，超限自动重取快照），历史每页至多 **200 轮**，默认本地历史配额 **1 GiB**（`DEFAULT_HISTORY_QUOTA_BYTES`）。重启时未结束轮次统一结算为 `interrupted`。
+- **事件转换、脱敏、提交与分页**：Runtime 在落库、广播与导出前使用实例活跃凭据值执行全量脱敏（`[REDACTED]`）。命令按命令 ID 幂等判重，事务提交状态并单调递增线程 `seq` 后派发副作用；订阅返回带序号快照与增量事件（单线程 **512 条**缓冲，超限自动重取快照），历史每页至多 **200 轮**，不设全局历史体积只读门禁。重启时未结束轮次统一结算为 `interrupted`。
 - **线程原生绑定与只读留存**：SQLite `threads` 表（schema v9）持久化 `instance_id`、显示名/色标快照、脱敏连接快照以及可空 `worktree_path` 与 `worktree_branch`（`relocate_workspace` 仅更新 `worktree_path IS NULL` 的主目录线程）。删除实例或移除 Worktree 后历史线程仍可检索、回看与导出；已删除实例拒绝新轮次（`ProviderInstanceDeleted`），已禁用实例拒绝新建与发送（`ProviderInstanceDisabled`）。
 - **多实例凭据隔离、安装引擎与市场发现（桌面宿主协同）**：
   - `apps/desktop/src-tauri/src/host_store/settings.rs` 持久化版本化桌面设置（v5，`ProviderInstanceConfig` 上限 **64** 个、`externalMcpServers` 上限 **64** 个，超限拒收并回滚新凭据；配置 `worktreesDirectory` 与最多 **16** 项 `previousWorktreesDirectories`）；`host_store/secrets.rs` 在 `<data_dir>/secrets/` 维护受限凭据存储，由 `DesktopInstanceResolver` 与 `DesktopExternalMcpResolver` 仅在调用前内存水合。

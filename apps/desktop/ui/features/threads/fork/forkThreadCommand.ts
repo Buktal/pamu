@@ -1,7 +1,7 @@
 /**
  * React-free command coordinator for native thread forking.
  * Invokes `forkThread` over the agent transport, updates TanStack Query caches for threads,
- * workspaces, and storage quota, activates the newly created child thread, and surfaces errors.
+ * and workspaces, activates the newly created child thread, and surfaces errors.
  */
 
 import type {
@@ -12,7 +12,6 @@ import type {
 } from "@pamu/contracts";
 import type { QueryClient } from "@tanstack/react-query";
 import { forkThread } from "@/agent/client";
-import { STORAGE_QUOTA_QUERY_KEY } from "@/features/storage";
 import { THREADS_QUERY_KEY, WORKSPACES_QUERY_KEY } from "@/features/workspaces";
 import { appQueryClient } from "@/lib/queryClient";
 import { useNavigationStore, useNoticeStore } from "@/state";
@@ -66,7 +65,6 @@ export async function executeForkThread(
     if (result.createdWorktree) {
       invalidations.push(
         queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: STORAGE_QUOTA_QUERY_KEY }),
       );
     }
     void Promise.all(invalidations);

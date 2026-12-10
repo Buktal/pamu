@@ -35,7 +35,6 @@ import {
   type ProviderInstallProgressEvent,
   type RuntimeDiskFullStatus,
   type RuntimeExitSummary,
-  type StorageQuotaStatus,
   type TurnStatus,
   type WorkspaceDirectoriesChangedEvent,
   type WorktreeCreationPhase,
@@ -88,26 +87,6 @@ export function isGitChangedEvent(value: unknown): value is GitChangedEvent {
     isNullableString(payload.currentBranch) &&
     typeof payload.detachedHead === "boolean" &&
     typeof payload.revision === "number"
-  );
-}
-
-// Validates a StorageQuotaStatus payload delivered across the Tauri host event seam.
-export function isStorageQuotaStatus(
-  value: unknown,
-): value is StorageQuotaStatus {
-  const payload = asRecord(value);
-  return (
-    payload !== null &&
-    (payload.level === "normal" ||
-      payload.level === "warning" ||
-      payload.level === "exceeded") &&
-    typeof payload.usedBytes === "number" &&
-    typeof payload.limitBytes === "number" &&
-    typeof payload.warningBytes === "number" &&
-    typeof payload.totalFileBytes === "number" &&
-    typeof payload.reclaimableBytes === "number" &&
-    typeof payload.usageRatio === "number" &&
-    typeof payload.readOnly === "boolean"
   );
 }
 

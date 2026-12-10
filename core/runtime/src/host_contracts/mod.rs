@@ -73,9 +73,6 @@ pub const PROVIDER_AUTH_CHANGED_EVENT: &str = "pamu://provider-auth-changed";
 /// Tauri event channel carrying throttled built-in provider install/upgrade lifecycle updates.
 pub const PROVIDER_INSTALL_PROGRESS_EVENT: &str = "pamu://provider-install-progress";
 
-/// Tauri event channel emitted when SQLite history storage quota metrics change.
-pub const STORAGE_QUOTA_EVENT: &str = "pamu://storage-quota-changed";
-
 /// Tauri event channel emitted when a physical disk-full condition is detected or cleared at runtime.
 pub const DISK_FULL_EVENT: &str = "pamu://disk-full-changed";
 

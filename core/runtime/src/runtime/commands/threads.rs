@@ -169,13 +169,11 @@ impl AgentRuntime {
             created_at: now_ms,
             updated_at: now_ms,
         };
-        let mut state = self.inner.state.lock().await;
+        let state = self.inner.state.lock().await;
         state.ensure_not_shutting_down()?;
-        state.ensure_writable_quota()?;
         state.store.with_writer_sync(|store| {
             store.insert_thread_with_workspace(canonical_workspace.as_ref(), &mut thread, now_ms)
         })?;
-        state.publish_quota_if_changed();
         Ok(thread)
     }
 

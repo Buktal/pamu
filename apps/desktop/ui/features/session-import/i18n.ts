@@ -28,9 +28,6 @@ export const sessionImportLocale = defineLocaleBundle({
       searchPlaceholder: "按标题、会话 ID 或目录路径筛选…",
       searchAriaLabel: "筛选发现的原生会话",
       refreshAria: "重新扫描原生会话",
-      quotaBlockedTitle: "本地历史存储已达上限（只读模式）",
-      quotaBlockedDescription:
-        "当前无法导入新的原生会话，但仍可浏览并跳转到已导入会话。请先导出备份或清理旧会话后再导入。",
       loadingSessions: "正在扫描外部原生会话…",
       loadErrorTitle: "扫描原生会话失败",
       loadErrorFallback: "无法读取该 Provider 实例的外部原生会话，请重试。",
@@ -104,9 +101,6 @@ export const sessionImportLocale = defineLocaleBundle({
       searchPlaceholder: "Filter by title, session ID, or directory path…",
       searchAriaLabel: "Filter discovered native sessions",
       refreshAria: "Rescan native sessions",
-      quotaBlockedTitle: "Local history storage limit reached (read-only mode)",
-      quotaBlockedDescription:
-        "New native session imports are blocked while quota is full, though you can still jump to already-imported threads. Export backups or clear old threads first.",
       loadingSessions: "Scanning external native sessions…",
       loadErrorTitle: "Failed to scan native sessions",
       loadErrorFallback:

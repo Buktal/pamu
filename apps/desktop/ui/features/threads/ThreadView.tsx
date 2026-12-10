@@ -51,7 +51,6 @@ import {
 } from "@/features/provider-switch";
 import { getDefaultDriverCapabilities } from "@/features/providers";
 import { useLifecycleStore } from "@/features/shell/lifecycle";
-import { useStorageQuota } from "@/features/storage";
 import {
   buildExecutionRootKey,
   normalizeWorktreePath,
@@ -132,13 +131,9 @@ export function ThreadView({
     (state) => state.threadSendErrors[thread.id] ?? null,
   );
   const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
-  const openArchiveSettings = useNavigationStore(
-    (state) => state.openArchiveSettings,
-  );
   const openProviderSettings = useSettingsStore(
     (state) => state.openProviderSettings,
   );
-  const { isReadOnly: quotaReadOnly } = useStorageQuota();
   const exitSettling = useLifecycleStore((state) => state.exitSettling);
   const reconciledTurns = useLifecycleStore((state) => state.reconciledTurns);
   const dismissedRecoveryTurnIds = useLifecycleStore(
@@ -272,7 +267,6 @@ export function ThreadView({
     disabled: isThreadComposerAttachmentsDisabled({
       isArchived,
       isInstanceDeleted: effectiveDeletedBlock,
-      quotaReadOnly,
       worktreeMissing,
       activeTurnRunning: activeTurn !== null,
       exitSettling,
@@ -281,7 +275,6 @@ export function ThreadView({
     allowWorkspaceDrops:
       !isArchived &&
       !effectiveDeletedBlock &&
-      !quotaReadOnly &&
       !worktreeMissing &&
       !exitSettling &&
       pendingRequests.length === 0,
@@ -314,7 +307,6 @@ export function ThreadView({
     isArchived,
     isInstanceDeleted: effectiveDeletedBlock,
     hasPendingInteraction: pendingRequests.length > 0,
-    quotaReadOnly,
     workspaceMissing,
     worktreeMissing,
     exitSettling,
@@ -342,7 +334,6 @@ export function ThreadView({
       anyActiveTurn !== null ||
       compactionState !== "idle" ||
       pendingRequests.length > 0,
-    quotaReadOnly,
   });
 
   const search = useThreadSearch({
@@ -689,7 +680,6 @@ export function ThreadView({
         composerEditorRef={composerEditorRef}
         onRestoreArchived={() => void actions.handleRestoreArchived()}
         onRebuildWorktree={() => void handleRebuildWorktree()}
-        onOpenArchiveSettings={openArchiveSettings}
         onOpenProviderSettings={() => {
           openProviderSettings(providerSwitch.effectiveInstanceId);
         }}

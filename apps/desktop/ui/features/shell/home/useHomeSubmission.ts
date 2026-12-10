@@ -38,7 +38,6 @@ import { useDraftStore } from "@/state";
 
 export interface UseHomeSubmissionParams {
   busy: boolean;
-  quotaReadOnly: boolean;
   canSubmitAttachments: boolean;
   activeWorkspace: Workspace | null;
   hostActionsAvailable: boolean;
@@ -71,7 +70,6 @@ export function useHomeSubmission(params: UseHomeSubmissionParams) {
   return useCallback(async () => {
     const {
       busy,
-      quotaReadOnly,
       canSubmitAttachments,
       activeWorkspace,
       hostActionsAvailable,
@@ -95,7 +93,7 @@ export function useHomeSubmission(params: UseHomeSubmissionParams) {
       setIsSubmitting,
     } = params;
 
-    if (busy || quotaReadOnly || !canSubmitAttachments) return;
+    if (busy || !canSubmitAttachments) return;
     if (!activeWorkspace) {
       setNoticeVisible(true);
       if (hostActionsAvailable) {

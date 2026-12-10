@@ -394,16 +394,14 @@ impl AgentRuntime {
 
     /// Serially imports selected external native sessions into Pamu threads while enforcing dual
     /// deduplication, external process lock checks, `import_as_copy` cloning, permission clamping,
-    /// bounded read-only history truncation, and the 1 GiB storage quota.
+    /// and bounded read-only history truncation.
     pub(in crate::runtime) async fn import_native_sessions_impl(
         &self,
         request: ImportNativeSessionsRequest,
     ) -> Result<ImportNativeSessionsResult, RuntimeError> {
         {
-            let mut state = self.inner.state.lock().await;
+            let state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
-            // Reject the batch up-front when the local SQLite history quota is already exhausted.
-            state.ensure_writable_quota()?;
         }
 
         let (resolved, adapter) = self.resolve_import_instance(&request.instance_id)?;
@@ -646,12 +644,10 @@ impl AgentRuntime {
         );
 
         let persisted = {
-            let mut state = self.inner.state.lock().await;
+            let state = self.inner.state.lock().await;
             state.ensure_not_shutting_down()?;
-            if let Err(err) = state.ensure_writable_quota() {
-                return Ok(failed_outcome(native_session, err.code(), err.to_string()));
-            }
-            let outcome = state.store.with_writer_sync(|store| {
+
+            state.store.with_writer_sync(|store| {
                 store.persist_imported_thread(
                     PersistImportedThreadInput {
                         thread,
@@ -663,11 +659,7 @@ impl AgentRuntime {
                     },
                     now_ms,
                 )
-            })?;
-            if matches!(outcome, PersistImportedThreadOutcome::Imported { .. }) {
-                state.publish_quota_if_changed();
-            }
-            outcome
+            })?
         };
 
         Ok(self.finalize_import_outcome(native_session, permission_clamped, persisted))

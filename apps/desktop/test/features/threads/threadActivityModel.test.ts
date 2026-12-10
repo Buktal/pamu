@@ -43,7 +43,6 @@ function makeInput(
     activeTurn: null,
     hasPendingInteraction: false,
     hasPendingRecovery: false,
-    quotaReadOnly: false,
     workspaceMissing: false,
     exitSettling: false,
     isSubmitting: false,
@@ -79,7 +78,6 @@ describe("deriveThreadActivity", () => {
       { isConfirmingRecovery: true },
       { isInstanceDeleted: true },
       { isSubmitting: true },
-      { quotaReadOnly: true },
       { workspaceMissing: true },
       { exitSettling: true },
       { attachmentsCanSubmit: false },
@@ -119,18 +117,6 @@ describe("deriveThreadActivity", () => {
     expect(stopping.phase).toBe("stopping");
     expect(stopping.isStopping).toBe(true);
     expect(stopping.canInterrupt).toBe(false);
-  });
-
-  test("keeps interactive composer visible when quotaReadOnly coincides with an active running turn so Stop remains reachable", () => {
-    const state = deriveThreadActivity(
-      makeInput({
-        quotaReadOnly: true,
-        activeTurn: makeTurn("running"),
-      }),
-    );
-    expect(state.composerMode).toBe("interactive");
-    expect(state.canInterrupt).toBe(true);
-    expect(state.canAcceptTurnSubmission).toBe(false);
   });
 
   test("enforces mode and banner precedence for archived, instance-deleted, interaction, and recovery states", () => {
@@ -205,7 +191,7 @@ describe("deriveThreadActivity", () => {
     expect(missing.canConfirmRecovery).toBe(false);
     expect(missing.showRecoveryBanner).toBe(false);
 
-    // Archived and quota_readonly retain higher precedence than worktree_missing.
+    // Archived threads retain higher precedence than worktree_missing.
     const archived = deriveThreadActivity(
       makeInput({ isArchived: true, worktreeMissing: true }),
     );

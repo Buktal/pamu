@@ -75,7 +75,6 @@ impl State {
         self.store.with_writer_sync(|store| {
             store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
         })?;
-        self.publish_quota_if_changed();
         Ok(())
     }
 
@@ -153,7 +152,6 @@ impl State {
             self.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() })?;
         self.store
             .with_writer_sync(|store| store.insert_turn(thread_id, &turn, seq, now_ms))?;
-        self.publish_quota_if_changed();
         self.compactions
             .post_compaction_turns
             .entry(thread_id)
@@ -199,7 +197,6 @@ impl State {
         self.store.with_writer_sync(|store| {
             store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
         })?;
-        self.publish_quota_if_changed();
         Ok(true)
     }
 

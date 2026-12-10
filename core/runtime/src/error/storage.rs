@@ -1,13 +1,11 @@
-//! SQLite persistence, backup/recovery, disk-full classification, and history quota error family.
+//! SQLite persistence, backup/recovery, disk-full classification, error family.
 //! Extracted from `error/mod.rs` so each error module stays compact and focused.
 
 use crate::{diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY, host_contracts::CommandFailureCode};
 
-/// Failure variants owned by local SQLite persistence, history pagination, storage backup/recovery, and quota gating.
+/// Failure variants owned by local SQLite persistence, history pagination, and storage backup/recovery.
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
-    #[error("本地历史存储已达上限，当前处于只读模式，请导出备份或删除旧会话后重试")]
-    QuotaExceeded,
     #[error("磁盘可用空间不足，已暂停写入，请释放磁盘空间后重试")]
     DiskFull,
     #[error("会话数据库已损坏或不是有效的 SQLite 数据库")]
@@ -101,7 +99,6 @@ impl StorageError {
     /// Maps this storage error exhaustively to its stable `CommandFailureCode`.
     pub fn code(&self) -> CommandFailureCode {
         match self {
-            Self::QuotaExceeded => CommandFailureCode::StorageQuotaExceeded,
             Self::DiskFull => CommandFailureCode::DiskFull,
             Self::CorruptDatabase => CommandFailureCode::CorruptDatabase,
             Self::InvalidBackup(_) => CommandFailureCode::InvalidBackup,
@@ -136,7 +133,6 @@ impl StorageError {
     /// Returns a controlled static summary dropping OS file paths and SQLite internal messages.
     pub fn summary(&self) -> &'static str {
         match self {
-            Self::QuotaExceeded => "本地历史存储已达上限",
             Self::DiskFull => "磁盘可用空间不足，已暂停写入",
             Self::CorruptDatabase => "会话数据库已损坏或无法读取",
             Self::InvalidBackup(_) => "数据库快照无效",

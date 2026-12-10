@@ -1,13 +1,12 @@
 //! Integration tests for managed turn attachments: two-phase staging & claiming,
 //! 8-file / 50 MiB boundaries, mid-flight cancellation, failure retry, 1h/24h expiration sweep,
-//! pre-commit rollback, 1 GiB quota accounting, and hard-delete attachment cleanup.
+//! pre-commit rollback, hard-delete attachment cleanup.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
     AgentRuntime, MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
-    OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, RuntimeError, RuntimeServices, StorageQuotaConfig,
-    StorageQuotaLevel,
+    OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, RuntimeError, RuntimeServices,
     attachments::{StageAttachmentInput, StagedAttachment},
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
@@ -666,79 +665,61 @@ async fn supports_cancellation_retry_after_failure_and_expiration_sweep() {
     assert!(!stale_meta.exists());
 }
 
-/// Verifies claimed attachment disk bytes are included in the 1 GiB storage quota (excluding `staged/`),
-/// reaching the limit triggers read-only mode blocking staging and sending, and hard-deleting the thread
-/// immediately deletes its attachments directory, frees quota, and restores writability.
+/// Keeps thread creation, attachment staging, and turns available beyond one GiB of retained history.
 #[tokio::test]
-async fn integrates_claimed_attachments_with_storage_quota_and_recovers_on_delete() {
+async fn retained_history_growth_does_not_disable_new_work() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = dir.path().join("ws");
     std::fs::create_dir_all(&workspace).unwrap();
     let db_path = dir.path().join("agent.sqlite3");
-
-    // Probe baseline SQLite used bytes first.
-    let (probe_adapter, _) = AttachmentTestAdapter::new();
-    let probe_rt = AgentRuntime::open_with_quota(
-        &db_path,
-        [Arc::new(probe_adapter) as Arc<dyn ProviderAdapter>],
-        StorageQuotaConfig::new(10 * 1024 * 1024, 85),
-    )
-    .unwrap();
-    let baseline = probe_rt.storage_quota_status().await.unwrap().used_bytes;
-    drop(probe_rt);
-
-    // Configure a tight limit: baseline + 512 KiB.
-    let limit = baseline + 512 * 1024;
     let (adapter, _) = AttachmentTestAdapter::new();
-    let services = RuntimeServices::open_with_quota(
-        &db_path,
-        [Arc::new(adapter) as Arc<dyn ProviderAdapter>],
-        StorageQuotaConfig::new(limit, 85),
-    )
-    .unwrap();
-    let mut quota_rx = services.runtime.subscribe_storage_quota();
-
-    let heavy_thread = services
-        .runtime
+    let runtime =
+        AgentRuntime::open(&db_path, [Arc::new(adapter) as Arc<dyn ProviderAdapter>]).unwrap();
+    let retained = runtime
         .create_thread(create_thread_input(workspace.clone()))
         .await
         .unwrap();
-    let keeper_thread = services
-        .runtime
-        .create_thread(create_thread_input(workspace.clone()))
-        .await
-        .unwrap();
+    runtime.shutdown().await;
+    drop(runtime);
 
-    // Create a 600 KiB file and stage it: while in `staged/`, quota must NOT count it yet.
-    let big_file = workspace.join("payload.bin");
-    std::fs::write(&big_file, vec![42u8; 600 * 1024]).unwrap();
+    let retained_files = dir.path().join("attachments").join(retained.id.to_string());
+    std::fs::create_dir_all(&retained_files).unwrap();
+    for index in 0..22 {
+        std::fs::File::create(retained_files.join(format!("history-{index}.bin")))
+            .unwrap()
+            .set_len(50 * 1024 * 1024)
+            .unwrap();
+    }
+
+    let (adapter, _) = AttachmentTestAdapter::new();
+    let services =
+        RuntimeServices::open(&db_path, [Arc::new(adapter) as Arc<dyn ProviderAdapter>]).unwrap();
+    let created = services
+        .runtime
+        .create_thread(create_thread_input(workspace))
+        .await
+        .expect("retained history must not disable thread creation");
     let staged = services
         .attachments
         .stage(
-            heavy_thread.id.to_string(),
+            created.id.to_string(),
             None,
-            StageAttachmentInput::LocalFile {
-                path: big_file.to_string_lossy().into_owned(),
-                source: TurnAttachmentSource::Picker,
+            StageAttachmentInput::Text {
+                file_name: Some("new.txt".into()),
+                text: "new attachment".into(),
+                source: TurnAttachmentSource::OversizedText,
             },
         )
         .await
-        .unwrap();
-    let before_claim = services.runtime.storage_quota_status().await.unwrap();
-    assert!(
-        !before_claim.read_only,
-        "staged files must not count toward claimed history quota"
-    );
-
-    // Claiming the 600 KiB attachment pushes used_bytes over `limit` -> Exceeded + read_only.
+        .expect("retained history must not disable attachment staging");
     let turn_id = Uuid::new_v4();
     services
         .runtime
         .send_turn(
-            heavy_thread.id,
+            created.id,
             turn_id,
             TurnInput {
-                prompt: "heavy attachment".into(),
+                prompt: "Continue working".into(),
                 attachments: vec![staged_to_meta(&staged)],
                 references: Vec::new(),
                 permission_mode: PermissionMode::ReadOnly,
@@ -749,97 +730,10 @@ async fn integrates_claimed_attachments_with_storage_quota_and_recovers_on_delet
         .await
         .unwrap();
     assert_eq!(
-        wait_turn_terminal(&services.runtime, heavy_thread.id, turn_id).await,
-        TurnStatus::Completed
+        wait_turn_terminal(&services.runtime, created.id, turn_id).await,
+        TurnStatus::Completed,
     );
-
-    let after_claim = services.runtime.storage_quota_status().await.unwrap();
-    assert_eq!(after_claim.level, StorageQuotaLevel::Exceeded);
-    assert!(after_claim.read_only);
-    assert!(after_claim.used_bytes >= limit);
-
-    // Read-only quota gate must block new attachment staging, create_thread, and send_turn.
-    let blocked_stage = services
-        .attachments
-        .stage(
-            keeper_thread.id.to_string(),
-            None,
-            StageAttachmentInput::Text {
-                file_name: Some("blocked.txt".into()),
-                text: "blocked".into(),
-                source: TurnAttachmentSource::OversizedText,
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(matches!(
-        blocked_stage,
-        RuntimeError::Storage(pamu_agent_runtime::StorageError::QuotaExceeded)
-    ));
-
-    assert!(matches!(
-        services
-            .runtime
-            .send(keeper_thread.id, Uuid::new_v4(), "blocked".into())
-            .await,
-        Err(RuntimeError::Storage(
-            pamu_agent_runtime::StorageError::QuotaExceeded
-        ))
-    ));
-
-    // Hard-deleting `heavy_thread` removes `attachments/<heavy_thread.id>/`, recalculates quota,
-    // broadcasts update, and immediately restores writability.
-    let thread_attach_dir = dir
-        .path()
-        .join("attachments")
-        .join(heavy_thread.id.to_string());
-    assert!(thread_attach_dir.is_dir());
-
-    services
-        .runtime
-        .delete_thread(heavy_thread.id)
-        .await
-        .unwrap();
-    assert!(!thread_attach_dir.exists());
-
-    let recovered = services.runtime.storage_quota_status().await.unwrap();
-    assert!(!recovered.read_only);
-    assert!(recovered.used_bytes < limit);
-    assert!(quota_rx.try_recv().is_ok());
-
-    // Staging and sending work immediately again without restarting the services.runtime.
-    let ok_stage = services
-        .attachments
-        .stage(
-            keeper_thread.id.to_string(),
-            None,
-            StageAttachmentInput::Text {
-                file_name: Some("ok.txt".into()),
-                text: "recovered".into(),
-                source: TurnAttachmentSource::OversizedText,
-            },
-        )
-        .await
-        .unwrap();
-    let recovered_turn = Uuid::new_v4();
-    services
-        .runtime
-        .send_turn(
-            keeper_thread.id,
-            recovered_turn,
-            TurnInput {
-                prompt: "after cleanup".into(),
-                attachments: vec![staged_to_meta(&ok_stage)],
-                references: Vec::new(),
-                permission_mode: PermissionMode::ReadOnly,
-                model_id: None,
-                reasoning_effort: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        wait_turn_terminal(&services.runtime, keeper_thread.id, recovered_turn).await,
-        TurnStatus::Completed
-    );
+    services.runtime.delete_thread(retained.id).await.unwrap();
+    assert!(!retained_files.exists());
+    services.runtime.shutdown().await;
 }

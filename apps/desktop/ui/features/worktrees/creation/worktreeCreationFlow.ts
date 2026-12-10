@@ -26,7 +26,6 @@ import { threadProjectionStore } from "@/agent/projection";
 import { getInstanceExecutablePath } from "@/agent/shell";
 import type { ComposerRichDraftPayload } from "@/features/composer";
 import { buildInstanceProviderSettings } from "@/features/providers";
-import { STORAGE_QUOTA_QUERY_KEY } from "@/features/storage";
 import {
   handoffFailedHomeSubmission,
   persistTurnExecutionDefaults,
@@ -117,7 +116,6 @@ async function invalidateAfterThreadCreation(
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
     queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY }),
-    queryClient.invalidateQueries({ queryKey: STORAGE_QUOTA_QUERY_KEY }),
   ]);
 }
 

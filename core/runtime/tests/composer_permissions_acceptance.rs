@@ -1,7 +1,6 @@
 //! Composer, attachments & permissions four-class capacity & failure acceptance matrix (Normal / Interrupted / At-limit / Over-limit):
 //! 1. Managed turn attachments (8 vs 9 count, 50 MiB vs 50 MiB + 1 B, mid-stage cancel cleaning `.part`/staged,
-//!    simulated read failure + manual retry, Provider inline cap < 50 MiB path degrade, 1 GiB quota with attachments
-//!    blocking staging/sending and thread hard-delete immediately restoring writability).
+//!    simulated read failure + manual retry, Provider inline cap < 50 MiB path degrade, and hard-delete cleanup).
 //! 2. Structured `@` workspace references (valid file & directory, deleted before submit, `..` traversal /
 //!    escaped directory link / unreadable file blocking `send_turn`, removing invalid ref unblocking, and
 //!    plain-text `@everyone` / email / `@decorator` unaffected).
@@ -24,10 +23,9 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, DEFAULT_HISTORY_QUOTA_BYTES, INTERRUPTED_UNSTARTED_BY_EXIT_REASON,
-    INTERRUPTED_UNSTARTED_BY_RESTART_REASON, MAX_TURN_ATTACHMENTS,
-    MAX_TURN_ATTACHMENTS_TOTAL_BYTES, OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, RuntimeError,
-    RuntimeServices, StorageQuotaConfig, StorageQuotaLevel,
+    AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
+    MAX_TURN_ATTACHMENTS, MAX_TURN_ATTACHMENTS_TOTAL_BYTES, OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES,
+    RuntimeError, RuntimeServices,
     attachments::StageAttachmentInput,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
@@ -289,12 +287,11 @@ fn verifies_composer_production_capacity_constants() {
     assert_eq!(MAX_TURN_ATTACHMENTS, 8);
     assert_eq!(MAX_TURN_ATTACHMENTS_TOTAL_BYTES, 52_428_800);
     assert_eq!(OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES, 15_360);
-    assert_eq!(DEFAULT_HISTORY_QUOTA_BYTES, 1_073_741_824);
 }
 
 /// Four-class attachment acceptance matrix: normal submit, mid-stage cancel cleaning `.part`/staged,
 /// failure + retry, exact 8 vs 9 count, exact 50 MiB vs 50 MiB + 1B, Provider inline cap < 50 MiB
-/// path degrade, and 1 GiB quota enforcement with thread hard-delete recovery.
+/// path degrade, and thread hard-delete cleanup.
 #[tokio::test]
 async fn composer_attachments_four_class_acceptance_matrix() {
     let dir = tempfile::tempdir().unwrap();
@@ -594,122 +591,6 @@ async fn composer_attachments_four_class_acceptance_matrix() {
     drop(delivered);
     services.runtime.shutdown().await;
     drop(services);
-
-    // 5. Quota accounting with claimed attachments: hitting limit blocks staging/sending; hard-delete restores writability.
-    let quota_dir = tempfile::tempdir().unwrap();
-    let quota_ws = quota_dir.path().join("ws");
-    fs::create_dir_all(&quota_ws).unwrap();
-    let quota_db = quota_dir.path().join("agent.sqlite3");
-    let (probe_adapter, _) = ComposerFixtureAdapter::new("composer-q", None, false);
-    let probe_rt = AgentRuntime::open_with_quota(
-        &quota_db,
-        [probe_adapter as Arc<dyn ProviderAdapter>],
-        StorageQuotaConfig::new(10 * 1024 * 1024, 85),
-    )
-    .unwrap();
-    let base_used = probe_rt.storage_quota_status().await.unwrap().used_bytes;
-    drop(probe_rt);
-
-    let tight_limit = base_used + 256 * 1024;
-    let (q_adapter, _) = ComposerFixtureAdapter::new("composer-q", None, false);
-    let q_services = RuntimeServices::open_with_quota(
-        &quota_db,
-        [q_adapter as Arc<dyn ProviderAdapter>],
-        StorageQuotaConfig::new(tight_limit, 85),
-    )
-    .unwrap();
-    let heavy_thread = create_bound_thread(
-        &q_services.runtime,
-        &quota_ws,
-        "composer-q",
-        PermissionMode::ReadOnly,
-    )
-    .await;
-    let peer_thread = create_bound_thread(
-        &q_services.runtime,
-        &quota_ws,
-        "composer-q",
-        PermissionMode::ReadOnly,
-    )
-    .await;
-
-    let heavy_bin = quota_ws.join("heavy.bin");
-    fs::write(&heavy_bin, vec![7u8; 320 * 1024]).unwrap();
-    let staged_heavy = q_services
-        .attachments
-        .stage(
-            heavy_thread.to_string(),
-            None,
-            StageAttachmentInput::LocalFile {
-                path: heavy_bin.to_string_lossy().into_owned(),
-                source: TurnAttachmentSource::Picker,
-            },
-        )
-        .await
-        .unwrap();
-    let heavy_turn = Uuid::new_v4();
-    q_services
-        .runtime
-        .send_turn(
-            heavy_thread,
-            heavy_turn,
-            TurnInput {
-                prompt: "push over quota".into(),
-                attachments: vec![staged_to_meta(&staged_heavy)],
-                references: vec![],
-                permission_mode: PermissionMode::ReadOnly,
-                model_id: None,
-                reasoning_effort: None,
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        wait_turn_terminal(&q_services.runtime, heavy_thread, heavy_turn).await,
-        TurnStatus::Completed
-    );
-
-    let exceeded = q_services.runtime.storage_quota_status().await.unwrap();
-    assert_eq!(exceeded.level, StorageQuotaLevel::Exceeded);
-    assert!(exceeded.read_only);
-    assert!(matches!(
-        q_services
-            .attachments
-            .stage(
-                peer_thread.to_string(),
-                None,
-                StageAttachmentInput::Text {
-                    file_name: Some("blocked.txt".into()),
-                    text: "blocked".into(),
-                    source: TurnAttachmentSource::OversizedText,
-                },
-            )
-            .await,
-        Err(RuntimeError::Storage(
-            pamu_agent_runtime::StorageError::QuotaExceeded
-        ))
-    ));
-
-    // Hard-deleting heavy_thread deletes attachments/<heavy_thread>/ and immediately restores writability.
-    q_services
-        .runtime
-        .delete_thread(heavy_thread)
-        .await
-        .unwrap();
-    let recovered = q_services.runtime.storage_quota_status().await.unwrap();
-    assert!(!recovered.read_only);
-    assert!(recovered.used_bytes < tight_limit);
-    let ok_turn = Uuid::new_v4();
-    q_services
-        .runtime
-        .send(peer_thread, ok_turn, "writable again".into())
-        .await
-        .unwrap();
-    assert_eq!(
-        wait_turn_terminal(&q_services.runtime, peer_thread, ok_turn).await,
-        TurnStatus::Completed
-    );
-    q_services.runtime.shutdown().await;
 }
 
 /// Invalid workspace reference acceptance matrix: valid file & dir, deleted before submit,

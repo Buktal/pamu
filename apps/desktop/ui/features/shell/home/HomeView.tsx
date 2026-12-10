@@ -5,7 +5,7 @@
  */
 
 import type { PermissionMode, ProviderSettings } from "@pamu/contracts";
-import { ArrowRight, ArrowUp } from "lucide-react";
+import { ArrowUp } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost } from "@/agent/shell";
@@ -26,7 +26,6 @@ import {
   resolveInstanceSwitcherLabel,
   useProviderInstances,
 } from "@/features/providers";
-import { useStorageQuota } from "@/features/storage";
 import { TurnSubmitGuard } from "@/features/threads";
 
 import {
@@ -68,11 +67,7 @@ export function HomeView() {
   const openProviderSettings = useSettingsStore(
     (state) => state.openProviderSettings,
   );
-  const openArchiveSettings = useNavigationStore(
-    (state) => state.openArchiveSettings,
-  );
 
-  const { isReadOnly: quotaReadOnly } = useStorageQuota();
   const { enabledInstances, activeInstance, selectDefaultInstance } =
     useProviderInstances();
   const { workspaces } = useWorkspacesQuery();
@@ -167,7 +162,7 @@ export function HomeView() {
     workspaceId: activeWorkspace?.id ?? null,
     worktreePath: selectedExistingWorktreePath,
     editorRef: composerEditorRef,
-    disabled: isSubmitting || quotaReadOnly,
+    disabled: isSubmitting,
   });
   clearAttachmentsRef.current = attachments.clearSubmittedAttachments;
 
@@ -205,7 +200,6 @@ export function HomeView() {
 
   const handleCreateOrPrompt = useHomeSubmission({
     busy,
-    quotaReadOnly,
     canSubmitAttachments: attachments.guard.canSubmit,
     activeWorkspace,
     hostActionsAvailable,
@@ -265,7 +259,7 @@ export function HomeView() {
             noticeVisible={noticeVisible}
             noticeText={noticeText}
             worktreeSelection={worktreeState.worktreeSelection}
-            worktreeDisabled={busy || quotaReadOnly}
+            worktreeDisabled={busy}
             onChangeWorktreeSelection={(next) => {
               worktreeState.setWorktreeSelection(next);
               if (composerError) setComposerError(null);
@@ -300,33 +294,15 @@ export function HomeView() {
             placeholder={t("home.composerPlaceholder")}
             ariaLabel={t("home.composerLabel")}
             minRows={3}
-            editorDisabled={quotaReadOnly}
-            referenceInserterEnabled={!quotaReadOnly}
-            plusDisabled={busy || quotaReadOnly}
-            permissionDisabled={busy || quotaReadOnly}
-            modelDisabled={busy || quotaReadOnly}
+            referenceInserterEnabled
+            plusDisabled={busy}
+            permissionDisabled={busy}
+            modelDisabled={busy}
             attachments={attachments}
             className="relative flex flex-col rounded-xl border border-border-subtle bg-card"
             toolbarClassName="px-2.5 pb-2.5"
             topNotices={
-              quotaReadOnly ? (
-                <div
-                  data-testid="home-quota-readonly"
-                  className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-destructive-surface px-3.5 py-2 text-ui-xs text-destructive-surface-foreground"
-                >
-                  <span>{t("storage.homeReadOnlyNotice")}</span>
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="xs"
-                    onClick={openArchiveSettings}
-                    className="h-auto shrink-0 gap-1 px-2 py-0.5 text-current"
-                  >
-                    <span>{t("storage.goToCleanupAction")}</span>
-                    <ArrowRight />
-                  </Button>
-                </div>
-              ) : noticeVisible && needsSetup ? (
+              noticeVisible && needsSetup ? (
                 <div className="border-b border-border-subtle px-3.5 py-1.5 text-ui-xs text-warning">
                   {noticeText}
                 </div>
@@ -385,7 +361,6 @@ export function HomeView() {
                 }
                 disabled={
                   busy ||
-                  quotaReadOnly ||
                   workspaceMissing ||
                   !attachments.guard.canSubmit ||
                   (!activeWorkspace && !hasDraft)

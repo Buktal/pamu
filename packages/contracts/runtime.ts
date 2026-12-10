@@ -813,16 +813,6 @@ export type StorageFailureKind = "higher_schema_version" | "corrupt_database" | 
 export type StorageOpenFailure = { kind: StorageFailureKind, summary: string, requiredBytes: number | null, availableBytes: number | null, preMigrationBackup: string | null, foundVersion: number | null, supportedVersion: number, };
 
 /**
- * Severity level of local SQLite history storage consumption relative to the configured quota.
- */
-export type StorageQuotaLevel = "normal" | "warning" | "exceeded";
-
-/**
- * Real-time snapshot of local SQLite history storage usage and read-only quota gate state.
- */
-export type StorageQuotaStatus = { level: StorageQuotaLevel, usedBytes: number, limitBytes: number, warningBytes: number, totalFileBytes: number, reclaimableBytes: number, usageRatio: number, readOnly: boolean, };
-
-/**
  * Tagged stream frame pushed from runtime IPC subscriptions to the desktop UI.
  */
 export type StreamMessage = { "type": "snapshot", snapshot: ThreadSnapshot, } | { "type": "event" } & ThreadEvent;

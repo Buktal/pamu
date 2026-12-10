@@ -1005,61 +1005,6 @@ mod streaming {
     }
 }
 
-mod quota {
-    use crate::storage::SqlitePageMetrics;
-
-    use super::super::quota::*;
-
-    /// Verifies exact 85% warning and 100% exceeded thresholds on the default 1 GiB quota budget.
-    #[test]
-    fn evaluates_exact_warning_and_exceeded_page_thresholds() {
-        let cfg = StorageQuotaConfig::default();
-        let page_size = 4096_u64;
-        let limit_pages = cfg.limit_bytes / page_size;
-        let warn_pages = cfg.warning_bytes() / page_size;
-
-        let below_warn = cfg.evaluate(SqlitePageMetrics {
-            page_size,
-            page_count: warn_pages,
-            freelist_count: 1,
-        });
-        assert_eq!(below_warn.level, StorageQuotaLevel::Normal);
-        assert!(!below_warn.read_only);
-
-        let at_warn = cfg.evaluate(SqlitePageMetrics {
-            page_size,
-            page_count: warn_pages + 1,
-            freelist_count: 0,
-        });
-        assert_eq!(at_warn.level, StorageQuotaLevel::Warning);
-        assert!(!at_warn.read_only);
-
-        let just_below_cap = cfg.evaluate(SqlitePageMetrics {
-            page_size,
-            page_count: limit_pages,
-            freelist_count: 1,
-        });
-        assert_eq!(just_below_cap.level, StorageQuotaLevel::Warning);
-        assert!(!just_below_cap.read_only);
-
-        let at_exact_cap = cfg.evaluate(SqlitePageMetrics {
-            page_size,
-            page_count: limit_pages,
-            freelist_count: 0,
-        });
-        assert_eq!(at_exact_cap.level, StorageQuotaLevel::Exceeded);
-        assert!(at_exact_cap.read_only);
-
-        let over_cap = cfg.evaluate(SqlitePageMetrics {
-            page_size,
-            page_count: limit_pages + 64,
-            freelist_count: 0,
-        });
-        assert_eq!(over_cap.level, StorageQuotaLevel::Exceeded);
-        assert!(over_cap.read_only);
-    }
-}
-
 mod write_lease {
     use pamu_provider_api::{PermissionMode, TurnInput};
     use uuid::Uuid;

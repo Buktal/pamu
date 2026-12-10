@@ -321,9 +321,8 @@ impl AgentRuntime {
             .transpose()?;
 
         let (source_thread, all_turns, negotiated_caps) = {
-            let mut state = self.inner.state.lock().await;
+            let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(request.source_thread_id)?;
-            state.ensure_writable_quota()?;
             if state.has_blocking_thread_work(request.source_thread_id) {
                 return Err(RuntimeError::SessionOps(
                     SessionOpsError::ForkActiveTurnBlocked,
@@ -443,10 +442,10 @@ impl AgentRuntime {
         );
 
         let mut persisted = {
-            let mut state = self.inner.state.lock().await;
+            let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(plan.source_thread.id)?;
-            state.ensure_writable_quota()?;
-            let thread = state.store.with_writer_sync(|store| {
+
+            state.store.with_writer_sync(|store| {
                 store.persist_forked_thread(
                     PersistForkedThreadInput {
                         child_thread,
@@ -455,9 +454,7 @@ impl AgentRuntime {
                     },
                     now_ms,
                 )
-            })?;
-            state.publish_quota_if_changed();
-            thread
+            })?
         };
         self.annotate_thread_instance_status(&mut persisted);
 
