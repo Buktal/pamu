@@ -9,6 +9,7 @@
 - **单一 `工作区路径边界`、纯只读预览（退场内置文件编辑）与全文检索**：
   - 统一接入 ripgrep 官方 Rust 库（`ignore` + `grep-searcher`）替代手写 `.gitignore` 与硬编码目录扫描，在严格遵守 Rust 侧单一 `工作区路径边界`（`realpath` 归属校验、拦截绝对路径、路径穿越、越界或成环符号链接与 `.git` 元数据含 Windows NTFS 尾点/尾空格、ADS 与 `GIT~1` 短名）的前提下，统一承接 `@` 工作区引用、文件树懒加载、路径搜索与**跨文件代码正文全文检索（Grep）**（扫描 `.mcp.json`、`.env` 等配置点文件时显式配置 `.hidden(false)`）；
   - **废除内置代码文件编辑并保持纯只读浏览**：右侧面板定位为「文件树 + 全文检索 + 统一只读预览 + Git Diff」，**彻底移除内置代码文件编辑、CodeMirror 6 全家桶、后端 `write.rs` CAS 写与前端未保存缓冲状态链（`file-editor/`、`unsaved-guard/`、`unsaved_buffers` 跨层同步与 16 MiB 脏字节预算）**；单文件与单文件 Diff 只读预览统一执行 **8 MiB** 硬上界（流式限量读取，超限截取首 **256 KiB** 并提示经外部编辑器打开）；
+  - **只读预览缓存边界**：全局保留至多 **64 个文件标签**，超限按 LRU 关闭最旧标签；缓存预览负载至多 **32 MiB**，超限按 LRU 回收非当前预览内容并在选择时重新读取；读取串行执行，待处理队列至多 **64 项**，关闭或淘汰标签时取消其待处理读取；不设置执行根目录级编辑标签配额；
   - 补齐**外部 IDE（VS Code / Cursor / Zed / JetBrains / 系统默认）一键打开**（记录偏好 `preferredExternalEditor`），以及在 SQLite `workspaces` 表持久化工作区级默认实例、模型与权限模式预设（`default_instance_id`、`default_model_id`、`default_permission_mode`）。
 - **本机 `git` CLI 子进程协同与 `notify-debouncer-full` 统一监听**：
   - **受控进程调用**：不引入 `libgit2`/`gix` 等原生仓库库，全部 Git 读写统一经公共子进程执行器（受 `process-wrap` 与全仓禁裸 `Command::new` 门禁保护）调用本机 `git` CLI（继承用户 `.gitconfig`、hooks 与 linked worktree，清洗 `GIT_DIR`/`GIT_WORK_TREE` 并追加 `GIT_OPTIONAL_LOCKS=0`、`LANGUAGE=C`、`safe.bareRepository=explicit`、`core.longpaths=true` 与 `git diff` 护栏参数），并以 `tempfile` 与 `lru` 替代手写临时索引守卫与手写仓库 LRU 缓存；
