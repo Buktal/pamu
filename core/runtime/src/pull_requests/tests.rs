@@ -974,9 +974,12 @@ mod service_and_cache_tests {
                 .await
         });
 
-        tokio::time::timeout(Duration::from_secs(3), entered.notified())
-            .await
-            .expect("provider create should enter");
+        tokio::time::timeout(
+            Duration::from_millis(super::super::GH_CLI_TIMEOUT_MS),
+            entered.notified(),
+        )
+        .await
+        .expect("provider create should enter");
         let mid_summary = services.runtime.exit_summary().await;
         assert_eq!(mid_summary.active_git_deliveries.len(), 1);
         assert_eq!(

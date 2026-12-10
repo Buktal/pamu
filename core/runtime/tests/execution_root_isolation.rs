@@ -38,7 +38,7 @@ use pamu_provider_api::{
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
-use common::wait_turn_terminal;
+use common::{WRITE_TURN_PROMOTION_TIMEOUT, WRITE_TURN_START_TIMEOUT, wait_turn_terminal};
 
 /// Runs a local `git` command in `cwd` and asserts exit status 0.
 fn run_git(cwd: &Path, args: &[&str]) -> String {
@@ -743,11 +743,11 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
         .await
         .unwrap();
 
-    let first = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let first = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap()
         .unwrap();
-    let second = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let second = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap()
         .unwrap();
@@ -800,7 +800,7 @@ async fn write_leases_and_git_writes_run_concurrently_across_worktrees_and_seria
     // Releasing turn_a1 promotes queued turn_a2 in FIFO order.
     adapter.release(turn_a1).await;
     assert_eq!(
-        tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+        tokio::time::timeout(WRITE_TURN_PROMOTION_TIMEOUT, started_rx.recv())
             .await
             .unwrap()
             .unwrap(),

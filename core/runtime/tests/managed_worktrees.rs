@@ -43,7 +43,7 @@ use pamu_provider_api::{
 use tokio::sync::{Mutex, mpsc, oneshot};
 use uuid::Uuid;
 
-use common::wait_turn_terminal;
+use common::{WRITE_TURN_PROMOTION_TIMEOUT, WRITE_TURN_START_TIMEOUT, wait_turn_terminal};
 
 /// Runs a local `git` command in `cwd` and asserts exit status 0.
 fn run_git(cwd: &Path, args: &[&str]) -> String {
@@ -389,11 +389,11 @@ async fn parallel_writes_across_two_managed_worktrees_and_fifo_within_one() {
         .await
         .unwrap();
 
-    let s1 = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let s1 = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap()
         .unwrap();
-    let s2 = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let s2 = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap()
         .unwrap();
@@ -440,7 +440,7 @@ async fn parallel_writes_across_two_managed_worktrees_and_fifo_within_one() {
         .send(thread_a.id, turn_a_hold, "write:first.txt".into())
         .await
         .unwrap();
-    let started = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let started = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap()
         .unwrap();
@@ -461,7 +461,7 @@ async fn parallel_writes_across_two_managed_worktrees_and_fifo_within_one() {
     );
 
     adapter.release(turn_a_hold).await;
-    let promoted = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let promoted = tokio::time::timeout(WRITE_TURN_PROMOTION_TIMEOUT, started_rx.recv())
         .await
         .unwrap()
         .unwrap();
@@ -1264,7 +1264,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
         .send(thread1.id, t1_turn, "hold".into())
         .await
         .unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let _ = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap();
     services
@@ -1295,7 +1295,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
     // Settle turns.
     adapter.set_open_interaction(false);
     adapter.release(t1_turn).await;
-    let _ = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let _ = tokio::time::timeout(WRITE_TURN_PROMOTION_TIMEOUT, started_rx.recv())
         .await
         .unwrap();
     adapter.release(t2_turn).await;
@@ -1471,7 +1471,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
         .send(thread1.id, recovery_turn, "write:recovered.txt".into())
         .await
         .unwrap();
-    let _ = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+    let _ = tokio::time::timeout(WRITE_TURN_START_TIMEOUT, started_rx.recv())
         .await
         .unwrap();
     adapter.release(recovery_turn).await;

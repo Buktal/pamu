@@ -7,12 +7,20 @@
 use std::{path::Path, time::Duration};
 
 use pamu_agent_runtime::{
-    AgentRuntime, ThreadSubscription,
+    AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS, ThreadSubscription,
     model::{CreateThread, ProviderSettings, ThreadChange, Turn, TurnItem, TurnStatus},
 };
 use rusqlite::{Connection, params};
 use tokio::time::timeout;
 use uuid::Uuid;
+
+/// Allows the public baseline-capture budget and dispatch margin before provider entry.
+pub const WRITE_TURN_START_TIMEOUT: Duration =
+    Duration::from_millis(CHECKPOINT_BASELINE_TIMEOUT_MS + 1_000);
+
+/// Allows post-turn capture and the next baseline before a queued writer enters its provider.
+pub const WRITE_TURN_PROMOTION_TIMEOUT: Duration =
+    Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS + CHECKPOINT_BASELINE_TIMEOUT_MS + 1_000);
 
 /// Creates a test thread bound to `workspace` and `provider` through `AgentRuntime::create_thread`.
 pub async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str) -> Uuid {
