@@ -5,6 +5,21 @@ mod command_registry_tests {
 
     use crate::{COMMAND_FRAGMENTS, commands, providers};
 
+    /// Verifies startup storage failures are handled natively without recovery WebView commands.
+    #[test]
+    fn startup_storage_failures_have_no_recovery_webview_commands() {
+        for name in [
+            "shell_get_startup_recovery_state",
+            "shell_recovery_quarantine_and_fresh_start",
+            "shell_recovery_retry_restart",
+        ] {
+            assert!(
+                commands::resolve_fragment(COMMAND_FRAGMENTS, name).is_none(),
+                "startup recovery command remains registered: {name}"
+            );
+        }
+    }
+
     /// Verifies all domain command fragments are non-empty, conflict-free, and cover every IPC command.
     #[test]
     fn modular_command_fragments_cover_all_desktop_commands_without_duplicates() {
@@ -29,7 +44,7 @@ mod command_registry_tests {
             }
         }
 
-        assert_eq!(seen_commands.len(), 169);
+        assert_eq!(seen_commands.len(), 166);
         let data_recovery_owner =
             commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_restore_database_snapshot")
                 .expect("shell_restore_database_snapshot must be registered");

@@ -2,11 +2,7 @@ import "./App.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import ReactDOM from "react-dom/client";
-import {
-  DesktopHostRequiredNotice,
-  DiagnosticBundleDialog,
-} from "@/features/shell";
-import { StartupRecoveryGate } from "@/features/storage";
+import { DesktopHostRequiredNotice } from "@/features/shell";
 import App from "./App";
 import { isDesktopHost } from "./agent/desktop";
 import { reportUiFailure, watchUiFailures } from "./agent/startup";
@@ -37,9 +33,7 @@ if (!root) {
   }).render(
     <React.StrictMode>
       <QueryClientProvider client={appQueryClient}>
-        <StartupRecoveryGate recoveryExtraSlot={<DiagnosticBundleDialog />}>
-          <App />
-        </StartupRecoveryGate>
+        <App />
       </QueryClientProvider>
     </React.StrictMode>,
   );

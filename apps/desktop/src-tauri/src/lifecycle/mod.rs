@@ -3,7 +3,7 @@
 
 pub mod exit;
 pub mod local_logs;
-pub mod recovery;
+mod native_failure;
 pub mod run_marker;
 pub mod startup;
 pub mod window;
@@ -12,3 +12,5 @@ pub mod window;
 mod tests;
 
 pub(crate) use window::MAIN_WINDOW;
+
+pub(crate) use native_failure::open_data_directory;

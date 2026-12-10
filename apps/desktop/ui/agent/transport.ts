@@ -98,7 +98,6 @@ import type {
   PruneManagedWorktreesResult,
   PullRequestLinkedThread,
   PullRequestLinkedThreadsRequest,
-  QuarantineFreshStartResult,
   QuickCleanupResult,
   QuickCleanupTarget,
   RebuildThreadWorktreeResult,
@@ -114,7 +113,6 @@ import type {
   SetWorkspaceExtensionOverrideRequest,
   StageAttachmentInput,
   StagedAttachment,
-  StartupRecoveryState,
   StorageQuotaStatus,
   StreamMessage,
   TerminalSessionInfo,
@@ -596,7 +594,7 @@ export interface ShellTransport {
   subscribeExitSettling(onSettling: () => void): Promise<UnlistenFn>;
   reportUiFailure(kind: UiFailure): Promise<string>;
   notifyMainWindowReady(): Promise<void>;
-  getStartupRecoveryState(): Promise<StartupRecoveryState | null>;
+
   getPendingExitSummary(): Promise<RuntimeExitSummary>;
   openUserDataDirectory(): Promise<void>;
   getDiskFullStatus(): Promise<RuntimeDiskFullStatus>;
@@ -610,14 +608,13 @@ export interface ShellTransport {
   deleteDatabaseBackup(filename: string): Promise<number>;
   runQuickCleanup(target: QuickCleanupTarget): Promise<QuickCleanupResult>;
   pickDatabaseSnapshot(): Promise<string | null>;
-  recoveryQuarantineAndFreshStart(): Promise<QuarantineFreshStartResult>;
+
   restoreDatabaseSnapshot(
     request: DatabaseRestoreRequest,
   ): Promise<DatabaseRestoreResult>;
   runPreUninstallCleanup(
     request: PreUninstallCleanupRequest,
   ): Promise<PreUninstallCleanupResult>;
-  recoveryRetryRestart(): Promise<void>;
 }
 
 /** Full desktop transport contract satisfied by the single production Tauri adapter. */

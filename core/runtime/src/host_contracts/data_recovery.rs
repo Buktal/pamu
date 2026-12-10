@@ -1,22 +1,11 @@
-//! Desktop host IPC DTOs for Startup Recovery Mode, database snapshot management,
-//! local storage breakdown, whitelisted quick cleanup, and cross-platform pre-uninstall cleanup.
+//! Desktop host IPC DTOs for database snapshot management, local storage analysis,
+//! whitelisted quick cleanup, and owned-data cleanup.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::HOST_CONTRACTS_FILE;
-use crate::storage::{DatabaseBackupEntry, StorageOpenFailure};
-
-/// Read-only payload exposed to the main window when startup storage initialization fails.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
-pub struct StartupRecoveryState {
-    pub error_id: String,
-    pub data_dir: String,
-    pub failure: StorageOpenFailure,
-    pub backups: Vec<DatabaseBackupEntry>,
-}
+use crate::storage::DatabaseBackupEntry;
 
 /// Fixed Pamu-owned local directory buckets summarized in Settings -> Data & Backup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -109,15 +98,6 @@ pub struct DatabaseRestoreResult {
     pub restarting: bool,
     pub pre_restore_backup: Option<String>,
     pub quarantined_original: Option<String>,
-}
-
-/// Outcome returned after quarantining a damaged database and starting fresh in Startup Recovery Mode.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = HOST_CONTRACTS_FILE)]
-pub struct QuarantineFreshStartResult {
-    pub quarantined_original: Option<String>,
-    pub restarting: bool,
 }
 
 /// Explicit bucket selection for cross-platform in-app reset or pre-uninstall Pamu data cleanup.

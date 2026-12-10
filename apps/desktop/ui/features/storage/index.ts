@@ -1,6 +1,6 @@
 /**
  * Public entry point for SQLite history storage quota monitoring, runtime disk-full banners,
- * Startup Recovery Mode, and Settings -> Data & Backup workbench.
+ * and Settings -> Data & Backup workbench.
  */
 export {
   DATA_BACKUP_OVERVIEW_QUERY_KEY,
@@ -12,8 +12,6 @@ export {
   PreUninstallCleanupDialog,
 } from "./PreUninstallCleanupDialog";
 export { RuntimeDiskFullBanner } from "./RuntimeDiskFullBanner";
-export { StartupRecoveryGate } from "./StartupRecoveryGate";
-export { StartupRecoveryView } from "./StartupRecoveryView";
 export { StorageQuotaBanner } from "./StorageQuotaBanner";
 export { StorageQuotaCard } from "./StorageQuotaCard";
 export {

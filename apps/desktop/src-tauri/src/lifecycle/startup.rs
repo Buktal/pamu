@@ -20,21 +20,19 @@ use pamu_agent_runtime::host_contracts::{
 };
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, GitService, ManagedWorktreeRootsProvider,
-    ManagedWorktreeService, RuntimeServices, StorageOpenFailure, WorkspaceFilesService,
-    default_worktrees_directory, diagnostics,
+    ManagedWorktreeService, RuntimeServices, WorkspaceFilesService, default_worktrees_directory,
+    diagnostics,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, path::BaseDirectory};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use tauri_plugin_opener::OpenerExt;
 use uuid::Uuid;
 
-pub use super::recovery::StartupRecoverySlot;
 use super::{
     exit::{self, ExitCoordinator},
     local_logs::{self, LocalLogs},
-    recovery::{
-        classify_host_io_open_failure, classify_runtime_open_failure,
-        classify_settings_open_failure, enter_startup_recovery,
+    native_failure::{
+        FailureNotice, IssueSeverity, StartupStorageFailure, classify_host_io_open_failure,
+        classify_runtime_open_failure, classify_settings_open_failure, handle_storage_open_failure,
+        show_issue,
     },
     run_marker::RunMarker,
     window::{
@@ -107,19 +105,6 @@ impl Startup {
     }
 }
 
-/// Describes one host failure for diagnostics records and native prompts.
-pub(super) struct FailureNotice {
-    pub(super) stage: &'static str,
-    pub(super) phase: &'static str,
-    pub(super) summary: &'static str,
-}
-
-/// Chooses whether a native prompt ends the run or lets the session continue.
-enum IssueSeverity {
-    Fatal,
-    Warning,
-}
-
 /// Initializes diagnostics, then opens storage on a background worker.
 pub fn initialize(app: &AppHandle) {
     let run_id = Uuid::new_v4();
@@ -138,8 +123,8 @@ pub fn initialize(app: &AppHandle) {
             Ok((settings, secrets, resolver, services)) => {
                 create_main_window(&host, settings, secrets, resolver, services)
             }
-            Err(StartupStorageError::Recoverable { data_dir, failure }) => {
-                enter_startup_recovery(&host, data_dir, *failure);
+            Err(StartupStorageError::Storage { data_dir, failure }) => {
+                handle_storage_open_failure(&host, data_dir.join(DATABASE_FILE_NAME), *failure);
             }
             Err(StartupStorageError::Fatal(summary)) => {
                 fail_startup(
@@ -162,11 +147,11 @@ type OpenedStorage = (
     RuntimeServices,
 );
 
-/// Classifies startup storage errors into WebView-recoverable vs fatal host-path failures.
+/// Separates native storage failures from fatal host-path initialization failures.
 enum StartupStorageError {
-    Recoverable {
+    Storage {
         data_dir: PathBuf,
-        failure: Box<StorageOpenFailure>,
+        failure: Box<StartupStorageFailure>,
     },
     Fatal(&'static str),
 }
@@ -182,7 +167,7 @@ fn open_storage(app: &AppHandle, run_id: Uuid) -> Result<OpenedStorage, StartupS
         .resolve("providers/claude-bridge.mjs", BaseDirectory::Resource)
         .map_err(|_| StartupStorageError::Fatal("无法定位随安装包提供的 Provider 资源"))?;
     let (settings, secrets, resolver, services) =
-        open_storage_at(&data, bridge).map_err(|failure| StartupStorageError::Recoverable {
+        open_storage_at(&data, bridge).map_err(|failure| StartupStorageError::Storage {
             data_dir: data.clone(),
             failure: Box::new(failure),
         })?;
@@ -232,11 +217,11 @@ impl ManagedWorktreeRootsProvider for DesktopManagedWorktreeRootsProvider {
 pub(super) fn open_storage_at(
     data: &std::path::Path,
     bridge: std::path::PathBuf,
-) -> Result<OpenedStorage, StorageOpenFailure> {
+) -> Result<OpenedStorage, StartupStorageFailure> {
     fs::create_dir_all(data)
-        .map_err(|err| classify_host_io_open_failure(&err, data, "无法创建 Pamu 用户数据目录"))?;
-    let pending_settings = PendingSettings::inspect(data)
-        .map_err(|error| classify_settings_open_failure(&error, data))?;
+        .map_err(|err| classify_host_io_open_failure(&err, "无法创建 Pamu 用户数据目录"))?;
+    let pending_settings =
+        PendingSettings::inspect(data).map_err(|error| classify_settings_open_failure(&error))?;
     let settings_slot = Arc::new(OnceLock::new());
     let secrets = Arc::new(InstanceSecretStore::new(data));
     let resolver = Arc::new(DesktopInstanceResolver::new_deferred(
@@ -253,7 +238,7 @@ pub(super) fn open_storage_at(
         builtin_adapters(bridge),
         resolver.clone(),
     )
-    .map_err(|error| classify_runtime_open_failure(error, data))?;
+    .map_err(classify_runtime_open_failure)?;
     services
         .runtime
         .set_external_mcp_resolver(external_mcp_resolver);
@@ -266,7 +251,7 @@ pub(super) fn open_storage_at(
     let settings = Arc::new(
         pending_settings
             .commit()
-            .map_err(|error| classify_settings_open_failure(&error, data))?,
+            .map_err(|error| classify_settings_open_failure(&error))?,
     );
     let _ = settings_slot.set(settings.clone());
     Ok((settings, secrets, resolver, services))
@@ -593,55 +578,6 @@ fn fail_once(app: &AppHandle, notice: FailureNotice, startup_only: bool) -> Opti
     };
     show_issue(app, title, &notice, id, IssueSeverity::Fatal);
     Some(id)
-}
-
-/// Shows a native prompt with the incident number and an available system log directory.
-fn show_issue(
-    app: &AppHandle,
-    title: &str,
-    notice: &FailureNotice,
-    id: Uuid,
-    severity: IssueSeverity,
-) {
-    let fatal = matches!(severity, IssueSeverity::Fatal);
-    let logs = app.state::<LocalLogs>();
-    let mut message = diagnostics::numbered_message(
-        format_args!("阶段：{}\n{}", notice.phase, notice.summary),
-        id,
-    );
-    if fatal && logs.log_failure_id.is_some() {
-        message.push_str("\n本地日志不可写。");
-    }
-    let directory = logs.directory.clone();
-    let dismiss = if fatal { "退出" } else { "继续" };
-    let buttons = if let Some(path) = &directory {
-        message.push_str(&format!("\n\n日志目录：\n{}", path.display()));
-        MessageDialogButtons::OkCancelCustom("打开日志目录".into(), dismiss.into())
-    } else {
-        MessageDialogButtons::OkCustom(dismiss.into())
-    };
-    let kind = if fatal {
-        MessageDialogKind::Error
-    } else {
-        MessageDialogKind::Warning
-    };
-    let host = app.clone();
-    app.dialog()
-        .message(message)
-        .title(title)
-        .kind(kind)
-        .buttons(buttons)
-        .show(move |open| {
-            if open && let Some(path) = directory {
-                let _ = host
-                    .opener()
-                    .open_path(path.to_string_lossy(), None::<&str>);
-            }
-            if fatal {
-                exit::allow_immediate_exit(&host);
-                host.exit(1);
-            }
-        });
 }
 
 /// Handles operating-system reopen events, guarded exit requests, and finalizes the run on normal exit.

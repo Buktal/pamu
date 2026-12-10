@@ -395,3 +395,21 @@ pub fn finalize_on_host_exit(app: &AppHandle) {
     diagnostics::info(stage::EXIT, "Pamu 进程已退出");
     log::logger().flush();
 }
+
+const RESTART_DELAY: Duration = Duration::from_millis(120);
+
+/// Flushes logs, releases the single-instance lock, marks ready to exit, and either exits or restarts.
+pub(crate) fn schedule_host_transition(app: &AppHandle, exit_only: bool) {
+    let host = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(RESTART_DELAY).await;
+        log::logger().flush();
+        tauri_plugin_single_instance::destroy(&host);
+        allow_immediate_exit(&host);
+        if exit_only {
+            host.exit(0);
+        } else {
+            host.restart();
+        }
+    });
+}

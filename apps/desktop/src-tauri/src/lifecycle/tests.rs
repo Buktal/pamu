@@ -1,9 +1,79 @@
 //! Unit tests for desktop host lifecycle (`startup`, `window`, `exit`, and `local_logs`).
 
+mod native_storage_failure_tests {
+    use pamu_agent_runtime::StorageFailureKind;
+    use tauri_plugin_dialog::MessageDialogResult;
+
+    use super::super::native_failure::{
+        StartupStorageFailure, StorageFailureAction, storage_failure_action,
+    };
+
+    /// Requires explicit native confirmation before quarantining a corrupt or locked database.
+    #[test]
+    fn database_quarantine_requires_an_explicit_native_choice() {
+        for kind in [
+            StorageFailureKind::CorruptDatabase,
+            StorageFailureKind::DatabaseLocked,
+        ] {
+            let failure = StartupStorageFailure::Database {
+                kind,
+                summary: "Database unavailable".into(),
+            };
+            assert_eq!(
+                storage_failure_action(&failure, MessageDialogResult::Cancel),
+                StorageFailureAction::Exit,
+            );
+            for result in [
+                MessageDialogResult::No,
+                MessageDialogResult::Custom("隔离数据库并重启".into()),
+            ] {
+                assert_eq!(
+                    storage_failure_action(&failure, result),
+                    StorageFailureAction::Rebuild,
+                );
+            }
+        }
+    }
+
+    /// Prevents host failures and newer databases from selecting any quarantine action.
+    #[test]
+    fn host_and_newer_database_failures_cannot_quarantine_data() {
+        for failure in [
+            StartupStorageFailure::Host {
+                summary: "Settings unavailable".into(),
+            },
+            StartupStorageFailure::Database {
+                kind: StorageFailureKind::HigherSchemaVersion,
+                summary: "Newer database".into(),
+            },
+        ] {
+            for result in [
+                MessageDialogResult::No,
+                MessageDialogResult::Custom("隔离数据库并重启".into()),
+                MessageDialogResult::Cancel,
+            ] {
+                assert_eq!(
+                    storage_failure_action(&failure, result),
+                    StorageFailureAction::Exit,
+                );
+            }
+            assert_eq!(
+                storage_failure_action(
+                    &failure,
+                    MessageDialogResult::Custom("打开数据目录并退出".into()),
+                ),
+                StorageFailureAction::OpenDirectory,
+            );
+        }
+    }
+}
+
 mod startup_tests {
     use std::fs;
 
-    use super::super::{startup::*, window::is_allowed_webview_navigation};
+    use super::super::{
+        native_failure::StartupStorageFailure, startup::*, window::is_allowed_webview_navigation,
+    };
     use crate::host_store::settings::{DesktopSettings, SETTINGS_FILE_NAME};
     use pamu_agent_runtime::{StorageFailureKind, diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY};
 
@@ -38,8 +108,11 @@ mod startup_tests {
             Ok(_) => panic!("expected startup storage to reject newer settings version"),
             Err(failure) => failure,
         };
-        assert_eq!(error.kind, StorageFailureKind::HigherSchemaVersion);
-        assert_eq!(error.summary, UNSUPPORTED_DATA_VERSION_SUMMARY);
+        assert!(matches!(
+            error,
+            StartupStorageFailure::Host { ref summary }
+                if summary == UNSUPPORTED_DATA_VERSION_SUMMARY
+        ));
         assert!(!dir.path().join(DATABASE_FILE_NAME).exists());
         assert_eq!(fs::read_to_string(&settings_path).unwrap(), raw);
     }
@@ -67,24 +140,37 @@ mod startup_tests {
             Ok(_) => panic!("expected startup storage to reject newer database version"),
             Err(failure) => failure,
         };
-        assert_eq!(error.kind, StorageFailureKind::HigherSchemaVersion);
-        assert_eq!(error.summary, UNSUPPORTED_DATA_VERSION_SUMMARY);
+        assert!(matches!(
+            error,
+            StartupStorageFailure::Database {
+                kind: StorageFailureKind::HigherSchemaVersion,
+                ref summary,
+            } if summary == UNSUPPORTED_DATA_VERSION_SUMMARY
+        ));
         assert_eq!(fs::read(&db_path).unwrap(), db_before);
         assert_eq!(fs::read_to_string(&settings_path).unwrap(), raw_settings);
     }
 
-    // Confirms a corrupt database header is classified as CorruptDatabase for Startup Recovery Mode.
+    // Confirms a corrupt database is rejected before native actions without changing its contents.
     #[test]
-    fn corrupt_database_classified_for_startup_recovery() {
+    fn corrupt_database_is_rejected_without_modifying_original() {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join(DATABASE_FILE_NAME);
-        fs::write(&db_path, b"not a valid sqlite database header!!").unwrap();
+        let original = b"not a valid sqlite database header!!";
+        fs::write(&db_path, original).unwrap();
 
         let error = match open_storage_at(dir.path(), dir.path().join("claude-bridge.mjs")) {
             Ok(_) => panic!("expected startup storage to classify corrupt database"),
             Err(failure) => failure,
         };
-        assert_eq!(error.kind, StorageFailureKind::CorruptDatabase);
+        assert!(matches!(
+            error,
+            StartupStorageFailure::Database {
+                kind: StorageFailureKind::CorruptDatabase,
+                ..
+            }
+        ));
+        assert_eq!(fs::read(&db_path).unwrap(), original);
     }
 
     // Confirms corrupt settings are isolated while startup still opens the session database.

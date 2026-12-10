@@ -1,6 +1,6 @@
 /**
  * Data recovery, backup, disk-full monitoring, and pre-uninstall cleanup command shard of the
- * Tauri desktop adapter host side. Maps Startup Recovery Mode and Settings -> Data & Backup onto
+ * Tauri desktop adapter host side. Maps Settings -> Data & Backup onto
  * their Rust IPC commands and `DISK_FULL_EVENT` through the injectable `TauriBridge`.
  */
 import {
@@ -10,11 +10,9 @@ import {
   DISK_FULL_EVENT,
   type LocalStorageOverview,
   type PreUninstallCleanupResult,
-  type QuarantineFreshStartResult,
   type QuickCleanupResult,
   type RuntimeDiskFullStatus,
   type RuntimeExitSummary,
-  type StartupRecoveryState,
 } from "@pamu/contracts";
 import { isRuntimeDiskFullStatus } from "../../eventGuards";
 import type { ShellTransport } from "../../transport";
@@ -27,7 +25,6 @@ import {
 /** Data recovery, backup management, disk-full status, and cleanup commands of the host seam. */
 export type DataRecoveryCommands = Pick<
   ShellTransport,
-  | "getStartupRecoveryState"
   | "getPendingExitSummary"
   | "openUserDataDirectory"
   | "getDiskFullStatus"
@@ -39,10 +36,8 @@ export type DataRecoveryCommands = Pick<
   | "deleteDatabaseBackup"
   | "runQuickCleanup"
   | "pickDatabaseSnapshot"
-  | "recoveryQuarantineAndFreshStart"
   | "restoreDatabaseSnapshot"
   | "runPreUninstallCleanup"
-  | "recoveryRetryRestart"
 >;
 
 // Creates the data recovery and backup command shard bound to `bridge`.
@@ -52,9 +47,6 @@ export function createDataRecoveryCommands(
   const invoke = createBridgeInvoker(bridge);
 
   return {
-    // Queries active Startup Recovery Mode payload, or null when booted normally.
-    getStartupRecoveryState: () =>
-      invoke<StartupRecoveryState | null>("shell_get_startup_recovery_state"),
     // Queries live active exit-barrier work before confirming database restore or cleanup.
     getPendingExitSummary: () =>
       invoke<RuntimeExitSummary>("shell_get_pending_exit_summary"),
@@ -89,11 +81,6 @@ export function createDataRecoveryCommands(
     // Opens a native single-file dialog filtered for `.sqlite3` / `.db` snapshot files.
     pickDatabaseSnapshot: () =>
       invoke<string | null>("shell_pick_database_snapshot"),
-    // Quarantines a damaged database in Startup Recovery Mode and restarts with a fresh store.
-    recoveryQuarantineAndFreshStart: () =>
-      invoke<QuarantineFreshStartResult>(
-        "shell_recovery_quarantine_and_fresh_start",
-      ),
     // Validates a snapshot, runs the Exit Barrier if live, cold-replaces SQLite, and restarts.
     restoreDatabaseSnapshot: (request) =>
       invoke<DatabaseRestoreResult>("shell_restore_database_snapshot", {
@@ -104,9 +91,5 @@ export function createDataRecoveryCommands(
       invoke<PreUninstallCleanupResult>("shell_run_pre_uninstall_cleanup", {
         request,
       }),
-    // Releases single-instance lock and restarts Pamu cleanly from Startup Recovery Mode.
-    recoveryRetryRestart: async () => {
-      await invoke("shell_recovery_retry_restart");
-    },
   };
 }

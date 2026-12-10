@@ -1,28 +1,25 @@
-//! Thin Tauri IPC command handlers for Startup Recovery Mode, runtime disk-full recovery,
-//! local storage breakdown, SQLite snapshot backup/export/cold-replace restore, and pre-uninstall cleanup.
+//! Tauri IPC handlers for runtime disk-full status, local storage analysis,
+//! SQLite snapshot backup/export/cold-replace restore, and owned-data cleanup.
 
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, DataExportResult, DatabaseBackupEntry, DatabaseBackupReason,
     DatabaseRestoreRequest, DatabaseRestoreResult, DiskSpaceProbe, LocalStorageOverview,
     MIGRATION_FREE_SPACE_MARGIN_BYTES, PreUninstallCleanupRequest, PreUninstallCleanupResult,
-    QuarantineFreshStartResult, QuickCleanupResult, QuickCleanupTarget, RuntimeDiskFullStatus,
-    StartupRecoveryState, StorageError, StorageFailureKind, SystemDiskSpaceProbe, check_free_space,
-    database_footprint_bytes, default_worktrees_directory, delete_managed_backup,
+    QuickCleanupResult, QuickCleanupTarget, RuntimeDiskFullStatus, StorageError,
+    SystemDiskSpaceProbe, check_free_space, database_footprint_bytes, default_worktrees_directory,
+    delete_managed_backup,
     diagnostics::{self, stage},
-    export_database_snapshot_from_path, format_utc_compact_timestamp, list_managed_backups,
+    format_utc_compact_timestamp,
     model::RuntimeExitSummary,
-    quarantine_database_files, replace_database_from_snapshot, resolve_managed_backup_path,
-    validate_restore_snapshot,
+    replace_database_from_snapshot, resolve_managed_backup_path, validate_restore_snapshot,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
-use tauri_plugin_opener::OpenerExt;
 use tokio::sync::oneshot;
 
 use super::{
@@ -39,27 +36,10 @@ use crate::{
     lifecycle::{
         exit::{self, ExitCoordinator},
         local_logs::LocalLogs,
-        startup::{DATABASE_FILE_NAME, StartupRecoverySlot},
+        startup::DATABASE_FILE_NAME,
     },
     providers::installer::InstallerManager,
 };
-
-const RESTART_DELAY: Duration = Duration::from_millis(120);
-
-/// Returns the active Startup Recovery Mode payload (refreshed with current disk space & backup list),
-/// or `None` when Pamu booted normally.
-#[tauri::command]
-pub fn shell_get_startup_recovery_state(
-    main: MainWindow,
-) -> HostResult<Option<StartupRecoveryState>> {
-    let Some(mut state) = main.app_handle().state::<StartupRecoverySlot>().get() else {
-        return Ok(None);
-    };
-    let data_dir = PathBuf::from(&state.data_dir);
-    state.backups = list_managed_backups(&data_dir);
-    state.failure.available_bytes = SystemDiskSpaceProbe.available_bytes(&data_dir);
-    Ok(Some(state))
-}
 
 /// Returns a live snapshot of all active exit-barrier work for pre-restore and pre-uninstall confirmation dialogs.
 #[tauri::command]
@@ -81,23 +61,13 @@ pub async fn shell_get_pending_exit_summary(main: MainWindow) -> HostResult<Runt
 #[tauri::command]
 pub fn shell_open_user_data_directory(main: MainWindow) -> HostResult<()> {
     let data_dir = resolve_data_dir(main.app_handle())?;
-    let target = if data_dir.exists() {
-        data_dir
-    } else if let Some(parent) = data_dir.parent() {
-        parent.to_path_buf()
-    } else {
-        data_dir
-    };
-    main.app_handle()
-        .opener()
-        .open_path(target.to_string_lossy(), None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostCommandFailed,
-                stage::STORAGE,
-                "无法打开 Pamu 用户数据目录",
-            )
-        })
+    crate::lifecycle::open_data_directory(main.app_handle(), &data_dir).map_err(|_| {
+        HostCommandError::host(
+            CommandFailureCode::HostCommandFailed,
+            stage::STORAGE,
+            "无法打开 Pamu 用户数据目录",
+        )
+    })
 }
 
 /// Returns the current runtime physical disk-full degradation status.
@@ -211,27 +181,11 @@ pub async fn shell_export_database_snapshot(main: MainWindow) -> HostResult<Data
     };
 
     let app = main.app_handle();
-    let bytes_written = if let Some(runtime) = app.try_state::<AgentRuntime>() {
-        runtime
-            .export_database_snapshot(&target_path)
-            .await
-            .map_err(|err| HostCommandError::from_runtime_app(app, err))?
-    } else {
-        let db_path = resolve_data_dir(app)?.join(DATABASE_FILE_NAME);
-        let export_target = target_path.clone();
-        tokio::task::spawn_blocking(move || {
-            export_database_snapshot_from_path(&db_path, &export_target)
-        })
+    let bytes_written = app
+        .state::<AgentRuntime>()
+        .export_database_snapshot(&target_path)
         .await
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::IoError,
-                stage::STORAGE,
-                "数据库快照导出任务异常中止",
-            )
-        })?
-        .map_err(map_storage_error)?
-    };
+        .map_err(|err| HostCommandError::from_runtime_app(app, err))?;
 
     diagnostics::info(stage::STORAGE, "已导出 SQLite 一致性快照");
     Ok(DataExportResult {
@@ -315,55 +269,6 @@ pub async fn shell_pick_database_snapshot(main: MainWindow) -> HostResult<Option
     Ok(selection.and_then(file_path_to_string))
 }
 
-/// Quarantines a corrupt or failed-migration database in Startup Recovery Mode and restarts fresh.
-/// Strictly refuses `HigherSchemaVersion` so newer-version data is never mutated.
-#[tauri::command]
-pub async fn shell_recovery_quarantine_and_fresh_start(
-    main: MainWindow,
-) -> HostResult<QuarantineFreshStartResult> {
-    let app = main.app_handle();
-    let Some(state) = app.state::<StartupRecoverySlot>().get() else {
-        return Err(HostCommandError::host(
-            CommandFailureCode::HostCommandFailed,
-            stage::STORAGE,
-            "仅可在启动排障模式下执行数据库隔离重建",
-        ));
-    };
-    if state.failure.kind == StorageFailureKind::HigherSchemaVersion {
-        return Err(HostCommandError::host(
-            CommandFailureCode::UnsupportedDataVersion,
-            stage::STORAGE,
-            "当前数据库来自更高版本 Pamu，请先升级 Pamu，禁止隔离或覆盖",
-        ));
-    }
-    if app.try_state::<AgentRuntime>().is_some() {
-        return Err(HostCommandError::host(
-            CommandFailureCode::HostCommandFailed,
-            stage::STORAGE,
-            "运行时处于活跃状态，无法隔离重建数据库",
-        ));
-    }
-
-    let db_path = PathBuf::from(&state.data_dir).join(DATABASE_FILE_NAME);
-    let quarantined = tokio::task::spawn_blocking(move || quarantine_database_files(&db_path))
-        .await
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::IoError,
-                stage::STORAGE,
-                "隔离损坏数据库任务异常中止",
-            )
-        })?
-        .map_err(map_storage_error)?;
-
-    diagnostics::info(stage::STORAGE, "已隔离损坏数据库并准备重新启动");
-    schedule_host_transition(app, false);
-    Ok(QuarantineFreshStartResult {
-        quarantined_original: quarantined.map(|p| p.to_string_lossy().into_owned()),
-        restarting: true,
-    })
-}
-
 /// Validates a snapshot, runs the Exit Barrier when live, cold-replaces `agent.sqlite3`, and restarts.
 #[tauri::command]
 pub async fn shell_restore_database_snapshot(
@@ -371,16 +276,6 @@ pub async fn shell_restore_database_snapshot(
     request: DatabaseRestoreRequest,
 ) -> HostResult<DatabaseRestoreResult> {
     let app = main.app_handle();
-    if let Some(recovery) = app.state::<StartupRecoverySlot>().get()
-        && recovery.failure.kind == StorageFailureKind::HigherSchemaVersion
-    {
-        return Err(HostCommandError::host(
-            CommandFailureCode::UnsupportedDataVersion,
-            stage::STORAGE,
-            "当前数据库来自更高版本 Pamu，请先升级 Pamu，禁止恢复覆盖",
-        ));
-    }
-
     let data_dir = resolve_data_dir(app)?;
     let source_path = resolve_restore_source(&data_dir, &request)?;
     let validate_path = source_path.clone();
@@ -431,7 +326,7 @@ pub async fn shell_restore_database_snapshot(
     })?;
 
     diagnostics::info(stage::STORAGE, "已完成数据库快照冷替换，正在重启 Pamu");
-    schedule_host_transition(app, false);
+    exit::schedule_host_transition(app, false);
     Ok(DatabaseRestoreResult {
         restored: true,
         pre_restore_backup: outcome.pre_restore_backup.map(|entry| entry.filename),
@@ -479,15 +374,8 @@ pub async fn shell_run_pre_uninstall_cleanup(
     })?;
 
     diagnostics::info(stage::STORAGE, "已完成受控本地数据清理");
-    schedule_host_transition(app, request.exit_after_cleanup);
+    exit::schedule_host_transition(app, request.exit_after_cleanup);
     Ok(result)
-}
-
-/// Releases the single-instance lock and restarts Pamu cleanly from Startup Recovery Mode.
-#[tauri::command]
-pub fn shell_recovery_retry_restart(main: MainWindow) -> HostResult<()> {
-    schedule_host_transition(main.app_handle(), false);
-    Ok(())
 }
 
 /// Resolves Pamu's OS user data directory.
@@ -538,9 +426,7 @@ fn resolve_restore_source(
 
 /// Settles live runtime resources through the Exit Barrier and releases SQLite OS file handles.
 async fn settle_and_release_live_runtime(app: &AppHandle) -> HostResult<()> {
-    let Some(runtime) = app.try_state::<AgentRuntime>() else {
-        return Ok(());
-    };
+    let runtime = app.state::<AgentRuntime>();
     let coordinator = app.state::<ExitCoordinator>();
     if !coordinator.begin_shutdown() {
         return Err(HostCommandError::host(
@@ -572,25 +458,8 @@ fn map_storage_error(error: StorageError) -> HostCommandError {
     }
 }
 
-/// Flushes logs, releases the single-instance lock, marks ready to exit, and either exits or restarts.
-fn schedule_host_transition(app: &AppHandle, exit_only: bool) {
-    let host = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(RESTART_DELAY).await;
-        log::logger().flush();
-        tauri_plugin_single_instance::destroy(&host);
-        exit::allow_immediate_exit(&host);
-        if exit_only {
-            host.exit(0);
-        } else {
-            host.restart();
-        }
-    });
-}
-
 crate::define_command_fragment!(
     pub(crate) const COMMAND_FRAGMENT => [
-        shell_get_startup_recovery_state,
         shell_get_pending_exit_summary,
         shell_open_user_data_directory,
         shell_get_disk_full_status,
@@ -601,9 +470,7 @@ crate::define_command_fragment!(
         shell_delete_database_backup,
         shell_run_quick_cleanup,
         shell_pick_database_snapshot,
-        shell_recovery_quarantine_and_fresh_start,
         shell_restore_database_snapshot,
         shell_run_pre_uninstall_cleanup,
-        shell_recovery_retry_restart,
     ]
 );

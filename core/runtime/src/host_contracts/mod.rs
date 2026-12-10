@@ -18,9 +18,8 @@ mod tests;
 pub use antigravity::{AntigravityAuthEventPayload, AntigravityLoginStartResult};
 pub use data_recovery::{
     DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageOverview,
-    PreUninstallCleanupRequest, PreUninstallCleanupResult, QuarantineFreshStartResult,
-    QuickCleanupResult, QuickCleanupTarget, StartupRecoveryState, StorageBucketSummary,
-    StorageDirectoryCategory,
+    PreUninstallCleanupRequest, PreUninstallCleanupResult, QuickCleanupResult, QuickCleanupTarget,
+    StorageBucketSummary, StorageDirectoryCategory,
 };
 pub use errors::{CommandFailureCode, CommandFailureEnvelope};
 pub use installer::{

@@ -70,7 +70,6 @@ export const {
   confirmAppExit,
   subscribeExitPrompt,
   subscribeExitSettling,
-  getStartupRecoveryState,
   getPendingExitSummary,
   openUserDataDirectory,
   getDiskFullStatus,
@@ -82,10 +81,8 @@ export const {
   deleteDatabaseBackup,
   runQuickCleanup,
   pickDatabaseSnapshot,
-  recoveryQuarantineAndFreshStart,
   restoreDatabaseSnapshot,
   runPreUninstallCleanup,
-  recoveryRetryRestart,
 } = desktopTransport;
 
 // Opens a validated http:, https:, or mailto: external URL via the desktop host opener.

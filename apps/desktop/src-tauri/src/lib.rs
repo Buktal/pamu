@@ -43,7 +43,6 @@ const COMMAND_FRAGMENTS: &[&commands::CommandFragment] = &[
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(lifecycle::startup::Startup::default())
-        .manage(lifecycle::startup::StartupRecoverySlot::default())
         .manage(lifecycle::exit::ExitCoordinator::default())
         .manage(providers::antigravity_auth::AntigravityAuthManager::default())
         .manage(providers::installer::InstallerManager::default())
