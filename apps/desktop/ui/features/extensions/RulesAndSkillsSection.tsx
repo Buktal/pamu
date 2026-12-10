@@ -2,7 +2,7 @@
  * Settings -> Extensions -> Rules & Skills read-only view.
  * Shows scope switcher (User Global / registered workspaces), collapsible discovery diagnostics,
  * project rules with provider effectiveness badges, skills with workspace-over-user shadowing,
- * and one-click jump to edit original workspace files in Pamu's workspace editor.
+ * and one-click opening of original workspace files with an external application.
  */
 import type {
   ExtensionDiscoveryDiagnostic,
@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { openWorkspacePath } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   AppInputGroup,
@@ -43,8 +44,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useWorkspacesQuery } from "@/features/workspaces";
 import { cn } from "@/lib/utils";
-import { useNavigationStore, useSettingsStore } from "@/state";
-import { openWorkspaceFileInEditor } from "./openWorkspaceFileInEditor";
+import { useNavigationStore, useNoticeStore, useSettingsStore } from "@/state";
 import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
 import { useWorkspaceExtensions } from "./useWorkspaceExtensions";
 
@@ -56,6 +56,19 @@ export interface RulesAndSkillsSectionBodyProps {
   isFetching?: boolean;
   onRefresh: () => void;
   onOpenFile: (params: { workspaceId: string; relativePath: string }) => void;
+}
+
+// Opens the original file externally and reports host failures without changing app navigation.
+export async function openWorkspaceExtensionFile(
+  params: Parameters<typeof openWorkspacePath>[0],
+): Promise<void> {
+  try {
+    await openWorkspacePath(params);
+  } catch (error) {
+    useNoticeStore
+      .getState()
+      .setErrorFromUnknown(error, "errors.openDocsFailed");
+  }
 }
 
 // Renders one semantic pill badge for scope, effectiveness, or shadowing status.
@@ -213,7 +226,7 @@ function ProjectRuleRow({
       <button
         type="button"
         data-testid={`rule-row-${rule.id}`}
-        aria-label={`${rule.title} - ${t("extensions.openInEditor")}`}
+        aria-label={`${rule.title} - ${t("extensions.openInExternalApp")}`}
         onClick={() => onOpenFile({ workspaceId, relativePath })}
         className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
       >
@@ -232,7 +245,7 @@ function ProjectRuleRow({
   );
 }
 
-// Renders one read-only skill row with shadowing attribution and optional jump-to-editor action.
+// Renders one read-only skill row with shadowing attribution and an optional external-file action.
 function SkillRow({
   skill,
   onOpenFile,
@@ -301,7 +314,7 @@ function SkillRow({
       <button
         type="button"
         data-testid={`skill-row-${skill.id}`}
-        aria-label={`${skill.name} - ${t("extensions.openInEditor")}`}
+        aria-label={`${skill.name} - ${t("extensions.openInExternalApp")}`}
         onClick={() => onOpenFile({ workspaceId, relativePath })}
         className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
       >
@@ -534,7 +547,7 @@ export function RulesAndSkillsSection() {
       snapshot={snapshot}
       isFetching={isFetching}
       onRefresh={() => void refresh()}
-      onOpenFile={(params) => void openWorkspaceFileInEditor(params)}
+      onOpenFile={(params) => void openWorkspaceExtensionFile(params)}
     />
   );
 }

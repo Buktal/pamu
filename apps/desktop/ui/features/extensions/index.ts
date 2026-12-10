@@ -41,10 +41,7 @@ export {
   type WorkspaceTrustReviewDialogProps,
 } from "./mcp";
 export {
-  type OpenWorkspaceExtensionFileParams,
-  openWorkspaceFileInEditor,
-} from "./openWorkspaceFileInEditor";
-export {
+  openWorkspaceExtensionFile,
   RulesAndSkillsSection,
   RulesAndSkillsSectionBody,
   type RulesAndSkillsSectionBodyProps,

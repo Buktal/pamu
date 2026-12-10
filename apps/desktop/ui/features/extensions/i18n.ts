@@ -29,7 +29,7 @@ export const extensionsLocale = defineLocaleBundle({
       skillsSectionTitle: "技能",
       skillsEmpty: "当前作用域下未发现可用技能（SKILL.md）。",
       skillsTruncatedHint: "技能条目数量超过上限（128 个），其余条目已省略。",
-      openInEditor: "在编辑器中打开原文件",
+      openInExternalApp: "使用外部应用打开原文件",
       scopeBadge: {
         user_global: "用户全局",
         repo_root: "仓库根",
@@ -274,7 +274,7 @@ export const extensionsLocale = defineLocaleBundle({
       skillsEmpty: "No skills (SKILL.md) found in this scope.",
       skillsTruncatedHint:
         "Discovered skills exceeded the 128-item limit; remaining entries were omitted.",
-      openInEditor: "Open original file in editor",
+      openInExternalApp: "Open original file with external app",
       scopeBadge: {
         user_global: "User Global",
         repo_root: "Repo Root",

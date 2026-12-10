@@ -1,6 +1,6 @@
 /**
  * Behavior and rendering tests for Rules & Skills discovery UI:
- * Settings -> Extensions -> Rules & Skills view, jump-to-editor opener,
+ * Settings -> Extensions -> Rules & Skills view, external-file opening,
  * Settings sidebar search indexing, and composer `$` skill trigger & ranking (currency-safe).
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -15,16 +15,19 @@ import {
 import {
   filterRulesAndSkills,
   formatInsertedSkillToken,
-  openWorkspaceFileInEditor,
+  openWorkspaceExtensionFile,
   RulesAndSkillsSectionBody,
   rankComposerSkills,
   summarizeDiagnostics,
 } from "@/features/extensions";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import i18n from "@/i18n";
-import { useLayoutStore, useNavigationStore } from "@/state";
+import { useLayoutStore, useNavigationStore, useNoticeStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
-import { installTestTransports } from "../../support/transportHarness";
+import {
+  createCommandFailure,
+  installTestTransports,
+} from "../../support/transportHarness";
 
 afterEach(() => {
   resetAppStateForTests();
@@ -184,7 +187,7 @@ describe("composer $ skill trigger and ranking", () => {
   });
 });
 
-describe("Settings Rules & Skills view, diagnostics, and jump-to-editor", () => {
+describe("Settings Rules & Skills view, diagnostics, and external-file opening", () => {
   test("renders scope switcher, diagnostic banner, rule attribution, and skill shadowing without toggle switches", async () => {
     await i18n.changeLanguage("zh-CN");
     const html = renderToStaticMarkup(
@@ -226,47 +229,55 @@ describe("Settings Rules & Skills view, diagnostics, and jump-to-editor", () => 
     expect(filtered.rules).toHaveLength(0);
     expect(filtered.skills.map((s) => s.name)).toEqual(["tdd"]);
   });
-
-  test("openWorkspaceFileInEditor switches to home, opens Files side pane, and loads original file tab", async () => {
-    const requested: Array<{ workspaceId: string; relativePath: string }> = [];
+  test("opens workspace rules and skills through the external application boundary", async () => {
+    const requested: Array<{
+      workspaceId: string;
+      relativePath: string;
+      worktreePath?: string | null;
+    }> = [];
     installTestTransports({
-      agent: {
-        readWorkspaceFilePreview: async (params) => {
-          requested.push({
-            workspaceId: params.workspaceId,
-            relativePath: params.relativePath,
-          });
-          return {
-            kind: "text",
-            relativePath: params.relativePath,
-            content: "# Rule Body\n",
-            byteLength: 12,
-            lineCount: 1,
-            truncated: false,
-            limitBytes: 8 * 1024 * 1024,
-            extension: "md",
-            revision: "rev-1",
-            modifiedUnixMs: 1234,
-            hasUtf8Bom: false,
-            lineEnding: "lf",
-          };
+      shell: {
+        openWorkspacePath: async (params) => {
+          requested.push(params);
         },
       },
     });
-
     useNavigationStore.getState().setSettingsSection("extensions-rules-skills");
-    await openWorkspaceFileInEditor({
+    await openWorkspaceExtensionFile({
       workspaceId: "ws-1",
+      worktreePath: "/worktree",
       relativePath: ".claude/skills/tdd/SKILL.md",
     });
-
-    expect(useNavigationStore.getState().activeView).toBe("home");
-    expect(useNavigationStore.getState().activeWorkspaceId).toBe("ws-1");
-    expect(useLayoutStore.getState().sidePaneOpen).toBe(true);
-    expect(useLayoutStore.getState().sidePaneTab).toBe("files");
     expect(requested).toEqual([
-      { workspaceId: "ws-1", relativePath: ".claude/skills/tdd/SKILL.md" },
+      {
+        workspaceId: "ws-1",
+        worktreePath: "/worktree",
+        relativePath: ".claude/skills/tdd/SKILL.md",
+      },
     ]);
+    expect(useNavigationStore.getState().activeView).toBe("settings");
+    expect(useLayoutStore.getState().sidePaneOpen).toBe(false);
+  });
+
+  test("surfaces external-file failures with the host error identifier", async () => {
+    installTestTransports({
+      shell: {
+        openWorkspacePath: async () => {
+          throw createCommandFailure(
+            "host_open_failed",
+            "Cannot open workspace file",
+            "ERR-OPEN",
+          );
+        },
+      },
+    });
+    await openWorkspaceExtensionFile({
+      workspaceId: "ws-1",
+      relativePath: "AGENTS.md",
+    });
+    expect(useNoticeStore.getState().errorMessage).toBe(
+      "Cannot open workspace file\nERR-OPEN",
+    );
   });
 
   test("indexes External MCP and Rules & Skills in Settings sidebar search", async () => {
