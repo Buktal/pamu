@@ -1,0 +1,198 @@
+import { expect, test } from "bun:test";
+import type { WorkspaceFilePreview } from "@pamu/contracts";
+import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview/filePreviewStore";
+import { createExecutionRootTarget } from "@/lib/executionRoot";
+
+const mainRoot = createExecutionRootTarget({
+  workspaceId: "workspace",
+  workspacePath: "/workspace",
+});
+const worktreeRoot = createExecutionRootTarget({
+  workspaceId: "workspace",
+  worktreePath: "/worktree",
+});
+
+function textPreview(
+  relativePath: string,
+  content: string,
+): WorkspaceFilePreview {
+  const preview = {
+    kind: "text" as const,
+    relativePath,
+    content,
+    byteLength: new TextEncoder().encode(content).byteLength,
+    lineCount: 1,
+    truncated: false,
+    limitBytes: 8_388_608,
+    extension: "txt",
+    revision: null,
+    modifiedUnixMs: null,
+    hasUtf8Bom: false,
+    lineEnding: "lf" as const,
+  };
+  return preview;
+}
+
+test("read-only tabs isolate previews and view settings by execution root", async () => {
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: async (request) =>
+      textPreview(request.relativePath, request.worktreePath ?? "main"),
+  });
+  await store.getState().openFileTab({ ...mainRoot, relativePath: "same.txt" });
+  store.getState().setTabViewMode(mainRoot.rootKey, "same.txt", "source");
+  store.getState().toggleTabWrapLines(mainRoot.rootKey, "same.txt");
+  await store
+    .getState()
+    .openFileTab({ ...worktreeRoot, relativePath: "same.txt" });
+
+  const main = store.getState().byRoot[mainRoot.rootKey].tabs[0];
+  const worktree = store.getState().byRoot[worktreeRoot.rootKey].tabs[0];
+  expect(main.viewMode).toBe("source");
+  expect(main.wrapLines).toBe(true);
+  expect(main.status).toMatchObject({
+    kind: "ready",
+    preview: { content: "main" },
+  });
+  expect(worktree.viewMode).toBe("rendered");
+  expect(worktree.status).toMatchObject({
+    kind: "ready",
+    preview: { content: "/worktree" },
+  });
+  store.getState().closeExecutionRootTabs(mainRoot.rootKey);
+  expect(Object.keys(store.getState().byRoot)).toEqual([worktreeRoot.rootKey]);
+});
+
+test("the global tab limit closes the least recently selected root", async () => {
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: async (request) =>
+      textPreview(request.relativePath, "preview"),
+  });
+  const roots = Array.from({ length: 65 }, (_, index) =>
+    createExecutionRootTarget({
+      workspaceId: `root-${index}`,
+      workspacePath: `/root/${index}`,
+    }),
+  );
+  for (const root of roots.slice(0, 64))
+    await store.getState().openFileTab({ ...root, relativePath: "file.txt" });
+  await store.getState().selectFileTab(roots[0].rootKey, "file.txt");
+  await store
+    .getState()
+    .openFileTab({ ...roots[64], relativePath: "file.txt" });
+  const retained = store.getState().byRoot;
+  expect(Object.keys(retained)).toHaveLength(64);
+  expect(retained[roots[0].rootKey].activeTabPath).toBe("file.txt");
+  expect(retained[roots[1].rootKey]).toBeUndefined();
+  expect(retained[roots[64].rootKey].activeTabPath).toBe("file.txt");
+  store.getState().closeWorkspaceTabs("root-64");
+  expect(Object.keys(store.getState().byRoot)).toHaveLength(63);
+});
+
+test("queued reads remain serial and closed or evicted tabs never receive late data", async () => {
+  let releaseFirst!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const calls: string[] = [];
+  let active = 0;
+  let peak = 0;
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: async (request) => {
+      calls.push(request.relativePath);
+      active += 1;
+      peak = Math.max(peak, active);
+      if (request.relativePath === "file-0.txt") await gate;
+      else await Promise.resolve();
+      active -= 1;
+      return textPreview(request.relativePath, "display");
+    },
+  });
+  const reads = Array.from({ length: 66 }, (_, index) =>
+    store
+      .getState()
+      .openFileTab({ ...mainRoot, relativePath: `file-${index}.txt` }),
+  );
+  await Promise.resolve();
+  expect(store.getState().byRoot[mainRoot.rootKey].tabs).toHaveLength(64);
+  expect(calls).toEqual(["file-0.txt"]);
+  store.getState().closeFileTab(mainRoot.rootKey, "file-65.txt");
+  releaseFirst();
+  await Promise.all(reads);
+  expect(peak).toBe(1);
+  expect(calls).toHaveLength(64);
+  expect(calls).not.toContain("file-1.txt");
+  expect(calls).not.toContain("file-65.txt");
+  expect(store.getState().byRoot[mainRoot.rootKey].tabs).toHaveLength(63);
+  expect(
+    store
+      .getState()
+      .byRoot[mainRoot.rootKey].tabs.every(
+        (tab) => tab.status.kind === "ready",
+      ),
+  ).toBe(true);
+});
+
+test("payload overflow evicts inactive content and preserves display settings on reload", async () => {
+  const content = "x".repeat(8 * 1024 * 1024);
+  const calls: string[] = [];
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: async (request) => {
+      calls.push(request.relativePath);
+      return textPreview(request.relativePath, content);
+    },
+  });
+  for (const relativePath of ["a.txt", "b.txt", "c.txt", "d.txt"])
+    await store.getState().openFileTab({ ...mainRoot, relativePath });
+  store.getState().setTabViewMode(mainRoot.rootKey, "b.txt", "source");
+  store.getState().toggleTabWrapLines(mainRoot.rootKey, "b.txt");
+  await store.getState().selectFileTab(mainRoot.rootKey, "a.txt");
+  await store.getState().openFileTab({ ...mainRoot, relativePath: "e.txt" });
+  const before = store.getState().byRoot[mainRoot.rootKey].tabs;
+  expect(before.filter((tab) => tab.status.kind === "ready")).toHaveLength(4);
+  expect(before.find((tab) => tab.relativePath === "b.txt")?.status.kind).toBe(
+    "evicted",
+  );
+  await store.getState().selectFileTab(mainRoot.rootKey, "b.txt");
+  const reloaded = store
+    .getState()
+    .byRoot[mainRoot.rootKey].tabs.find((tab) => tab.relativePath === "b.txt");
+  expect(reloaded).toMatchObject({
+    status: { kind: "ready" },
+    viewMode: "source",
+    wrapLines: true,
+  });
+  expect(calls.filter((path) => path === "b.txt")).toHaveLength(2);
+  expect(
+    store
+      .getState()
+      .byRoot[mainRoot.rootKey].tabs.filter(
+        (tab) => tab.status.kind === "ready",
+      ),
+  ).toHaveLength(4);
+});
+
+test("read failures remain visible and can be retried without allocating empty roots", async () => {
+  let failed = false;
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: (request) => {
+      if (!failed) {
+        failed = true;
+        throw new Error("/workspace/unreadable file");
+      }
+      return Promise.resolve(textPreview(request.relativePath, "recovered"));
+    },
+  });
+  await store.getState().setActiveRoot(mainRoot.rootKey);
+  expect(Object.keys(store.getState().byRoot)).toHaveLength(0);
+  await store.getState().openFileTab({ ...mainRoot, relativePath: "file.txt" });
+  expect(store.getState().byRoot[mainRoot.rootKey].tabs[0].status).toEqual({
+    kind: "error",
+    error: "/unreadable file",
+  });
+  await store.getState().refreshExecutionRoot(mainRoot.rootKey);
+  expect(
+    store.getState().byRoot[mainRoot.rootKey].tabs[0].status,
+  ).toMatchObject({ kind: "ready", preview: { content: "recovered" } });
+  store.getState().closeExecutionRootTabs(mainRoot.rootKey);
+  expect(Object.keys(store.getState().byRoot)).toHaveLength(0);
+});
