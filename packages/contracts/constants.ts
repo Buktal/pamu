@@ -110,7 +110,6 @@ export const GIT_CHANGED_EVENT = "pamu://git-changed";
 export const MENU_ACTION_EVENT = "pamu://menu-action";
 export const PROVIDER_AUTH_CHANGED_EVENT = "pamu://provider-auth-changed";
 export const PROVIDER_INSTALL_PROGRESS_EVENT = "pamu://provider-install-progress";
-export const DISK_FULL_EVENT = "pamu://disk-full-changed";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
 export const WORKTREE_CREATION_PROGRESS_EVENT = "pamu://worktree-creation-progress";

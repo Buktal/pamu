@@ -1,4 +1,4 @@
-//! Tauri IPC handlers for runtime disk-full status, local storage analysis,
+//! Tauri IPC handlers for local storage analysis,
 //! SQLite snapshot backup/export/cold-replace restore, and owned-data cleanup.
 
 use std::{
@@ -8,11 +8,10 @@ use std::{
 
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, DataExportResult, DatabaseBackupEntry, DatabaseBackupReason,
-    DatabaseRestoreRequest, DatabaseRestoreResult, DiskSpaceProbe, LocalStorageOverview,
+    DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageOverview,
     MIGRATION_FREE_SPACE_MARGIN_BYTES, PreUninstallCleanupRequest, PreUninstallCleanupResult,
-    QuickCleanupResult, QuickCleanupTarget, RuntimeDiskFullStatus, StorageError,
-    SystemDiskSpaceProbe, check_free_space, database_footprint_bytes, default_worktrees_directory,
-    delete_managed_backup,
+    QuickCleanupResult, QuickCleanupTarget, StorageError, SystemDiskSpaceProbe, check_free_space,
+    database_footprint_bytes, default_worktrees_directory, delete_managed_backup,
     diagnostics::{self, stage},
     format_utc_compact_timestamp,
     model::RuntimeExitSummary,
@@ -70,43 +69,6 @@ pub fn shell_open_user_data_directory(main: MainWindow) -> HostResult<()> {
     })
 }
 
-/// Returns the current runtime physical disk-full degradation status.
-#[tauri::command]
-pub fn shell_get_disk_full_status(main: MainWindow) -> HostResult<RuntimeDiskFullStatus> {
-    Ok(main
-        .app_handle()
-        .try_state::<AgentRuntime>()
-        .map(|runtime| runtime.disk_full_status())
-        .unwrap_or_default())
-}
-
-/// Re-checks same-volume free space on `<data_dir>` and clears runtime disk-full degradation when safe.
-#[tauri::command]
-pub fn shell_retry_disk_space_check(main: MainWindow) -> HostResult<RuntimeDiskFullStatus> {
-    let app = main.app_handle();
-    let data_dir = resolve_data_dir(app)?;
-    let available = SystemDiskSpaceProbe.available_bytes(&data_dir);
-    let has_margin = available.is_none_or(|free| free >= MIGRATION_FREE_SPACE_MARGIN_BYTES);
-    if has_margin {
-        if let Some(runtime) = app.try_state::<AgentRuntime>() {
-            return Ok(runtime.clear_disk_full_status());
-        }
-        return Ok(RuntimeDiskFullStatus::default());
-    }
-    Ok(RuntimeDiskFullStatus {
-        disk_full: true,
-        message: Some("磁盘可用空间仍然不足，请继续清理空间后重试".into()),
-        required_bytes: Some(MIGRATION_FREE_SPACE_MARGIN_BYTES),
-        available_bytes: available,
-        detected_at_ms: Some(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as i64,
-        ),
-    })
-}
-
 /// Summarizes Pamu's six fixed local storage buckets, available disk space, and managed snapshots.
 #[tauri::command]
 pub async fn shell_get_local_storage_overview(
@@ -148,7 +110,7 @@ pub async fn shell_create_database_backup(main: MainWindow) -> HostResult<Databa
     runtime
         .create_database_backup(DatabaseBackupReason::Manual)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(app, err))
+        .map_err(HostCommandError::from)
 }
 
 /// Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`.
@@ -185,7 +147,7 @@ pub async fn shell_export_database_snapshot(main: MainWindow) -> HostResult<Data
         .state::<AgentRuntime>()
         .export_database_snapshot(&target_path)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(app, err))?;
+        .map_err(HostCommandError::from)?;
 
     diagnostics::info(stage::STORAGE, "已导出 SQLite 一致性快照");
     Ok(DataExportResult {
@@ -462,8 +424,6 @@ crate::define_command_fragment!(
     pub(crate) const COMMAND_FRAGMENT => [
         shell_get_pending_exit_summary,
         shell_open_user_data_directory,
-        shell_get_disk_full_status,
-        shell_retry_disk_space_check,
         shell_get_local_storage_overview,
         shell_create_database_backup,
         shell_export_database_snapshot,

@@ -19,14 +19,14 @@ use crate::commands::{HostCommandError, HostResult, MainWindow};
 /// Triggers manual or queued context compaction on `request.thread_id`.
 #[tauri::command]
 pub async fn agent_compact_thread(
-    main: MainWindow,
+    _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
     request: CompactThreadRequest,
 ) -> HostResult<CompactThreadResult> {
     runtime
         .compact_thread(request)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Cancels an active or queued context compaction on `thread_id`.
@@ -45,14 +45,14 @@ pub async fn agent_cancel_thread_compaction(
 /// Forks a thread at its latest state or a specific historical turn, optionally inside a new managed worktree.
 #[tauri::command]
 pub async fn agent_fork_thread(
-    main: MainWindow,
+    _main: MainWindow,
     worktrees: State<'_, ManagedWorktreeService>,
     request: ForkThreadRequest,
 ) -> HostResult<ForkThreadResult> {
     worktrees
         .fork_thread(request)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Lists external native sessions discoverable for a configured provider instance.

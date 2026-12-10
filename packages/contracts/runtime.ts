@@ -754,11 +754,6 @@ export type RestoreCheckpointResult = { txId: string, threadId: string, turnId: 
 export type RevokeWorkspaceExtensionTrustRequest = { workspaceId: string, worktreePath?: string | null, extensionKind?: WorkspaceExtensionKind | null, itemKey?: string | null, };
 
 /**
- * Live runtime physical disk-full degradation state broadcast to the desktop UI.
- */
-export type RuntimeDiskFullStatus = { diskFull: boolean, message: string | null, requiredBytes: number | null, availableBytes: number | null, detectedAtMs: number | null, };
-
-/**
  * Snapshot of active turns, pending interactions, active terminal
  * sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
  * deliveries, context compactions, in-flight MCP tool calls, and installer tasks queried by

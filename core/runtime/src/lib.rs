@@ -66,10 +66,10 @@ pub use host_contracts::updater::{
     UPDATER_STATE_EVENT,
 };
 pub use host_contracts::{
-    CommandFailureCode, CommandFailureEnvelope, DISK_FULL_EVENT, DataExportResult,
-    DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageOverview,
-    PreUninstallCleanupRequest, PreUninstallCleanupResult, QuickCleanupResult, QuickCleanupTarget,
-    StorageBucketSummary, StorageDirectoryCategory,
+    CommandFailureCode, CommandFailureEnvelope, DataExportResult, DatabaseRestoreRequest,
+    DatabaseRestoreResult, LocalStorageOverview, PreUninstallCleanupRequest,
+    PreUninstallCleanupResult, QuickCleanupResult, QuickCleanupTarget, StorageBucketSummary,
+    StorageDirectoryCategory,
 };
 pub use marketplace::{
     ACP_REGISTRY_CACHE_FILENAME, AcpRegistryCache, CachedAcpRegistry, LoadedAcpRegistry,
@@ -124,14 +124,14 @@ pub use storage::{
     INTERRUPTED_BY_RESTART_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON,
     INTERRUPTED_UNSTARTED_BY_RESTART_REASON, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES,
     MAX_RESTORE_SNAPSHOT_BYTES, MAX_THREAD_TITLE_CHARS, MIGRATION_FREE_SPACE_MARGIN_BYTES,
-    NewUsageRecordInput, ORPHAN_TEMP_MAX_AGE, ReplaceDatabaseOutcome, RuntimeDiskFullStatus,
-    SEARCH_CANDIDATE_LIMIT, SEARCH_FTS_MIN_CHARS, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
-    SEARCH_SHORT_SCAN_LIMIT, SEARCH_SNIPPET_MAX_CHARS, SearchPolicy, StorageFailureKind,
-    StorageOpenFailure, SystemDiskSpaceProbe, ThreadSearchHit, ThreadSearchMatchKind,
-    ThreadSearchMode, ThreadSearchQuery, ThreadSearchResponse, UsageRollupOutcome,
-    ValidatedSnapshotInfo, backups_dir_for_data_dir, check_free_space,
-    create_database_snapshot_from_conn, create_managed_backup_from_conn, database_footprint_bytes,
-    delete_managed_backup, export_database_snapshot_from_path, list_managed_backups, prune_backups,
+    NewUsageRecordInput, ORPHAN_TEMP_MAX_AGE, ReplaceDatabaseOutcome, SEARCH_CANDIDATE_LIMIT,
+    SEARCH_FTS_MIN_CHARS, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS, SEARCH_SHORT_SCAN_LIMIT,
+    SEARCH_SNIPPET_MAX_CHARS, SearchPolicy, StorageFailureKind, StorageOpenFailure,
+    SystemDiskSpaceProbe, ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode,
+    ThreadSearchQuery, ThreadSearchResponse, UsageRollupOutcome, ValidatedSnapshotInfo,
+    backups_dir_for_data_dir, check_free_space, create_database_snapshot_from_conn,
+    create_managed_backup_from_conn, database_footprint_bytes, delete_managed_backup,
+    export_database_snapshot_from_path, list_managed_backups, prune_backups,
     quarantine_database_files, replace_database_from_snapshot, required_migration_free_bytes,
     resolve_managed_backup_path, sweep_orphan_backup_temps, validate_restore_snapshot,
 };

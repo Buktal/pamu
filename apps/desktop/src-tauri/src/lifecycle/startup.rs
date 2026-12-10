@@ -15,13 +15,11 @@ use pamu_adapters::builtin_adapters;
 use pamu_agent_runtime::diagnostics::stage;
 pub use pamu_agent_runtime::host_contracts::UiFailure;
 use pamu_agent_runtime::host_contracts::{
-    DISK_FULL_EVENT, GIT_CHANGED_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
-    WORKTREE_CREATION_PROGRESS_EVENT,
+    GIT_CHANGED_EVENT, WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
 };
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, GitService, ManagedWorktreeRootsProvider,
-    ManagedWorktreeService, RuntimeServices, WorkspaceFilesService, default_worktrees_directory,
-    diagnostics,
+    CommandFailureCode, GitService, ManagedWorktreeRootsProvider, ManagedWorktreeService,
+    RuntimeServices, WorkspaceFilesService, default_worktrees_directory, diagnostics,
 };
 use tauri::{AppHandle, Emitter, Manager, RunEvent, path::BaseDirectory};
 use uuid::Uuid;
@@ -268,7 +266,6 @@ fn create_main_window(
     let initial = settings.current();
     let monitors = available_monitor_rects(app);
     let placement = resolve_window_placement(initial.window, &monitors);
-    spawn_disk_full_forwarder(app.clone(), services.runtime.clone());
     spawn_workspace_dirs_forwarder(app.clone(), services.workspace_files.clone());
     spawn_git_changed_forwarder(app.clone(), services.git.clone());
     spawn_worktree_creation_progress_forwarder(app.clone(), services.worktrees.clone());
@@ -341,31 +338,6 @@ pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
                 },
             );
         });
-    });
-}
-
-/// Forwards runtime physical disk-full degradation status changes to the primary WebView.
-fn spawn_disk_full_forwarder(app: AppHandle, runtime: AgentRuntime) {
-    let mut receiver = runtime.subscribe_disk_full();
-    let coordinator = app.state::<ExitCoordinator>();
-    let shutdown = coordinator.shutdown_token();
-    let host = app.clone();
-    coordinator.track_background_task(async move {
-        loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => break,
-                next = receiver.recv() => match next {
-                    Ok(status) => {
-                        let _ = host.emit_to(MAIN_WINDOW, DISK_FULL_EVENT, status);
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        let status = runtime.disk_full_status();
-                        let _ = host.emit_to(MAIN_WINDOW, DISK_FULL_EVENT, status);
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        }
     });
 }
 

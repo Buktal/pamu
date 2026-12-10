@@ -52,12 +52,8 @@ impl State {
         if let Some(timers) = self.live_turn_timers.get_mut(&thread_id) {
             timers.checkpoint = None;
         }
-        if dirty
-            && let Err(err) = self.persist_live_turn(thread_id)
-            && let Some(inner) = self.weak_inner.upgrade()
-        {
-            let runtime = super::AgentRuntime { inner };
-            runtime.report_disk_full_if_applicable(&err);
+        if dirty && let Err(error) = self.persist_live_turn(thread_id) {
+            diagnostics::failure(diagnostics::stage::STORAGE, error.summary());
         }
     }
 

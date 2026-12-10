@@ -44,20 +44,20 @@ pub async fn agent_search_threads(
 /// and existing managed worktree strategies) and provider instance.
 #[tauri::command]
 pub async fn agent_create_thread(
-    main: MainWindow,
+    _main: MainWindow,
     worktrees: State<'_, ManagedWorktreeService>,
     input: CreateThread,
 ) -> HostResult<Thread> {
     worktrees
         .create_thread(input)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Renames a thread with a validated manual title (<= 120 chars) and locks it against auto-overwrite.
 #[tauri::command]
 pub async fn agent_rename_thread(
-    main: MainWindow,
+    _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
     thread_id: Uuid,
     title: String,
@@ -65,13 +65,13 @@ pub async fn agent_rename_thread(
     runtime
         .rename_thread(thread_id, title)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Pins or unpins an active (non-archived) thread in its workspace list.
 #[tauri::command]
 pub async fn agent_set_thread_pinned(
-    main: MainWindow,
+    _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
     thread_id: Uuid,
     pinned: bool,
@@ -79,7 +79,7 @@ pub async fn agent_set_thread_pinned(
     runtime
         .set_thread_pinned(thread_id, pinned)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Archives an idle thread, automatically unpinning it and tearing down any idle provider session.

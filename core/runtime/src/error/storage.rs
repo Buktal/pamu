@@ -1,4 +1,4 @@
-//! SQLite persistence, backup/recovery, disk-full classification, error family.
+//! SQLite persistence, backup/recovery, and disk-full error classification.
 //! Extracted from `error/mod.rs` so each error module stays compact and focused.
 
 use crate::{diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY, host_contracts::CommandFailureCode};
@@ -6,7 +6,7 @@ use crate::{diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY, host_contracts::Comma
 /// Failure variants owned by local SQLite persistence, history pagination, and storage backup/recovery.
 #[derive(Debug, thiserror::Error)]
 pub enum StorageError {
-    #[error("磁盘可用空间不足，已暂停写入，请释放磁盘空间后重试")]
+    #[error("磁盘可用空间不足，请释放磁盘空间后重试")]
     DiskFull,
     #[error("会话数据库已损坏或不是有效的 SQLite 数据库")]
     CorruptDatabase,
@@ -133,7 +133,7 @@ impl StorageError {
     /// Returns a controlled static summary dropping OS file paths and SQLite internal messages.
     pub fn summary(&self) -> &'static str {
         match self {
-            Self::DiskFull => "磁盘可用空间不足，已暂停写入",
+            Self::DiskFull => "磁盘可用空间不足，请释放磁盘空间后重试",
             Self::CorruptDatabase => "会话数据库已损坏或无法读取",
             Self::InvalidBackup(_) => "数据库快照无效",
             Self::OpenFailed(failure) => match failure.kind {
@@ -150,9 +150,11 @@ impl StorageError {
             Self::InvalidHistoryCursor => "历史分页游标无效",
             Self::DatabaseInUse => "已有一个 Pamu 进程打开此数据库",
             Self::UnsupportedDatabaseVersion => UNSUPPORTED_DATA_VERSION_SUMMARY,
-            Self::Io(err) if Self::is_disk_full_io(err) => "磁盘可用空间不足，已暂停写入",
+            Self::Io(err) if Self::is_disk_full_io(err) => "磁盘可用空间不足，请释放磁盘空间后重试",
             Self::Io(_) => "文件系统错误",
-            Self::Database(err) if Self::is_disk_full_sqlite(err) => "磁盘可用空间不足，已暂停写入",
+            Self::Database(err) if Self::is_disk_full_sqlite(err) => {
+                "磁盘可用空间不足，请释放磁盘空间后重试"
+            }
             Self::Database(err) if Self::is_corrupt_sqlite(err) => "会话数据库已损坏或无法读取",
             Self::Database(_) => "会话数据库错误",
         }

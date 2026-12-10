@@ -33,10 +33,10 @@ use crate::{RuntimeError, model::ReconciledTurn};
 pub use self::backup::{
     BACKUP_DIR_NAME, BACKUP_TEMP_PREFIX, DatabaseBackupEntry, DatabaseBackupReason, DiskSpaceProbe,
     MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES, MIGRATION_FREE_SPACE_MARGIN_BYTES,
-    ORPHAN_TEMP_MAX_AGE, RuntimeDiskFullStatus, StorageFailureKind, StorageOpenFailure,
-    SystemDiskSpaceProbe, backups_dir_for_data_dir, check_free_space,
-    create_database_snapshot_from_conn, create_managed_backup_from_conn, database_footprint_bytes,
-    delete_managed_backup, list_managed_backups, prune_backups, required_migration_free_bytes,
+    ORPHAN_TEMP_MAX_AGE, StorageFailureKind, StorageOpenFailure, SystemDiskSpaceProbe,
+    backups_dir_for_data_dir, check_free_space, create_database_snapshot_from_conn,
+    create_managed_backup_from_conn, database_footprint_bytes, delete_managed_backup,
+    list_managed_backups, prune_backups, required_migration_free_bytes,
     resolve_managed_backup_path, sweep_orphan_backup_temps,
 };
 #[allow(dead_code, unused_imports)]

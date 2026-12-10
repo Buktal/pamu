@@ -197,27 +197,6 @@ fn restore_validation_and_cold_replacement_quarantine_original_and_preserve_sett
     drop(reopened);
 }
 
-#[test]
-fn runtime_disk_full_status_broadcasts_and_clears_cleanly() {
-    let dir = tempdir().expect("tempdir");
-    let db_path = dir.path().join("agent.sqlite3");
-    let rt =
-        pamu_agent_runtime::AgentRuntime::open(&db_path, std::iter::empty()).expect("open runtime");
-    let mut rx = rt.subscribe_disk_full();
-    assert!(!rt.disk_full_status().disk_full);
-
-    let err = RuntimeError::Storage(StorageError::DiskFull);
-    assert_eq!(err.code(), CommandFailureCode::DiskFull);
-    assert!(rt.report_disk_full_if_applicable(&err));
-    assert!(rt.disk_full_status().disk_full);
-    let event = rx.try_recv().expect("disk full event broadcast");
-    assert!(event.disk_full);
-
-    let cleared = rt.clear_disk_full_status();
-    assert!(!cleared.disk_full);
-    assert!(!rt.disk_full_status().disk_full);
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_wal_reads_succeed_during_active_write_lock_and_release_frees_windows_handles() {
     let dir = tempdir().expect("tempdir");

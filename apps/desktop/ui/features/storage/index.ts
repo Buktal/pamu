@@ -1,5 +1,5 @@
 /**
- * Public entry point for runtime disk-full banners
+ * Public entry point for owned-data recovery
  * and Settings -> Data & Backup workbench.
  */
 export {
@@ -11,9 +11,4 @@ export {
   PreUninstallCleanupBody,
   PreUninstallCleanupDialog,
 } from "./PreUninstallCleanupDialog";
-export { RuntimeDiskFullBanner } from "./RuntimeDiskFullBanner";
 export { formatStorageBytes } from "./storageUtils";
-export {
-  DISK_FULL_STATUS_QUERY_KEY,
-  useRuntimeDiskFull,
-} from "./useRuntimeDiskFull";

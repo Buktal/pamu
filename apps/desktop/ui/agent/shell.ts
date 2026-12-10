@@ -9,7 +9,6 @@ import { desktopTransport, isDesktopHost } from "./desktop";
 import {
   isDesktopUpdateState,
   isProviderAuthChangedEvent,
-  isRuntimeDiskFullStatus,
   isRuntimeExitSummary,
 } from "./eventGuards";
 import type { WindowDragDropEvent } from "./transport";
@@ -26,7 +25,6 @@ export {
   isDesktopHost,
   isDesktopUpdateState,
   isProviderAuthChangedEvent,
-  isRuntimeDiskFullStatus,
   isRuntimeExitSummary,
 };
 
@@ -72,9 +70,6 @@ export const {
   subscribeExitSettling,
   getPendingExitSummary,
   openUserDataDirectory,
-  getDiskFullStatus,
-  retryDiskSpaceCheck,
-  subscribeDiskFull,
   getLocalStorageOverview,
   createDatabaseBackup,
   exportDatabaseSnapshot,

@@ -33,7 +33,6 @@ import {
   type ProviderAuthChangedEvent,
   type ProviderAuthStatus,
   type ProviderInstallProgressEvent,
-  type RuntimeDiskFullStatus,
   type RuntimeExitSummary,
   type TurnStatus,
   type WorkspaceDirectoriesChangedEvent,
@@ -53,11 +52,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 // Returns whether a payload field is null or a string.
 function isNullableString(field: unknown): boolean {
   return field === null || typeof field === "string";
-}
-
-// Returns whether an optional payload field is undefined, null, or a string.
-function isOptionalNullableString(field: unknown): boolean {
-  return field === undefined || field === null || typeof field === "string";
 }
 
 // Validates a WorkspaceDirectoriesChangedEvent payload delivered across the Tauri host event seam.
@@ -87,27 +81,6 @@ export function isGitChangedEvent(value: unknown): value is GitChangedEvent {
     isNullableString(payload.currentBranch) &&
     typeof payload.detachedHead === "boolean" &&
     typeof payload.revision === "number"
-  );
-}
-
-// Validates a RuntimeDiskFullStatus payload delivered across the Tauri host event seam.
-export function isRuntimeDiskFullStatus(
-  value: unknown,
-): value is RuntimeDiskFullStatus {
-  const payload = asRecord(value);
-  return (
-    payload !== null &&
-    typeof payload.diskFull === "boolean" &&
-    isOptionalNullableString(payload.message) &&
-    (payload.requiredBytes === undefined ||
-      payload.requiredBytes === null ||
-      typeof payload.requiredBytes === "number") &&
-    (payload.availableBytes === undefined ||
-      payload.availableBytes === null ||
-      typeof payload.availableBytes === "number") &&
-    (payload.detectedAtMs === undefined ||
-      payload.detectedAtMs === null ||
-      typeof payload.detectedAtMs === "number")
   );
 }
 

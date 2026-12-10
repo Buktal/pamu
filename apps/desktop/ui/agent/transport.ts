@@ -107,7 +107,6 @@ import type {
   RestoreCheckpointRequest,
   RestoreCheckpointResult,
   RevokeWorkspaceExtensionTrustRequest,
-  RuntimeDiskFullStatus,
   RuntimeExitSummary,
   RuntimeStatusSnapshot,
   SetWorkspaceExtensionOverrideRequest,
@@ -592,11 +591,6 @@ export interface ShellTransport {
 
   getPendingExitSummary(): Promise<RuntimeExitSummary>;
   openUserDataDirectory(): Promise<void>;
-  getDiskFullStatus(): Promise<RuntimeDiskFullStatus>;
-  retryDiskSpaceCheck(): Promise<RuntimeDiskFullStatus>;
-  subscribeDiskFull(
-    onStatus: (status: RuntimeDiskFullStatus) => void,
-  ): Promise<UnlistenFn>;
   getLocalStorageOverview(): Promise<LocalStorageOverview>;
   createDatabaseBackup(): Promise<DatabaseBackupEntry>;
   exportDatabaseSnapshot(): Promise<DataExportResult>;

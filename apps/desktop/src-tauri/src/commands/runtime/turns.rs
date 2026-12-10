@@ -21,23 +21,22 @@ use crate::commands::{HostCommandError, HostResult, MainWindow};
 /// Submits a user prompt or structured `TurnInput` to start a new turn on `thread_id`.
 #[tauri::command]
 pub async fn agent_send(
-    main: MainWindow,
+    _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
     thread_id: Uuid,
     turn_id: Uuid,
     prompt: String,
     input: Option<TurnInput>,
 ) -> HostResult<()> {
-    let app = main.app_handle();
     match input {
         Some(turn_input) => runtime
             .send_turn(thread_id, turn_id, turn_input)
             .await
-            .map_err(|err| HostCommandError::from_runtime_app(app, err)),
+            .map_err(HostCommandError::from),
         None => runtime
             .send(thread_id, turn_id, prompt)
             .await
-            .map_err(|err| HostCommandError::from_runtime_app(app, err)),
+            .map_err(HostCommandError::from),
     }
 }
 
@@ -58,7 +57,7 @@ pub async fn agent_interrupt(
 /// Delivers a user reply to a pending blocking interaction request on `thread_id`.
 #[tauri::command]
 pub async fn agent_respond(
-    main: MainWindow,
+    _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
     thread_id: Uuid,
     request_id: Uuid,
@@ -67,7 +66,7 @@ pub async fn agent_respond(
     runtime
         .respond(thread_id, request_id, reply)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Returns the latest projected snapshot for `thread_id`.

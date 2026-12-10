@@ -20,20 +20,20 @@ pub async fn agent_workspaces(
 /// Canonicalizes and registers a local workspace directory without duplicating physical aliases.
 #[tauri::command]
 pub async fn agent_register_workspace(
-    main: MainWindow,
+    _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
     path: PathBuf,
 ) -> HostResult<Workspace> {
     runtime
         .register_workspace(path)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Relocates a moved workspace directory and updates its bound threads in SQLite.
 #[tauri::command]
 pub async fn agent_relocate_workspace(
-    main: MainWindow,
+    _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
     workspace_id: Uuid,
     path: PathBuf,
@@ -41,7 +41,7 @@ pub async fn agent_relocate_workspace(
     runtime
         .relocate_workspace(workspace_id, path)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Removes an empty workspace from the recent list while refusing workspaces that hold threads.

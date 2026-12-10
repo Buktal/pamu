@@ -105,14 +105,6 @@ impl HostCommandError {
         }
     }
 
-    /// Logs a runtime error and emits a runtime physical disk-full degradation notice when applicable.
-    pub(crate) fn from_runtime_app(app: &AppHandle, error: RuntimeError) -> Self {
-        if let Some(runtime) = app.try_state::<pamu_agent_runtime::AgentRuntime>() {
-            runtime.report_disk_full_if_applicable(&error);
-        }
-        Self::from(error)
-    }
-
     /// Returns the `Pamu 错误编号` recorded in the diagnostic log stream for this failure.
     #[cfg(test)]
     pub(crate) fn error_id(&self) -> Uuid {

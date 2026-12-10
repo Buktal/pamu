@@ -36,10 +36,7 @@ use crate::{
     model::{
         ProviderDescription, ProviderSettings, ReconciledTurn, Thread, ThreadEvent, ThreadSnapshot,
     },
-    storage::{
-        DiskSpaceProbe, HistoryPagePolicy, RuntimeDiskFullStatus, SearchPolicy, StoreHandle,
-        SystemDiskSpaceProbe,
-    },
+    storage::{DiskSpaceProbe, HistoryPagePolicy, SearchPolicy, StoreHandle, SystemDiskSpaceProbe},
     turn::live::StreamingConfig,
     usage::{PricingCatalogService, UsagePolicy},
 };
@@ -70,9 +67,6 @@ use self::{
 /// Per-thread broadcast buffer upper bound for live subscribers.
 /// Slow subscribers that lag beyond this limit must re-fetch a sequenced snapshot.
 pub const SUBSCRIPTION_BUFFER_CAPACITY: usize = 512;
-
-/// Maximum pending physical disk-full updates retained for each subscriber.
-const DISK_FULL_EVENT_CAPACITY: usize = 64;
 
 /// Maximum graceful wait for active provider sessions to settle during runtime shutdown.
 pub const RUNTIME_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(9);
@@ -222,7 +216,6 @@ impl AgentRuntime {
         let attachments = AttachmentManager::for_database(database_path);
         // Perform a non-fatal startup sweep of expired `.part` (>1h) and unclaimed staged (>24h) files.
         let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
-        let (disk_full_events, _) = broadcast::channel(DISK_FULL_EVENT_CAPACITY);
         let data_dir = database_path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -285,8 +278,6 @@ impl AgentRuntime {
             search: options.search,
             attachments: attachments.clone(),
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
-            disk_full_events,
-            last_disk_full: StdRwLock::new(RuntimeDiskFullStatus::default()),
             data_dir: data_dir.to_path_buf(),
             lifecycle_hooks: StdMutex::new(LifecycleHooks::default()),
             state: Mutex::new(State {
@@ -549,49 +540,6 @@ impl AgentRuntime {
         } else {
             thread.execution_root().is_dir()
         };
-    }
-
-    /// Returns the currently observed runtime physical disk-full degradation status.
-    pub fn disk_full_status(&self) -> crate::storage::RuntimeDiskFullStatus {
-        self.inner
-            .last_disk_full
-            .read()
-            .expect("lock poisoned")
-            .clone()
-    }
-
-    /// Subscribes to live runtime physical disk-full status changes (`DISK_FULL_EVENT`).
-    pub fn subscribe_disk_full(
-        &self,
-    ) -> broadcast::Receiver<crate::storage::RuntimeDiskFullStatus> {
-        self.inner.disk_full_events.subscribe()
-    }
-
-    /// Records and broadcasts a physical disk-full degradation notice when `error` indicates `SQLITE_FULL`/`ENOSPC`.
-    pub fn report_disk_full_if_applicable(&self, error: &RuntimeError) -> bool {
-        let is_disk_full = matches!(error, RuntimeError::Storage(err) if err.is_disk_full());
-        if !is_disk_full {
-            return false;
-        }
-        let available = crate::storage::SystemDiskSpaceProbe.available_bytes(&self.inner.data_dir);
-        let status = crate::storage::RuntimeDiskFullStatus {
-            disk_full: true,
-            message: Some("物理磁盘空间不足，已暂停新写入，请释放磁盘空间后重试".into()),
-            required_bytes: None,
-            available_bytes: available,
-            detected_at_ms: Some(crate::support::now_epoch_millis()),
-        };
-        *self.inner.last_disk_full.write().expect("lock poisoned") = status.clone();
-        let _ = self.inner.disk_full_events.send(status);
-        true
-    }
-
-    /// Re-checks disk availability and clears the runtime disk-full degradation state when space is available.
-    pub fn clear_disk_full_status(&self) -> crate::storage::RuntimeDiskFullStatus {
-        let status = crate::storage::RuntimeDiskFullStatus::default();
-        *self.inner.last_disk_full.write().expect("lock poisoned") = status.clone();
-        let _ = self.inner.disk_full_events.send(status.clone());
-        status
     }
 
     /// Creates a verified managed binary snapshot of `agent.sqlite3` inside `<data_dir>/backups/`.

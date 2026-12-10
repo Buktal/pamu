@@ -1,5 +1,5 @@
 /**
- * Bilingual copy for runtime disk-full notices,
+ * Bilingual copy for owned-data recovery,
  * Startup Recovery Mode, and Settings -> Data & Backup workbench.
  * Owned alongside `features/storage` and assembled by `i18n/index.ts`.
  */
@@ -7,17 +7,6 @@ import { defineLocaleBundle } from "@/i18n/bundle";
 
 export const storageLocale = defineLocaleBundle({
   "zh-CN": {
-    diskFull: {
-      bannerTitle: "物理磁盘空间不足 · 已暂停数据库写入",
-      bannerDescription:
-        "检测到物理磁盘已满，新写入已被阻止以保护数据库一致性。请释放磁盘空间，或先导出数据库快照后再重试。",
-      bannerAvailableMeta: "当前可用空间：{{available}}",
-      goToDataBackup: "数据与备份",
-      exportSnapshot: "导出快照",
-      retryCheck: "重新检测",
-      retrying: "检测中…",
-      stillFullNotice: "磁盘可用空间仍不足，请继续释放空间后再试。",
-    },
     startupRecovery: {
       badge: "启动排障模式",
       title: "Pamu 无法打开本地会话数据库",
@@ -161,18 +150,6 @@ export const storageLocale = defineLocaleBundle({
     },
   },
   "en-US": {
-    diskFull: {
-      bannerTitle: "Disk space exhausted · Database writes paused",
-      bannerDescription:
-        "The physical volume is full. New writes are paused to protect database integrity. Free up disk space or export a snapshot, then retry.",
-      bannerAvailableMeta: "Available space: {{available}}",
-      goToDataBackup: "Data & Backup",
-      exportSnapshot: "Export snapshot",
-      retryCheck: "Retry check",
-      retrying: "Checking…",
-      stillFullNotice:
-        "Free disk space is still too low. Free up more space and retry.",
-    },
     startupRecovery: {
       badge: "Startup Recovery Mode",
       title: "Pamu could not open the local session database",

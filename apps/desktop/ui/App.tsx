@@ -22,7 +22,6 @@ import {
   type TitleBarThreadChrome,
   useAppShellStage,
 } from "@/features/shell";
-import { RuntimeDiskFullBanner } from "@/features/storage";
 import { ThreadExportMenu, ThreadView } from "@/features/threads";
 import {
   relocateWorkspaceWithPicker,
@@ -146,7 +145,6 @@ function App() {
         onToggleTerminal={stage.handleToggleTerminal}
         hideWindowControls={stage.showRightSidePane}
       />
-      <RuntimeDiskFullBanner />
       <ShellNoticeBanners />
       <ShellWorkspaceBody
         activeView={stage.activeView}

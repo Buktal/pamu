@@ -97,9 +97,9 @@ use crate::{
         ProviderSwitchPreviewRequest, ThreadContextHandoffRecord, TurnKind,
     },
     storage::{
-        DatabaseBackupEntry, DatabaseBackupReason, RuntimeDiskFullStatus, StorageFailureKind,
-        StorageOpenFailure, ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode,
-        ThreadSearchQuery, ThreadSearchResponse,
+        DatabaseBackupEntry, DatabaseBackupReason, StorageFailureKind, StorageOpenFailure,
+        ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery,
+        ThreadSearchResponse,
     },
     terminal::{
         CreateTerminalInput, TerminalSessionInfo, TerminalShellInfo, TerminalShellSource,
@@ -301,7 +301,6 @@ fn export_secondary_runtime_types(cfg: &Config, names: &mut BTreeSet<String>) {
         RestoreCheckpointResult,
         DatabaseBackupEntry,
         DatabaseBackupReason,
-        RuntimeDiskFullStatus,
         RuntimeExitSummary,
         StorageFailureKind,
         StorageOpenFailure,

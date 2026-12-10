@@ -119,21 +119,6 @@ pub struct StorageOpenFailure {
     pub supported_version: i64,
 }
 
-/// Live runtime physical disk-full degradation state broadcast to the desktop UI.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct RuntimeDiskFullStatus {
-    pub disk_full: bool,
-    pub message: Option<String>,
-    #[ts(type = "number | null")]
-    pub required_bytes: Option<u64>,
-    #[ts(type = "number | null")]
-    pub available_bytes: Option<u64>,
-    #[ts(type = "number | null")]
-    pub detected_at_ms: Option<i64>,
-}
-
 /// Dependency-inverted probe querying available free disk bytes for the volume containing `path`.
 pub trait DiskSpaceProbe: Send + Sync {
     /// Returns available bytes for the current user on the volume containing `path`, or `None` if unavailable.

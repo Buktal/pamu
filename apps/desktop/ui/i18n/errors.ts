@@ -32,7 +32,7 @@ export const errorsLocale = defineLocaleBundle({
       openDocsFailed: "无法在系统浏览器中打开官方文档。",
       withErrorId: "{{message}}\nPamu 错误编号：{{errorId}}",
       codes: {
-        disk_full: "物理磁盘可用空间不足，已暂停新写入，请释放磁盘空间后重试。",
+        disk_full: "物理磁盘可用空间不足，请释放磁盘空间后重试。",
         corrupt_database:
           "会话数据库已损坏或无法读取，请重启进入排障恢复模式或从快照恢复。",
         invalid_backup:
@@ -295,7 +295,7 @@ export const errorsLocale = defineLocaleBundle({
       withErrorId: "{{message}}\nPamu Error ID: {{errorId}}",
       codes: {
         disk_full:
-          "Physical disk space is exhausted. Pamu has paused writes; free up disk space and retry.",
+          "Physical disk space is exhausted. Free up disk space and retry.",
         corrupt_database:
           "The session database is corrupted or unreadable. Restart into Startup Recovery Mode or restore from a snapshot.",
         invalid_backup:

@@ -1,7 +1,7 @@
 //! Complete exit and data-recovery four-class boundary acceptance suite (`normal / interrupted / at_limit / over_limit`)
 //! covering complete exit barrier blockers, pre-migration automatic backups, disk-full refusal,
 //! migration-failure & corrupt-DB recovery, retention bounds (5 / 1 GiB / 24h orphan temps),
-//! Windows-safe storage handle release, and runtime disk-full event broadcasting.
+//! and Windows-safe storage handle release.
 
 use std::{
     fs,
@@ -82,9 +82,9 @@ async fn interrupted_corrupt_and_live_cold_replace_restore_with_handle_release()
 }
 
 /// Verifies retention dual bounds (5 count / byte cap protecting newest 1 and active restore source),
-/// 24-hour orphan temp sweep, invalid snapshot rejection, and runtime disk-full broadcast/clear.
+/// 24-hour orphan temp sweep, and invalid snapshot rejection.
 #[tokio::test]
-async fn retention_bounds_invalid_snapshots_and_disk_full_events() {
+async fn retention_bounds_and_invalid_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let db_path = dir.path().join("agent.sqlite3");
     let runtime = AgentRuntime::open(&db_path, []).unwrap();
@@ -147,16 +147,5 @@ async fn retention_bounds_invalid_snapshots_and_disk_full_events() {
     }
     assert!(validate_restore_snapshot(&future_path).is_err());
 
-    // Runtime DiskFull broadcast & clear.
-    let mut rx = runtime.subscribe_disk_full();
-    assert!(!runtime.disk_full_status().disk_full);
-    assert!(runtime.report_disk_full_if_applicable(&RuntimeError::Storage(StorageError::DiskFull)));
-    let event = rx.recv().await.unwrap();
-    assert!(event.disk_full);
-    assert!(runtime.disk_full_status().disk_full);
-
-    let cleared = runtime.clear_disk_full_status();
-    assert!(!cleared.disk_full);
-    assert!(!runtime.disk_full_status().disk_full);
     let _ = runtime.shutdown().await;
 }

@@ -12,7 +12,7 @@ use crate::commands::{HostCommandError, HostResult, MainWindow};
 /// Phase-1 attachment staging command writing validated inputs into `<data>/attachments/staged/`.
 #[tauri::command]
 pub async fn agent_stage_attachment(
-    main: MainWindow,
+    _main: MainWindow,
     attachments: State<'_, AttachmentService>,
     scope_key: String,
     staging_id: Option<String>,
@@ -21,7 +21,7 @@ pub async fn agent_stage_attachment(
     attachments
         .stage(scope_key, staging_id, input)
         .await
-        .map_err(|err| HostCommandError::from_runtime_app(main.app_handle(), err))
+        .map_err(HostCommandError::from)
 }
 
 /// Cancels an in-flight staging job or deletes an already-staged pending attachment file.
