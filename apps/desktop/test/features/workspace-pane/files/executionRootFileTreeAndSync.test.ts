@@ -85,7 +85,7 @@ describe("ExecutionRoot file tree & external directory sync isolation", () => {
           };
         },
       },
-      onRecheckExecutionRootTabs: (rootKey) => {
+      onRefreshPreviews: (rootKey) => {
         recheckedRoots.push(rootKey);
       },
     });
@@ -116,7 +116,7 @@ describe("ExecutionRoot file tree & external directory sync isolation", () => {
       { workspaceId: "ws-1", worktreePath: null, relativeDir: null },
       { workspaceId: "ws-1", worktreePath: "/wt/a/pamu", relativeDir: null },
     ]);
-    expect(recheckedRoots).toEqual([mainRoot.rootKey, wtRoot.rootKey]);
+    expect(recheckedRoots).toEqual([]);
     expect(
       controller.getState().tree.childrenByDir[""]?.map((e) => e.relativePath),
     ).toEqual(["wt-only.ts"]);

@@ -1,12 +1,12 @@
 /**
  * Complete Files workbench view mounted in the right sibling sheet's `filesSlot`.
- * Combines execution-root path search, virtualized collapsible lazy file tree with unsaved indicators,
- * expanded-directory watching, and persistent per-execution-root multi-tab preview & CodeMirror 6 editing.
+ * Combines execution-root path search, virtualized collapsible lazy file tree,
+ * expanded-directory watching, and persistent per-execution-root multi-tab preview & read-only preview.
  */
 
 import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
 import { FolderOpen, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
@@ -27,10 +27,10 @@ import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { cn } from "@/lib/utils";
 import { useNoticeStore } from "@/state";
 import {
-  getExecutionRootFileEditorSlice,
-  useWorkspaceFileEditorStore,
-  type WorkspaceFileEditorStoreState,
-} from "./file-editor/fileEditorStore";
+  getExecutionRootFilePreviewSlice,
+  useWorkspaceFilePreviewStore,
+  type WorkspaceFilePreviewStoreState,
+} from "./file-preview/filePreviewStore";
 import { WorkspaceFilePreviewPane } from "./file-preview/WorkspaceFilePreviewPane";
 import {
   fileTreeRevealStore,
@@ -44,29 +44,23 @@ import { useWorkspacePathActions } from "./useWorkspacePathActions";
 
 export interface WorkspaceFilesPaneProps {
   executionRoot: ExecutionRootContext | null;
-  editorStore?: UseBoundStore<StoreApi<WorkspaceFileEditorStoreState>>;
+  previewStore?: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
   gitStatusByPath?: ReadonlyMap<string, GitFileStatusKind>;
-  /** Optional interception hook before closing an open (possibly dirty) file tab. */
-  onRequestCloseTab?: (rootKey: string, relativePath: string) => void;
 }
 
-// Mounts the execution-root file explorer + multi-tab preview/editor split inside the right sibling sheet.
+// Mounts the execution-root file explorer + multi-tab preview split inside the right sibling sheet.
 export function WorkspaceFilesPane({
   executionRoot,
-  editorStore = useWorkspaceFileEditorStore,
+  previewStore = useWorkspaceFilePreviewStore,
   gitStatusByPath,
-  onRequestCloseTab,
 }: WorkspaceFilesPaneProps) {
   const { t } = useTranslation();
   const setNoticeMessage = useNoticeStore((state) => state.setNoticeMessage);
   const setErrorMessage = useNoticeStore((state) => state.setErrorMessage);
 
-  const fileTreeCollapsed = editorStore((state) => state.fileTreeCollapsed);
-  const byRoot = editorStore((state) => state.byRoot);
-  const openFileTab = editorStore((state) => state.openFileTab);
-  const setExecutionRootMetadata = editorStore(
-    (state) => state.setExecutionRootMetadata,
-  );
+  const fileTreeCollapsed = previewStore((state) => state.fileTreeCollapsed);
+  const byRoot = previewStore((state) => state.byRoot);
+  const openFileTab = previewStore((state) => state.openFileTab);
 
   const { containerRef, isWideLayout } = useWideSplitPane();
   const pathActions = useWorkspacePathActions({
@@ -75,24 +69,11 @@ export function WorkspaceFilesPane({
     onError: setErrorMessage,
   });
 
-  const editorSlice = getExecutionRootFileEditorSlice(
+  const previewSlice = getExecutionRootFilePreviewSlice(
     byRoot,
     executionRoot?.rootKey ?? null,
   );
-  const hasOpenTabs = editorSlice.tabs.length > 0;
-  const dirtyPaths = useMemo(() => {
-    const set = new Set<string>();
-    for (const tab of editorSlice.tabs) {
-      if (tab.dirty) set.add(tab.relativePath);
-    }
-    return set;
-  }, [editorSlice.tabs]);
-
-  // Keeps execution-root display metadata synced inside the editor store for error sanitization and exit summaries.
-  useEffect(() => {
-    if (!executionRoot) return;
-    setExecutionRootMetadata(executionRoot);
-  }, [executionRoot, setExecutionRootMetadata]);
+  const hasOpenTabs = previewSlice.tabs.length > 0;
 
   // Opens or focuses a clicked file inside the persistent per-execution-root multi-file tab store.
   const handleSelectFile = useCallback(
@@ -114,7 +95,7 @@ export function WorkspaceFilesPane({
 
   const tree = useWorkspaceFileTree({
     executionRoot,
-    editorStore,
+    previewStore,
     onSelectFile: handleSelectFile,
   });
 
@@ -230,14 +211,13 @@ export function WorkspaceFilesPane({
         workspaceName={executionRoot.workspaceName}
         nodes={tree.nodes}
         expandedDirs={tree.state.expandedDirs}
-        selectedPath={editorSlice.activeTabPath ?? tree.state.selectedPath}
+        selectedPath={previewSlice.activeTabPath ?? tree.state.selectedPath}
         highlightedPath={tree.state.highlightedPath}
         revealTarget={tree.revealTarget}
         rootLoading={tree.rootLoading}
         rootError={tree.rootError}
         rootTruncated={tree.rootTruncated}
         gitStatusByPath={gitStatusByPath}
-        dirtyPaths={dirtyPaths}
         onExpandedDirsChange={tree.setExpandedDirs}
         onToggleDirectory={tree.toggleDirectory}
         onSelectFile={handleSelectFile}
@@ -255,8 +235,7 @@ export function WorkspaceFilesPane({
   const previewSection = (
     <WorkspaceFilePreviewPane
       executionRoot={executionRoot}
-      editorStore={editorStore}
-      onRequestCloseTab={onRequestCloseTab}
+      previewStore={previewStore}
       onNotice={setNoticeMessage}
       onError={setErrorMessage}
     />

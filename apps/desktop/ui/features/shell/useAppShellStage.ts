@@ -15,10 +15,7 @@ import {
 } from "@/features/providers";
 import { useTerminalStore } from "@/features/terminal";
 import { useStartupUpdateCheck, useUpdaterStore } from "@/features/updater";
-import {
-  useUnsavedBuffersHostSync,
-  useWorkspaceFileExternalSync,
-} from "@/features/workspace-pane";
+import { useWorkspaceFileExternalSync } from "@/features/workspace-pane";
 import {
   useActiveThread,
   useActiveWorkspaceSync,
@@ -188,7 +185,6 @@ export function useAppShellStage() {
   });
   const { gitStatusByPath } = useWorkspaceGitSync(activeExecutionRoot);
   useStartupUpdateCheck({ hydrated, autoCheckUpdates, updaterStatus });
-  useUnsavedBuffersHostSync();
   useWorkspaceFileExternalSync(activeExecutionRoot);
 
   return {

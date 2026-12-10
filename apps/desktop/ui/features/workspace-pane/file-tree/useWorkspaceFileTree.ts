@@ -7,13 +7,14 @@ import { useEffect, useMemo, useRef } from "react";
 import { type StoreApi, type UseBoundStore, useStore } from "zustand";
 import type { ExecutionRootTarget } from "@/lib/executionRoot";
 import {
-  useWorkspaceFileEditorStore,
-  type WorkspaceFileEditorStoreState,
-} from "../file-editor/fileEditorStore";
+  useWorkspaceFilePreviewStore,
+  type WorkspaceFilePreviewStoreState,
+} from "../file-preview/filePreviewStore";
 import {
-  notifyFileTreeExpandedDirsChanged,
-  registerActiveFileTreeSyncBridge,
-} from "../unsaved-guard/fileExternalSync";
+  bindWorkspaceFileTree,
+  setWorkspaceFileTreeExpandedDirs,
+  workspaceFileSyncStore,
+} from "../file-preview/workspaceFileSync";
 import {
   buildTreeNodes,
   type WorkspaceFileTreeNode,
@@ -45,15 +46,15 @@ export interface UseWorkspaceFileTreeResult {
 export function useWorkspaceFileTree(params: {
   executionRoot: Pick<
     ExecutionRootTarget,
-    "workspaceId" | "worktreePath" | "rootKey"
+    "workspaceId" | "worktreePath" | "rootKey" | "executionRootKey"
   > | null;
-  editorStore?: UseBoundStore<StoreApi<WorkspaceFileEditorStoreState>>;
+  previewStore?: UseBoundStore<StoreApi<WorkspaceFilePreviewStoreState>>;
   onSelectFile?: (relativePath: string) => void;
   onFilesRefreshed?: () => void;
 }): UseWorkspaceFileTreeResult {
   const {
     executionRoot,
-    editorStore = useWorkspaceFileEditorStore,
+    previewStore = useWorkspaceFilePreviewStore,
     onSelectFile,
     onFilesRefreshed,
   } = params;
@@ -62,16 +63,6 @@ export function useWorkspaceFileTree(params: {
   const rootKey = executionRoot?.rootKey ?? null;
 
   const callbacksRef = useRef<WorkspaceFileTreeControllerCallbacks>({});
-  callbacksRef.current = {
-    onSelectFile,
-    onFilesRefreshed,
-    onRecheckExecutionRootTabs: (targetRootKey) =>
-      editorStore.getState().recheckExecutionRootTabsFromDisk(targetRootKey),
-    onExpandedDirsChanged: (targetRootKey) => {
-      notifyFileTreeExpandedDirsChanged(targetRootKey);
-    },
-  };
-
   const controllerRef = useRef<WorkspaceFileTreeController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = createWorkspaceFileTreeController({
@@ -80,6 +71,18 @@ export function useWorkspaceFileTree(params: {
     });
   }
   const controller = controllerRef.current;
+  callbacksRef.current = {
+    onSelectFile,
+    onFilesRefreshed,
+    onRefreshPreviews: (targetRootKey) =>
+      previewStore.getState().refreshExecutionRoot(targetRootKey),
+    onExpandedDirsChanged: (targetRootKey) => {
+      setWorkspaceFileTreeExpandedDirs(
+        targetRootKey,
+        controller.getState().tree.expandedDirs,
+      );
+    },
+  };
 
   const state = useStore(controller, (snapshot) => snapshot.tree);
   const isRefreshing = useStore(
@@ -107,17 +110,29 @@ export function useWorkspaceFileTree(params: {
 
   // Bridges mounted tree state into the shell-level external sync controller without clearing open-tab watches on unmount.
   useEffect(() => {
-    if (!rootKey) return;
-    return registerActiveFileTreeSyncBridge(rootKey, {
-      getExpandedDirs: () => controller.getState().tree.expandedDirs,
-      onWatchDirsChanged: (changedDirs) => {
-        void controller.getState().handleWatchDirsChanged(changedDirs);
-      },
-      onFullExternalSignal: () => {
-        void controller.getState().handleFullExternalSignal();
-      },
+    if (!executionRoot) return;
+    const unbind = bindWorkspaceFileTree(
+      executionRoot.rootKey,
+      executionRoot.executionRootKey,
+      controller.getState().tree.expandedDirs,
+    );
+    const unsubscribe = workspaceFileSyncStore.subscribe((state, previous) => {
+      if (
+        state.refresh === previous.refresh ||
+        state.refresh?.rootKey !== rootKey
+      )
+        return;
+      if (state.refresh.relativeDirs)
+        void controller
+          .getState()
+          .handleWatchDirsChanged(state.refresh.relativeDirs);
+      else void controller.getState().handleFullExternalSignal();
     });
-  }, [controller, rootKey]);
+    return () => {
+      unsubscribe();
+      unbind();
+    };
+  }, [controller, rootKey, executionRoot]);
 
   const nodes = useMemo(() => buildTreeNodes(state), [state]);
   const actions = controller.getState();

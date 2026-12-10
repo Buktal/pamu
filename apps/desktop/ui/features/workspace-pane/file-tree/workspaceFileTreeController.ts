@@ -40,7 +40,7 @@ export interface WorkspaceFileTreeTransport {
 export interface WorkspaceFileTreeControllerCallbacks {
   onSelectFile?: (relativePath: string) => void;
   onFilesRefreshed?: () => void;
-  onRecheckExecutionRootTabs?: (rootKey: string) => Promise<void> | void;
+  onRefreshPreviews?: (rootKey: string) => Promise<void> | void;
   onExpandedDirsChanged?: (rootKey: string) => void;
 }
 
@@ -266,12 +266,7 @@ export function createWorkspaceFileTreeController(
           force: true,
           expectedGeneration: gen,
         });
-        const tabRecheck = Promise.resolve(
-          resolveCallbacks().onRecheckExecutionRootTabs?.(
-            executionRoot.rootKey,
-          ),
-        ).catch(() => {});
-        await Promise.all([rootLoad, tabRecheck]);
+        await rootLoad;
       },
 
       loadDirectory,
@@ -289,7 +284,7 @@ export function createWorkspaceFileTreeController(
         await refreshDirectories(targets, false);
         if (rootKey) {
           await Promise.resolve(
-            resolveCallbacks().onRecheckExecutionRootTabs?.(rootKey),
+            resolveCallbacks().onRefreshPreviews?.(rootKey),
           ).catch(() => {});
         }
       },

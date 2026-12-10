@@ -1,6 +1,6 @@
 /**
  * Public entry point for the right sibling workspace side-pane shell (Files & Changes tabs),
- * multi-file tab editor store, external synchronization, and unsaved-buffer guards.
+ * bounded read-only file tabs, external synchronization, and workspace actions.
  */
 export {
   GitChangeList,
@@ -27,6 +27,13 @@ export {
   type WorkspaceFileTabState,
 } from "./file-editor";
 export {
+  createWorkspaceFilePreviewStore,
+  getExecutionRootFilePreviewSlice,
+  useWorkspaceFilePreviewStore,
+  type WorkspaceFilePreviewStoreState,
+} from "./file-preview/filePreviewStore";
+export { useWorkspaceFileExternalSync } from "./file-preview/workspaceFileSync";
+export {
   createWorkspaceFileTreeController,
   type GitFileStatusKind,
   type WorkspaceFileTreeController,
@@ -45,7 +52,6 @@ export {
   type UnsavedGuardStoreState,
   useUnsavedBuffersHostSync,
   useUnsavedGuardStore,
-  useWorkspaceFileExternalSync,
 } from "./unsaved-guard";
 export {
   WorkspaceFilesPane,

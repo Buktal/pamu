@@ -1,90 +1,18 @@
-/**
- * Compact horizontal multi-file tab strip built on `ClosableTabs` at the top of the workspace file preview/editor pane.
- * Displays file icons, basenames, unsaved dirty dots, conflict/missing/error status markers, and sibling
- * accessible close controls with roving keyboard tab navigation.
- */
-import { AlertCircle, AlertTriangle } from "lucide-react";
+/** Compact keyboard-navigable read-only file tabs with independent close actions. */
+import { AlertCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { extractPathBasename } from "@/features/workspaces";
-import type { WorkspaceFileTabState } from "../file-editor/fileEditorModel";
+import type { WorkspaceFilePreviewTab } from "./filePreviewStore";
 
 export interface WorkspaceFileTabBarProps {
-  tabs: readonly WorkspaceFileTabState[];
+  tabs: readonly WorkspaceFilePreviewTab[];
   activeTabPath: string | null;
   onSelectTab: (relativePath: string) => void;
   onCloseTab: (relativePath: string) => void;
 }
 
-// Renders one keyboard-navigable file tab item alongside a sibling close button.
-function WorkspaceFileTabItem({
-  tab,
-  selected,
-  onClose,
-}: {
-  tab: WorkspaceFileTabState;
-  selected: boolean;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const name = extractPathBasename(tab.relativePath);
-  const { editState } = tab;
-
-  return (
-    <ClosableTabItem
-      value={tab.relativePath}
-      selected={selected}
-      title={tab.relativePath}
-      tabTestId={`file-tab-${tab.relativePath}`}
-      closeTestId={`file-tab-close-${tab.relativePath}`}
-      closeAriaLabel={t("files.closeFileTab", { name })}
-      onClose={onClose}
-      className="max-w-48"
-    >
-      <WorkspaceFileIcon
-        name={name}
-        kind="file"
-        className="size-3.5 shrink-0"
-      />
-      <span className="truncate">{name}</span>
-      {editState.kind === "save_error" && (
-        <AlertCircle
-          aria-label={t("files.tabSaveErrorIndicator")}
-          data-testid="file-tab-error-indicator"
-          className="size-3 shrink-0 text-destructive"
-        />
-      )}
-      {editState.kind === "conflict" && (
-        <AlertTriangle
-          aria-label={t("files.tabConflictIndicator")}
-          data-testid="file-tab-conflict-indicator"
-          className="size-3 shrink-0 text-warning"
-        />
-      )}
-      {editState.kind === "missing" && (
-        <AlertTriangle
-          aria-label={t("files.tabMissingIndicator")}
-          data-testid="file-tab-missing-indicator"
-          className="size-3 shrink-0 text-warning"
-        />
-      )}
-      {tab.dirty && (
-        <>
-          <span
-            aria-hidden="true"
-            title={t("files.tabUnsavedIndicator")}
-            data-testid="file-tab-dirty-dot"
-            className="size-1.5 shrink-0 rounded-full bg-info"
-          />
-          <span className="sr-only">{t("files.tabUnsavedIndicator")}</span>
-        </>
-      )}
-    </ClosableTabItem>
-  );
-}
-
-// Horizontal scrollable strip listing all currently open workspace file tabs.
+// Renders a scrollable tab strip with roving keyboard navigation and read-error indicators.
 export function WorkspaceFileTabBar({
   tabs,
   activeTabPath,
@@ -92,11 +20,7 @@ export function WorkspaceFileTabBar({
   onCloseTab,
 }: WorkspaceFileTabBarProps) {
   const { t } = useTranslation();
-
-  if (tabs.length === 0) {
-    return null;
-  }
-
+  if (tabs.length === 0) return null;
   return (
     <div
       data-testid="workspace-file-tab-bar"
@@ -109,14 +33,37 @@ export function WorkspaceFileTabBar({
         className="flex-1"
         listClassName="w-full overflow-x-auto"
       >
-        {tabs.map((tab) => (
-          <WorkspaceFileTabItem
-            key={tab.relativePath}
-            tab={tab}
-            selected={tab.relativePath === activeTabPath}
-            onClose={() => onCloseTab(tab.relativePath)}
-          />
-        ))}
+        {tabs.map((tab) => {
+          const segments = tab.relativePath.split("/");
+          const name = segments[segments.length - 1];
+          return (
+            <ClosableTabItem
+              key={tab.relativePath}
+              value={tab.relativePath}
+              selected={tab.relativePath === activeTabPath}
+              title={tab.relativePath}
+              tabTestId={`file-tab-${tab.relativePath}`}
+              closeTestId={`file-tab-close-${tab.relativePath}`}
+              closeAriaLabel={t("files.closeFileTab", { name })}
+              onClose={() => onCloseTab(tab.relativePath)}
+              className="max-w-48"
+            >
+              <WorkspaceFileIcon
+                name={name}
+                kind="file"
+                className="size-3.5 shrink-0"
+              />
+              <span className="truncate">{name}</span>
+              {tab.status.kind === "error" && (
+                <AlertCircle
+                  aria-label={t("files.previewErrorTitle")}
+                  data-testid="file-tab-error-indicator"
+                  className="size-3 shrink-0 text-destructive"
+                />
+              )}
+            </ClosableTabItem>
+          );
+        })}
       </ClosableTabs>
     </div>
   );

@@ -88,7 +88,7 @@ describe("workspaceFileTreeController — headless directory-loading state machi
 
     const controller = createWorkspaceFileTreeController({
       transport,
-      onRecheckExecutionRootTabs: (rootKey) => {
+      onRefreshPreviews: (rootKey) => {
         rechecked.push(rootKey);
       },
     });
@@ -104,7 +104,7 @@ describe("workspaceFileTreeController — headless directory-loading state machi
     expect(controller.getState().tree.childrenByDir[""]?.[0]?.name).toBe(
       "README.md",
     );
-    expect(rechecked).toEqual([root1.rootKey, root2.rootKey]);
+    expect(rechecked).toEqual([]);
 
     // Late resolve and late rejection from ws-1 MUST be discarded completely.
     ws1Root.resolve(makeListing("", [makeEntry("stale.ts", "file")]));
@@ -323,7 +323,7 @@ describe("workspaceFileTreeController — headless directory-loading state machi
       onFilesRefreshed: () => {
         filesRefreshedCount += 1;
       },
-      onRecheckExecutionRootTabs: (rootKey) => {
+      onRefreshPreviews: (rootKey) => {
         recheckedWorkspaces.push(rootKey);
       },
       onExpandedDirsChanged: (rootKey) => {
@@ -373,7 +373,7 @@ describe("workspaceFileTreeController — headless directory-loading state machi
     expect(observedRefreshing).toContain(true);
     expect(controller.getState().isRefreshing).toBe(false);
     expect(filesRefreshedCount).toBe(2);
-    expect(recheckedWorkspaces).toEqual([root1.rootKey, root1.rootKey]);
+    expect(recheckedWorkspaces).toEqual([root1.rootKey]);
 
     // `dispose()` cancels any subsequent in-flight response.
     const afterDispose = createDeferred<WorkspaceDirectoryListing>();

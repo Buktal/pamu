@@ -65,7 +65,6 @@ export interface WorkspaceFileTreeProps {
   rootError: string | null;
   rootTruncated: boolean;
   gitStatusByPath?: ReadonlyMap<string, GitFileStatusKind>;
-  dirtyPaths?: ReadonlySet<string>;
   onExpandedDirsChange: (next: Set<string>) => void;
   onToggleDirectory: (relativeDir: string) => void;
   onSelectFile: (relativePath: string) => void;
@@ -100,7 +99,6 @@ export function WorkspaceFileTree({
   rootError,
   rootTruncated,
   gitStatusByPath,
-  dirtyPaths,
   onExpandedDirsChange,
   onToggleDirectory,
   onSelectFile,
@@ -179,7 +177,6 @@ export function WorkspaceFileTree({
       });
       const badgeLetter = gitStatusBadgeLetter(gitStatus);
       const isHighlighted = highlightedPath === node.id;
-      const isDirty = !isDir && Boolean(dirtyPaths?.has(node.id));
 
       return (
         <TreeItem
@@ -306,20 +303,6 @@ export function WorkspaceFileTree({
                         {badgeLetter}
                       </span>
                     )}
-
-                    {isDirty && (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          title={t("files.tabUnsavedIndicator")}
-                          data-testid={`file-tree-dirty-dot-${node.id}`}
-                          className="ml-1.5 size-1.5 shrink-0 rounded-full bg-info"
-                        />
-                        <span className="sr-only">
-                          {t("files.tabUnsavedIndicator")}
-                        </span>
-                      </>
-                    )}
                   </ContextMenuTrigger>
 
                   <AppContextMenuContent className="w-52">
@@ -370,7 +353,6 @@ export function WorkspaceFileTree({
       );
     },
     [
-      dirtyPaths,
       gitStatusByPath,
       highlightedPath,
       onCopyAbsolutePath,

@@ -22,7 +22,6 @@ import {
   useTerminalStore,
 } from "@/features/terminal";
 import {
-  useUnsavedGuardStore,
   WorkspaceChangesPane,
   WorkspaceFilesPane,
   WorkspaceSidePane,
@@ -165,9 +164,6 @@ export function ShellHorizontalCanvas({
   const { t } = useTranslation();
   const sidePaneSize = useLayoutStore((state) => state.sidePaneSize);
   const setSidePaneSize = useLayoutStore((state) => state.setSidePaneSize);
-  const requestCloseFileTab = useUnsavedGuardStore(
-    (state) => state.requestCloseTab,
-  );
 
   if (!showRightSidePane) {
     return mainSheet;
@@ -218,7 +214,6 @@ export function ShellHorizontalCanvas({
               <WorkspaceFilesPane
                 executionRoot={activeExecutionRoot}
                 gitStatusByPath={gitStatusByPath}
-                onRequestCloseTab={requestCloseFileTab}
               />
             }
             changesSlot={
