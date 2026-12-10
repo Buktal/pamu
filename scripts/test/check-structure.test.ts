@@ -229,11 +229,6 @@ describe("check-structure.mjs", () => {
     writeFixture(root, "apps/desktop/test/demo.test.ts", oversized);
     writeFixture(root, "scripts/test/demo.test.ts", oversized);
     writeFixture(root, "packages/contracts/index.ts", oversized);
-    writeFixture(
-      root,
-      "apps/desktop/src-tauri/installer/windows/write-theme.mjs",
-      oversized,
-    );
     writeFixture(root, "core/runtime/src/tests.rs", oversized);
     writeFixture(root, "core/runtime/tests/integration.rs", oversized);
     writeFixture(root, "core/adapters/acp/tests/fixtures/replay.ts", oversized);

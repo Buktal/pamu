@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "identifier": "win.buktal.pamu",
   "build": {
+    "removeUnusedCommands": true,
     "beforeDevCommand": {
       "cwd": "../../..",
       "script": "bun run build:claude && bun run dev"

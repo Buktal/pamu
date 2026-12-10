@@ -313,9 +313,7 @@ mod diagnostics_bundle_tests {
 mod nsis_hooks_tests {
     use std::{fs, path::PathBuf};
 
-    /// Verifies Tauri v2 official NSIS hooks are wired via the active Windows config chain
-    /// (`tauri.windows.conf.json` -> `installer/windows/setup.nsh` -> `windows/hooks.nsi`) and enforce
-    /// ADR 0017 separation, upgrade-safe `$UpdateMode <> 1` gating, and Managed Worktrees preservation.
+    /// Verifies official NSIS configuration preserves installation separation and data ownership.
     #[test]
     fn windows_nsis_hooks_enforce_separation_and_ownership_invariants() {
         let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -328,25 +326,18 @@ mod nsis_hooks_tests {
 
         let win_conf_raw = fs::read_to_string(crate_dir.join("tauri.windows.conf.json")).unwrap();
         let win_conf: serde_json::Value = serde_json::from_str(&win_conf_raw).unwrap();
+        assert!(base_conf["bundle"]["windows"]["nsis"]["template"].is_null());
+        assert!(win_conf["bundle"]["windows"]["nsis"]["template"].is_null());
         let hook_path = win_conf["bundle"]["windows"]["nsis"]["installerHooks"]
             .as_str()
             .expect("tauri.windows.conf.json must configure bundle.windows.nsis.installerHooks");
-        assert_eq!(hook_path, "installer/windows/setup.nsh");
-
-        let setup_nsh = fs::read_to_string(crate_dir.join(hook_path)).unwrap();
-        assert!(
-            setup_nsh
-                .contains(r#"!include /CHARSET=UTF8 "${__FILEDIR__}\..\..\windows\hooks.nsi""#),
-            "installer/windows/setup.nsh must include windows/hooks.nsi"
-        );
-
-        let hooks = fs::read_to_string(crate_dir.join("windows/hooks.nsi")).unwrap();
+        assert_eq!(hook_path, "windows/hooks.nsi");
+        let hooks = fs::read_to_string(crate_dir.join(hook_path)).unwrap();
         assert!(hooks.contains("Var PamuShouldCleanData"));
         assert!(hooks.contains("!macro PAMU_REJECT_DIR_OVERLAP"));
         assert!(hooks.contains("!macro NSIS_HOOK_PREINSTALL"));
         assert!(hooks.contains("!macro NSIS_HOOK_PREUNINSTALL"));
         assert!(hooks.contains("!macro NSIS_HOOK_POSTUNINSTALL"));
-        assert!(hooks.contains("${GetOptions} $CMDLINE \"/R\""));
         assert!(hooks.contains("$DeleteAppDataCheckboxState = 1"));
         assert!(hooks.contains("StrCpy $DeleteAppDataCheckboxState 0"));
         assert!(hooks.contains("$UpdateMode <> 1"));

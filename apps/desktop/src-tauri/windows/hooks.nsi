@@ -1,5 +1,5 @@
-; Pamu Windows NSIS official Tauri v2 installer hooks (ADR 0017).
-; Wired via `installer/windows/setup.nsh` (referenced by `bundle.windows.nsis.installerHooks` in `tauri.windows.conf.json`).
+; Pamu ownership hooks for the official Tauri v2 NSIS installer.
+; Referenced directly by `bundle.windows.nsis.installerHooks` in `tauri.windows.conf.json`.
 ;
 ; Guarantees:
 ; 1. NSIS_HOOK_PREINSTALL blocks installation if `$INSTDIR` overlaps Pamu's user data directory
@@ -7,7 +7,7 @@
 ;    (exact match, child directory, or parent directory such as `$APPDATA`) with strict `\` path
 ;    boundary checks so sibling names like `win.buktal.pamu-custom` are not falsely rejected.
 ; 2. NSIS_HOOK_PREUNINSTALL records whether app-data cleanup was requested via the interactive
-;    checkbox (`$DeleteAppDataCheckboxState = 1`) or silent `/R` (when `$UpdateMode <> 1`) into
+;    checkbox or official `/DELETEAPPDATA` state (`$DeleteAppDataCheckboxState = 1`, when `$UpdateMode <> 1`) into
 ;    `$PamuShouldCleanData`, then resets `$DeleteAppDataCheckboxState` to `0` so Tauri's built-in
 ;    `RmDir /r "$APPDATA\${BUNDLEID}"` never blindly destroys Managed Worktrees (`worktrees\`).
 ; 3. NSIS_HOOK_POSTUNINSTALL runs AFTER Tauri's `CheckIfAppIsRunning` has closed any running
@@ -53,22 +53,11 @@ Var PamuShouldCleanData
 !macro NSIS_HOOK_PREUNINSTALL
   StrCpy $PamuShouldCleanData 0
 
-  ; Capture explicit interactive checkbox or silent `/R` cleanup intent (never during upgrades).
+  ; Consume the official checkbox state, including `/DELETEAPPDATA`, only outside upgrades.
   ${If} $UpdateMode <> 1
-    ${If} $DeleteAppDataCheckboxState = 1
-      StrCpy $PamuShouldCleanData 1
-    ${Else}
-      ClearErrors
-      ${GetOptions} $CMDLINE "/R" $R1
-      ${IfNot} ${Errors}
-        StrCpy $PamuShouldCleanData 1
-      ${EndIf}
-    ${EndIf}
-  ${EndIf}
-
-  ; Bypass Tauri's built-in `RmDir /r "$APPDATA\${BUNDLEID}"` so `worktrees\` is never wiped;
-  ; surgical cleanup runs in `NSIS_HOOK_POSTUNINSTALL` after `CheckIfAppIsRunning` closes Pamu.
-  ${If} $PamuShouldCleanData = 1
+  ${AndIf} $DeleteAppDataCheckboxState = 1
+    StrCpy $PamuShouldCleanData 1
+    ; Defer owned-data cleanup until after Pamu closes, preserving managed Worktrees.
     StrCpy $DeleteAppDataCheckboxState 0
   ${EndIf}
 !macroend
