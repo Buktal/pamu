@@ -20,7 +20,10 @@ use crate::{
     workspace::{ResolvedExecutionRoot, normalize_identity_key},
 };
 
-use super::{WorkspaceDirectoriesChangedEvent, validate::resolve_workspace_directory_path};
+use super::{
+    WorkspaceDirectoriesChangedEvent,
+    validate::{is_git_metadata_name, resolve_workspace_directory_path},
+};
 
 /// Maximum number of requested non-recursive directory watches.
 pub const MAX_WATCHED_DIRS: usize = 64;
@@ -40,10 +43,14 @@ struct PendingDirectories {
 }
 
 impl PendingDirectories {
-    /// Records changes affecting a watched directory or one of its direct children.
+    /// Records changes affecting a watched directory or one of its direct children,
+    /// ignoring `.git` metadata and `*.lock` noise paths.
     fn observe(&mut self, event: &Event) -> bool {
         let was_pending = self.started.is_some();
         for path in &event.paths {
+            if is_ignored_watch_event_path(path) {
+                continue;
+            }
             for candidate in std::iter::once(path.as_path()).chain(path.parent()) {
                 if let Some(relative_dir) = self.watched.get(&watch_key(candidate)) {
                     self.dirty.insert(relative_dir.clone());
@@ -255,6 +262,22 @@ fn resolve_watch_paths(
         }
     }
     Ok(paths)
+}
+
+/// Returns whether a native watcher event path targets `.git` metadata or a transient `.lock` file.
+fn is_ignored_watch_event_path(path: &Path) -> bool {
+    if path.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::Normal(part)
+                if part.to_str().is_some_and(is_git_metadata_name)
+        )
+    }) {
+        return true;
+    }
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".lock"))
 }
 
 /// Normalizes canonical native paths for lookup without additional filesystem I/O.

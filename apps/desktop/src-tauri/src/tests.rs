@@ -357,6 +357,7 @@ mod nsis_hooks_tests {
         assert!(hooks.contains("StrCpy $DeleteAppDataCheckboxState 0"));
         assert!(hooks.contains("$UpdateMode <> 1"));
         assert!(hooks.contains("$APPDATA\\win.buktal.pamu"));
+        assert!(hooks.contains("RMDir /r \"$APPDATA\\win.buktal.pamu\\providers\""));
         assert!(hooks.contains("$LOCALAPPDATA\\win.buktal.pamu"));
         // Must NEVER blindly recursively wipe the entire AppData root (which would destroy `worktrees\`).
         assert!(!hooks.contains("RMDir /r \"$APPDATA\\win.buktal.pamu\""));

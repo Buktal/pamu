@@ -150,3 +150,44 @@ async fn switching_roots_releases_previous_native_watches() {
         .await
         .unwrap();
 }
+
+/// Verifies `.git` metadata and transient `.lock` writes do not spuriously refresh watched roots.
+#[tokio::test]
+async fn git_metadata_and_lock_files_are_ignored_on_watched_root() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::create_dir(directory.path().join(".git")).unwrap();
+    let workspace_id = Uuid::new_v4();
+    let files = WorkspaceFilesService::new(WorkspaceRoots::in_memory([(
+        workspace_id,
+        directory.path().to_path_buf(),
+    )]));
+    let mut events = files.subscribe_directories_changed();
+    files
+        .watch_execution_root_directories(
+            Some(ExecutionRoot::new(workspace_id, None)),
+            vec![String::new()],
+        )
+        .await
+        .unwrap();
+
+    fs::write(directory.path().join(".git/index.lock"), "lock").unwrap();
+    fs::write(directory.path().join("temp.lock"), "lock").unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), events.recv())
+            .await
+            .is_err(),
+        "transient .git and .lock writes must not trigger directory refresh events"
+    );
+
+    fs::write(directory.path().join("visible.txt"), "ok").unwrap();
+    let event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.workspace_id, workspace_id);
+    assert_eq!(event.relative_dirs, vec![""]);
+    files
+        .watch_execution_root_directories(None, Vec::new())
+        .await
+        .unwrap();
+}

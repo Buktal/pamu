@@ -12,7 +12,7 @@
 ;    `RmDir /r "$APPDATA\${BUNDLEID}"` never blindly destroys Managed Worktrees (`worktrees\`).
 ; 3. NSIS_HOOK_POSTUNINSTALL runs AFTER Tauri's `CheckIfAppIsRunning` has closed any running
 ;    `pamu.exe` (releasing SQLite/file locks) and removes ONLY Pamu-owned database, backup,
-;    attachment, cache, log, secret, and WebView2 entries while preserving `worktrees\` and never
+;    attachment, cache, log, provider-profile, secret, and WebView2 entries while preserving `worktrees\` and never
 ;    touching external workspaces, CLI binaries, or external credentials (`~/.claude`, `~/.codex`).
 
 Var PamuShouldCleanData
@@ -86,6 +86,7 @@ Var PamuShouldCleanData
     RMDir /r "$APPDATA\win.buktal.pamu\attachments"
     RMDir /r "$APPDATA\win.buktal.pamu\cache"
     RMDir /r "$APPDATA\win.buktal.pamu\logs"
+    RMDir /r "$APPDATA\win.buktal.pamu\providers"
     Delete "$APPDATA\win.buktal.pamu\secrets.enc"
     ; Remove top directory only if completely empty (keeps `worktrees\` intact if present).
     RMDir "$APPDATA\win.buktal.pamu"
