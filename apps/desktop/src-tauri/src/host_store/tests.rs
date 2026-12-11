@@ -548,6 +548,56 @@ mod settings_tests {
         // Default root + 16 historical roots = 17 distinct roots.
         assert_eq!(union.len(), 17);
     }
+
+    /// Rejects serialized settings updates exceeding `MAX_SETTINGS_BYTES` before writing disk.
+    #[test]
+    fn rejects_serialized_settings_exceeding_one_mib_without_corrupting_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+        store
+            .update(|settings| {
+                settings.theme = ThemePreference::Dark;
+            })
+            .unwrap();
+        let before = fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
+
+        let err = store
+            .update(|settings| {
+                // Create 50 valid ACP instances with large argument lists to exceed 1 MiB JSON.
+                let arg = "x".repeat(25_000);
+                for index in 0..50 {
+                    let id = format!("acp-big-{index}");
+                    settings.provider_instances.insert(
+                        id.clone(),
+                        ProviderInstanceConfig {
+                            id,
+                            driver: ProviderDriverKind::Acp,
+                            display_name: format!("ACP {index}"),
+                            accent_color: None,
+                            enabled: true,
+                            builtin_default: false,
+                            environment: Vec::new(),
+                            config: ProviderDriverConfig::Acp(AcpInstanceConfig {
+                                source: AcpSourceKind::Local,
+                                command_path: Some("/usr/local/bin/acp".into()),
+                                command_args: vec![arg.clone()],
+                                ..AcpInstanceConfig::default()
+                            }),
+                            last_permission_mode: None,
+                            last_model_id: None,
+                            last_reasoning_effort: None,
+                        },
+                    );
+                }
+            })
+            .unwrap_err();
+        assert_eq!(err, SettingsError::InvalidSettings);
+        assert_eq!(
+            fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap(),
+            before
+        );
+        assert_eq!(store.current().theme, ThemePreference::Dark);
+    }
 }
 
 mod secrets_tests {

@@ -438,6 +438,9 @@ fn write_atomic(path: &Path, settings: &DesktopSettings) -> Result<(), SettingsE
     let mut payload = serde_json::to_vec_pretty(settings)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     payload.push(b'\n');
+    if payload.len() as u64 > MAX_SETTINGS_BYTES {
+        return Err(SettingsError::InvalidSettings);
+    }
 
     let temp_path = path.with_file_name(format!(
         "{SETTINGS_FILE_NAME}.{}.tmp",
