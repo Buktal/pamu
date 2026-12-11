@@ -418,7 +418,7 @@ impl Store {
 
         Ok(raw_turns
             .into_iter()
-            .map(|(rowid, mut turn)| {
+            .map(|(ordinal, mut turn)| {
                 let checkpoint = checkpoints_by_turn.remove(&turn.id).map(Box::new);
                 if let Some(live) = live_turn
                     && live.id == turn.id
@@ -427,12 +427,12 @@ impl Store {
                     if live_clone.checkpoint.is_none() {
                         live_clone.checkpoint = checkpoint;
                     }
-                    return (rowid, live_clone);
+                    return (ordinal, live_clone);
                 }
                 let items = items_by_turn.remove(&turn.id).unwrap_or_default();
                 hydrate_turn_items(&mut turn, items);
                 turn.checkpoint = checkpoint;
-                (rowid, turn)
+                (ordinal, turn)
             })
             .collect())
     }
@@ -575,7 +575,7 @@ fn select_bounded_turns(
     let mut selected = Vec::with_capacity(total_candidates.min(max_turns));
     let mut used_bytes = 0usize;
 
-    for (rowid, turn) in candidates {
+    for (ordinal, turn) in candidates {
         if !selected.is_empty() && selected.len() >= max_turns {
             break;
         }
@@ -585,7 +585,7 @@ fn select_bounded_turns(
             break;
         }
         used_bytes = used_bytes.saturating_add(turn_bytes);
-        selected.push((rowid, turn));
+        selected.push((ordinal, turn));
     }
 
     let has_more = selected.len() < total_candidates;

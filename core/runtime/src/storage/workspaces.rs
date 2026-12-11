@@ -142,6 +142,10 @@ impl Store {
                 "UPDATE threads SET workspace_id = ? WHERE workspace_id = ? AND worktree_path IS NOT NULL",
                 params![existing_id, workspace_id],
             )?;
+            tx.execute(
+                "UPDATE usage_records SET workspace_id = ? WHERE workspace_id = ?",
+                params![existing_id, workspace_id],
+            )?;
             tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
             tx.execute(
                 "UPDATE workspaces SET path = ?, name = ?, last_opened_at = ? WHERE id = ?",

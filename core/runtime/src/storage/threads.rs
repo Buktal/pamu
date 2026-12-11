@@ -299,7 +299,7 @@ impl Store {
                 crate::error::RuntimeCoreError::ThreadNotFound,
             ));
         }
-        // Delete FTS5 entries before removing rows, and delete turns explicitly because v1 `turns` lacks ON DELETE CASCADE.
+        // Delete FTS5 mapping rows and cascade all thread child rows in one write transaction.
         delete_thread_rows_in_tx(&tx, thread_id)?;
         tx.commit()?;
         self.record_write_tx();

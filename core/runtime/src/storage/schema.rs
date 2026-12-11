@@ -384,13 +384,11 @@ fn initialize_schema(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
 /// Verifies required application tables without writing to the candidate database.
 pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
     for table in REQUIRED_BASELINE_TABLES {
-        let exists: i64 = connection
-            .query_row(
-                "SELECT COUNT(1) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
-                [table],
-                |row| row.get(0),
-            )
-            .map_err(|_| StorageError::InvalidBackup("无法校验数据库表结构".into()))?;
+        let exists: i64 = connection.query_row(
+            "SELECT COUNT(1) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+            [table],
+            |row| row.get(0),
+        )?;
         if exists == 0 {
             return Err(StorageError::InvalidBackup(format!(
                 "数据库缺少必需表（{table}）"

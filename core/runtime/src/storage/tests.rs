@@ -2192,3 +2192,67 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
     std::fs::remove_file(&db_path).expect("database file must be removable after release_handles");
     drop(handle);
 }
+
+#[test]
+fn relocate_workspace_merge_preserves_usage_record_workspace_attribution() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws_a_dir = dir.path().join("ws-a");
+    let ws_b_dir = dir.path().join("ws-b");
+    std::fs::create_dir_all(&ws_a_dir).unwrap();
+    std::fs::create_dir_all(&ws_b_dir).unwrap();
+    let canonical_a = canonicalize_local_workspace(&ws_a_dir).unwrap();
+    let canonical_b = canonicalize_local_workspace(&ws_b_dir).unwrap();
+
+    let (mut store, _) = Store::open(Path::new(":memory:")).unwrap();
+    let ws_a = store.upsert_workspace(&canonical_a, 100).unwrap();
+    let ws_b = store.upsert_workspace(&canonical_b, 200).unwrap();
+    let turn_id = Uuid::new_v4();
+    store
+        .connection
+        .execute(
+            "INSERT INTO usage_records (turn_id, workspace_id, provider, started_at, completed_at)
+             VALUES (?1, ?2, 'claude', 100, 200)",
+            params![turn_id, ws_a.id],
+        )
+        .unwrap();
+
+    let surviving = store
+        .relocate_workspace(ws_a.id, &canonical_b, 300)
+        .unwrap();
+    assert_eq!(surviving.id, ws_b.id);
+
+    let migrated_ws: Option<Uuid> = store
+        .connection
+        .query_row(
+            "SELECT workspace_id FROM usage_records WHERE turn_id = ?1",
+            [turn_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        migrated_ws,
+        Some(ws_b.id),
+        "merged workspace usage_records must re-attribute to the surviving workspace"
+    );
+}
+
+#[test]
+fn verify_required_tables_preserves_sqlite_busy_instead_of_invalid_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("locked.sqlite3");
+    let (store, _) = Store::open(&db_path).unwrap();
+    drop(store);
+
+    let locker = rusqlite::Connection::open(&db_path).unwrap();
+    locker
+        .execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;")
+        .unwrap();
+
+    let probe = rusqlite::Connection::open(&db_path).unwrap();
+    probe.execute_batch("PRAGMA busy_timeout = 0;").unwrap();
+    let err = schema::verify_required_tables(&probe).unwrap_err();
+    assert!(
+        matches!(err, crate::error::StorageError::Database(ref sql_err) if crate::error::StorageError::is_locked_or_permission_sqlite(sql_err)),
+        "locked database during table verification must stay a SQLite lock error, got {err:?}"
+    );
+}
