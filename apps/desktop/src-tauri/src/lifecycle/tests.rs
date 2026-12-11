@@ -762,7 +762,7 @@ mod local_logs_tests {
 
     /// Removes expired logs while keeping fresh archives (including slightly-over-5MiB rotations) and unrelated files.
     #[test]
-    fn sweeps_only_owned_closed_logs() {
+    fn startup_sweep_expires_owned_logs_and_preserves_unrelated_files() {
         let directory = tempfile::tempdir().unwrap();
         let now = SystemTime::now();
         let old = now - RETENTION - Duration::from_secs(1);
@@ -776,14 +776,11 @@ mod local_logs_tests {
         fresh_rotated.set_len(MAX_FILE_BYTES + 256).unwrap();
         fresh_rotated.set_modified(now).unwrap();
 
-        sweep(directory.path(), now, false).unwrap();
-        assert!(directory.path().join("pamu.log").exists());
+        sweep(directory.path(), now).unwrap();
+        assert!(!directory.path().join("pamu.log").exists());
         assert!(directory.path().join("unrelated.log").exists());
         assert!(directory.path().join("pamu_fresh.log").exists());
         assert!(!directory.path().join("pamu_old.log").exists());
-
-        sweep(directory.path(), now, true).unwrap();
-        assert!(!directory.path().join("pamu.log").exists());
     }
 
     /// Retains archives right at the ~50 MiB budget and prunes the oldest archive once exceeded.
@@ -800,7 +797,7 @@ mod local_logs_tests {
         }
 
         // At exact budget: all 5 archives remain.
-        sweep(directory.path(), now, false).unwrap();
+        sweep(directory.path(), now).unwrap();
         assert!(directory.path().join("pamu_0.log").exists());
 
         // Pushing over the budget trims the oldest archive (`pamu_0.log`) while keeping newer ones.
@@ -808,7 +805,7 @@ mod local_logs_tests {
         active.set_len(1024).unwrap();
         active.set_modified(now).unwrap();
 
-        sweep(directory.path(), now, false).unwrap();
+        sweep(directory.path(), now).unwrap();
         assert!(!directory.path().join("pamu_0.log").exists());
         assert!(directory.path().join("pamu_4.log").exists());
         assert!(directory.path().join("pamu.log").exists());

@@ -4,26 +4,20 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use log::{LevelFilter, Log, Metadata, Record};
+use log::{LevelFilter, Log};
 use pamu_agent_runtime::diagnostics::{self, LOG_TARGET, stage};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_log::{Builder, FileOpenStrategy, RotationStrategy, Target, TargetKind};
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-
-use super::exit::ExitCoordinator;
 
 const LOG_NAME: &str = "pamu";
 pub(super) const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 pub(super) const MAX_TOTAL_BYTES: u64 = 50 * 1024 * 1024;
 const ARCHIVE_COUNT: usize = 9;
 pub(super) const RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
-const ROTATION_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Exposes the directory, run identifier, and any initialization problem to native dialogs and diagnostics.
 pub struct LocalLogs {
@@ -39,36 +33,6 @@ struct LogContext {
     run_id: Uuid,
 }
 
-/// Serializes writing and maintenance so rotation can safely replace the current sink.
-#[derive(Clone)]
-struct LogOutput(Arc<Mutex<Option<Box<dyn Log>>>>);
-
-impl Log for LogOutput {
-    // Rejects dependency logs and any record outside Pamu's controlled stream.
-    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.target() == LOG_TARGET && metadata.level() <= log::Level::Info
-    }
-
-    // Sends the record to the active Tauri sink.
-    fn log(&self, record: &Record<'_>) {
-        if self.enabled(record.metadata())
-            && let Ok(output) = self.0.lock()
-            && let Some(logger) = output.as_ref()
-        {
-            logger.log(record);
-        }
-    }
-
-    // Flushes the active sink during termination.
-    fn flush(&self) {
-        if let Ok(output) = self.0.lock()
-            && let Some(logger) = output.as_ref()
-        {
-            logger.flush();
-        }
-    }
-}
-
 /// Opens the file sink before database and WebView initialization.
 pub fn start(app: &AppHandle, run_id: Uuid) -> LocalLogs {
     let context = LogContext {
@@ -79,24 +43,13 @@ pub fn start(app: &AppHandle, run_id: Uuid) -> LocalLogs {
     if let Some(path) = &directory
         && prepare_directory(path).is_ok()
         && let Ok(logger) = build_logger(app, &context, true)
+        && tauri_plugin_log::attach_logger(LevelFilter::Info, logger).is_ok()
     {
-        let output = LogOutput(Arc::new(Mutex::new(Some(logger))));
-        if tauri_plugin_log::attach_logger(LevelFilter::Info, Box::new(output.clone())).is_ok() {
-            let coordinator = app.state::<ExitCoordinator>();
-            let shutdown = coordinator.shutdown_token();
-            coordinator.track_background_task(maintain(
-                app.clone(),
-                path.clone(),
-                context,
-                output,
-                shutdown,
-            ));
-            return LocalLogs {
-                directory,
-                run_id,
-                log_failure_id: None,
-            };
-        }
+        return LocalLogs {
+            directory,
+            run_id,
+            log_failure_id: None,
+        };
     }
 
     if let Ok(logger) = build_logger(app, &context, false) {
@@ -113,7 +66,7 @@ pub fn start(app: &AppHandle, run_id: Uuid) -> LocalLogs {
 // Prepares the log directory and sweeps expired archives; single-instance enforcement owns exclusivity.
 fn prepare_directory(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
-    sweep(path, SystemTime::now(), true)?;
+    sweep(path, SystemTime::now())?;
     Ok(())
 }
 
@@ -156,45 +109,8 @@ fn build_logger(
     Ok(logger)
 }
 
-// Sweeps aged archives and rolls quiet logs daily even when they stay below the size threshold.
-async fn maintain(
-    app: AppHandle,
-    directory: PathBuf,
-    context: LogContext,
-    output: LogOutput,
-    shutdown: CancellationToken,
-) {
-    let mut rotated_at = Instant::now();
-    loop {
-        tokio::select! {
-            _ = shutdown.cancelled() => return,
-            _ = tokio::time::sleep(SWEEP_INTERVAL) => {}
-        }
-        let rotate = rotated_at.elapsed() >= ROTATION_INTERVAL;
-        let Ok(mut sink) = output.0.lock() else {
-            return;
-        };
-        let result = if rotate {
-            *sink = None;
-            rotated_at = Instant::now();
-            let logger = sweep(&directory, SystemTime::now(), true)
-                .ok()
-                .and_then(|()| build_logger(&app, &context, true).ok());
-            let ok = logger.is_some();
-            *sink = logger.or_else(|| build_logger(&app, &context, false).ok());
-            ok
-        } else {
-            sweep(&directory, SystemTime::now(), false).is_ok()
-        };
-        drop(sink);
-        if !result {
-            diagnostics::failure(stage::LOGGING, "无法维护本地日志");
-        }
-    }
-}
-
-// Expires aged logs and trims the oldest closed archives whenever total size exceeds ~50 MiB.
-pub(super) fn sweep(directory: &Path, now: SystemTime, include_active: bool) -> io::Result<()> {
+// Expires owned logs and trims the oldest closed archives once before the official writer starts.
+pub(super) fn sweep(directory: &Path, now: SystemTime) -> io::Result<()> {
     let active_name = format!("{LOG_NAME}.log");
     let archive_prefix = format!("{LOG_NAME}_");
     let mut total_bytes: u64 = 0;
@@ -224,7 +140,7 @@ pub(super) fn sweep(directory: &Path, now: SystemTime, include_active: bool) -> 
         let size = metadata.len();
         let age = now.duration_since(modified).unwrap_or_default();
 
-        if age >= RETENTION && (is_archive || include_active) {
+        if age >= RETENTION {
             fs::remove_file(entry.path())?;
             continue;
         }
