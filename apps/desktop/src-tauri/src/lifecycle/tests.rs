@@ -89,6 +89,8 @@ mod crash_tests {
     #[test]
     fn panic_hook_records_location_and_stack_without_payload() {
         let directory = tempfile::tempdir().unwrap();
+        // A blocked ordinary sink must not prevent independent crash output.
+        fs::create_dir(directory.path().join("pamu.log")).unwrap();
         let run_id = uuid::Uuid::new_v4();
         let previous = panic::take_hook();
         super::super::crash::install(Some(directory.path().to_path_buf()), "0.1.0".into(), run_id);

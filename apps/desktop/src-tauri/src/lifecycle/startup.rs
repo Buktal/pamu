@@ -108,7 +108,7 @@ pub fn initialize(app: &AppHandle) {
     let run_id = Uuid::new_v4();
     let logs = local_logs::start(app, run_id);
     super::crash::install(
-        logs.directory.clone(),
+        app.path().app_log_dir().ok(),
         app.package_info().version.to_string(),
         run_id,
     );
