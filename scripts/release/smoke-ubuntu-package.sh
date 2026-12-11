@@ -58,6 +58,7 @@ done
 useradd --create-home --shell /bin/bash pamu-smoke
 entry=$(basename "$desktop" .desktop)
 runuser -u pamu-smoke -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
+  trap "pkill -u $(id -u) -x pamu 2>/dev/null || true" EXIT
   gtk-launch "$1"
   database="$HOME/.local/share/win.buktal.pamu/agent.sqlite3"
   startup_log="$HOME/.local/share/win.buktal.pamu/logs/pamu.log"
@@ -86,27 +87,43 @@ runuser -u pamu-smoke -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
   exit 1
 ' -- "$entry"
 
-if [[ -f /legacy-agent.sqlite3 ]]; then
-  useradd --create-home --shell /bin/bash pamu-upgrade
-  install -d -o pamu-upgrade -g pamu-upgrade -m 0700 /home/pamu-upgrade/.local/share/win.buktal.pamu
-  install -o pamu-upgrade -g pamu-upgrade -m 0600 /legacy-agent.sqlite3 /home/pamu-upgrade/.local/share/win.buktal.pamu/agent.sqlite3
-  runuser -u pamu-upgrade -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
+for fixture in current higher-version corrupt; do
+  test -s "/fixtures/$fixture.sqlite3"
+  account="pamu-$fixture"
+  data_dir="/home/$account/.local/share/win.buktal.pamu"
+  database="$data_dir/agent.sqlite3"
+  useradd --create-home --shell /bin/bash "$account"
+  install -d -o "$account" -g "$account" -m 0700 "$data_dir"
+  install -o "$account" -g "$account" -m 0600 "/fixtures/$fixture.sqlite3" "$database"
+  before=$(sha256sum "$database")
+  runuser -u "$account" -- xvfb-run -a dbus-run-session -- bash -euo pipefail -c '
+    trap "pkill -u $(id -u) -x pamu 2>/dev/null || true" EXIT
     gtk-launch "$1"
     data_dir="$HOME/.local/share/win.buktal.pamu"
     startup_log="$data_dir/logs/pamu.log"
     for attempt in {1..40}; do
-      if grep -Fq "\"stage\":\"ready\"" "$startup_log" 2>/dev/null; then
-        shopt -s nullglob
-        backups=("$data_dir"/backups/pre-migration-v1-to-v*.sqlite3)
-        shopt -u nullglob
-        if [[ "${#backups[@]}" -ge 1 ]]; then
-          echo "Pamu migrated the legacy v1 database and created pre-migration backup on Ubuntu."
-          exit 0
+      if grep -F "\"stage\":\"storage\"" "$startup_log" 2>/dev/null |
+         grep -F "\"level\":\"ERROR\"" | grep -Eq "\"error_id\":\"[0-9a-f-]{36}\""; then
+        if [[ "$2" == current ]] || grep -Fq "\"stage\":\"ready\"" "$startup_log"; then
+          echo "Pamu reached an unexpected storage failure or UI readiness." >&2
+          exit 1
         fi
+        echo "Pamu recorded a numbered storage failure for $2 on Ubuntu."
+        exit 0
+      fi
+      if [[ "$2" == current ]] && grep -Fq "\"stage\":\"ready\"" "$startup_log" 2>/dev/null; then
+        echo "Pamu opened the complete current database baseline on Ubuntu."
+        exit 0
       fi
       sleep 0.5
     done
-    echo "Legacy v1 startup did not reach ready with a pre-migration backup within 20 seconds." >&2
+    echo "Pamu did not reach the expected $2 startup result within 20 seconds." >&2
     exit 1
-  ' -- "$entry"
-fi
+  ' -- "$entry" "$fixture"
+  if [[ "$fixture" != current ]]; then
+    test "$(sha256sum "$database")" = "$before"
+    test ! -e "$database-wal"
+    test ! -e "$database-shm"
+    echo "Pamu preserved the $fixture original database on Ubuntu."
+  fi
+done

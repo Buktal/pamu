@@ -11,9 +11,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $setup = (Resolve-Path -LiteralPath $SetupPath).Path
-$config = Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+$config = Get-Content -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' -Encoding UTF8 -Raw | ConvertFrom-Json
 $defaultLocation = Join-Path $env:LOCALAPPDATA $config.productName
 $data = Join-Path $env:APPDATA $config.identifier
+$localData = Join-Path $env:LOCALAPPDATA $config.identifier
 $database = Join-Path $data 'agent.sqlite3'
 $startupLog = Join-Path $env:LOCALAPPDATA "$($config.identifier)/logs/pamu.log"
 $uninstallKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($config.productName)"
@@ -46,7 +47,8 @@ if ($RequireMissingWebView2) {
 # Keep the smoke test from replacing a user's installed app or data.
 if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath $locationKey) -or
     (Test-Path -LiteralPath $defaultLocation) -or
-    (Test-Path -LiteralPath $data) -or (Get-Process -Name 'pamu' -ErrorAction SilentlyContinue)) {
+    (Test-Path -LiteralPath $data) -or (Test-Path -LiteralPath $localData) -or
+    (Get-Process -Name 'pamu' -ErrorAction SilentlyContinue)) {
     throw 'Use an account with no existing Pamu installation or user data.'
 }
 
@@ -94,33 +96,59 @@ function Assert-InstalledPackage([string]$Location) {
     }
 }
 
-# Opens Pamu from its Start menu shortcut and verifies first-run storage and UI readiness.
-function Assert-StartMenuLaunch([string]$Location) {
+# Verifies a fresh launch reaches readiness or records a numbered storage failure without rewriting the fixture.
+function Assert-StartMenuLaunch([string]$Location, [switch]$ExpectStorageFailure) {
     $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$($config.productName).lnk"
     $application = Join-Path $Location 'pamu.exe'
     $savedPath = $env:Path
     $runningApp = $null
+    if ($ExpectStorageFailure) {
+        $originalHash = (Get-FileHash -LiteralPath $database).Hash
+    }
     try {
+        if (Test-Path -LiteralPath $startupLog) {
+            Remove-Item -LiteralPath $startupLog -Force
+        }
         $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
         Start-Process -FilePath $shortcut
         for ($attempt = 0; $attempt -lt 40; $attempt++) {
             $runningApp = Get-Process -Name 'pamu' -ErrorAction SilentlyContinue |
                 Where-Object { $_.Path -eq $application } | Select-Object -First 1
-            if ($runningApp -and $runningApp.MainWindowHandle -ne 0 -and
-                (Test-Path -LiteralPath $database -PathType Leaf) -and
-                (Test-Path -LiteralPath $startupLog -PathType Leaf) -and
-                (Select-String -LiteralPath $startupLog -SimpleMatch '"stage":"ready"' -Quiet)) {
-                Write-Output 'Pamu opened its user database and confirmed UI readiness from the Start menu launch.'
-                return
+            if (Test-Path -LiteralPath $startupLog -PathType Leaf) {
+                $ready = Select-String -LiteralPath $startupLog -SimpleMatch '"stage":"ready"' -Quiet
+                $failure = @(Select-String -LiteralPath $startupLog -SimpleMatch '"stage":"storage"' |
+                    Where-Object { $_.Line -match '"level":"ERROR"' -and
+                        $_.Line -match '"error_id":"[0-9a-f-]{36}"' }).Count -gt 0
+                if ($ExpectStorageFailure -and $failure) {
+                    if ($ready -or (Get-FileHash -LiteralPath $database).Hash -ne $originalHash) {
+                        throw 'Rejected startup reached UI readiness or modified the original database.'
+                    }
+                    Write-Output 'Pamu recorded a numbered storage failure and preserved the original database.'
+                    return
+                }
+                if (-not $ExpectStorageFailure -and $failure) {
+                    throw 'Pamu recorded a storage failure for a supported database.'
+                }
+                if (-not $ExpectStorageFailure -and $ready -and $runningApp -and
+                    $runningApp.MainWindowHandle -ne 0 -and (Test-Path -LiteralPath $database -PathType Leaf)) {
+                    Write-Output 'Pamu opened its user database and confirmed UI readiness from the Start menu launch.'
+                    return
+                }
             }
             Start-Sleep -Milliseconds 500
         }
-        throw 'Pamu did not open its user database and confirm UI readiness within 20 seconds.'
+        throw 'Pamu did not reach the expected startup result within 20 seconds.'
     } finally {
         $env:Path = $savedPath
         if ($runningApp -and -not $runningApp.HasExited) {
             $runningApp.Kill()
-            [void]$runningApp.WaitForExit(12000)
+            if (-not $runningApp.WaitForExit(12000)) {
+                throw 'Pamu did not exit before the next fixture could be installed.'
+            }
+        }
+        if ($ExpectStorageFailure -and ((Get-FileHash -LiteralPath $database).Hash -ne $originalHash -or
+            (Test-Path -LiteralPath "$database-wal") -or (Test-Path -LiteralPath "$database-shm"))) {
+            throw 'Rejected startup changed the database or created SQLite sidecars.'
         }
     }
 }
@@ -150,40 +178,30 @@ try {
     Write-Output 'Custom location and user data were preserved by reinstall.'
     Assert-StartMenuLaunch $customLocation
 
-    # Verify packaged startup migrates a legacy v1 SQLite database and creates an automatic pre-migration backup.
-    $backupsDir = Join-Path $data 'backups'
-    if (Test-Path -LiteralPath $backupsDir) {
-        Remove-Item -LiteralPath $backupsDir -Recurse -Force
+    # Exercise the supported baseline and both original-file protection paths.
+    foreach ($fixture in @('current', 'higher-version', 'corrupt')) {
+        & node 'scripts/release/seed-smoke-db.mjs' $database $fixture
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to seed $fixture smoke database (exit $LASTEXITCODE)."
+        }
+        Assert-StartMenuLaunch $customLocation -ExpectStorageFailure:($fixture -ne 'current')
     }
-    if (Test-Path -LiteralPath $startupLog) {
-        Remove-Item -LiteralPath $startupLog -Force
-    }
-    & node 'scripts/release/seed-legacy-smoke-db.mjs' $database
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to seed legacy v1 smoke database (exit $LASTEXITCODE)."
-    }
-    Assert-StartMenuLaunch $customLocation
-    $preMigrationBackups = @(Get-ChildItem -LiteralPath $backupsDir -Filter 'pre-migration-v1-to-v*.sqlite3' -File -ErrorAction SilentlyContinue)
-    if ($preMigrationBackups.Count -lt 1) {
-        throw 'Legacy v1 startup did not create an automatic pre-migration backup.'
-    }
-    Write-Output "Legacy v1 database migrated cleanly with pre-migration backup ($($preMigrationBackups[0].Name))."
 
-    # Seed a Managed Worktrees sentinel and run `/S /R` uninstall (delete app data) to prove
+    # Seed a Managed Worktrees sentinel and request official app-data deletion to prove
     # Pamu-owned data is cleaned while protected Managed Worktrees survive.
     $worktreeGuardDir = Join-Path $data 'worktrees\smoke-guard'
     $worktreeGuardFile = Join-Path $worktreeGuardDir 'keep.txt'
     New-Item -ItemType Directory -Path $worktreeGuardDir -Force | Out-Null
     Set-Content -LiteralPath $worktreeGuardFile -Value 'preserve-managed-worktree' -Encoding UTF8
-    Invoke-SetupCommand (Join-Path $customLocation 'uninstall.exe') '/S /R'
+    Invoke-SetupCommand (Join-Path $customLocation 'uninstall.exe') '/S /DELETEAPPDATA'
     Wait-UninstallComplete
     if (Test-Path -LiteralPath $database -PathType Leaf) {
-        throw 'Windows uninstaller with /R did not remove Pamu-owned agent.sqlite3.'
+        throw 'Windows uninstaller with /DELETEAPPDATA did not remove Pamu-owned agent.sqlite3.'
     }
     if (-not (Test-Path -LiteralPath $worktreeGuardFile -PathType Leaf)) {
-        throw 'Windows uninstaller with /R removed the protected Managed Worktrees directory.'
+        throw 'Windows uninstaller with /DELETEAPPDATA removed the protected Managed Worktrees directory.'
     }
-    Write-Output 'Windows uninstaller (/R) cleaned Pamu-owned data while preserving Managed Worktrees.'
+    Write-Output 'Windows uninstaller (/DELETEAPPDATA) cleaned Pamu-owned data while preserving Managed Worktrees.'
 } finally {
     if (Test-Path -LiteralPath $uninstallKey) {
         $location = Get-InstallLocation

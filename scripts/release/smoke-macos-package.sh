@@ -16,8 +16,25 @@ version=$(node -p 'require("./build.json").version')
 work=$(mktemp -d)
 mounted=false
 pid=
+# Stops this disposable instance before replacing any fixture or removing the copied bundle.
+stop_application() {
+  if [[ -z "$pid" ]]; then return; fi
+  kill "$pid" 2>/dev/null || true
+  for attempt in {1..20}; do
+    if ! kill -0 "$pid" 2>/dev/null; then pid=; return; fi
+    sleep 0.25
+  done
+  kill -9 "$pid" 2>/dev/null || true
+  for attempt in {1..8}; do
+    if ! kill -0 "$pid" 2>/dev/null; then pid=; return; fi
+    sleep 0.25
+  done
+  echo "Pamu process $pid did not exit before the next fixture." >&2
+  return 1
+}
+
 cleanup() {
-  if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+  stop_application || true
   if "$mounted"; then hdiutil detach "$work/mount" -quiet || true; fi
   rm -rf -- "$work"
 }
@@ -44,7 +61,8 @@ cmp "$workspace/core/adapters/claude/bridge/dist/claude-bridge.mjs" \
 data_dir="$HOME/Library/Application Support/$identifier"
 database="$data_dir/agent.sqlite3"
 startup_log="$HOME/Library/Logs/$identifier/pamu.log"
-test ! -e "$database"
+test ! -e "$data_dir"
+test ! -e "$(dirname "$startup_log")"
 if pgrep -x "$executable" >/dev/null; then
   echo "Another Pamu process is already running." >&2
   exit 1
@@ -53,55 +71,51 @@ stdout="$work/launch.stdout"
 stderr="$work/launch.stderr"
 touch "$stdout" "$stderr"
 
-launch_and_wait_ready() {
+# Removes the prior active log so archived readiness cannot satisfy a fresh launch.
+launch_and_wait() {
+  expected="$1"
+  rm -f -- "$startup_log"
   open -n --stdout "$stdout" --stderr "$stderr" "$application"
   # Launch Services can canonicalize the temporary bundle's executable path.
   for attempt in {1..60}; do
     pid=$(pgrep -n -x "$executable" || true)
-    if [[ -n "$pid" && -s "$database" ]] && grep -Fq '"stage":"ready"' "$startup_log" 2>/dev/null; then
+    if grep -F '"stage":"storage"' "$startup_log" 2>/dev/null |
+       grep -F '"level":"ERROR"' | grep -Eq '"error_id":"[0-9a-f-]{36}"'; then
+      if [[ "$expected" != failure ]] || grep -Fq '"stage":"ready"' "$startup_log"; then
+        echo "Pamu reached an unexpected storage failure or UI readiness." >&2
+        exit 1
+      fi
+      return 0
+    fi
+    if [[ "$expected" == ready && -n "$pid" && -s "$database" ]] &&
+       grep -Fq '"stage":"ready"' "$startup_log" 2>/dev/null; then
       ps -p "$pid" -o pid=,comm=
       return 0
     fi
     sleep 0.5
   done
-  echo "Pamu startup did not complete within 30 seconds." >&2
+  echo "Pamu did not reach the expected startup result within 30 seconds." >&2
   echo "Detected process ${pid:-none}" >&2
   if [[ -s "$database" ]]; then echo "Pamu created its database at $database." >&2; fi
   tail -n 25 "$stdout" "$stderr" >&2
   exit 1
 }
 
-launch_and_wait_ready
+launch_and_wait ready
 echo "Pamu opened its local database and confirmed UI readiness through Launch Services."
+stop_application
 
-# Stop blank-install instance, seed a legacy v1 SQLite database, and verify packaged upgrade + pre-migration backup.
-kill "$pid" 2>/dev/null || true
-for attempt in {1..20}; do
-  if ! kill -0 "$pid" 2>/dev/null; then break; fi
-  sleep 0.25
+for fixture in current higher-version corrupt; do
+  node "$workspace/scripts/release/seed-smoke-db.mjs" "$database" "$fixture"
+  before=$(shasum -a 256 "$database")
+  expected=ready
+  if [[ "$fixture" != current ]]; then expected=failure; fi
+  launch_and_wait "$expected"
+  stop_application
+  if [[ "$fixture" != current ]]; then
+    test "$(shasum -a 256 "$database")" = "$before"
+    test ! -e "$database-wal"
+    test ! -e "$database-shm"
+  fi
+  echo "Pamu verified $fixture startup through Launch Services."
 done
-if kill -0 "$pid" 2>/dev/null; then
-  kill -9 "$pid" 2>/dev/null || true
-  for attempt in {1..8}; do
-    if ! kill -0 "$pid" 2>/dev/null; then break; fi
-    sleep 0.25
-  done
-fi
-if kill -0 "$pid" 2>/dev/null; then
-  echo "Blank-install Pamu process $pid did not exit before legacy upgrade check." >&2
-  exit 1
-fi
-pid=
-
-rm -rf "$data_dir/backups" "$startup_log"
-node "$workspace/scripts/release/seed-legacy-smoke-db.mjs" "$database"
-launch_and_wait_ready
-
-shopt -s nullglob
-pre_migration_backups=("$data_dir"/backups/pre-migration-v1-to-v*.sqlite3)
-shopt -u nullglob
-if [[ "${#pre_migration_backups[@]}" -lt 1 ]]; then
-  echo "Legacy v1 startup did not create an automatic pre-migration backup under $data_dir/backups." >&2
-  exit 1
-fi
-echo "Pamu migrated the legacy v1 database and created pre-migration backup: ${pre_migration_backups[0]}"

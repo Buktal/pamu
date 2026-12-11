@@ -1122,14 +1122,14 @@ describe("workflows, packaging config, and release docs invariants", () => {
     }
   });
 
-  test("seed-legacy-smoke-db.mjs creates a valid v1 SQLite database and all three platform smoke scripts verify legacy upgrade", () => {
-    const dir = makeTempDir("pamu-legacy-smoke-");
+  test("smoke fixture creates the complete current database baseline", () => {
+    const dir = makeTempDir("pamu-baseline-smoke-");
     const dbPath = join(dir, "agent.sqlite3");
     const seedScript = join(
       REPO_ROOT,
       "scripts",
       "release",
-      "seed-legacy-smoke-db.mjs",
+      "seed-smoke-db.mjs",
     );
     const seeded = spawnSync("node", [seedScript, dbPath], {
       encoding: "utf8",
@@ -1137,50 +1137,80 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(seeded.status).toBe(0);
     expect(existsSync(dbPath)).toBe(true);
 
-    // Inspect the seeded database via Node's built-in node:sqlite to verify schema v1 and fixture row.
+    // Inspect the public fixture file with an independent SQLite client.
     const inspect = spawnSync(
       "node",
       [
         "-e",
-        `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(process.argv[1]); const v = db.prepare("PRAGMA user_version").get().user_version; const t = db.prepare("SELECT COUNT(*) AS c FROM threads").get().c; const u = db.prepare("SELECT COUNT(*) AS c FROM turns").get().c; db.close(); console.log(JSON.stringify({ v, t, u }));`,
+        `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(process.argv[1]); const v = db.prepare("PRAGMA user_version").get().user_version; const integrity = db.prepare("PRAGMA integrity_check").get().integrity_check; const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT GLOB 'thread_search_fts_*' ORDER BY name").all().map(row => row.name); const t = db.prepare("SELECT COUNT(*) AS c FROM threads").get().c; const u = db.prepare("SELECT COUNT(*) AS c FROM turns").get().c; db.close(); console.log(JSON.stringify({ v, integrity, tables, t, u }));`,
         dbPath,
       ],
       { encoding: "utf8" },
     );
     expect(inspect.status).toBe(0);
-    expect(JSON.parse(inspect.stdout.trim())).toEqual({ v: 1, t: 1, u: 1 });
+    expect(JSON.parse(inspect.stdout.trim())).toEqual({
+      v: 1,
+      integrity: "ok",
+      tables: [
+        "composer_drafts",
+        "thread_context_handoffs",
+        "thread_plans",
+        "thread_pull_requests",
+        "thread_search_docs",
+        "thread_search_fts",
+        "threads",
+        "turn_checkpoints",
+        "turn_items",
+        "turns",
+        "usage_daily_rollups",
+        "usage_records",
+        "workspace_extension_overrides",
+        "workspace_extension_trust",
+        "workspaces",
+      ],
+      t: 1,
+      u: 1,
+    });
+  });
 
-    // Confirm all three platform smoke scripts and desktop-packages.yml wire legacy migration & Windows worktrees protection.
-    const winSmoke = readFileSync(
-      join(REPO_ROOT, "scripts", "release", "smoke-windows-package.ps1"),
-      "utf8",
+  test("higher-version smoke fixture retains a valid database with a rejected version", () => {
+    const dbPath = join(makeTempDir("pamu-version-smoke-"), "agent.sqlite3");
+    const seeded = spawnSync(
+      "node",
+      [
+        join(REPO_ROOT, "scripts/release/seed-smoke-db.mjs"),
+        dbPath,
+        "higher-version",
+      ],
+      { encoding: "utf8" },
     );
-    expect(winSmoke).toContain("seed-legacy-smoke-db.mjs");
-    expect(winSmoke).toContain("pre-migration-v1-to-v*.sqlite3");
-    expect(winSmoke).toContain("'/S /R'");
-    expect(winSmoke).toContain("Wait-UninstallComplete");
-    expect(winSmoke).toContain("worktrees\\smoke-guard");
+    expect(seeded.status).toBe(0);
+    const inspect = spawnSync(
+      "node",
+      [
+        "-e",
+        `import { DatabaseSync } from "node:sqlite"; const db = new DatabaseSync(process.argv[1]); console.log(JSON.stringify({version: db.prepare("PRAGMA user_version").get().user_version, integrity: db.prepare("PRAGMA integrity_check").get().integrity_check})); db.close();`,
+        dbPath,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(inspect.status).toBe(0);
+    expect(JSON.parse(inspect.stdout.trim())).toEqual({
+      version: 2,
+      integrity: "ok",
+    });
+  });
 
-    const macSmoke = readFileSync(
-      join(REPO_ROOT, "scripts", "release", "smoke-macos-package.sh"),
-      "utf8",
+  test("corrupt smoke fixture contains deterministic non-SQLite original bytes", () => {
+    const dbPath = join(makeTempDir("pamu-corrupt-smoke-"), "agent.sqlite3");
+    const seeded = spawnSync(
+      "node",
+      [join(REPO_ROOT, "scripts/release/seed-smoke-db.mjs"), dbPath, "corrupt"],
+      { encoding: "utf8" },
     );
-    expect(macSmoke).toContain("seed-legacy-smoke-db.mjs");
-    expect(macSmoke).toContain("pre-migration-v1-to-v*.sqlite3");
-    expect(macSmoke).toContain("kill -9");
-
-    const ubuntuSmoke = readFileSync(
-      join(REPO_ROOT, "scripts", "release", "smoke-ubuntu-package.sh"),
-      "utf8",
+    expect(seeded.status).toBe(0);
+    expect(readFileSync(dbPath, "utf8")).toBe(
+      "Pamu smoke fixture: invalid SQLite database\n",
     );
-    expect(ubuntuSmoke).toContain("/legacy-agent.sqlite3");
-    expect(ubuntuSmoke).toContain("pre-migration-v1-to-v*.sqlite3");
-
-    const pkgWorkflow = readFileSync(
-      join(REPO_ROOT, ".github", "workflows", "desktop-packages.yml"),
-      "utf8",
-    );
-    expect(pkgWorkflow).toContain("seed-legacy-smoke-db.mjs");
-    expect(pkgWorkflow).toContain("/legacy-agent.sqlite3");
   });
 });

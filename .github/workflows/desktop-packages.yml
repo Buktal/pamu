@@ -88,12 +88,15 @@ jobs:
       - name: Install and start on Ubuntu 24.04 and 26.04
         if: runner.os == 'Linux'
         run: |
-          node scripts/release/seed-legacy-smoke-db.mjs "$RUNNER_TEMP/legacy-agent.sqlite3"
+          mkdir -p "$RUNNER_TEMP/startup-fixtures"
+          for fixture in current higher-version corrupt; do
+            node scripts/release/seed-smoke-db.mjs "$RUNNER_TEMP/startup-fixtures/$fixture.sqlite3" "$fixture"
+          done
           for release in 24.04 26.04; do
             docker run --rm \
               --mount "type=bind,src=$PWD/desktop-package,dst=/package,readonly" \
               --mount "type=bind,src=$PWD/scripts/release/smoke-ubuntu-package.sh,dst=/smoke.sh,readonly" \
-              --mount "type=bind,src=$RUNNER_TEMP/legacy-agent.sqlite3,dst=/legacy-agent.sqlite3,readonly" \
+              --mount "type=bind,src=$RUNNER_TEMP/startup-fixtures,dst=/fixtures,readonly" \
               "ubuntu:$release" bash /smoke.sh
           done
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

@@ -14,7 +14,7 @@
 ## 运维
 
 - [发布、代码签名与坏版本撤回手册](operations/release-and-signing.md)
-- [三平台实机回归矩阵与留档手册](operations/platform-regression-matrix.md)：快照恢复、重置与卸载数据边界。
+- [三平台实机回归矩阵与留档手册](operations/platform-regression-matrix.md)：当前数据库基线、原件保护、快照恢复与卸载数据边界。
 
 ## 用户指南
 
