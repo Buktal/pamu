@@ -2,7 +2,7 @@
 
 ## 架构
 
-- [Pamu 系统架构](architecture/overview.md)：宿主启动、日志与核心模块边界。
+- [Pamu 系统架构](architecture/overview.md)：宿主启动、日志、崩溃输出与核心模块边界。
 - [架构决策记录（ADR 0001–0017）](adr/README.md)
 
 ## 协作

@@ -106,11 +106,14 @@ impl Startup {
 /// Initializes diagnostics, then opens storage on a background worker.
 pub fn initialize(app: &AppHandle) {
     let run_id = Uuid::new_v4();
-    app.manage(local_logs::start(app, run_id));
+    let logs = local_logs::start(app, run_id);
+    super::crash::install(
+        logs.directory.clone(),
+        app.package_info().version.to_string(),
+        run_id,
+    );
+    app.manage(logs);
     app.manage(crate::updater::UpdateManager::new(app.clone()));
-    std::panic::set_hook(Box::new(|_| {
-        diagnostics::failure(stage::HOST, "桌面宿主发生异常");
-    }));
     diagnostics::info(stage::STARTUP, "开始启动 Pamu");
 
     let app = app.clone();

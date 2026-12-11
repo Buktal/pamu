@@ -79,6 +79,8 @@ Pamu/
 - **扩展控制面、用量统计与离线脱敏诊断包**：`ExternalMcpRouter`（`core/runtime/src/extensions/mcp_router/`）经 `127.0.0.1` 回环 Streamable HTTP（每连接随机临时 Bearer Token，ACP stdio 桥回退）向全 6 家 Provider 零上游凭据注入，并与两层工作区信任隔离协同防止陌生工作区自动激活扩展（参见 ADR 0015）。`Usage` 子系统（`core/runtime/src/usage/`、`storage/usage/`）以单数据集（`origin = pamu | external_cli`）统一实时捕获与外部日志增量扫描，结合 **16 MiB** 动态定价目录输出严格三态成本可信度（参见 ADR 0016）。`DiagnosticBundleBuilder`（`core/runtime/src/diagnostics_bundle/`）纯离线按白名单装配 `manifest.json`、`environment.json`、`settings.redacted.json`、`providers.redacted.json`、`external_mcp.redacted.json` 与 `logs/*.jsonl`，硬排除 `secrets/`、`agent.sqlite3*`、工作区源码与终端滚动缓冲，经三层脱敏后严格限制在 **10 MiB** 以内并支持启动排障模式离线导出（参见 ADR 0009）。
 - **确定性静态架构门禁**：`scripts/check-structure.mjs` 与 `scripts/structure-code-rules.mjs` 纳入 `bun run check:structure` 与 `bun run check:ci`，自动拦截生产目录测试混入（TS/JS 测试/测试桩与 Rust `src/` 内联测试块/嵌套 `tests/`/拆散 `*_tests.rs`）、跨层反向依赖（`ui/lib/`、`ui/state/` 与 `core/provider-api/Cargo.toml`）、手写生产单文件超 **800 行**及单目录平铺手写生产文件超 **15 个**等结构违规。
 
+- **独立崩溃输出**：宿主 panic hook 将受控摘要、共用错误编号、代码位置与有界堆栈写入 `crash.log`，不收录任意 panic 消息。堆栈文本最多 **64 KiB**，超限显式标记；文件最多 **5 MiB**，达界后覆盖单份 `crash.previous.log` 归档，总共保留两份。崩溃输出独立于普通日志写入器，失败时降级到 stderr。
+
 ## 模块文档
 
 - [Agent Runtime 架构](agent-runtime.md)

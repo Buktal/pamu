@@ -82,6 +82,82 @@ mod native_storage_failure_tests {
     }
 }
 
+mod crash_tests {
+    use std::{fs, panic};
+
+    /// Records a caught host panic through the installed hook without persisting the secret payload.
+    #[test]
+    fn panic_hook_records_location_and_stack_without_payload() {
+        let directory = tempfile::tempdir().unwrap();
+        let run_id = uuid::Uuid::new_v4();
+        let previous = panic::take_hook();
+        super::super::crash::install(Some(directory.path().to_path_buf()), "0.1.0".into(), run_id);
+        let outcome = panic::catch_unwind(|| panic!("api_key=private-panic-payload"));
+        panic::set_hook(previous);
+        assert!(outcome.is_err());
+        let raw = fs::read_to_string(directory.path().join("crash.log")).unwrap();
+        let record: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(record["run_id"], run_id.to_string());
+        assert_eq!(record["version"], "0.1.0");
+        assert_eq!(record["stage"], "host");
+        uuid::Uuid::parse_str(record["error_id"].as_str().unwrap()).unwrap();
+        assert!(record["location"].as_str().unwrap().contains("tests.rs:"));
+        assert!(!record["backtrace"].as_str().unwrap().is_empty());
+        assert!(!raw.contains("private-panic-payload"));
+    }
+
+    /// Rotates on the first byte beyond five MiB and retains only the active and preceding files.
+    #[test]
+    fn crash_output_rotates_at_the_exact_file_budget_and_keeps_two_files() {
+        use super::super::crash::append;
+        let directory = tempfile::tempdir().unwrap();
+        let active = directory.path().join("crash.log");
+        let previous = directory.path().join("crash.previous.log");
+        let exact = vec![b'a'; 5 * 1024 * 1024];
+        append(directory.path(), &exact).unwrap();
+        assert_eq!(fs::metadata(&active).unwrap().len(), 5 * 1024 * 1024);
+        assert!(!previous.exists());
+        append(directory.path(), b"b").unwrap();
+        assert_eq!(fs::read(&previous).unwrap(), exact);
+        assert_eq!(fs::read(&active).unwrap(), b"b");
+        append(directory.path(), &vec![b'c'; 5 * 1024 * 1024]).unwrap();
+        assert_eq!(fs::read(&previous).unwrap(), b"b");
+        assert_eq!(fs::metadata(&active).unwrap().len(), 5 * 1024 * 1024);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);
+    }
+
+    /// Stops stack formatting at 64 KiB and preserves UTF-8 when the next character cannot fit.
+    #[test]
+    fn crash_stack_capture_has_an_exact_utf8_byte_budget() {
+        use super::super::crash::render_trace;
+        let exact = "a".repeat(64 * 1024);
+        let (text, truncated) = render_trace(&exact);
+        assert!(!truncated);
+        assert_eq!(text.len(), 64 * 1024);
+        assert!(text == exact);
+        let prefix = "a".repeat(64 * 1024 - 1);
+        let (text, truncated) = render_trace(format_args!("{prefix}界"));
+        assert!(truncated);
+        assert_eq!(text.len(), 64 * 1024 - 1);
+        assert!(text == prefix);
+    }
+
+    /// Refuses an individually oversized record before modifying any existing crash file.
+    #[test]
+    fn oversized_crash_record_preserves_the_existing_output() {
+        use super::super::crash::append;
+        let directory = tempfile::tempdir().unwrap();
+        append(directory.path(), b"retained").unwrap();
+        let error = append(directory.path(), &vec![b'x'; 5 * 1024 * 1024 + 1]).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(
+            fs::read(directory.path().join("crash.log")).unwrap(),
+            b"retained"
+        );
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+}
+
 mod startup_tests {
     use std::fs;
 
