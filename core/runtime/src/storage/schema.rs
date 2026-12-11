@@ -7,7 +7,7 @@ use rusqlite::{Connection, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
-    RuntimeError,
+    error::StorageError,
     model::{FailureDetail, ReconciledTurn, ToolCallStatus, TurnItem, TurnStatus},
     session_ops::CompactionStatus,
     support::now_epoch_millis,
@@ -29,6 +29,25 @@ pub const INTERRUPTED_UNSTARTED_BY_EXIT_REASON: &str = "Pamu 退出时该消息�
 
 /// Current 1.0 single-baseline SQLite schema version supported by this runtime build.
 pub const CURRENT_SCHEMA_VERSION: i64 = 1;
+
+/// Application tables required by the current database baseline and every restored snapshot.
+const REQUIRED_BASELINE_TABLES: &[&str] = &[
+    "workspaces",
+    "threads",
+    "turns",
+    "turn_items",
+    "thread_plans",
+    "composer_drafts",
+    "thread_search_docs",
+    "thread_search_fts",
+    "thread_context_handoffs",
+    "thread_pull_requests",
+    "turn_checkpoints",
+    "workspace_extension_trust",
+    "workspace_extension_overrides",
+    "usage_records",
+    "usage_daily_rollups",
+];
 
 /// SQL `IN (...)` tuple matching every non-terminal `TurnStatus` reconciled on startup.
 pub(super) const ACTIVE_TURN_STATUS_SQL_LIST: &str =
@@ -354,23 +373,45 @@ pub(super) fn interrupted_failure_detail_json(summary: &str) -> Result<String, r
         .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))
 }
 
-/// Creates the 1.0 15-table single baseline on fresh databases (`user_version == 0`).
-pub(super) fn apply_migrations(
-    tx: &Transaction<'_>,
-    initial_version: i64,
-) -> Result<(), RuntimeError> {
-    if initial_version == CURRENT_SCHEMA_VERSION {
-        return Ok(());
-    }
-    if initial_version != 0 {
-        return Err(RuntimeError::Storage(
-            crate::error::StorageError::UnsupportedDatabaseVersion,
-        ));
-    }
+/// Creates the current baseline inside an admitted fresh-database transaction.
+fn initialize_schema(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
     tx.execute_batch(BASELINE_CORE_AND_SEARCH_SQL)?;
     tx.execute_batch(BASELINE_SUBSYSTEM_TABLES_SQL)?;
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)?;
     Ok(())
+}
+
+/// Verifies required application tables without writing to the candidate database.
+pub(super) fn verify_required_tables(connection: &Connection) -> Result<(), StorageError> {
+    for table in REQUIRED_BASELINE_TABLES {
+        let exists: i64 = connection
+            .query_row(
+                "SELECT COUNT(1) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .map_err(|_| StorageError::InvalidBackup("无法校验数据库表结构".into()))?;
+        if exists == 0 {
+            return Err(StorageError::InvalidBackup(format!(
+                "数据库缺少必需表（{table}）"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Initializes a fresh schema when requested and reconciles unfinished state in the same transaction.
+pub(super) fn initialize_and_reconcile(
+    tx: &Transaction<'_>,
+    initialize: bool,
+) -> Result<Vec<ReconciledTurn>, rusqlite::Error> {
+    if initialize {
+        initialize_schema(tx)?;
+    }
+    let reconciled = reconcile_interrupted_turns(tx)?;
+    reconcile_unfinished_checkpoints(tx)?;
+    reconcile_interrupted_subagents(tx)?;
+    Ok(reconciled)
 }
 
 /// Settles any non-terminal native subagents left open across an unclean restart into `interrupted`.

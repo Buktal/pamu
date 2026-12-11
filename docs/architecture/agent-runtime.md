@@ -5,7 +5,7 @@
 `core/` 为与桌面宿主解耦的平级 Rust 核心包容器，由四个工作区包协同构成：
 
 - **`core/provider-api/`（`pamu-provider-api`）**：定义统一的 `ProviderAdapter`、`ProviderSession`、`ProviderInstanceResolver`、`ExternalMcpResolver`、能力声明、多实例配置模型、凭据引用校验及共享交互与用量类型，保持零上游业务依赖。
-- **`core/runtime/`（`pamu-agent-runtime`）**：以 `AgentRuntime` 与 `RuntimeServices` 为核心装配根，负责工作区登记、线程与轮次编排、写租约与存储配额、带序号快照与增量订阅、原生会话进阶操作（`compaction/`、`fork.rs`、`import.rs`、`session_ops/`），以及经弱引用生命周期钩子与端口协同的同级深模块子系统。SQLite 独占持久化位于 `core/runtime/src/storage/`（当前 schema `user_version = 9`，由 `migrations.rs` 按 `v1..v9` 顺序前向迁移，高版本库严格拒开）。
+- **`core/runtime/`（`pamu-agent-runtime`）**：以 `AgentRuntime` 与 `RuntimeServices` 为核心装配根，负责工作区登记、线程与轮次编排、写租约与存储配额、带序号快照与增量订阅、原生会话进阶操作（`compaction/`、`fork.rs`、`import.rs`、`session_ops/`），以及经弱引用生命周期钩子与端口协同的同级深模块子系统。SQLite 独占持久化位于 `core/runtime/src/storage/`（当前 schema `user_version = 1`，由 `schema.rs` 初始化单一基线并对账，高版本库严格拒开）。
 - **`core/adapters/`（`pamu-adapters` 及各适配器包）**：`core/adapters/registry/src/catalog.rs` 注册 **6 个适配器**——**5 家原生集成 Provider**（`claude`、`codex`、`antigravity`、`opencode`、`pi`）与 **1 个通用 ACP 入口**（`acp`）。通用轮次骨架（文本累积与对账、有界 **32 KiB** 思考追踪与 **64 KiB** 工具输出对账、待决交互登记、`TurnStarted` 单次语义、终态唯一规则、**256 帧** `NdjsonChannel` 缓冲、内联附件准备与进程树回收）沉淀于 `core/adapters/support/`。
 - **`core/testing/` & `packages/contracts/`**：`core/testing/` 提供真实 Runtime 运行适配器的集成回放 harness；跨语言 DTO 与显形容量常量由 `ts-rs` 从 `core/provider-api/` 与 `core/runtime/` 单源生成至 `@pamu/contracts`（`packages/contracts/`）。
 

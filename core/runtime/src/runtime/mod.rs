@@ -36,7 +36,7 @@ use crate::{
     model::{
         ProviderDescription, ProviderSettings, ReconciledTurn, Thread, ThreadEvent, ThreadSnapshot,
     },
-    storage::{DiskSpaceProbe, HistoryPagePolicy, SearchPolicy, StoreHandle, SystemDiskSpaceProbe},
+    storage::{HistoryPagePolicy, SearchPolicy, StoreHandle},
     turn::live::StreamingConfig,
     usage::{PricingCatalogService, UsagePolicy},
 };
@@ -170,49 +170,14 @@ impl AgentRuntime {
         Self::open_with_runtime_resolver(database_path, providers, options, host_resolver)
     }
 
-    /// Opens the runtime with an explicit `DiskSpaceProbe` (for deterministic pre-migration space checks).
-    pub fn open_with_probe(
-        database_path: &Path,
-        providers: impl IntoIterator<Item = Arc<dyn ProviderAdapter>>,
-        probe: &dyn DiskSpaceProbe,
-    ) -> Result<Self, RuntimeError> {
-        let providers = collect_provider_map(providers);
-        let default_resolver: Arc<dyn RuntimeInstanceResolver> =
-            Arc::new(DefaultProviderInstanceResolver::from_providers(&providers));
-        Self::open_with_runtime_resolver_and_probe(
-            database_path,
-            providers,
-            RuntimeOptions::default(),
-            default_resolver,
-            probe,
-        )
-    }
-
-    /// Initializes the session store, attachment sweeper, and `RuntimeInner` with a non-optional resolver.
+    /// Initializes the session store with the current baseline, attachment sweeper, and `RuntimeInner`.
     fn open_with_runtime_resolver(
         database_path: &Path,
         providers: BTreeMap<&'static str, Arc<dyn ProviderAdapter>>,
         options: RuntimeOptions,
         instance_resolver: Arc<dyn RuntimeInstanceResolver>,
     ) -> Result<Self, RuntimeError> {
-        Self::open_with_runtime_resolver_and_probe(
-            database_path,
-            providers,
-            options,
-            instance_resolver,
-            &SystemDiskSpaceProbe,
-        )
-    }
-
-    /// Initializes the session store with `probe`, attachment sweeper, and `RuntimeInner`.
-    fn open_with_runtime_resolver_and_probe(
-        database_path: &Path,
-        providers: BTreeMap<&'static str, Arc<dyn ProviderAdapter>>,
-        options: RuntimeOptions,
-        instance_resolver: Arc<dyn RuntimeInstanceResolver>,
-        probe: &dyn DiskSpaceProbe,
-    ) -> Result<Self, RuntimeError> {
-        let (store, reconciled_turns) = StoreHandle::open_with_probe(database_path, probe)?;
+        let (store, reconciled_turns) = StoreHandle::open(database_path)?;
         let attachments = AttachmentManager::for_database(database_path);
         // Perform a non-fatal startup sweep of expired `.part` (>1h) and unclaimed staged (>24h) files.
         let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);

@@ -19,7 +19,7 @@ use rusqlite::OpenFlags;
 
 use crate::{RuntimeError, error::StorageError, model::ReconciledTurn};
 
-use super::{DiskSpaceProbe, Store};
+use super::Store;
 
 /// Maximum pooled read-only SQLite connections servicing concurrent runtime queries.
 const MAX_READ_POOL_SIZE: u32 = 4;
@@ -57,13 +57,10 @@ pub(crate) struct StoreHandle {
 }
 
 impl StoreHandle {
-    /// Opens the exclusive writer store at `path` (running migrations and WAL setup first)
+    /// Opens the exclusive writer store at `path` (initializing the current baseline and WAL first)
     /// and initializes the read-only WAL pool for file-backed databases.
-    pub fn open_with_probe(
-        path: &Path,
-        probe: &dyn DiskSpaceProbe,
-    ) -> Result<(Self, Vec<ReconciledTurn>), RuntimeError> {
-        let (store, reconciled) = Store::open_with_probe(path, probe)?;
+    pub fn open(path: &Path) -> Result<(Self, Vec<ReconciledTurn>), RuntimeError> {
+        let (store, reconciled) = Store::open(path)?;
         let pool = if path == Path::new(":memory:") {
             None
         } else {

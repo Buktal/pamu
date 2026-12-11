@@ -195,7 +195,7 @@ fn insert_forked_turns_in_tx(
                 .error
                 .as_deref()
                 .filter(|reason| !reason.trim().is_empty())
-                .map(crate::storage::migrations::interrupted_failure_detail_json)
+                .map(crate::storage::schema::interrupted_failure_detail_json)
                 .transpose()?,
             None => None,
         };

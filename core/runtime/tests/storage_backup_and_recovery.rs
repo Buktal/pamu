@@ -26,6 +26,63 @@ fn seed_current_database(path: &Path) {
     drop(rt);
 }
 
+/// Rejects a populated unversioned database before changing journal mode or adding baseline tables.
+#[test]
+fn startup_rejects_a_populated_unversioned_database_without_modifying_it() {
+    let dir = tempdir().unwrap();
+    let database = dir.path().join("agent.sqlite3");
+    {
+        let connection = Connection::open(&database).unwrap();
+        connection.execute_batch("CREATE TABLE retained_data(value TEXT); INSERT INTO retained_data VALUES ('retained');").unwrap();
+    }
+    let original = fs::read(&database).unwrap();
+    let error = pamu_agent_runtime::AgentRuntime::open(&database, std::iter::empty())
+        .err()
+        .expect("an unversioned populated database must not acquire new baseline tables");
+    assert_eq!(error.code(), CommandFailureCode::CorruptDatabase);
+    assert_eq!(fs::read(&database).unwrap(), original);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+/// Requires every baseline table before startup can switch WAL mode or reconcile local history.
+#[test]
+fn startup_rejects_an_incomplete_baseline_without_modifying_it() {
+    let dir = tempdir().unwrap();
+    let database = dir.path().join("agent.sqlite3");
+    seed_current_database(&database);
+    {
+        let connection = Connection::open(&database).unwrap();
+        connection
+            .execute_batch("DROP TABLE usage_records; PRAGMA journal_mode = DELETE;")
+            .unwrap();
+    }
+    let original = fs::read(&database).unwrap();
+    let error = pamu_agent_runtime::AgentRuntime::open(&database, std::iter::empty())
+        .err()
+        .expect("a current version alone cannot validate an incomplete database");
+    assert_eq!(error.code(), CommandFailureCode::CorruptDatabase);
+    assert_eq!(fs::read(&database).unwrap(), original);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+/// Refuses a snapshot missing any baseline table before cold replacement can be prepared.
+#[test]
+fn snapshot_validation_rejects_an_incomplete_baseline() {
+    let dir = tempdir().unwrap();
+    let snapshot = dir.path().join("snapshot.sqlite3");
+    seed_current_database(&snapshot);
+    {
+        let connection = Connection::open(&snapshot).unwrap();
+        connection
+            .execute_batch("DROP TABLE usage_records;")
+            .unwrap();
+    }
+    assert!(matches!(
+        validate_restore_snapshot(&snapshot),
+        Err(StorageError::InvalidBackup(_))
+    ));
+}
+
 /// Preserves the database and every sidecar when Windows refuses an exclusively locked SHM rename.
 #[cfg(windows)]
 #[test]

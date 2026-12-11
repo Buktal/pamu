@@ -826,10 +826,7 @@ fn active_turn_status_sql_list_matches_all_non_terminal_variants() {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    assert_eq!(
-        super::migrations::ACTIVE_TURN_STATUS_SQL_LIST,
-        expected_list
-    );
+    assert_eq!(super::schema::ACTIVE_TURN_STATUS_SQL_LIST, expected_list);
 }
 
 /// Builds a minimal `ThreadSearchHit` for testing hit deduplication and sorting order.
@@ -2091,7 +2088,7 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
     let canonical_a = canonicalize_local_workspace(&ws_a).unwrap();
     let canonical_b = canonicalize_local_workspace(&ws_b).unwrap();
 
-    let (handle, _) = StoreHandle::open_with_probe(&db_path, &SystemDiskSpaceProbe).unwrap();
+    let (handle, _) = StoreHandle::open(&db_path).unwrap();
     handle
         .write(move |store| {
             store.upsert_workspace(&canonical_a, 100)?;

@@ -110,7 +110,7 @@ impl StorageError {
                     CommandFailureCode::CorruptDatabase
                 }
                 crate::storage::StorageFailureKind::DiskFull => CommandFailureCode::DiskFull,
-                crate::storage::StorageFailureKind::MigrationFailed => {
+                crate::storage::StorageFailureKind::DatabaseError => {
                     CommandFailureCode::DatabaseError
                 }
                 crate::storage::StorageFailureKind::DatabaseLocked => {
@@ -141,10 +141,8 @@ impl StorageError {
                     UNSUPPORTED_DATA_VERSION_SUMMARY
                 }
                 crate::storage::StorageFailureKind::CorruptDatabase => "会话数据库已损坏或无法读取",
-                crate::storage::StorageFailureKind::DiskFull => {
-                    "磁盘空间不足，无法打开或升级数据库"
-                }
-                crate::storage::StorageFailureKind::MigrationFailed => "会话数据库迁移失败",
+                crate::storage::StorageFailureKind::DiskFull => "磁盘空间不足，无法打开数据库",
+                crate::storage::StorageFailureKind::DatabaseError => "无法打开会话数据库",
                 crate::storage::StorageFailureKind::DatabaseLocked => "数据库被占用或无访问权限",
             },
             Self::InvalidHistoryCursor => "历史分页游标无效",

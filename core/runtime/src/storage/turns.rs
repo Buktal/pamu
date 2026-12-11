@@ -255,7 +255,7 @@ impl Store {
             None if checkpoint.status == TurnStatus::Interrupted => checkpoint
                 .error
                 .filter(|reason| !reason.trim().is_empty())
-                .map(super::migrations::interrupted_failure_detail_json)
+                .map(super::schema::interrupted_failure_detail_json)
                 .transpose()?,
             None => None,
         };

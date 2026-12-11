@@ -1,4 +1,4 @@
-//! Atomic SQLite binary snapshot backup engine, same-volume free-space prechecks,
+//! Atomic SQLite binary snapshot backup engine,
 //! dual-bound backup retention (max 5 snapshots / 1 GiB), orphan temp cleanup,
 //! and structured storage failure / disk-full status contracts.
 
@@ -26,9 +26,6 @@ pub const MAX_BACKUP_COUNT: usize = 5;
 
 /// Maximum aggregate size (1 GiB) of managed database snapshots retained under `<data_dir>/backups/`.
 pub const MAX_BACKUP_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
-
-/// Additional free-space safety margin (32 MiB) required on `<data_dir>` before migration or restore.
-pub const MIGRATION_FREE_SPACE_MARGIN_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Minimum age (24 hours) before crashed `.pamu-backup-*.tmp` files are swept on startup.
 pub const ORPHAN_TEMP_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
@@ -84,7 +81,7 @@ pub struct DatabaseBackupEntry {
     pub schema_version: Option<i64>,
 }
 
-/// Five canonical failure categories surfaced when opening or migrating `agent.sqlite3`.
+/// Canonical failure categories surfaced when opening `agent.sqlite3`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
@@ -92,11 +89,11 @@ pub enum StorageFailureKind {
     HigherSchemaVersion,
     CorruptDatabase,
     DiskFull,
-    MigrationFailed,
+    DatabaseError,
     DatabaseLocked,
 }
 
-/// Structured startup storage failure payload powering read-only Startup Recovery Mode.
+/// Structured startup storage failure payload displayed by the native desktop host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
@@ -104,67 +101,14 @@ pub struct StorageOpenFailure {
     pub kind: StorageFailureKind,
     pub summary: String,
     #[ts(type = "number | null")]
-    pub required_bytes: Option<u64>,
-    #[ts(type = "number | null")]
-    pub available_bytes: Option<u64>,
-    pub pre_migration_backup: Option<String>,
-    #[ts(type = "number | null")]
     pub found_version: Option<i64>,
     #[ts(type = "number")]
     pub supported_version: i64,
 }
 
-/// Dependency-inverted probe querying available free disk bytes for the volume containing `path`.
-pub trait DiskSpaceProbe: Send + Sync {
-    /// Returns available bytes for the current user on the volume containing `path`, or `None` if unavailable.
-    fn available_bytes(&self, path: &Path) -> Option<u64>;
-}
-
-/// Default OS-backed `DiskSpaceProbe` querying Windows `GetDiskFreeSpaceExW` or Unix `statvfs`.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SystemDiskSpaceProbe;
-
-impl DiskSpaceProbe for SystemDiskSpaceProbe {
-    /// Queries OS-reported free space available to the current user on the volume hosting `path`.
-    fn available_bytes(&self, path: &Path) -> Option<u64> {
-        os_available_disk_bytes(path)
-    }
-}
-
 /// Resolves the managed `<data_dir>/backups` directory path.
 pub fn backups_dir_for_data_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(BACKUP_DIR_NAME)
-}
-
-/// Computes the total on-disk bytes of a database file and its active `-wal` sidecar.
-pub fn database_footprint_bytes(db_path: &Path) -> u64 {
-    let main_bytes = fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
-    let wal_path = sidecar_path(db_path, "-wal");
-    let wal_bytes = fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
-    main_bytes.saturating_add(wal_bytes)
-}
-
-/// Computes the required free space (`2 × DB + 32 MiB`) before running pre-migration backup and migration.
-pub fn required_migration_free_bytes(db_path: &Path) -> u64 {
-    database_footprint_bytes(db_path)
-        .saturating_mul(2)
-        .saturating_add(MIGRATION_FREE_SPACE_MARGIN_BYTES)
-}
-
-/// Checks same-volume free space on `dir` against `required_bytes` using `probe`.
-pub fn check_free_space(
-    dir: &Path,
-    required_bytes: u64,
-    probe: &dyn DiskSpaceProbe,
-) -> Result<Option<u64>, (u64, u64)> {
-    let Some(available) = probe.available_bytes(dir) else {
-        return Ok(None);
-    };
-    if available < required_bytes {
-        Err((required_bytes, available))
-    } else {
-        Ok(Some(available))
-    }
 }
 
 /// Writes a verified atomic binary snapshot of `source_conn` to `target_path` via `rusqlite::backup::Backup`.
@@ -511,63 +455,4 @@ fn same_path(left: &Path, right: &Path) -> bool {
         (Ok(a), Ok(b)) => a == b,
         _ => left == right,
     }
-}
-
-/// Queries OS available disk space for the volume hosting `path` (walking up to the nearest existing ancestor).
-fn os_available_disk_bytes(path: &Path) -> Option<u64> {
-    let mut target = path;
-    while !target.exists() {
-        target = target.parent()?;
-    }
-    os_available_disk_bytes_existing(target)
-}
-
-/// Queries Windows `GetDiskFreeSpaceExW` for caller-available bytes on the volume hosting `path`.
-#[cfg(windows)]
-fn os_available_disk_bytes_existing(path: &Path) -> Option<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    unsafe extern "system" {
-        fn GetDiskFreeSpaceExW(
-            lp_directory_name: *const u16,
-            lp_free_bytes_available_to_caller: *mut u64,
-            lp_total_number_of_bytes: *mut u64,
-            lp_total_number_of_free_bytes: *mut u64,
-        ) -> i32;
-    }
-    let dir = if path.is_dir() {
-        path
-    } else {
-        path.parent().unwrap_or(path)
-    };
-    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut free_available: u64 = 0;
-    let mut total: u64 = 0;
-    let mut total_free: u64 = 0;
-    let ok = unsafe {
-        GetDiskFreeSpaceExW(
-            wide.as_ptr(),
-            &mut free_available,
-            &mut total,
-            &mut total_free,
-        )
-    };
-    (ok != 0).then_some(free_available)
-}
-
-/// Queries POSIX `statvfs` for unprivileged available bytes on the filesystem hosting `path`.
-#[cfg(unix)]
-fn os_available_disk_bytes_existing(path: &Path) -> Option<u64> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-    let c_path = CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
-    if rc != 0 {
-        return None;
-    }
-    Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
-}
-
-#[cfg(not(any(windows, unix)))]
-fn os_available_disk_bytes_existing(_path: &Path) -> Option<u64> {
-    None
 }

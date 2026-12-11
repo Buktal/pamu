@@ -788,14 +788,14 @@ export type StageAttachmentInput = { "kind": "localFile", path: string, source: 
 export type StagedAttachment = { id: string, fileName: string, mimeType: string, sizeBytes: number, source: TurnAttachmentSource, thumbnailDataUrl: string | null, };
 
 /**
- * Five canonical failure categories surfaced when opening or migrating `agent.sqlite3`.
+ * Canonical failure categories surfaced when opening `agent.sqlite3`.
  */
-export type StorageFailureKind = "higher_schema_version" | "corrupt_database" | "disk_full" | "migration_failed" | "database_locked";
+export type StorageFailureKind = "higher_schema_version" | "corrupt_database" | "disk_full" | "database_error" | "database_locked";
 
 /**
- * Structured startup storage failure payload powering read-only Startup Recovery Mode.
+ * Structured startup storage failure payload displayed by the native desktop host.
  */
-export type StorageOpenFailure = { kind: StorageFailureKind, summary: string, requiredBytes: number | null, availableBytes: number | null, preMigrationBackup: string | null, foundVersion: number | null, supportedVersion: number, };
+export type StorageOpenFailure = { kind: StorageFailureKind, summary: string, foundVersion: number | null, supportedVersion: number, };
 
 /**
  * Tagged stream frame pushed from runtime IPC subscriptions to the desktop UI.

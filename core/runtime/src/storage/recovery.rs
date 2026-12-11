@@ -18,7 +18,7 @@ use super::{
         atomic_publish_file, create_database_snapshot_from_conn, create_managed_backup_from_conn,
         remove_file_and_sidecars, sidecar_path, verify_connection_integrity,
     },
-    migrations::{CURRENT_SCHEMA_VERSION, read_schema_version},
+    schema::{CURRENT_SCHEMA_VERSION, read_schema_version, verify_required_tables},
 };
 
 /// Maximum snapshot file size accepted for restore (2 GiB).
@@ -26,9 +26,6 @@ pub const MAX_RESTORE_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Standard 16-byte SQLite 3 database header magic string.
 const SQLITE_HEADER_MAGIC: &[u8; 16] = b"SQLite format 3\0";
-
-/// Core Pamu tables required in 1.0 baseline schema snapshots.
-const REQUIRED_BASELINE_TABLES: &[&str] = &["workspaces", "threads", "turns"];
 
 /// Validated metadata extracted from a candidate `.sqlite3` restore file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,7 +110,7 @@ pub fn prepare_database_restore(
     })
 }
 
-/// Validates that `path` is a non-empty, <= 2 GiB, intact Pamu SQLite database with `1 <= user_version <= CURRENT`.
+/// Validates that `path` is a non-empty, <= 2 GiB, intact Pamu SQLite database with the current schema version.
 pub fn validate_restore_snapshot(path: &Path) -> Result<ValidatedSnapshotInfo, StorageError> {
     let (_, info) = open_validated_snapshot(path)?;
     Ok(info)
@@ -153,9 +150,9 @@ fn open_validated_snapshot(
     if schema_version > CURRENT_SCHEMA_VERSION {
         return Err(StorageError::UnsupportedDatabaseVersion);
     }
-    if schema_version <= 0 {
+    if schema_version != CURRENT_SCHEMA_VERSION {
         return Err(StorageError::InvalidBackup(
-            "该文件不是有效的 Pamu 会话数据库快照（版本号为 0）".to_string(),
+            "快照版本与当前数据库基线不一致".to_string(),
         ));
     }
 
@@ -169,7 +166,7 @@ fn open_validated_snapshot(
 
     verify_connection_integrity(&conn)
         .map_err(|_| StorageError::InvalidBackup("快照数据库完整性校验失败".to_string()))?;
-    verify_required_core_tables(&conn)?;
+    verify_required_tables(&conn)?;
 
     Ok((
         conn,
@@ -243,25 +240,6 @@ pub(crate) fn verify_sqlite_magic_header(path: &Path) -> Result<(), StorageError
         return Err(StorageError::InvalidBackup(
             "快照文件头部校验失败，不是有效的 SQLite 数据库".to_string(),
         ));
-    }
-    Ok(())
-}
-
-/// Confirms every required Pamu core table exists in `sqlite_master` on `conn`.
-fn verify_required_core_tables(conn: &Connection) -> Result<(), StorageError> {
-    for table in REQUIRED_BASELINE_TABLES {
-        let exists: i64 = conn
-            .query_row(
-                "SELECT COUNT(1) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                [table],
-                |row| row.get(0),
-            )
-            .map_err(|_| StorageError::InvalidBackup("无法校验快照数据表结构".to_string()))?;
-        if exists == 0 {
-            return Err(StorageError::InvalidBackup(format!(
-                "快照缺少 Pamu 核心数据表（{table}）"
-            )));
-        }
     }
     Ok(())
 }

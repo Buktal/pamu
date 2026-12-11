@@ -1,5 +1,5 @@
 //! Exclusive SQLite persistence subsystem owning `agent.sqlite3`, process file locking,
-//! ordered migrations, connection ownership, pager metrics, and storage submodule re-exports.
+//! single-baseline initialization, connection ownership, pager metrics, and storage submodule re-exports.
 //!
 //! `Store.connection` stays `pub(super)` so no module outside `storage/` can issue ad-hoc SQL.
 
@@ -10,9 +10,9 @@ mod drafts;
 mod extensions;
 mod handle;
 mod history;
-mod migrations;
 mod pull_requests;
 mod recovery;
+mod schema;
 mod search_index;
 mod search_query;
 mod search_types;
@@ -31,12 +31,10 @@ use uuid::Uuid;
 use crate::{RuntimeError, model::ReconciledTurn};
 
 pub use self::backup::{
-    BACKUP_DIR_NAME, BACKUP_TEMP_PREFIX, DatabaseBackupEntry, DatabaseBackupReason, DiskSpaceProbe,
-    MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES, MIGRATION_FREE_SPACE_MARGIN_BYTES,
-    ORPHAN_TEMP_MAX_AGE, StorageFailureKind, StorageOpenFailure, SystemDiskSpaceProbe,
-    backups_dir_for_data_dir, check_free_space, create_database_snapshot_from_conn,
-    create_managed_backup_from_conn, database_footprint_bytes, delete_managed_backup,
-    list_managed_backups, prune_backups, required_migration_free_bytes,
+    BACKUP_DIR_NAME, BACKUP_TEMP_PREFIX, DatabaseBackupEntry, DatabaseBackupReason,
+    MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES, ORPHAN_TEMP_MAX_AGE, StorageFailureKind,
+    StorageOpenFailure, backups_dir_for_data_dir, create_database_snapshot_from_conn,
+    create_managed_backup_from_conn, delete_managed_backup, list_managed_backups, prune_backups,
     resolve_managed_backup_path, sweep_orphan_backup_temps,
 };
 #[allow(dead_code, unused_imports)]
@@ -45,14 +43,14 @@ pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
 pub use self::drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS, StoredComposerDraft};
 pub(crate) use self::handle::StoreHandle;
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
-pub use self::migrations::{
-    CURRENT_SCHEMA_VERSION, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
-    INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
-};
 pub use self::recovery::{
     MAX_RESTORE_SNAPSHOT_BYTES, PreparedDatabaseRestore, ReplaceDatabaseOutcome,
     ValidatedSnapshotInfo, export_database_snapshot_from_path, prepare_database_restore,
     quarantine_database_files, validate_restore_snapshot,
+};
+pub use self::schema::{
+    CURRENT_SCHEMA_VERSION, INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_BY_RESTART_REASON,
+    INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
 };
 pub use self::search_query::{
     SEARCH_CANDIDATE_LIMIT, SEARCH_FTS_MIN_CHARS, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,
@@ -74,10 +72,7 @@ pub use self::usage::{NewUsageRecordInput, UsageRollupOutcome};
 pub(crate) use self::workspaces::StoredWorkspace;
 
 use self::{
-    migrations::{
-        apply_migrations, read_schema_version, reconcile_interrupted_subagents,
-        reconcile_interrupted_turns, reconcile_unfinished_checkpoints,
-    },
+    schema::read_schema_version,
     thread_records::{THREAD_SELECT, THREAD_TITLE_SQL, read_thread},
     turns::{TURN_COLUMNS, read_turn},
 };
@@ -91,114 +86,89 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// Opens the session store using the default OS disk-space probe, creating a pre-migration
-    /// backup before schema upgrades and returning a classified `StorageOpenFailure` on error.
-    #[cfg(test)]
+    /// Opens the current SQLite baseline after read-only format checks and reconciles unfinished history.
     pub fn open(path: &Path) -> Result<(Self, Vec<ReconciledTurn>), RuntimeError> {
-        Self::open_with_probe(path, &SystemDiskSpaceProbe)
-    }
-
-    /// Opens the session store with an injectable `DiskSpaceProbe` for deterministic space testing.
-    pub fn open_with_probe(
-        path: &Path,
-        probe: &dyn DiskSpaceProbe,
-    ) -> Result<(Self, Vec<ReconciledTurn>), RuntimeError> {
-        let data_dir = path.parent().unwrap_or_else(|| Path::new("."));
-        let backups_dir = backups_dir_for_data_dir(data_dir);
+        let data_dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
         let now = std::time::SystemTime::now();
-        // Sweep >24h orphan backup/restore temps from both `<data_dir>/backups/` and `<data_dir>/`.
-        let _ = sweep_orphan_backup_temps(&backups_dir, now, ORPHAN_TEMP_MAX_AGE);
+        let _ = sweep_orphan_backup_temps(
+            &backups_dir_for_data_dir(data_dir),
+            now,
+            ORPHAN_TEMP_MAX_AGE,
+        );
         let _ = sweep_orphan_backup_temps(data_dir, now, ORPHAN_TEMP_MAX_AGE);
-
-        let existed_non_empty = path.is_file()
-            && std::fs::metadata(path)
-                .map(|m| m.len() > 0)
-                .unwrap_or(false);
-        if existed_non_empty && recovery::verify_sqlite_magic_header(path).is_err() {
-            return Err(open_failure_err(StorageOpenFailure {
-                kind: StorageFailureKind::CorruptDatabase,
-                summary: "会话数据库文件头无效或已损坏".into(),
-                required_bytes: None,
-                available_bytes: probe.available_bytes(data_dir),
-                pre_migration_backup: None,
-                found_version: None,
-                supported_version: CURRENT_SCHEMA_VERSION,
-            }));
+        let non_empty = match std::fs::metadata(path) {
+            Ok(metadata) => metadata.len() > 0,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(classify_storage_open_error(error)),
+        };
+        if non_empty {
+            recovery::verify_sqlite_magic_header(path).map_err(classify_storage_open_error)?;
         }
-
-        let mut connection = Connection::open(path).map_err(|err| {
-            classify_sqlite_open_error(&err, None, probe.available_bytes(data_dir))
-        })?;
-        // Enforce bounded lock waiting before any metadata query or WAL switch touches disk.
+        let connection = Connection::open(path).map_err(classify_storage_open_error)?;
         connection
             .execute_batch("PRAGMA busy_timeout = 5000;")
-            .map_err(|err| {
-                classify_sqlite_open_error(&err, None, probe.available_bytes(data_dir))
-            })?;
-        let version = read_schema_version(&connection).map_err(|err| {
-            classify_sqlite_open_error(&err, None, probe.available_bytes(data_dir))
-        })?;
-        if !(0..=CURRENT_SCHEMA_VERSION).contains(&version) {
+            .map_err(classify_storage_open_error)?;
+        let version = read_schema_version(&connection).map_err(classify_storage_open_error)?;
+        if version > CURRENT_SCHEMA_VERSION {
             return Err(open_failure_err(StorageOpenFailure {
                 kind: StorageFailureKind::HigherSchemaVersion,
                 summary: crate::diagnostics::UNSUPPORTED_DATA_VERSION_SUMMARY.into(),
-                required_bytes: None,
-                available_bytes: probe.available_bytes(data_dir),
-                pre_migration_backup: None,
                 found_version: Some(version),
                 supported_version: CURRENT_SCHEMA_VERSION,
             }));
         }
-
-        let pre_migration_backup =
-            prepare_pre_migration_backup(&connection, path, data_dir, version, probe)?;
-
-        // Fresh databases must set auto_vacuum = INCREMENTAL before any table or WAL frames exist.
+        if version < 0 {
+            return Err(classify_storage_open_error(
+                crate::StorageError::CorruptDatabase,
+            ));
+        }
         if version == 0 {
+            let populated: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%')",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(classify_storage_open_error)?;
+            if populated {
+                return Err(classify_storage_open_error(
+                    crate::StorageError::CorruptDatabase,
+                ));
+            }
             connection
                 .execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")
-                .map_err(|err| {
-                    classify_sqlite_open_error(
-                        &err,
-                        pre_migration_backup.clone(),
-                        probe.available_bytes(data_dir),
-                    )
-                })?;
+                .map_err(classify_storage_open_error)?;
+        } else {
+            schema::verify_required_tables(&connection).map_err(classify_storage_open_error)?;
         }
         connection
             .execute_batch(
                 "PRAGMA journal_mode = WAL;
-                 PRAGMA synchronous = NORMAL;
-                 PRAGMA foreign_keys = ON;
-                 PRAGMA temp_store = MEMORY;",
+             PRAGMA synchronous = NORMAL;
+             PRAGMA foreign_keys = ON;
+             PRAGMA temp_store = MEMORY;",
             )
-            .map_err(|err| {
-                classify_sqlite_open_error(
-                    &err,
-                    pre_migration_backup.clone(),
-                    probe.available_bytes(data_dir),
-                )
-            })?;
-
-        let reconciled = run_open_migrations_and_reconcile(
-            &mut connection,
-            version,
-            pre_migration_backup.clone(),
-            probe.available_bytes(data_dir),
-        )?;
-
-        Ok((
-            Self {
-                connection,
-                write_tx_count: 0,
-                read_only: false,
-            },
-            reconciled,
-        ))
+            .map_err(classify_storage_open_error)?;
+        let mut store = Self {
+            connection,
+            write_tx_count: 0,
+            read_only: false,
+        };
+        let reconciled = {
+            let tx = store.write_tx().map_err(classify_storage_open_error)?;
+            let reconciled = schema::initialize_and_reconcile(&tx, version == 0)
+                .map_err(classify_storage_open_error)?;
+            tx.commit().map_err(classify_storage_open_error)?;
+            reconciled
+        };
+        Ok((store, reconciled))
     }
 
     /// Opens an empty in-memory SQLite store with no OS file lock, used to release disk handles
-    /// after runtime shutdown before cold database replacement or pre-uninstall cleanup.
+    /// after runtime shutdown before cold database replacement or local-history reset.
     pub fn open_in_memory() -> Result<Self, RuntimeError> {
         let connection = Connection::open_in_memory()?;
         connection.execute_batch(
@@ -310,197 +280,38 @@ fn open_failure_err(failure: StorageOpenFailure) -> RuntimeError {
     RuntimeError::Storage(crate::error::StorageError::OpenFailed(Box::new(failure)))
 }
 
-/// Checks same-volume free space and creates a verified pre-migration backup when upgrading an existing DB.
-fn prepare_pre_migration_backup(
-    connection: &Connection,
-    db_path: &Path,
-    data_dir: &Path,
-    version: i64,
-    probe: &dyn DiskSpaceProbe,
-) -> Result<Option<String>, RuntimeError> {
-    if version <= 0 || version >= CURRENT_SCHEMA_VERSION {
-        return Ok(None);
-    }
-    let required = required_migration_free_bytes(db_path);
-    if let Err((req, avail)) = check_free_space(data_dir, required, probe) {
-        return Err(open_failure_err(StorageOpenFailure {
-            kind: StorageFailureKind::DiskFull,
-            summary: "磁盘空间不足，已阻止数据库升级以保护原件".into(),
-            required_bytes: Some(req),
-            available_bytes: Some(avail),
-            pre_migration_backup: None,
-            found_version: Some(version),
-            supported_version: CURRENT_SCHEMA_VERSION,
-        }));
-    }
-    match create_managed_backup_from_conn(
-        connection,
-        data_dir,
-        DatabaseBackupReason::PreMigration,
-        Some(version),
-        Some(CURRENT_SCHEMA_VERSION),
-        &[],
-    ) {
-        Ok(entry) => Ok(Some(entry.filename)),
-        Err(err) if err.is_disk_full() => Err(open_failure_err(StorageOpenFailure {
-            kind: StorageFailureKind::DiskFull,
-            summary: "磁盘空间不足，无法创建升级前备份".into(),
-            required_bytes: Some(required),
-            available_bytes: probe.available_bytes(data_dir),
-            pre_migration_backup: None,
-            found_version: Some(version),
-            supported_version: CURRENT_SCHEMA_VERSION,
-        })),
-        Err(crate::error::StorageError::CorruptDatabase) => {
-            Err(open_failure_err(StorageOpenFailure {
-                kind: StorageFailureKind::CorruptDatabase,
-                summary: "会话数据库在升级前校验时检测到损坏".into(),
-                required_bytes: None,
-                available_bytes: probe.available_bytes(data_dir),
-                pre_migration_backup: None,
-                found_version: Some(version),
-                supported_version: CURRENT_SCHEMA_VERSION,
-            }))
-        }
-        Err(_) => Err(open_failure_err(StorageOpenFailure {
-            kind: StorageFailureKind::MigrationFailed,
-            summary: "无法创建升级前安全快照，已中止数据库迁移".into(),
-            required_bytes: None,
-            available_bytes: probe.available_bytes(data_dir),
-            pre_migration_backup: None,
-            found_version: Some(version),
-            supported_version: CURRENT_SCHEMA_VERSION,
-        })),
-    }
-}
-
-/// Runs forward migrations and startup reconciliation inside one transaction, classifying errors cleanly.
-fn run_open_migrations_and_reconcile(
-    connection: &mut Connection,
-    version: i64,
-    pre_migration_backup: Option<String>,
-    available_bytes: Option<u64>,
-) -> Result<Vec<ReconciledTurn>, RuntimeError> {
-    let tx = connection.transaction().map_err(|err| {
-        classify_migration_sqlite_error(&err, pre_migration_backup.clone(), available_bytes)
-    })?;
-    if let Err(err) = apply_migrations(&tx, version) {
-        return Err(classify_migration_runtime_error(
-            err,
-            pre_migration_backup,
-            available_bytes,
-            version,
-        ));
-    }
-    let reconciled = reconcile_interrupted_turns(&tx).map_err(|err| {
-        classify_migration_sqlite_error(&err, pre_migration_backup.clone(), available_bytes)
-    })?;
-    reconcile_unfinished_checkpoints(&tx).map_err(|err| {
-        classify_migration_sqlite_error(&err, pre_migration_backup.clone(), available_bytes)
-    })?;
-    reconcile_interrupted_subagents(&tx).map_err(|err| {
-        classify_migration_sqlite_error(&err, pre_migration_backup.clone(), available_bytes)
-    })?;
-    tx.commit().map_err(|err| {
-        classify_migration_sqlite_error(&err, pre_migration_backup, available_bytes)
-    })?;
-    Ok(reconciled)
-}
-
-/// Classifies a SQLite error raised while opening or reading schema metadata before migration.
-fn classify_sqlite_open_error(
-    error: &rusqlite::Error,
-    pre_migration_backup: Option<String>,
-    available_bytes: Option<u64>,
-) -> RuntimeError {
-    let (kind, summary) = if crate::error::StorageError::is_disk_full_sqlite(error) {
+/// Classifies filesystem and SQLite startup failures once without probing free space.
+fn classify_storage_open_error(error: impl Into<crate::StorageError>) -> RuntimeError {
+    use crate::StorageError;
+    let error = error.into();
+    let (kind, summary) = if error.is_disk_full() {
         (StorageFailureKind::DiskFull, "磁盘空间不足，无法打开数据库")
-    } else if crate::error::StorageError::is_corrupt_sqlite(error) {
+    } else if matches!(
+        &error,
+        StorageError::CorruptDatabase | StorageError::InvalidBackup(_)
+    ) || matches!(&error, StorageError::Database(error) if StorageError::is_corrupt_sqlite(error))
+    {
         (
             StorageFailureKind::CorruptDatabase,
-            "会话数据库已损坏或不是有效的 SQLite 数据库",
+            "会话数据库已损坏或不是有效的当前数据库",
         )
-    } else if crate::error::StorageError::is_locked_or_permission_sqlite(error) {
+    } else if matches!(&error, StorageError::Database(error) if StorageError::is_locked_or_permission_sqlite(error))
+        || matches!(&error, StorageError::Io(error) if error.kind() == std::io::ErrorKind::PermissionDenied
+            || (cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))))
+    {
         (
             StorageFailureKind::DatabaseLocked,
             "会话数据库被占用或无读写权限",
         )
     } else {
-        (StorageFailureKind::CorruptDatabase, "无法读取会话数据库")
+        (StorageFailureKind::DatabaseError, "无法打开会话数据库")
     };
     open_failure_err(StorageOpenFailure {
         kind,
         summary: summary.into(),
-        required_bytes: None,
-        available_bytes,
-        pre_migration_backup,
         found_version: None,
         supported_version: CURRENT_SCHEMA_VERSION,
     })
-}
-
-/// Classifies a SQLite error raised during schema migration or reconciliation.
-fn classify_migration_sqlite_error(
-    error: &rusqlite::Error,
-    pre_migration_backup: Option<String>,
-    available_bytes: Option<u64>,
-) -> RuntimeError {
-    let (kind, summary) = if crate::error::StorageError::is_disk_full_sqlite(error) {
-        (
-            StorageFailureKind::DiskFull,
-            "迁移期间磁盘空间不足，已回滚本次修改",
-        )
-    } else if crate::error::StorageError::is_corrupt_sqlite(error) {
-        (
-            StorageFailureKind::CorruptDatabase,
-            "迁移期间检测到会话数据库损坏",
-        )
-    } else if crate::error::StorageError::is_locked_or_permission_sqlite(error) {
-        (
-            StorageFailureKind::DatabaseLocked,
-            "迁移期间数据库被占用或无写权限",
-        )
-    } else {
-        (
-            StorageFailureKind::MigrationFailed,
-            "会话数据库迁移失败，已回滚本次修改",
-        )
-    };
-    open_failure_err(StorageOpenFailure {
-        kind,
-        summary: summary.into(),
-        required_bytes: None,
-        available_bytes,
-        pre_migration_backup,
-        found_version: None,
-        supported_version: CURRENT_SCHEMA_VERSION,
-    })
-}
-
-/// Classifies a `RuntimeError` raised by `apply_migrations` into a structured `StorageOpenFailure`.
-fn classify_migration_runtime_error(
-    error: RuntimeError,
-    pre_migration_backup: Option<String>,
-    available_bytes: Option<u64>,
-    version: i64,
-) -> RuntimeError {
-    match error {
-        RuntimeError::Storage(crate::error::StorageError::Database(ref err)) => {
-            classify_migration_sqlite_error(err, pre_migration_backup, available_bytes)
-        }
-        RuntimeError::Storage(crate::error::StorageError::OpenFailed(failure)) => {
-            RuntimeError::Storage(crate::error::StorageError::OpenFailed(failure))
-        }
-        _ => open_failure_err(StorageOpenFailure {
-            kind: StorageFailureKind::MigrationFailed,
-            summary: "会话数据库迁移中断，请从升级前快照恢复或导出诊断包".into(),
-            required_bytes: None,
-            available_bytes,
-            pre_migration_backup,
-            found_version: Some(version),
-            supported_version: CURRENT_SCHEMA_VERSION,
-        }),
-    }
 }
 
 #[cfg(test)]
