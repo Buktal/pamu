@@ -302,12 +302,15 @@ fn create_main_window(
     spawn_workspace_dirs_forwarder(app.clone(), services.workspace_files.clone());
     spawn_git_changed_forwarder(app.clone(), services.git.clone());
     spawn_worktree_creation_progress_forwarder(app.clone(), services.worktrees.clone());
+    let update_settings = settings.clone();
     app.manage(CodexAuthWatcher::start(
         app.clone(),
         settings.clone(),
         services.runtime.clone(),
     ));
     app.manage(settings);
+    app.state::<crate::updater::UpdateManager>()
+        .start_background_checks(update_settings);
     app.manage(secrets);
     app.manage(resolver);
     app.manage(services.runtime);

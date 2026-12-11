@@ -1,5 +1,5 @@
 /**
- * Public exports for the desktop auto-updater feature module (store, startup check hook, view-model, TitleBar pill, and modal dialog).
+ * Public exports for the desktop auto-updater feature module (store, view-model, TitleBar pill, and modal dialog).
  */
 export {
   hasUpdaterError,
@@ -39,10 +39,3 @@ export {
   type UpdateDialogPrimaryActionModel,
   type UpdateDialogViewModel,
 } from "./updaterViewModel";
-export {
-  createStartupUpdateCheckScheduler,
-  type StartupUpdateCheckInput,
-  type StartupUpdateCheckScheduler,
-  type StartupUpdateCheckSchedulerOptions,
-  useStartupUpdateCheck,
-} from "./useStartupUpdateCheck";

@@ -61,8 +61,8 @@ pub use git::{
 };
 pub use host_contracts::updater;
 pub use host_contracts::updater::{
-    AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL, DEFAULT_UPDATE_ENDPOINT,
-    UPDATER_STATE_EVENT,
+    AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
+    DEFAULT_UPDATE_ENDPOINT, UPDATER_STATE_EVENT,
 };
 pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, DataExportResult, DatabaseRestoreRequest,

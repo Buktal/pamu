@@ -16,8 +16,11 @@ pub const DEFAULT_UPDATE_ENDPOINT: &str =
 /// Official GitHub Releases fallback URL for manual download flows (such as Linux `.deb`).
 pub const DEFAULT_RELEASES_PAGE_URL: &str = "https://github.com/Buktal/pamu/releases/latest";
 
-/// Delay after startup before running a single silent update check when `autoCheckUpdates` is enabled.
+/// Delay after startup before running the initial silent update check when `autoCheckUpdates` is enabled.
 pub const AUTO_UPDATE_STARTUP_DELAY_MS: u64 = 15_000;
+
+/// Interval between periodic background update checks (6 hours) when `autoCheckUpdates` is enabled.
+pub const AUTO_UPDATE_CHECK_INTERVAL_MS: u64 = 6 * 60 * 60 * 1000;
 
 /// Explicit lifecycle state of the desktop auto-updater state machine.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]

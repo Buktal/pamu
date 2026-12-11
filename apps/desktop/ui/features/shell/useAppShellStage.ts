@@ -14,7 +14,6 @@ import {
   useProviderInstances,
 } from "@/features/providers";
 import { useTerminalStore } from "@/features/terminal";
-import { useStartupUpdateCheck, useUpdaterStore } from "@/features/updater";
 import { useWorkspaceFileExternalSync } from "@/features/workspace-pane";
 import {
   useActiveThread,
@@ -99,9 +98,6 @@ function useProjectedStageThread(
 // Resolves active workspace, pane visibility, runtime subscriptions, and thread projection for `App`.
 export function useAppShellStage() {
   const hydrated = useSettingsStore((state) => state.hydrated);
-  const autoCheckUpdates = useSettingsStore(
-    (state) => state.settings.autoCheckUpdates,
-  );
   const onboardingDismissed = useSettingsStore(
     (state) => state.settings.onboardingDismissed,
   );
@@ -115,7 +111,6 @@ export function useAppShellStage() {
   const toggleTerminalDrawer = useTerminalStore(
     (state) => state.toggleDrawerForRoot,
   );
-  const updaterStatus = useUpdaterStore((state) => state.state.status);
   const threadSearchOpen = useThreadNavigationStore(
     (state) => state.searchOpen,
   );
@@ -184,7 +179,6 @@ export function useAppShellStage() {
     canShowTerminal: canShowSidePane,
   });
   const { gitStatusByPath } = useWorkspaceGitSync(activeExecutionRoot);
-  useStartupUpdateCheck({ hydrated, autoCheckUpdates, updaterStatus });
   useWorkspaceFileExternalSync(activeExecutionRoot);
 
   return {

@@ -4,6 +4,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  AUTO_UPDATE_CHECK_INTERVAL_MS,
   AUTO_UPDATE_STARTUP_DELAY_MS,
   type DesktopSettings,
   type DesktopUpdateInstallOutcome,
@@ -39,6 +40,7 @@ describe("updater transport seam and type guards", () => {
   test("mirrors Rust updater constants and validates DesktopUpdateState payloads strictly", () => {
     expect(UPDATER_STATE_EVENT).toBe("pamu://updater-state");
     expect(AUTO_UPDATE_STARTUP_DELAY_MS).toBe(15_000);
+    expect(AUTO_UPDATE_CHECK_INTERVAL_MS).toBe(6 * 60 * 60 * 1000);
 
     const valid: DesktopUpdateState = {
       status: "available",

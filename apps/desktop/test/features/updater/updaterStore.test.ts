@@ -1,14 +1,9 @@
 /**
  * Tests for the desktop updater Zustand store, live state subscription,
- * safe-exit confirmation handoff (`needs_confirmation` -> confirmed install),
- * and the 15-second delayed silent startup update check scheduler.
+ * and safe-exit confirmation handoff (`needs_confirmation` -> confirmed install).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  AUTO_UPDATE_STARTUP_DELAY_MS,
-  type DesktopUpdateState,
-  type RuntimeExitSummary,
-} from "@pamu/contracts";
+import type { DesktopUpdateState, RuntimeExitSummary } from "@pamu/contracts";
 import { useLifecycleStore } from "@/features/shell/lifecycle/lifecycleStore";
 import {
   formatDownloadBytes,
@@ -16,10 +11,7 @@ import {
   resolveExternalDownloadUrl,
   shouldShowTitleBarUpdatePill,
 } from "@/features/updater/updaterFormat";
-import {
-  createStartupUpdateCheckScheduler,
-  useUpdaterStore,
-} from "@/features/updater/updaterStore";
+import { useUpdaterStore } from "@/features/updater/updaterStore";
 import {
   createEventChannel,
   installTestTransports,
@@ -253,172 +245,6 @@ describe("useUpdaterStore lifecycle and safe-exit install flow", () => {
     expect(useUpdaterStore.getState().state.errorId).toBe("PAMU-ERR-404");
     expect(useUpdaterStore.getState().state.canRetry).toBe(true);
     expect(useUpdaterStore.getState().pendingInstallConfirmation).toBeNull();
-  });
-});
-
-describe("startup 15-second delayed silent update check scheduler", () => {
-  // Deterministic fake timer harness verifying exact 15s delay and cancellation.
-  function createFakeTimers() {
-    let nextId = 1;
-    const active = new Map<number, { delay: number; fn: () => void }>();
-    return {
-      active,
-      setTimeoutFn: (fn: () => void, delay: number) => {
-        const id = nextId++;
-        active.set(id, { delay, fn });
-        return id as unknown as ReturnType<typeof setTimeout>;
-      },
-      clearTimeoutFn: (handle: ReturnType<typeof setTimeout>) => {
-        active.delete(handle as unknown as number);
-      },
-      fireAll: () => {
-        const callbacks = [...active.values()].map((entry) => entry.fn);
-        active.clear();
-        for (const fn of callbacks) fn();
-      },
-    };
-  }
-
-  test("waits exact AUTO_UPDATE_STARTUP_DELAY_MS (15s), checks once silently, and never auto-downloads", () => {
-    const timers = createFakeTimers();
-    let checkCount = 0;
-    let downloadCount = 0;
-
-    const scheduler = createStartupUpdateCheckScheduler({
-      delayMs: AUTO_UPDATE_STARTUP_DELAY_MS,
-      setTimeoutFn: timers.setTimeoutFn,
-      clearTimeoutFn: timers.clearTimeoutFn,
-      checkForUpdates: async () => {
-        checkCount += 1;
-        return makeUpdateState({
-          status: "available",
-          availableVersion: "0.2.0",
-        });
-      },
-    });
-    installTestTransports({
-      shell: {
-        downloadUpdate: async () => {
-          downloadCount += 1;
-          return makeUpdateState({ status: "downloading" });
-        },
-      },
-    });
-
-    // Before hydration, nothing schedules.
-    scheduler.sync({
-      hydrated: false,
-      autoCheckUpdates: true,
-      desktopHost: true,
-      updaterStatus: "idle",
-    });
-    expect(timers.active.size).toBe(0);
-
-    // Once hydrated on desktop with autoCheckUpdates enabled, schedules exactly 15_000ms timer.
-    scheduler.sync({
-      hydrated: true,
-      autoCheckUpdates: true,
-      desktopHost: true,
-      updaterStatus: "idle",
-    });
-    expect(timers.active.size).toBe(1);
-    const scheduled = [...timers.active.values()][0];
-    expect(scheduled?.delay).toBe(15_000);
-    expect(checkCount).toBe(0);
-
-    // Firing timer executes check once, never downloads, and never opens dialog.
-    timers.fireAll();
-    expect(checkCount).toBe(1);
-    expect(downloadCount).toBe(0);
-    expect(useUpdaterStore.getState().dialogOpen).toBe(false);
-
-    // Subsequent syncs do not re-schedule another startup check in the same session.
-    scheduler.sync({
-      hydrated: true,
-      autoCheckUpdates: true,
-      desktopHost: true,
-      updaterStatus: "up-to-date",
-    });
-    expect(timers.active.size).toBe(0);
-  });
-
-  test("does not check when autoCheckUpdates is false, outside desktop host, or when updater is disabled", () => {
-    const timers = createFakeTimers();
-    let checkCount = 0;
-    const scheduler = createStartupUpdateCheckScheduler({
-      setTimeoutFn: timers.setTimeoutFn,
-      clearTimeoutFn: timers.clearTimeoutFn,
-      checkForUpdates: async () => {
-        checkCount += 1;
-        return makeUpdateState({ status: "up-to-date" });
-      },
-    });
-
-    scheduler.sync({
-      hydrated: true,
-      autoCheckUpdates: false,
-      desktopHost: true,
-      updaterStatus: "idle",
-    });
-    scheduler.sync({
-      hydrated: true,
-      autoCheckUpdates: true,
-      desktopHost: false,
-      updaterStatus: "idle",
-    });
-    scheduler.sync({
-      hydrated: true,
-      autoCheckUpdates: true,
-      desktopHost: true,
-      updaterStatus: "disabled",
-    });
-    expect(timers.active.size).toBe(0);
-    expect(checkCount).toBe(0);
-  });
-
-  test("cancels pending startup timer immediately when autoCheckUpdates is toggled off or component disposes", () => {
-    const timers = createFakeTimers();
-    let checkCount = 0;
-    const scheduler = createStartupUpdateCheckScheduler({
-      setTimeoutFn: timers.setTimeoutFn,
-      clearTimeoutFn: timers.clearTimeoutFn,
-      checkForUpdates: async () => {
-        checkCount += 1;
-        return makeUpdateState({ status: "up-to-date" });
-      },
-    });
-
-    scheduler.sync({
-      hydrated: true,
-      autoCheckUpdates: true,
-      desktopHost: true,
-      updaterStatus: "idle",
-    });
-    expect(timers.active.size).toBe(1);
-
-    // User toggles autoCheckUpdates off before 15s elapses -> timer cancelled.
-    scheduler.sync({
-      hydrated: true,
-      autoCheckUpdates: false,
-      desktopHost: true,
-      updaterStatus: "idle",
-    });
-    expect(timers.active.size).toBe(0);
-    timers.fireAll();
-    expect(checkCount).toBe(0);
-
-    // Re-enabling schedules again, and dispose cancels cleanly.
-    scheduler.sync({
-      hydrated: true,
-      autoCheckUpdates: true,
-      desktopHost: true,
-      updaterStatus: "idle",
-    });
-    expect(timers.active.size).toBe(1);
-    scheduler.dispose();
-    expect(timers.active.size).toBe(0);
-    timers.fireAll();
-    expect(checkCount).toBe(0);
   });
 });
 

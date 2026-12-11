@@ -26,7 +26,7 @@ use crate::{
         settings::{DesktopSettings, LanguagePreference, SettingsStore, ThemePreference},
     },
     lifecycle::local_logs::LocalLogs,
-    updater::packaging::detect_packaging,
+    updater::detect_packaging,
 };
 
 /// Returns the suggested timestamped `.zip` filename for a new offline diagnostic export.

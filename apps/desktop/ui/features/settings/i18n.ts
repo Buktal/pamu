@@ -118,9 +118,9 @@ export const settingsLocale = defineLocaleBundle({
       feedbackSummary:
         "遇到安装、Provider 或运行问题时，可附带 Pamu 错误编号与脱敏诊断包提交反馈。",
       reportBugAction: "反馈问题",
-      autoCheckUpdatesLabel: "启动时自动检查更新",
+      autoCheckUpdatesLabel: "自动检查更新",
       autoCheckUpdatesHint:
-        "应用启动 15 秒后静默检查一次新版本，仅提示状态，绝不静默后台下载或打断当前工作。",
+        "应用启动 15 秒后及每 6 小时静默检查一次新版本，仅提示状态，绝不静默后台下载或打断当前工作。",
       privacyLabel: "隐私与数据说明",
       privacySummary:
         "了解本地优先存储、零遥测边界、外网请求清单、脱敏诊断包规则与执行安全边界。",
@@ -293,9 +293,9 @@ export const settingsLocale = defineLocaleBundle({
       feedbackSummary:
         "Report bugs with a Pamu Error ID and redacted diagnostic bundle, or share ideas on GitHub.",
       reportBugAction: "Report a bug",
-      autoCheckUpdatesLabel: "Automatically check for updates on startup",
+      autoCheckUpdatesLabel: "Automatically check for updates",
       autoCheckUpdatesHint:
-        "Runs one quiet update check 15 seconds after launch. Never auto-downloads in the background or interrupts active work.",
+        "Runs a quiet update check 15 seconds after launch and every 6 hours in the background. Never auto-downloads or interrupts active work.",
       privacyLabel: "Privacy & data ownership",
       privacySummary:
         "Review Pamu's local-first storage, zero-telemetry guarantee, explicit network requests, diagnostic redaction, and execution boundaries.",

@@ -63,10 +63,10 @@ Ubuntu `.deb` 用于包管理器首装，`.AppImage` 用于应用内自动更新
    ```bash
    PAMU_ENABLE_MAC_SIGN=1 bash scripts/release/doctor-macos-release.sh /path/to/Pamu.app /path/to/Pamu_0.1.0_aarch64.dmg
    ```
-3. 在开发或测试构建中使用本地回环 HTTP 源验证客户端更新检查、下载、验签与安全退出交接（正式生产发布包仅放行 `https://`，不开放明文回环覆盖）：
+3. 如需指向自定义受控 HTTPS 镜像源验收更新检查、下载、Ed25519 验签与安全退出交接（所有构建均严格仅放行 `https://`，拒绝明文 HTTP）：
 
    ```bash
-   PAMU_UPDATE_ENDPOINT=http://127.0.0.1:8080/latest.json pamu
+   PAMU_UPDATE_ENDPOINT=https://updates.example.com/pamu/latest.json pamu
    ```
 
 ## 4. 正式发布步骤

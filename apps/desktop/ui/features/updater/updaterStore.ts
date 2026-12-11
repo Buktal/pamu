@@ -16,14 +16,6 @@ import { useLifecycleStore } from "@/features/shell/lifecycle/lifecycleStore";
 import { extractErrorMessage } from "@/i18n";
 import { isUpdateDialogLocked } from "./updaterFormat";
 
-export {
-  createStartupUpdateCheckScheduler,
-  type StartupUpdateCheckInput,
-  type StartupUpdateCheckScheduler,
-  type StartupUpdateCheckSchedulerOptions,
-  useStartupUpdateCheck,
-} from "./useStartupUpdateCheck";
-
 export interface PendingUpdateInstallConfirmation {
   activeTurns: number;
   pendingApprovals: number;
