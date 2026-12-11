@@ -118,7 +118,8 @@ pub(super) fn create_pre_restore_snapshot(
         MAX_BACKUP_COUNT,
         MAX_BACKUP_TOTAL_BYTES,
     ) {
-        fs::remove_file(&target_path)?;
+        // Best-effort withdraw the newly published snapshot without masking the retention error.
+        let _ = fs::remove_file(&target_path);
         remove_sidecars_only(&target_path);
         return Err(error);
     }

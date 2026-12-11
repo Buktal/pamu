@@ -16,6 +16,8 @@ mod data_reset_tests {
             "agent.sqlite3-journal",
             "agent.sqlite3.corrupt-20261211-abc",
             "agent.sqlite3.corrupt-20261211-abc-wal",
+            ".pamu-backup-restore-1234.tmp",
+            ".pamu-backup-restore-1234.tmp-wal",
             "running",
             "attachments/thread/file.txt",
             "backups/restore.sqlite3",
