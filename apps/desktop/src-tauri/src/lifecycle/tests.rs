@@ -342,6 +342,51 @@ mod startup_tests {
     }
 }
 
+#[cfg(unix)]
+mod file_limit_tests {
+    use super::super::startup::{file_descriptor_target, raise_file_descriptor_limit};
+
+    /// Enforces the exact target, hard ceiling, and preservation of already higher soft limits.
+    #[test]
+    fn file_descriptor_policy_respects_the_hard_ceiling_and_existing_capacity() {
+        assert_eq!(file_descriptor_target(256, 65_536), 10_240);
+        assert_eq!(file_descriptor_target(10_240, 65_536), 10_240);
+        assert_eq!(file_descriptor_target(20_480, 65_536), 20_480);
+        assert_eq!(file_descriptor_target(128, 512), 512);
+    }
+
+    /// Raises a lowered soft limit through the real OS interface and restores the original process limit.
+    #[test]
+    fn startup_raises_the_soft_limit_without_changing_the_os_hard_limit() {
+        let mut original = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, original.as_mut_ptr()) },
+            0
+        );
+        let original = unsafe { original.assume_init() };
+        let lowered = libc::rlimit {
+            rlim_cur: original.rlim_cur.min(256),
+            rlim_max: original.rlim_max,
+        };
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lowered) }, 0);
+        let outcome = raise_file_descriptor_limit();
+        let mut observed = std::mem::MaybeUninit::<libc::rlimit>::uninit();
+        let read = unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, observed.as_mut_ptr()) };
+        assert_eq!(
+            unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &original) },
+            0
+        );
+        outcome.unwrap();
+        assert_eq!(read, 0);
+        let observed = unsafe { observed.assume_init() };
+        assert_eq!(
+            observed.rlim_cur,
+            original.rlim_max.min(10_240).max(lowered.rlim_cur)
+        );
+        assert_eq!(observed.rlim_max, original.rlim_max);
+    }
+}
+
 mod window_tests {
     use crate::host_store::settings::{ThemePreference, WindowState};
 
