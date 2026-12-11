@@ -18,7 +18,7 @@ export const settingsLocale = defineLocaleBundle({
       navShortcuts: "键盘快捷键",
       navUsage: "使用统计",
       navArchive: "归档管理",
-      navDataBackup: "数据与备份",
+      navDataStorage: "数据与存储",
       navAbout: "关于与诊断",
       archiveTitle: "归档管理",
       archiveDescription:
@@ -185,7 +185,7 @@ export const settingsLocale = defineLocaleBundle({
       navShortcuts: "Keyboard shortcuts",
       navUsage: "Usage Stats",
       navArchive: "Archive",
-      navDataBackup: "Data & Backup",
+      navDataStorage: "Data & Storage",
       navAbout: "About & Diagnostics",
       archiveTitle: "Archive Management",
       archiveDescription:

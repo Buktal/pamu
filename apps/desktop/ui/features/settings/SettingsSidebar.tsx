@@ -157,9 +157,9 @@ const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
     icon: Archive,
   },
   {
-    id: "data-backup",
+    id: "data-storage",
     group: "data",
-    labelKey: "settings.navDataBackup",
+    labelKey: "settings.navDataStorage",
     keywords: [
       "backup",
       "snapshot",
@@ -168,7 +168,6 @@ const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
       "export",
       "storage",
       "cleanup",
-      "uninstall",
       "reset",
       "数据",
       "备份",
@@ -176,7 +175,6 @@ const SETTINGS_NAV_ITEMS: readonly SettingsNavItem[] = [
       "恢复",
       "导出",
       "清理",
-      "卸载",
       "重置",
     ],
     icon: Database,

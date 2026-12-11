@@ -1,14 +1,5 @@
 /**
- * Public entry point for owned-data recovery
- * and Settings -> Data & Backup workbench.
+ * Public entry point for database snapshots and owned local-history reset.
  */
-export {
-  DATA_BACKUP_OVERVIEW_QUERY_KEY,
-  DataBackupSection,
-} from "./DataBackupSection";
-export {
-  DEFAULT_PRE_UNINSTALL_REQUEST,
-  PreUninstallCleanupBody,
-  PreUninstallCleanupDialog,
-} from "./PreUninstallCleanupDialog";
+export { DataStorageSection } from "./DataStorageSection";
 export { formatStorageBytes } from "./storageUtils";

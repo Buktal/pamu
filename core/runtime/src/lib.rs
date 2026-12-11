@@ -67,9 +67,7 @@ pub use host_contracts::updater::{
 };
 pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, DataExportResult, DatabaseRestoreRequest,
-    DatabaseRestoreResult, LocalStorageOverview, PreUninstallCleanupRequest,
-    PreUninstallCleanupResult, QuickCleanupResult, QuickCleanupTarget, StorageBucketSummary,
-    StorageDirectoryCategory,
+    DatabaseRestoreResult,
 };
 pub use marketplace::{
     ACP_REGISTRY_CACHE_FILENAME, AcpRegistryCache, CachedAcpRegistry, LoadedAcpRegistry,

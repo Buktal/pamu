@@ -15,7 +15,7 @@ export type SettingsSection =
   | "extensions-rules-skills"
   | "usage"
   | "archive"
-  | "data-backup"
+  | "data-storage"
   | "about";
 
 export type UsageSettingsTab = "app-usage" | "runtime-status";
@@ -58,7 +58,7 @@ export interface NavigationStoreState {
     availableInstanceIds?: readonly string[],
   ) => void;
   openArchiveSettings: () => void;
-  openDataBackupSettings: () => void;
+  openDataStorageSettings: () => void;
   setSelectedSettingsInstanceId: (instanceId: string) => void;
   setSettingsSearch: (query: string) => void;
   reconcileDeletedInstance: (
@@ -202,11 +202,11 @@ export const useNavigationStore = create<NavigationStoreState>((set) => ({
       settingsSection: "archive",
     }),
 
-  // Jumps directly to Settings -> Data & Backup for snapshots, storage breakdown, and cleanup.
-  openDataBackupSettings: () =>
+  // Jumps directly to Settings -> Data & Storage for snapshots, restore, and local-history reset.
+  openDataStorageSettings: () =>
     set({
       activeView: "settings",
-      settingsSection: "data-backup",
+      settingsSection: "data-storage",
     }),
 
   // Selects which provider instance is currently expanded inside Settings -> Providers.

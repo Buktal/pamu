@@ -1,0 +1,186 @@
+/** Acceptance for the minimal data settings page and confirmed native data actions. */
+import { afterEach, describe, expect, test } from "bun:test";
+import type { RuntimeExitSummary } from "@pamu/contracts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import { DataStorageSection } from "@/features/storage";
+import { createDataStorageStore } from "@/features/storage/dataStorageStore";
+import i18n from "@/i18n";
+import { createExitSummary } from "../../support/runtimeFixtures";
+import {
+  createCommandFailure,
+  installTestTransports,
+  resetTestTransports,
+} from "../../support/transportHarness";
+
+afterEach(resetTestTransports);
+
+describe("Data and storage", () => {
+  test("renders only export, restore, and reset actions without a storage scan", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(DataStorageSection),
+      ),
+    );
+    expect(html).toContain('data-testid="data-storage-section"');
+    for (const action of [
+      "export-database-snapshot-button",
+      "restore-database-snapshot-button",
+      "reset-local-data-button",
+    ]) {
+      expect(html).toContain(`data-testid="${action}"`);
+    }
+    expect(html).not.toContain("storage-bucket-");
+    expect(html).not.toContain("pre-uninstall");
+  });
+
+  test("restores the selected path only after confirmation and stays locked until restart", async () => {
+    const summary = createExitSummary({ activeMcpServers: 3 });
+    const requests: unknown[] = [];
+    installTestTransports({
+      shell: {
+        pickDatabaseSnapshot: async () => "E:\\Backup\\pamu.sqlite3",
+        getPendingExitSummary: async () => summary,
+        restoreDatabaseSnapshot: async (request) => {
+          requests.push(request);
+          return {
+            restored: true,
+            restarting: true,
+            preRestoreBackup: null,
+            quarantinedOriginal: null,
+          };
+        },
+      },
+    });
+    const store = createDataStorageStore();
+    await store.getState().prepareRestore();
+    expect(requests).toEqual([]);
+    expect(store.getState().pending).toEqual({
+      kind: "restore",
+      snapshotPath: "E:\\Backup\\pamu.sqlite3",
+      summary,
+    });
+    await store.getState().confirm();
+    await store.getState().confirm();
+    await store.getState().prepareReset();
+    expect(requests).toEqual([{ snapshotPath: "E:\\Backup\\pamu.sqlite3" }]);
+    expect(store.getState().notice).toEqual({ kind: "restarting" });
+    expect(store.getState().busy).toBe(true);
+  });
+
+  test("cancels a reset without deleting data and requires a new explicit confirmation", async () => {
+    let resets = 0;
+    const summary = createExitSummary();
+    installTestTransports({
+      shell: {
+        getPendingExitSummary: async () => summary,
+        resetLocalData: async () => {
+          resets += 1;
+        },
+      },
+    });
+    const store = createDataStorageStore();
+    await store.getState().prepareReset();
+    expect(store.getState().pending).toEqual({ kind: "reset", summary });
+    store.getState().cancel();
+    await store.getState().confirm();
+    expect(resets).toBe(0);
+    await store.getState().prepareReset();
+    await store.getState().confirm();
+    expect(resets).toBe(1);
+    expect(store.getState().busy).toBe(true);
+  });
+
+  test("blocks restore and reset when the active-work summary cannot be read", async () => {
+    const error = createCommandFailure(
+      "io_error",
+      "Summary unavailable",
+      "incident-1",
+    );
+    installTestTransports({
+      shell: {
+        pickDatabaseSnapshot: async () => "E:\\Backup\\pamu.sqlite3",
+        getPendingExitSummary: async () => {
+          throw error;
+        },
+      },
+    });
+    for (const action of ["prepareRestore", "prepareReset"] as const) {
+      const store = createDataStorageStore();
+      await store.getState()[action]();
+      await store.getState().confirm();
+      expect(store.getState().pending).toBeNull();
+      expect(store.getState().error).toBe(error);
+      expect(store.getState().busy).toBe(false);
+    }
+  });
+
+  test("admits one active preparation and rejects the second without another native dialog", async () => {
+    let summaries = 0;
+    let resolveSummary: (summary: RuntimeExitSummary) => void = () => {};
+    const pending = new Promise<RuntimeExitSummary>((resolve) => {
+      resolveSummary = resolve;
+    });
+    installTestTransports({
+      shell: {
+        getPendingExitSummary: () => {
+          summaries += 1;
+          return pending;
+        },
+      },
+    });
+    const store = createDataStorageStore();
+    const first = store.getState().prepareReset();
+    await store.getState().prepareRestore();
+    expect(summaries).toBe(1);
+    expect(store.getState().busy).toBe(true);
+    resolveSummary(createExitSummary());
+    await first;
+    expect(store.getState().pending?.kind).toBe("reset");
+  });
+
+  test("cancelling a file picker or export reports no completed operation", async () => {
+    installTestTransports({
+      shell: {
+        pickDatabaseSnapshot: async () => null,
+        exportDatabaseSnapshot: async () => ({
+          saved: false,
+          filePath: null,
+          bytesWritten: 0,
+        }),
+      },
+    });
+    const store = createDataStorageStore();
+    await store.getState().prepareRestore();
+    await store.getState().exportSnapshot();
+    expect(store.getState().pending).toBeNull();
+    expect(store.getState().notice).toBeNull();
+    expect(store.getState().error).toBeNull();
+  });
+
+  test("preserves a failed confirmation for retry with the original incident", async () => {
+    const error = createCommandFailure(
+      "invalid_backup",
+      "Invalid snapshot",
+      "incident-2",
+    );
+    installTestTransports({
+      shell: {
+        pickDatabaseSnapshot: async () => "E:\\Backup\\pamu.sqlite3",
+        getPendingExitSummary: async () => createExitSummary(),
+        restoreDatabaseSnapshot: async () => {
+          throw error;
+        },
+      },
+    });
+    const store = createDataStorageStore();
+    await store.getState().prepareRestore();
+    await store.getState().confirm();
+    expect(store.getState().pending?.kind).toBe("restore");
+    expect(store.getState().error).toBe(error);
+    expect(store.getState().busy).toBe(false);
+  });
+});

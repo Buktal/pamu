@@ -12,7 +12,7 @@
 - **基于 `rusqlite::backup::Backup` 的二进制一致性快照与显形双上界**：
   - 整库灾备与导出统一采用 `rusqlite::backup::Backup`（SQLite 原生在线备份 C API），不引入 `tauri-plugin-sql`，也不做 SQL 文本导入导出沙箱；
   - 每次创建快照写入同目录隐藏临时文件 `.pamu-backup-*.tmp`，经 `PRAGMA integrity_check` 后原子发布为 `<data_dir>/backups/<reason>-<ts>.sqlite3`；快照**仅包含 `agent.sqlite3`**，绝不混入 `settings.json` 与 `secrets.enc`；
-  - 限定 **3 个确定触发点**（不做后台定时快照）：① 旧版库（`1 <= user_version < CURRENT`）升级迁移前自动快照；② 执行快照恢复前对当前可读库自动打安全点；③ 用户在设置页手动创建快照或导出至自选路径；
+  - 快照仅由明确的数据操作触发：恢复前对当前可读库自动创建安全点，或用户在设置页导出至自选路径；不提供手动备份库存管理或后台定时快照。
   - **显形容量上界**：`<data_dir>/backups/` 最多保留 **5 份**且总体积不超过 **1 GiB**，超限按最旧优先淘汰且**永不淘汰最新 1 份快照**；启动时自动清理超过 24 小时的崩溃遗留 `.tmp`；恢复任何 `.sqlite3` 前依次校验体积上限（≤ **2 GiB**）、SQLite 魔数头、`PRAGMA integrity_check`、核心表存在性以及 `1 <= user_version <= CURRENT`（绝不接纳更高版本库）。
 - **原生对话框启动失败处理、极简数据入口与冷替换重启契约**：
   - 废除复用主窗口的 5 类独立启动排障 React 应用态、6 桶本地存储分析仪表盘、应用内卸载前向导、与存储配额重叠的运行期磁盘满横幅及手写 OS 磁盘空间预检 FFI；

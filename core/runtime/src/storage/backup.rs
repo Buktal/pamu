@@ -43,9 +43,8 @@ const BACKUP_STEP_PAGES: i32 = 256;
 const BACKUP_STEP_PAUSE: Duration = Duration::from_millis(5);
 
 /// Records why a managed `agent.sqlite3` snapshot was created.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub enum DatabaseBackupReason {
     PreMigration,
     PreRestore,
@@ -75,17 +74,13 @@ impl DatabaseBackupReason {
 }
 
 /// Metadata describing one managed database snapshot inside `<data_dir>/backups/`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
 pub struct DatabaseBackupEntry {
     pub filename: String,
-    #[ts(type = "number")]
     pub size_bytes: u64,
-    #[ts(type = "number")]
     pub created_at_ms: i64,
     pub reason: DatabaseBackupReason,
-    #[ts(type = "number | null")]
     pub schema_version: Option<i64>,
 }
 

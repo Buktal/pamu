@@ -83,10 +83,7 @@ pub(super) fn storage_failure_action(
 }
 
 /// Opens the owned data directory or its existing parent through the native opener.
-pub(crate) fn open_data_directory(
-    app: &AppHandle,
-    data_dir: &Path,
-) -> Result<(), tauri_plugin_opener::Error> {
+fn open_data_directory(app: &AppHandle, data_dir: &Path) -> Result<(), tauri_plugin_opener::Error> {
     let target = if data_dir.exists() {
         data_dir
     } else {

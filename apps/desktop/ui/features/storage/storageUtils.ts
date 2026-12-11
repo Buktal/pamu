@@ -9,15 +9,6 @@ export function formatStorageBytes(bytes: number): string {
   return formatByteSize(bytes);
 }
 
-// Formats a database snapshot creation timestamp concisely using the user's locale.
-export function formatSnapshotTimestamp(createdAtMs: number): string {
-  try {
-    return new Date(createdAtMs).toLocaleString();
-  } catch {
-    return String(createdAtMs);
-  }
-}
-
 // Counts total active exit-barrier items blocking silent shutdown before restore or cleanup.
 export function countPendingExitBarrierItems(
   summary: RuntimeExitSummary | null,
@@ -26,13 +17,13 @@ export function countPendingExitBarrierItems(
   return (
     summary.activeTurns.length +
     summary.pendingInteractions.length +
-    (summary.activeWorktreeCreations?.length ?? 0) +
-    (summary.activeCheckpointRestores?.length ?? 0) +
+    summary.activeWorktreeCreations.length +
+    summary.activeCheckpointRestores.length +
     summary.activeGitDeliveries.length +
     summary.activeCompactions.length +
-    (summary.activeTerminals?.length ?? 0) +
-    (summary.activeLocalGitWrites?.length ?? 0) +
-    (summary.activeMcpToolCalls?.length ?? 0) +
-    (summary.activeInstallerTasks?.length ?? 0)
+    summary.activeTerminals.length +
+    summary.activeLocalGitWrites.length +
+    summary.activeMcpToolCalls.length +
+    summary.activeInstallerTasks.length
   );
 }

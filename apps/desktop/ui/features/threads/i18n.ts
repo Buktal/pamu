@@ -1,11 +1,19 @@
 /**
- * Bilingual copy for thread timeline views, turn items, interactions, and restart recovery.
+ * Bilingual copy for thread timeline views, turn items, interactions, exports, and restart recovery.
  * Owned alongside `features/threads` and assembled by `i18n/index.ts`.
  */
 import { defineLocaleBundle } from "@/i18n/bundle";
 
 export const threadsLocale = defineLocaleBundle({
   "zh-CN": {
+    export: {
+      action: "导出会话",
+      exportCurrentSession: "导出当前会话",
+      exporting: "导出中…",
+      markdownOption: "导出为 Markdown (.md)",
+      jsonOption: "导出为 JSON (.json)",
+      savedSuccess: "已导出为 {{format}}（共 {{turns}} 轮）。",
+    },
     recovery: {
       bannerTitle: "上次会话已中断",
       nativeSessionReady: "已保留原生会话",
@@ -244,6 +252,14 @@ export const threadsLocale = defineLocaleBundle({
     },
   },
   "en-US": {
+    export: {
+      action: "Export",
+      exportCurrentSession: "Export current session",
+      exporting: "Exporting…",
+      markdownOption: "Export as Markdown (.md)",
+      jsonOption: "Export as JSON (.json)",
+      savedSuccess: "Exported as {{format}} ({{turns}} turn(s)).",
+    },
     recovery: {
       bannerTitle: "Previous turn was interrupted",
       nativeSessionReady: "Native session preserved",

@@ -7,6 +7,21 @@ use super::updater::{
     DesktopUpdateStatus,
 };
 
+/// Requires one snapshot path and rejects the retired optional-path restore request.
+#[test]
+fn database_restore_requires_one_snapshot_path() {
+    let request = serde_json::json!({"snapshotPath": "C:\\backup\\pamu.sqlite3"});
+    let decoded: super::DatabaseRestoreRequest = serde_json::from_value(request.clone()).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), request);
+    for retired in [
+        serde_json::json!({}),
+        serde_json::json!({"backupFilename": "manual.sqlite3", "customPath": null}),
+        serde_json::json!({"backupFilename": null, "customPath": "C:\\backup.sqlite3"}),
+    ] {
+        assert!(serde_json::from_value::<super::DatabaseRestoreRequest>(retired).is_err());
+    }
+}
+
 // Verifies updater enums serialize to the exact kebab-case tags documented in ADR 0009.
 #[test]
 fn serializes_updater_status_and_context_literals() {

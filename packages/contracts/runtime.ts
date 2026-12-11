@@ -209,16 +209,6 @@ export type CreateTerminalInput = { workspaceId: string, worktreePath?: string |
 export type CreateThreadInput = { workspace: string, worktreePath?: string | null, worktreeBranch?: string | null, worktreeStrategy?: ThreadWorktreeStrategy | null, provider: ProviderSettings, instanceId?: string | null, permissionMode?: PermissionMode | null, modelId?: string | null, reasoningEffort?: string | null, };
 
 /**
- * Metadata describing one managed database snapshot inside `<data_dir>/backups/`.
- */
-export type DatabaseBackupEntry = { filename: string, sizeBytes: number, createdAtMs: number, reason: DatabaseBackupReason, schemaVersion: number | null, };
-
-/**
- * Records why a managed `agent.sqlite3` snapshot was created.
- */
-export type DatabaseBackupReason = "pre_migration" | "pre_restore" | "manual";
-
-/**
  * Optional flags controlling coupled managed worktree cleanup during single-thread deletion.
  */
 export type DeleteThreadOptions = { removeWorktree: boolean, forceRemoveWorktree: boolean, };

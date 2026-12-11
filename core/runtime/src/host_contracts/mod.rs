@@ -16,11 +16,7 @@ pub mod updater;
 mod tests;
 
 pub use antigravity::{AntigravityAuthEventPayload, AntigravityLoginStartResult};
-pub use data_recovery::{
-    DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageOverview,
-    PreUninstallCleanupRequest, PreUninstallCleanupResult, QuickCleanupResult, QuickCleanupTarget,
-    StorageBucketSummary, StorageDirectoryCategory,
-};
+pub use data_recovery::{DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult};
 pub use errors::{CommandFailureCode, CommandFailureEnvelope};
 pub use installer::{
     BuiltinDriver, DetectedCliLocation, InstallAction, InstallExecutionPreview, InstallPlan,

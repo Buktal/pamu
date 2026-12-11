@@ -34,7 +34,7 @@ import {
   ExternalMcpSection,
   RulesAndSkillsSection,
 } from "@/features/extensions";
-import { DataBackupSection } from "@/features/storage";
+import { DataStorageSection } from "@/features/storage";
 import { UsageStatsSection } from "@/features/usage";
 import type { TranslationKey } from "@/i18n";
 import { APP_SHORTCUTS, formatShortcutKeys } from "@/lib/shortcuts";
@@ -282,7 +282,7 @@ export function SettingsView({ section: sectionOverride }: SettingsViewProps) {
 
         {section === "archive" && <ArchiveManagementSection />}
 
-        {section === "data-backup" && <DataBackupSection />}
+        {section === "data-storage" && <DataStorageSection />}
 
         {section === "about" && (
           <AboutSettingsSection

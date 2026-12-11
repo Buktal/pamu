@@ -29,7 +29,6 @@ import type {
   CreatePullRequestResult,
   CreateTerminalInput,
   CreateThreadInput,
-  DatabaseBackupEntry,
   DatabaseRestoreRequest,
   DatabaseRestoreResult,
   DataExportResult,
@@ -70,7 +69,6 @@ import type {
   InteractionReply,
   ListNativeSessionsRequest,
   ListNativeSessionsResult,
-  LocalStorageOverview,
   ManagedWorktreeListResult,
   ManagedWorktreeRootsInfo,
   MarketplaceAgentEntry,
@@ -80,8 +78,6 @@ import type {
   PermissionMode,
   PreparePullRequestRequest,
   PreparePullRequestResult,
-  PreUninstallCleanupRequest,
-  PreUninstallCleanupResult,
   PreviewCheckpointRestoreRequest,
   PricingSyncStatus,
   ProbeExternalMcpRequest,
@@ -98,8 +94,6 @@ import type {
   PruneManagedWorktreesResult,
   PullRequestLinkedThread,
   PullRequestLinkedThreadsRequest,
-  QuickCleanupResult,
-  QuickCleanupTarget,
   RebuildThreadWorktreeResult,
   ReconciledTurn,
   RemoveManagedWorktreeRequest,
@@ -590,21 +584,13 @@ export interface ShellTransport {
   notifyMainWindowReady(): Promise<void>;
 
   getPendingExitSummary(): Promise<RuntimeExitSummary>;
-  openUserDataDirectory(): Promise<void>;
-  getLocalStorageOverview(): Promise<LocalStorageOverview>;
-  createDatabaseBackup(): Promise<DatabaseBackupEntry>;
   exportDatabaseSnapshot(): Promise<DataExportResult>;
   resetLocalData(): Promise<void>;
-  deleteDatabaseBackup(filename: string): Promise<number>;
-  runQuickCleanup(target: QuickCleanupTarget): Promise<QuickCleanupResult>;
   pickDatabaseSnapshot(): Promise<string | null>;
 
   restoreDatabaseSnapshot(
     request: DatabaseRestoreRequest,
   ): Promise<DatabaseRestoreResult>;
-  runPreUninstallCleanup(
-    request: PreUninstallCleanupRequest,
-  ): Promise<PreUninstallCleanupResult>;
 }
 
 /** Full desktop transport contract satisfied by the single production Tauri adapter. */

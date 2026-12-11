@@ -285,7 +285,7 @@ describe("Sidebar Agent Marketplace entry & Settings migration", () => {
       "extensions-rules-skills",
       "usage",
       "archive",
-      "data-backup",
+      "data-storage",
       "about",
     ]);
     expect(

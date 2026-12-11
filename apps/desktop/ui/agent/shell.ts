@@ -69,16 +69,10 @@ export const {
   subscribeExitPrompt,
   subscribeExitSettling,
   getPendingExitSummary,
-  openUserDataDirectory,
-  getLocalStorageOverview,
-  createDatabaseBackup,
   exportDatabaseSnapshot,
   resetLocalData,
-  deleteDatabaseBackup,
-  runQuickCleanup,
   pickDatabaseSnapshot,
   restoreDatabaseSnapshot,
-  runPreUninstallCleanup,
 } = desktopTransport;
 
 // Opens a validated http:, https:, or mailto: external URL via the desktop host opener.
