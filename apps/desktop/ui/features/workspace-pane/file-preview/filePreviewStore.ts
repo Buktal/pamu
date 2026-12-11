@@ -18,6 +18,7 @@ import {
 
 const MAX_TABS = 64;
 const MAX_PAYLOAD_BYTES = 32 * 1024 * 1024;
+const UTF8_ENCODER = new TextEncoder();
 
 export interface WorkspaceFilePreviewTab {
   relativePath: string;
@@ -86,7 +87,7 @@ export function getExecutionRootFilePreviewSlice(
 // Counts retained display content rather than the original disk size of truncated previews.
 function previewPayloadBytes(preview: WorkspaceFilePreview): number {
   if (preview.kind === "text")
-    return new TextEncoder().encode(preview.content).byteLength;
+    return UTF8_ENCODER.encode(preview.content).byteLength;
   if (preview.kind === "image") return preview.dataBase64.length;
   return 0;
 }
@@ -99,6 +100,7 @@ function updateTab(
   change: (tab: WorkspaceFilePreviewTab) => WorkspaceFilePreviewTab,
 ): WorkspaceFilePreviewStoreState["byRoot"] {
   const root = byRoot[rootKey];
+  if (!root) return byRoot;
   return {
     ...byRoot,
     [rootKey]: {
@@ -117,7 +119,9 @@ function removeTab(
   relativePath: string,
 ): WorkspaceFilePreviewStoreState["byRoot"] {
   const root = byRoot[rootKey];
+  if (!root) return byRoot;
   const index = root.tabs.findIndex((tab) => tab.relativePath === relativePath);
+  if (index === -1) return byRoot;
   const tabs = root.tabs.filter((tab) => tab.relativePath !== relativePath);
   const next = { ...byRoot };
   if (tabs.length === 0) delete next[rootKey];
@@ -272,6 +276,12 @@ class FilePreviewActions {
     rootKey: string,
     relativePath: string,
   ): Promise<void> => {
+    const existingRoot = this.store.get().byRoot[rootKey];
+    if (
+      !existingRoot?.tabs.some((item) => item.relativePath === relativePath)
+    ) {
+      return;
+    }
     let byRoot = updateTab(
       this.store.get().byRoot,
       rootKey,
@@ -283,10 +293,10 @@ class FilePreviewActions {
       [rootKey]: { ...byRoot[rootKey], activeTabPath: relativePath },
     };
     this.store.set({ byRoot, activeRootKey: rootKey });
-    const tabs = byRoot[rootKey].tabs;
-    const tab =
-      tabs[tabs.findIndex((item) => item.relativePath === relativePath)];
-    if (tab.status.kind === "evicted" || tab.status.kind === "loading")
+    const tab = byRoot[rootKey].tabs.find(
+      (item) => item.relativePath === relativePath,
+    );
+    if (tab && (tab.status.kind === "evicted" || tab.status.kind === "loading"))
       await this.load(rootKey, relativePath);
   };
 
@@ -348,10 +358,8 @@ class FilePreviewActions {
   ): Promise<void> {
     const state = this.store.get();
     const root = state.byRoot[rootKey];
-    const tab =
-      root.tabs[
-        root.tabs.findIndex((item) => item.relativePath === relativePath)
-      ];
+    const tab = root?.tabs.find((item) => item.relativePath === relativePath);
+    if (!root || !tab) return Promise.resolve();
     if (replacePending) this.reads.cancel(rootKey, relativePath);
     const token =
       !replacePending && tab.status.kind === "loading"

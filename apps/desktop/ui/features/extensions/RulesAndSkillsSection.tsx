@@ -155,7 +155,7 @@ function DiagnosticsCollapsibleBanner({
   );
 }
 
-// Renders one read-only project rule row with attribution badges and optional jump-to-editor action.
+// Renders one read-only project rule row with attribution badges and an optional external-file action.
 function ProjectRuleRow({
   rule,
   onOpenFile,

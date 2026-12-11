@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
 import type { WorkspaceFilePreview } from "@pamu/contracts";
+import {
+  MAX_PENDING_READS,
+  PreviewReadQueue,
+} from "@/features/workspace-pane/file-preview/filePreviewRequests";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview/filePreviewStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
@@ -246,4 +250,53 @@ test("explicit refresh replaces an in-flight preview and coalesces queued replac
     kind: "ready",
     preview: { content: "latest disk contents" },
   });
+});
+
+test("missing roots and already-closed tabs are ignored safely without throwing", async () => {
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: async (request) => textPreview(request.relativePath, "ok"),
+  });
+  await store.getState().openFileTab({ ...mainRoot, relativePath: "a.txt" });
+  store.getState().closeFileTab(mainRoot.rootKey, "missing.txt");
+  store.getState().closeFileTab("missing-root", "a.txt");
+  store.getState().setTabViewMode("missing-root", "a.txt", "source");
+  store.getState().toggleTabWrapLines("missing-root", "a.txt");
+  await store.getState().selectFileTab(mainRoot.rootKey, "missing.txt");
+  await store.getState().selectFileTab("missing-root", "a.txt");
+  expect(store.getState().byRoot[mainRoot.rootKey].tabs).toHaveLength(1);
+});
+
+test("PreviewReadQueue caps queued entries at MAX_PENDING_READS and evicts the oldest overflow item", async () => {
+  let releaseFirst!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  const started: string[] = [];
+  const queue = new PreviewReadQueue(
+    async (target) => {
+      started.push(target.relativePath);
+      if (target.relativePath === "item-0.txt") await gate;
+      return textPreview(target.relativePath, "ok");
+    },
+    () => {},
+  );
+
+  // Enqueue 1 active + MAX_PENDING_READS + 1 queued requests; item-1.txt must be evicted from the queue.
+  const total = MAX_PENDING_READS + 2;
+  const promises = Array.from({ length: total }, (_, index) =>
+    queue.enqueue({
+      workspaceId: "workspace",
+      worktreePath: null,
+      rootKey: mainRoot.rootKey,
+      relativePath: `item-${index}.txt`,
+      token: index + 1,
+    }),
+  );
+  await Promise.resolve();
+  expect(started).toEqual(["item-0.txt"]);
+  releaseFirst();
+  await Promise.all(promises);
+  expect(started).toHaveLength(MAX_PENDING_READS + 1);
+  expect(started).not.toContain("item-1.txt");
+  expect(started).toContain(`item-${total - 1}.txt`);
 });

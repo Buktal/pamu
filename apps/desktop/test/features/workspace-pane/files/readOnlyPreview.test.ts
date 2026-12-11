@@ -160,6 +160,54 @@ test("retains hidden-tree tab watches and refreshes only matching execution-root
   expect(watched[watched.length - 1].workspaceId).toBeNull();
 });
 
+test("starting root sync reloads an evicted active tab only once instead of duplicating reads", async () => {
+  const channel = createEventChannel<WorkspaceDirectoriesChangedEvent>();
+  const reads: string[] = [];
+  installTestTransports({
+    agent: {
+      onWorkspaceDirectoriesChanged: channel.subscribe,
+      watchWorkspaceDirectories: async () => {},
+    },
+  });
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: async ({ relativePath }) => {
+      reads.push(relativePath);
+      return markdownPreview(relativePath);
+    },
+  });
+  await store.getState().openFileTab({ ...root, relativePath: "README.md" });
+  store.setState({
+    byRoot: {
+      ...store.getState().byRoot,
+      [root.rootKey]: {
+        ...store.getState().byRoot[root.rootKey],
+        tabs: store.getState().byRoot[root.rootKey].tabs.map((tab) => ({
+          ...tab,
+          status: { kind: "evicted" as const },
+        })),
+      },
+    },
+  });
+  reads.length = 0;
+
+  const sync = createWorkspaceFileSync({
+    executionRoot: root,
+    previewStore: store,
+    sources: {
+      subscribeWindowFocus: () => () => {},
+      subscribeTurnMetadata: () => () => {},
+    },
+  });
+  try {
+    await sync.start();
+    await Bun.sleep(10);
+    expect(reads).toEqual(["README.md"]);
+  } finally {
+    sync.dispose();
+    await Bun.sleep(0);
+  }
+});
+
 test("serializes native root switches and ignores a retired binding's late release", async () => {
   const nextRoot = createExecutionRootTarget({
     workspaceId: "next-preview",

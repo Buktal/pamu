@@ -10,6 +10,9 @@ export interface PreviewReadTarget {
   relativePath: string;
 }
 
+/** Maximum number of queued preview reads retained before evicting the oldest pending entry. */
+export const MAX_PENDING_READS = 64;
+
 interface PreviewReadRequest extends PreviewReadTarget {
   rootKey: string;
   token: number;
@@ -50,6 +53,10 @@ export class PreviewReadQueue {
     const promise = new Promise<void>((settle) => {
       resolve = settle;
     });
+    while (this.queued.length >= MAX_PENDING_READS) {
+      const evicted = this.queued.shift();
+      evicted?.resolve();
+    }
     this.queued.push({ request, promise, resolve });
     void this.pump();
     return promise;

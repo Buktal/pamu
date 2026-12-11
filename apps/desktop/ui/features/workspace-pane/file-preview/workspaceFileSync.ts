@@ -166,8 +166,8 @@ class WorkspaceFileSyncBinding implements WorkspaceExternalChangeSubscription {
     if (this.started || this.disposed) return;
     this.started = true;
     const root = this.executionRoot;
-    void this.previewStore.getState().setActiveRoot(root?.rootKey ?? null);
     if (!root) {
+      void this.previewStore.getState().setActiveRoot(null);
       this.binding.update(CLEAR_WATCHES);
       return;
     }
@@ -191,7 +191,9 @@ class WorkspaceFileSyncBinding implements WorkspaceExternalChangeSubscription {
       },
     });
     this.updateWatches();
+    // Refresh retained non-evicted tabs first so setActiveRoot coalesces onto the same read token for any active tab.
     void this.previewStore.getState().refreshExecutionRoot(root.rootKey);
+    void this.previewStore.getState().setActiveRoot(root.rootKey);
     try {
       await this.signals.start();
     } catch (error) {
@@ -278,6 +280,7 @@ export function useWorkspaceFileExternalSync(
   const worktreePath = executionRoot?.worktreePath ?? null;
   const rootKey = executionRoot?.rootKey ?? "";
   const executionRootKey = executionRoot?.executionRootKey ?? "";
+  const executionPath = executionRoot?.executionPath ?? null;
   const target = useMemo(
     () =>
       workspaceId === null
@@ -287,8 +290,9 @@ export function useWorkspaceFileExternalSync(
             worktreePath,
             rootKey,
             executionRootKey,
+            executionPath,
           },
-    [workspaceId, worktreePath, rootKey, executionRootKey],
+    [workspaceId, worktreePath, rootKey, executionRootKey, executionPath],
   );
   useEffect(() => {
     const binding = createWorkspaceFileSync({
