@@ -11,9 +11,8 @@ use std::{
 use pamu_agent_runtime::{
     AgentRuntime, BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION, DatabaseBackupReason,
     MAX_BACKUP_COUNT, ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind,
-    SystemDiskSpaceProbe, backups_dir_for_data_dir, list_managed_backups, prune_backups,
-    quarantine_database_files, replace_database_from_snapshot, sweep_orphan_backup_temps,
-    validate_restore_snapshot,
+    backups_dir_for_data_dir, list_managed_backups, prepare_database_restore, prune_backups,
+    quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
 };
 use rusqlite::Connection;
 
@@ -45,8 +44,10 @@ async fn interrupted_corrupt_and_live_cold_replace_restore_with_handle_release()
     runtime.release_storage_handles().await.unwrap();
 
     // 3. Cold-replace DB from the earlier snapshot while `runtime` value is still in scope (simulating Tauri managed state).
-    let outcome =
-        replace_database_from_snapshot(&db_path, &snapshot_path, &SystemDiskSpaceProbe).unwrap();
+    let outcome = prepare_database_restore(&db_path, &snapshot_path)
+        .unwrap()
+        .commit()
+        .unwrap();
     assert!(outcome.pre_restore_backup.is_some());
     assert!(outcome.quarantined_original.is_some());
     drop(runtime);

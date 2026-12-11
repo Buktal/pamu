@@ -2,7 +2,10 @@
 //! child process tree reclamation, and startup recovery reporting.
 
 use std::{
-    sync::atomic::{AtomicBool, AtomicU8, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
     time::Duration,
 };
 
@@ -11,6 +14,7 @@ use pamu_agent_runtime::{
     AgentRuntime, diagnostics, diagnostics::stage, model::RuntimeExitSummary,
 };
 use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
@@ -74,9 +78,18 @@ pub struct ExitCoordinator {
     host_settled: AtomicBool,
     shutdown_token: CancellationToken,
     background_tasks: TaskTracker,
+    data_action: Arc<Mutex<()>>,
 }
 
 impl ExitCoordinator {
+    /// Admits one data preparation action while normal shutdown remains available.
+    pub(crate) fn try_begin_data_action(&self) -> Option<OwnedMutexGuard<()>> {
+        if self.is_shutting_down() {
+            return None;
+        }
+        self.data_action.clone().try_lock_owned().ok()
+    }
+
     /// Evaluates an exit request against runtime active work,
     /// transitioning `IDLE -> PROMPTING` when confirmation is required.
     pub fn evaluate_exit_request(

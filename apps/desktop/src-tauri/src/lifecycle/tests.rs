@@ -1,5 +1,19 @@
 //! Unit tests for desktop host lifecycle (`startup`, `window`, `exit`, and `local_logs`).
 
+/// Enforces one prepared data action, immediate overflow rejection, and shutdown admission closure.
+#[test]
+fn data_actions_are_single_flight_and_stop_during_shutdown() {
+    let coordinator = super::exit::ExitCoordinator::default();
+    let first = coordinator.try_begin_data_action().unwrap();
+    assert!(!coordinator.is_shutting_down());
+    assert!(coordinator.try_begin_data_action().is_none());
+    drop(first);
+    let next = coordinator.try_begin_data_action().unwrap();
+    drop(next);
+    assert!(coordinator.begin_shutdown());
+    assert!(coordinator.try_begin_data_action().is_none());
+}
+
 mod native_storage_failure_tests {
     use pamu_agent_runtime::StorageFailureKind;
     use tauri_plugin_dialog::MessageDialogResult;

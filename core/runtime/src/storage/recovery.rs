@@ -1,5 +1,5 @@
 //! Snapshot restore validation, corrupt database quarantine (`agent.sqlite3.corrupt-<ts>`),
-//! and cold database replacement preserving `settings.json`, `secrets/`, and original evidence.
+//! and prepared cold replacement preserving settings, encrypted credentials, and original evidence.
 
 use std::{
     fs,
@@ -14,10 +14,9 @@ use crate::{error::StorageError, support::now_epoch_millis};
 
 use super::{
     backup::{
-        BACKUP_TEMP_PREFIX, DatabaseBackupEntry, DatabaseBackupReason, DiskSpaceProbe,
-        MIGRATION_FREE_SPACE_MARGIN_BYTES, SQLITE_SIDECAR_SUFFIXES, atomic_publish_file,
-        check_free_space, create_database_snapshot_from_conn, create_managed_backup_from_conn,
-        remove_file_and_sidecars, remove_sidecars_only, sidecar_path, verify_connection_integrity,
+        BACKUP_TEMP_PREFIX, DatabaseBackupEntry, DatabaseBackupReason, SQLITE_SIDECAR_SUFFIXES,
+        atomic_publish_file, create_database_snapshot_from_conn, create_managed_backup_from_conn,
+        remove_file_and_sidecars, sidecar_path, verify_connection_integrity,
     },
     migrations::{CURRENT_SCHEMA_VERSION, read_schema_version},
 };
@@ -46,8 +45,84 @@ pub struct ReplaceDatabaseOutcome {
     pub quarantined_original: Option<PathBuf>,
 }
 
+/// Owns a frozen validated snapshot until cold replacement or cancellation.
+pub struct PreparedDatabaseRestore {
+    database_path: PathBuf,
+    snapshot_path: PathBuf,
+    source_path: PathBuf,
+    schema_version: i64,
+}
+
+impl PreparedDatabaseRestore {
+    /// Publishes the owned snapshot after every live database handle has been released.
+    pub fn commit(self) -> Result<ReplaceDatabaseOutcome, StorageError> {
+        let data_dir = self
+            .database_path
+            .parent()
+            .expect("the database path has a parent");
+        let pre_restore_backup =
+            try_create_pre_restore_backup(&self.database_path, data_dir, &self.source_path)?;
+        let quarantined_original = quarantine_database_files(&self.database_path)?;
+        if let Err(error) = atomic_publish_file(&self.snapshot_path, &self.database_path) {
+            if let Some(ref original) = quarantined_original {
+                restore_quarantined_files(original, &self.database_path);
+            }
+            return Err(StorageError::Io(error));
+        }
+        Ok(ReplaceDatabaseOutcome {
+            restored_schema_version: self.schema_version,
+            pre_restore_backup,
+            quarantined_original,
+        })
+    }
+}
+
+impl Drop for PreparedDatabaseRestore {
+    /// Removes the owned staging database and sidecars on cancellation or completion.
+    fn drop(&mut self) {
+        remove_file_and_sidecars(&self.snapshot_path);
+    }
+}
+
+/// Freezes one validated read transaction into owned storage before host shutdown starts.
+pub fn prepare_database_restore(
+    database_path: &Path,
+    snapshot_path: &Path,
+) -> Result<PreparedDatabaseRestore, StorageError> {
+    let (source, info) = open_validated_snapshot(snapshot_path)?;
+    let data_dir = database_path.parent().ok_or_else(|| {
+        StorageError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "database path has no parent directory",
+        ))
+    })?;
+    fs::create_dir_all(data_dir)?;
+    let staging_path = data_dir.join(format!(
+        "{BACKUP_TEMP_PREFIX}restore-{}.tmp",
+        Uuid::new_v4().simple()
+    ));
+    if let Err(error) = create_database_snapshot_from_conn(&source, &staging_path) {
+        remove_file_and_sidecars(&staging_path);
+        return Err(error);
+    }
+    Ok(PreparedDatabaseRestore {
+        database_path: database_path.to_path_buf(),
+        snapshot_path: staging_path,
+        source_path: snapshot_path.to_path_buf(),
+        schema_version: info.schema_version,
+    })
+}
+
 /// Validates that `path` is a non-empty, <= 2 GiB, intact Pamu SQLite database with `1 <= user_version <= CURRENT`.
 pub fn validate_restore_snapshot(path: &Path) -> Result<ValidatedSnapshotInfo, StorageError> {
+    let (_, info) = open_validated_snapshot(path)?;
+    Ok(info)
+}
+
+/// Validates a stable source read transaction, including main-file and logical WAL size bounds.
+fn open_validated_snapshot(
+    path: &Path,
+) -> Result<(Connection, ValidatedSnapshotInfo), StorageError> {
     let meta = fs::metadata(path)
         .map_err(|_| StorageError::InvalidBackup("指定的快照文件不存在或无法读取".to_string()))?;
     if !meta.is_file() {
@@ -72,6 +147,7 @@ pub fn validate_restore_snapshot(path: &Path) -> Result<ValidatedSnapshotInfo, S
     let conn = Connection::open_with_flags(path, flags)
         .map_err(|_| StorageError::InvalidBackup("无法以 SQLite 数据库打开该快照".to_string()))?;
 
+    conn.execute_batch("BEGIN DEFERRED;")?;
     let schema_version = read_schema_version(&conn)
         .map_err(|_| StorageError::InvalidBackup("无法读取快照的版本号".to_string()))?;
     if schema_version > CURRENT_SCHEMA_VERSION {
@@ -83,14 +159,25 @@ pub fn validate_restore_snapshot(path: &Path) -> Result<ValidatedSnapshotInfo, S
         ));
     }
 
+    let page_size: i64 = conn.pragma_query_value(None, "page_size", |row| row.get(0))?;
+    let page_count: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
+    if page_count.saturating_mul(page_size) > MAX_RESTORE_SNAPSHOT_BYTES as i64 {
+        return Err(StorageError::InvalidBackup(
+            "快照数据超过 2 GiB 恢复上限".into(),
+        ));
+    }
+
     verify_connection_integrity(&conn)
         .map_err(|_| StorageError::InvalidBackup("快照数据库完整性校验失败".to_string()))?;
     verify_required_core_tables(&conn)?;
 
-    Ok(ValidatedSnapshotInfo {
-        size_bytes,
-        schema_version,
-    })
+    Ok((
+        conn,
+        ValidatedSnapshotInfo {
+            size_bytes,
+            schema_version,
+        },
+    ))
 }
 
 /// Moves `db_path` together with `-wal` and `-shm` sidecars to `agent.sqlite3.corrupt-<ts>-<suffix>`.
@@ -129,71 +216,6 @@ pub fn quarantine_database_files(db_path: &Path) -> Result<Option<PathBuf>, Stor
         }
     }
     Ok(Some(quarantined_base))
-}
-
-/// Cold-replaces `db_path` from `snapshot_path` (caller MUST hold no open `Store` on `db_path`).
-/// Validates the snapshot, creates a pre-restore safety snapshot when `db_path` is readable,
-/// verifies free space, quarantines the replaced database files, and atomically publishes the copy.
-pub fn replace_database_from_snapshot(
-    db_path: &Path,
-    snapshot_path: &Path,
-    probe: &dyn DiskSpaceProbe,
-) -> Result<ReplaceDatabaseOutcome, StorageError> {
-    let info = validate_restore_snapshot(snapshot_path)?;
-    let data_dir = db_path.parent().ok_or_else(|| {
-        StorageError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "database path has no parent directory",
-        ))
-    })?;
-    fs::create_dir_all(data_dir)?;
-
-    let required_bytes = info
-        .size_bytes
-        .saturating_add(MIGRATION_FREE_SPACE_MARGIN_BYTES);
-    if check_free_space(data_dir, required_bytes, probe).is_err() {
-        return Err(StorageError::DiskFull);
-    }
-
-    // Best-effort pre-restore safety backup if the existing DB is still readable and intact.
-    let pre_restore_backup = try_create_pre_restore_backup(db_path, data_dir, snapshot_path);
-
-    // Copy snapshot via SQLite online backup into a hidden staging file in `data_dir` and verify it.
-    let staging_path = data_dir.join(format!(
-        "{BACKUP_TEMP_PREFIX}restore-{}.tmp",
-        Uuid::new_v4().simple()
-    ));
-    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let source_conn = Connection::open_with_flags(snapshot_path, flags)
-        .map_err(|_| StorageError::InvalidBackup("无法打开待恢复快照文件".to_string()))?;
-    if let Err(err) = create_database_snapshot_from_conn(&source_conn, &staging_path) {
-        remove_file_and_sidecars(&staging_path);
-        return Err(err);
-    }
-    drop(source_conn);
-
-    // Quarantine original files so evidence is never deleted, then atomically publish the staging DB.
-    let quarantined_original = match quarantine_database_files(db_path) {
-        Ok(path) => path,
-        Err(err) => {
-            remove_file_and_sidecars(&staging_path);
-            return Err(err);
-        }
-    };
-    if let Err(err) = atomic_publish_file(&staging_path, db_path) {
-        remove_file_and_sidecars(&staging_path);
-        if let Some(ref quarantined) = quarantined_original {
-            restore_quarantined_files(quarantined, db_path);
-        }
-        return Err(StorageError::Io(err));
-    }
-    remove_sidecars_only(&staging_path);
-
-    Ok(ReplaceDatabaseOutcome {
-        restored_schema_version: info.schema_version,
-        pre_restore_backup,
-        quarantined_original,
-    })
 }
 
 /// Exports a cold (not runtime-opened) SQLite database at `db_path` via the SQLite Online Backup API,
@@ -247,21 +269,44 @@ fn verify_required_core_tables(conn: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Attempts to snapshot a readable existing database before replacing it, protecting `snapshot_path`.
+/// Creates a required safety snapshot for a readable current database without hiding I/O failures.
 fn try_create_pre_restore_backup(
     db_path: &Path,
     data_dir: &Path,
     snapshot_path: &Path,
-) -> Option<DatabaseBackupEntry> {
-    if !db_path.is_file() || verify_sqlite_magic_header(db_path).is_err() {
-        return None;
+) -> Result<Option<DatabaseBackupEntry>, StorageError> {
+    match fs::metadata(db_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(StorageError::Io(error)),
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(StorageError::InvalidBackup(
+                "当前数据库路径不是普通文件".into(),
+            ));
+        }
+        Ok(_) => {}
+    }
+    match verify_sqlite_magic_header(db_path) {
+        Err(StorageError::InvalidBackup(_)) => return Ok(None),
+        Err(error) => return Err(error),
+        Ok(()) => {}
     }
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(db_path, flags).ok()?;
-    verify_connection_integrity(&conn).ok()?;
-    let version = read_schema_version(&conn).ok()?;
-    if version <= 0 || version > CURRENT_SCHEMA_VERSION {
-        return None;
+    let conn = match Connection::open_with_flags(db_path, flags) {
+        Ok(conn) => conn,
+        Err(error) if StorageError::is_corrupt_sqlite(&error) => return Ok(None),
+        Err(error) => return Err(StorageError::Database(error)),
+    };
+    let version = read_schema_version(&conn)?;
+    if version > CURRENT_SCHEMA_VERSION {
+        return Err(StorageError::UnsupportedDatabaseVersion);
+    }
+    if version <= 0 {
+        return Ok(None);
+    }
+    match verify_connection_integrity(&conn) {
+        Err(StorageError::CorruptDatabase) => return Ok(None),
+        Err(error) => return Err(error),
+        Ok(()) => {}
     }
     create_managed_backup_from_conn(
         &conn,
@@ -271,7 +316,7 @@ fn try_create_pre_restore_backup(
         None,
         &[snapshot_path],
     )
-    .ok()
+    .map(Some)
 }
 
 /// Best-effort restores previously quarantined database files if final publish fails.

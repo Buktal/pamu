@@ -9,13 +9,12 @@ use std::{
 use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode, DataExportResult, DatabaseBackupEntry, DatabaseBackupReason,
     DatabaseRestoreRequest, DatabaseRestoreResult, LocalStorageOverview,
-    MIGRATION_FREE_SPACE_MARGIN_BYTES, PreUninstallCleanupRequest, PreUninstallCleanupResult,
-    QuickCleanupResult, QuickCleanupTarget, StorageError, SystemDiskSpaceProbe, check_free_space,
-    database_footprint_bytes, default_worktrees_directory, delete_managed_backup,
+    PreUninstallCleanupRequest, PreUninstallCleanupResult, QuickCleanupResult, QuickCleanupTarget,
+    StorageError, SystemDiskSpaceProbe, default_worktrees_directory, delete_managed_backup,
     diagnostics::{self, stage},
     format_utc_compact_timestamp,
     model::RuntimeExitSummary,
-    replace_database_from_snapshot, resolve_managed_backup_path, validate_restore_snapshot,
+    prepare_database_restore, resolve_managed_backup_path,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
@@ -231,61 +230,55 @@ pub async fn shell_pick_database_snapshot(main: MainWindow) -> HostResult<Option
     Ok(selection.and_then(file_path_to_string))
 }
 
-/// Validates a snapshot, runs the Exit Barrier when live, cold-replaces `agent.sqlite3`, and restarts.
+/// Prepares one frozen snapshot, runs the exit barrier, cold-replaces the database, and restarts.
 #[tauri::command]
 pub async fn shell_restore_database_snapshot(
     main: MainWindow,
     request: DatabaseRestoreRequest,
 ) -> HostResult<DatabaseRestoreResult> {
     let app = main.app_handle();
+    let _action = app
+        .state::<ExitCoordinator>()
+        .try_begin_data_action()
+        .ok_or_else(|| {
+            HostCommandError::host(
+                CommandFailureCode::CommandConflict,
+                stage::STORAGE,
+                "已有退出、恢复或重置操作正在进行，请稍候",
+            )
+        })?;
     let data_dir = resolve_data_dir(app)?;
     let source_path = resolve_restore_source(&data_dir, &request)?;
-    let validate_path = source_path.clone();
-    let validated = tokio::task::spawn_blocking(move || validate_restore_snapshot(&validate_path))
-        .await
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::InvalidBackup,
-                stage::STORAGE,
-                "备份校验任务异常中止",
-            )
-        })?
-        .map_err(map_storage_error)?;
-
-    // Pre-check disk space BEFORE shutting down a live runtime so disk-full fails non-destructively.
-    let db_footprint = database_footprint_bytes(&data_dir.join(DATABASE_FILE_NAME));
-    let required = db_footprint
-        .saturating_add(validated.size_bytes)
-        .saturating_add(MIGRATION_FREE_SPACE_MARGIN_BYTES);
-    check_free_space(&data_dir, required, &SystemDiskSpaceProbe).map_err(|_| {
-        HostCommandError::host(
-            CommandFailureCode::DiskFull,
-            stage::STORAGE,
-            "磁盘空间不足，无法在恢复前安全备份并替换数据库",
-        )
-    })?;
+    let prepare_db = data_dir.join(DATABASE_FILE_NAME);
+    let prepared =
+        tokio::task::spawn_blocking(move || prepare_database_restore(&prepare_db, &source_path))
+            .await
+            .map_err(|_| {
+                HostCommandError::host(
+                    CommandFailureCode::InvalidBackup,
+                    stage::STORAGE,
+                    "快照准备任务异常中止",
+                )
+            })?
+            .map_err(map_storage_error)?;
 
     settle_and_release_live_runtime(app).await?;
 
-    let replace_db = data_dir.join(DATABASE_FILE_NAME);
-    let replace_src = source_path.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        replace_database_from_snapshot(&replace_db, &replace_src, &SystemDiskSpaceProbe)
-    })
-    .await
-    .map_err(|_| {
-        exit::allow_immediate_exit(app);
-        HostCommandError::host(
-            CommandFailureCode::IoError,
-            stage::STORAGE,
-            "数据库冷替换任务异常中止",
-        )
-    })?
-    .map_err(|err| {
-        // Release shutdown guard so the user is never trapped if post-settlement I/O fails.
-        exit::allow_immediate_exit(app);
-        map_storage_error(err)
-    })?;
+    let outcome = tokio::task::spawn_blocking(move || prepared.commit())
+        .await
+        .map_err(|_| {
+            exit::allow_immediate_exit(app);
+            HostCommandError::host(
+                CommandFailureCode::IoError,
+                stage::STORAGE,
+                "数据库冷替换任务异常中止",
+            )
+        })?
+        .map_err(|err| {
+            // Release shutdown guard so the user is never trapped if post-settlement I/O fails.
+            exit::allow_immediate_exit(app);
+            map_storage_error(err)
+        })?;
 
     diagnostics::info(stage::STORAGE, "已完成数据库快照冷替换，正在重启 Pamu");
     exit::schedule_host_transition(app, false);
@@ -399,6 +392,7 @@ async fn settle_and_release_live_runtime(app: &AppHandle) -> HostResult<()> {
     }
     exit::settle_host_resources_bounded(app, exit::EXIT_TOTAL_BUDGET).await;
     runtime.release_storage_handles().await.map_err(|_| {
+        exit::allow_immediate_exit(app);
         HostCommandError::host(
             CommandFailureCode::IoError,
             stage::STORAGE,

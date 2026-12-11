@@ -50,9 +50,9 @@ pub use self::migrations::{
     INTERRUPTED_UNSTARTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_RESTART_REASON,
 };
 pub use self::recovery::{
-    MAX_RESTORE_SNAPSHOT_BYTES, ReplaceDatabaseOutcome, ValidatedSnapshotInfo,
-    export_database_snapshot_from_path, quarantine_database_files, replace_database_from_snapshot,
-    validate_restore_snapshot,
+    MAX_RESTORE_SNAPSHOT_BYTES, PreparedDatabaseRestore, ReplaceDatabaseOutcome,
+    ValidatedSnapshotInfo, export_database_snapshot_from_path, prepare_database_restore,
+    quarantine_database_files, validate_restore_snapshot,
 };
 pub use self::search_query::{
     SEARCH_CANDIDATE_LIMIT, SEARCH_FTS_MIN_CHARS, SEARCH_MAX_QUERY_CHARS, SEARCH_MAX_RESULTS,

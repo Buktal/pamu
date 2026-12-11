@@ -12,10 +12,9 @@ use std::{
 use pamu_agent_runtime::{
     BACKUP_TEMP_PREFIX, CommandFailureCode, DatabaseBackupReason, MAX_BACKUP_COUNT,
     MAX_BACKUP_TOTAL_BYTES, ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind,
-    SystemDiskSpaceProbe, backups_dir_for_data_dir, create_database_snapshot_from_conn,
-    create_managed_backup_from_conn, delete_managed_backup, list_managed_backups, prune_backups,
-    quarantine_database_files, replace_database_from_snapshot, sweep_orphan_backup_temps,
-    validate_restore_snapshot,
+    backups_dir_for_data_dir, create_database_snapshot_from_conn, create_managed_backup_from_conn,
+    delete_managed_backup, list_managed_backups, prepare_database_restore, prune_backups,
+    quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
 };
 use rusqlite::Connection;
 use tempfile::tempdir;
@@ -25,6 +24,136 @@ fn seed_current_database(path: &Path) {
     let rt = pamu_agent_runtime::AgentRuntime::open(path, std::iter::empty())
         .expect("open fresh runtime");
     drop(rt);
+}
+
+/// Restores the prepared snapshot even after its original source file has been removed.
+#[tokio::test]
+async fn prepared_restore_owns_its_snapshot_until_cold_replacement() {
+    let dir = tempdir().unwrap();
+    let database_path = dir.path().join("agent.sqlite3");
+    let source_path = dir.path().join("source.sqlite3");
+    seed_current_database(&database_path);
+    let workspace_path = dir.path().join("snapshot-workspace");
+    fs::create_dir_all(&workspace_path).unwrap();
+    let source = pamu_agent_runtime::AgentRuntime::open(&source_path, std::iter::empty()).unwrap();
+    let workspace = source.register_workspace(workspace_path).await.unwrap();
+    source.shutdown().await;
+    source.release_storage_handles().await.unwrap();
+    drop(source);
+
+    let prepared = prepare_database_restore(&database_path, &source_path).unwrap();
+    fs::remove_file(&source_path).unwrap();
+    let outcome = prepared
+        .commit()
+        .expect("prepared snapshot must own the restore input");
+    assert!(outcome.quarantined_original.unwrap().is_file());
+    let restored =
+        pamu_agent_runtime::AgentRuntime::open(&database_path, std::iter::empty()).unwrap();
+    let workspaces = restored.workspaces().await.unwrap();
+    assert_eq!(workspaces.len(), 1);
+    assert_eq!(workspaces[0].id, workspace.id);
+    restored.shutdown().await;
+}
+
+/// Cancels preparation without changing either database or retaining a staging snapshot.
+#[test]
+fn abandoning_prepared_restore_preserves_databases_and_removes_staging() {
+    let dir = tempdir().unwrap();
+    let database_path = dir.path().join("agent.sqlite3");
+    let source_path = dir.path().join("source.sqlite3");
+    seed_current_database(&database_path);
+    seed_current_database(&source_path);
+    let original = fs::read(&database_path).unwrap();
+    let source = fs::read(&source_path).unwrap();
+    let prepared = prepare_database_restore(&database_path, &source_path).unwrap();
+    let staging_count = || {
+        fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(BACKUP_TEMP_PREFIX)
+            })
+            .count()
+    };
+    assert_eq!(staging_count(), 1);
+    drop(prepared);
+    assert_eq!(staging_count(), 0);
+    assert_eq!(fs::read(&database_path).unwrap(), original);
+    assert_eq!(fs::read(&source_path).unwrap(), source);
+}
+
+/// Enforces the exact two-GiB input boundary before preparing or changing the current database.
+#[test]
+fn prepared_restore_checks_the_two_gib_boundary_before_database_changes() {
+    let dir = tempdir().unwrap();
+    let database_path = dir.path().join("agent.sqlite3");
+    let source_path = dir.path().join("invalid-source.sqlite3");
+    seed_current_database(&database_path);
+    let original = fs::read(&database_path).unwrap();
+    for size in [2_147_483_648_u64, 2_147_483_649] {
+        fs::write(&source_path, b"not sqlite data!").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&source_path)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+        let error = match prepare_database_restore(&database_path, &source_path) {
+            Ok(_) => panic!("invalid snapshot must be rejected"),
+            Err(error) => error,
+        };
+        let StorageError::InvalidBackup(detail) = error else {
+            panic!("expected a structured invalid-snapshot failure");
+        };
+        if size == 2_147_483_648 {
+            assert!(
+                detail.contains("文件头部"),
+                "at-limit input proceeds to format validation"
+            );
+        } else {
+            assert!(
+                detail.contains("超过 2 GiB"),
+                "over-limit input fails before format validation"
+            );
+        }
+        assert_eq!(fs::read(&database_path).unwrap(), original);
+    }
+}
+
+/// Refuses cold replacement if the current database became newer after preparation.
+#[test]
+fn prepared_restore_preserves_a_newer_current_database() {
+    let dir = tempdir().unwrap();
+    let database_path = dir.path().join("agent.sqlite3");
+    let source_path = dir.path().join("source.sqlite3");
+    seed_current_database(&database_path);
+    seed_current_database(&source_path);
+    let prepared = prepare_database_restore(&database_path, &source_path).unwrap();
+    {
+        let current = Connection::open(&database_path).unwrap();
+        current
+            .pragma_update(
+                None,
+                "user_version",
+                pamu_agent_runtime::CURRENT_SCHEMA_VERSION + 1,
+            )
+            .unwrap();
+    }
+    let original = fs::read(&database_path).unwrap();
+    assert!(matches!(
+        prepared.commit(),
+        Err(StorageError::UnsupportedDatabaseVersion)
+    ));
+    assert_eq!(fs::read(&database_path).unwrap(), original);
+    assert!(!fs::read_dir(dir.path()).unwrap().any(|entry| {
+        let name = entry.unwrap().file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(BACKUP_TEMP_PREFIX) || name.starts_with("agent.sqlite3.corrupt-")
+    }));
 }
 
 #[test]
@@ -188,7 +317,9 @@ fn restore_validation_and_cold_replacement_quarantine_original_and_preserve_sett
 
     // Cold replace from exported snapshot works and reopens cleanly.
     seed_current_database(&db_path);
-    let outcome = replace_database_from_snapshot(&db_path, &snapshot_path, &SystemDiskSpaceProbe)
+    let outcome = prepare_database_restore(&db_path, &snapshot_path)
+        .unwrap()
+        .commit()
         .expect("cold replace from snapshot");
     assert!(outcome.pre_restore_backup.is_some());
     assert!(outcome.quarantined_original.is_some());
