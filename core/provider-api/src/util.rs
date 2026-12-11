@@ -6,6 +6,7 @@
 use std::{
     env,
     fmt::Write as _,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -138,5 +139,37 @@ pub fn is_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool
         cand_str
             .strip_prefix(&root_str)
             .is_some_and(|rest| rest.starts_with('\\') || rest.starts_with('/'))
+    }
+}
+
+/// Resolves existing path aliases and normalizes missing trailing components without hiding I/O errors.
+pub fn canonicalize_future_path(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let mut cursor = absolute.as_path();
+    let mut tail = Vec::new();
+    loop {
+        match fs::canonicalize(cursor) {
+            Ok(mut resolved) => {
+                for component in tail.into_iter().rev() {
+                    if component == ".." {
+                        resolved.pop();
+                    } else if component != "." {
+                        resolved.push(component);
+                    }
+                }
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let Some(component) = cursor.components().next_back() else {
+                    return Err(error);
+                };
+                let Some(parent) = cursor.parent() else {
+                    return Err(error);
+                };
+                tail.push(component.as_os_str().to_os_string());
+                cursor = parent;
+            }
+            Err(error) => return Err(error),
+        }
     }
 }

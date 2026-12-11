@@ -10,7 +10,10 @@
 
 use std::{
     path::Path,
-    sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock},
+    sync::{
+        Arc, Mutex as StdMutex, RwLock as StdRwLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use r2d2::{ManageConnection, Pool};
@@ -19,14 +22,14 @@ use rusqlite::OpenFlags;
 
 use crate::{RuntimeError, error::StorageError, model::ReconciledTurn};
 
-use super::Store;
+use super::{Store, StoreOrigin};
 
 /// Maximum pooled read-only SQLite connections servicing concurrent runtime queries.
 const MAX_READ_POOL_SIZE: u32 = 4;
 
 /// Wraps `r2d2_sqlite::SqliteConnectionManager` to yield read-only `Store` instances whose
 /// `Drop` skips `PRAGMA optimize;`.
-struct ReadOnlyStoreManager(SqliteConnectionManager);
+struct ReadOnlyStoreManager(SqliteConnectionManager, Arc<StoreOrigin>);
 
 impl ManageConnection for ReadOnlyStoreManager {
     type Connection = Store;
@@ -35,7 +38,10 @@ impl ManageConnection for ReadOnlyStoreManager {
     /// Opens and configures one pooled read-only WAL `Store` connection.
     fn connect(&self) -> Result<Self::Connection, Self::Error> {
         let connection = self.0.connect()?;
-        Ok(Store::from_read_only_connection(connection))
+        Ok(Store::from_read_only_connection(
+            connection,
+            Arc::clone(&self.1),
+        ))
     }
 
     /// Validates that a pooled read-only connection remains healthy before checkout.
@@ -54,6 +60,7 @@ impl ManageConnection for ReadOnlyStoreManager {
 pub(crate) struct StoreHandle {
     writer: Arc<StdMutex<Store>>,
     readers: Arc<StdRwLock<Option<Pool<ReadOnlyStoreManager>>>>,
+    closed: Arc<AtomicBool>,
 }
 
 impl StoreHandle {
@@ -61,22 +68,22 @@ impl StoreHandle {
     /// and initializes the read-only WAL pool for file-backed databases.
     pub fn open(path: &Path) -> Result<(Self, Vec<ReconciledTurn>), RuntimeError> {
         let (store, reconciled) = Store::open(path)?;
-        let pool = if path == Path::new(":memory:") {
-            None
-        } else {
-            Some(build_read_pool(path)?)
+        let pool = match &store.origin {
+            Some(origin) => Some(build_read_pool(path, Arc::clone(origin))?),
+            None => None,
         };
         Ok((
             Self {
                 writer: Arc::new(StdMutex::new(store)),
                 readers: Arc::new(StdRwLock::new(pool)),
+                closed: Arc::new(AtomicBool::new(false)),
             },
             reconciled,
         ))
     }
 
     /// Executes a read-only closure on a pooled WAL connection via `spawn_blocking`,
-    /// falling back to the writer connection only after `release_handles` swaps in memory.
+    /// using the writer for live in-memory stores and rejecting released handles.
     pub async fn read<R, F>(&self, f: F) -> Result<R, RuntimeError>
     where
         F: FnOnce(&Store) -> Result<R, RuntimeError> + Send + 'static,
@@ -94,7 +101,12 @@ impl StoreHandle {
         R: Send + 'static,
     {
         let this = self.clone();
-        let handle = tokio::task::spawn_blocking(move || this.with_writer_sync(f));
+        let handle = tokio::task::spawn_blocking(move || {
+            this.with_writer_sync(|store| {
+                this.ensure_open()?;
+                f(store)
+            })
+        });
         await_blocking_task(handle).await
     }
 
@@ -105,6 +117,7 @@ impl StoreHandle {
         f: impl FnOnce(&Store) -> Result<R, RuntimeError>,
     ) -> Result<R, RuntimeError> {
         let readers_guard = self.readers.read().expect("lock poisoned");
+        self.ensure_open()?;
         if let Some(pool) = readers_guard.as_ref() {
             let conn = pool.get().map_err(|err| {
                 RuntimeError::Storage(StorageError::Io(std::io::Error::other(format!(
@@ -113,7 +126,6 @@ impl StoreHandle {
             })?;
             return f(&conn);
         }
-        drop(readers_guard);
         let writer_guard = self.writer.lock().expect("lock poisoned");
         f(&writer_guard)
     }
@@ -126,6 +138,7 @@ impl StoreHandle {
 
     /// Drops the read pool and replaces the writer with an in-memory DB to release OS file locks.
     pub async fn release_handles(&self) -> Result<(), RuntimeError> {
+        self.closed.store(true, Ordering::Release);
         let writer = Arc::clone(&self.writer);
         let readers = Arc::clone(&self.readers);
         let handle = tokio::task::spawn_blocking(move || {
@@ -140,10 +153,22 @@ impl StoreHandle {
         });
         await_blocking_task(handle).await
     }
+
+    /// Rejects asynchronous store work once handle release begins.
+    fn ensure_open(&self) -> Result<(), RuntimeError> {
+        if self.closed.load(Ordering::Acquire) {
+            Err(crate::RuntimeCoreError::ShuttingDown.into())
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// Builds a bounded read-only `r2d2` connection pool over `path` in WAL snapshot mode.
-fn build_read_pool(path: &Path) -> Result<Pool<ReadOnlyStoreManager>, RuntimeError> {
+fn build_read_pool(
+    path: &Path,
+    origin: Arc<StoreOrigin>,
+) -> Result<Pool<ReadOnlyStoreManager>, RuntimeError> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let manager = SqliteConnectionManager::file(path)
         .with_flags(flags)
@@ -157,7 +182,7 @@ fn build_read_pool(path: &Path) -> Result<Pool<ReadOnlyStoreManager>, RuntimeErr
         });
     Pool::builder()
         .max_size(MAX_READ_POOL_SIZE)
-        .build(ReadOnlyStoreManager(manager))
+        .build(ReadOnlyStoreManager(manager, origin))
         .map_err(|err| {
             RuntimeError::Storage(StorageError::Io(std::io::Error::other(format!(
                 "sqlite read pool init failed: {err}"

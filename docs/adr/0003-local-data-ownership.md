@@ -4,6 +4,8 @@
 
 会话数据库仅支持 schema v1。零版本数据库仅在无应用表、索引、视图或触发器时初始化；非空零版本库与不完整基线在切换 WAL 或执行写事务前拒绝打开，并保留原文件。当前基线与快照共用 15 张必需表的校验原语；初始化和启动对账统一使用 `BEGIN IMMEDIATE`。不提供预发布数据库迁移、升级前备份或 OS 可用空间预检，物理磁盘满错误由 SQLite 和文件系统操作直接报告。
 
+存储句柄记录应用数据根目录和主库真实路径，供快照导出在写入前核对目标归属。开始释放句柄即关闭异步读写准入，不再向外部查询返回停机占位库；已准入读取与释放沿既有读锁、写锁顺序结算。
+
 Pamu 用户数据目录下的本地持久化按职责严格隔离所有权，避免将桌面外壳状态混入与宿主无关的 `core/runtime/`：
 
 - **会话数据库（`agent.sqlite3`）**：由 Rust Agent Runtime 独占写入，承载线程、轮次、原生会话引用以及随线程与工作区增长的业务状态，以 `PRAGMA user_version = 1` 标识当前单一基线。初始化显式按序启用 `PRAGMA busy_timeout = 5000;`、`PRAGMA journal_mode = WAL;`、`PRAGMA synchronous = NORMAL;`、`PRAGMA foreign_keys = ON;` 与 `PRAGMA auto_vacuum = INCREMENTAL;`（退出收口执行 `PRAGMA optimize;`），并将同步 `Store` 从全局异步 Runtime 互斥锁中彻底拆离，改为「单一专用写连接 + `r2d2_sqlite` 只读连接池经 `spawn_blocking` 并发执行」，杜绝快照备份、FTS5 或用量查询阻塞实时轮次流；1.0 正式发布前将预发布迁移压平为单一基线（遵循不背负预发布向后兼容原则），全面启用 `STRICT` 表（纯复合键表叠加 `WITHOUT ROWID`）与 `prepare_cached()`。`core/runtime/` 继续选用 `rusqlite`（启用 `bundled` 与 `backup` 特性）而非 `tauri-plugin-sql` 或 SQLx，避免与 SQLx 所依赖的 `libsqlite3-sys` 产生 Cargo `links = "sqlite3"` 版本冲突并保持与 Tauri 宿主完全解耦。

@@ -409,27 +409,11 @@ fn verify_gitdir_backlink(wt_git_dir: &Path, expected_dot_git: &Path) -> bool {
         == normalize_identity_key(&canonical_expected.to_string_lossy())
 }
 
-/// Resolves the nearest existing ancestor of `path` via `canonicalize` and re-appends missing trailing components.
+/// Resolves authorized root identities while retaining unreachable stored paths for discovery.
 pub(crate) fn resolve_nearest_real_path(path: &Path) -> PathBuf {
-    if let Ok(canonical) = dunce::canonicalize(path) {
-        return canonical;
-    }
-    let mut missing_tail = Vec::new();
-    let mut cursor = path;
-    while let Some(parent) = cursor.parent() {
-        if let Some(name) = cursor.file_name() {
-            missing_tail.push(name.to_os_string());
-        }
-        if let Ok(canonical_parent) = dunce::canonicalize(parent) {
-            let mut result = canonical_parent;
-            for part in missing_tail.into_iter().rev() {
-                result.push(part);
-            }
-            return result;
-        }
-        cursor = parent;
-    }
-    path.to_path_buf()
+    pamu_provider_api::util::canonicalize_future_path(path)
+        .map(|resolved| dunce::simplified(&resolved).to_path_buf())
+        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Returns the normal relative path segments of `candidate` strictly beneath `root`,

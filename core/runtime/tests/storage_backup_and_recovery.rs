@@ -27,6 +27,112 @@ fn seed_current_database(path: &Path) {
     drop(rt);
 }
 
+/// Preserves owned application files and permits exports to an external sibling directory.
+#[tokio::test]
+async fn snapshot_export_preserves_owned_data_and_accepts_external_destinations() {
+    let root = tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::create_dir_all(root.path().join("external")).unwrap();
+    let database = data_dir.join("agent.sqlite3");
+    let runtime = pamu_agent_runtime::AgentRuntime::open(&database, []).unwrap();
+    fs::write(data_dir.join("settings.json"), b"retained settings").unwrap();
+    fs::write(data_dir.join("secrets.enc"), b"retained credentials").unwrap();
+    for target in [
+        database.clone(),
+        data_dir.join("settings.json"),
+        data_dir.join("secrets.enc"),
+        data_dir.join("cache").join("snapshot.sqlite3"),
+        root.path()
+            .join("external")
+            .join("missing")
+            .join("..")
+            .join("..")
+            .join("data")
+            .join("settings.json"),
+    ] {
+        assert!(
+            runtime.export_database_snapshot(&target).await.is_err(),
+            "an owned destination must be rejected before export"
+        );
+    }
+    assert_eq!(
+        fs::read(data_dir.join("settings.json")).unwrap(),
+        b"retained settings"
+    );
+    assert_eq!(
+        fs::read(data_dir.join("secrets.enc")).unwrap(),
+        b"retained credentials"
+    );
+    assert!(!data_dir.join("cache").join("snapshot.sqlite3").exists());
+    assert!(!root.path().join("external/missing").exists());
+    let external = root
+        .path()
+        .join("data-export")
+        .join("nested")
+        .join("snapshot.sqlite3");
+    assert!(runtime.export_database_snapshot(&external).await.unwrap() > 0);
+    validate_restore_snapshot(&external).unwrap();
+    runtime.shutdown().await;
+}
+
+/// Refuses new snapshot exports during shutdown and after disk handles have been released.
+#[tokio::test]
+async fn snapshot_export_rejects_shutdown_and_released_handles() {
+    let data = tempdir().unwrap();
+    let exports = tempdir().unwrap();
+    let runtime =
+        pamu_agent_runtime::AgentRuntime::open(&data.path().join("agent.sqlite3"), []).unwrap();
+    let target = exports.path().join("snapshot.sqlite3");
+    runtime.shutdown().await;
+    let error = runtime.export_database_snapshot(&target).await.unwrap_err();
+    assert_eq!(error.code(), CommandFailureCode::ShuttingDown);
+    runtime.release_storage_handles().await.unwrap();
+    let error = runtime.export_database_snapshot(&target).await.unwrap_err();
+    assert_eq!(error.code(), CommandFailureCode::ShuttingDown);
+    assert!(!target.exists());
+    assert_eq!(fs::read_dir(exports.path()).unwrap().count(), 0);
+}
+
+/// Rejects directory aliases into owned data before a snapshot can replace settings.
+#[tokio::test]
+#[allow(clippy::disallowed_methods)]
+async fn snapshot_export_rejects_directory_aliases_into_owned_data() {
+    let root = tempdir().unwrap();
+    let data_dir = root.path().join("data with spaces");
+    let alias = root.path().join("alias");
+    fs::create_dir_all(&data_dir).unwrap();
+    #[cfg(windows)]
+    {
+        let result = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&alias)
+            .arg(&data_dir)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "junction creation failed: {result:?}"
+        );
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&data_dir, &alias).unwrap();
+    let runtime =
+        pamu_agent_runtime::AgentRuntime::open(&data_dir.join("agent.sqlite3"), []).unwrap();
+    fs::write(data_dir.join("settings.json"), b"retained settings").unwrap();
+    assert!(
+        runtime
+            .export_database_snapshot(&alias.join("settings.json"))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        fs::read(data_dir.join("settings.json")).unwrap(),
+        b"retained settings"
+    );
+    runtime.shutdown().await;
+}
+
 /// Rejects a populated unversioned database before changing journal mode or adding baseline tables.
 #[test]
 fn startup_rejects_a_populated_unversioned_database_without_modifying_it() {

@@ -12,7 +12,7 @@ use pamu_agent_runtime::{
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedMutexGuard, oneshot};
 
 use super::{
     HostCommandError, HostResult, MainWindow,
@@ -46,6 +46,8 @@ pub async fn shell_get_pending_exit_summary(main: MainWindow) -> HostResult<Runt
 /// Prompts for a native Save path and exports a verified atomic `.sqlite3` snapshot of `agent.sqlite3`.
 #[tauri::command]
 pub async fn shell_export_database_snapshot(main: MainWindow) -> HostResult<DataExportResult> {
+    let app = main.app_handle();
+    let _action = claim_data_action(app)?;
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -72,7 +74,6 @@ pub async fn shell_export_database_snapshot(main: MainWindow) -> HostResult<Data
         });
     };
 
-    let app = main.app_handle();
     let bytes_written = app
         .state::<AgentRuntime>()
         .export_database_snapshot(&target_path)
@@ -117,16 +118,7 @@ pub async fn shell_restore_database_snapshot(
     request: DatabaseRestoreRequest,
 ) -> HostResult<DatabaseRestoreResult> {
     let app = main.app_handle();
-    let _action = app
-        .state::<ExitCoordinator>()
-        .try_begin_data_action()
-        .ok_or_else(|| {
-            HostCommandError::host(
-                CommandFailureCode::CommandConflict,
-                stage::STORAGE,
-                "已有退出、恢复或重置操作正在进行，请稍候",
-            )
-        })?;
+    let _action = claim_data_action(app)?;
     let data_dir = resolve_data_dir(app)?;
     let source_path = PathBuf::from(request.snapshot_path);
     let prepare_db = data_dir.join(DATABASE_FILE_NAME);
@@ -180,16 +172,7 @@ pub async fn shell_restore_database_snapshot(
 #[tauri::command]
 pub async fn shell_reset_local_data(main: MainWindow) -> HostResult<()> {
     let app = main.app_handle();
-    let _action = app
-        .state::<ExitCoordinator>()
-        .try_begin_data_action()
-        .ok_or_else(|| {
-            HostCommandError::host(
-                CommandFailureCode::CommandConflict,
-                stage::STORAGE,
-                "已有退出、恢复或重置操作正在进行，请稍候",
-            )
-        })?;
+    let _action = claim_data_action(app)?;
     let data_dir = resolve_data_dir(app)?;
     settle_and_release_live_runtime(app, &data_dir).await?;
 
@@ -214,6 +197,19 @@ pub async fn shell_reset_local_data(main: MainWindow) -> HostResult<()> {
     diagnostics::info(stage::STORAGE, "已重置本地历史数据，正在重启 Pamu");
     exit::schedule_host_transition(app, false);
     Ok(())
+}
+
+/// Admits one export, restore, or reset action before opening any native dialog.
+fn claim_data_action(app: &AppHandle) -> HostResult<OwnedMutexGuard<()>> {
+    app.state::<ExitCoordinator>()
+        .try_begin_data_action()
+        .ok_or_else(|| {
+            HostCommandError::host(
+                CommandFailureCode::DataActionInProgress,
+                stage::STORAGE,
+                "正在退出或执行导出、恢复、重置，请稍后重试",
+            )
+        })
 }
 
 /// Resolves Pamu's OS user data directory.

@@ -2,6 +2,35 @@
 //! `STRICT` / `WITHOUT ROWID`, composer draft bounds/LRU, startup reconciliation, worktree lookups,
 //! checkpoints, pull requests, and FTS5 triggers.
 
+/// Rejects asynchronous reads and writes after the disk store has released its handles.
+#[tokio::test]
+async fn closed_storage_handles_refuse_async_access() {
+    let root = tempfile::tempdir().unwrap();
+    let (handle, _) = super::handle::StoreHandle::open(&root.path().join("agent.sqlite3")).unwrap();
+    handle.release_handles().await.unwrap();
+    let read = handle.read(|_| Ok(())).await.unwrap_err();
+    let write = handle.write(|_| Ok(())).await.unwrap_err();
+    assert_eq!(read.code(), crate::CommandFailureCode::ShuttingDown);
+    assert_eq!(write.code(), crate::CommandFailureCode::ShuttingDown);
+}
+
+/// Preserves consistent snapshot export from a running in-memory store.
+#[tokio::test]
+async fn running_memory_stores_export_valid_snapshots() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("snapshot.sqlite3");
+    let exported = target.clone();
+    let (handle, _) = super::handle::StoreHandle::open(std::path::Path::new(":memory:")).unwrap();
+    assert!(
+        handle
+            .read(move |store| store.export_snapshot(&exported))
+            .await
+            .unwrap()
+            > 0
+    );
+    validate_restore_snapshot(&target).unwrap();
+}
+
 use std::{collections::HashMap, path::PathBuf};
 
 use rusqlite::OptionalExtension;

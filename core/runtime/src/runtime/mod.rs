@@ -508,6 +508,9 @@ impl AgentRuntime {
 
     /// Exports a verified atomic binary snapshot of `agent.sqlite3` to `target_path`.
     pub async fn export_database_snapshot(&self, target_path: &Path) -> Result<u64, RuntimeError> {
+        if self.inner.state.lock().await.shutting_down {
+            return Err(crate::RuntimeCoreError::ShuttingDown.into());
+        }
         let target_path = target_path.to_path_buf();
         self.inner
             .store

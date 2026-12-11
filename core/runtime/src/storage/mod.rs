@@ -23,7 +23,12 @@ mod turns;
 mod usage;
 mod workspaces;
 
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use pamu_provider_api::util::{canonicalize_future_path, is_within_canonical_root};
 
 use rusqlite::{Connection, Transaction, params};
 use uuid::Uuid;
@@ -81,6 +86,47 @@ pub(crate) struct Store {
     pub(super) connection: Connection,
     write_tx_count: usize,
     read_only: bool,
+    origin: Option<Arc<StoreOrigin>>,
+}
+
+/// Captures the application data root and live database identity for safe external snapshot export.
+pub(super) struct StoreOrigin {
+    data_dir: PathBuf,
+    database_path: PathBuf,
+}
+
+impl StoreOrigin {
+    /// Captures physical file identities once after a file-backed database has opened.
+    fn capture(path: &Path) -> Result<Option<Arc<Self>>, RuntimeError> {
+        if path == Path::new(":memory:") {
+            return Ok(None);
+        }
+        let data_dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        Ok(Some(Arc::new(Self {
+            data_dir: std::fs::canonicalize(data_dir).map_err(classify_storage_open_error)?,
+            database_path: std::fs::canonicalize(path).map_err(classify_storage_open_error)?,
+        })))
+    }
+
+    /// Rejects application data, the live database, and its sidecar identities before any export writes.
+    fn validate_snapshot_target(&self, target: &Path) -> Result<(), crate::StorageError> {
+        let target = canonicalize_future_path(target)?;
+        if is_within_canonical_root(&self.data_dir, &target)
+            || is_within_canonical_root(&self.database_path, &target)
+            || backup::SQLITE_SIDECAR_SUFFIXES.iter().any(|suffix| {
+                is_within_canonical_root(
+                    &backup::sidecar_path(&self.database_path, suffix),
+                    &target,
+                )
+            })
+        {
+            return Err(crate::StorageError::UnsafeSnapshotTarget);
+        }
+        Ok(())
+    }
 }
 
 impl Store {
@@ -91,16 +137,22 @@ impl Store {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
         let now = std::time::SystemTime::now();
-        let _ = sweep_orphan_backup_temps(
-            &backups_dir_for_data_dir(data_dir),
-            now,
-            ORPHAN_TEMP_MAX_AGE,
-        );
-        let _ = sweep_orphan_backup_temps(data_dir, now, ORPHAN_TEMP_MAX_AGE);
-        let non_empty = match std::fs::metadata(path) {
-            Ok(metadata) => metadata.len() > 0,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => return Err(classify_storage_open_error(error)),
+        if path != Path::new(":memory:") {
+            let _ = sweep_orphan_backup_temps(
+                &backups_dir_for_data_dir(data_dir),
+                now,
+                ORPHAN_TEMP_MAX_AGE,
+            );
+            let _ = sweep_orphan_backup_temps(data_dir, now, ORPHAN_TEMP_MAX_AGE);
+        }
+        let non_empty = if path == Path::new(":memory:") {
+            false
+        } else {
+            match std::fs::metadata(path) {
+                Ok(metadata) => metadata.len() > 0,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                Err(error) => return Err(classify_storage_open_error(error)),
+            }
         };
         if non_empty {
             recovery::verify_sqlite_magic_header(path).map_err(classify_storage_open_error)?;
@@ -154,6 +206,7 @@ impl Store {
             connection,
             write_tx_count: 0,
             read_only: false,
+            origin: StoreOrigin::capture(path)?,
         };
         let reconciled = {
             let tx = store.write_tx().map_err(classify_storage_open_error)?;
@@ -178,20 +231,28 @@ impl Store {
             connection,
             write_tx_count: 0,
             read_only: false,
+            origin: None,
         })
     }
 
     /// Wraps a pooled read-only SQLite connection without owning write transactions or shutdown `optimize`.
-    pub(super) fn from_read_only_connection(connection: Connection) -> Self {
+    pub(super) fn from_read_only_connection(
+        connection: Connection,
+        origin: Arc<StoreOrigin>,
+    ) -> Self {
         Self {
             connection,
             write_tx_count: 0,
             read_only: true,
+            origin: Some(origin),
         }
     }
 
     /// Exports a verified atomic binary snapshot of the live database to `target_path`.
     pub fn export_snapshot(&self, target_path: &Path) -> Result<u64, RuntimeError> {
+        if let Some(origin) = &self.origin {
+            origin.validate_snapshot_target(target_path)?;
+        }
         create_database_snapshot_from_conn(&self.connection, target_path)
             .map_err(RuntimeError::Storage)
     }
