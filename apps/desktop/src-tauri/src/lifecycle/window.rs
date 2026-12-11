@@ -71,7 +71,10 @@ pub(super) fn build_main_window(
         .on_navigation(|url| is_allowed_webview_navigation(url, cfg!(debug_assertions)))
         .theme(to_tauri_theme(initial.theme))
         .inner_size(placement.width as f64, placement.height as f64)
-        .min_inner_size(MIN_WIDTH as f64, MIN_HEIGHT as f64);
+        .min_inner_size(
+            MIN_WIDTH.min(placement.width) as f64,
+            MIN_HEIGHT.min(placement.height) as f64,
+        );
     if let Some((x, y)) = placement.position {
         builder = builder.position(x as f64, y as f64);
     } else {
@@ -311,29 +314,49 @@ pub fn first_frame_theme_script(preference: ThemePreference) -> String {
     )
 }
 
-/// Resolves persisted window bounds against connected displays and minimum size constraints.
+/// Fits the full window inside a connected work area, centering when its saved display is unavailable.
 pub fn resolve_window_placement(
     saved: Option<WindowState>,
     monitors: &[MonitorRect],
 ) -> WindowPlacement {
-    let Some(state) = saved else {
-        return WindowPlacement {
+    let mut placement = match saved {
+        Some(state) => WindowPlacement {
+            width: state.width.max(MIN_WIDTH),
+            height: state.height.max(MIN_HEIGHT),
+            position: Some((state.x, state.y)),
+            maximized: state.maximized,
+        },
+        None => WindowPlacement {
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
             position: None,
             maximized: false,
-        };
+        },
     };
-    let width = state.width.max(MIN_WIDTH);
-    let height = state.height.max(MIN_HEIGHT);
-    let position =
-        is_titlebar_reachable(state.x, state.y, width, monitors).then_some((state.x, state.y));
-    WindowPlacement {
-        width,
-        height,
-        position,
-        maximized: state.maximized,
-    }
+    let saved_monitor = placement.position.and_then(|(x, y)| {
+        monitors
+            .iter()
+            .find(|monitor| is_titlebar_reachable(x, y, monitor))
+    });
+    let Some(monitor) = saved_monitor.or_else(|| monitors.first()) else {
+        placement.position = None;
+        return placement;
+    };
+    placement.width = placement.width.min(monitor.width);
+    placement.height = placement.height.min(monitor.height);
+    let free_width = (monitor.width - placement.width) as i32;
+    let free_height = (monitor.height - placement.height) as i32;
+    placement.position = Some(match (saved_monitor, placement.position) {
+        (Some(_), Some((x, y))) => (
+            x.clamp(monitor.x, monitor.x.saturating_add(free_width)),
+            y.clamp(monitor.y, monitor.y.saturating_add(free_height)),
+        ),
+        _ => (
+            monitor.x.saturating_add(free_width / 2),
+            monitor.y.saturating_add(free_height / 2),
+        ),
+    });
+    placement
 }
 
 /// Collects logical work areas for all monitors currently reported by the host windowing layer.
@@ -449,19 +472,10 @@ pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
 }
 
 /// Checks whether a draggable strip near the top-left of the saved window sits on any monitor.
-fn is_titlebar_reachable(x: i32, y: i32, width: u32, monitors: &[MonitorRect]) -> bool {
-    let probe_w = i32::try_from(width)
-        .unwrap_or(TITLEBAR_PROBE_WIDTH)
-        .min(TITLEBAR_PROBE_WIDTH);
-    let right = x.saturating_add(probe_w);
+fn is_titlebar_reachable(x: i32, y: i32, monitor: &MonitorRect) -> bool {
+    let right = x.saturating_add(TITLEBAR_PROBE_WIDTH);
     let bottom = y.saturating_add(TITLEBAR_PROBE_HEIGHT);
-    monitors.iter().any(|monitor| {
-        let mon_right = monitor
-            .x
-            .saturating_add(i32::try_from(monitor.width).unwrap_or(i32::MAX));
-        let mon_bottom = monitor
-            .y
-            .saturating_add(i32::try_from(monitor.height).unwrap_or(i32::MAX));
-        x < mon_right && right > monitor.x && y < mon_bottom && bottom > monitor.y
-    })
+    let mon_right = monitor.x.saturating_add(monitor.width as i32);
+    let mon_bottom = monitor.y.saturating_add(monitor.height as i32);
+    x < mon_right && right > monitor.x && y < mon_bottom && bottom > monitor.y
 }

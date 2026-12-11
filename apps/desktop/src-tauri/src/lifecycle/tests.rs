@@ -304,6 +304,84 @@ mod window_tests {
         assert!(placement.maximized);
     }
 
+    /// Keeps the full restored window inside the selected work area when the titlebar is reachable.
+    #[test]
+    fn clamps_large_restored_window_to_the_monitor_work_area() {
+        let monitors = [MonitorRect {
+            x: 0,
+            y: 24,
+            width: 1920,
+            height: 1016,
+        }];
+        let saved = WindowState {
+            width: 2560,
+            height: 1440,
+            x: 1880,
+            y: 1000,
+            maximized: false,
+        };
+        let placement = resolve_window_placement(Some(saved), &monitors);
+        assert_eq!(
+            placement,
+            WindowPlacement {
+                width: 1920,
+                height: 1016,
+                position: Some((0, 24)),
+                maximized: false
+            }
+        );
+    }
+
+    /// Allows a work area smaller than the normal minimum to contain the first-launch window.
+    #[test]
+    fn fits_first_launch_to_a_work_area_smaller_than_the_minimum() {
+        let monitors = [MonitorRect {
+            x: -640,
+            y: 24,
+            width: 640,
+            height: 480,
+        }];
+        assert_eq!(
+            resolve_window_placement(None, &monitors),
+            WindowPlacement {
+                width: 640,
+                height: 480,
+                position: Some((-640, 24)),
+                maximized: false
+            }
+        );
+    }
+
+    /// Keeps a reachable secondary-display window within negative-coordinate work-area bounds.
+    #[test]
+    fn clamps_position_on_the_reachable_secondary_display() {
+        let monitors = [
+            MonitorRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1040,
+            },
+            MonitorRect {
+                x: -1280,
+                y: 40,
+                width: 1280,
+                height: 984,
+            },
+        ];
+        let saved = WindowState {
+            width: 800,
+            height: 560,
+            x: -760,
+            y: 480,
+            maximized: false,
+        };
+        assert_eq!(
+            resolve_window_placement(Some(saved), &monitors).position,
+            Some((-800, 464))
+        );
+    }
+
     /// Verifies off-screen coordinates from a disconnected monitor fall back to centered placement.
     #[test]
     fn centers_window_when_saved_monitor_is_disconnected() {
@@ -323,7 +401,7 @@ mod window_tests {
         let placement = resolve_window_placement(Some(saved), &monitors);
         assert_eq!(placement.width, 1200);
         assert_eq!(placement.height, 760);
-        assert_eq!(placement.position, None);
+        assert_eq!(placement.position, Some((360, 160)));
     }
 
     /// Verifies each theme preference generates a deterministic pre-paint initialization script.
