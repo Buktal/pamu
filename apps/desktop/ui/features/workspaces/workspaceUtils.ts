@@ -7,20 +7,13 @@ import {
   type Thread,
   type Workspace,
 } from "@pamu/contracts";
+import { providerDisplayLabel } from "@/lib/providerLabel";
 
 /** Number of unpinned threads shown by default per workspace before rendering the "Show more" control. */
 export const DEFAULT_VISIBLE_UNPINNED_THREADS = 10;
 
 /** Incremental number of additional unpinned threads revealed per "Show more" click. */
 export const SHOW_MORE_THREADS_STEP = 10;
-
-const PROVIDER_DISPLAY_LABELS: Readonly<Record<string, string>> = {
-  codex: "Codex",
-  claude: "Claude Code",
-  antigravity: "Antigravity",
-  opencode: "OpenCode",
-  pi: "Pi",
-};
 
 export interface WorkspaceThreadGroup {
   workspace: Workspace;
@@ -38,11 +31,6 @@ function normalizePathForMatch(rawPath: string): string {
     .trim()
     .replace(/[\\/]+$/, "")
     .toLowerCase();
-}
-
-// Returns a clean short display name for any thread's bound provider identifier.
-export function providerDisplayLabel(providerId: string): string {
-  return PROVIDER_DISPLAY_LABELS[providerId] ?? providerId;
 }
 
 // Sorts active threads pinned-first (most recently pinned first), then by most recently updated.

@@ -54,7 +54,6 @@ import { useLifecycleStore } from "@/features/shell/lifecycle";
 import {
   buildExecutionRootKey,
   normalizeWorktreePath,
-  providerDisplayLabel,
   resolveThreadExecutionPath,
 } from "@/features/workspaces";
 import {
@@ -63,6 +62,7 @@ import {
   MissingWorktreeBanner,
   rebuildMissingThreadWorktree,
 } from "@/features/worktrees/creation";
+import { providerDisplayLabel } from "@/lib/providerLabel";
 import { useDraftStore, useNavigationStore, useSettingsStore } from "@/state";
 import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";

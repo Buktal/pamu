@@ -31,7 +31,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ThreadExportMenu } from "@/features/threads";
-import { providerDisplayLabel } from "@/features/workspaces";
+import { providerDisplayLabel } from "@/lib/providerLabel";
 import { cn } from "@/lib/utils";
 import {
   type ArchiveWorkspaceGroup,

@@ -79,7 +79,6 @@ export {
   formatRelativeTime,
   type GroupedWorkspaceView,
   groupThreadsByWorkspace,
-  providerDisplayLabel,
   SHOW_MORE_THREADS_STEP,
   selectNextActiveThreadAfterRemoval,
   sliceVisibleWorkspaceThreads,

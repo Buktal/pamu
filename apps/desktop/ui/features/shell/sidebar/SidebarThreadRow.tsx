@@ -42,10 +42,10 @@ import { Spinner } from "@/components/ui/spinner";
 import type { ForkAvailability } from "@/features/threads";
 import {
   formatRelativeTime,
-  providerDisplayLabel,
   validateThreadTitleInput,
 } from "@/features/workspaces";
 import { SidebarWorktreeIndicator } from "@/features/worktrees/creation";
+import { providerDisplayLabel } from "@/lib/providerLabel";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 

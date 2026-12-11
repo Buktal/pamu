@@ -20,9 +20,9 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
-import { providerDisplayLabel } from "@/features/workspaces";
 import { worktreeBlockerTranslationKey } from "@/features/worktrees";
 import { extractErrorMessage } from "@/i18n";
+import { providerDisplayLabel } from "@/lib/providerLabel";
 import { cn } from "@/lib/utils";
 import { useModalScope } from "@/state";
 

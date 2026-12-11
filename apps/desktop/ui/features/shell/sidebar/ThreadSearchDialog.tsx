@@ -52,12 +52,12 @@ import { Spinner } from "@/components/ui/spinner";
 
 import {
   formatRelativeTime,
-  providerDisplayLabel,
   useActiveWorkspace,
   useThreadsQuery,
   useWorkspacesQuery,
 } from "@/features/workspaces";
 import { extractErrorMessage } from "@/i18n";
+import { providerDisplayLabel } from "@/lib/providerLabel";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import {

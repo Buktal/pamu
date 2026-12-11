@@ -28,8 +28,8 @@ import { useTranslation } from "react-i18next";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Separator } from "@/components/ui/separator";
 import { ExitExtraWorkSections } from "@/features/shell/lifecycle/ExitExtraWorkSections";
-import { providerDisplayLabel } from "@/features/workspaces";
 import type { TranslationKey } from "@/i18n";
+import { providerDisplayLabel } from "@/lib/providerLabel";
 
 // Maps active turn statuses to localized exit-confirmation badge keys.
 function exitTurnStatusKey(status: TurnStatus): TranslationKey {
