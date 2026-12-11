@@ -342,6 +342,95 @@ mod startup_tests {
     }
 }
 
+#[cfg(windows)]
+mod session_end_tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_MESSAGE, SendMessageW, WM_ENDSESSION,
+        WM_QUERYENDSESSION,
+    };
+
+    /// Defers cleanup until confirmation and releases callback ownership when the native window is destroyed.
+    #[test]
+    fn native_session_end_defers_cancelled_cleanup_and_releases_its_context() {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                1,
+                1,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler_calls = calls.clone();
+        super::super::session_end::attach(window, move || {
+            handler_calls.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+        assert_eq!(unsafe { SendMessageW(window, WM_QUERYENDSESSION, 0, 0) }, 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        unsafe {
+            SendMessageW(window, WM_ENDSESSION, 0, 0);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        unsafe {
+            SendMessageW(window, WM_ENDSESSION, 1, 0);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_ne!(unsafe { DestroyWindow(window) }, 0);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    }
+
+    /// Keeps the callback alive when confirmed session termination destroys its native window.
+    #[test]
+    fn native_session_end_callback_survives_reentrant_window_destruction() {
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                1,
+                1,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler_calls = calls.clone();
+        let window_id = window as usize;
+        super::super::session_end::attach(window, move || {
+            assert_ne!(unsafe { DestroyWindow(window_id as _) }, 0);
+            handler_calls.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+        unsafe {
+            SendMessageW(window, WM_ENDSESSION, 1, 0);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(Arc::strong_count(&calls), 1);
+    }
+}
+
 #[cfg(unix)]
 mod file_limit_tests {
     use super::super::startup::{file_descriptor_target, raise_file_descriptor_limit};
@@ -538,6 +627,42 @@ mod exit_tests {
     use pamu_agent_runtime::model::RuntimeExitSummary;
 
     use super::super::exit::*;
+
+    /// Gives racing normal-exit and system-session-end callers one completed host cleanup.
+    #[tokio::test]
+    async fn racing_exit_entry_points_settle_host_resources_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let coordinator = ExitCoordinator::default();
+        let completed = AtomicUsize::new(0);
+        tokio::join!(
+            coordinator.settle_host_once(async {
+                completed.fetch_add(1, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+            }),
+            coordinator.settle_host_once(async {
+                completed.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        assert!(coordinator.is_host_settled());
+        assert_eq!(completed.load(Ordering::SeqCst), 1);
+    }
+
+    /// Releases cleanup ownership on cancellation so a subsequent exit can finish settlement.
+    #[tokio::test]
+    async fn cancelled_host_settlement_releases_the_single_cleanup_admission() {
+        let coordinator = ExitCoordinator::default();
+        assert!(
+            tokio::time::timeout(
+                std::time::Duration::ZERO,
+                coordinator.settle_host_once(std::future::pending())
+            )
+            .await
+            .is_err()
+        );
+        assert!(!coordinator.is_host_settled());
+        coordinator.settle_host_once(async {}).await;
+        assert!(coordinator.is_host_settled());
+    }
 
     // Verifies ExitCoordinator handles prompt/cancel, idempotent shutdown, and prevents cancel after shutdown starts.
     #[test]

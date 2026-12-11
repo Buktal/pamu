@@ -93,7 +93,16 @@ pub(super) fn build_main_window(
     {
         builder = builder.decorations(false).icon(WINDOW_ICON).ok()?;
     }
-    builder.build().ok()
+    let window = builder.build().ok()?;
+    #[cfg(windows)]
+    {
+        let host = app.clone();
+        super::session_end::attach(window.hwnd().ok()?.0 as _, move || {
+            super::exit::settle_system_session_end(&host);
+        })
+        .ok()?;
+    }
+    Some(window)
 }
 
 /// Localized labels for the native macOS application menu bar.

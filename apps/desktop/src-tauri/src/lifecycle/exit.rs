@@ -32,6 +32,8 @@ use crate::{
 
 /// Total wall-clock budget for explicit desktop exit before the OS failsafe exits the host.
 pub const EXIT_TOTAL_BUDGET: Duration = Duration::from_secs(15);
+#[cfg(windows)]
+const SESSION_END_BUDGET: Duration = Duration::from_secs(4);
 
 const PHASE_IDLE: u8 = 0;
 const PHASE_PROMPTING: u8 = 1;
@@ -76,6 +78,7 @@ pub fn classify_window_close(is_macos: bool, is_fullscreen: bool) -> WindowClose
 pub struct ExitCoordinator {
     phase: AtomicU8,
     host_settled: AtomicBool,
+    host_settlement: Mutex<()>,
     shutdown_token: CancellationToken,
     background_tasks: TaskTracker,
     data_action: Arc<Mutex<()>>,
@@ -183,6 +186,16 @@ impl ExitCoordinator {
     // Records that host runtime resources, subscriptions, and RunMarker have already been settled.
     pub(crate) fn mark_host_settled(&self) {
         self.host_settled.store(true, Ordering::Release);
+    }
+
+    /// Completes host cleanup once before any exit entry point reports settlement.
+    pub(crate) async fn settle_host_once(&self, task: impl std::future::Future<Output = ()>) {
+        let _settlement = self.host_settlement.lock().await;
+        if self.is_host_settled() {
+            return;
+        }
+        task.await;
+        self.mark_host_settled();
     }
 
     // Returns whether host resources have already been settled during exit or update preparation.
@@ -324,14 +337,16 @@ pub(crate) async fn settle_host_resources_bounded(app: &AppHandle, budget: Durat
         return;
     }
 
-    let flush_host = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(window) = flush_host.get_webview_window(MAIN_WINDOW) {
-            persist_current_window_state(&window);
-        }
-    });
-
-    if tokio::time::timeout(budget, settle_and_reclaim_host_resources(app))
+    let settlement = async {
+        let flush_host = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(window) = flush_host.get_webview_window(MAIN_WINDOW) {
+                persist_current_window_state(&window);
+            }
+        });
+        settle_and_reclaim_host_resources(app).await;
+    };
+    if tokio::time::timeout(budget, coordinator.settle_host_once(settlement))
         .await
         .is_err()
     {
@@ -350,9 +365,8 @@ pub(crate) async fn settle_host_resources_bounded(app: &AppHandle, budget: Durat
             diagnostics::failure(stage::EXIT, "无法清除本次运行标记");
         }
         log::logger().flush();
+        coordinator.mark_host_settled();
     }
-
-    coordinator.mark_host_settled();
 }
 
 // Stops live IPC streams, cancels active auth flows and installers, settles runtime sessions within the 9s window, reclaims verified children, and clears RunMarker.
@@ -402,11 +416,26 @@ pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
 pub fn finalize_on_host_exit(app: &AppHandle) {
     let coordinator = app.state::<ExitCoordinator>();
     if !coordinator.is_ready_to_exit() && !coordinator.is_host_settled() {
-        tauri::async_runtime::block_on(settle_and_reclaim_host_resources(app));
-        coordinator.mark_host_settled();
+        coordinator.begin_shutdown();
+        tauri::async_runtime::block_on(settle_host_resources_bounded(app, EXIT_TOTAL_BUDGET));
     }
     diagnostics::info(stage::EXIT, "Pamu 进程已退出");
     log::logger().flush();
+}
+
+/// Settles a confirmed OS logout or shutdown without prompting or blocking beyond the session-end budget.
+#[cfg(windows)]
+pub(super) fn settle_system_session_end(app: &AppHandle) {
+    let coordinator = app.state::<ExitCoordinator>();
+    if coordinator.is_ready_to_exit() {
+        return;
+    }
+    coordinator.begin_shutdown();
+    diagnostics::info(stage::EXIT, "系统会话结束，开始限时结算");
+    tauri::async_runtime::block_on(settle_host_resources_bounded(app, SESSION_END_BUDGET));
+    coordinator.mark_ready_to_exit();
+    log::logger().flush();
+    app.exit(0);
 }
 
 const RESTART_DELAY: Duration = Duration::from_millis(120);

@@ -6,6 +6,8 @@ pub mod exit;
 pub mod local_logs;
 mod native_failure;
 pub mod run_marker;
+#[cfg(windows)]
+mod session_end;
 pub mod startup;
 pub mod window;
 
