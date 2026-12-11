@@ -36,7 +36,7 @@ Claude SDK 桥接进程仅负责 SDK 调用与双向 NDJSON 转发，Rust 始终
 
 - **工作区登记与容量淘汰（`core/runtime/src/storage/workspaces.rs`）**：路径规范化防同一物理目录重复登记。本地已登记工作区上限 `MAX_WORKSPACES = 200`；超出时优先淘汰最旧的零线程工作区，若全部已登记工作区均持有线程则拒绝新增并返回 `WorkspaceLimitReached`。
 - **事件转换、脱敏、提交与分页**：Runtime 在落库、广播与导出前使用实例活跃凭据值执行全量脱敏（`[REDACTED]`）。命令按命令 ID 幂等判重，事务提交状态并单调递增线程 `seq` 后派发副作用；订阅返回带序号快照与增量事件（单线程 **512 条**缓冲，超限自动重取快照），历史每页至多 **200 轮**，不设全局历史体积只读门禁。重启时未结束轮次统一结算为 `interrupted`。
-- **线程原生绑定与只读留存**：SQLite `threads` 表（schema v9）持久化 `instance_id`、显示名/色标快照、脱敏连接快照以及可空 `worktree_path` 与 `worktree_branch`（`relocate_workspace` 仅更新 `worktree_path IS NULL` 的主目录线程）。删除实例或移除 Worktree 后历史线程仍可检索、回看与导出；已删除实例拒绝新轮次（`ProviderInstanceDeleted`），已禁用实例拒绝新建与发送（`ProviderInstanceDisabled`）。
+- **线程原生绑定与只读留存**：SQLite `threads` 表（schema v1）持久化 `instance_id`、显示名/色标快照、脱敏连接快照以及可空 `worktree_path` 与 `worktree_branch`（`relocate_workspace` 仅更新 `worktree_path IS NULL` 的主目录线程）。删除实例或移除 Worktree 后历史线程仍可检索、回看与导出；已删除实例拒绝新轮次（`ProviderInstanceDeleted`），已禁用实例拒绝新建与发送（`ProviderInstanceDisabled`）。
 - **多实例凭据隔离、安装引擎与市场发现（桌面宿主协同）**：
   - `apps/desktop/src-tauri/src/host_store/settings.rs` 持久化版本化桌面设置（v5，`ProviderInstanceConfig` 上限 **64** 个、`externalMcpServers` 上限 **64** 个，超限拒收并回滚新凭据；配置 `worktreesDirectory` 与最多 **16** 项 `previousWorktreesDirectories`）；`host_store/secrets.rs` 在 `<data_dir>/secrets/` 维护受限凭据存储，由 `DesktopInstanceResolver` 与 `DesktopExternalMcpResolver` 仅在调用前内存水合。
   - `providers/installer/` 维护单写 FIFO 队列（最多排队 **16** 项，150 ms 节流推送 `pamu://provider-install-progress`，单行 **200** 字符、总滚动日志 **64 KiB**、单次超时 **20 分钟**），支持 **6 类**高把握原地升级（CLI 自带更新、`npm`/`pnpm`/`bun` 全局、`uv tool`、macOS Homebrew）与 **5 类**高把握包管理器安全卸载（保留用户配置与历史线程）；纯 `binary` 仅展示官网指引，外部只读包管理器仅提供只读手动命令。

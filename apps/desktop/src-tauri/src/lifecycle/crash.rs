@@ -81,15 +81,20 @@ impl fmt::Write for BoundedTrace {
 
 /// Appends a crash record through an independent writer without waiting on another panic.
 pub(super) fn append(directory: &Path, record: &[u8]) -> io::Result<()> {
-    let _guard = WRITE_LOCK
-        .try_lock()
-        .map_err(|_| io::Error::other("Crash output is already in use"))?;
+    let _guard = match WRITE_LOCK.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return Err(io::Error::other("Crash output is already in use"));
+        }
+    };
     if record.len() as u64 > MAX_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Crash record exceeds its file budget",
         ));
     }
+    fs::create_dir_all(directory)?;
     let active = directory.join("crash.log");
     let size = match fs::metadata(&active) {
         Ok(metadata) => metadata.len(),

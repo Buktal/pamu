@@ -83,11 +83,17 @@ mod native_storage_failure_tests {
 }
 
 mod crash_tests {
-    use std::{fs, panic};
+    use std::{fs, panic, sync::Mutex};
+
+    // Serializes tests that touch the process-global panic hook or crash file write lock under `cargo test`.
+    static CRASH_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     /// Records a caught host panic through the installed hook without persisting the secret payload.
     #[test]
     fn panic_hook_records_location_and_stack_without_payload() {
+        let _guard = CRASH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let directory = tempfile::tempdir().unwrap();
         // A blocked ordinary sink must not prevent independent crash output.
         fs::create_dir(directory.path().join("pamu.log")).unwrap();
@@ -112,6 +118,9 @@ mod crash_tests {
     #[test]
     fn crash_output_rotates_at_the_exact_file_budget_and_keeps_two_files() {
         use super::super::crash::append;
+        let _guard = CRASH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let directory = tempfile::tempdir().unwrap();
         let active = directory.path().join("crash.log");
         let previous = directory.path().join("crash.previous.log");
@@ -148,6 +157,9 @@ mod crash_tests {
     #[test]
     fn oversized_crash_record_preserves_the_existing_output() {
         use super::super::crash::append;
+        let _guard = CRASH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let directory = tempfile::tempdir().unwrap();
         append(directory.path(), b"retained").unwrap();
         let error = append(directory.path(), &vec![b'x'; 5 * 1024 * 1024 + 1]).unwrap_err();
@@ -157,6 +169,22 @@ mod crash_tests {
             b"retained"
         );
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    /// Creates a missing log directory independently when the ordinary logger did not prepare it.
+    #[test]
+    fn append_creates_missing_crash_directory_independently() {
+        use super::super::crash::append;
+        let _guard = CRASH_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let directory = tempfile::tempdir().unwrap();
+        let nested = directory.path().join("missing-logs").join("nested");
+        append(&nested, b"{\"stage\":\"host\"}\n").unwrap();
+        assert_eq!(
+            fs::read(nested.join("crash.log")).unwrap(),
+            b"{\"stage\":\"host\"}\n"
+        );
     }
 }
 
@@ -622,6 +650,64 @@ mod window_tests {
         assert!(first_frame_theme_script(ThemePreference::Dark).contains("var m='dark'"));
         assert!(first_frame_theme_script(ThemePreference::Light).contains("var m='light'"));
         assert!(first_frame_theme_script(ThemePreference::System).contains("var m='system'"));
+    }
+
+    /// Ignores zero-sized monitor entries and avoids signed clamp overflow on extreme dimensions.
+    #[test]
+    fn ignores_zero_sized_monitors_and_handles_huge_dimensions_without_panicking() {
+        let degenerate = [MonitorRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        }];
+        let fallback = resolve_window_placement(None, &degenerate);
+        assert_eq!(fallback.width, DEFAULT_WIDTH);
+        assert_eq!(fallback.height, DEFAULT_HEIGHT);
+        assert_eq!(fallback.position, None);
+
+        let extreme = [MonitorRect {
+            x: 0,
+            y: 0,
+            width: u32::MAX,
+            height: u32::MAX,
+        }];
+        let placed = resolve_window_placement(
+            Some(WindowState {
+                width: 1200,
+                height: 800,
+                x: 200,
+                y: 120,
+                maximized: false,
+            }),
+            &extreme,
+        );
+        assert_eq!(placed.position, Some((200, 120)));
+    }
+
+    /// Places the primary monitor first for fallback centering without duplicating its entry.
+    #[test]
+    fn orders_primary_monitor_first_without_duplicating_entries() {
+        let secondary = MonitorRect {
+            x: -1280,
+            y: 0,
+            width: 1280,
+            height: 1024,
+        };
+        let primary = MonitorRect {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        assert_eq!(
+            order_monitor_rects(Some(primary), vec![secondary, primary]),
+            vec![primary, secondary]
+        );
+        assert_eq!(
+            order_monitor_rects(None, vec![secondary, primary]),
+            vec![secondary, primary]
+        );
     }
 }
 

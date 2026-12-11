@@ -431,6 +431,10 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
         return;
     }
     coordinator.begin_shutdown();
+    // Save window geometry synchronously here because `block_on` holds the Win32 UI thread until exit.
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        persist_current_window_state(&window);
+    }
     diagnostics::info(stage::EXIT, "系统会话结束，开始限时结算");
     tauri::async_runtime::block_on(settle_host_resources_bounded(app, SESSION_END_BUDGET));
     coordinator.mark_ready_to_exit();

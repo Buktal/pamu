@@ -97,10 +97,16 @@ pub(super) fn build_main_window(
     #[cfg(windows)]
     {
         let host = app.clone();
-        super::session_end::attach(window.hwnd().ok()?.0 as _, move || {
-            super::exit::settle_system_session_end(&host);
-        })
-        .ok()?;
+        let attached = window.hwnd().ok().and_then(|hwnd| {
+            super::session_end::attach(hwnd.0 as _, move || {
+                super::exit::settle_system_session_end(&host);
+            })
+            .ok()
+        });
+        if attached.is_none() {
+            let _ = window.destroy();
+            return None;
+        }
     }
     Some(window)
 }
@@ -345,16 +351,21 @@ pub fn resolve_window_placement(
     let saved_monitor = placement.position.and_then(|(x, y)| {
         monitors
             .iter()
+            .filter(|monitor| monitor.width > 0 && monitor.height > 0)
             .find(|monitor| is_titlebar_reachable(x, y, monitor))
     });
-    let Some(monitor) = saved_monitor.or_else(|| monitors.first()) else {
+    let Some(monitor) = saved_monitor.or_else(|| {
+        monitors
+            .iter()
+            .find(|monitor| monitor.width > 0 && monitor.height > 0)
+    }) else {
         placement.position = None;
         return placement;
     };
     placement.width = placement.width.min(monitor.width);
     placement.height = placement.height.min(monitor.height);
-    let free_width = (monitor.width - placement.width) as i32;
-    let free_height = (monitor.height - placement.height) as i32;
+    let free_width = i32::try_from(monitor.width - placement.width).unwrap_or(i32::MAX);
+    let free_height = i32::try_from(monitor.height - placement.height).unwrap_or(i32::MAX);
     placement.position = Some(match (saved_monitor, placement.position) {
         (Some(_), Some((x, y))) => (
             x.clamp(monitor.x, monitor.x.saturating_add(free_width)),
@@ -368,24 +379,52 @@ pub fn resolve_window_placement(
     placement
 }
 
-/// Collects logical work areas for all monitors currently reported by the host windowing layer.
-pub fn available_monitor_rects(app: &AppHandle) -> Vec<MonitorRect> {
-    let Ok(monitors) = app.available_monitors() else {
-        return Vec::new();
+/// Converts a Tauri `Monitor` into its logical work-area rectangle.
+fn monitor_to_rect(monitor: &tauri::Monitor) -> MonitorRect {
+    let scale = monitor.scale_factor().max(1.0);
+    let area = monitor.work_area();
+    MonitorRect {
+        x: (area.position.x as f64 / scale).round() as i32,
+        y: (area.position.y as f64 / scale).round() as i32,
+        width: (area.size.width as f64 / scale).round().max(1.0) as u32,
+        height: (area.size.height as f64 / scale).round().max(1.0) as u32,
+    }
+}
+
+/// Orders connected work areas so the primary monitor leads fallback centering without duplicates.
+pub(super) fn order_monitor_rects(
+    primary: Option<MonitorRect>,
+    available: Vec<MonitorRect>,
+) -> Vec<MonitorRect> {
+    let Some(primary) = primary else {
+        return available;
     };
-    monitors
-        .into_iter()
-        .map(|monitor| {
-            let scale = monitor.scale_factor().max(1.0);
-            let area = monitor.work_area();
-            MonitorRect {
-                x: (area.position.x as f64 / scale).round() as i32,
-                y: (area.position.y as f64 / scale).round() as i32,
-                width: (area.size.width as f64 / scale).round().max(1.0) as u32,
-                height: (area.size.height as f64 / scale).round().max(1.0) as u32,
-            }
-        })
-        .collect()
+    let mut ordered = Vec::with_capacity(available.len() + 1);
+    ordered.push(primary);
+    let mut skipped_primary = false;
+    for rect in available {
+        if !skipped_primary && rect == primary {
+            skipped_primary = true;
+            continue;
+        }
+        ordered.push(rect);
+    }
+    ordered
+}
+
+/// Collects logical work areas for all monitors currently reported by the host windowing layer,
+/// placing the primary monitor first so first launch and disconnected-display fallback center on it.
+pub fn available_monitor_rects(app: &AppHandle) -> Vec<MonitorRect> {
+    let primary = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor_to_rect(&monitor));
+    let available = app
+        .available_monitors()
+        .map(|monitors| monitors.iter().map(monitor_to_rect).collect())
+        .unwrap_or_default();
+    order_monitor_rects(primary, available)
 }
 
 /// Persists debounced window geometry on move/resize and routes close requests through the exit barrier.
@@ -445,7 +484,7 @@ pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
     };
     let width = (size.width as f64 / scale).round() as u32;
     let height = (size.height as f64 / scale).round() as u32;
-    if width < MIN_WIDTH || height < MIN_HEIGHT {
+    if !maximized && (width == 0 || height == 0) {
         return;
     }
     let x = (pos.x as f64 / scale).round() as i32;
@@ -482,9 +521,13 @@ pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
 
 /// Checks whether a draggable strip near the top-left of the saved window sits on any monitor.
 fn is_titlebar_reachable(x: i32, y: i32, monitor: &MonitorRect) -> bool {
-    let right = x.saturating_add(TITLEBAR_PROBE_WIDTH);
-    let bottom = y.saturating_add(TITLEBAR_PROBE_HEIGHT);
-    let mon_right = monitor.x.saturating_add(monitor.width as i32);
-    let mon_bottom = monitor.y.saturating_add(monitor.height as i32);
-    x < mon_right && right > monitor.x && y < mon_bottom && bottom > monitor.y
+    let x = i64::from(x);
+    let y = i64::from(y);
+    let right = x + i64::from(TITLEBAR_PROBE_WIDTH);
+    let bottom = y + i64::from(TITLEBAR_PROBE_HEIGHT);
+    let mon_x = i64::from(monitor.x);
+    let mon_y = i64::from(monitor.y);
+    let mon_right = mon_x + i64::from(monitor.width);
+    let mon_bottom = mon_y + i64::from(monitor.height);
+    x < mon_right && right > mon_x && y < mon_bottom && bottom > mon_y
 }
