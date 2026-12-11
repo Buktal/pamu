@@ -14,6 +14,8 @@ pub enum StorageError {
     InvalidBackup(String),
     #[error("请选择 Pamu 用户数据目录之外的位置保存快照")]
     UnsafeSnapshotTarget,
+    #[error("受保护快照超过备份保留上限，无法创建恢复安全点")]
+    SnapshotRetentionExceeded,
     #[error("{}", .0.summary)]
     OpenFailed(Box<crate::storage::StorageOpenFailure>),
     #[error("历史分页游标无效")]
@@ -105,6 +107,7 @@ impl StorageError {
             Self::CorruptDatabase => CommandFailureCode::CorruptDatabase,
             Self::InvalidBackup(_) => CommandFailureCode::InvalidBackup,
             Self::UnsafeSnapshotTarget => CommandFailureCode::UnsafeSnapshotTarget,
+            Self::SnapshotRetentionExceeded => CommandFailureCode::SnapshotRetentionExceeded,
             Self::OpenFailed(failure) => match failure.kind {
                 crate::storage::StorageFailureKind::HigherSchemaVersion => {
                     CommandFailureCode::UnsupportedDataVersion
@@ -140,6 +143,7 @@ impl StorageError {
             Self::CorruptDatabase => "会话数据库已损坏或无法读取",
             Self::InvalidBackup(_) => "数据库快照无效",
             Self::UnsafeSnapshotTarget => "请选择 Pamu 用户数据目录之外的位置保存快照",
+            Self::SnapshotRetentionExceeded => "受保护快照超过备份保留上限，无法创建恢复安全点",
             Self::OpenFailed(failure) => match failure.kind {
                 crate::storage::StorageFailureKind::HigherSchemaVersion => {
                     UNSUPPORTED_DATA_VERSION_SUMMARY

@@ -125,8 +125,7 @@ pub(super) fn create_pre_restore_snapshot(
     Ok(target_path)
 }
 
-/// Evicts oldest snapshots when count exceeds `max_count` or total size exceeds `max_total_bytes`,
-/// strictly protecting the newest snapshot and every path in `protected_paths`.
+/// Enforces snapshot count and byte limits without deleting protected files or attempting infeasible eviction.
 pub fn prune_backups(
     backups_dir: &Path,
     protected_paths: &[&Path],
@@ -155,22 +154,37 @@ pub fn prune_backups(
 
     // Oldest first; tie-break deterministically by filename.
     files.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
-    let newest = files.last().map(|(path, _, _)| path.clone());
+    let protected: Vec<_> = files
+        .iter()
+        .enumerate()
+        .map(|(index, (path, _, _))| {
+            index == files.len() - 1
+                || protected_paths
+                    .iter()
+                    .any(|protected| same_path(path, protected))
+        })
+        .collect();
+    let (protected_count, protected_bytes) = files
+        .iter()
+        .zip(&protected)
+        .filter(|(_, protected)| **protected)
+        .fold((0usize, 0u64), |(count, bytes), ((_, _, size), _)| {
+            (count + 1, bytes + size)
+        });
+    if protected_count > max_count || protected_bytes > max_total_bytes {
+        return Err(StorageError::SnapshotRetentionExceeded);
+    }
     let mut kept_count = files.len();
     let mut kept_bytes: u64 = files.iter().map(|(_, _, len)| *len).sum();
     let mut removed = 0usize;
 
-    for (path, _, len) in &files {
+    for ((path, _, len), protected) in files.iter().zip(protected) {
         let over_count = kept_count > max_count;
         let over_bytes = kept_bytes > max_total_bytes;
         if !over_count && !over_bytes {
             break;
         }
-        if newest.as_ref() == Some(path)
-            || protected_paths
-                .iter()
-                .any(|protected| same_path(path, protected))
-        {
+        if protected {
             continue;
         }
         fs::remove_file(path)?;

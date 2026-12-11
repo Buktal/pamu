@@ -169,6 +169,7 @@ export const COMMAND_FAILURE_CODES = [
   "corrupt_database",
   "invalid_backup",
   "unsafe_snapshot_target",
+  "snapshot_retention_exceeded",
   "invalid_history_cursor",
   "database_in_use",
   "unsupported_data_version",

@@ -37,6 +37,8 @@ export const errorsLocale = defineLocaleBundle({
           "会话数据库已损坏或无法读取，请重启 Pamu 并查看原生故障提示。",
         data_action_in_progress: "正在退出或执行导出、恢复、重置，请稍后重试。",
         unsafe_snapshot_target: "请选择 Pamu 用户数据目录之外的位置保存快照。",
+        snapshot_retention_exceeded:
+          "受保护快照超过备份保留上限，无法创建恢复安全点。",
         invalid_backup:
           "所选数据库快照文件无效、版本不兼容或完整性校验未通过。",
         git_write_lease_busy:
@@ -304,6 +306,8 @@ export const errorsLocale = defineLocaleBundle({
           "Pamu is exiting or exporting, restoring, or resetting data. Try again shortly.",
         unsafe_snapshot_target:
           "Choose a location outside Pamu's data directory to save the snapshot.",
+        snapshot_retention_exceeded:
+          "Protected snapshots exceed the backup retention limit. A pre-restore safety snapshot cannot be created.",
         invalid_backup:
           "The selected database snapshot is invalid, incompatible, or failed integrity verification.",
         git_write_lease_busy:

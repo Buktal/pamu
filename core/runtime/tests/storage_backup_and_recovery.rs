@@ -5,7 +5,7 @@
 use std::{
     fs,
     path::Path,
-    time::{Duration, SystemTime},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use pamu_agent_runtime::{
@@ -25,6 +25,93 @@ fn seed_current_database(path: &Path) {
     let rt = pamu_agent_runtime::AgentRuntime::open(path, std::iter::empty())
         .expect("open fresh runtime");
     drop(rt);
+}
+
+/// Accepts the exact protected-byte limit and rejects overflow before deleting any existing file.
+#[test]
+fn protected_snapshot_bytes_reject_overflow_without_deleting_prior_files() {
+    let root = tempdir().unwrap();
+    let older = root.path().join("older.sqlite3");
+    let protected = root.path().join("protected.sqlite3");
+    let newest = root.path().join("newest.sqlite3");
+    let write_fixture = |path: &Path, bytes, seconds| {
+        let file = fs::File::create(path).unwrap();
+        file.set_len(bytes).unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    write_fixture(&older, 1, 1);
+    write_fixture(&protected, MAX_BACKUP_TOTAL_BYTES - 1, 2);
+    write_fixture(&newest, 1, 3);
+    assert_eq!(
+        prune_backups(
+            root.path(),
+            &[&protected],
+            MAX_BACKUP_COUNT,
+            MAX_BACKUP_TOTAL_BYTES
+        )
+        .unwrap(),
+        1
+    );
+    assert!(!older.exists());
+    write_fixture(&older, 1, 1);
+    write_fixture(&protected, MAX_BACKUP_TOTAL_BYTES, 2);
+    assert!(matches!(
+        prune_backups(
+            root.path(),
+            &[&protected],
+            MAX_BACKUP_COUNT,
+            MAX_BACKUP_TOTAL_BYTES
+        ),
+        Err(StorageError::SnapshotRetentionExceeded)
+    ));
+    assert_eq!(fs::metadata(&older).unwrap().len(), 1);
+    assert_eq!(
+        fs::metadata(&protected).unwrap().len(),
+        MAX_BACKUP_TOTAL_BYTES
+    );
+    assert_eq!(fs::metadata(&newest).unwrap().len(), 1);
+}
+
+/// Preserves all protected files when their count exceeds the retention limit.
+#[test]
+fn protected_snapshot_count_rejects_overflow_without_deleting_files() {
+    let root = tempdir().unwrap();
+    let mut protected = Vec::new();
+    for index in 0..MAX_BACKUP_COUNT {
+        let path = root.path().join(format!("snapshot-{index}.sqlite3"));
+        fs::write(&path, [index as u8]).unwrap();
+        protected.push(path);
+    }
+    let protected_paths: Vec<_> = protected.iter().map(|path| path.as_path()).collect();
+    assert_eq!(
+        prune_backups(
+            root.path(),
+            &protected_paths,
+            MAX_BACKUP_COUNT,
+            MAX_BACKUP_TOTAL_BYTES
+        )
+        .unwrap(),
+        0
+    );
+    let over_limit = root.path().join("snapshot-over-limit.sqlite3");
+    fs::write(&over_limit, b"retained").unwrap();
+    protected.push(over_limit);
+    let protected_paths: Vec<_> = protected.iter().map(|path| path.as_path()).collect();
+    assert!(matches!(
+        prune_backups(
+            root.path(),
+            &protected_paths,
+            MAX_BACKUP_COUNT,
+            MAX_BACKUP_TOTAL_BYTES
+        ),
+        Err(StorageError::SnapshotRetentionExceeded)
+    ));
+    assert_eq!(
+        fs::read_dir(root.path()).unwrap().count(),
+        MAX_BACKUP_COUNT + 1
+    );
+    assert!(protected.iter().all(|path| path.is_file()));
 }
 
 /// Preserves owned application files and permits exports to an external sibling directory.
@@ -457,14 +544,16 @@ fn retention_enforces_count_and_size_caps_while_protecting_newest_and_restore_so
     let backups_dir = backups_dir_for_data_dir(dir.path());
     let oldest_path = backups.last().unwrap().clone();
     let newest_path = backups[0].clone();
-    prune_backups(&backups_dir, &[oldest_path.as_path()], MAX_BACKUP_COUNT, 1)
-        .expect("prune with tiny size cap");
+    assert!(matches!(
+        prune_backups(&backups_dir, &[oldest_path.as_path()], MAX_BACKUP_COUNT, 1),
+        Err(StorageError::SnapshotRetentionExceeded)
+    ));
     assert!(newest_path.is_file(), "newest backup must never be evicted");
     assert!(
         oldest_path.is_file(),
         "protected restore source must never be evicted"
     );
-    assert_eq!(database_snapshots(dir.path()).len(), 2);
+    assert_eq!(database_snapshots(dir.path()).len(), MAX_BACKUP_COUNT);
 
     // Verify orphan temp sweep removes stale `.pamu-backup-*.tmp` and spares fresh ones.
     let orphan = backups_dir.join(format!("{BACKUP_TEMP_PREFIX}stale.tmp"));

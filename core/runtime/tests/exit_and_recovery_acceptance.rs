@@ -115,12 +115,16 @@ async fn retention_bounds_and_invalid_snapshots() {
         "newest snapshot must be retained"
     );
 
-    // Explicit protected path (e.g., active restore source) must survive tight byte eviction.
+    // An impossible protected-byte budget must reject pruning before removing any snapshot.
     let backups_dir = backups_dir_for_data_dir(dir.path());
     let protected = remaining.last().unwrap().clone();
     let protected_path = protected.clone();
-    prune_backups(&backups_dir, &[protected_path.as_path()], 5, 1).unwrap();
+    assert!(matches!(
+        prune_backups(&backups_dir, &[protected_path.as_path()], 5, 1),
+        Err(StorageError::SnapshotRetentionExceeded)
+    ));
     let after_tight = database_snapshots(dir.path());
+    assert_eq!(after_tight, remaining);
     assert!(after_tight.contains(&protected));
     assert!(after_tight.contains(created_paths.last().unwrap()));
 
