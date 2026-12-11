@@ -181,16 +181,8 @@ fn open_validated_snapshot(
 }
 
 /// Moves `db_path` together with `-wal` and `-shm` sidecars to `agent.sqlite3.corrupt-<ts>-<suffix>`.
-/// Never deletes originals and never touches `settings.json` or `secrets/`.
+/// Preserves original bytes and never touches settings or encrypted credentials.
 pub fn quarantine_database_files(db_path: &Path) -> Result<Option<PathBuf>, StorageError> {
-    let has_main = db_path.exists();
-    let has_sidecar = SQLITE_SIDECAR_SUFFIXES
-        .iter()
-        .any(|suffix| sidecar_path(db_path, suffix).exists());
-    if !has_main && !has_sidecar {
-        return Ok(None);
-    }
-
     let ts = now_epoch_millis();
     let suffix = &Uuid::new_v4().simple().to_string()[..6];
     let file_name = db_path
@@ -198,21 +190,26 @@ pub fn quarantine_database_files(db_path: &Path) -> Result<Option<PathBuf>, Stor
         .and_then(|n| n.to_str())
         .unwrap_or("agent.sqlite3");
     let quarantined_base = db_path.with_file_name(format!("{file_name}.corrupt-{ts}-{suffix}"));
-
-    if has_main {
-        fs::rename(db_path, &quarantined_base)?;
+    let mut entries = Vec::with_capacity(SQLITE_SIDECAR_SUFFIXES.len() + 1);
+    if db_path.try_exists()? {
+        entries.push((db_path.to_path_buf(), quarantined_base.clone()));
     }
     for sidecar in SQLITE_SIDECAR_SUFFIXES {
         let src = sidecar_path(db_path, sidecar);
-        if src.exists() {
-            let dst = sidecar_path(&quarantined_base, sidecar);
-            if let Err(err) = fs::rename(&src, &dst) {
-                // Roll back the main DB rename if sidecar isolation fails so no split state remains.
-                if has_main && quarantined_base.exists() && !db_path.exists() {
-                    let _ = fs::rename(&quarantined_base, db_path);
-                }
-                return Err(StorageError::Io(err));
+        if src.try_exists()? {
+            entries.push((src, sidecar_path(&quarantined_base, sidecar)));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(None);
+    }
+    for (index, (src, dst)) in entries.iter().enumerate() {
+        if let Err(error) = fs::rename(src, dst) {
+            // Compensate in reverse order; failed compensation retains evidence at its quarantine path.
+            for (original, quarantined) in entries[..index].iter().rev() {
+                let _ = fs::rename(quarantined, original);
             }
+            return Err(StorageError::Io(error));
         }
     }
     Ok(Some(quarantined_base))

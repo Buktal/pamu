@@ -26,6 +26,34 @@ fn seed_current_database(path: &Path) {
     drop(rt);
 }
 
+/// Preserves the database and every sidecar when Windows refuses an exclusively locked SHM rename.
+#[cfg(windows)]
+#[test]
+fn failed_quarantine_restores_every_already_moved_database_file() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = tempdir().unwrap();
+    let database = dir.path().join("agent.sqlite3");
+    let wal = dir.path().join("agent.sqlite3-wal");
+    let shm = dir.path().join("agent.sqlite3-shm");
+    fs::write(&database, b"original database").unwrap();
+    fs::write(&wal, b"original wal").unwrap();
+    fs::write(&shm, b"original shm").unwrap();
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&shm)
+        .unwrap();
+
+    let result = quarantine_database_files(&database);
+    drop(locked);
+    assert!(matches!(result, Err(StorageError::Io(_))));
+    assert_eq!(fs::read(&database).unwrap(), b"original database");
+    assert_eq!(fs::read(&wal).unwrap(), b"original wal");
+    assert_eq!(fs::read(&shm).unwrap(), b"original shm");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
 /// Restores the prepared snapshot even after its original source file has been removed.
 #[tokio::test]
 async fn prepared_restore_owns_its_snapshot_until_cold_replacement() {
