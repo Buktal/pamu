@@ -11,8 +11,9 @@
   - 进程树回收统一使用 `process-wrap` + OS 原语（Windows `CREATE_SUSPENDED` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 与 POSIX `KillOnDrop` + `killpg`），不额外落盘跨重启 PID 文件做补杀；合并重叠锁/标记文件（移除冗余 `agent.lock`/`pamu-log.lock`），统一仅留 `single-instance` 与单一运行标记 `running`（修复清理与卸载路径中的 `run.marker` 漂移）。
 - **基于 `rusqlite::backup::Backup` 的二进制一致性快照与显形双上界**：
   - 整库灾备与导出统一采用 `rusqlite::backup::Backup`（SQLite 原生在线备份 C API），不引入 `tauri-plugin-sql`，也不做 SQL 文本导入导出沙箱；
-  - 每次创建快照写入同目录隐藏临时文件 `.pamu-backup-*.tmp`，经 `PRAGMA integrity_check` 后原子发布为 `<data_dir>/backups/<reason>-<ts>.sqlite3`；快照**仅包含 `agent.sqlite3`**，绝不混入 `settings.json` 与 `secrets.enc`；
+  - 每次创建快照写入同目录隐藏临时文件 `.pamu-backup-*.tmp`，经 `PRAGMA integrity_check` 后原子发布；恢复安全点采用 `<data_dir>/backups/pre-restore-<时间戳>-<随机后缀>.sqlite3`，用户导出采用自选路径。快照**仅包含 `agent.sqlite3`**，绝不混入 `settings.json` 与 `secrets.enc`；
   - 快照仅由明确的数据操作触发：恢复前对当前可读库自动创建安全点，或用户在设置页导出至自选路径；不提供手动备份库存管理或后台定时快照。
+  - 恢复安全点仅返回已发布路径，不保留迁移原因、历史版本或备份库存协议。保留策略的目录读取、元数据读取或删除失败须直接返回；失败时撤回本次新建安全点并阻止冷替换，不得跳过错误后报告成功。
   - **显形容量上界**：`<data_dir>/backups/` 最多保留 **5 份**且总体积不超过 **1 GiB**，超限按最旧优先淘汰且**永不淘汰最新 1 份快照**；启动时自动清理超过 24 小时的崩溃遗留 `.tmp`；恢复任何 `.sqlite3` 前依次校验体积上限（≤ **2 GiB**）、SQLite 魔数头、`PRAGMA integrity_check`、15 张必需表存在性以及 `user_version = CURRENT`（绝不接纳其他版本库）。
 - **原生对话框启动失败处理、极简数据入口与冷替换重启契约**：
   - 废除复用主窗口的 5 类独立启动排障 React 应用态、6 桶本地存储分析仪表盘、应用内卸载前向导、与存储配额重叠的运行期磁盘满横幅及手写 OS 磁盘空间预检 FFI；

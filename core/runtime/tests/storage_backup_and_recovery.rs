@@ -1,6 +1,5 @@
-//! Integration tests for data backup and recovery: SQLite binary snapshots, pre-migration automatic backups,
-//! same-volume free-space prechecks, dual-bound retention (5 snapshots / 1 GiB + protected newest),
-//! 24-hour orphan temp cleanup, 5-class startup failure classification, restore validation,
+//! Integration tests for data backup and recovery: SQLite binary snapshots, pre-restore safety snapshots, dual-bound retention (5 snapshots / 1 GiB + protected newest),
+//! 24-hour orphan temp cleanup, startup failure classification, restore validation,
 //! corrupt quarantine (`agent.sqlite3.corrupt-<ts>`), and `CommandFailureCode::DiskFull`.
 
 use std::{
@@ -10,13 +9,15 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    BACKUP_TEMP_PREFIX, CommandFailureCode, DatabaseBackupReason, MAX_BACKUP_COUNT,
-    MAX_BACKUP_TOTAL_BYTES, ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind,
-    backups_dir_for_data_dir, create_database_snapshot_from_conn, create_managed_backup_from_conn,
-    delete_managed_backup, list_managed_backups, prepare_database_restore, prune_backups,
+    BACKUP_TEMP_PREFIX, CommandFailureCode, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES,
+    ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind, backups_dir_for_data_dir,
+    create_database_snapshot_from_conn, prepare_database_restore, prune_backups,
     quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
 };
 use rusqlite::Connection;
+
+mod common;
+use common::database_snapshots;
 use tempfile::tempdir;
 
 /// Seeds a valid current-version database by opening `AgentRuntime` once and closing it.
@@ -81,6 +82,52 @@ fn snapshot_validation_rejects_an_incomplete_baseline() {
         validate_restore_snapshot(&snapshot),
         Err(StorageError::InvalidBackup(_))
     ));
+}
+
+/// Reports a locked retention candidate and removes the newly created safety snapshot on failure.
+#[cfg(windows)]
+#[test]
+fn pre_restore_backup_reports_retention_failure_without_publishing() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = tempdir().unwrap();
+    let database = dir.path().join("agent.sqlite3");
+    seed_current_database(&database);
+    let connection = Connection::open(&database).unwrap();
+    for index in 0..MAX_BACKUP_COUNT {
+        let target =
+            backups_dir_for_data_dir(dir.path()).join(format!("pre-restore-seed-{index}.sqlite3"));
+        create_database_snapshot_from_conn(&connection, &target).unwrap();
+    }
+    let snapshot = dir.path().join("snapshot.sqlite3");
+    create_database_snapshot_from_conn(&connection, &snapshot).unwrap();
+    drop(connection);
+    let database_original = fs::read(&database).unwrap();
+    let prepared = prepare_database_restore(&database, &snapshot).unwrap();
+    let entries = database_snapshots(dir.path());
+    let oldest = entries.last().unwrap().clone();
+    let original = fs::read(&oldest).unwrap();
+    let locked = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&oldest)
+        .unwrap();
+    let result = prepared.commit();
+    drop(locked);
+    assert!(
+        matches!(result, Err(StorageError::Io(_))),
+        "retention failure must prevent a successful safety snapshot"
+    );
+    assert_eq!(fs::read(&oldest).unwrap(), original);
+    assert_eq!(fs::read(&database).unwrap(), database_original);
+    assert_eq!(database_snapshots(dir.path()).len(), MAX_BACKUP_COUNT);
+    assert!(!fs::read_dir(dir.path()).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("agent.sqlite3.corrupt-")
+    }));
 }
 
 /// Preserves the database and every sidecar when Windows refuses an exclusively locked SHM rename.
@@ -286,27 +333,24 @@ fn retention_enforces_count_and_size_caps_while_protecting_newest_and_restore_so
     seed_current_database(&db_path);
     let conn = Connection::open(&db_path).expect("open db");
 
-    // Create MAX_BACKUP_COUNT + 2 snapshots and confirm cap settles to MAX_BACKUP_COUNT (5).
+    let snapshot = dir.path().join("exported.sqlite3");
+    create_database_snapshot_from_conn(&conn, &snapshot).unwrap();
+    drop(conn);
     for _ in 0..(MAX_BACKUP_COUNT + 2) {
-        create_managed_backup_from_conn(
-            &conn,
-            dir.path(),
-            DatabaseBackupReason::Manual,
-            Some(9),
-            None,
-            &[],
-        )
-        .expect("create manual backup");
+        prepare_database_restore(&db_path, &snapshot)
+            .unwrap()
+            .commit()
+            .unwrap();
         std::thread::sleep(Duration::from_millis(5));
     }
-    let backups = list_managed_backups(dir.path());
+    let backups = database_snapshots(dir.path());
     assert_eq!(backups.len(), MAX_BACKUP_COUNT);
 
     // Protect the oldest remaining backup and prune with a tiny 1-byte total size budget:
     // both the newest backup AND the protected backup MUST survive!
     let backups_dir = backups_dir_for_data_dir(dir.path());
-    let oldest_path = backups_dir.join(&backups.last().unwrap().filename);
-    let newest_path = backups_dir.join(&backups[0].filename);
+    let oldest_path = backups.last().unwrap().clone();
+    let newest_path = backups[0].clone();
     prune_backups(&backups_dir, &[oldest_path.as_path()], MAX_BACKUP_COUNT, 1)
         .expect("prune with tiny size cap");
     assert!(newest_path.is_file(), "newest backup must never be evicted");
@@ -314,7 +358,7 @@ fn retention_enforces_count_and_size_caps_while_protecting_newest_and_restore_so
         oldest_path.is_file(),
         "protected restore source must never be evicted"
     );
-    assert_eq!(list_managed_backups(dir.path()).len(), 2);
+    assert_eq!(database_snapshots(dir.path()).len(), 2);
 
     // Verify orphan temp sweep removes stale `.pamu-backup-*.tmp` and spares fresh ones.
     let orphan = backups_dir.join(format!("{BACKUP_TEMP_PREFIX}stale.tmp"));
@@ -324,10 +368,6 @@ fn retention_enforces_count_and_size_caps_while_protecting_newest_and_restore_so
     assert_eq!(swept, 1);
     assert!(!orphan.exists());
 
-    // Delete backup by bare filename works and rejects traversal.
-    assert!(delete_managed_backup(dir.path(), "../agent.sqlite3").is_err());
-    let target_name = backups[0].filename.clone();
-    assert!(delete_managed_backup(dir.path(), &target_name).is_ok());
     assert_eq!(MAX_BACKUP_TOTAL_BYTES, 1024 * 1024 * 1024);
 }
 

@@ -96,7 +96,6 @@ pub(super) struct RuntimeInner {
     pub search: SearchPolicy,
     pub attachments: AttachmentManager,
     pub probe_coordinator: Arc<ProbePreemptionCoordinator>,
-    pub data_dir: PathBuf,
     pub lifecycle_hooks: StdMutex<LifecycleHooks>,
     pub state: Mutex<State>,
 }

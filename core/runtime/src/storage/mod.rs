@@ -31,11 +31,9 @@ use uuid::Uuid;
 use crate::{RuntimeError, model::ReconciledTurn};
 
 pub use self::backup::{
-    BACKUP_DIR_NAME, BACKUP_TEMP_PREFIX, DatabaseBackupEntry, DatabaseBackupReason,
-    MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES, ORPHAN_TEMP_MAX_AGE, StorageFailureKind,
-    StorageOpenFailure, backups_dir_for_data_dir, create_database_snapshot_from_conn,
-    create_managed_backup_from_conn, delete_managed_backup, list_managed_backups, prune_backups,
-    resolve_managed_backup_path, sweep_orphan_backup_temps,
+    BACKUP_DIR_NAME, BACKUP_TEMP_PREFIX, MAX_BACKUP_COUNT, MAX_BACKUP_TOTAL_BYTES,
+    ORPHAN_TEMP_MAX_AGE, StorageFailureKind, StorageOpenFailure, backups_dir_for_data_dir,
+    create_database_snapshot_from_conn, prune_backups, sweep_orphan_backup_temps,
 };
 #[allow(dead_code, unused_imports)]
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
@@ -196,23 +194,6 @@ impl Store {
     pub fn export_snapshot(&self, target_path: &Path) -> Result<u64, RuntimeError> {
         create_database_snapshot_from_conn(&self.connection, target_path)
             .map_err(RuntimeError::Storage)
-    }
-
-    /// Creates a verified managed snapshot inside `<data_dir>/backups/` and enforces retention bounds.
-    pub fn create_managed_backup(
-        &self,
-        data_dir: &Path,
-        reason: DatabaseBackupReason,
-    ) -> Result<DatabaseBackupEntry, RuntimeError> {
-        create_managed_backup_from_conn(
-            &self.connection,
-            data_dir,
-            reason,
-            Some(CURRENT_SCHEMA_VERSION),
-            None,
-            &[],
-        )
-        .map_err(RuntimeError::Storage)
     }
 
     /// Starts a SQLite `BEGIN IMMEDIATE` write transaction so `busy_timeout = 5000`

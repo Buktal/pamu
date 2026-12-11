@@ -14,9 +14,9 @@ use crate::{error::StorageError, support::now_epoch_millis};
 
 use super::{
     backup::{
-        BACKUP_TEMP_PREFIX, DatabaseBackupEntry, DatabaseBackupReason, SQLITE_SIDECAR_SUFFIXES,
-        atomic_publish_file, create_database_snapshot_from_conn, create_managed_backup_from_conn,
-        remove_file_and_sidecars, sidecar_path, verify_connection_integrity,
+        BACKUP_TEMP_PREFIX, SQLITE_SIDECAR_SUFFIXES, atomic_publish_file,
+        create_database_snapshot_from_conn, create_pre_restore_snapshot, remove_file_and_sidecars,
+        sidecar_path, verify_connection_integrity,
     },
     schema::{CURRENT_SCHEMA_VERSION, read_schema_version, verify_required_tables},
 };
@@ -38,7 +38,7 @@ pub struct ValidatedSnapshotInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplaceDatabaseOutcome {
     pub restored_schema_version: i64,
-    pub pre_restore_backup: Option<DatabaseBackupEntry>,
+    pub pre_restore_backup: Option<PathBuf>,
     pub quarantined_original: Option<PathBuf>,
 }
 
@@ -249,7 +249,7 @@ fn try_create_pre_restore_backup(
     db_path: &Path,
     data_dir: &Path,
     snapshot_path: &Path,
-) -> Result<Option<DatabaseBackupEntry>, StorageError> {
+) -> Result<Option<PathBuf>, StorageError> {
     match fs::metadata(db_path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(StorageError::Io(error)),
@@ -283,15 +283,7 @@ fn try_create_pre_restore_backup(
         Err(error) => return Err(error),
         Ok(()) => {}
     }
-    create_managed_backup_from_conn(
-        &conn,
-        data_dir,
-        DatabaseBackupReason::PreRestore,
-        Some(version),
-        None,
-        &[snapshot_path],
-    )
-    .map(Some)
+    create_pre_restore_snapshot(&conn, data_dir, &[snapshot_path]).map(Some)
 }
 
 /// Best-effort restores previously quarantined database files if final publish fails.

@@ -163,7 +163,12 @@ pub async fn shell_restore_database_snapshot(
     exit::schedule_host_transition(app, false);
     Ok(DatabaseRestoreResult {
         restored: true,
-        pre_restore_backup: outcome.pre_restore_backup.map(|entry| entry.filename),
+        pre_restore_backup: outcome.pre_restore_backup.map(|path| {
+            path.file_name()
+                .expect("a safety snapshot has a filename")
+                .to_string_lossy()
+                .into_owned()
+        }),
         quarantined_original: outcome
             .quarantined_original
             .map(|p| p.to_string_lossy().into_owned()),

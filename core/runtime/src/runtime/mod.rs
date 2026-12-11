@@ -243,7 +243,6 @@ impl AgentRuntime {
             search: options.search,
             attachments: attachments.clone(),
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
-            data_dir: data_dir.to_path_buf(),
             lifecycle_hooks: StdMutex::new(LifecycleHooks::default()),
             state: Mutex::new(State {
                 weak_inner: weak_inner.clone(),
@@ -505,18 +504,6 @@ impl AgentRuntime {
         } else {
             thread.execution_root().is_dir()
         };
-    }
-
-    /// Creates a verified managed binary snapshot of `agent.sqlite3` inside `<data_dir>/backups/`.
-    pub async fn create_database_backup(
-        &self,
-        reason: crate::storage::DatabaseBackupReason,
-    ) -> Result<crate::storage::DatabaseBackupEntry, RuntimeError> {
-        let data_dir = self.inner.data_dir.clone();
-        self.inner
-            .store
-            .read(move |store| store.create_managed_backup(&data_dir, reason))
-            .await
     }
 
     /// Exports a verified atomic binary snapshot of `agent.sqlite3` to `target_path`.

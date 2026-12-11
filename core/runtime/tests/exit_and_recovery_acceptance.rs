@@ -1,6 +1,6 @@
 //! Complete exit and data-recovery four-class boundary acceptance suite (`normal / interrupted / at_limit / over_limit`)
-//! covering complete exit barrier blockers, pre-migration automatic backups, disk-full refusal,
-//! migration-failure & corrupt-DB recovery, retention bounds (5 / 1 GiB / 24h orphan temps),
+//! covering complete exit barrier blockers, snapshot exports, pre-restore retention failures,
+//! corrupt-DB recovery, retention bounds (5 / 1 GiB / 24h orphan temps),
 //! and Windows-safe storage handle release.
 
 use std::{
@@ -9,12 +9,15 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION, DatabaseBackupReason,
-    MAX_BACKUP_COUNT, ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind,
-    backups_dir_for_data_dir, list_managed_backups, prepare_database_restore, prune_backups,
-    quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
+    AgentRuntime, BACKUP_TEMP_PREFIX, CURRENT_SCHEMA_VERSION, MAX_BACKUP_COUNT,
+    ORPHAN_TEMP_MAX_AGE, RuntimeError, StorageError, StorageFailureKind, backups_dir_for_data_dir,
+    prepare_database_restore, prune_backups, quarantine_database_files, sweep_orphan_backup_temps,
+    validate_restore_snapshot,
 };
 use rusqlite::Connection;
+
+mod common;
+use common::database_snapshots;
 
 /// Verifies corrupt DB quarantine + cold replacement after `release_storage_handles()` restores
 /// exact workspace data cleanly on Windows (zero file-lock conflicts) and keeps a pre-restore backup.
@@ -25,14 +28,15 @@ async fn interrupted_corrupt_and_live_cold_replace_restore_with_handle_release()
     fs::create_dir_all(&ws_dir).unwrap();
     let db_path = dir.path().join("agent.sqlite3");
 
-    // 1. Open live runtime, register a workspace, create a manual snapshot.
+    // 1. Open live runtime, register a workspace, export a snapshot.
     let runtime = AgentRuntime::open(&db_path, []).unwrap();
     let ws = runtime.register_workspace(ws_dir).await.unwrap();
-    let snapshot_entry = runtime
-        .create_database_backup(DatabaseBackupReason::Manual)
+    let export_dir = tempfile::tempdir().unwrap();
+    let snapshot_path = export_dir.path().join("snapshot.sqlite3");
+    runtime
+        .export_database_snapshot(&snapshot_path)
         .await
         .unwrap();
-    let snapshot_path = backups_dir_for_data_dir(dir.path()).join(&snapshot_entry.filename);
 
     // 2. Register a second workspace after snapshot, then shut down + release OS handles.
     let ws2_dir = dir.path().join("ws-b");
@@ -90,37 +94,35 @@ async fn retention_bounds_and_invalid_snapshots() {
     let db_path = dir.path().join("agent.sqlite3");
     let runtime = AgentRuntime::open(&db_path, []).unwrap();
 
-    // Create 6 backups -> retention cap of 5 must automatically evict the oldest.
-    let mut created_names = Vec::new();
+    let export_dir = tempfile::tempdir().unwrap();
+    let snapshot = export_dir.path().join("snapshot.sqlite3");
+    runtime.export_database_snapshot(&snapshot).await.unwrap();
+    runtime.shutdown().await;
+    runtime.release_storage_handles().await.unwrap();
+    let mut created_paths = Vec::new();
     for _ in 0..=MAX_BACKUP_COUNT {
         std::thread::sleep(Duration::from_millis(15));
-        let entry = runtime
-            .create_database_backup(DatabaseBackupReason::Manual)
-            .await
+        let outcome = prepare_database_restore(&db_path, &snapshot)
+            .unwrap()
+            .commit()
             .unwrap();
-        created_names.push(entry.filename);
+        created_paths.push(outcome.pre_restore_backup.unwrap());
     }
-    let remaining = list_managed_backups(dir.path());
+    let remaining = database_snapshots(dir.path());
     assert_eq!(remaining.len(), MAX_BACKUP_COUNT);
     assert!(
-        remaining
-            .iter()
-            .any(|e| e.filename == *created_names.last().unwrap()),
-        "newest backup must never be evicted"
+        remaining.contains(created_paths.last().unwrap()),
+        "newest snapshot must be retained"
     );
 
     // Explicit protected path (e.g., active restore source) must survive tight byte eviction.
     let backups_dir = backups_dir_for_data_dir(dir.path());
-    let protected = remaining.last().unwrap().filename.clone();
-    let protected_path = backups_dir.join(&protected);
+    let protected = remaining.last().unwrap().clone();
+    let protected_path = protected.clone();
     prune_backups(&backups_dir, &[protected_path.as_path()], 5, 1).unwrap();
-    let after_tight = list_managed_backups(dir.path());
-    assert!(after_tight.iter().any(|e| e.filename == protected));
-    assert!(
-        after_tight
-            .iter()
-            .any(|e| e.filename == *created_names.last().unwrap())
-    );
+    let after_tight = database_snapshots(dir.path());
+    assert!(after_tight.contains(&protected));
+    assert!(after_tight.contains(created_paths.last().unwrap()));
 
     // Orphan temp sweep: fresh temp preserved, >= 24h temp removed.
     let fresh_tmp = backups_dir.join(format!("{BACKUP_TEMP_PREFIX}fresh.tmp"));

@@ -1,10 +1,13 @@
 //! Shared test helpers for black-box `pamu-agent-runtime` integration tests under `core/runtime/tests/`.
-//! All helpers interact exclusively through `AgentRuntime`'s public interface, with one explicit
-//! cold-database turn seeder for fast 200+ turn pagination/export setup before opening a runtime.
+//! Helpers exercise public runtime behavior and inspect owned fixture files, with one explicit
+//! cold-database turn seeder for pagination/export setup before opening a runtime.
 
 #![allow(dead_code)]
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use pamu_agent_runtime::{
     AgentRuntime, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_GIT_OP_TIMEOUT_MS, ThreadSubscription,
@@ -21,6 +24,27 @@ pub const WRITE_TURN_START_TIMEOUT: Duration =
 /// Allows post-turn capture and the next baseline before a queued writer enters its provider.
 pub const WRITE_TURN_PROMOTION_TIMEOUT: Duration =
     Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS + CHECKPOINT_BASELINE_TIMEOUT_MS + 1_000);
+
+/// Lists published snapshot fixture files in descending modification order.
+pub fn database_snapshots(data_dir: &Path) -> Vec<PathBuf> {
+    let mut snapshots: Vec<_> = std::fs::read_dir(data_dir.join("backups"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "sqlite3")
+        })
+        .collect();
+    snapshots.sort_by(|left, right| {
+        std::fs::metadata(right)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .cmp(&std::fs::metadata(left).unwrap().modified().unwrap())
+            .then_with(|| right.cmp(left))
+    });
+    snapshots
+}
 
 /// Creates a test thread bound to `workspace` and `provider` through `AgentRuntime::create_thread`.
 pub async fn new_thread(runtime: &AgentRuntime, workspace: &Path, provider: &str) -> Uuid {

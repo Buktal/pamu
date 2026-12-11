@@ -5,7 +5,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 use rusqlite::{Connection, backup::Backup};
@@ -38,48 +38,6 @@ const BACKUP_STEP_PAGES: i32 = 256;
 
 /// Sleep interval between SQLite backup steps when pages remain.
 const BACKUP_STEP_PAUSE: Duration = Duration::from_millis(5);
-
-/// Records why a managed `agent.sqlite3` snapshot was created.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DatabaseBackupReason {
-    PreMigration,
-    PreRestore,
-    Manual,
-}
-
-impl DatabaseBackupReason {
-    /// Returns the deterministic filename prefix corresponding to this snapshot trigger.
-    pub const fn file_prefix(self) -> &'static str {
-        match self {
-            Self::PreMigration => "pre-migration",
-            Self::PreRestore => "pre-restore",
-            Self::Manual => "manual",
-        }
-    }
-
-    /// Infers the snapshot trigger reason from a managed backup filename.
-    pub fn from_filename(filename: &str) -> Self {
-        if filename.starts_with("pre-migration") {
-            Self::PreMigration
-        } else if filename.starts_with("pre-restore") {
-            Self::PreRestore
-        } else {
-            Self::Manual
-        }
-    }
-}
-
-/// Metadata describing one managed database snapshot inside `<data_dir>/backups/`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DatabaseBackupEntry {
-    pub filename: String,
-    pub size_bytes: u64,
-    pub created_at_ms: i64,
-    pub reason: DatabaseBackupReason,
-    pub schema_version: Option<i64>,
-}
 
 /// Canonical failure categories surfaced when opening `agent.sqlite3`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -141,122 +99,30 @@ pub fn create_database_snapshot_from_conn(
     Ok(size)
 }
 
-/// Creates a managed snapshot inside `<data_dir>/backups/`, enforces dual retention bounds, and returns its metadata.
-pub fn create_managed_backup_from_conn(
+/// Publishes one pre-restore safety snapshot only when its retention policy succeeds.
+pub(super) fn create_pre_restore_snapshot(
     source_conn: &Connection,
     data_dir: &Path,
-    reason: DatabaseBackupReason,
-    from_version: Option<i64>,
-    to_version: Option<i64>,
     protected_paths: &[&Path],
-) -> Result<DatabaseBackupEntry, StorageError> {
+) -> Result<PathBuf, StorageError> {
     let backups_dir = backups_dir_for_data_dir(data_dir);
     fs::create_dir_all(&backups_dir)?;
-
-    let created_at_ms = now_epoch_millis();
-    let filename = build_backup_filename(reason, from_version, to_version, created_at_ms);
-    let target_path = backups_dir.join(&filename);
-    let size_bytes = create_database_snapshot_from_conn(source_conn, &target_path)?;
-
+    let target_path = backups_dir.join(build_backup_filename(now_epoch_millis()));
+    create_database_snapshot_from_conn(source_conn, &target_path)?;
     let mut protected = Vec::with_capacity(protected_paths.len() + 1);
     protected.push(target_path.as_path());
     protected.extend_from_slice(protected_paths);
-    let _ = prune_backups(
+    if let Err(error) = prune_backups(
         &backups_dir,
         &protected,
         MAX_BACKUP_COUNT,
         MAX_BACKUP_TOTAL_BYTES,
-    );
-
-    let schema_version = from_version.or_else(|| {
-        source_conn
-            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
-            .ok()
-    });
-    Ok(DatabaseBackupEntry {
-        filename,
-        size_bytes,
-        created_at_ms,
-        reason,
-        schema_version,
-    })
-}
-
-/// Lists all valid published `.sqlite3` snapshots under `<data_dir>/backups/`, newest first.
-pub fn list_managed_backups(data_dir: &Path) -> Vec<DatabaseBackupEntry> {
-    let backups_dir = backups_dir_for_data_dir(data_dir);
-    let Ok(entries) = fs::read_dir(&backups_dir) else {
-        return Vec::new();
-    };
-    let mut items = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !is_published_backup_file(&path) {
-            continue;
-        }
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let Some(filename) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
-            continue;
-        };
-        let created_at_ms = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-        let schema_version = parse_schema_version_from_filename(&filename)
-            .or_else(|| read_readonly_user_version(&path));
-        items.push(DatabaseBackupEntry {
-            reason: DatabaseBackupReason::from_filename(&filename),
-            filename,
-            size_bytes: meta.len(),
-            created_at_ms,
-            schema_version,
-        });
+    ) {
+        fs::remove_file(&target_path)?;
+        remove_sidecars_only(&target_path);
+        return Err(error);
     }
-    items.sort_by(|a, b| {
-        b.created_at_ms
-            .cmp(&a.created_at_ms)
-            .then_with(|| b.filename.cmp(&a.filename))
-    });
-    items
-}
-
-/// Deletes one managed backup file by bare filename inside `<data_dir>/backups/`, rejecting path traversal.
-pub fn delete_managed_backup(data_dir: &Path, filename: &str) -> Result<u64, StorageError> {
-    let path = resolve_managed_backup_path(data_dir, filename)?;
-    let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-    fs::remove_file(&path)?;
-    remove_sidecars_only(&path);
-    Ok(size)
-}
-
-/// Resolves and validates a bare managed backup filename inside `<data_dir>/backups/`.
-pub fn resolve_managed_backup_path(
-    data_dir: &Path,
-    filename: &str,
-) -> Result<PathBuf, StorageError> {
-    if filename.is_empty()
-        || filename.contains('/')
-        || filename.contains('\\')
-        || filename.contains("..")
-        || !filename.ends_with(".sqlite3")
-        || filename.starts_with('.')
-    {
-        return Err(StorageError::InvalidBackup("快照文件名无效".to_string()));
-    }
-    let path = backups_dir_for_data_dir(data_dir).join(filename);
-    if !path.is_file() {
-        return Err(StorageError::InvalidBackup(
-            "指定的数据库快照不存在".to_string(),
-        ));
-    }
-    Ok(path)
+    Ok(target_path)
 }
 
 /// Evicts oldest snapshots when count exceeds `max_count` or total size exceeds `max_total_bytes`,
@@ -267,22 +133,22 @@ pub fn prune_backups(
     max_count: usize,
     max_total_bytes: u64,
 ) -> Result<usize, StorageError> {
-    let Ok(iter) = fs::read_dir(backups_dir) else {
-        return Ok(0);
+    let iter = match fs::read_dir(backups_dir) {
+        Ok(iter) => iter,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(StorageError::Io(error)),
     };
-    let mut files: Vec<(PathBuf, SystemTime, u64)> = iter
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| is_published_backup_file(path))
-        .filter_map(|path| {
-            let meta = fs::metadata(&path).ok()?;
-            if !meta.is_file() {
-                return None;
-            }
-            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
-            Some((path, modified, meta.len()))
-        })
-        .collect();
+    let mut files: Vec<(PathBuf, SystemTime, u64)> = Vec::new();
+    for entry in iter {
+        let path = entry?.path();
+        if !is_published_backup_file(&path) {
+            continue;
+        }
+        let metadata = fs::metadata(&path)?;
+        if metadata.is_file() {
+            files.push((path, metadata.modified()?, metadata.len()));
+        }
+    }
     if files.is_empty() {
         return Ok(0);
     }
@@ -307,12 +173,11 @@ pub fn prune_backups(
         {
             continue;
         }
-        if fs::remove_file(path).is_ok() {
-            remove_sidecars_only(path);
-            kept_count = kept_count.saturating_sub(1);
-            kept_bytes = kept_bytes.saturating_sub(*len);
-            removed += 1;
-        }
+        fs::remove_file(path)?;
+        remove_sidecars_only(path);
+        kept_count -= 1;
+        kept_bytes -= *len;
+        removed += 1;
     }
     Ok(removed)
 }
@@ -375,36 +240,10 @@ pub(crate) fn verify_connection_integrity(conn: &Connection) -> Result<(), Stora
     }
 }
 
-/// Constructs a timestamped, collision-resistant filename for a managed backup.
-fn build_backup_filename(
-    reason: DatabaseBackupReason,
-    from_version: Option<i64>,
-    to_version: Option<i64>,
-    created_at_ms: i64,
-) -> String {
+/// Constructs a timestamped, collision-resistant filename for a pre-restore snapshot.
+fn build_backup_filename(created_at_ms: i64) -> String {
     let suffix = &Uuid::new_v4().simple().to_string()[..6];
-    match (reason, from_version, to_version) {
-        (DatabaseBackupReason::PreMigration, Some(from), Some(to)) => {
-            format!("pre-migration-v{from}-to-v{to}-{created_at_ms}-{suffix}.sqlite3")
-        }
-        _ => format!("{}-{created_at_ms}-{suffix}.sqlite3", reason.file_prefix()),
-    }
-}
-
-/// Parses `v<N>` from `pre-migration-v<N>-to-v<M>-...` filenames when present.
-fn parse_schema_version_from_filename(filename: &str) -> Option<i64> {
-    let rest = filename.strip_prefix("pre-migration-v")?;
-    let (ver, _) = rest.split_once("-to-v")?;
-    ver.parse::<i64>().ok()
-}
-
-/// Opens a snapshot read-only to inspect its `PRAGMA user_version` without modifying files.
-fn read_readonly_user_version(path: &Path) -> Option<i64> {
-    let flags =
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = Connection::open_with_flags(path, flags).ok()?;
-    conn.pragma_query_value(None, "user_version", |row| row.get(0))
-        .ok()
+    format!("pre-restore-{created_at_ms}-{suffix}.sqlite3")
 }
 
 /// Atomically moves `temp_path` to `target_path` using Pamu's shared Windows-safe retried rename.
