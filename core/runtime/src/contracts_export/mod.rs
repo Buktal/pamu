@@ -25,10 +25,7 @@ use crate::{
         CheckpointRestoreScope, CheckpointStatus, PreviewCheckpointRestoreRequest,
         RestoreCheckpointRequest, RestoreCheckpointResult, TurnCheckpointSummary,
     },
-    diagnostics_bundle::{
-        DiagnosticBundleExportResult, DiagnosticBundleFileEntry, DiagnosticBundleFileExcerpt,
-        DiagnosticBundlePreview, DiagnosticBundleRedactionSummary, DiagnosticBundleTimeRange,
-    },
+    diagnostics_bundle::DiagnosticBundleExportResult,
     export::{ExportedThreadContent, ThreadExportFormat, ThreadExportResult},
     extensions::{
         ExtensionDiscoveryDiagnostic, GetWorkspaceExtensionsRequest,
@@ -226,11 +223,6 @@ fn export_core_runtime_types(cfg: &Config, names: &mut BTreeSet<String>) {
         DesktopUpdateState,
         DesktopUpdateStatus,
         DiagnosticBundleExportResult,
-        DiagnosticBundleFileEntry,
-        DiagnosticBundleFileExcerpt,
-        DiagnosticBundlePreview,
-        DiagnosticBundleRedactionSummary,
-        DiagnosticBundleTimeRange,
         ExclusiveWorktreeDeletePreview,
         ExecutionRoot,
         ExportedThreadContent,

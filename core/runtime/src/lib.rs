@@ -44,13 +44,12 @@ pub use checkpoints::{
     MAX_CHECKPOINT_FILES_SUMMARY, MAX_CHECKPOINTS_PER_THREAD,
 };
 pub use diagnostics_bundle::{
-    BuiltDiagnosticBundle, DIAGNOSTIC_BUNDLE_EXCLUDED_STORES, DIAGNOSTIC_BUNDLE_MAX_BYTES,
-    DIAGNOSTIC_BUNDLE_PREVIEW_MAX_EXCERPT_BYTES, DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
-    DiagnosticBundleBuilder, DiagnosticBundleError, DiagnosticBundleExportResult,
-    DiagnosticBundleFileEntry, DiagnosticBundleFileExcerpt, DiagnosticBundleInput,
-    DiagnosticBundleManifest, DiagnosticBundlePreview, DiagnosticBundleRedactionSummary,
-    DiagnosticBundleTimeRange, DiagnosticEnvironmentReport, DiagnosticProviderEnvSnapshot,
-    DiagnosticProviderProbeSummary, DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
+    DIAGNOSTIC_BUNDLE_EXCLUDED_STORES, DIAGNOSTIC_BUNDLE_MAX_BYTES,
+    DIAGNOSTIC_BUNDLE_SCHEMA_VERSION, DiagnosticBundleBuilder, DiagnosticBundleError,
+    DiagnosticBundleExportResult, DiagnosticBundleInput, DiagnosticBundleManifest,
+    DiagnosticBundleRedactionSummary, DiagnosticBundleTimeRange, DiagnosticBundleWriteSummary,
+    DiagnosticEnvironmentReport, DiagnosticProviderEnvSnapshot, DiagnosticProviderSnapshot,
+    DiagnosticSettingsSnapshot, format_suggested_file_name,
 };
 pub use error::{
     AttachmentError, CheckpointError, ExtensionsError, GitError, PullRequestError,

@@ -254,31 +254,6 @@ export type DesktopUpdateStatus = "disabled" | "idle" | "checking" | "up-to-date
 export type DiagnosticBundleExportResult = { saved: boolean, filePath: string | null, bytesWritten: number, truncated: boolean, includedEvents: number, omittedEvents: number, };
 
 /**
- * Size metadata for one whitelisted file entry inside the diagnostic `.zip` archive.
- */
-export type DiagnosticBundleFileEntry = { path: string, uncompressedBytes: number, compressedBytes: number, };
-
-/**
- * Bounded redacted text excerpt shown in the pre-export preview dialog for one archive file.
- */
-export type DiagnosticBundleFileExcerpt = { path: string, content: string, truncated: boolean, totalBytes: number, };
-
-/**
- * Full pre-export preview payload surfaced to the desktop UI before the user confirms saving `.zip`.
- */
-export type DiagnosticBundlePreview = { schemaVersion: number, generatedAtMs: number, appVersion: string, runId: string, suggestedFileName: string, maxBytes: number, totalCompressedBytes: number, totalUncompressedBytes: number, truncated: boolean, includedEvents: number, omittedEvents: number, includedErrorWarnEvents: number, omittedErrorWarnEvents: number, includedTimeRange: DiagnosticBundleTimeRange | null, files: Array<DiagnosticBundleFileEntry>, excludedStores: Array<string>, redactionSummary: DiagnosticBundleRedactionSummary, excerpts: Array<DiagnosticBundleFileExcerpt>, };
-
-/**
- * Aggregated redaction counters and active privacy rules recorded in `manifest.json` and previews.
- */
-export type DiagnosticBundleRedactionSummary = { secretReplacements: number, homePathReplacements: number, workspacePathReplacements: number, sensitiveFieldReplacements: number, rules: Array<string>, };
-
-/**
- * Inclusive millisecond Unix timestamp range covered by included log events.
- */
-export type DiagnosticBundleTimeRange = { startMs: number, endMs: number, };
-
-/**
  * Exclusive managed worktree summary attached to `ThreadDeletePreview` when the target thread
  * is the sole remaining thread (active or archived) bound to that managed worktree.
  */

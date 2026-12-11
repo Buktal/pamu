@@ -1,12 +1,13 @@
-//! Integration and boundary tests for `DiagnosticBundleBuilder` verifying real `.zip` extraction,
+//! Integration and boundary tests for streaming `DiagnosticBundleBuilder` verifying real `.zip` extraction,
 //! strict whitelist enforcement, three-layer redaction, explicit LLM token-count allowlist,
-//! exact 10 MiB limit retention, and over-10-MiB `ERROR`/`WARN`-first trimming.
+//! exact 10 MiB limit retention, chronological trimming of older logs, and atomic file replacement.
 
 use std::{
     collections::BTreeMap,
     fs,
     io::{Cursor, Read},
     path::PathBuf,
+    time::{Duration, SystemTime},
 };
 
 use serde_json::Value;
@@ -26,6 +27,17 @@ fn unzip_all_text(zip_bytes: &[u8]) -> BTreeMap<String, String> {
         entries.insert(name, body);
     }
     entries
+}
+
+/// Streams a bundle into an in-memory cursor and returns `(summary, zip_bytes)`.
+fn build_to_vec(
+    input: DiagnosticBundleInput,
+) -> Result<(DiagnosticBundleWriteSummary, Vec<u8>), DiagnosticBundleError> {
+    let mut cursor = Cursor::new(Vec::new());
+    let summary = DiagnosticBundleBuilder::write_to(input, &mut cursor)?;
+    let bytes = cursor.into_inner();
+    assert_eq!(summary.bytes_written, bytes.len() as u64);
+    Ok((summary, bytes))
 }
 
 /// Generates a deterministic high-entropy ASCII string of length `len` so deflate cannot trivially collapse it.
@@ -64,7 +76,7 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             "opencode-remote-pass-7766".to_string(),
         ],
         settings: DiagnosticSettingsSnapshot {
-            version: 4,
+            version: 5,
             theme: "dark".to_string(),
             language: "zh-cn".to_string(),
             window_maximized: Some(false),
@@ -115,28 +127,22 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
                     value: Some(r"C:\Users\Alice\Projects\Pamu".to_string()),
                 },
             ],
-            probe_summary: DiagnosticProviderProbeSummary {
-                status: "available".to_string(),
-                version: Some("1.4.2".to_string()),
-                auth_state: Some("authenticated".to_string()),
-                reason: Some(r"probed temp cache at D:\Temp\Alice\opencode.log".to_string()),
-                diagnostic_codes: vec!["opencode_ready".to_string()],
-            },
         }],
         external_mcp_servers: Vec::new(),
         max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
     }
 }
 
-/// Verifies strict file whitelist, excluded sensitive stores, three-layer redaction, and allowlisted token counts.
+/// Verifies strict file whitelist (including crash logs), excluded sensitive stores, three-layer redaction, and allowlisted token counts.
 #[test]
-fn builds_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
+fn streams_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
     let temp = tempfile::tempdir().unwrap();
     let log_dir = temp.path().join("logs");
-    fs::create_dir_all(log_dir.join("secrets")).unwrap();
+    fs::create_dir_all(&log_dir).unwrap();
 
     // Non-whitelisted files that must NEVER appear inside the archive.
     fs::write(log_dir.join("running"), "run-id").unwrap();
+    fs::write(log_dir.join("secrets.enc"), "encrypted-secret-blob").unwrap();
     fs::write(
         log_dir.join("agent.sqlite3"),
         "SQLite format 3 chat history",
@@ -153,18 +159,13 @@ fn builds_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
     )
     .unwrap();
     fs::write(
-        log_dir.join("secrets").join("sec_1234567890abcdef.secret"),
-        r#"{"v":1,"value":"super-store-secret-value-9988"}"#,
-    )
-    .unwrap();
-    fs::write(
         log_dir.join("workspace-source.rs"),
         "fn secret_business_logic() {}",
     )
     .unwrap();
     fs::write(log_dir.join("unrelated.log"), "do not include").unwrap();
 
-    // Whitelisted rotated log + active log containing secrets, paths, and allowlisted token counts.
+    // Whitelisted rotated log, active log, and independent crash log.
     let archived_line = serde_json::json!({
         "timestamp_ms": 1_764_315_000_000_u64,
         "version": "0.1.0",
@@ -197,23 +198,32 @@ fn builds_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
     });
     fs::write(log_dir.join("pamu.log"), format!("{active_line}\n")).unwrap();
 
-    let built = DiagnosticBundleBuilder::build(sample_input(log_dir)).expect("build succeeds");
-    assert!(!built.preview.truncated);
-    assert_eq!(built.preview.included_events, 2);
-    assert_eq!(built.preview.omitted_events, 0);
-    assert_eq!(built.preview.included_error_warn_events, 2);
+    let crash_line = serde_json::json!({
+        "timestamp_ms": 1_764_315_600_000_u64,
+        "stage": "host",
+        "level": "ERROR",
+        "summary": "panic near D:\\Temp\\Alice\\crash.tmp"
+    });
+    fs::write(log_dir.join("crash.log"), format!("{crash_line}\n")).unwrap();
+
     assert_eq!(
-        built.preview.suggested_file_name,
+        format_suggested_file_name("0.1.0", 1_764_315_900_000),
         "pamu-diagnostics-v0.1.0-20251128-074500Z.zip"
     );
 
-    let entries = unzip_all_text(&built.zip_bytes);
+    let (summary, zip_bytes) = build_to_vec(sample_input(log_dir)).expect("build succeeds");
+    assert!(!summary.truncated);
+    assert_eq!(summary.included_events, 3);
+    assert_eq!(summary.omitted_events, 0);
+
+    let entries = unzip_all_text(&zip_bytes);
     let keys: Vec<&str> = entries.keys().map(String::as_str).collect();
     assert_eq!(
         keys,
         vec![
             "environment.json",
             "external_mcp.redacted.json",
+            "logs/crash.jsonl",
             "logs/pamu.jsonl",
             "logs/pamu_2025-11-27.jsonl",
             "manifest.json",
@@ -245,6 +255,7 @@ fn builds_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
         "C:\\Users\\Alice",
         "c:/users/alice",
         "D:\\Temp\\Alice",
+        "encrypted-secret-blob",
         "SQLite format 3",
         "sqlite-wal-sensitive-turn-body",
         "sqlite-shm-sensitive-frame",
@@ -257,38 +268,17 @@ fn builds_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
         );
     }
 
-    // Verify path normalization precedence (nested workspace -> <workspace-2>, parent -> <workspace-1>, home -> ~).
     let settings_out: Value = serde_json::from_str(&entries["settings.redacted.json"]).unwrap();
     assert_eq!(settings_out["autoCheckUpdates"], true);
-
-    let providers_out: Value = serde_json::from_str(&entries["providers.redacted.json"]).unwrap();
-    assert_eq!(providers_out[0]["probeSummary"]["status"], "available");
-    assert_eq!(providers_out[0]["probeSummary"]["version"], "1.4.2");
-    assert_eq!(
-        providers_out[0]["probeSummary"]["authState"],
-        "authenticated"
-    );
-    assert_eq!(
-        providers_out[0]["probeSummary"]["reason"],
-        r"probed temp cache at D:\Temp\~\opencode.log"
-    );
 
     let archived_out: Value =
         serde_json::from_str(entries["logs/pamu_2025-11-27.jsonl"].trim()).unwrap();
     let archived_summary = archived_out["summary"].as_str().unwrap();
-    assert!(
-        archived_summary.contains(r"<workspace-2>\src\main.rs"),
-        "expected nested workspace placeholder, got: {archived_summary}"
-    );
-    assert!(
-        archived_summary.contains("~/appdata/pamu"),
-        "expected home tilde placeholder, got: {archived_summary}"
-    );
-    // Allowlisted LLM token-count/budget fields stay numeric and intact.
+    assert!(archived_summary.contains(r"<workspace-2>\src\main.rs"));
+    assert!(archived_summary.contains("~/appdata/pamu"));
     assert_eq!(archived_out["max_tokens"], 4096);
     assert_eq!(archived_out["budget_tokens"], 2048);
     assert_eq!(archived_out["cache_read_input_tokens"], 128);
-    // Plural credential keys are redacted.
     assert_eq!(archived_out["access_tokens"], "[REDACTED]");
     assert_eq!(archived_out["refresh_tokens"], "[REDACTED]");
     assert_eq!(archived_out["session_tokens"], "[REDACTED]");
@@ -302,19 +292,24 @@ fn builds_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
             .unwrap()
             .contains(r"<workspace-1>\README.md")
     );
+    let crash_out: Value = serde_json::from_str(entries["logs/crash.jsonl"].trim()).unwrap();
+    assert!(
+        crash_out["summary"]
+            .as_str()
+            .unwrap()
+            .contains(r"D:\Temp\~\crash.tmp")
+    );
 
-    // Verify settings and providers redaction.
     assert!(entries["settings.redacted.json"].contains(r"~\\bin\\pwsh.exe"));
     assert!(entries["providers.redacted.json"].contains(r"<workspace-1>\\bin\\opencode.exe"));
     assert!(entries["providers.redacted.json"].contains(r"<workspace-2>"));
 
-    // Verify manifest explicitly records excluded stores and redaction counters.
     let manifest: DiagnosticBundleManifest =
         serde_json::from_str(&entries["manifest.json"]).unwrap();
     assert!(!manifest.truncated);
-    assert_eq!(manifest.included_events, 2);
+    assert_eq!(manifest.included_events, 3);
     assert_eq!(manifest.omitted_events, 0);
-    assert!(manifest.excluded_stores.iter().any(|s| s == "secrets/"));
+    assert!(manifest.excluded_stores.iter().any(|s| s == "secrets.enc"));
     assert!(
         manifest
             .excluded_stores
@@ -327,234 +322,175 @@ fn builds_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
     assert!(manifest.redaction_summary.sensitive_field_replacements > 0);
 }
 
-/// Verifies exact-limit retention (`zip_len == max_bytes`, `truncated = false`) vs 1-byte-over trimming (`truncated = true`).
+/// Verifies chronological trimming across multiple rotated files: newest files survive and older files drop when over budget.
 #[test]
-fn enforces_exact_limit_retention_and_one_byte_over_truncation() {
+fn drops_older_rotated_log_files_first_when_over_budget() {
     let temp = tempfile::tempdir().unwrap();
     let log_dir = temp.path().join("logs");
     fs::create_dir_all(&log_dir).unwrap();
 
-    let mut lines = String::new();
-    // Place an old ERROR record before 20 INFO records to verify ERROR survives truncation.
-    lines.push_str(&format!(
-        "{}\n",
-        serde_json::json!({
-            "timestamp_ms": 1_000_u64,
-            "level": "ERROR",
-            "stage": "runtime",
-            "summary": format!("critical-error-marker {}", incompressible_ascii(1, 512))
-        })
-    ));
-    for idx in 1..=20_u64 {
-        lines.push_str(&format!(
-            "{}\n",
-            serde_json::json!({
-                "timestamp_ms": 1_000 + idx * 100,
-                "level": "INFO",
-                "stage": "runtime",
-                "summary": format!("info-record-{idx:02} {}", incompressible_ascii(idx + 10, 512))
+    let now = SystemTime::now();
+    let old_path = log_dir.join("pamu_2025-11-26.log");
+    let mid_path = log_dir.join("pamu_2025-11-27.log");
+    let active_path = log_dir.join("pamu.log");
+
+    let make_chunk = |tag: &str, seed_base: u64, count: u64| -> String {
+        (0..count)
+            .map(|idx| {
+                format!(
+                    "{}\n",
+                    serde_json::json!({
+                        "timestamp_ms": seed_base * 1000 + idx,
+                        "level": "INFO",
+                        "summary": format!("{tag}-{idx:02} {}", incompressible_ascii(seed_base * 100 + idx, 900))
+                    })
+                )
             })
-        ));
-    }
-    fs::write(log_dir.join("pamu.log"), lines).unwrap();
+            .collect()
+    };
 
-    // Converge to the exact compressed size fixed point where `zip_bytes.len() <= exact_bytes`
-    // stays untruncated and `exact_bytes - 1` forces truncation.
-    let initial = DiagnosticBundleBuilder::build(sample_input(log_dir.clone())).unwrap();
-    assert!(!initial.preview.truncated);
-    let mut exact_bytes = initial.zip_bytes.len() as u64;
-    for _ in 0..32 {
-        let mut probe_input = sample_input(log_dir.clone());
-        probe_input.max_bytes = exact_bytes;
-        let probe = DiagnosticBundleBuilder::build(probe_input).unwrap();
-        if probe.preview.truncated {
-            exact_bytes += 1;
-            continue;
-        }
-        // Check if shrinking by 1 byte triggers truncation, accounting for deflate
-        // Huffman steps when `manifest.json` encodes `max_bytes`.
-        let mut lower_input = sample_input(log_dir.clone());
-        lower_input.max_bytes = exact_bytes - 1;
-        let lower = DiagnosticBundleBuilder::build(lower_input).unwrap();
-        if lower.preview.truncated {
-            break;
-        }
-        exact_bytes = (lower.zip_bytes.len() as u64).min(exact_bytes - 1);
-    }
+    fs::write(&old_path, make_chunk("oldest", 1, 5)).unwrap();
+    fs::write(&mid_path, make_chunk("middle", 2, 5)).unwrap();
+    fs::write(&active_path, make_chunk("newest", 3, 5)).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&old_path)
+        .unwrap()
+        .set_modified(now - Duration::from_secs(7200))
+        .unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&mid_path)
+        .unwrap()
+        .set_modified(now - Duration::from_secs(3600))
+        .unwrap();
 
-    // Exact limit: must remain completely untruncated with zip size <= exact_bytes.
-    let mut exact_input = sample_input(log_dir.clone());
-    exact_input.max_bytes = exact_bytes;
-    let at_exact = DiagnosticBundleBuilder::build(exact_input).unwrap();
-    assert!(!at_exact.preview.truncated);
-    assert_eq!(at_exact.preview.included_events, 21);
-    assert_eq!(at_exact.preview.omitted_events, 0);
-    assert!(at_exact.zip_bytes.len() as u64 <= exact_bytes);
+    let mut input = sample_input(log_dir);
+    input.max_bytes = 9_000;
+    let (summary, zip_bytes) = build_to_vec(input).expect("over-budget build succeeds");
+    assert!(zip_bytes.len() as u64 <= 9_000);
+    assert!(summary.truncated);
+    assert_eq!(summary.included_events + summary.omitted_events, 15);
+    assert!(summary.omitted_events >= 5);
 
-    // 1 byte below exact size: must truncate oldest INFO while preserving the old ERROR and newest INFO.
-    let mut over_input = sample_input(log_dir);
-    over_input.max_bytes = exact_bytes - 1;
-    let over = DiagnosticBundleBuilder::build(over_input).unwrap();
-    assert!(over.preview.truncated);
-    assert!((over.zip_bytes.len() as u64) < exact_bytes);
-    assert_eq!(over.preview.included_error_warn_events, 1);
-    assert_eq!(over.preview.omitted_error_warn_events, 0);
-    assert!(over.preview.omitted_events >= 1);
-    assert_eq!(
-        over.preview.included_events + over.preview.omitted_events,
-        21
-    );
-
-    let unzipped = unzip_all_text(&over.zip_bytes);
-    let log_text = &unzipped["logs/pamu.jsonl"];
-    assert!(log_text.contains("critical-error-marker"));
-    assert!(log_text.contains("info-record-20"));
-    assert!(!log_text.contains("info-record-01"));
-}
-
-/// Verifies the real 10 MiB (`DIAGNOSTIC_BUNDLE_MAX_BYTES`) upper bound:
-/// - Just under/at 10 MiB stays untruncated (`truncated = false`).
-/// - Exceeding 10 MiB trims oldest `INFO` records, preserves ALL `ERROR`/`WARN` records, keeps `.zip <= 10 MiB`,
-///   and records exact counts and included time range in `manifest.json`.
-#[test]
-fn enforces_real_ten_mib_upper_bound_with_error_warn_priority() {
-    let temp = tempfile::tempdir().unwrap();
-    let log_dir = temp.path().join("logs");
-    fs::create_dir_all(&log_dir).unwrap();
-
-    // Generate ~11.5 MiB of incompressible log records (3 early ERROR/WARN + 145 INFO records of ~80 KiB each).
-    let mut all_lines = Vec::new();
-    for (idx, level) in [(0_u64, "ERROR"), (1_u64, "WARN"), (2_u64, "ERROR")] {
-        all_lines.push(format!(
-            "{}\n",
-            serde_json::json!({
-                "timestamp_ms": 10_000 + idx * 100,
-                "level": level,
-                "stage": "provider",
-                "summary": format!("priority-{level}-{idx} {}", incompressible_ascii(idx + 1, 2048))
-            })
-        ));
-    }
-
-    let info_count: u64 = 145;
-    for idx in 0..info_count {
-        all_lines.push(format!(
-            "{}\n",
-            serde_json::json!({
-                "timestamp_ms": 20_000 + idx * 100,
-                "level": "INFO",
-                "stage": "runtime",
-                "summary": format!("info-bulk-{idx:03} {}", incompressible_ascii(idx + 1000, 82_000))
-            })
-        ));
-    }
-
-    // First verify an under-10-MiB subset (~8 MiB) stays untruncated.
-    let under_limit_body: String = all_lines[..100].concat();
-    fs::write(log_dir.join("pamu.log"), &under_limit_body).unwrap();
-    let under = DiagnosticBundleBuilder::build(sample_input(log_dir.clone())).unwrap();
-    assert!(!under.preview.truncated);
-    assert!(under.zip_bytes.len() as u64 <= DIAGNOSTIC_BUNDLE_MAX_BYTES);
-    assert_eq!(under.preview.included_events, 100);
-    assert_eq!(under.preview.omitted_events, 0);
-
-    // Now write all 148 records (> 10 MiB compressed) and verify strict 10 MiB trimming.
-    let over_limit_body: String = all_lines.concat();
-    fs::write(log_dir.join("pamu.log"), &over_limit_body).unwrap();
-    let trimmed = DiagnosticBundleBuilder::build(sample_input(log_dir)).unwrap();
-    assert!(
-        trimmed.zip_bytes.len() as u64 <= DIAGNOSTIC_BUNDLE_MAX_BYTES,
-        "zip exceeded 10 MiB: {}",
-        trimmed.zip_bytes.len()
-    );
-    assert!(trimmed.preview.truncated);
-    assert_eq!(trimmed.preview.max_bytes, DIAGNOSTIC_BUNDLE_MAX_BYTES);
-    assert_eq!(trimmed.preview.included_error_warn_events, 3);
-    assert_eq!(trimmed.preview.omitted_error_warn_events, 0);
-    assert!(trimmed.preview.omitted_events > 0);
-    assert_eq!(
-        trimmed.preview.included_events + trimmed.preview.omitted_events,
-        3 + info_count
-    );
-
-    let unzipped = unzip_all_text(&trimmed.zip_bytes);
+    let unzipped = unzip_all_text(&zip_bytes);
+    assert!(unzipped["logs/pamu.jsonl"].contains("newest-04"));
+    assert!(!unzipped.contains_key("logs/pamu_2025-11-26.jsonl"));
     let manifest: DiagnosticBundleManifest =
         serde_json::from_str(&unzipped["manifest.json"]).unwrap();
     assert!(manifest.truncated);
-    assert_eq!(manifest.included_events, trimmed.preview.included_events);
-    assert_eq!(manifest.omitted_events, trimmed.preview.omitted_events);
-    assert_eq!(manifest.included_error_warn_events, 3);
-    assert_eq!(manifest.omitted_error_warn_events, 0);
-
-    let log_lines: Vec<&str> = unzipped["logs/pamu.jsonl"].lines().collect();
-    assert_eq!(log_lines.len() as u64, manifest.included_events);
-    // All 3 early ERROR/WARN records survived even though oldest INFO records were dropped.
-    assert!(unzipped["logs/pamu.jsonl"].contains("priority-ERROR-0"));
-    assert!(unzipped["logs/pamu.jsonl"].contains("priority-WARN-1"));
-    assert!(unzipped["logs/pamu.jsonl"].contains("priority-ERROR-2"));
-    // Oldest INFO was dropped while newest INFO survived.
-    assert!(!unzipped["logs/pamu.jsonl"].contains("info-bulk-000"));
-    assert!(unzipped["logs/pamu.jsonl"].contains("info-bulk-144"));
-
-    // Included time range starts at earliest preserved ERROR (10_000) and ends at newest INFO.
-    let range = manifest.included_time_range.expect("time range present");
-    assert_eq!(range.start_ms, 10_000);
-    assert_eq!(range.end_ms, 20_000 + (info_count - 1) * 100);
+    assert_eq!(manifest.included_events, summary.included_events);
+    assert_eq!(manifest.omitted_events, summary.omitted_events);
 }
 
-/// Verifies that when even `ERROR`/`WARN` records alone exceed `max_bytes`, all `INFO` and oldest
-/// priority records are dropped while keeping the newest `ERROR`/`WARN` records within `max_bytes`.
+/// Verifies the real 10 MiB (`DIAGNOSTIC_BUNDLE_MAX_BYTES`) upper bound:
+/// under-limit logs stay untruncated; over-10-MiB logs trim oldest lines chronologically and stay `<= 10 MiB`.
 #[test]
-fn trims_oldest_priority_records_when_error_warn_alone_exceeds_budget() {
+fn enforces_real_ten_mib_upper_bound_with_chronological_trimming() {
     let temp = tempfile::tempdir().unwrap();
     let log_dir = temp.path().join("logs");
     fs::create_dir_all(&log_dir).unwrap();
 
-    let mut lines = String::new();
-    for idx in 0..8_u64 {
-        lines.push_str(&format!(
-            "{}\n",
-            serde_json::json!({
-                "timestamp_ms": 50_000 + idx * 100,
-                "level": if idx % 2 == 0 { "ERROR" } else { "WARN" },
-                "stage": "provider",
-                "summary": format!("prio-overflow-{idx:02} {}", incompressible_ascii(idx + 50, 1200))
-            })
-        ));
-    }
-    lines.push_str(&format!(
-        "{}\n",
-        serde_json::json!({
-            "timestamp_ms": 60_000_u64,
-            "level": "INFO",
-            "stage": "runtime",
-            "summary": format!("info-must-drop {}", incompressible_ascii(999, 512))
+    let total_count: u64 = 150;
+    let all_lines: Vec<String> = (0..total_count)
+        .map(|idx| {
+            format!(
+                "{}\n",
+                serde_json::json!({
+                    "timestamp_ms": 20_000 + idx * 100,
+                    "level": "INFO",
+                    "stage": "runtime",
+                    "summary": format!("log-bulk-{idx:03} {}", incompressible_ascii(idx + 1000, 82_000))
+                })
+            )
         })
-    ));
-    fs::write(log_dir.join("pamu.log"), lines).unwrap();
+        .collect();
 
-    let mut input = sample_input(log_dir);
-    input.max_bytes = 5_000;
-    let built = DiagnosticBundleBuilder::build(input).expect("priority-overflow build succeeds");
+    // Under 10 MiB (~8 MiB): must remain completely untruncated.
+    fs::write(log_dir.join("pamu.log"), all_lines[..100].concat()).unwrap();
+    let (under, under_bytes) = build_to_vec(sample_input(log_dir.clone())).unwrap();
+    assert!(!under.truncated);
+    assert!(under_bytes.len() as u64 <= DIAGNOSTIC_BUNDLE_MAX_BYTES);
+    assert_eq!(under.included_events, 100);
+    assert_eq!(under.omitted_events, 0);
 
-    assert!(built.zip_bytes.len() as u64 <= 5_000);
-    assert!(built.preview.truncated);
-    assert!(built.preview.included_error_warn_events >= 1);
-    assert!(built.preview.omitted_error_warn_events >= 1);
-    assert_eq!(
-        built.preview.included_events,
-        built.preview.included_error_warn_events
+    // Over 10 MiB (~12.3 MiB): must drop oldest lines and retain newest lines within 10 MiB.
+    fs::write(log_dir.join("pamu.log"), all_lines.concat()).unwrap();
+    let (trimmed, trimmed_bytes) = build_to_vec(sample_input(log_dir)).unwrap();
+    assert!(
+        trimmed_bytes.len() as u64 <= DIAGNOSTIC_BUNDLE_MAX_BYTES,
+        "zip exceeded 10 MiB: {}",
+        trimmed_bytes.len()
     );
+    assert!(trimmed.truncated);
+    assert!(trimmed.omitted_events > 0);
     assert_eq!(
-        built.preview.included_events + built.preview.omitted_events,
-        9
+        trimmed.included_events + trimmed.omitted_events,
+        total_count
     );
 
-    let unzipped = unzip_all_text(&built.zip_bytes);
+    let unzipped = unzip_all_text(&trimmed_bytes);
+    let manifest: DiagnosticBundleManifest =
+        serde_json::from_str(&unzipped["manifest.json"]).unwrap();
+    assert!(manifest.truncated);
+    assert_eq!(manifest.max_bytes, DIAGNOSTIC_BUNDLE_MAX_BYTES);
+    assert_eq!(manifest.included_events, trimmed.included_events);
+    assert_eq!(manifest.omitted_events, trimmed.omitted_events);
+
     let log_text = &unzipped["logs/pamu.jsonl"];
-    assert!(log_text.contains("prio-overflow-07"));
-    assert!(!log_text.contains("prio-overflow-00"));
-    assert!(!log_text.contains("info-must-drop"));
+    assert_eq!(log_text.lines().count() as u64, manifest.included_events);
+    assert!(!log_text.contains("log-bulk-000"));
+    assert!(log_text.contains("log-bulk-149"));
+
+    let range = manifest.included_time_range.expect("time range present");
+    assert!(range.start_ms > 20_000);
+    assert_eq!(range.end_ms, 20_000 + (total_count - 1) * 100);
+}
+
+/// Verifies `write_to_file` streams atomically to disk, replaces existing archives cleanly, and removes `.tmp` on failure.
+#[test]
+fn write_to_file_replaces_atomically_and_cleans_temp_on_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let log_dir = temp.path().join("logs");
+    fs::create_dir_all(&log_dir).unwrap();
+    fs::write(
+        log_dir.join("pamu.log"),
+        "{\"timestamp_ms\":1000,\"level\":\"INFO\",\"summary\":\"ok\"}\n",
+    )
+    .unwrap();
+
+    let target = temp.path().join("bundle.zip");
+    let first =
+        DiagnosticBundleBuilder::write_to_file(sample_input(log_dir.clone()), &target).unwrap();
+    assert_eq!(fs::metadata(&target).unwrap().len(), first.bytes_written);
+    assert!(!first.truncated);
+
+    // Overwrite existing file cleanly.
+    let second =
+        DiagnosticBundleBuilder::write_to_file(sample_input(log_dir.clone()), &target).unwrap();
+    assert_eq!(fs::metadata(&target).unwrap().len(), second.bytes_written);
+
+    // Failed write (directory collision or tiny budget) must leave zero `.tmp` files behind.
+    let blocking_dir = temp.path().join("cannot-overwrite-dir");
+    fs::create_dir_all(&blocking_dir).unwrap();
+    assert!(
+        DiagnosticBundleBuilder::write_to_file(sample_input(log_dir.clone()), &blocking_dir)
+            .is_err()
+    );
+
+    let mut tiny = sample_input(log_dir);
+    tiny.max_bytes = 64;
+    let err = DiagnosticBundleBuilder::write_to_file(tiny, &temp.path().join("tiny.zip"))
+        .expect_err("tiny budget should fail");
+    assert!(matches!(err, DiagnosticBundleError::BudgetTooSmall));
+    assert!(!temp.path().join("tiny.zip").exists());
+
+    let leftovers: Vec<_> = fs::read_dir(temp.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
 }
 
 /// Verifies that an impossible budget smaller than static metadata returns `BudgetTooSmall`.
@@ -563,8 +499,6 @@ fn rejects_budget_smaller_than_base_metadata() {
     let temp = tempfile::tempdir().unwrap();
     let mut input = sample_input(temp.path().to_path_buf());
     input.max_bytes = 64;
-    let err = DiagnosticBundleBuilder::build(input)
-        .err()
-        .expect("tiny budget should fail");
+    let err = build_to_vec(input).expect_err("tiny budget should fail");
     assert!(matches!(err, DiagnosticBundleError::BudgetTooSmall));
 }

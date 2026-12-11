@@ -1,51 +1,25 @@
-//! Thin Tauri IPC command handlers for offline redacted diagnostic bundle preview and atomic `.zip` export.
-//! Delegates host snapshot assembly, caching, and atomic file replacement to `crate::diagnostics_bundle`.
+//! Thin Tauri IPC command handler for direct offline streaming `.zip` diagnostic bundle export.
+//! Delegates host snapshot assembly and atomic file streaming to `crate::diagnostics_bundle`.
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, DiagnosticBundleExportResult, DiagnosticBundlePreview,
+    AgentRuntime, DiagnosticBundleExportResult,
     diagnostics::{self, stage},
 };
-use tauri::{Manager, State};
+use tauri::Manager;
+use tauri_plugin_opener::OpenerExt;
 
-use super::{HostCommandError, HostResult, MainWindow, dialogs::pick_save_file_path};
-use crate::diagnostics_bundle::{
-    DiagnosticBundlePreviewCache, build_host_diagnostic_bundle, write_zip_atomically,
-};
+use super::{HostResult, MainWindow, dialogs::pick_save_file_path};
+use crate::diagnostics_bundle::{export_host_diagnostic_bundle, suggested_bundle_file_name};
 
-/// Generates an in-memory redacted diagnostic bundle preview and caches its exact `.zip` bytes for export.
-#[tauri::command]
-pub async fn shell_preview_diagnostic_bundle(
-    main: MainWindow,
-    cache: State<'_, DiagnosticBundlePreviewCache>,
-) -> HostResult<DiagnosticBundlePreview> {
-    let runtime = main.app_handle().try_state::<AgentRuntime>();
-    let built = build_host_diagnostic_bundle(main.app_handle(), runtime.as_deref()).await?;
-    let preview = built.preview.clone();
-    cache.store(built);
-    Ok(preview)
-}
-
-/// Prompts for a native Save path and atomically writes the exact previewed redacted diagnostic `.zip` offline.
+/// Prompts for a native Save path, streams a redacted diagnostic `.zip` offline, and reveals it in the file manager.
 #[tauri::command]
 pub async fn shell_export_diagnostic_bundle(
     main: MainWindow,
-    cache: State<'_, DiagnosticBundlePreviewCache>,
 ) -> HostResult<DiagnosticBundleExportResult> {
-    let (preview, zip_bytes) = match cache.snapshot() {
-        Some(cached) => cached,
-        None => {
-            let runtime = main.app_handle().try_state::<AgentRuntime>();
-            let built = build_host_diagnostic_bundle(main.app_handle(), runtime.as_deref()).await?;
-            let preview = built.preview.clone();
-            let bytes = built.zip_bytes.clone();
-            cache.store(built);
-            (preview, bytes)
-        }
-    };
-
+    let suggested = suggested_bundle_file_name(main.app_handle());
     let target_path = pick_save_file_path(
         &main,
-        &preview.suggested_file_name,
+        &suggested,
         "ZIP Archive",
         &["zip"],
         stage::DIAGNOSTICS,
@@ -58,48 +32,31 @@ pub async fn shell_export_diagnostic_bundle(
             saved: false,
             file_path: None,
             bytes_written: 0,
-            truncated: preview.truncated,
-            included_events: preview.included_events,
-            omitted_events: preview.omitted_events,
+            truncated: false,
+            included_events: 0,
+            omitted_events: 0,
         });
     };
 
-    let bytes_written = zip_bytes.len() as u64;
-    let write_target = target_path.clone();
-    tokio::task::spawn_blocking(move || write_zip_atomically(&write_target, &zip_bytes))
-        .await
-        .map_err(|_| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::DiagnosticBundleFailed,
-                stage::DIAGNOSTICS,
-                "诊断包写入任务异常中止",
-                "无法保存诊断包",
-            )
-        })?
-        .map_err(|_| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::DiagnosticBundleFailed,
-                stage::DIAGNOSTICS,
-                "无法将诊断包写入目标路径",
-                "无法将诊断包写入所选位置，请检查目录写入权限后重试",
-            )
-        })?;
+    let runtime = main.app_handle().try_state::<AgentRuntime>();
+    let summary =
+        export_host_diagnostic_bundle(main.app_handle(), runtime.as_deref(), target_path.clone())
+            .await?;
 
-    cache.clear();
+    let _ = main.app_handle().opener().reveal_item_in_dir(&target_path);
     diagnostics::info(stage::DIAGNOSTICS, "已离线导出脱敏诊断包");
     Ok(DiagnosticBundleExportResult {
         saved: true,
         file_path: Some(target_path.to_string_lossy().into_owned()),
-        bytes_written,
-        truncated: preview.truncated,
-        included_events: preview.included_events,
-        omitted_events: preview.omitted_events,
+        bytes_written: summary.bytes_written,
+        truncated: summary.truncated,
+        included_events: summary.included_events,
+        omitted_events: summary.omitted_events,
     })
 }
 
 crate::define_command_fragment!(
     pub(crate) const COMMAND_FRAGMENT => [
-        shell_preview_diagnostic_bundle,
         shell_export_diagnostic_bundle,
     ]
 );

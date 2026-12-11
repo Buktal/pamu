@@ -974,26 +974,30 @@ async fn diagnostics_concurrency_cap_conflict_governance_and_redacted_bundle() {
     // 4. Redacted diagnostic bundle packages `external_mcp.redacted.json` with zero secret leakage.
     let mcp_snaps = runtime.external_mcp_router().diagnostic_snapshots().await;
     assert!(mcp_snaps.iter().any(|s| s.server_id == "crash-stderr"));
-    let built = DiagnosticBundleBuilder::build(DiagnosticBundleInput {
-        app_version: "0.1.0".into(),
-        run_id: "mcp-diag-run".into(),
-        os: "windows".into(),
-        arch: "x86_64".into(),
-        packaging: "dev".into(),
-        generated_at_ms: 1_765_000_000_000,
-        home_dir: None,
-        log_dir: None,
-        log_failure_id: None,
-        workspace_roots: Vec::new(),
-        known_secrets: vec![UPSTREAM_SECRET_VALUE.into()],
-        settings: DiagnosticSettingsSnapshot::default(),
-        providers: Vec::new(),
-        external_mcp_servers: mcp_snaps,
-        max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
-    })
+    let mut zip_buf = std::io::Cursor::new(Vec::new());
+    DiagnosticBundleBuilder::write_to(
+        DiagnosticBundleInput {
+            app_version: "0.1.0".into(),
+            run_id: "mcp-diag-run".into(),
+            os: "windows".into(),
+            arch: "x86_64".into(),
+            packaging: "dev".into(),
+            generated_at_ms: 1_765_000_000_000,
+            home_dir: None,
+            log_dir: None,
+            log_failure_id: None,
+            workspace_roots: Vec::new(),
+            known_secrets: vec![UPSTREAM_SECRET_VALUE.into()],
+            settings: DiagnosticSettingsSnapshot::default(),
+            providers: Vec::new(),
+            external_mcp_servers: mcp_snaps,
+            max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
+        },
+        &mut zip_buf,
+    )
     .unwrap();
 
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&built.zip_bytes)).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_buf.into_inner())).unwrap();
     let mut mcp_json = String::new();
     archive
         .by_name("external_mcp.redacted.json")

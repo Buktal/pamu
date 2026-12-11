@@ -50,7 +50,6 @@ export const {
   revealWorkspacePath,
   getHostInfo,
   openLocalLogDir,
-  previewDiagnosticBundle,
   exportDiagnosticBundle,
   getUpdateState,
   checkForUpdates,

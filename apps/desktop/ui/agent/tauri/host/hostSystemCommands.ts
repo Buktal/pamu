@@ -1,14 +1,10 @@
 /**
  * Host system command shard of the Tauri desktop adapter host side.
  * Maps host information, the OS hand-off for documentation links, external URLs, workspace paths,
- * and the log directory, plus the offline diagnostic bundle preview and export onto their Rust IPC
+ * and the log directory, plus direct streaming diagnostic bundle export onto their Rust IPC
  * commands through the injectable `TauriBridge`.
  */
-import type {
-  DiagnosticBundleExportResult,
-  DiagnosticBundlePreview,
-  HostInfo,
-} from "@pamu/contracts";
+import type { DiagnosticBundleExportResult, HostInfo } from "@pamu/contracts";
 import type { ShellTransport } from "../../transport";
 import { createBridgeInvoker, type TauriBridge } from "../bridge";
 
@@ -21,7 +17,6 @@ export type HostSystemCommands = Pick<
   | "revealWorkspacePath"
   | "getHostInfo"
   | "openLocalLogDir"
-  | "previewDiagnosticBundle"
   | "exportDiagnosticBundle"
 >;
 
@@ -62,10 +57,7 @@ export function createHostSystemCommands(
     openLocalLogDir: async () => {
       await invoke("shell_open_log_dir");
     },
-    // Generates a redacted offline diagnostic bundle preview without writing any user-facing export file.
-    previewDiagnosticBundle: () =>
-      invoke<DiagnosticBundlePreview>("shell_preview_diagnostic_bundle"),
-    // Opens a native save dialog on the host and atomically writes the redacted diagnostic `.zip` offline.
+    // Opens a native save dialog on the host, streams the redacted diagnostic `.zip` offline, and reveals it.
     exportDiagnosticBundle: () =>
       invoke<DiagnosticBundleExportResult>("shell_export_diagnostic_bundle"),
   };

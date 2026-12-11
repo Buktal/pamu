@@ -868,25 +868,29 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
     );
 
     let mcp_snapshots = runtime.external_mcp_router().diagnostic_snapshots().await;
-    let built = DiagnosticBundleBuilder::build(DiagnosticBundleInput {
-        app_version: "0.1.0".into(),
-        run_id: "ext-acceptance-run".into(),
-        os: std::env::consts::OS.into(),
-        arch: std::env::consts::ARCH.into(),
-        packaging: "dev".into(),
-        generated_at_ms: 1_765_000_000_000,
-        home_dir: None,
-        log_dir: None,
-        log_failure_id: None,
-        workspace_roots: vec![repo_dir.clone()],
-        known_secrets: vec![secret_env_val.into()],
-        settings: DiagnosticSettingsSnapshot::default(),
-        providers: Vec::new(),
-        external_mcp_servers: mcp_snapshots,
-        max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
-    })
+    let mut zip_buf = std::io::Cursor::new(Vec::new());
+    DiagnosticBundleBuilder::write_to(
+        DiagnosticBundleInput {
+            app_version: "0.1.0".into(),
+            run_id: "ext-acceptance-run".into(),
+            os: std::env::consts::OS.into(),
+            arch: std::env::consts::ARCH.into(),
+            packaging: "dev".into(),
+            generated_at_ms: 1_765_000_000_000,
+            home_dir: None,
+            log_dir: None,
+            log_failure_id: None,
+            workspace_roots: vec![repo_dir.clone()],
+            known_secrets: vec![secret_env_val.into()],
+            settings: DiagnosticSettingsSnapshot::default(),
+            providers: Vec::new(),
+            external_mcp_servers: mcp_snapshots,
+            max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
+        },
+        &mut zip_buf,
+    )
     .unwrap();
-    let bundle_entries = unzip_all(&built.zip_bytes);
+    let bundle_entries = unzip_all(&zip_buf.into_inner());
     assert!(bundle_entries.contains_key("external_mcp.redacted.json"));
     let combined: String = bundle_entries
         .values()

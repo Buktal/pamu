@@ -305,35 +305,6 @@ describe("component click-to-URL Report Issue wiring", () => {
     clickByTestId(
       createElement(DiagnosticBundleDialogBody, {
         state: {
-          loading: false,
-          loadError: null,
-          activeExcerptPath: null,
-          preview: {
-            schemaVersion: 1,
-            generatedAtMs: 0,
-            appVersion: "0.1.0",
-            runId: "run-1",
-            suggestedFileName: "diag.zip",
-            maxBytes: 10_485_760,
-            totalCompressedBytes: 512,
-            totalUncompressedBytes: 1024,
-            truncated: false,
-            includedEvents: 1,
-            omittedEvents: 0,
-            includedErrorWarnEvents: 0,
-            omittedErrorWarnEvents: 0,
-            includedTimeRange: null,
-            files: [],
-            excludedStores: ["secrets/"],
-            redactionSummary: {
-              secretReplacements: 0,
-              homePathReplacements: 0,
-              workspacePathReplacements: 0,
-              sensitiveFieldReplacements: 0,
-              rules: [],
-            },
-            excerpts: [],
-          },
           exportPhase: {
             kind: "saved",
             result: {
@@ -346,8 +317,6 @@ describe("component click-to-URL Report Issue wiring", () => {
             },
           },
         },
-        onRefresh: () => {},
-        onSelectExcerpt: () => {},
         onReportIssue: bodyOnReportIssue,
       }),
       "diagnostic-bundle-report-issue-button",

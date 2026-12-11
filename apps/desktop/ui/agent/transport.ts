@@ -39,7 +39,6 @@ import type {
   DesktopUpdateInstallOutcome,
   DesktopUpdateState,
   DiagnosticBundleExportResult,
-  DiagnosticBundlePreview,
   ExternalMcpServerConfig,
   ForkThreadRequest,
   ForkThreadResult,
@@ -552,7 +551,6 @@ export interface ShellTransport {
   }): Promise<void>;
   getHostInfo(): Promise<HostInfo>;
   openLocalLogDir(): Promise<void>;
-  previewDiagnosticBundle(): Promise<DiagnosticBundlePreview>;
   exportDiagnosticBundle(): Promise<DiagnosticBundleExportResult>;
   getUpdateState(): Promise<DesktopUpdateState>;
   checkForUpdates(): Promise<DesktopUpdateState>;

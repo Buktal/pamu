@@ -47,8 +47,6 @@ pub fn run() {
         .manage(providers::antigravity_auth::AntigravityAuthManager::default())
         .manage(providers::installer::InstallerManager::default())
         .manage(providers::marketplace::MarketplaceManager::default())
-        .manage(diagnostics_bundle::DiagnosticBundlePreviewCache::default())
-        .manage(diagnostics_bundle::ProviderProbeSummaryCache::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             lifecycle::startup::activate(app)
         }))

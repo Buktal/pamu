@@ -8,10 +8,7 @@ use pamu_agent_runtime::{
 };
 use tauri::State;
 
-use crate::{
-    commands::{HostCommandError, HostResult, MainWindow},
-    diagnostics_bundle::ProviderProbeSummaryCache,
-};
+use crate::commands::{HostCommandError, HostResult, MainWindow};
 
 /// Lists all built-in provider descriptors exposed by `AgentRuntime`.
 #[tauri::command]
@@ -40,15 +37,12 @@ pub async fn agent_probe(
 pub async fn agent_probe_instance(
     _main: MainWindow,
     runtime: State<'_, AgentRuntime>,
-    probe_cache: State<'_, ProviderProbeSummaryCache>,
     instance_id: String,
 ) -> HostResult<ProviderStatus> {
-    let status = runtime
+    runtime
         .probe_instance(&instance_id)
         .await
-        .map_err(HostCommandError::from)?;
-    probe_cache.record(&instance_id, &status);
-    Ok(status)
+        .map_err(HostCommandError::from)
 }
 
 /// Returns the cached or freshly probed model and native slash-command catalog for one provider + workspace.

@@ -1,40 +1,53 @@
-//! Host-independent offline diagnostic bundle generator (`<= 10 MiB` strict `.zip` cap).
-//! Assembles whitelisted metadata and redacted local logs, prioritizing `ERROR`/`WARN` records
-//! before newest `INFO` records when over budget, and produces bounded preview excerpts.
+//! Host-independent streaming offline diagnostic bundle generator (`<= 10 MiB` strict `.zip` cap).
+//! Streams whitelisted metadata and redacted local logs directly to disk or any seekable writer,
+//! trimming older logs chronologically when over budget and recording truncation in `manifest.json`.
 
 mod logs;
 pub mod model;
 mod redaction;
 
 use std::{
-    collections::BTreeMap,
-    io::{Cursor, Read, Write},
+    collections::VecDeque,
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
-use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter, write::SimpleFileOptions};
+use uuid::Uuid;
+use zip::{CompressionMethod, DateTime, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
+    fs_atomic::rename_with_retry,
     redaction::{REDACTED_MARKER, is_sensitive_key},
     support::format_utc_compact_timestamp,
-    turn::terminal::truncate_utf8_head,
 };
 
 use self::{
-    logs::{LogPriority, RedactedLogRecord, collect_redacted_log_records},
+    logs::{
+        MAX_SINGLE_LOG_READ_BYTES, WhitelistedLogFile, count_non_empty_lines,
+        list_whitelisted_log_files_newest_first, redact_log_line,
+    },
     redaction::{BundleRedactor, RedactionCounters},
 };
 
 pub use self::model::{
-    BuiltDiagnosticBundle, DIAGNOSTIC_BUNDLE_EXCLUDED_STORES, DIAGNOSTIC_BUNDLE_MAX_BYTES,
-    DIAGNOSTIC_BUNDLE_PREVIEW_MAX_EXCERPT_BYTES, DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
-    DiagnosticBundleError, DiagnosticBundleExportResult, DiagnosticBundleFileEntry,
-    DiagnosticBundleFileExcerpt, DiagnosticBundleInput, DiagnosticBundleManifest,
-    DiagnosticBundlePreview, DiagnosticBundleRedactionSummary, DiagnosticBundleTimeRange,
-    DiagnosticEnvironmentReport, DiagnosticProviderEnvSnapshot, DiagnosticProviderProbeSummary,
-    DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
+    DIAGNOSTIC_BUNDLE_EXCLUDED_STORES, DIAGNOSTIC_BUNDLE_MAX_BYTES,
+    DIAGNOSTIC_BUNDLE_SCHEMA_VERSION, DiagnosticBundleError, DiagnosticBundleExportResult,
+    DiagnosticBundleInput, DiagnosticBundleManifest, DiagnosticBundleRedactionSummary,
+    DiagnosticBundleTimeRange, DiagnosticBundleWriteSummary, DiagnosticEnvironmentReport,
+    DiagnosticProviderEnvSnapshot, DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
 };
 
-/// Static base JSON payloads packaged alongside `manifest.json` and `logs/*.jsonl`.
+// Conservative byte reserve for the trailing `manifest.json` entry plus EOCD record.
+const MANIFEST_BASE_RESERVE_BYTES: u64 = 1024;
+// Conservative per-entry reserve for ZIP local/central-directory headers and `manifest.json` filename listing.
+const PER_ENTRY_OVERHEAD_BYTES: u64 = 128;
+
+/// Static base JSON payloads packaged alongside `logs/*.jsonl` and `manifest.json`.
 struct StaticPayloads {
     environment_json: String,
     settings_json: String,
@@ -42,35 +55,140 @@ struct StaticPayloads {
     external_mcp_json: String,
 }
 
-/// Statistics computed for one candidate subset of diagnostic log records.
-struct SelectionStats {
+/// Running counts and timestamp bounds collected while streaming log files into the archive.
+#[derive(Default)]
+struct StreamStats {
     truncated: bool,
     included_events: u64,
     omitted_events: u64,
-    included_error_warn: u64,
-    included_info: u64,
-    omitted_error_warn: u64,
-    omitted_info: u64,
-    time_range: Option<DiagnosticBundleTimeRange>,
+    uncompressed_log_bytes: u64,
+    min_ts: Option<u64>,
+    max_ts: Option<u64>,
+    included_log_files: Vec<String>,
 }
 
-/// Shared immutable inputs bundled during size-budgeted `.zip` packing.
-struct PackContext<'a> {
-    input: &'a DiagnosticBundleInput,
-    static_payloads: &'a StaticPayloads,
-    all_records: &'a [RedactedLogRecord],
-    redaction_summary: &'a DiagnosticBundleRedactionSummary,
-    max_bytes: u64,
+impl StreamStats {
+    /// Updates included event counters and timestamp bounds for one written log line.
+    fn record_included(&mut self, bytes_len: usize, timestamp_ms: Option<u64>) {
+        self.included_events = self.included_events.saturating_add(1);
+        self.uncompressed_log_bytes = self
+            .uncompressed_log_bytes
+            .saturating_add((bytes_len + 1) as u64);
+        if let Some(ts) = timestamp_ms {
+            self.min_ts = Some(self.min_ts.map_or(ts, |curr| curr.min(ts)));
+            self.max_ts = Some(self.max_ts.map_or(ts, |curr| curr.max(ts)));
+        }
+    }
+
+    /// Converts tracked timestamps into an optional manifest time range.
+    fn time_range(&self) -> Option<DiagnosticBundleTimeRange> {
+        self.min_ts
+            .zip(self.max_ts)
+            .map(|(start_ms, end_ms)| DiagnosticBundleTimeRange { start_ms, end_ms })
+    }
 }
 
-/// Stateless builder assembling strict-whitelist, redacted, `<= 10 MiB` diagnostic `.zip` bundles.
+/// Thin `Write + Seek` wrapper tracking the exact end-of-stream byte length written to the `.zip`.
+struct CountingWriter<W> {
+    inner: W,
+    position: u64,
+    written: Arc<AtomicU64>,
+}
+
+impl<W> CountingWriter<W> {
+    /// Wraps `inner` starting at byte offset zero and returns a shared byte-length counter.
+    fn new(inner: W) -> (Self, Arc<AtomicU64>) {
+        let written = Arc::new(AtomicU64::new(0));
+        (
+            Self {
+                inner,
+                position: 0,
+                written: Arc::clone(&written),
+            },
+            written,
+        )
+    }
+
+    /// Updates the monotonic high-water byte length observed across writes and seeks.
+    fn record_position(&self, pos: u64) {
+        self.written.fetch_max(pos, Ordering::Relaxed);
+    }
+}
+
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.position = self.position.saturating_add(written as u64);
+        self.record_position(self.position);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+impl<W: Seek> Seek for CountingWriter<W> {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        let next = self.inner.seek(pos)?;
+        self.position = next;
+        self.record_position(next);
+        Ok(next)
+    }
+}
+
+/// Stateless builder streaming strict-whitelist, redacted, `<= 10 MiB` diagnostic `.zip` bundles.
 pub struct DiagnosticBundleBuilder;
 
 impl DiagnosticBundleBuilder {
-    /// Builds a redacted `.zip` archive in memory together with its pre-export preview summary.
-    pub fn build(
+    /// Streams a redacted `.zip` bundle into a sibling temporary file, syncs it, and atomically replaces `target_path`.
+    pub fn write_to_file(
+        input: DiagnosticBundleInput,
+        target_path: &Path,
+    ) -> Result<DiagnosticBundleWriteSummary, DiagnosticBundleError> {
+        let parent = target_path
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let temp_path = parent.join(format!(".pamu-diag-{}.tmp", Uuid::new_v4().simple()));
+
+        let write_result = (|| -> Result<DiagnosticBundleWriteSummary, DiagnosticBundleError> {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)?;
+            let mut buffered = BufWriter::new(file);
+            let summary = Self::write_to(input, &mut buffered)?;
+            buffered.flush()?;
+            buffered
+                .into_inner()
+                .map_err(|err| err.into_error())?
+                .sync_all()?;
+            Ok(summary)
+        })();
+
+        let summary = match write_result {
+            Ok(summary) => summary,
+            Err(error) => {
+                let _ = fs::remove_file(&temp_path);
+                return Err(error);
+            }
+        };
+
+        if let Err(error) = rename_with_retry(&temp_path, target_path) {
+            let _ = fs::remove_file(&temp_path);
+            return Err(DiagnosticBundleError::Io(error));
+        }
+
+        Ok(summary)
+    }
+
+    /// Streams a redacted `.zip` archive directly into `sink`, enforcing `max_bytes` strictly.
+    pub fn write_to<W: Write + Seek>(
         mut input: DiagnosticBundleInput,
-    ) -> Result<BuiltDiagnosticBundle, DiagnosticBundleError> {
+        sink: W,
+    ) -> Result<DiagnosticBundleWriteSummary, DiagnosticBundleError> {
         let max_bytes = if input.max_bytes == 0 {
             DIAGNOSTIC_BUNDLE_MAX_BYTES
         } else {
@@ -83,30 +201,294 @@ impl DiagnosticBundleBuilder {
             &input.workspace_roots,
         );
         let mut counters = RedactionCounters::default();
-
         let static_payloads = build_static_payloads(&input, &redactor, &mut counters)?;
-        let all_records = input
+        let log_files = input
             .log_dir
             .as_deref()
-            .map(|dir| collect_redacted_log_records(dir, &redactor, &mut counters))
+            .map(list_whitelisted_log_files_newest_first)
             .unwrap_or_default();
-        let redaction_summary = counters.into_summary();
 
-        let ctx = PackContext {
-            input: &input,
-            static_payloads: &static_payloads,
-            all_records: &all_records,
-            redaction_summary: &redaction_summary,
+        let options = zip_entry_options();
+        let (counting, written_counter) = CountingWriter::new(sink);
+        let mut writer = ZipWriter::new(counting);
+        write_static_entries(&mut writer, &static_payloads, options)?;
+
+        let mut stats = StreamStats::default();
+        let total_entries_cap = 5 + log_files.len();
+        let tail_reserve =
+            MANIFEST_BASE_RESERVE_BYTES + (total_entries_cap as u64) * PER_ENTRY_OVERHEAD_BYTES;
+
+        stream_log_files(
+            &mut writer,
+            &written_counter,
+            &log_files,
+            &redactor,
+            &mut counters,
+            &mut stats,
             max_bytes,
-        };
-        let (zip_bytes, stats) = pack_under_budget(&ctx)?;
-        let preview = build_preview(&input, &zip_bytes, &stats, &redaction_summary, max_bytes)?;
+            tail_reserve,
+            options,
+        )?;
 
-        Ok(BuiltDiagnosticBundle { preview, zip_bytes })
+        let manifest = build_manifest(&input, &static_payloads, &stats, counters, max_bytes);
+        let manifest_json = serde_json::to_string_pretty(&manifest)?;
+        write_zip_entry(
+            &mut writer,
+            "manifest.json",
+            manifest_json.as_bytes(),
+            options,
+        )?;
+
+        let mut counting = writer.finish()?;
+        counting.flush()?;
+        let bytes_written = written_counter.load(Ordering::Relaxed);
+        if bytes_written > max_bytes {
+            return Err(DiagnosticBundleError::BudgetTooSmall);
+        }
+
+        Ok(DiagnosticBundleWriteSummary {
+            bytes_written,
+            truncated: stats.truncated,
+            included_events: stats.included_events,
+            omitted_events: stats.omitted_events,
+        })
     }
 }
 
-/// Constructs redacted JSON documents for `environment.json`, `settings.redacted.json`, and `providers.redacted.json`.
+/// Returns deterministic ZIP entry options shared across metadata and log entries.
+fn zip_entry_options() -> SimpleFileOptions {
+    SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .compression_level(Some(1))
+        .last_modified_time(DateTime::default())
+}
+
+/// Writes the four whitelisted static metadata JSON entries into `writer`.
+fn write_static_entries<W: Write + Seek>(
+    writer: &mut ZipWriter<CountingWriter<W>>,
+    static_payloads: &StaticPayloads,
+    options: SimpleFileOptions,
+) -> Result<(), DiagnosticBundleError> {
+    write_zip_entry(
+        writer,
+        "environment.json",
+        static_payloads.environment_json.as_bytes(),
+        options,
+    )?;
+    write_zip_entry(
+        writer,
+        "settings.redacted.json",
+        static_payloads.settings_json.as_bytes(),
+        options,
+    )?;
+    write_zip_entry(
+        writer,
+        "providers.redacted.json",
+        static_payloads.providers_json.as_bytes(),
+        options,
+    )?;
+    write_zip_entry(
+        writer,
+        "external_mcp.redacted.json",
+        static_payloads.external_mcp_json.as_bytes(),
+        options,
+    )?;
+    Ok(())
+}
+
+/// Streams newest log files first within the remaining ZIP byte budget, dropping oldest lines/files on overflow.
+#[allow(clippy::too_many_arguments)]
+fn stream_log_files<W: Write + Seek>(
+    writer: &mut ZipWriter<CountingWriter<W>>,
+    written_counter: &AtomicU64,
+    log_files: &[WhitelistedLogFile],
+    redactor: &BundleRedactor,
+    counters: &mut RedactionCounters,
+    stats: &mut StreamStats,
+    max_bytes: u64,
+    tail_reserve: u64,
+    options: SimpleFileOptions,
+) -> Result<(), DiagnosticBundleError> {
+    for log_file in log_files {
+        writer.flush()?;
+        let current_written = written_counter.load(Ordering::Relaxed);
+        let entry_overhead = 64 + log_file.archive_path.len() as u64;
+        let remaining = max_bytes.saturating_sub(current_written.saturating_add(tail_reserve));
+        let safe_cap = remaining.saturating_sub(remaining / 1000 + entry_overhead);
+
+        if stats.truncated || safe_cap == 0 {
+            let skipped = count_non_empty_lines(&log_file.path);
+            if skipped > 0 {
+                stats.truncated = true;
+                stats.omitted_events = stats.omitted_events.saturating_add(skipped);
+            }
+            continue;
+        }
+
+        if log_file.raw_bytes <= safe_cap {
+            stream_whole_log_file(
+                writer, log_file, redactor, counters, stats, safe_cap, options,
+            )?;
+        } else {
+            stream_tail_log_file(
+                writer, log_file, redactor, counters, stats, safe_cap, options,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Streams a log file whose raw size already fits within `safe_cap` directly line-by-line into `writer`.
+fn stream_whole_log_file<W: Write + Seek>(
+    writer: &mut ZipWriter<CountingWriter<W>>,
+    log_file: &WhitelistedLogFile,
+    redactor: &BundleRedactor,
+    counters: &mut RedactionCounters,
+    stats: &mut StreamStats,
+    safe_cap: u64,
+    options: SimpleFileOptions,
+) -> Result<(), DiagnosticBundleError> {
+    let Ok(file) = File::open(&log_file.path) else {
+        return Ok(());
+    };
+    let reader = BufReader::new(file.take(MAX_SINGLE_LOG_READ_BYTES));
+    let mut started = false;
+    let mut written_raw = 0u64;
+
+    for line_result in reader.lines() {
+        let Ok(raw_line) = line_result else {
+            break;
+        };
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (redacted_line, timestamp_ms) = redact_log_line(trimmed, redactor, counters);
+        let line_bytes = (redacted_line.len() + 1) as u64;
+        if written_raw.saturating_add(line_bytes) > safe_cap {
+            stats.truncated = true;
+            stats.omitted_events = stats.omitted_events.saturating_add(1);
+            continue;
+        }
+        if !started {
+            writer.start_file(&log_file.archive_path, options)?;
+            stats.included_log_files.push(log_file.archive_path.clone());
+            started = true;
+        }
+        writer.write_all(redacted_line.as_bytes())?;
+        writer.write_all(b"\n")?;
+        written_raw = written_raw.saturating_add(line_bytes);
+        stats.record_included(redacted_line.len(), timestamp_ms);
+    }
+    Ok(())
+}
+
+/// Streams only the newest trailing lines of an oversized log file within `safe_cap`, dropping oldest lines first.
+fn stream_tail_log_file<W: Write + Seek>(
+    writer: &mut ZipWriter<CountingWriter<W>>,
+    log_file: &WhitelistedLogFile,
+    redactor: &BundleRedactor,
+    counters: &mut RedactionCounters,
+    stats: &mut StreamStats,
+    safe_cap: u64,
+    options: SimpleFileOptions,
+) -> Result<(), DiagnosticBundleError> {
+    let Ok(file) = File::open(&log_file.path) else {
+        return Ok(());
+    };
+    let reader = BufReader::new(file.take(MAX_SINGLE_LOG_READ_BYTES));
+    let mut kept: VecDeque<(String, Option<u64>)> = VecDeque::new();
+    let mut kept_bytes = 0u64;
+
+    for line_result in reader.lines() {
+        let Ok(raw_line) = line_result else {
+            break;
+        };
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let (redacted_line, timestamp_ms) = redact_log_line(trimmed, redactor, counters);
+        let line_bytes = (redacted_line.len() + 1) as u64;
+        if line_bytes > safe_cap {
+            // Drop everything queued before an individually oversized line and omit the line itself.
+            stats.truncated = true;
+            stats.omitted_events = stats.omitted_events.saturating_add(kept.len() as u64 + 1);
+            kept.clear();
+            kept_bytes = 0;
+            continue;
+        }
+        while kept_bytes.saturating_add(line_bytes) > safe_cap {
+            if let Some((dropped, _)) = kept.pop_front() {
+                kept_bytes = kept_bytes.saturating_sub((dropped.len() + 1) as u64);
+                stats.truncated = true;
+                stats.omitted_events = stats.omitted_events.saturating_add(1);
+            } else {
+                break;
+            }
+        }
+        kept_bytes = kept_bytes.saturating_add(line_bytes);
+        kept.push_back((redacted_line, timestamp_ms));
+    }
+
+    if !kept.is_empty() {
+        writer.start_file(&log_file.archive_path, options)?;
+        stats.included_log_files.push(log_file.archive_path.clone());
+        for (line, timestamp_ms) in kept {
+            writer.write_all(line.as_bytes())?;
+            writer.write_all(b"\n")?;
+            stats.record_included(line.len(), timestamp_ms);
+        }
+    }
+    Ok(())
+}
+
+/// Builds the final `manifest.json` structure summarizing included files, redaction totals, and truncation.
+fn build_manifest(
+    input: &DiagnosticBundleInput,
+    static_payloads: &StaticPayloads,
+    stats: &StreamStats,
+    counters: RedactionCounters,
+    max_bytes: u64,
+) -> DiagnosticBundleManifest {
+    let mut files = vec![
+        "manifest.json".to_string(),
+        "environment.json".to_string(),
+        "settings.redacted.json".to_string(),
+        "providers.redacted.json".to_string(),
+        "external_mcp.redacted.json".to_string(),
+    ];
+    let mut log_paths = stats.included_log_files.clone();
+    log_paths.sort();
+    files.extend(log_paths);
+
+    let total_uncompressed_bytes = static_payloads.environment_json.len() as u64
+        + static_payloads.settings_json.len() as u64
+        + static_payloads.providers_json.len() as u64
+        + static_payloads.external_mcp_json.len() as u64
+        + stats.uncompressed_log_bytes;
+
+    DiagnosticBundleManifest {
+        schema_version: DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
+        generated_at_ms: input.generated_at_ms,
+        app_version: input.app_version.clone(),
+        run_id: input.run_id.clone(),
+        max_bytes,
+        total_uncompressed_bytes,
+        truncated: stats.truncated,
+        included_events: stats.included_events,
+        omitted_events: stats.omitted_events,
+        included_time_range: stats.time_range(),
+        files,
+        excluded_stores: DIAGNOSTIC_BUNDLE_EXCLUDED_STORES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+        redaction_summary: counters.into_summary(),
+    }
+}
+
+/// Constructs redacted JSON documents for `environment.json`, `settings.redacted.json`, `providers.redacted.json`, and `external_mcp.redacted.json`.
 fn build_static_payloads(
     input: &DiagnosticBundleInput,
     redactor: &BundleRedactor,
@@ -170,7 +552,7 @@ fn build_static_payloads(
     })
 }
 
-/// Redacts all free-text paths, URLs, launch arguments, environment values, and probe summaries in one provider snapshot.
+/// Redacts all free-text paths, URLs, launch arguments, and environment values in one provider snapshot.
 fn redact_provider_snapshot(
     provider: &DiagnosticProviderSnapshot,
     redactor: &BundleRedactor,
@@ -200,14 +582,6 @@ fn redact_provider_snapshot(
         })
         .collect();
 
-    let probe_summary = DiagnosticProviderProbeSummary {
-        status: provider.probe_summary.status.clone(),
-        version: redactor.redact_optional_text(provider.probe_summary.version.as_deref(), counters),
-        auth_state: provider.probe_summary.auth_state.clone(),
-        reason: redactor.redact_optional_text(provider.probe_summary.reason.as_deref(), counters),
-        diagnostic_codes: provider.probe_summary.diagnostic_codes.clone(),
-    };
-
     DiagnosticProviderSnapshot {
         id: provider.id.clone(),
         driver: provider.driver.clone(),
@@ -230,260 +604,12 @@ fn redact_provider_snapshot(
             .collect(),
         custom_models: provider.custom_models.clone(),
         environment,
-        probe_summary,
     }
-}
-
-/// Packs the bundle within `ctx.max_bytes`, keeping all records if they fit or prioritizing `ERROR`/`WARN` + newest `INFO`.
-fn pack_under_budget(
-    ctx: &PackContext<'_>,
-) -> Result<(Vec<u8>, SelectionStats), DiagnosticBundleError> {
-    let all_indices: Vec<usize> = (0..ctx.all_records.len()).collect();
-    let full_stats = compute_selection_stats(ctx.all_records, &all_indices, false);
-    let full_zip = assemble_zip(ctx, &all_indices, &full_stats)?;
-    if full_zip.len() as u64 <= ctx.max_bytes {
-        return Ok((full_zip, full_stats));
-    }
-
-    let mut priority_indices = Vec::new();
-    let mut info_indices = Vec::new();
-    for (idx, record) in ctx.all_records.iter().enumerate() {
-        match record.priority {
-            LogPriority::ErrorOrWarn => priority_indices.push(idx),
-            LogPriority::Info => info_indices.push(idx),
-        }
-    }
-
-    let priority_only_stats = compute_selection_stats(ctx.all_records, &priority_indices, true);
-    let priority_only_zip = assemble_zip(ctx, &priority_indices, &priority_only_stats)?;
-    if priority_only_zip.len() as u64 <= ctx.max_bytes {
-        return search_largest_fitting_suffix(
-            ctx,
-            &priority_indices,
-            &info_indices,
-            priority_only_zip,
-            priority_only_stats,
-        );
-    }
-
-    let empty_stats = compute_selection_stats(ctx.all_records, &[], true);
-    let empty_zip = assemble_zip(ctx, &[], &empty_stats)?;
-    if empty_zip.len() as u64 > ctx.max_bytes {
-        return Err(DiagnosticBundleError::BudgetTooSmall);
-    }
-
-    search_largest_fitting_suffix(ctx, &[], &priority_indices, empty_zip, empty_stats)
-}
-
-/// Binary-searches the largest newest suffix of `suffix_pool` that fits alongside `base_indices` within `ctx.max_bytes`.
-fn search_largest_fitting_suffix(
-    ctx: &PackContext<'_>,
-    base_indices: &[usize],
-    suffix_pool: &[usize],
-    mut best_zip: Vec<u8>,
-    mut best_stats: SelectionStats,
-) -> Result<(Vec<u8>, SelectionStats), DiagnosticBundleError> {
-    if suffix_pool.is_empty() {
-        return Ok((best_zip, best_stats));
-    }
-
-    let mut lo: usize = 0;
-    // Exclude the full pool so truncation always omits at least one oldest record (`truncated == (omitted > 0)`).
-    let mut hi: usize = suffix_pool.len().saturating_sub(1);
-
-    while lo < hi {
-        let mid = lo + (hi - lo).div_ceil(2);
-        let tail = &suffix_pool[suffix_pool.len() - mid..];
-        let candidate_indices = if base_indices.is_empty() {
-            tail.to_vec()
-        } else {
-            merge_sorted_indices(base_indices, tail)
-        };
-        let candidate_stats = compute_selection_stats(ctx.all_records, &candidate_indices, true);
-        let candidate_zip = assemble_zip(ctx, &candidate_indices, &candidate_stats)?;
-        if candidate_zip.len() as u64 <= ctx.max_bytes {
-            best_zip = candidate_zip;
-            best_stats = candidate_stats;
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-
-    Ok((best_zip, best_stats))
-}
-
-/// Merges two ascending index slices while preserving chronological record order.
-fn merge_sorted_indices(left: &[usize], right: &[usize]) -> Vec<usize> {
-    let mut merged = Vec::with_capacity(left.len() + right.len());
-    let (mut i, mut j) = (0, 0);
-    while i < left.len() && j < right.len() {
-        if left[i] <= right[j] {
-            merged.push(left[i]);
-            i += 1;
-        } else {
-            merged.push(right[j]);
-            j += 1;
-        }
-    }
-    merged.extend_from_slice(&left[i..]);
-    merged.extend_from_slice(&right[j..]);
-    merged
-}
-
-/// Computes exact included/omitted counts and timestamp range for `selected_indices`.
-fn compute_selection_stats(
-    all_records: &[RedactedLogRecord],
-    selected_indices: &[usize],
-    truncated: bool,
-) -> SelectionStats {
-    let mut total_error_warn: u64 = 0;
-    let mut total_info: u64 = 0;
-    for record in all_records {
-        match record.priority {
-            LogPriority::ErrorOrWarn => total_error_warn += 1,
-            LogPriority::Info => total_info += 1,
-        }
-    }
-
-    let mut included_error_warn: u64 = 0;
-    let mut included_info: u64 = 0;
-    let mut min_ts: Option<u64> = None;
-    let mut max_ts: Option<u64> = None;
-
-    for &idx in selected_indices {
-        let record = &all_records[idx];
-        match record.priority {
-            LogPriority::ErrorOrWarn => included_error_warn += 1,
-            LogPriority::Info => included_info += 1,
-        }
-        if let Some(ts) = record.timestamp_ms {
-            min_ts = Some(min_ts.map_or(ts, |curr| curr.min(ts)));
-            max_ts = Some(max_ts.map_or(ts, |curr| curr.max(ts)));
-        }
-    }
-
-    let included_events = selected_indices.len() as u64;
-    let total_events = all_records.len() as u64;
-    SelectionStats {
-        truncated,
-        included_events,
-        omitted_events: total_events.saturating_sub(included_events),
-        included_error_warn,
-        included_info,
-        omitted_error_warn: total_error_warn.saturating_sub(included_error_warn),
-        omitted_info: total_info.saturating_sub(included_info),
-        time_range: min_ts
-            .zip(max_ts)
-            .map(|(start_ms, end_ms)| DiagnosticBundleTimeRange { start_ms, end_ms }),
-    }
-}
-
-/// Writes `manifest.json`, static JSON files, and selected `logs/*.jsonl` files into a deterministic `.zip`.
-fn assemble_zip(
-    ctx: &PackContext<'_>,
-    selected_indices: &[usize],
-    stats: &SelectionStats,
-) -> Result<Vec<u8>, DiagnosticBundleError> {
-    let mut log_files: BTreeMap<&str, String> = BTreeMap::new();
-    for &idx in selected_indices {
-        let record = &ctx.all_records[idx];
-        let buf = log_files.entry(&record.archive_path).or_default();
-        buf.push_str(&record.line);
-        buf.push('\n');
-    }
-
-    let mut file_names = vec![
-        "manifest.json".to_string(),
-        "environment.json".to_string(),
-        "settings.redacted.json".to_string(),
-        "providers.redacted.json".to_string(),
-        "external_mcp.redacted.json".to_string(),
-    ];
-    for name in log_files.keys() {
-        file_names.push((*name).to_string());
-    }
-
-    let content_uncompressed_bytes: u64 = ctx.static_payloads.environment_json.len() as u64
-        + ctx.static_payloads.settings_json.len() as u64
-        + ctx.static_payloads.providers_json.len() as u64
-        + ctx.static_payloads.external_mcp_json.len() as u64
-        + log_files.values().map(|s| s.len() as u64).sum::<u64>();
-
-    let manifest = DiagnosticBundleManifest {
-        schema_version: DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
-        generated_at_ms: ctx.input.generated_at_ms,
-        app_version: ctx.input.app_version.clone(),
-        run_id: ctx.input.run_id.clone(),
-        max_bytes: ctx.max_bytes,
-        total_uncompressed_bytes: content_uncompressed_bytes,
-        truncated: stats.truncated,
-        included_events: stats.included_events,
-        omitted_events: stats.omitted_events,
-        included_error_warn_events: stats.included_error_warn,
-        included_info_events: stats.included_info,
-        omitted_error_warn_events: stats.omitted_error_warn,
-        omitted_info_events: stats.omitted_info,
-        included_time_range: stats.time_range.clone(),
-        files: file_names,
-        excluded_stores: DIAGNOSTIC_BUNDLE_EXCLUDED_STORES
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
-        redaction_summary: ctx.redaction_summary.clone(),
-    };
-    let manifest_json = serde_json::to_string_pretty(&manifest)?;
-
-    let options = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Deflated)
-        .compression_level(Some(1))
-        .last_modified_time(DateTime::default());
-
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut writer = ZipWriter::new(&mut cursor);
-        write_zip_entry(
-            &mut writer,
-            "manifest.json",
-            manifest_json.as_bytes(),
-            options,
-        )?;
-        write_zip_entry(
-            &mut writer,
-            "environment.json",
-            ctx.static_payloads.environment_json.as_bytes(),
-            options,
-        )?;
-        write_zip_entry(
-            &mut writer,
-            "settings.redacted.json",
-            ctx.static_payloads.settings_json.as_bytes(),
-            options,
-        )?;
-        write_zip_entry(
-            &mut writer,
-            "providers.redacted.json",
-            ctx.static_payloads.providers_json.as_bytes(),
-            options,
-        )?;
-        write_zip_entry(
-            &mut writer,
-            "external_mcp.redacted.json",
-            ctx.static_payloads.external_mcp_json.as_bytes(),
-            options,
-        )?;
-        for (path, body) in &log_files {
-            write_zip_entry(&mut writer, path, body.as_bytes(), options)?;
-        }
-        writer.finish()?;
-    }
-
-    Ok(cursor.into_inner())
 }
 
 /// Appends one UTF-8 file entry into `writer` with deterministic options.
-fn write_zip_entry(
-    writer: &mut ZipWriter<&mut Cursor<Vec<u8>>>,
+fn write_zip_entry<W: Write + Seek>(
+    writer: &mut ZipWriter<CountingWriter<W>>,
     path: &str,
     bytes: &[u8],
     options: SimpleFileOptions,
@@ -491,74 +617,6 @@ fn write_zip_entry(
     writer.start_file(path, options)?;
     writer.write_all(bytes)?;
     Ok(())
-}
-
-/// Inspects the assembled `.zip` archive to populate exact file sizes and bounded redacted excerpts.
-fn build_preview(
-    input: &DiagnosticBundleInput,
-    zip_bytes: &[u8],
-    stats: &SelectionStats,
-    redaction_summary: &DiagnosticBundleRedactionSummary,
-    max_bytes: u64,
-) -> Result<DiagnosticBundlePreview, DiagnosticBundleError> {
-    let mut archive = ZipArchive::new(Cursor::new(zip_bytes))?;
-    let mut files = Vec::with_capacity(archive.len());
-    let mut excerpts = Vec::with_capacity(archive.len());
-    let mut total_uncompressed_bytes: u64 = 0;
-
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index)?;
-        let path = entry.name()?.into_owned();
-        let uncompressed_bytes = entry.size();
-        let compressed_bytes = entry.compressed_size();
-        total_uncompressed_bytes = total_uncompressed_bytes.saturating_add(uncompressed_bytes);
-
-        files.push(DiagnosticBundleFileEntry {
-            path: path.clone(),
-            uncompressed_bytes,
-            compressed_bytes,
-        });
-
-        let mut buf = Vec::new();
-        entry
-            .by_ref()
-            .take((DIAGNOSTIC_BUNDLE_PREVIEW_MAX_EXCERPT_BYTES + 1) as u64)
-            .read_to_end(&mut buf)?;
-        let raw_text = String::from_utf8_lossy(&buf);
-        let (excerpt_text, truncated) =
-            truncate_utf8_head(&raw_text, DIAGNOSTIC_BUNDLE_PREVIEW_MAX_EXCERPT_BYTES);
-        excerpts.push(DiagnosticBundleFileExcerpt {
-            path,
-            content: excerpt_text,
-            truncated: truncated
-                || uncompressed_bytes > DIAGNOSTIC_BUNDLE_PREVIEW_MAX_EXCERPT_BYTES as u64,
-            total_bytes: uncompressed_bytes,
-        });
-    }
-
-    Ok(DiagnosticBundlePreview {
-        schema_version: DIAGNOSTIC_BUNDLE_SCHEMA_VERSION,
-        generated_at_ms: input.generated_at_ms,
-        app_version: input.app_version.clone(),
-        run_id: input.run_id.clone(),
-        suggested_file_name: format_suggested_file_name(&input.app_version, input.generated_at_ms),
-        max_bytes,
-        total_compressed_bytes: zip_bytes.len() as u64,
-        total_uncompressed_bytes,
-        truncated: stats.truncated,
-        included_events: stats.included_events,
-        omitted_events: stats.omitted_events,
-        included_error_warn_events: stats.included_error_warn,
-        omitted_error_warn_events: stats.omitted_error_warn,
-        included_time_range: stats.time_range.clone(),
-        files,
-        excluded_stores: DIAGNOSTIC_BUNDLE_EXCLUDED_STORES
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect(),
-        redaction_summary: redaction_summary.clone(),
-        excerpts,
-    })
 }
 
 /// Formats `pamu-diagnostics-v<version>-<YYYYMMDD-HHMMSSZ>.zip` using shared UTC calendar formatting.

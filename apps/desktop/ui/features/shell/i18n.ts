@@ -129,47 +129,32 @@ export const shellLocale = defineLocaleBundle({
     diagnostics: {
       dialogTitle: "导出离线诊断包",
       dialogDescription:
-        "在本地生成脱敏后的排障压缩包（≤ 10 MiB），绝不联网上传。请先核对文件清单与脱敏预览，确认后再保存。",
-      refreshPreview: "刷新诊断包预览",
-      loadingPreview: "正在收集并脱敏本地诊断信息…",
-      previewFailedTitle: "无法生成诊断包预览",
-      previewFailedFallback: "读取本地诊断信息失败，请重试。",
-      retryPreview: "重新生成预览",
+        "在本地流式生成脱敏排障压缩包（≤ 10 MiB），绝不联网上传。导出完成后将在系统文件管理器中定位归档供您核验。",
       privacyTitle: "隐私与脱敏保障",
       offlineOnlyBadge: "纯离线本地保存",
       guaranteeSecrets:
-        "已自动清理凭据存储真实值、Bearer / JWT / API Key、URL 密码及敏感配置键（仅保留 max_tokens 等诊断计数）。",
+        "自动清理凭据存储真实值、Bearer / JWT / API Key、URL 密码及敏感配置键（保留 max_tokens 等安全计数）。",
       guaranteePaths:
-        "已将用户主目录替换为 ~，并将已登记工作区路径替换为 <workspace-N>。",
-      guaranteeExcludedStores: "以下敏感数据已硬排除，绝不收录：{{stores}}。",
-      redactionTotalBadge: "已脱敏 {{count}} 处",
-      redactionBreakdown:
-        "凭据与敏感字段 {{secrets}} 处 · 主目录路径 {{home}} 处 · 工作区路径 {{workspaces}} 处",
-      summaryHeading: "归档体积与事件范围",
-      sizeVsLimit: "{{compressed}} / 上限 {{limit}}",
-      eventsIncluded:
-        "已纳入 {{included}} 条日志事件（其中 ERROR/WARN {{priority}} 条）",
-      timeRangeLabel: "时间范围：{{range}}",
-      truncatedTitle: "已达到 10 MiB 上限，启用优先级裁剪",
+        "将用户主目录归一为 ~，将已登记工作区路径归一为 <workspace-N>。",
+      guaranteeSizeLimit:
+        "归档严格限制在 {{limit}} 以内，超限时按时间顺序截断较旧日志并在 manifest.json 标注。",
+      includedListTitle: "包含文件（严格白名单）",
+      guaranteeExcludedStores: "硬排除且绝不收录：{{stores}}。",
+      truncatedTitle: "已达到 10 MiB 上限，已截断较旧日志",
       truncatedDescription:
-        "已优先保留全部 {{priority}} 条 ERROR/WARN 摘要并按最新优先填充剩余配额，共省略 {{omitted}} 条较旧事件，确保最终归档不超过 {{limit}}。",
-      manifestFilesTitle: "归档文件清单（严格白名单）",
-      fileCount: "共 {{count}} 个文件",
-      excerptPreviewTitle: "脱敏内容预览",
-      excerptTabsLabel: "诊断包文件预览标签",
-      excerptTruncatedHint: "预览仅展示前段（完整文件大小 {{total}}）",
-      exportSavedTitle: "诊断包已离线保存",
+        "已按时间顺序省略 {{omitted}} 条较旧日志事件，确保归档不超过 {{limit}}（详见 manifest.json）。",
+      exportSavedTitle: "诊断包已离线保存并定位",
       exportSavedDetail: "{{path}}（{{size}}）",
       exportSavedGeneric: "已写入本地 .zip 归档（{{size}}）。",
       exportSavedAttachHint:
-        "提交问题前请先核对脱敏预览，并将已保存的 .zip 文件拖入 GitHub Issue 附件框。",
+        "可在系统文件管理器中解压核验内容，再将 .zip 文件拖入 GitHub Issue 附件框。",
       reportIssueOnGitHub: "前往 GitHub 反馈问题",
       exportCancelledNotice: "已取消保存，未写入任何文件。",
       exportFailedTitle: "保存诊断包失败",
       exportFailedFallback: "写入目标位置失败，请检查目录权限后重试。",
       close: "关闭",
-      saveBundleAction: "保存诊断包 (.zip)",
-      savingAction: "正在保存…",
+      saveBundleAction: "导出诊断包 (.zip)",
+      savingAction: "正在导出…",
     },
     threadSearch: {
       title: "搜索会话",
@@ -418,50 +403,33 @@ export const shellLocale = defineLocaleBundle({
     diagnostics: {
       dialogTitle: "Export Offline Diagnostic Bundle",
       dialogDescription:
-        "Creates a redacted troubleshooting archive locally (≤ 10 MiB) with zero network uploads. Review the file manifest and redacted preview before saving.",
-      refreshPreview: "Refresh diagnostic bundle preview",
-      loadingPreview: "Collecting and redacting local diagnostics…",
-      previewFailedTitle: "Unable to build diagnostic bundle preview",
-      previewFailedFallback:
-        "Could not read local diagnostics. Please try again.",
-      retryPreview: "Retry preview",
+        "Streams a redacted troubleshooting archive locally (≤ 10 MiB) with zero network uploads, then reveals the saved file in your file manager for inspection.",
       privacyTitle: "Privacy & Redaction Guarantees",
       offlineOnlyBadge: "Offline local export",
       guaranteeSecrets:
         "Scrubs stored instance secrets, Bearer/JWT/API keys, URL credentials, and sensitive keys while preserving safe diagnostic counts like max_tokens.",
       guaranteePaths:
         "Normalizes user home paths to ~ and registered workspace roots to <workspace-N>.",
+      guaranteeSizeLimit:
+        "Strictly capped at {{limit}}; older log entries are trimmed chronologically and recorded in manifest.json when over budget.",
+      includedListTitle: "Included Files (Strict Whitelist)",
       guaranteeExcludedStores: "Hard-excluded and never bundled: {{stores}}.",
-      redactionTotalBadge: "{{count}} redactions applied",
-      redactionBreakdown:
-        "Secrets & sensitive fields: {{secrets}} · Home paths: {{home}} · Workspace paths: {{workspaces}}",
-      summaryHeading: "Archive Size & Event Coverage",
-      sizeVsLimit: "{{compressed}} / {{limit}} cap",
-      eventsIncluded:
-        "{{included}} log events included ({{priority}} ERROR/WARN)",
-      timeRangeLabel: "Time range: {{range}}",
-      truncatedTitle: "10 MiB limit reached — priority trimming applied",
+      truncatedTitle: "10 MiB limit reached — older logs trimmed",
       truncatedDescription:
-        "Preserved all {{priority}} ERROR/WARN records and filled remaining space with the newest events, omitting {{omitted}} older events to stay within {{limit}}.",
-      manifestFilesTitle: "Included Files (Strict Whitelist)",
-      fileCount: "{{count}} files",
-      excerptPreviewTitle: "Redacted Content Preview",
-      excerptTabsLabel: "Diagnostic bundle preview tabs",
-      excerptTruncatedHint:
-        "Showing bounded preview prefix (full file {{total}})",
+        "Omitted {{omitted}} older log events chronologically to stay within {{limit}} (details recorded in manifest.json).",
       exportSavedTitle: "Diagnostic bundle saved offline",
       exportSavedDetail: "{{path}} ({{size}})",
       exportSavedGeneric: "Saved local .zip archive ({{size}}).",
       exportSavedAttachHint:
-        "Review the redacted archive before sharing, then drag and drop the saved .zip file into the GitHub issue form.",
+        "Inspect the revealed archive in your file manager, then drag and drop the saved .zip file into the GitHub issue form.",
       reportIssueOnGitHub: "Report issue on GitHub",
       exportCancelledNotice: "Save cancelled. No file was written.",
       exportFailedTitle: "Failed to save diagnostic bundle",
       exportFailedFallback:
         "Could not write to the selected location. Check folder permissions and try again.",
       close: "Close",
-      saveBundleAction: "Save Diagnostic Bundle (.zip)",
-      savingAction: "Saving…",
+      saveBundleAction: "Export Diagnostic Bundle (.zip)",
+      savingAction: "Exporting…",
     },
     threadSearch: {
       title: "Search sessions",

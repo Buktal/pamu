@@ -61,7 +61,6 @@ describe("createHostSystemCommands", () => {
     });
     await commands.getHostInfo();
     await commands.openLocalLogDir();
-    await commands.previewDiagnosticBundle();
     await commands.exportDiagnosticBundle();
 
     expect(fake.invokes).toEqual([
@@ -88,7 +87,6 @@ describe("createHostSystemCommands", () => {
       },
       { command: "shell_host_info", args: undefined },
       { command: "shell_open_log_dir", args: undefined },
-      { command: "shell_preview_diagnostic_bundle", args: undefined },
       { command: "shell_export_diagnostic_bundle", args: undefined },
     ]);
   });

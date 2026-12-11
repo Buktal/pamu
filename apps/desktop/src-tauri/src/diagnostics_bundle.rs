@@ -1,29 +1,23 @@
-//! Desktop host diagnostic bundle collection, bounded preview/probe caches, and atomic `.zip` export.
-//! Strictly offline (zero network calls), caches the exact previewed `.zip` (`<= 10 MiB`), and drops
-//! transient secrets immediately after assembly.
+//! Desktop host diagnostic bundle collection and streaming offline `.zip` export.
+//! Strictly offline (zero network calls), streams directly to disk via `DiagnosticBundleBuilder::write_to_file`,
+//! and drops transient secrets immediately after assembly.
 
 use std::{
-    collections::HashMap,
-    fs::{self, OpenOptions},
-    io::{self, Write},
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    path::PathBuf,
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, BuiltDiagnosticBundle, CommandFailureCode, DIAGNOSTIC_BUNDLE_MAX_BYTES,
-    DiagnosticBundleBuilder, DiagnosticBundleInput, DiagnosticBundlePreview,
-    DiagnosticProviderEnvSnapshot, DiagnosticProviderProbeSummary, DiagnosticProviderSnapshot,
-    DiagnosticSettingsSnapshot,
+    AgentRuntime, CommandFailureCode, DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder,
+    DiagnosticBundleInput, DiagnosticBundleWriteSummary, DiagnosticProviderEnvSnapshot,
+    DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
     diagnostics::stage,
-    fs_atomic::rename_with_retry,
+    format_suggested_file_name,
     model::{ProviderDriverConfig, ProviderInstanceConfig},
     updater::DesktopUpdatePackagingKind,
 };
-use pamu_provider_api::{ProviderAuthStatus, ProviderStatus};
 use tauri::{AppHandle, Manager};
-use uuid::Uuid;
 
 use crate::{
     commands::{HostCommandError, HostResult},
@@ -35,107 +29,22 @@ use crate::{
     updater::packaging::detect_packaging,
 };
 
-/// Single-slot bounded cache retaining the exact `.zip` bytes (`<= 10 MiB`) built for the active preview dialog.
-/// Cleared immediately after a successful export or overwritten on the next preview refresh.
-#[derive(Default)]
-pub struct DiagnosticBundlePreviewCache {
-    cached: Mutex<Option<BuiltDiagnosticBundle>>,
+/// Returns the suggested timestamped `.zip` filename for a new offline diagnostic export.
+pub(crate) fn suggested_bundle_file_name(app: &AppHandle) -> String {
+    let generated_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    format_suggested_file_name(&app.package_info().version.to_string(), generated_at_ms)
 }
 
-impl DiagnosticBundlePreviewCache {
-    /// Stores the latest built diagnostic bundle, replacing any previous preview archive.
-    pub(crate) fn store(&self, built: BuiltDiagnosticBundle) {
-        let mut guard = self.cached.lock().expect("lock poisoned");
-        *guard = Some(built);
-    }
-
-    /// Clones the currently previewed bundle so a cancelled save dialog can still retry exporting the exact preview.
-    pub(crate) fn snapshot(&self) -> Option<(DiagnosticBundlePreview, Vec<u8>)> {
-        let guard = self.cached.lock().expect("lock poisoned");
-        guard
-            .as_ref()
-            .map(|built| (built.preview.clone(), built.zip_bytes.clone()))
-    }
-
-    /// Clears the cached preview archive to release memory after a completed export.
-    pub(crate) fn clear(&self) {
-        let mut guard = self.cached.lock().expect("lock poisoned");
-        *guard = None;
-    }
-}
-
-/// Session-scoped in-memory cache storing secret-free provider probe summaries for `providers.redacted.json`.
-#[derive(Default)]
-pub struct ProviderProbeSummaryCache {
-    summaries: Mutex<HashMap<String, DiagnosticProviderProbeSummary>>,
-}
-
-impl ProviderProbeSummaryCache {
-    /// Records the latest redacted probe summary for `instance_id` after `agent_probe_instance` completes.
-    pub(crate) fn record(&self, instance_id: &str, status: &ProviderStatus) {
-        let summary = summarize_provider_status(status);
-        let mut guard = self.summaries.lock().expect("lock poisoned");
-        guard.insert(instance_id.to_string(), summary);
-    }
-
-    /// Returns the cached probe summary for `instance_id`, or `"not_probed"` if never probed this session.
-    pub(crate) fn get(&self, instance_id: &str) -> DiagnosticProviderProbeSummary {
-        let guard = self.summaries.lock().expect("lock poisoned");
-        guard.get(instance_id).cloned().unwrap_or_default()
-    }
-}
-
-/// Projects a live `ProviderStatus` into a secret-free `DiagnosticProviderProbeSummary` (dropping account identifiers).
-pub(crate) fn summarize_provider_status(status: &ProviderStatus) -> DiagnosticProviderProbeSummary {
-    match status {
-        ProviderStatus::Available {
-            version,
-            auth,
-            diagnostics: items,
-            ..
-        } => {
-            let (auth_state, reason) = match auth {
-                ProviderAuthStatus::Authenticated { .. } => ("authenticated", None),
-                ProviderAuthStatus::Unauthenticated { detail } => {
-                    ("unauthenticated", detail.clone())
-                }
-                ProviderAuthStatus::Unknown { detail } => ("unknown", detail.clone()),
-            };
-            DiagnosticProviderProbeSummary {
-                status: "available".to_string(),
-                version: Some(version.clone()),
-                auth_state: Some(auth_state.to_string()),
-                reason,
-                diagnostic_codes: items
-                    .as_ref()
-                    .map(|list| list.iter().map(|item| item.code.clone()).collect())
-                    .unwrap_or_default(),
-            }
-        }
-        ProviderStatus::Unavailable {
-            kind: _,
-            reason,
-            diagnostics: items,
-        } => DiagnosticProviderProbeSummary {
-            status: "unavailable".to_string(),
-            version: None,
-            auth_state: None,
-            reason: Some(reason.clone()),
-            diagnostic_codes: items
-                .as_ref()
-                .map(|list| list.iter().map(|item| item.code.clone()).collect())
-                .unwrap_or_default(),
-        },
-    }
-}
-
-/// Collects host state + transient secrets and executes `DiagnosticBundleBuilder::build` off the async executor.
-/// Accepts `runtime = None` so Startup Recovery Mode can still export redacted offline diagnostic bundles.
-pub(crate) async fn build_host_diagnostic_bundle(
+/// Collects host state plus transient secrets and streams a bounded redacted `.zip` directly to `target_path`.
+pub(crate) async fn export_host_diagnostic_bundle(
     app: &AppHandle,
     runtime: Option<&AgentRuntime>,
-) -> HostResult<BuiltDiagnosticBundle> {
-    // Flush active buffered diagnostic records to disk before reading rotated logs.
+    target_path: PathBuf,
+) -> HostResult<DiagnosticBundleWriteSummary> {
+    // Flush active buffered diagnostic records to disk before streaming rotated logs.
     log::logger().flush();
 
     let local_logs = app.state::<LocalLogs>();
@@ -164,17 +73,10 @@ pub(crate) async fn build_host_diagnostic_bundle(
         .map(|store| store.collect_all_secret_values(&owned_refs))
         .unwrap_or_default();
 
-    let probe_cache = app.try_state::<ProviderProbeSummaryCache>();
     let providers: Vec<DiagnosticProviderSnapshot> = settings_snapshot
         .provider_instances
         .values()
-        .map(|instance| {
-            let probe_summary = probe_cache
-                .as_ref()
-                .map(|cache| cache.get(&instance.id))
-                .unwrap_or_default();
-            build_provider_snapshot(instance, probe_summary)
-        })
+        .map(build_provider_snapshot)
         .collect();
 
     let workspace_roots: Vec<PathBuf> = match runtime {
@@ -216,48 +118,17 @@ pub(crate) async fn build_host_diagnostic_bundle(
         max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
     };
 
-    tokio::task::spawn_blocking(move || DiagnosticBundleBuilder::build(input))
+    tokio::task::spawn_blocking(move || DiagnosticBundleBuilder::write_to_file(input, &target_path))
         .await
         .map_err(|_| {
             HostCommandError::host_with_message(
                 CommandFailureCode::DiagnosticBundleFailed,
                 stage::DIAGNOSTICS,
-                "诊断包构建任务异常中止",
-                "无法生成诊断包",
+                "诊断包导出任务异常中止",
+                "无法导出诊断包",
             )
         })?
         .map_err(HostCommandError::from)
-}
-
-/// Atomically writes `bytes` to `target` via a sibling `.tmp` file, `sync_all`, and retried rename.
-/// Always cleans up the temporary sibling file on any failure so partial `.zip` files are never left behind.
-pub(crate) fn write_zip_atomically(target: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = target
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let temp_path = parent.join(format!(".pamu-diag-{}.tmp", Uuid::new_v4().simple()));
-
-    let write_result = (|| -> io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-
-    if let Err(error) = rename_with_retry(&temp_path, target) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    Ok(())
 }
 
 /// Maps the shared updater `DesktopUpdatePackagingKind` classifier into the `environment.json` string label.
@@ -313,10 +184,9 @@ fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticSettingsSnap
     }
 }
 
-/// Projects one `ProviderInstanceConfig` and its latest probe summary into a secret-free `DiagnosticProviderSnapshot`.
+/// Projects one `ProviderInstanceConfig` into a secret-free `DiagnosticProviderSnapshot`.
 pub(crate) fn build_provider_snapshot(
     instance: &ProviderInstanceConfig,
-    probe_summary: DiagnosticProviderProbeSummary,
 ) -> DiagnosticProviderSnapshot {
     let executable_path;
     let mut home_path = None;
@@ -403,6 +273,5 @@ pub(crate) fn build_provider_snapshot(
         launch_args,
         custom_models,
         environment,
-        probe_summary,
     }
 }

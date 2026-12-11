@@ -16,8 +16,7 @@ use pamu_agent_runtime::{
     AgentRuntime,
     diagnostics_bundle::{
         DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
-        DiagnosticProviderEnvSnapshot, DiagnosticProviderProbeSummary, DiagnosticProviderSnapshot,
-        DiagnosticSettingsSnapshot,
+        DiagnosticProviderEnvSnapshot, DiagnosticProviderSnapshot, DiagnosticSettingsSnapshot,
     },
     export::ThreadExportFormat,
     host_contracts::{
@@ -424,73 +423,68 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
     assert_file_zero_leak(&dir.path().join("agent.sqlite3-wal"), ENV_VAR_SECRET);
     assert_file_zero_leak(&dir.path().join("agent.sqlite3-shm"), ENV_VAR_SECRET);
 
-    // 5. Offline DiagnosticBundle `.zip` and preview excerpts must redact the env_var secret completely.
+    // 5. Offline DiagnosticBundle `.zip` must redact the env_var secret completely.
     let log_line = format!(
-        r#"{{"timestamp":"2026-12-06T00:00:00Z","level":"ERROR","stage":"provider","message":"acp stderr leaked {ENV_VAR_SECRET}"}}"#
+        r#"{{"timestamp_ms":1765000000000,"level":"ERROR","stage":"provider","summary":"acp stderr leaked {ENV_VAR_SECRET}"}}"#
     );
-    fs::write(
-        log_dir.join("pamu-2026-12-06.jsonl"),
-        format!("{log_line}\n"),
-    )
-    .expect("write log file");
+    fs::write(log_dir.join("pamu.log"), format!("{log_line}\n")).expect("write log file");
 
-    let built = DiagnosticBundleBuilder::build(DiagnosticBundleInput {
-        app_version: "0.1.0".into(),
-        run_id: "run-marketplace-audit".into(),
-        os: "windows".into(),
-        arch: "x86_64".into(),
-        packaging: "dev".into(),
-        generated_at_ms: 1_765_000_000_000,
-        home_dir: None,
-        log_dir: Some(log_dir),
-        log_failure_id: None,
-        workspace_roots: vec![workspace_dir],
-        known_secrets: vec![ENV_VAR_SECRET.to_string()],
-        settings: DiagnosticSettingsSnapshot {
-            version: 4,
-            theme: "dark".into(),
-            language: "zh-cn".into(),
-            window_maximized: Some(false),
-            default_provider_instance_id: Some("acp-goose".into()),
-            onboarding_dismissed: true,
-            terminal_shell: None,
-            auto_check_updates: true,
-            provider_instance_count: 1,
-        },
-        providers: vec![DiagnosticProviderSnapshot {
-            id: "acp-goose".into(),
-            driver: "acp".into(),
-            display_name: "Goose Agent".into(),
-            enabled: true,
-            builtin_default: false,
-            executable_path: Some("/usr/local/bin/goose".into()),
-            home_path: None,
-            shadow_home_path: None,
-            server_url: None,
-            auth_method: Some("api-key".into()),
-            has_api_key: false,
-            has_server_password: false,
-            launch_args: vec![],
-            custom_models: vec![],
-            environment: vec![DiagnosticProviderEnvSnapshot {
-                name: "GOOSE_API_KEY".into(),
-                sensitive: true,
-                configured: true,
-                value: None,
+    let mut zip_buf = std::io::Cursor::new(Vec::new());
+    DiagnosticBundleBuilder::write_to(
+        DiagnosticBundleInput {
+            app_version: "0.1.0".into(),
+            run_id: "run-marketplace-audit".into(),
+            os: "windows".into(),
+            arch: "x86_64".into(),
+            packaging: "dev".into(),
+            generated_at_ms: 1_765_000_000_000,
+            home_dir: None,
+            log_dir: Some(log_dir),
+            log_failure_id: None,
+            workspace_roots: vec![workspace_dir],
+            known_secrets: vec![ENV_VAR_SECRET.to_string()],
+            settings: DiagnosticSettingsSnapshot {
+                version: 5,
+                theme: "dark".into(),
+                language: "zh-cn".into(),
+                window_maximized: Some(false),
+                default_provider_instance_id: Some("acp-goose".into()),
+                onboarding_dismissed: true,
+                terminal_shell: None,
+                auto_check_updates: true,
+                provider_instance_count: 1,
+            },
+            providers: vec![DiagnosticProviderSnapshot {
+                id: "acp-goose".into(),
+                driver: "acp".into(),
+                display_name: "Goose Agent".into(),
+                enabled: true,
+                builtin_default: false,
+                executable_path: Some("/usr/local/bin/goose".into()),
+                home_path: None,
+                shadow_home_path: None,
+                server_url: None,
+                auth_method: Some("api-key".into()),
+                has_api_key: false,
+                has_server_password: false,
+                launch_args: vec![],
+                custom_models: vec![],
+                environment: vec![DiagnosticProviderEnvSnapshot {
+                    name: "GOOSE_API_KEY".into(),
+                    sensitive: true,
+                    configured: true,
+                    value: None,
+                }],
             }],
-            probe_summary: DiagnosticProviderProbeSummary::default(),
-        }],
-        external_mcp_servers: Vec::new(),
-        max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
-    })
-    .expect("build diagnostic bundle");
-
-    for excerpt in &built.preview.excerpts {
-        assert!(!excerpt.content.contains(ENV_VAR_SECRET));
-    }
+            external_mcp_servers: Vec::new(),
+            max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
+        },
+        &mut zip_buf,
+    )
+    .expect("write diagnostic bundle");
 
     let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(&built.zip_bytes)).expect("open zip");
+        zip::ZipArchive::new(std::io::Cursor::new(zip_buf.into_inner())).expect("open zip");
     for idx in 0..archive.len() {
         let mut entry = archive.by_index(idx).expect("zip entry");
         let mut content = String::new();

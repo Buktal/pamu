@@ -9,19 +9,17 @@ export {
   openBugReport,
 } from "./bugReportAction";
 export {
+  DIAGNOSTIC_EXCLUDED_STORES,
+  DIAGNOSTIC_INCLUDED_FILES,
   DiagnosticBundleDialog,
   DiagnosticBundleDialogBody,
-  type DiagnosticBundleDialogViewProps,
 } from "./DiagnosticBundleDialog";
 export {
-  countTotalRedactions,
   createDiagnosticBundleController,
   createInitialDiagnosticBundleState,
   type DiagnosticBundleControllerDeps,
   type DiagnosticBundleDialogState,
   type DiagnosticBundleExportPhase,
-  formatDiagnosticTimeRange,
-  resolveActiveExcerptPath,
 } from "./diagnosticBundleModel";
 export {
   BUG_REPORT_AREAS,

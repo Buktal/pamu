@@ -44,7 +44,12 @@ mod command_registry_tests {
             }
         }
 
-        assert_eq!(seen_commands.len(), 158);
+        assert_eq!(seen_commands.len(), 157);
+        assert!(
+            commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_preview_diagnostic_bundle")
+                .is_none(),
+            "retired diagnostic preview command must not be registered"
+        );
         let data_recovery_owner =
             commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_restore_database_snapshot")
                 .expect("shell_restore_database_snapshot must be registered");
@@ -151,104 +156,14 @@ mod command_registry_tests {
 }
 
 mod diagnostics_bundle_tests {
-    use std::{fs, path::PathBuf};
-
-    use pamu_agent_runtime::{
-        DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
-        DiagnosticSettingsSnapshot,
-        model::{ProviderDriverConfig, ProviderInstanceConfig},
-    };
-    use pamu_provider_api::{ProviderAuthStatus, ProviderStatus};
-
-    use crate::diagnostics_bundle::*;
     use pamu_agent_runtime::model::{
-        OpenCodeInstanceConfig, ProviderDriverKind, ProviderEnvVarEntry,
+        OpenCodeInstanceConfig, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
+        ProviderInstanceConfig,
     };
-    use pamu_provider_api::{ProviderDiagnosticItem, ProviderDiagnosticSeverity};
 
-    /// Verifies atomic `.zip` write replaces existing files cleanly and leaves zero `.tmp` residue on success or failure.
-    #[test]
-    fn writes_zip_atomically_and_cleans_temp_file_on_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("pamu-diagnostics.zip");
+    use crate::diagnostics_bundle::build_provider_snapshot;
 
-        write_zip_atomically(&target, b"PK\x03\x04first").unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"PK\x03\x04first");
-
-        write_zip_atomically(&target, b"PK\x03\x04second").unwrap();
-        assert_eq!(fs::read(&target).unwrap(), b"PK\x03\x04second");
-
-        let blocking_dir = dir.path().join("cannot-overwrite-dir");
-        fs::create_dir_all(&blocking_dir).unwrap();
-        assert!(write_zip_atomically(&blocking_dir, b"PK\x03\x04fail").is_err());
-
-        let missing_parent_target = dir.path().join("missing-dir").join("aborted.zip");
-        assert!(write_zip_atomically(&missing_parent_target, b"PK\x03\x04aborted").is_err());
-        assert!(!missing_parent_target.exists());
-        assert_eq!(fs::read(&target).unwrap(), b"PK\x03\x04second");
-
-        let leftovers: Vec<_> = fs::read_dir(dir.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
-            .collect();
-        assert!(
-            leftovers.is_empty(),
-            "found leftover temp files: {leftovers:?}"
-        );
-    }
-
-    /// Verifies `DiagnosticBundlePreviewCache` serves the exact previewed `.zip` bytes until cleared.
-    #[test]
-    fn preview_cache_preserves_exact_previewed_zip_bytes_across_log_mutations() {
-        let dir = tempfile::tempdir().unwrap();
-        let log_dir = dir.path().join("logs");
-        fs::create_dir_all(&log_dir).unwrap();
-        fs::write(
-            log_dir.join("pamu.log"),
-            r#"{"timestamp_ms":1764315000000,"level":"INFO","summary":"before preview"}"#,
-        )
-        .unwrap();
-
-        let input = DiagnosticBundleInput {
-            app_version: "0.1.0".to_string(),
-            run_id: "run-1".to_string(),
-            os: "windows".to_string(),
-            arch: "x86_64".to_string(),
-            packaging: "nsis".to_string(),
-            generated_at_ms: 1_764_315_900_000,
-            home_dir: None,
-            log_dir: Some(log_dir.clone()),
-            log_failure_id: None,
-            workspace_roots: vec![],
-            known_secrets: vec![],
-            settings: DiagnosticSettingsSnapshot::default(),
-            providers: vec![],
-            external_mcp_servers: vec![],
-            max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
-        };
-        let built = DiagnosticBundleBuilder::build(input).unwrap();
-        let expected_bytes = built.zip_bytes.clone();
-
-        let cache = DiagnosticBundlePreviewCache::default();
-        cache.store(built);
-
-        // Mutate disk logs after preview; export snapshot must still return the exact previewed bytes.
-        fs::write(
-            log_dir.join("pamu.log"),
-            r#"{"timestamp_ms":1764315999000,"level":"ERROR","summary":"after preview mutation"}"#,
-        )
-        .unwrap();
-
-        let (preview, exported_bytes) = cache.snapshot().expect("cached preview present");
-        assert_eq!(preview.included_events, 1);
-        assert_eq!(exported_bytes, expected_bytes);
-
-        cache.clear();
-        assert!(cache.snapshot().is_none());
-    }
-
-    /// Verifies `build_provider_snapshot` and `ProviderProbeSummaryCache` strip secrets and personal account identifiers.
+    /// Verifies `build_provider_snapshot` strips secret references and sensitive environment values.
     #[test]
     fn provider_snapshot_never_exposes_secret_refs_or_sensitive_env_values() {
         let instance = ProviderInstanceConfig {
@@ -283,44 +198,13 @@ mod diagnostics_bundle_tests {
             last_reasoning_effort: None,
         };
 
-        let probe_cache = ProviderProbeSummaryCache::default();
-        assert_eq!(probe_cache.get(&instance.id).status, "not_probed");
-        probe_cache.record(
-            &instance.id,
-            &ProviderStatus::Available {
-                version: "1.2.0".to_string(),
-                executable_path: Some(PathBuf::from("/Users/secretuser/bin/opencode")),
-                auth: ProviderAuthStatus::Authenticated {
-                    label: Some("OAuth".to_string()),
-                    account: Some("alice@private-corp.com".to_string()),
-                },
-                diagnostics: Some(vec![ProviderDiagnosticItem {
-                    code: "cli_ready".to_string(),
-                    severity: ProviderDiagnosticSeverity::Info,
-                    summary: "ready".to_string(),
-                    detail: None,
-                }]),
-                capabilities: None,
-                auth_methods: None,
-            },
-        );
-
-        let snap = build_provider_snapshot(&instance, probe_cache.get(&instance.id));
+        let snap = build_provider_snapshot(&instance);
         assert!(snap.has_server_password);
-        assert_eq!(snap.probe_summary.status, "available");
-        assert_eq!(snap.probe_summary.version.as_deref(), Some("1.2.0"));
-        assert_eq!(
-            snap.probe_summary.auth_state.as_deref(),
-            Some("authenticated")
-        );
-        assert_eq!(snap.probe_summary.diagnostic_codes, vec!["cli_ready"]);
 
         let serialized = serde_json::to_string(&snap).unwrap();
         assert!(!serialized.contains("should-never-appear"));
         assert!(!serialized.contains("sec_0123456789abcdef"));
         assert!(!serialized.contains("sec_fedcba9876543210"));
-        assert!(!serialized.contains("alice@private-corp.com"));
-        assert!(!serialized.contains("/Users/secretuser"));
         assert!(serialized.contains("HTTP_PROXY"));
     }
 }
