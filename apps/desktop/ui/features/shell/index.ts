@@ -12,7 +12,6 @@ export { HomeProviderSwitcher, HomeView } from "./home";
 export {
   DesktopHostRequiredNotice,
   ExitConfirmDialog,
-  ExitPendingWorkSummary,
   useLifecycleStore,
   useShellRuntime,
 } from "./lifecycle";

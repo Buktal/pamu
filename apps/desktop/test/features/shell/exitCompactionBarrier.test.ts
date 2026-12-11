@@ -178,7 +178,7 @@ describe("safe-exit and updater barrier for active context compactions", () => {
       }),
     );
 
-    expect(html).toContain('data-testid="update-dialog-exit-confirm"');
+    expect(html).toContain('data-testid="task-work-summary"');
     expect(html).toContain('data-testid="exit-compactions-section"');
     expect(html).toContain("Refactor runtime storage");
   });

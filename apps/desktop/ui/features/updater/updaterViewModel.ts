@@ -1,7 +1,7 @@
 /**
  * Pure view-model derivations for the desktop auto-updater UI (`AboutSettingsSection` and `UpdateStatusDialog`).
- * Centralizes manual-download-only classification, status summary tones/keys, confirmation copy resolution
- * via `classifyExitContinuationMode`, and primary/secondary footer action derivation.
+ * Centralizes manual-download-only classification, status summary tones/keys, active-work confirmation copy,
+ * and primary/secondary footer action derivation.
  */
 
 import type { DesktopUpdateState, HostInfo } from "@pamu/contracts";

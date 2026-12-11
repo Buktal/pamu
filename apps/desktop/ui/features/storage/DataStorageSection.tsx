@@ -4,12 +4,14 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { Button } from "@/components/Button";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { StatusAlert } from "@/components/StatusAlert";
-import { ExitPendingWorkSummary } from "@/features/shell/lifecycle";
+import { TaskConfirmationDialog } from "@/components/task-confirmation";
 import { extractErrorMessage } from "@/i18n";
 import { formatByteSize } from "@/lib/format";
-import { createDataStorageStore } from "./dataStorageStore";
+import {
+  createDataStorageStore,
+  type DataStorageState,
+} from "./dataStorageStore";
 
 // Renders one compact settings row with its native data action.
 function DataActionRow({
@@ -29,6 +31,60 @@ function DataActionRow({
       </div>
       {children}
     </div>
+  );
+}
+
+// Renders the three native data actions with their page-owned admission state.
+function DataStorageActions({ state }: { state: DataStorageState }) {
+  const { t } = useTranslation();
+  return (
+    <section className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
+      <DataActionRow
+        title={t("dataStorage.exportTitle")}
+        description={t("dataStorage.exportDescription")}
+      >
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={state.busy}
+          data-testid="export-database-snapshot-button"
+          onClick={() => void state.exportSnapshot()}
+        >
+          <Download data-icon="inline-start" />
+          {t("dataStorage.exportAction")}
+        </Button>
+      </DataActionRow>
+      <DataActionRow
+        title={t("dataStorage.restoreTitle")}
+        description={t("dataStorage.restoreDescription")}
+      >
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={state.busy}
+          data-testid="restore-database-snapshot-button"
+          onClick={() => void state.prepareRestore()}
+        >
+          <Upload data-icon="inline-start" />
+          {t("dataStorage.restoreAction")}
+        </Button>
+      </DataActionRow>
+      <DataActionRow
+        title={t("dataStorage.resetTitle")}
+        description={t("dataStorage.resetDescription")}
+      >
+        <Button
+          size="sm"
+          variant="destructive"
+          disabled={state.busy}
+          data-testid="reset-local-data-button"
+          onClick={() => void state.prepareReset()}
+        >
+          <RotateCcw data-icon="inline-start" />
+          {t("dataStorage.resetAction")}
+        </Button>
+      </DataActionRow>
+    </section>
   );
 }
 
@@ -69,62 +125,21 @@ export function DataStorageSection() {
         <StatusAlert tone="destructive" role="alert" title={errorText} />
       )}
 
-      <section className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
-        <DataActionRow
-          title={t("dataStorage.exportTitle")}
-          description={t("dataStorage.exportDescription")}
-        >
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={state.busy}
-            data-testid="export-database-snapshot-button"
-            onClick={() => void state.exportSnapshot()}
-          >
-            <Download data-icon="inline-start" />
-            {t("dataStorage.exportAction")}
-          </Button>
-        </DataActionRow>
-        <DataActionRow
-          title={t("dataStorage.restoreTitle")}
-          description={t("dataStorage.restoreDescription")}
-        >
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={state.busy}
-            data-testid="restore-database-snapshot-button"
-            onClick={() => void state.prepareRestore()}
-          >
-            <Upload data-icon="inline-start" />
-            {t("dataStorage.restoreAction")}
-          </Button>
-        </DataActionRow>
-        <DataActionRow
-          title={t("dataStorage.resetTitle")}
-          description={t("dataStorage.resetDescription")}
-        >
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={state.busy}
-            data-testid="reset-local-data-button"
-            onClick={() => void state.prepareReset()}
-          >
-            <RotateCcw data-icon="inline-start" />
-            {t("dataStorage.resetAction")}
-          </Button>
-        </DataActionRow>
-      </section>
+      <DataStorageActions state={state} />
 
-      <ConfirmDialog
+      <TaskConfirmationDialog
         open={state.pending !== null}
-        onOpenChange={(open) => {
-          if (!open) state.cancel();
-        }}
-        locked={state.busy}
+        onCancel={state.cancel}
+        onConfirm={() => void state.confirm()}
+        summary={state.pending?.summary ?? null}
         busy={state.busy}
-        closeLabel={t("dataStorage.cancel")}
+        cancelLabel={t("dataStorage.cancel")}
+        confirmLabel={t(
+          resetting
+            ? "dataStorage.confirmResetAction"
+            : "dataStorage.confirmRestoreAction",
+        )}
+        confirmVariant={resetting ? "destructive" : "default"}
         tone={resetting ? "destructive" : "warning"}
         title={t(
           resetting ? "dataStorage.confirmReset" : "dataStorage.confirmRestore",
@@ -132,29 +147,6 @@ export function DataStorageSection() {
         description={t(
           resetting ? "dataStorage.resetWarning" : "dataStorage.restoreWarning",
         )}
-        footer={
-          <>
-            <Button
-              variant="outline"
-              disabled={state.busy}
-              onClick={state.cancel}
-            >
-              {t("dataStorage.cancel")}
-            </Button>
-            <Button
-              variant={resetting ? "destructive" : "default"}
-              disabled={state.busy}
-              data-testid="confirm-data-action-button"
-              onClick={() => void state.confirm()}
-            >
-              {t(
-                resetting
-                  ? "dataStorage.confirmResetAction"
-                  : "dataStorage.confirmRestoreAction",
-              )}
-            </Button>
-          </>
-        }
       >
         {errorText && (
           <StatusAlert tone="destructive" role="alert" title={errorText} />
@@ -164,12 +156,7 @@ export function DataStorageSection() {
             {state.pending.snapshotPath}
           </p>
         )}
-        {state.pending && (
-          <div className="flex max-h-64 flex-col gap-3 overflow-y-auto">
-            <ExitPendingWorkSummary {...state.pending.summary} />
-          </div>
-        )}
-      </ConfirmDialog>
+      </TaskConfirmationDialog>
     </div>
   );
 }

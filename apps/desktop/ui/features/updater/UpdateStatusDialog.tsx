@@ -1,10 +1,11 @@
 /**
  * Desktop update modal dialog presenting version metadata, sanitized Markdown release notes,
  * streaming download progress, retryable error details with Pamu Error ID, Linux `.deb` fallback links,
- * and safe-exit confirmation when active Agent turns, pending approvals, or unsaved buffers are present.
+ * and shared task confirmation before guarded installer handoff.
  */
 
 import type { DesktopUpdateState } from "@pamu/contracts";
+import type { TFunction } from "i18next";
 import {
   AlertTriangle,
   CalendarDays,
@@ -25,11 +26,15 @@ import {
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
+import {
+  TaskConfirmationBody,
+  type TaskConfirmationBodyProps,
+  TaskConfirmationDialog,
+} from "@/components/task-confirmation";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { openBugReport } from "@/features/shell/diagnostics";
-import { ExitPendingWorkSummary } from "@/features/shell/lifecycle";
 import { UpdaterErrorBanner } from "./UpdaterErrorBanner";
 import {
   extractUpdateDialogReleaseNotes,
@@ -60,67 +65,29 @@ export interface UpdateStatusDialogBodyProps {
   onReportUpdateError: () => void;
 }
 
-// Renders active turns, pending approvals/questions, active worktree creations, checkpoint restores, Git deliveries, and unsaved files blocking immediate update restart.
-function UpdateDialogExitConfirmSection({
-  confirmation,
-}: {
-  confirmation: PendingUpdateInstallConfirmation;
-}) {
-  const { t } = useTranslation();
-  const activeTurns = confirmation.summary.activeTurns;
-  const pendingInteractions = confirmation.summary.pendingInteractions;
-  const activeWorktreeCreations =
-    confirmation.summary.activeWorktreeCreations ?? [];
-  const activeCheckpointRestores =
-    confirmation.summary.activeCheckpointRestores ?? [];
-  const activeGitDeliveries = confirmation.summary.activeGitDeliveries ?? [];
-  const activeCompactions = confirmation.summary.activeCompactions ?? [];
-  const activeTerminals = confirmation.summary.activeTerminals ?? [];
-  const activeLocalGitWrites = confirmation.summary.activeLocalGitWrites ?? [];
-  const activeMcpToolCalls = confirmation.summary.activeMcpToolCalls ?? [];
-  const activeInstallerTasks = confirmation.summary.activeInstallerTasks ?? [];
-  const hasDetailedItems =
-    activeTurns.length > 0 ||
-    pendingInteractions.length > 0 ||
-    activeWorktreeCreations.length > 0 ||
-    activeCheckpointRestores.length > 0 ||
-    activeGitDeliveries.length > 0 ||
-    activeCompactions.length > 0 ||
-    activeTerminals.length > 0 ||
-    activeLocalGitWrites.length > 0 ||
-    activeMcpToolCalls.length > 0 ||
-    activeInstallerTasks.length > 0;
-
-  return (
-    <div
-      data-testid="update-dialog-exit-confirm"
-      className="flex max-h-60 flex-col gap-3 overflow-y-auto py-1"
-    >
-      {!hasDetailedItems && (
-        <StatusAlert
-          tone="warning"
-          icon={<AlertTriangle />}
-          className="rounded-xl px-3.5 py-2.5"
-          description={t("updater.confirmActiveSummary", {
-            turns: confirmation.activeTurns,
-            approvals: confirmation.pendingApprovals,
-          })}
-        />
-      )}
-      <ExitPendingWorkSummary
-        activeTurns={activeTurns}
-        pendingInteractions={pendingInteractions}
-        activeWorktreeCreations={activeWorktreeCreations}
-        activeCheckpointRestores={activeCheckpointRestores}
-        activeGitDeliveries={activeGitDeliveries}
-        activeCompactions={activeCompactions}
-        activeTerminals={activeTerminals}
-        activeLocalGitWrites={activeLocalGitWrites}
-        activeMcpToolCalls={activeMcpToolCalls}
-        activeInstallerTasks={activeInstallerTasks}
-      />
-    </div>
-  );
+// Derives updater-specific task confirmation copy and actions.
+function updateConfirmationProps(
+  props: Pick<
+    UpdateStatusDialogBodyProps,
+    "actionPending" | "onConfirmInstall" | "onCancelConfirmation"
+  > & {
+    confirmation: PendingUpdateInstallConfirmation;
+    viewModel: UpdateDialogViewModel;
+  },
+  t: TFunction,
+): TaskConfirmationBodyProps {
+  return {
+    summary: props.confirmation.summary,
+    busy: props.actionPending || props.viewModel.hostLocked,
+    tone: "warning",
+    title: t(props.viewModel.titleKey),
+    description: t(props.viewModel.descriptionKey),
+    cancelLabel: t("updater.confirmBackAction"),
+    confirmLabel: t("updater.confirmRestartAction"),
+    confirmIcon: <RotateCcw data-icon="inline-start" />,
+    onCancel: props.onCancelConfirmation,
+    onConfirm: props.onConfirmInstall,
+  };
 }
 
 // Renders the primary action button inside the non-confirmation update dialog footer.
@@ -216,44 +183,18 @@ function UpdateDialogFooter({
   onCheckForUpdates,
   onDownloadUpdate,
   onRequestInstall,
-  onConfirmInstall,
-  onCancelConfirmation,
   onOpenExternalUrl,
 }: Omit<
   UpdateStatusDialogBodyProps,
-  "state" | "pendingInstallConfirmation" | "onReportUpdateError"
+  | "state"
+  | "pendingInstallConfirmation"
+  | "onReportUpdateError"
+  | "onConfirmInstall"
+  | "onCancelConfirmation"
 > & {
   viewModel: UpdateDialogViewModel;
 }) {
   const { t } = useTranslation();
-
-  if (viewModel.footerMode === "confirm_active_work") {
-    return (
-      <DialogFooter className="gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          disabled={actionPending}
-          onClick={onCancelConfirmation}
-        >
-          {t("updater.confirmBackAction")}
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          disabled={actionPending}
-          onClick={onConfirmInstall}
-        >
-          {actionPending ? (
-            <Spinner className="size-3.5" />
-          ) : (
-            <RotateCcw data-icon="inline-start" />
-          )}
-          <span>{t("updater.confirmRestartAction")}</span>
-        </Button>
-      </DialogFooter>
-    );
-  }
 
   return (
     <DialogFooter className="gap-2">
@@ -415,7 +356,7 @@ function UpdateDialogMainContent({
   );
 }
 
-// Pure dialog content tree shared between the mounted portal dialog and static-markup tests.
+// Composes update status metadata, release notes, progress and guarded host actions.
 export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
   const { state, pendingInstallConfirmation } = props;
   const { t } = useTranslation();
@@ -425,6 +366,26 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
     pendingInstallConfirmation,
   });
 
+  if (
+    pendingInstallConfirmation &&
+    viewModel.footerMode === "confirm_active_work"
+  ) {
+    return (
+      <TaskConfirmationBody
+        {...updateConfirmationProps(
+          {
+            actionPending: props.actionPending,
+            onConfirmInstall: props.onConfirmInstall,
+            onCancelConfirmation: props.onCancelConfirmation,
+            confirmation: pendingInstallConfirmation,
+            viewModel,
+          },
+          t,
+        )}
+      />
+    );
+  }
+
   return (
     <>
       <UpdateDialogHeaderSection
@@ -433,11 +394,7 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
         packagingLabel={packagingLabel}
       />
 
-      {pendingInstallConfirmation ? (
-        <UpdateDialogExitConfirmSection
-          confirmation={pendingInstallConfirmation}
-        />
-      ) : viewModel.bodyMode === "settling" ? (
+      {viewModel.bodyMode === "settling" ? (
         <div
           data-testid="update-dialog-settling"
           className="flex items-center gap-2.5 rounded-xl border border-border-subtle bg-card px-4 py-3 text-ui-sm text-card-foreground"
@@ -461,8 +418,6 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
         onCheckForUpdates={props.onCheckForUpdates}
         onDownloadUpdate={props.onDownloadUpdate}
         onRequestInstall={props.onRequestInstall}
-        onConfirmInstall={props.onConfirmInstall}
-        onCancelConfirmation={props.onCancelConfirmation}
         onOpenExternalUrl={props.onOpenExternalUrl}
       />
     </>
@@ -471,6 +426,7 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
 
 // Store-connected desktop update modal mounted at the root shell level.
 export function UpdateStatusDialog() {
+  const { t } = useTranslation();
   const state = useUpdaterStore((store) => store.state);
   const open = useUpdaterStore((store) => store.dialogOpen);
   const actionPending = useUpdaterStore((store) => store.actionPending);
@@ -491,6 +447,28 @@ export function UpdateStatusDialog() {
     state,
     pendingInstallConfirmation,
   });
+
+  if (
+    pendingInstallConfirmation &&
+    viewModel.footerMode === "confirm_active_work"
+  ) {
+    return (
+      <TaskConfirmationDialog
+        open={open}
+        onDismiss={() => setDialogOpen(false)}
+        {...updateConfirmationProps(
+          {
+            confirmation: pendingInstallConfirmation,
+            actionPending,
+            viewModel,
+            onConfirmInstall: () => void installUpdateAndRestart(true),
+            onCancelConfirmation: clearPendingInstallConfirmation,
+          },
+          t,
+        )}
+      />
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={setDialogOpen}>

@@ -281,7 +281,7 @@ describe("UpdateStatusDialogBody phases and safe-exit handoff", () => {
         onReportUpdateError: noop,
       }),
     );
-    expect(confirmHtml).toContain("update-dialog-exit-confirm");
+    expect(confirmHtml).toContain("task-work-summary");
     expect(confirmHtml).toContain("Build release workflow");
     expect(confirmHtml).toContain("Write .github/workflows/release.yml");
     expect(confirmHtml).toContain("确认重启并安装");

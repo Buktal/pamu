@@ -1,7 +1,7 @@
 /**
  * Shared accessible confirmation dialog composition built on `@/components/ui/alert-dialog`.
  * Unifies tone icon badges, heading/description hierarchy, scrollable body slots, non-dismissible busy locks,
- * and multi-button footers across destructive, unsaved-changes, and exit/update confirmation flows.
+ * and multi-button footers across destructive actions and guarded host transitions.
  */
 
 import { cva, type VariantProps } from "class-variance-authority";
@@ -47,7 +47,7 @@ export interface ConfirmDialogBodyProps {
   description?: React.ReactNode;
   children?: React.ReactNode;
   footer?: React.ReactNode;
-  /** Uses AlertDialogTitle/Description when mounted inside an AlertDialog root; falls back to plain headings in static tests. */
+  /** Uses contextual AlertDialog headings when mounted inside an AlertDialog root. */
   withinAlertDialog?: boolean;
   className?: string;
 }
@@ -78,7 +78,7 @@ function renderDefaultToneIcon(tone: ConfirmDialogTone): React.ReactNode {
   }
 }
 
-// Renders the shared header, body slot, and action footer usable both inside AlertDialog and standalone static tests.
+// Renders the shared header, body slot, and action footer for contextual or standalone content.
 export function ConfirmDialogBody({
   tone = "warning",
   busy = false,
@@ -155,7 +155,7 @@ export function ConfirmDialog({
       <AppAlertDialogContent
         data-testid={contentTestId}
         initialFocus={initialFocus}
-        className={cn("relative", contentClassName)}
+        className={contentClassName}
       >
         {showCloseButton && !locked ? (
           <Button

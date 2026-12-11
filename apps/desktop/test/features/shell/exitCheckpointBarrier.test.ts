@@ -212,7 +212,7 @@ describe("safe-exit and updater barrier for in-flight checkpoint restores", () =
         onReportUpdateError: () => {},
       }),
     );
-    expect(html).toContain('data-testid="update-dialog-exit-confirm"');
+    expect(html).toContain('data-testid="task-work-summary"');
     expect(html).toContain('data-testid="exit-checkpoint-restores-section"');
     expect(html).toContain("Update barrier thread");
     expect(html).toContain("1 file");

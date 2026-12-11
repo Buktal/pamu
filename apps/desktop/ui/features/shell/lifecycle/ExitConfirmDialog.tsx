@@ -1,10 +1,12 @@
-/** Single desktop exit confirmation for active work and bounded native shutdown settlement. */
+/** Connects desktop exit state to the shared task confirmation. */
 import type { RuntimeExitSummary } from "@pamu/contracts";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
-import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
-import { Spinner } from "@/components/ui/spinner";
-import { ExitPendingWorkSummary } from "./ExitPendingWorkSummary";
+import {
+  TaskConfirmationBody,
+  type TaskConfirmationBodyProps,
+  TaskConfirmationDialog,
+} from "@/components/task-confirmation";
 import { useLifecycleStore } from "./lifecycleStore";
 
 export interface ExitConfirmDialogBodyProps {
@@ -14,78 +16,36 @@ export interface ExitConfirmDialogBodyProps {
   onConfirmExit: () => void;
 }
 
-// Renders stay and quit actions, locking both during native settlement.
-function ExitFooter({
-  exitSettling,
-  onCancelExit,
-  onConfirmExit,
-}: Omit<ExitConfirmDialogBodyProps, "exitPrompt">) {
-  const { t } = useTranslation();
-  return (
-    <>
-      <Button
-        type="button"
-        variant="outline"
-        disabled={exitSettling}
-        onClick={onCancelExit}
-      >
-        {t("exit.stayAction")}
-      </Button>
-      <Button
-        type="button"
-        variant="destructive"
-        disabled={exitSettling}
-        onClick={onConfirmExit}
-      >
-        {exitSettling ? (
-          <>
-            <Spinner />
-            <span>{t("exit.settlingButton")}</span>
-          </>
-        ) : (
-          t("exit.confirmAction")
-        )}
-      </Button>
-    </>
-  );
+// Derives exit-specific copy and keeps the stale task snapshot hidden during settlement.
+function confirmationProps(
+  props: ExitConfirmDialogBodyProps,
+  t: TFunction,
+): TaskConfirmationBodyProps {
+  return {
+    summary: props.exitSettling ? null : props.exitPrompt,
+    busy: props.exitSettling,
+    tone: "warning",
+    title: t(props.exitSettling ? "exit.settlingTitle" : "exit.confirmTitle"),
+    description: t(
+      props.exitSettling
+        ? "exit.settlingDescription"
+        : "exit.confirmDescription",
+    ),
+    cancelLabel: t("exit.stayAction"),
+    confirmLabel: t("exit.confirmAction"),
+    busyLabel: t("exit.settlingButton"),
+    onCancel: props.onCancelExit,
+    onConfirm: props.onConfirmExit,
+  };
 }
 
-// Renders the host's complete active-work summary before settlement starts.
-function ExitWork({
-  summary,
-  settling,
-}: {
-  summary: RuntimeExitSummary | null;
-  settling: boolean;
-}) {
-  return summary && !settling ? (
-    <div className="flex max-h-64 flex-col gap-3 overflow-y-auto py-1">
-      <ExitPendingWorkSummary {...summary} />
-    </div>
-  ) : null;
-}
-
-// Provides reusable exit-dialog content at the component seam.
+// Renders the exit content through the shared task confirmation composition.
 export function ExitConfirmDialogBody(props: ExitConfirmDialogBodyProps) {
   const { t } = useTranslation();
-  return (
-    <ConfirmDialogBody
-      tone="warning"
-      busy={props.exitSettling}
-      title={t(props.exitSettling ? "exit.settlingTitle" : "exit.confirmTitle")}
-      description={t(
-        props.exitSettling
-          ? "exit.settlingDescription"
-          : "exit.confirmDescription",
-      )}
-      footer={<ExitFooter {...props} />}
-    >
-      <ExitWork summary={props.exitPrompt} settling={props.exitSettling} />
-    </ConfirmDialogBody>
-  );
+  return <TaskConfirmationBody {...confirmationProps(props, t)} />;
 }
 
-// Mounts the single exit modal and prevents dismissal during native shutdown.
+// Mounts the canonical task modal for the host's exit request.
 export function ExitConfirmDialog() {
   const { t } = useTranslation();
   const exitPrompt = useLifecycleStore((state) => state.exitPrompt);
@@ -93,27 +53,17 @@ export function ExitConfirmDialog() {
   const cancelExit = useLifecycleStore((state) => state.cancelExit);
   const confirmExit = useLifecycleStore((state) => state.confirmExit);
   return (
-    <ConfirmDialog
+    <TaskConfirmationDialog
       open={exitPrompt !== null}
-      onOpenChange={(open) => {
-        if (!open && !exitSettling) void cancelExit();
-      }}
-      locked={exitSettling}
-      tone="warning"
-      busy={exitSettling}
-      title={t(exitSettling ? "exit.settlingTitle" : "exit.confirmTitle")}
-      description={t(
-        exitSettling ? "exit.settlingDescription" : "exit.confirmDescription",
+      {...confirmationProps(
+        {
+          exitPrompt,
+          exitSettling,
+          onCancelExit: () => void cancelExit(),
+          onConfirmExit: () => void confirmExit(),
+        },
+        t,
       )}
-      footer={
-        <ExitFooter
-          exitSettling={exitSettling}
-          onCancelExit={() => void cancelExit()}
-          onConfirmExit={() => void confirmExit()}
-        />
-      }
-    >
-      <ExitWork summary={exitPrompt} settling={exitSettling} />
-    </ConfirmDialog>
+    />
   );
 }

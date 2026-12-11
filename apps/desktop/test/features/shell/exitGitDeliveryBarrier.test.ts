@@ -222,7 +222,7 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
         onReportUpdateError: () => {},
       }),
     );
-    expect(html).toContain('data-testid="update-dialog-exit-confirm"');
+    expect(html).toContain('data-testid="task-work-summary"');
     expect(html).toContain('data-testid="exit-git-deliveries-section"');
     expect(html).toContain("feat/release");
     expect(html).toContain("upstream");

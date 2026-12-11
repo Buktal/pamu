@@ -206,7 +206,7 @@ describe("safe-exit and updater barrier for in-flight worktree creations", () =>
         onReportUpdateError: () => {},
       }),
     );
-    expect(html).toContain('data-testid="update-dialog-exit-confirm"');
+    expect(html).toContain('data-testid="task-work-summary"');
     expect(html).toContain('data-testid="exit-worktree-creations-section"');
     expect(html).toContain("feat/isolated");
     expect(html).toContain("Worktree creations in progress (1)");

@@ -7,7 +7,6 @@ export {
   ExitConfirmDialogBody,
   type ExitConfirmDialogBodyProps,
 } from "./ExitConfirmDialog";
-export { ExitPendingWorkSummary } from "./ExitPendingWorkSummary";
 export {
   type ExitActionOverrides,
   MAX_DISMISSED_RECOVERY_IDS,

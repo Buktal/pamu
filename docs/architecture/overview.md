@@ -88,4 +88,4 @@ Pamu/
 ## 模块文档
 
 - [Agent Runtime 架构](agent-runtime.md)
-- [桌面 UI 层架构](ui-layer.md)
+- [桌面 UI 层架构](ui-layer.md)：前端分层与共享任务确认。
