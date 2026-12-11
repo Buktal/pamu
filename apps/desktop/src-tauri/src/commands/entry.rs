@@ -106,7 +106,6 @@ impl HostCommandError {
     }
 
     /// Returns the `Pamu 错误编号` recorded in the diagnostic log stream for this failure.
-    #[cfg(test)]
     pub(crate) fn error_id(&self) -> Uuid {
         self.error_id
     }

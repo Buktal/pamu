@@ -13,4 +13,4 @@ mod tests;
 
 pub(crate) use window::MAIN_WINDOW;
 
-pub(crate) use native_failure::open_data_directory;
+pub(crate) use native_failure::{open_data_directory, show_cold_data_failure};

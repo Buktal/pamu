@@ -73,6 +73,7 @@ export const {
   getLocalStorageOverview,
   createDatabaseBackup,
   exportDatabaseSnapshot,
+  resetLocalData,
   deleteDatabaseBackup,
   runQuickCleanup,
   pickDatabaseSnapshot,

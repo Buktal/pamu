@@ -594,6 +594,7 @@ export interface ShellTransport {
   getLocalStorageOverview(): Promise<LocalStorageOverview>;
   createDatabaseBackup(): Promise<DatabaseBackupEntry>;
   exportDatabaseSnapshot(): Promise<DataExportResult>;
+  resetLocalData(): Promise<void>;
   deleteDatabaseBackup(filename: string): Promise<number>;
   runQuickCleanup(target: QuickCleanupTarget): Promise<QuickCleanupResult>;
   pickDatabaseSnapshot(): Promise<string | null>;

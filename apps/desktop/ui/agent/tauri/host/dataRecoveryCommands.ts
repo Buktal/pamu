@@ -23,6 +23,7 @@ export type DataRecoveryCommands = Pick<
   | "getLocalStorageOverview"
   | "createDatabaseBackup"
   | "exportDatabaseSnapshot"
+  | "resetLocalData"
   | "deleteDatabaseBackup"
   | "runQuickCleanup"
   | "pickDatabaseSnapshot"
@@ -53,6 +54,10 @@ export function createDataRecoveryCommands(
     // Prompts for a save location and exports an atomic verified `.sqlite3` snapshot.
     exportDatabaseSnapshot: () =>
       invoke<DataExportResult>("shell_export_database_snapshot"),
+    // Runs the exit barrier, clears owned local history, and restarts the desktop host.
+    resetLocalData: async () => {
+      await invoke("shell_reset_local_data");
+    },
     // Deletes one managed snapshot by filename and returns bytes reclaimed.
     deleteDatabaseBackup: (filename) =>
       invoke<number>("shell_delete_database_backup", { filename }),

@@ -18,4 +18,4 @@
 - [ADR 0014 · 原生会话进阶操作、单活跃绑定与单向确定性交接](0014-native-session-operations-and-provider-handoff.md)
 - [ADR 0015 · 工作区规则技能发现、摘要信任门禁与原生直传外部 MCP](0015-workspace-extensions-trust-and-external-mcp.md)
 - [ADR 0016 · 应用内用量统计、动态模型定价与带内限流状态](0016-usage-telemetry-pricing-and-runtime-status.md)
-- [ADR 0017 · 完整退出屏障、SQLite 一致性快照与最小权限卸载边界](0017-complete-exit-recovery-and-uninstall.md)：快照准备、隔离回退、冷替换与卸载所有权。
+- [ADR 0017 · 完整退出屏障、SQLite 一致性快照与最小权限卸载边界](0017-complete-exit-recovery-and-uninstall.md)：快照准备、隔离回退、冷替换、重置与卸载所有权。

@@ -44,7 +44,7 @@ mod command_registry_tests {
             }
         }
 
-        assert_eq!(seen_commands.len(), 163);
+        assert_eq!(seen_commands.len(), 164);
         let data_recovery_owner =
             commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_restore_database_snapshot")
                 .expect("shell_restore_database_snapshot must be registered");

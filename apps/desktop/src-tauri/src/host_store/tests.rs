@@ -1,5 +1,123 @@
 //! Unit tests for desktop host persistent storage (`settings` and `secrets`).
 
+mod data_reset_tests {
+    use std::fs;
+
+    use super::super::data_reset::reset_local_data;
+
+    /// Deletes owned history while retaining settings, credentials, caches, logs, and workspace files.
+    #[test]
+    fn reset_preserves_data_outside_owned_history() {
+        let root = tempfile::tempdir().unwrap();
+        let removed = [
+            "agent.sqlite3",
+            "agent.sqlite3-wal",
+            "agent.sqlite3-shm",
+            "agent.sqlite3-journal",
+            "agent.sqlite3.corrupt-20261211-abc",
+            "agent.sqlite3.corrupt-20261211-abc-wal",
+            "running",
+            "attachments/thread/file.txt",
+            "backups/restore.sqlite3",
+        ];
+        let retained = [
+            "settings.json",
+            "settings.json.corrupt-20261211",
+            "secrets.enc",
+            "cache/registry.json",
+            "logs/pamu.log",
+            "worktrees/repo/source.txt",
+            "workspace/source.txt",
+            "external-cli/settings.json",
+            "agent.sqlite3-not-owned",
+        ];
+        for name in removed.iter().chain(&retained) {
+            let path = root.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, name).unwrap();
+        }
+
+        reset_local_data(root.path()).unwrap();
+        reset_local_data(root.path()).unwrap();
+
+        for name in removed {
+            assert!(!root.path().join(name).exists(), "history remains: {name}");
+        }
+        for name in retained {
+            assert_eq!(fs::read_to_string(root.path().join(name)).unwrap(), name);
+        }
+    }
+
+    /// Unlinks owned directory links without traversing into an external workspace.
+    #[test]
+    fn reset_never_traverses_directory_links() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let external = root.path().join("external workspace");
+        fs::create_dir_all(data.join("attachments")).unwrap();
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("source.txt"), "protected source").unwrap();
+        for link in [
+            data.join("backups"),
+            data.join("attachments").join("linked"),
+        ] {
+            create_directory_link(&external, &link);
+        }
+
+        reset_local_data(&data).unwrap();
+
+        assert!(!data.join("backups").exists());
+        assert!(!data.join("attachments").exists());
+        assert_eq!(
+            fs::read_to_string(external.join("source.txt")).unwrap(),
+            "protected source",
+        );
+    }
+
+    // Creates an actual OS directory link for the no-follow ownership acceptance case.
+    #[allow(clippy::disallowed_methods)]
+    fn create_directory_link(target: &std::path::Path, link: &std::path::Path) {
+        #[cfg(windows)]
+        {
+            let result = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "junction creation failed: {result:?}"
+            );
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+    }
+
+    /// Reports a Windows file lock instead of claiming a completed reset or deleting protected data.
+    #[cfg(windows)]
+    #[test]
+    fn reset_reports_locked_database_failures() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("agent.sqlite3");
+        fs::write(&database, b"retained database").unwrap();
+        let locked = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&database)
+            .unwrap();
+        let result = reset_local_data(root.path());
+        drop(locked);
+        assert!(
+            result.is_err(),
+            "a locked database must prevent successful reset"
+        );
+        assert_eq!(fs::read(&database).unwrap(), b"retained database");
+    }
+}
+
 mod settings_tests {
     use std::fs;
 

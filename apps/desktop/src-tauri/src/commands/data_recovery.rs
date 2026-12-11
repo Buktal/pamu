@@ -29,6 +29,7 @@ use crate::{
         data_recovery::{
             collect_local_storage_overview, run_pre_uninstall_cleanup, run_quick_cleanup,
         },
+        data_reset::reset_local_data,
         settings::SettingsStore,
     },
     lifecycle::{
@@ -262,23 +263,22 @@ pub async fn shell_restore_database_snapshot(
             })?
             .map_err(map_storage_error)?;
 
-    settle_and_release_live_runtime(app).await?;
+    settle_and_release_live_runtime(app, &data_dir).await?;
 
     let outcome = tokio::task::spawn_blocking(move || prepared.commit())
         .await
         .map_err(|_| {
-            exit::allow_immediate_exit(app);
-            HostCommandError::host(
-                CommandFailureCode::IoError,
-                stage::STORAGE,
-                "数据库冷替换任务异常中止",
+            report_cold_data_failure(
+                app,
+                &data_dir,
+                HostCommandError::host(
+                    CommandFailureCode::IoError,
+                    stage::STORAGE,
+                    "数据库冷替换任务异常中止",
+                ),
             )
         })?
-        .map_err(|err| {
-            // Release shutdown guard so the user is never trapped if post-settlement I/O fails.
-            exit::allow_immediate_exit(app);
-            map_storage_error(err)
-        })?;
+        .map_err(|err| report_cold_data_failure(app, &data_dir, map_storage_error(err)))?;
 
     diagnostics::info(stage::STORAGE, "已完成数据库快照冷替换，正在重启 Pamu");
     exit::schedule_host_transition(app, false);
@@ -290,6 +290,46 @@ pub async fn shell_restore_database_snapshot(
             .map(|p| p.to_string_lossy().into_owned()),
         restarting: true,
     })
+}
+
+/// Runs the exit barrier, releases SQLite handles, clears owned history, and restarts the host.
+#[tauri::command]
+pub async fn shell_reset_local_data(main: MainWindow) -> HostResult<()> {
+    let app = main.app_handle();
+    let _action = app
+        .state::<ExitCoordinator>()
+        .try_begin_data_action()
+        .ok_or_else(|| {
+            HostCommandError::host(
+                CommandFailureCode::CommandConflict,
+                stage::STORAGE,
+                "已有退出、恢复或重置操作正在进行，请稍候",
+            )
+        })?;
+    let data_dir = resolve_data_dir(app)?;
+    settle_and_release_live_runtime(app, &data_dir).await?;
+
+    let owned_dir = data_dir.clone();
+    tokio::task::spawn_blocking(move || reset_local_data(&owned_dir))
+        .await
+        .map_err(|_| {
+            report_cold_data_failure(
+                app,
+                &data_dir,
+                HostCommandError::host(
+                    CommandFailureCode::IoError,
+                    stage::STORAGE,
+                    "本地数据重置任务异常中止",
+                ),
+            )
+        })?
+        .map_err(|error| {
+            report_cold_data_failure(app, &data_dir, map_storage_error(StorageError::Io(error)))
+        })?;
+
+    diagnostics::info(stage::STORAGE, "已重置本地历史数据，正在重启 Pamu");
+    exit::schedule_host_transition(app, false);
+    Ok(())
 }
 
 /// Runs the Exit Barrier, releases storage locks, deletes user-selected Pamu-owned local data,
@@ -304,7 +344,7 @@ pub async fn shell_run_pre_uninstall_cleanup(
     let log_dir = app.state::<LocalLogs>().directory.clone();
     let worktrees_dir = resolve_worktrees_dir(app, &data_dir);
 
-    settle_and_release_live_runtime(app).await?;
+    settle_and_release_live_runtime(app, &data_dir).await?;
 
     let req_clone = request.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -380,7 +420,7 @@ fn resolve_restore_source(
 }
 
 /// Settles live runtime resources through the Exit Barrier and releases SQLite OS file handles.
-async fn settle_and_release_live_runtime(app: &AppHandle) -> HostResult<()> {
+async fn settle_and_release_live_runtime(app: &AppHandle, data_dir: &Path) -> HostResult<()> {
     let runtime = app.state::<AgentRuntime>();
     let coordinator = app.state::<ExitCoordinator>();
     if !coordinator.begin_shutdown() {
@@ -392,13 +432,31 @@ async fn settle_and_release_live_runtime(app: &AppHandle) -> HostResult<()> {
     }
     exit::settle_host_resources_bounded(app, exit::EXIT_TOTAL_BUDGET).await;
     runtime.release_storage_handles().await.map_err(|_| {
-        exit::allow_immediate_exit(app);
-        HostCommandError::host(
-            CommandFailureCode::IoError,
-            stage::STORAGE,
-            "无法释放数据库文件句柄",
+        report_cold_data_failure(
+            app,
+            data_dir,
+            HostCommandError::host(
+                CommandFailureCode::IoError,
+                stage::STORAGE,
+                "无法释放数据库文件句柄",
+            ),
         )
     })
+}
+
+/// Presents the existing failure incident natively once the live runtime has stopped.
+fn report_cold_data_failure(
+    app: &AppHandle,
+    data_dir: &Path,
+    error: HostCommandError,
+) -> HostCommandError {
+    crate::lifecycle::show_cold_data_failure(
+        app,
+        data_dir,
+        &error.envelope().message,
+        error.error_id(),
+    );
+    error
 }
 
 /// Maps a `StorageError` to a structured `HostCommandError` preserving controlled messages.
@@ -425,6 +483,7 @@ crate::define_command_fragment!(
         shell_run_quick_cleanup,
         shell_pick_database_snapshot,
         shell_restore_database_snapshot,
+        shell_reset_local_data,
         shell_run_pre_uninstall_cleanup,
     ]
 );
