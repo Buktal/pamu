@@ -71,6 +71,7 @@ interface ConversationTimelineProps {
   cancellingCompaction?: boolean;
   onCancelCompaction?: () => void;
   forkContext?: ThreadForkContext;
+  onEditAndResend?: (prompt: string) => void;
 }
 
 // Summarizes one per-turn timeline row's streaming content footprint.
@@ -128,6 +129,7 @@ export function ConversationTimeline({
   cancellingCompaction = false,
   onCancelCompaction,
   forkContext,
+  onEditAndResend,
 }: ConversationTimelineProps) {
   const { t } = useTranslation();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -340,6 +342,7 @@ export function ConversationTimeline({
             searchQuery={searchQuery}
             matches={userMatches}
             activeMatchIndex={activeMatchIndex}
+            onEditAndResend={onEditAndResend}
           />
         )}
         <AssistantMessageRow

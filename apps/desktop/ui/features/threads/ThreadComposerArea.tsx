@@ -14,6 +14,7 @@ import {
   Archive,
   ArrowUp,
   FolderGit2,
+  ListPlus,
   RotateCcw,
   Square,
   X,
@@ -36,6 +37,10 @@ import {
   type ThreadProviderSwitchBinding,
 } from "@/features/threads/provider-switch";
 import { cn } from "@/lib/utils";
+import {
+  MAX_QUEUED_FOLLOWUPS,
+  type QueuedFollowupItem,
+} from "./submission/followupQueue";
 import type { ThreadActivityState } from "./submission/threadActivityModel";
 import { ThreadExportMenu } from "./ThreadExportMenu";
 import {
@@ -89,6 +94,10 @@ export interface ThreadComposerAreaProps {
   onRetryTurn?: (turnId: string, prompt: string) => void;
   onOpenFullUsageStats?: () => void;
   extensionsControl?: ReactNode;
+  promptHistory?: readonly string[];
+  queuedFollowups?: readonly QueuedFollowupItem[];
+  onEnqueueFollowup?: () => void;
+  onRemoveQueuedFollowup?: (id: string) => void;
 }
 
 // Renders the active thread's bottom footer in archived, deleted-instance, interactive mode.
@@ -135,6 +144,10 @@ export function ThreadComposerArea({
   onRetryTurn,
   onOpenFullUsageStats,
   extensionsControl,
+  promptHistory,
+  queuedFollowups = [],
+  onEnqueueFollowup,
+  onRemoveQueuedFollowup,
 }: ThreadComposerAreaProps) {
   const { t } = useTranslation();
   const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
@@ -324,6 +337,45 @@ export function ThreadComposerArea({
               onUndo={onUndoSwitch}
             />
           )}
+          {queuedFollowups.length > 0 && (
+            <div
+              data-testid="queued-followups-strip"
+              className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5"
+            >
+              <div className="text-ui-xs font-medium text-muted-foreground">
+                {t("thread.queuedFollowupsHeading", {
+                  count: queuedFollowups.length,
+                  max: MAX_QUEUED_FOLLOWUPS,
+                })}
+              </div>
+              <div className="flex flex-col gap-1">
+                {queuedFollowups.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    data-testid="queued-followup-item"
+                    className="flex items-center justify-between gap-2 rounded-lg bg-surface px-2.5 py-1 text-ui-xs text-foreground"
+                  >
+                    <span className="min-w-0 truncate">
+                      <span className="mr-1.5 font-mono text-subtle-foreground">
+                        {idx + 1}.
+                      </span>
+                      {item.text}
+                    </span>
+                    {onRemoveQueuedFollowup && (
+                      <button
+                        type="button"
+                        aria-label={t("thread.removeQueuedFollowupAria")}
+                        onClick={() => onRemoveQueuedFollowup(item.id)}
+                        className="shrink-0 rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <ComposerTray
             editorKey={thread.id}
             editorRef={composerEditorRef}
@@ -389,7 +441,12 @@ export function ThreadComposerArea({
             errorMessage={sendError}
             onDismissError={onDismissSendError}
             onDraftChange={onDraftChange}
-            onSubmit={onSend}
+            onSubmit={
+              activity.activeTurnRunning && onEnqueueFollowup
+                ? onEnqueueFollowup
+                : onSend
+            }
+            promptHistory={promptHistory}
             onPermissionModeChange={onPermissionModeChange}
             onExecutionSettingsChange={(next) =>
               onExecutionSettingsChange?.(next)
@@ -418,21 +475,40 @@ export function ThreadComposerArea({
             }
             submitControl={
               activity.activeTurnRunning ? (
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  aria-label={stopActionLabel}
-                  title={stopActionLabel}
-                  disabled={!activity.canInterrupt}
-                  onClick={onInterrupt}
-                  className="size-7 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
-                >
-                  {activity.isStopping ? (
-                    <Spinner className="size-3.5" />
-                  ) : (
-                    <Square className="size-2.5 fill-current" />
-                  )}
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  {onEnqueueFollowup &&
+                    draft.trim().length > 0 &&
+                    queuedFollowups.length < MAX_QUEUED_FOLLOWUPS && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        data-testid="queue-followup-button"
+                        aria-label={t("thread.queueFollowupLabel")}
+                        title={t("thread.queueFollowupLabel")}
+                        disabled={exitSettling}
+                        onClick={onEnqueueFollowup}
+                        className="size-7 shrink-0 rounded-full"
+                      >
+                        <ListPlus className="size-3.5" />
+                      </Button>
+                    )}
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    aria-label={stopActionLabel}
+                    title={stopActionLabel}
+                    disabled={!activity.canInterrupt}
+                    onClick={onInterrupt}
+                    className="size-7 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
+                  >
+                    {activity.isStopping ? (
+                      <Spinner className="size-3.5" />
+                    ) : (
+                      <Square className="size-2.5 fill-current" />
+                    )}
+                  </Button>
+                </div>
               ) : (
                 <Button
                   type="button"

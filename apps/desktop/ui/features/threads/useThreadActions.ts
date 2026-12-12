@@ -586,6 +586,70 @@ export function useThreadActions({
     worktreePath,
   ]);
 
+  // Sends one queued plain-text follow-up prompt directly through the shared idempotent submit pipeline.
+  const handleSendDirectPrompt = useCallback(
+    async (promptText: string): Promise<boolean> => {
+      const trimmed = promptText.trim();
+      if (!trimmed) return false;
+      const result = await submitComposerTurn({
+        canSubmit:
+          !isArchived &&
+          !isInstanceDeleted &&
+          !workspaceMissing &&
+          !worktreeMissing &&
+          !exitSettling &&
+          !hasPendingInteraction &&
+          activeTurn === null &&
+          !isSubmitting,
+        guard: submitGuard,
+        workspacePath,
+        workspaceId,
+        worktreePath,
+        execution,
+        readSnapshot: () => ({
+          prompt: trimmed,
+          richDraft: null,
+          references: [],
+          hasInvalidReferences: false,
+        }),
+        readReadyAttachments: () => [],
+        applyReferenceValidations: () => 0,
+        resolveTargetThreadId: async () => threadId,
+        onSubmittingChange: setIsSubmitting,
+        onBeforeSend: () => setThreadSendError(threadId, null),
+        onSuccess: () => {
+          if (pendingRecovery) {
+            dismissRecoveryTurn(pendingRecovery.turnId);
+          }
+        },
+        onInvalidReferences: () => {},
+        onFailure: (message) => setThreadSendError(threadId, message),
+        fallbackError: t("errors.sendTurnFailed"),
+      });
+      return result.status === "sent";
+    },
+    [
+      activeTurn,
+      dismissRecoveryTurn,
+      execution,
+      exitSettling,
+      hasPendingInteraction,
+      isArchived,
+      isInstanceDeleted,
+      isSubmitting,
+      pendingRecovery,
+      setThreadSendError,
+      submitGuard,
+      t,
+      threadId,
+      workspaceId,
+      workspacePath,
+      worktreeMissing,
+      worktreePath,
+      workspaceMissing,
+    ],
+  );
+
   return {
     activity,
     submitGuard,
@@ -607,5 +671,6 @@ export function useThreadActions({
     handleCompact,
     handleCancelCompaction,
     handleSend,
+    handleSendDirectPrompt,
   };
 }

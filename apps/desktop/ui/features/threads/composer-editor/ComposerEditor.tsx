@@ -27,6 +27,8 @@ import {
   COMMAND_PRIORITY_LOW,
   COMPOSITION_END_COMMAND,
   COMPOSITION_START_COMMAND,
+  KEY_ARROW_DOWN_COMMAND,
+  KEY_ARROW_UP_COMMAND,
   KEY_ENTER_COMMAND,
   type Klass,
   type LexicalEditor,
@@ -43,6 +45,7 @@ import {
 } from "react";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import { stepPromptHistory } from "../submission/followupQueue";
 import { ComposerClipboardPlugin } from "./ComposerClipboardPlugin";
 import { buildInvalidReferenceIssueMap } from "./referenceMarkdown";
 import { SkillMentionPlugin } from "./SkillMentionPlugin";
@@ -99,6 +102,7 @@ export interface ComposerEditorProps {
   extraNodes?: readonly Klass<LexicalNode>[];
   extraPlugins?: ReactNode;
   extraPopoverOpen?: boolean;
+  promptHistory?: readonly string[];
   onChange: (change: ComposerEditorChange) => void;
   onSubmit: () => void;
   onPasteFiles?: (event: ClipboardEvent) => void;
@@ -242,6 +246,7 @@ interface ComposerInnerBridgeProps {
   disabled: boolean;
   allowEmptySubmit: boolean;
   popoverOpenRef: React.RefObject<boolean>;
+  promptHistory?: readonly string[];
   onChange: (change: ComposerEditorChange) => void;
   onSubmit: () => void;
   editorHandleRef: React.ForwardedRef<ComposerEditorHandle>;
@@ -255,6 +260,7 @@ function ComposerInnerBridge({
   disabled,
   allowEmptySubmit,
   popoverOpenRef,
+  promptHistory,
   onChange,
   onSubmit,
   editorHandleRef,
@@ -263,6 +269,9 @@ function ComposerInnerBridge({
   const composingRef = useRef(false);
   const lastEmittedTextRef = useRef<string>(value);
   const lastHydratedKeyRef = useRef<string | null>(null);
+  const historyCursorRef = useRef<number | null>(null);
+  const promptHistoryRef = useRef<readonly string[]>(promptHistory ?? []);
+  promptHistoryRef.current = promptHistory ?? [];
   const onChangeRef = useRef(onChange);
   const onSubmitRef = useRef(onSubmit);
   onChangeRef.current = onChange;
@@ -344,12 +353,71 @@ function ComposerInnerBridge({
       ({ dirtyElements, dirtyLeaves, tags }) => {
         if (tags.has(PROGRAMMATIC_UPDATE_TAG)) return;
         if (dirtyElements.size === 0 && dirtyLeaves.size === 0) return;
+        historyCursorRef.current = null;
         const snapshot = readEditorSnapshot(editor);
         lastEmittedTextRef.current = snapshot.text;
         onChangeRef.current(snapshot);
       },
     );
   }, [editor]);
+
+  // Handles empty-composer ArrowUp/ArrowDown prompt history recall when no popover or IME is active.
+  useEffect(() => {
+    const handleArrow = (
+      event: KeyboardEvent | null,
+      direction: "up" | "down",
+    ) => {
+      if (
+        disabled ||
+        composingRef.current ||
+        editor.isComposing() ||
+        popoverOpenRef.current ||
+        (event &&
+          (isImeComposing(event) ||
+            event.shiftKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.altKey))
+      ) {
+        return false;
+      }
+      const history = promptHistoryRef.current;
+      if (history.length === 0) return false;
+      const snapshot = readEditorSnapshot(editor);
+      const isEmpty =
+        snapshot.text.trim().length === 0 && snapshot.references.length === 0;
+      const inHistoryMode = historyCursorRef.current !== null;
+      if (direction === "up" && !isEmpty && !inHistoryMode) return false;
+      if (direction === "down" && !inHistoryMode) return false;
+
+      const stepped = stepPromptHistory(
+        history,
+        historyCursorRef.current,
+        direction,
+      );
+      historyCursorRef.current = stepped.cursor;
+      event?.preventDefault();
+      replaceEditorWithPlainText(editor, stepped.text);
+      lastEmittedTextRef.current = stepped.text;
+      onChangeRef.current(readEditorSnapshot(editor));
+      return true;
+    };
+
+    const unregisterUp = editor.registerCommand(
+      KEY_ARROW_UP_COMMAND,
+      (event) => handleArrow(event, "up"),
+      COMMAND_PRIORITY_LOW,
+    );
+    const unregisterDown = editor.registerCommand(
+      KEY_ARROW_DOWN_COMMAND,
+      (event) => handleArrow(event, "down"),
+      COMMAND_PRIORITY_LOW,
+    );
+    return () => {
+      unregisterUp();
+      unregisterDown();
+    };
+  }, [disabled, editor, popoverOpenRef]);
 
   // Submits on plain Enter while yielding to Shift+Enter, modifiers, open popovers, and CJK IME composition.
   useEffect(() => {
@@ -490,6 +558,7 @@ export const ComposerEditor = forwardRef<
     extraNodes = [],
     extraPlugins,
     extraPopoverOpen = false,
+    promptHistory,
     onChange,
     onSubmit,
     onPasteFiles,
@@ -622,6 +691,7 @@ export const ComposerEditor = forwardRef<
           editorKey={editorKey}
           value={value}
           richDraft={richDraft}
+          promptHistory={promptHistory}
           disabled={disabled}
           allowEmptySubmit={allowEmptySubmit}
           popoverOpenRef={popoverOpenRef}

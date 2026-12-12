@@ -108,6 +108,7 @@ export interface ComposerTrayProps {
   }) => void;
   onOpenProviderSettings?: () => void;
   providerSwitcher?: ProviderInstanceSwitchControl;
+  promptHistory?: readonly string[];
 }
 
 // Renders the shared interactive composer tray with unified overlay, attachments, Lexical editor, popovers, and toolbar.
@@ -155,6 +156,7 @@ export function ComposerTray({
   onExecutionSettingsChange,
   onOpenProviderSettings,
   providerSwitcher,
+  promptHistory,
 }: ComposerTrayProps) {
   const { t } = useTranslation();
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -274,6 +276,7 @@ export function ComposerTray({
         }
         onChange={onDraftChange}
         onSubmit={onSubmit}
+        promptHistory={promptHistory}
         onPasteFiles={attachments?.handleNativePaste}
       />
 

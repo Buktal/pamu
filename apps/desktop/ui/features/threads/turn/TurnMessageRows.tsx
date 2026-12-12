@@ -8,10 +8,11 @@ import type {
   TurnAttachmentMeta,
   WorkspaceReference,
 } from "@pamu/contracts";
-import { Ban, FileText, Folder } from "lucide-react";
-import { useMemo } from "react";
+import { Ban, Check, Copy, FileText, Folder, Pencil } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
+import { Button } from "@/components/Button";
 import {
   findCaseInsensitiveSpans,
   normalizeSearchNeedle,
@@ -24,6 +25,7 @@ import {
 import { TurnAttachmentsList } from "@/features/threads/composer";
 import { cn } from "@/lib/utils";
 import { ForkDestinationMenu, type ThreadForkContext } from "../fork";
+import { extractAssistantTurnMarkdown } from "../submission/followupQueue";
 import { interruptedReasonKey } from "../submission/recoveryModel";
 import {
   isSyntheticForkNoticeTurn,
@@ -81,6 +83,61 @@ function HighlightedText({
   );
 }
 
+// Compact copy-to-clipboard button with transient Check feedback.
+function CopyMarkdownActionButton({
+  text,
+  testId,
+}: {
+  text: string;
+  testId: string;
+}) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopy = () => {
+    if (!text) return;
+    void navigator.clipboard?.writeText(text).then(
+      () => {
+        setCopied(true);
+        if (timerRef.current !== null) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setCopied(false), 1500);
+      },
+      () => {},
+    );
+  };
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      data-testid={testId}
+      aria-label={t("thread.copyMarkdownAction")}
+      title={t("thread.copyMarkdownAction")}
+      onClick={handleCopy}
+      className="gap-1 text-ui-xs text-muted-foreground hover:text-foreground"
+    >
+      {copied ? (
+        <Check className="size-3 text-success" />
+      ) : (
+        <Copy className="size-3" />
+      )}
+      <span>
+        {copied
+          ? t("thread.copiedMarkdownAction")
+          : t("thread.copyMarkdownAction")}
+      </span>
+    </Button>
+  );
+}
+
 interface UserMessageRowProps {
   threadId?: string;
   turnId?: string;
@@ -90,6 +147,7 @@ interface UserMessageRowProps {
   searchQuery?: string;
   matches: readonly TimelineSearchMatch[];
   activeMatchIndex: number;
+  onEditAndResend?: (prompt: string) => void;
 }
 
 // Finds inline case-insensitive highlight ranges inside a workspace reference label for Mod+F parity.
@@ -121,10 +179,12 @@ export function UserMessageRow({
   searchQuery,
   matches,
   activeMatchIndex,
+  onEditAndResend,
 }: UserMessageRowProps) {
+  const { t } = useTranslation();
   return (
     <div
-      className="flex justify-end"
+      className="group/user-turn flex flex-col items-end gap-1"
       data-search-target-id={turnId ? userPromptTargetId(turnId) : undefined}
     >
       <div className="max-w-2xl rounded-2xl bg-message-user px-4 py-2.5 text-ui-reading whitespace-pre-wrap break-words text-message-user-foreground">
@@ -174,6 +234,32 @@ export function UserMessageRow({
           />
         )}
       </div>
+      {text.trim().length > 0 && (
+        <div
+          data-testid="user-turn-hover-actions"
+          className="flex items-center gap-1 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
+        >
+          <CopyMarkdownActionButton
+            text={text}
+            testId="copy-user-markdown-button"
+          />
+          {onEditAndResend && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="edit-resend-user-turn-button"
+              aria-label={t("thread.editAndResendAction")}
+              title={t("thread.editAndResendAction")}
+              onClick={() => onEditAndResend(text)}
+              className="gap-1 text-ui-xs text-muted-foreground hover:text-foreground"
+            >
+              <Pencil className="size-3" />
+              <span>{t("thread.editAndResendAction")}</span>
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -234,6 +320,11 @@ export function AssistantMessageRow({
     [hasPendingInteraction, providedPresentation, turn],
   );
   const failureDetail = useMemo(() => resolveTurnFailure(turn), [turn]);
+  const assistantMarkdown = useMemo(
+    () =>
+      turn.status === "completed" ? extractAssistantTurnMarkdown(turn) : "",
+    [turn],
+  );
 
   // Dedicated compaction turns render strictly as a centered horizontal divider with no generic thinking hint or failure card.
   if (turn.kind === "compaction") {
@@ -260,6 +351,11 @@ export function AssistantMessageRow({
     forkContext !== undefined &&
     turn.kind === "standard" &&
     turn.status === "completed" &&
+    !isSyntheticForkNoticeTurn(turn);
+  const showAssistantCopyAction =
+    turn.kind === "standard" &&
+    turn.status === "completed" &&
+    assistantMarkdown.length > 0 &&
     !isSyntheticForkNoticeTurn(turn);
   const turnForkAvailability = showTurnForkAction
     ? forkContext.resolveTurnForkAvailability(turn)
@@ -352,7 +448,8 @@ export function AssistantMessageRow({
         restoreContext={checkpointRestoreContext}
       />
 
-      {showTurnForkAction && turnForkAvailability && forkContext && (
+      {(showAssistantCopyAction ||
+        (showTurnForkAction && turnForkAvailability && forkContext)) && (
         <div
           data-testid="turn-hover-actions"
           className={cn(
@@ -362,15 +459,23 @@ export function AssistantMessageRow({
               : "opacity-0 group-hover/assistant-turn:opacity-100 group-focus-within/assistant-turn:opacity-100",
           )}
         >
-          <ForkDestinationMenu
-            turnId={turn.id}
-            isGitRepo={forkContext.isGitRepo}
-            availability={turnForkAvailability}
-            isForking={isForkingThisTurn}
-            onSelectTarget={(target) =>
-              forkContext.onForkAtTurn(turn.id, target)
-            }
-          />
+          {showAssistantCopyAction && (
+            <CopyMarkdownActionButton
+              text={assistantMarkdown}
+              testId="copy-assistant-markdown-button"
+            />
+          )}
+          {showTurnForkAction && turnForkAvailability && forkContext && (
+            <ForkDestinationMenu
+              turnId={turn.id}
+              isGitRepo={forkContext.isGitRepo}
+              availability={turnForkAvailability}
+              isForking={isForkingThisTurn}
+              onSelectTarget={(target) =>
+                forkContext.onForkAtTurn(turn.id, target)
+              }
+            />
+          )}
         </div>
       )}
     </div>

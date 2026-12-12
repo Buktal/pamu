@@ -60,6 +60,7 @@ import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
 import { InteractionDock } from "./interactions/InteractionDock";
+import { useThreadDailyDriver } from "./submission/followupQueue";
 import { findPendingThreadRecovery } from "./submission/recoveryModel";
 import { isThreadComposerAttachmentsDisabled } from "./submission/threadActivityModel";
 import { ThreadComposerArea } from "./ThreadComposerArea";
@@ -430,6 +431,22 @@ export function ThreadView({
     composerGitSlot !== null;
   const showExecutionPlanCapsule =
     executionPlan !== null && executionPlan.steps.length > 0;
+  const {
+    promptHistory,
+    queuedFollowups,
+    handleEnqueueFollowup,
+    handleRemoveQueuedFollowup,
+    handleEditAndResend,
+  } = useThreadDailyDriver({
+    threadId: thread.id,
+    turns,
+    activeTurnRunning: activity.activeTurnRunning,
+    isArchived,
+    exitSettling,
+    hasPendingRequests: pendingRequests.length > 0,
+    composerEditorRef,
+    onSendDirectPrompt: actions.handleSendDirectPrompt,
+  });
 
   return (
     <div
@@ -618,6 +635,9 @@ export function ThreadView({
           cancellingCompaction={actions.isCancellingCompaction}
           onCancelCompaction={() => void actions.handleCancelCompaction()}
           forkContext={forkContext}
+          onEditAndResend={
+            activity.composerEditable ? handleEditAndResend : undefined
+          }
         />
       ) : (
         <EmptyThreadOverview
@@ -741,6 +761,10 @@ export function ThreadView({
         onOpenFullUsageStats={() =>
           useNavigationStore.getState().openUsageSettings("app-usage")
         }
+        promptHistory={promptHistory}
+        queuedFollowups={queuedFollowups}
+        onEnqueueFollowup={handleEnqueueFollowup}
+        onRemoveQueuedFollowup={handleRemoveQueuedFollowup}
         extensionsControl={renderComposerExtensions?.({
           workspaceId: threadWorkspaceId,
           worktreePath: threadWorktreePath,

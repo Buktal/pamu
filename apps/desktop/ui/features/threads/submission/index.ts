@@ -3,6 +3,17 @@
  * and interrupted-turn recovery classification.
  */
 export {
+  buildThreadPromptHistory,
+  dequeueFollowup,
+  enqueueFollowup,
+  extractAssistantTurnMarkdown,
+  MAX_QUEUED_FOLLOWUPS,
+  type QueuedFollowupItem,
+  removeQueuedFollowup,
+  stepPromptHistory,
+  useThreadDailyDriver,
+} from "./followupQueue";
+export {
   findPendingThreadRecovery,
   interruptedReasonKey,
   isExitOrRestartInterruption,
