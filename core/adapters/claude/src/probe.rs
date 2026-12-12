@@ -1,4 +1,4 @@
-//! Probes Claude Code CLI launchability, Node 24 bridge readiness, and account auth status.
+//! Probes Claude Code CLI launchability, Node.js (>= 18.14) bridge readiness, and account auth status.
 //! Emits independent structured diagnostics for system Node.js, bundled SDK bridge, and Claude CLI,
 //! and runs `claude auth status` under the instance's isolated `CLAUDE_CONFIG_DIR` and scrubbed env.
 
@@ -26,7 +26,7 @@ pub(crate) async fn run_probe(bridge: &Path, settings: ProviderSettings) -> Prov
     let mut diagnostics = Vec::with_capacity(3);
     let mut first_error: Option<CliProbeError> = None;
 
-    // 1. Check system Node.js (>= 24.0.0) independently.
+    // 1. Check system Node.js (>= 18.14.0) independently.
     let node_path = match resolve_node_runtime().await {
         Ok((path, version)) => {
             diagnostics.push(ProviderDiagnosticItem {
@@ -42,7 +42,7 @@ pub(crate) async fn run_probe(bridge: &Path, settings: ProviderSettings) -> Prov
                 code: "claude_node".into(),
                 severity: ProviderDiagnosticSeverity::Error,
                 summary: error.message.clone(),
-                detail: Some("请安装 Node.js 24 或更新版本并确保 `node` 在 PATH 中可用".into()),
+                detail: Some("请安装 Node.js 18.14 或更新版本并确保 `node` 在 PATH 中可用".into()),
             });
             if first_error.is_none() {
                 first_error = Some(error);

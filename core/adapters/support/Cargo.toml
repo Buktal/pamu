@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+jiff = { workspace = true }
 pamu-provider-api = { path = "../../provider-api" }
 process-wrap = { workspace = true }
 reqwest = { workspace = true }

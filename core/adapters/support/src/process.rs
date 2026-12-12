@@ -93,15 +93,60 @@ pub fn sanitize_configured_path(raw: Option<&Path>) -> Option<PathBuf> {
     (!unquoted.is_empty()).then(|| PathBuf::from(unquoted))
 }
 
-/// Returns the user-local binary directory (`%USERPROFILE%\.local\bin` or `$HOME/.local/bin`).
-pub fn local_bin_dir() -> Option<PathBuf> {
+/// Returns the current user's home directory (`%USERPROFILE%` on Windows, `$HOME` on Unix).
+pub fn user_home_dir() -> Option<PathBuf> {
     let home = if cfg!(windows) {
         env::var_os("USERPROFILE")
     } else {
         env::var_os("HOME")
     }?;
-    let path = PathBuf::from(home).join(".local").join("bin");
+    let path = PathBuf::from(home);
     path.is_absolute().then_some(path)
+}
+
+/// Returns the user-local binary directory (`%USERPROFILE%\.local\bin` or `$HOME/.local/bin`).
+pub fn local_bin_dir() -> Option<PathBuf> {
+    Some(user_home_dir()?.join(".local").join("bin"))
+}
+
+/// Returns whether `path` points inside Windows' `Microsoft\WindowsApps` execution-alias directory.
+pub fn is_windows_apps_dir(path: &Path) -> bool {
+    let mut saw_microsoft = false;
+    for component in path.components() {
+        let Some(name) = component.as_os_str().to_str() else {
+            saw_microsoft = false;
+            continue;
+        };
+        if saw_microsoft && name.eq_ignore_ascii_case("WindowsApps") {
+            return true;
+        }
+        saw_microsoft = name.eq_ignore_ascii_case("Microsoft");
+    }
+    false
+}
+
+/// Parses the first `(major, minor, patch)` semantic version tuple from a CLI or API version string
+/// (e.g. `"v18.14.2"`, `"2.2.5-beta.1"`, `"claude 1.0.32 (Claude Code)"`).
+pub fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
+    raw.split_whitespace().find_map(|token| {
+        let cleaned = token
+            .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.')
+            .trim_start_matches(['v', 'V']);
+        let core = cleaned.split(['-', '+']).next()?;
+        let mut parts = core.split('.');
+        let major = parts.next()?.parse::<u64>().ok()?;
+        let minor = parts.next()?.parse::<u64>().ok()?;
+        let patch = parts
+            .next()
+            .and_then(|part| part.parse::<u64>().ok())
+            .unwrap_or(0);
+        Some((major, minor, patch))
+    })
+}
+
+/// Reports whether `raw` parses as a semantic version at or above `(min_major, min_minor, min_patch)`.
+pub fn is_semver_at_least(raw: &str, min_major: u64, min_minor: u64, min_patch: u64) -> bool {
+    parse_semver_tuple(raw).is_some_and(|version| version >= (min_major, min_minor, min_patch))
 }
 
 /// Returns `%LOCALAPPDATA%` on Windows for vendor-managed CLI installer locations.
@@ -150,6 +195,7 @@ pub fn resolve_executable_with_fallbacks(
     env::split_paths(&path)
         .chain(fallback_dirs.iter().cloned())
         .filter(|directory| directory.is_absolute())
+        .filter(|directory| !cfg!(windows) || !is_windows_apps_dir(directory))
         .flat_map(|directory| names.iter().map(move |name| directory.join(name)))
         .find_map(|candidate| entry_point(&candidate))
         .ok_or_else(|| CliProbeError {

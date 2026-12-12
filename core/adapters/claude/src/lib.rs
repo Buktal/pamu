@@ -256,18 +256,22 @@ pub(crate) fn resolve_claude_binary(settings: &ProviderSettings) -> Result<PathB
     )
 }
 
-/// Resolves system Node.js and verifies it meets the Node 24+ minimum required by the Claude Agent SDK.
+/// Minimum Node.js `(major, minor, patch)` required by the Claude Agent SDK bridge.
+pub(crate) const CLAUDE_MIN_NODE_VERSION: (u64, u64, u64) = (18, 14, 0);
+
+/// Returns whether a parsed Node.js version string satisfies the Claude SDK `>= 18.14` floor.
+pub(crate) fn is_supported_node_version(version: &str) -> bool {
+    let (major, minor, patch) = CLAUDE_MIN_NODE_VERSION;
+    process::is_semver_at_least(version, major, minor, patch)
+}
+
+/// Resolves system Node.js and verifies it meets the Node 18.14+ minimum required by the Claude Agent SDK.
 pub(crate) async fn resolve_node_runtime() -> Result<(PathBuf, String), CliProbeError> {
     let node = process::resolve_executable("node", None, process::native_entry)?;
     let version = process::read_version(process::command(&node), "Node.js").await?;
-    let major = version
-        .trim_start_matches('v')
-        .split('.')
-        .next()
-        .and_then(|s| s.parse::<u64>().ok());
-    if !major.is_some_and(|major| major >= 24) {
+    if !is_supported_node_version(&version) {
         return Err(CliProbeError::other(format!(
-            "Claude SDK 需要 Node.js 24 或更新的版本，当前为 {version}"
+            "Claude SDK 需要 Node.js 18.14 或更新的版本，当前为 {version}"
         )));
     }
     Ok((node, version))
@@ -282,7 +286,7 @@ pub(crate) fn check_bridge_file(bridge: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Resolves all three Claude runtime dependencies (CLI binary, Node 24+, and bundled SDK bridge).
+/// Resolves all three Claude runtime dependencies (CLI binary, Node 18.14+, and bundled SDK bridge).
 pub(crate) async fn locate(bridge: &Path, settings: &ProviderSettings) -> Result<Paths, String> {
     let claude = resolve_claude_binary(settings)?;
     let (node, _node_version) = resolve_node_runtime().await?;

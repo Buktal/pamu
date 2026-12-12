@@ -3,10 +3,7 @@
 //! Windows `%LOCALAPPDATA%\agy\bin` / `%LOCALAPPDATA%\Programs\Antigravity\bin` ->
 //! `~/.local/bin` (plus standard Unix system bins).
 
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use pamu_adapter_support::process::{self, CliProbeError};
 use pamu_provider_api::{ProviderDriverConfig, ProviderSettings};
@@ -79,13 +76,7 @@ pub fn locate_agy(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError>
         .map_err(|_| CliProbeError::other("在 PATH 及默认安装目录中找不到 agy"))
 }
 
-/// Returns the current user's home directory from `USERPROFILE` (Windows) or `HOME` (Unix).
+/// Returns the current user's home directory via the shared adapter support helper.
 pub(crate) fn current_home_dir() -> Option<PathBuf> {
-    let raw = if cfg!(windows) {
-        env::var_os("USERPROFILE")
-    } else {
-        env::var_os("HOME")
-    }?;
-    let path = PathBuf::from(raw);
-    path.is_absolute().then_some(path)
+    process::user_home_dir()
 }

@@ -8,6 +8,7 @@ pub mod failure;
 pub mod http;
 pub mod process;
 mod process_tree;
+pub mod reasoning;
 pub mod session;
 pub mod sessions;
 pub mod tools;

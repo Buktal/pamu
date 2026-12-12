@@ -24,11 +24,12 @@ use crate::{
     locate, materialize_extension,
 };
 
+use pamu_adapter_support::reasoning::{
+    CANONICAL_REASONING_EFFORTS, clamp_reasoning_effort, is_canonical_reasoning_effort,
+};
+
 /// Total time budget for one standalone Pi RPC catalog discovery probe.
 const CATALOG_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// Ordered thinking levels supported by Pi's `set_thinking_level` RPC command.
-const PI_THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// Exact `(provider, model_id)` pair reported by Pi's `get_available_models` RPC.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +40,7 @@ pub(crate) struct ReportedModel {
 
 /// Returns whether `level` is a valid Pi `set_thinking_level` identifier.
 pub(crate) fn is_valid_thinking_level(level: &str) -> bool {
-    PI_THINKING_LEVELS.contains(&level)
+    is_canonical_reasoning_effort(level)
 }
 
 /// Runs an on-demand ephemeral Pi RPC probe to discover available models and native slash commands.
@@ -380,7 +381,7 @@ fn supported_thinking_levels(entry: &Value) -> Vec<String> {
         return Vec::new();
     }
     let map = entry.get("thinkingLevelMap").and_then(Value::as_object);
-    PI_THINKING_LEVELS
+    CANONICAL_REASONING_EFFORTS
         .iter()
         .filter(|&&level| match map.and_then(|m| m.get(level)) {
             Some(Value::Null) => false,
@@ -393,23 +394,5 @@ fn supported_thinking_levels(entry: &Value) -> Vec<String> {
 
 /// Clamps Pi's active thinking level to the closest supported level for a model.
 fn clamp_thinking_level(requested: &str, available: &[String]) -> Option<String> {
-    if available.is_empty() {
-        return None;
-    }
-    let normalized = requested.trim().to_ascii_lowercase();
-    let requested_idx = PI_THINKING_LEVELS.iter().position(|&l| l == normalized)?;
-    if available.iter().any(|l| l == &normalized) {
-        return Some(normalized);
-    }
-    for &higher in &PI_THINKING_LEVELS[requested_idx + 1..] {
-        if available.iter().any(|l| l == higher) {
-            return Some(higher.to_string());
-        }
-    }
-    for &lower in PI_THINKING_LEVELS[..requested_idx].iter().rev() {
-        if available.iter().any(|l| l == lower) {
-            return Some(lower.to_string());
-        }
-    }
-    available.first().cloned()
+    clamp_reasoning_effort(requested, available)
 }

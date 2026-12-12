@@ -590,3 +590,82 @@ mod http {
         assert_eq!(current_outbound_proxy(), OutboundProxyConfig::default());
     }
 }
+
+mod shared_base {
+    use std::path::Path;
+
+    use crate::{
+        process::{is_semver_at_least, is_windows_apps_dir, parse_semver_tuple},
+        reasoning::{
+            clamp_reasoning_effort, is_canonical_reasoning_effort, normalize_reasoning_effort,
+        },
+        sessions::parse_iso8601_ms,
+    };
+
+    /// Verifies WindowsApps execution-alias path detection across casing and separators.
+    #[test]
+    fn detects_windows_apps_execution_alias_directories() {
+        assert!(is_windows_apps_dir(Path::new(
+            r"C:\Users\dev\AppData\Local\Microsoft\WindowsApps"
+        )));
+        assert!(is_windows_apps_dir(Path::new(
+            "/c/Users/dev/AppData/Local/microsoft/windowsapps"
+        )));
+        assert!(!is_windows_apps_dir(Path::new(
+            r"C:\Users\dev\AppData\Local\Programs\nodejs"
+        )));
+    }
+
+    /// Verifies shared semver tuple parsing and floor comparison across CLI version formats.
+    #[test]
+    fn parses_and_compares_semver_tuples() {
+        assert_eq!(parse_semver_tuple("v18.14.0"), Some((18, 14, 0)));
+        assert_eq!(parse_semver_tuple("2.2.5-beta.1"), Some((2, 2, 5)));
+        assert_eq!(
+            parse_semver_tuple("claude 1.0.32 (Claude Code)"),
+            Some((1, 0, 32))
+        );
+        assert_eq!(parse_semver_tuple("unknown"), None);
+
+        assert!(!is_semver_at_least("v18.13.9", 18, 14, 0));
+        assert!(is_semver_at_least("v18.14.0", 18, 14, 0));
+        assert!(is_semver_at_least("v20.0.0", 18, 14, 0));
+    }
+
+    /// Verifies `jiff`-backed ISO-8601 parsing handles RFC 3339 offsets and bare UTC timestamps.
+    #[test]
+    fn parses_iso8601_and_rfc3339_timestamps_via_jiff() {
+        assert_eq!(parse_iso8601_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso8601_ms("1970-01-01T00:00:01.250Z"), Some(1_250));
+        assert_eq!(parse_iso8601_ms("1970-01-01T08:00:00+08:00"), Some(0));
+        assert_eq!(parse_iso8601_ms("1970-01-01 00:00:02"), Some(2_000));
+        assert_eq!(parse_iso8601_ms("invalid"), None);
+    }
+
+    /// Verifies canonical reasoning effort normalization and nearest-level clamping.
+    #[test]
+    fn normalizes_and_clamps_reasoning_efforts() {
+        assert_eq!(
+            normalize_reasoning_effort(Some("  HIGH ")),
+            Some("high".into())
+        );
+        assert_eq!(normalize_reasoning_effort(Some("none")), Some("off".into()));
+        assert_eq!(normalize_reasoning_effort(Some("   ")), None);
+        assert!(is_canonical_reasoning_effort("medium"));
+        assert!(!is_canonical_reasoning_effort("turbo"));
+
+        let available = vec!["low".into(), "high".into()];
+        assert_eq!(
+            clamp_reasoning_effort("medium", &available),
+            Some("high".into())
+        );
+        assert_eq!(
+            clamp_reasoning_effort("max", &available),
+            Some("high".into())
+        );
+        assert_eq!(
+            clamp_reasoning_effort("low", &available),
+            Some("low".into())
+        );
+    }
+}

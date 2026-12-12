@@ -1,5 +1,21 @@
 //! Unit tests for the Claude adapter environment and probe helpers.
 
+mod node_version {
+    use crate::is_supported_node_version;
+
+    /// Verifies the Claude SDK Node.js floor accepts >= 18.14.0 and rejects older releases.
+    #[test]
+    fn enforces_node_18_14_minimum_version() {
+        assert!(!is_supported_node_version("v16.20.2"));
+        assert!(!is_supported_node_version("v18.13.9"));
+        assert!(!is_supported_node_version("not-a-version"));
+        assert!(is_supported_node_version("v18.14.0"));
+        assert!(is_supported_node_version("v18.20.4"));
+        assert!(is_supported_node_version("v20.11.1"));
+        assert!(is_supported_node_version("v24.0.0"));
+    }
+}
+
 mod env {
     use std::path::{Path, PathBuf};
 

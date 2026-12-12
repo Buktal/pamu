@@ -216,79 +216,16 @@ fn normalize_epoch_number(raw: i64) -> i64 {
     }
 }
 
-/// Parses an ISO-8601 / RFC 3339 timestamp string (`YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`) into epoch ms.
+/// Parses an ISO-8601 / RFC 3339 timestamp string (`YYYY-MM-DDTHH:MM:SS[.fff][Z|±HH:MM]`) into epoch ms via `jiff`.
 pub fn parse_iso8601_ms(raw: &str) -> Option<i64> {
     let text = raw.trim();
-    if text.len() < 19 {
-        return None;
+    if let Ok(ts) = text.parse::<jiff::Timestamp>() {
+        return Some(ts.as_millisecond());
     }
-    let bytes = text.as_bytes();
-    if bytes[4] != b'-'
-        || bytes[7] != b'-'
-        || (bytes[10] != b'T' && bytes[10] != b't' && bytes[10] != b' ')
-        || bytes[13] != b':'
-        || bytes[16] != b':'
-    {
-        return None;
-    }
-
-    let year: i64 = text[0..4].parse().ok()?;
-    let month: u32 = text[5..7].parse().ok()?;
-    let day: u32 = text[8..10].parse().ok()?;
-    let hour: i64 = text[11..13].parse().ok()?;
-    let minute: i64 = text[14..16].parse().ok()?;
-    let second: i64 = text[17..19].parse().ok()?;
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || !(0..=23).contains(&hour)
-        || !(0..=59).contains(&minute)
-        || !(0..=60).contains(&second)
-    {
-        return None;
-    }
-
-    let mut rest = &text[19..];
-    let mut millis: i64 = 0;
-    if let Some(after_dot) = rest.strip_prefix('.') {
-        let digits_len = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
-        let frac = &after_dot[..digits_len];
-        millis = match frac.len() {
-            0 => 0,
-            1 => frac.parse::<i64>().ok()? * 100,
-            2 => frac.parse::<i64>().ok()? * 10,
-            _ => frac[..3].parse::<i64>().ok()?,
-        };
-        rest = &after_dot[digits_len..];
-    }
-
-    let offset_secs: i64 = if rest.is_empty() || rest == "Z" || rest == "z" {
-        0
-    } else if rest.len() >= 6 && (rest.starts_with('+') || rest.starts_with('-')) {
-        let sign = if rest.starts_with('+') { 1 } else { -1 };
-        let off_h: i64 = rest[1..3].parse().ok()?;
-        let off_m: i64 = rest[4..6].parse().ok()?;
-        sign * (off_h * 3600 + off_m * 60)
-    } else {
-        0
-    };
-
-    let days = days_from_civil(year, month as i64, day as i64);
-    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second - offset_secs;
-    Some(secs.saturating_mul(1000).saturating_add(millis))
-}
-
-/// Converts a proleptic Gregorian calendar date to days since 1970-01-01 (Howard Hinnant's algorithm).
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let adjusted_year = year - if month <= 2 { 1 } else { 0 };
-    let era = if adjusted_year >= 0 {
-        adjusted_year
-    } else {
-        adjusted_year - 399
-    } / 400;
-    let yoe = adjusted_year - era * 400;
-    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    // Support timezone-less civil timestamps (e.g. `2026-04-01 12:34:56`) by treating them as UTC.
+    let civil = text.parse::<jiff::civil::DateTime>().ok()?;
+    let ts = jiff::tz::Offset::UTC.to_timestamp(civil).ok()?;
+    Some(ts.as_millisecond())
 }
 
 /// Normalizes a filesystem path string for cross-platform equality comparison.

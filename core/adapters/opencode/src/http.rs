@@ -56,7 +56,7 @@ impl ProbeError {
             "本机 OpenCode CLI"
         };
         let message = format!(
-            "检测到 {target} 为不受支持的 OpenCode 1.x（{detected_version}），请升级至 OpenCode 2.x（可运行 `opencode upgrade` 或在 Pamu 设置中一键升级）"
+            "检测到 {target} 为不受支持的 OpenCode 1.x（{detected_version}），请升级至 OpenCode 2.x（可在终端运行 `opencode upgrade` 或通过官方渠道更新）"
         );
         let detail = if is_remote {
             format!(
@@ -278,7 +278,7 @@ impl Endpoint {
         }
         let value = response.json::<Value>().await.ok()?;
         let version = extract_version_field(&value)?;
-        let major = parse_semver_major(version)?;
+        let (major, _, _) = process::parse_semver_tuple(version)?;
         (major < 2).then(|| version.to_string())
     }
 
@@ -357,25 +357,13 @@ pub(crate) fn effective_binary_path(settings: &ProviderSettings) -> Option<PathB
 /// Validates that a version string parses as semver with major >= 2; rejects 1.x with upgrade guidance.
 pub(crate) fn validate_v2_semver(version: &str, is_remote: bool) -> Result<String, ProbeError> {
     let trimmed = version.trim();
-    match parse_semver_major(trimmed) {
-        Some(major) if major >= 2 => Ok(trimmed.to_string()),
+    match process::parse_semver_tuple(trimmed) {
+        Some((major, _, _)) if major >= 2 => Ok(trimmed.to_string()),
         Some(_) => Err(ProbeError::legacy_v1(trimmed, is_remote)),
         None => Err(ProbeError::message(format!(
             "无法识别 OpenCode 版本：{trimmed}"
         ))),
     }
-}
-
-/// Parses the major semver number from a CLI or API version string (e.g. `2.2.5`, `v1.18.32`).
-fn parse_semver_major(version: &str) -> Option<u64> {
-    version.split_whitespace().find_map(|word| {
-        let cleaned = word.trim_start_matches('v').trim_start_matches('V');
-        let (major, rest) = cleaned.split_once('.')?;
-        if rest.is_empty() || !rest.as_bytes()[0].is_ascii_digit() {
-            return None;
-        }
-        major.parse::<u64>().ok()
-    })
 }
 
 /// Encodes `opencode:<password>` as UTF-8 HTTP Basic Authorization header value.

@@ -3502,6 +3502,7 @@ dependencies = [
 name = "pamu-adapter-support"
 version = "0.1.0"
 dependencies = [
+ "jiff 1.0.3",
  "libc",
  "pamu-provider-api",
  "process-wrap 10.0.2",
