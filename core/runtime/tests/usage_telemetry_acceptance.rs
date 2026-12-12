@@ -215,10 +215,16 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
     let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
 
     let catalog = serde_json::json!({
-        "claude-sonnet-4": {
-            "input_cost_per_token": 0.000003,
-            "output_cost_per_token": 0.000015,
-            "cache_read_input_token_cost": 0.0000003
+        "anthropic": {
+            "models": {
+                "claude-sonnet-4": {
+                    "cost": {
+                        "input": 3.0,
+                        "output": 15.0,
+                        "cache_read": 0.3
+                    }
+                }
+            }
         }
     });
     let catalog_bytes = serde_json::to_vec(&catalog).expect("json");
@@ -328,7 +334,7 @@ async fn usage_normal_reconciliation_dedup_three_state_cost_deleted_thread_and_r
         .expect("rec3");
 
     let sync = runtime.sync_model_pricing().await.expect("sync pricing");
-    assert_eq!(sync.model_count, 1);
+    assert_eq!(sync.model_count, 2);
 
     runtime
         .delete_thread(doomed_thread.id)
@@ -459,7 +465,11 @@ async fn usage_interrupted_partial_usage_and_offline_pricing_fallback() {
     let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
 
     let catalog = serde_json::json!({
-        "claude-sonnet-4": { "input_cost_per_token": 0.000003, "output_cost_per_token": 0.000015 }
+        "anthropic": {
+            "models": {
+                "claude-sonnet-4": { "cost": { "input": 3.0, "output": 15.0 } }
+            }
+        }
     });
     let valid_bytes = serde_json::to_vec(&catalog).expect("json");
     let (url, hits) = spawn_pricing_server(move |n| match n {
@@ -525,7 +535,7 @@ async fn usage_interrupted_partial_usage_and_offline_pricing_fallback() {
     // Offline 503 preserves previously synced atomic disk cache without losing models.
     let offline_sync = runtime.sync_model_pricing().await.expect("sync offline");
     assert!(offline_sync.using_cached_fallback);
-    assert_eq!(offline_sync.model_count, 1);
+    assert_eq!(offline_sync.model_count, 2);
     assert!(hits.load(Ordering::SeqCst) >= 2);
 }
 
@@ -536,7 +546,7 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
     let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
 
     let mut exact_body =
-        br#"{"claude-sonnet-4":{"input_cost_per_token":0.000003,"output_cost_per_token":0.000015}}"#
+        br#"{"anthropic":{"models":{"claude-sonnet-4":{"cost":{"input":3.0,"output":15.0}}}}}"#
             .to_vec();
     let cap = 256usize;
     exact_body.resize(cap, b' ');
@@ -570,7 +580,7 @@ async fn usage_at_cap_exact_retention_exact_max_rows_exact_pricing_payload_and_t
     )));
 
     let synced = runtime.sync_model_pricing().await.expect("exact cap sync");
-    assert_eq!(synced.model_count, 1);
+    assert_eq!(synced.model_count, 2);
     assert!(synced.last_error.is_none());
 
     let ws_dir = dir.path().join("at-cap-ws");
@@ -639,7 +649,7 @@ async fn usage_over_cap_atomic_rollup_prune_workspace_rollup_and_oversized_prici
 
     let cap = 256usize;
     let valid_body =
-        br#"{"claude-sonnet-4":{"input_cost_per_token":0.000003,"output_cost_per_token":0.000015}}"#
+        br#"{"anthropic":{"models":{"claude-sonnet-4":{"cost":{"input":3.0,"output":15.0}}}}}"#
             .to_vec();
     let oversized_body = vec![b' '; cap + 1];
     let (url, _) = spawn_pricing_server(move |n| match n {
@@ -675,10 +685,10 @@ async fn usage_over_cap_atomic_rollup_prune_workspace_rollup_and_oversized_prici
     )));
 
     let ok_sync = runtime.sync_model_pricing().await.expect("ok sync");
-    assert_eq!(ok_sync.model_count, 1);
+    assert_eq!(ok_sync.model_count, 2);
     let over_sync = runtime.sync_model_pricing().await.expect("oversized sync");
     assert!(over_sync.using_cached_fallback);
-    assert_eq!(over_sync.model_count, 1);
+    assert_eq!(over_sync.model_count, 2);
     assert!(over_sync.last_error.is_some());
 
     let ws_a_dir = dir.path().join("ws-a");
