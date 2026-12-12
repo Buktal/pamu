@@ -178,6 +178,9 @@ pub enum ProviderEvent {
         turn_id: Uuid,
         usage: TurnUsageReport,
     },
+    QuotaWindowsUpdated {
+        windows: Vec<crate::usage::QuotaWindowSlot>,
+    },
     SubagentLifecycle {
         turn_id: Uuid,
         update: SubagentLifecycleUpdate,

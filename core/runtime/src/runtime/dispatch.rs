@@ -184,6 +184,20 @@ impl State {
             self.record_live_turn_usage(thread_id, turn_id, usage, now_epoch_millis())?;
             return Ok(());
         }
+        if let ProviderEvent::QuotaWindowsUpdated { windows } = event {
+            if !windows.is_empty()
+                && let Some(inner) = self.weak_inner.upgrade()
+                && let Ok(thread_record) =
+                    self.store.with_reader_sync(|store| store.thread(thread_id))
+            {
+                let mut quotas = inner.instance_quota_windows.write().expect("lock poisoned");
+                super::commands::usage::merge_instance_quota_windows(
+                    quotas.entry(thread_record.instance_id).or_default(),
+                    windows,
+                );
+            }
+            return Ok(());
+        }
         if let Some(conn) = self.connections.get_mut(&thread_id) {
             conn.last_activity_at = std::time::Instant::now();
         }

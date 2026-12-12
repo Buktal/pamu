@@ -29,6 +29,7 @@ import {
 import { consumeStructuredMessage } from "./structured";
 import {
   type ClaudeModelUsageSnapshot,
+  extractClaudeQuotaWindows,
   extractClaudeRateLimitTiming,
   extractClaudeTurnUsage,
   finish,
@@ -190,6 +191,10 @@ function consumeMessage(
     }
     if (rateLimit.retryAfterMs !== undefined) {
       turn.lastRateLimitRetryAfterMs = rateLimit.retryAfterMs;
+    }
+    const quotaWindows = extractClaudeQuotaWindows(message);
+    if (quotaWindows.length > 0) {
+      emit({ type: "quotaWindowsUpdated", windows: quotaWindows });
     }
     return;
   }

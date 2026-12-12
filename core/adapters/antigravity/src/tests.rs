@@ -312,5 +312,21 @@ mod version_cache {
 
         let negotiated = negotiate_initialize_capabilities(baseline, &AgentCapabilities::default());
         assert!(negotiated.question);
+
+        let parsed = crate::parse_antigravity_usage_json(&serde_json::json!({
+            "models": [
+                {
+                    "id": "gemini-2.5-pro",
+                    "label": "Gemini 2.5 Pro",
+                    "remainingFraction": 0.25,
+                    "resetAt": "2026-07-01T12:00:00Z"
+                }
+            ]
+        }));
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].window_id, "gemini-2.5-pro");
+        assert_eq!(parsed[0].label, "Gemini 2.5 Pro");
+        assert_eq!(parsed[0].used_percent, Some(75.0));
+        assert!(parsed[0].reset_at_ms.is_some());
     }
 }

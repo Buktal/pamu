@@ -145,6 +145,17 @@ impl ProviderAdapter for AcpAdapter {
         })
     }
 
+    /// Delegates optional on-demand quota window refresh to the active ACP flavor.
+    fn refresh_quota_windows(
+        &self,
+        settings: ProviderSettings,
+    ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
+        match self.flavor.refresh_quota_windows(settings) {
+            Some(fut) => fut,
+            None => Box::pin(async { None }),
+        }
+    }
+
     fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
         let flavor = self.flavor.clone();
         Box::pin(async move {

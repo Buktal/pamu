@@ -482,3 +482,156 @@ async fn runtime_status_lists_instances_with_empty_quota_windows_slot() {
         assert!(inst.quota_windows.is_empty());
     }
 }
+
+/// Stub adapter emitting in-band `QuotaWindowsUpdated` events and supporting manual quota refresh.
+struct QuotaStubProvider;
+
+impl ProviderAdapter for QuotaStubProvider {
+    fn description(&self) -> ProviderDescription {
+        ProviderDescription {
+            id: "claude",
+            name: "Claude",
+            supports_server_url: false,
+            capabilities: ProviderCapabilities::default(),
+        }
+    }
+
+    fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+        Box::pin(async {
+            ProviderStatus::available("2.0", None, ProviderAuthStatus::Unknown { detail: None })
+        })
+    }
+
+    fn refresh_quota_windows(
+        &self,
+        _settings: ProviderSettings,
+    ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
+        Box::pin(async {
+            Some(vec![pamu_provider_api::QuotaWindowSlot {
+                window_id: "five_hour".into(),
+                label: "5h".into(),
+                used_percent: Some(35.0),
+                reset_at_ms: Some(1_765_003_600_000),
+            }])
+        })
+    }
+
+    fn connect(&self, _context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
+        Box::pin(async {
+            let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(8);
+            let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(8);
+            tokio::spawn(async move {
+                while let Some(cmd) = cmd_rx.recv().await {
+                    if let pamu_provider_api::ProviderCommand::Start { turn_id, .. } = cmd {
+                        let _ = ev_tx
+                            .send(pamu_provider_api::ProviderEvent::TurnStarted { turn_id })
+                            .await;
+                        let _ = ev_tx
+                            .send(pamu_provider_api::ProviderEvent::QuotaWindowsUpdated {
+                                windows: vec![
+                                    pamu_provider_api::QuotaWindowSlot {
+                                        window_id: "five_hour".into(),
+                                        label: "5h".into(),
+                                        used_percent: Some(64.0),
+                                        reset_at_ms: Some(1_765_003_600_000),
+                                    },
+                                    pamu_provider_api::QuotaWindowSlot {
+                                        window_id: "seven_day".into(),
+                                        label: "7d".into(),
+                                        used_percent: Some(22.0),
+                                        reset_at_ms: Some(1_765_500_000_000),
+                                    },
+                                ],
+                            })
+                            .await;
+                        let _ = ev_tx
+                            .send(pamu_provider_api::ProviderEvent::TurnFinished {
+                                turn_id,
+                                status: pamu_provider_api::TurnStatus::Completed,
+                                error: None,
+                                failure: None,
+                            })
+                            .await;
+                    }
+                }
+            });
+            Ok(ProviderSession {
+                commands: cmd_tx,
+                events: ev_rx,
+            })
+        })
+    }
+}
+
+#[tokio::test]
+async fn quota_windows_populate_on_manual_probe_and_inband_events_without_polling() {
+    let dir = tempdir().unwrap();
+    let db = dir.path().join("quota-runtime.sqlite3");
+    let ws_dir = dir.path().join("ws");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+
+    let runtime = AgentRuntime::open_with_options(
+        &db,
+        [Arc::new(QuotaStubProvider) as Arc<dyn ProviderAdapter>],
+        RuntimeOptions::default(),
+    )
+    .unwrap();
+
+    // Before probe or events: zero background polling -> empty quota windows.
+    let initial = runtime.get_runtime_status().await.unwrap();
+    assert!(initial.instances[0].quota_windows.is_empty());
+
+    // Manual probe triggers on-demand `refresh_quota_windows`.
+    runtime
+        .probe(ProviderSettings::new("claude"))
+        .await
+        .unwrap();
+    let after_probe = runtime.get_runtime_status().await.unwrap();
+    assert_eq!(after_probe.instances[0].quota_windows.len(), 1);
+    assert_eq!(
+        after_probe.instances[0].quota_windows[0].used_percent,
+        Some(35.0)
+    );
+
+    // Passive in-band `ProviderEvent::QuotaWindowsUpdated` updates & merges by `window_id`.
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: ws_dir,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("claude"),
+            instance_id: None,
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+    let mut sub = runtime.subscribe(thread.id).await.unwrap();
+    let turn_id = Uuid::new_v4();
+    runtime
+        .send(thread.id, turn_id, "hello".into())
+        .await
+        .unwrap();
+    loop {
+        if let Ok(event) = sub.events.recv().await
+            && matches!(
+                event.change,
+                pamu_agent_runtime::model::ThreadChange::TurnState {
+                    status: pamu_provider_api::TurnStatus::Completed,
+                    ..
+                }
+            )
+        {
+            break;
+        }
+    }
+    let after_event = runtime.get_runtime_status().await.unwrap();
+    assert_eq!(after_event.instances[0].quota_windows.len(), 2);
+    assert_eq!(
+        after_event.instances[0].quota_windows[0].used_percent,
+        Some(64.0)
+    );
+    assert_eq!(after_event.instances[0].quota_windows[1].label, "7d");
+}

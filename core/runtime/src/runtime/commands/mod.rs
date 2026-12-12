@@ -5,5 +5,5 @@ pub(super) mod extensions;
 mod session_ops;
 mod threads;
 mod turns;
-mod usage;
+pub(super) mod usage;
 mod workspaces;

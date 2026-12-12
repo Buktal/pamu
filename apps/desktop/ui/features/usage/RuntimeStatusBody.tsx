@@ -5,6 +5,7 @@
  */
 import type {
   ProviderRuntimeStatusItem,
+  QuotaWindowSlot,
   RuntimeInstanceFailureSummary,
   RuntimeStatusSnapshot,
 } from "@pamu/contracts";
@@ -127,6 +128,81 @@ function InstanceFailureAlert({
   );
 }
 
+// Renders passive in-band or manually refreshed subscription quota windows for one instance.
+function InstanceQuotaWindows({
+  windows,
+  nowMs,
+}: {
+  windows: readonly QuotaWindowSlot[];
+  nowMs: number;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      data-testid="runtime-quota-windows"
+      className="flex flex-col gap-2 rounded-lg bg-surface px-3 py-2.5"
+    >
+      <span className="text-ui-xs font-medium text-muted-foreground">
+        {t("usage.runtimeQuotaHeading")}
+      </span>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {windows.map((slot) => {
+          const clamped =
+            slot.usedPercent !== null
+              ? Math.min(100, Math.max(0, Math.round(slot.usedPercent)))
+              : null;
+          const remainingMs =
+            slot.resetAtMs !== null
+              ? Math.max(0, slot.resetAtMs - nowMs)
+              : null;
+          const barTone =
+            clamped !== null && clamped >= 90
+              ? "bg-destructive"
+              : clamped !== null && clamped >= 75
+                ? "bg-warning"
+                : "bg-primary";
+          return (
+            <div
+              key={slot.windowId}
+              data-testid={`runtime-quota-window-${slot.windowId}`}
+              className="flex flex-col gap-1"
+            >
+              <div className="flex items-center justify-between gap-2 text-ui-xs">
+                <span className="font-medium text-foreground">
+                  {slot.label}
+                </span>
+                <div className="flex items-center gap-2 font-mono tabular-nums text-muted-foreground">
+                  {clamped !== null && (
+                    <span>
+                      {t("usage.runtimeQuotaUsed", { percent: clamped })}
+                    </span>
+                  )}
+                  {remainingMs !== null && remainingMs > 0 && (
+                    <span>
+                      {t("usage.runtimeResetIn", {
+                        countdown: formatCountdownMs(remainingMs),
+                      })}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {clamped !== null && (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-border-subtle">
+                  <div
+                    className={cn("h-full rounded-full", barTone)}
+                    style={{ width: `${clamped}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // Renders one Provider instance readiness & failure status card.
 function InstanceStatusCard({
   item,
@@ -214,6 +290,10 @@ function InstanceStatusCard({
         <p className="rounded-lg bg-surface px-3 py-2 text-ui-sm text-muted-foreground">
           {item.statusMessage}
         </p>
+      )}
+
+      {item.quotaWindows.length > 0 && (
+        <InstanceQuotaWindows windows={item.quotaWindows} nowMs={nowMs} />
       )}
 
       {item.lastFailure && (

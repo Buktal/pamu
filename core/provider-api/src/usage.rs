@@ -17,6 +17,22 @@ pub const USAGE_RAW_MAX_ROWS: usize = 200_000;
 /// Default maximum number of threads returned in per-thread usage ranking views.
 pub const USAGE_THREAD_RANKING_LIMIT: usize = 100;
 
+/// Hard upper bound on passive in-band quota windows retained per provider instance.
+pub const QUOTA_WINDOWS_MAX_SLOTS: usize = 8;
+
+/// Passive in-band quota window reported by a provider (e.g. Claude `rate_limit_event`,
+/// Codex `account/rateLimits/updated`, or on-demand `agy usage --json`), never populated via background polling.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct QuotaWindowSlot {
+    pub window_id: String,
+    pub label: String,
+    pub used_percent: Option<f64>,
+    #[ts(type = "number | null")]
+    pub reset_at_ms: Option<i64>,
+}
+
 /// Hard response size ceiling (16 MiB) when downloading the remote pricing catalog.
 pub const PRICING_CATALOG_MAX_BYTES: usize = 16 * 1024 * 1024;
 

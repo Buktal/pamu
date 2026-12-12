@@ -368,6 +368,14 @@ impl Session {
                 self.handle_turn_completed(&params["turn"]).await
             }
             "thread/tokenUsage/updated" => self.handle_token_usage_updated(params).await,
+            "account/rateLimits/updated" => {
+                let windows = events::parse_codex_rate_limits(params);
+                if !windows.is_empty() {
+                    self.emit(ProviderEvent::QuotaWindowsUpdated { windows })
+                        .await?;
+                }
+                Ok(())
+            }
             "thread/compacted" => self.complete_compaction_item(params).await,
             "turn/plan/updated" if self.matches_turn(params["turnId"].as_str()) => {
                 let Some(turn_id) = self.turn.as_ref().map(|t| t.driver.id()) else {

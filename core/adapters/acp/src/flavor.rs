@@ -100,6 +100,14 @@ pub trait AcpFlavor: Send + Sync {
     ) -> ProviderCapabilities {
         negotiated
     }
+
+    /// Optional flavor hook reading on-demand quota windows on explicit user refresh (zero polling).
+    fn refresh_quota_windows(
+        &self,
+        _settings: ProviderSettings,
+    ) -> Option<ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>>> {
+        None
+    }
 }
 
 /// Reads optional ACP `initialize` `_meta` extension capability flags for native subagent updates.

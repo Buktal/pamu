@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { buildProviderFailure } from "../src/classify";
 import {
   type ClaudeModelUsageSnapshot,
+  extractClaudeQuotaWindows,
   extractClaudeRateLimitTiming,
   extractClaudeTurnUsage,
 } from "../src/turns";
@@ -106,5 +107,22 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
     expect(failure.category).toBe("rate_limit");
     expect(failure.resetAtMs).toBe(1_760_000_500_000);
     expect(failure.retryAfterMs).toBe(135_000);
+
+    const windows = extractClaudeQuotaWindows({
+      type: "rate_limit_event",
+      rate_limit_info: {
+        rateLimitType: "five_hour",
+        utilization: 0.68,
+        resetsAt: 1_760_000_500,
+      },
+    });
+    expect(windows).toEqual([
+      {
+        windowId: "five_hour",
+        label: "5h",
+        usedPercent: 68,
+        resetAtMs: 1_760_000_500_000,
+      },
+    ]);
   });
 });

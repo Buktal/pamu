@@ -110,6 +110,14 @@ pub trait ProviderAdapter: Send + Sync {
         None
     }
 
+    /// Reads on-demand quota windows when explicitly requested by the user (zero background polling).
+    fn refresh_quota_windows(
+        &self,
+        _settings: ProviderSettings,
+    ) -> ProviderFuture<Option<Vec<crate::usage::QuotaWindowSlot>>> {
+        Box::pin(async { None })
+    }
+
     /// Executes an adapter-native authentication method (such as ACP `authenticate(methodId)`).
     fn authenticate(
         &self,

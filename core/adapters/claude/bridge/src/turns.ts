@@ -1,6 +1,10 @@
 // Turn state machine: start/finish events, text/reasoning block accumulation, tool tracking,
 // delta deduplication, and per-turn usage/rate-limit extraction.
-import type { ProviderFailure, TurnUsageReport } from "@pamu/contracts";
+import type {
+  ProviderFailure,
+  QuotaWindowSlot,
+  TurnUsageReport,
+} from "@pamu/contracts";
 import { asRecord } from "./classify";
 import { dismissRequests, emit, runtime } from "./state";
 import type { StreamBlockState, TrackedToolCall } from "./structured";
@@ -147,6 +151,66 @@ export function extractClaudeRateLimitTiming(message: unknown): {
     resetAtMs,
     retryAfterMs: retryAfterMs > 0 ? retryAfterMs : undefined,
   };
+}
+
+// Formats a Claude SDK `rateLimitType` identifier into a concise quota window label.
+function formatClaudeQuotaLabel(windowId: string): string {
+  switch (windowId) {
+    case "five_hour":
+      return "5h";
+    case "seven_day":
+      return "7d";
+    case "seven_day_sonnet":
+      return "7d Sonnet";
+    case "seven_day_opus":
+      return "7d Opus";
+    default:
+      return windowId;
+  }
+}
+
+// Extracts passive in-band `QuotaWindowSlot` updates from an SDK `rate_limit_event` message.
+export function extractClaudeQuotaWindows(message: unknown): QuotaWindowSlot[] {
+  const rec = asRecord(message);
+  if (rec?.type !== "rate_limit_event") return [];
+  const info = asRecord(rec.rate_limit_info) ?? rec;
+  const rawType =
+    typeof info.rateLimitType === "string"
+      ? info.rateLimitType
+      : typeof info.rate_limit_type === "string"
+        ? info.rate_limit_type
+        : "session";
+  const windowId = rawType.trim() || "session";
+  const resetAtMs =
+    normalizeEpochMs(info.resetsAt) ??
+    normalizeEpochMs(info.resets_at) ??
+    normalizeEpochMs(info.resetAt) ??
+    null;
+
+  const rawPercent =
+    typeof info.utilization === "number" && Number.isFinite(info.utilization)
+      ? info.utilization <= 1
+        ? info.utilization * 100
+        : info.utilization
+      : typeof info.usedPercent === "number" &&
+          Number.isFinite(info.usedPercent)
+        ? info.usedPercent
+        : typeof info.used_percent === "number" &&
+            Number.isFinite(info.used_percent)
+          ? info.used_percent
+          : null;
+  const usedPercent =
+    rawPercent !== null ? Math.min(100, Math.max(0, rawPercent)) : null;
+
+  if (usedPercent === null && resetAtMs === null) return [];
+  return [
+    {
+      windowId,
+      label: formatClaudeQuotaLabel(windowId),
+      usedPercent,
+      resetAtMs,
+    },
+  ];
 }
 
 // Diffs cumulative `modelUsage` entries against previous QueryRun snapshots into a TurnUsageReport.

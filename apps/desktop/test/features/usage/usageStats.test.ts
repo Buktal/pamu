@@ -427,7 +427,14 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
       lastProbeAtMs: null,
       latestModelId: null,
       lastFailure: null,
-      quotaWindows: [],
+      quotaWindows: [
+        {
+          windowId: "five_hour",
+          label: "5h",
+          usedPercent: 82,
+          resetAtMs: 1_765_000_000_000 + 3_600_000,
+        },
+      ],
     });
     const html = await renderInLocale(
       "en-US",
@@ -451,6 +458,8 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
     expect(html).toContain("Pi Unprobed");
     expect(html).toContain("Not Probed");
     expect(html).not.toContain(">Ready<");
+    expect(html).toContain("runtime-quota-windows");
+    expect(html).toContain("82% used");
     expect(html).toContain("Re-probe");
     expect(html).toContain("Agent Marketplace");
   });

@@ -200,6 +200,136 @@ impl AcpFlavor for AntigravityFlavor {
             .map(str::to_string)
             .or_else(|| Some("default".to_string()))
     }
+
+    /// Runs `agy usage --json` strictly on explicit manual user refresh (zero background polling).
+    fn refresh_quota_windows(
+        &self,
+        settings: ProviderSettings,
+    ) -> Option<ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>>> {
+        Some(Box::pin(
+            async move { probe_usage_windows(&settings).await },
+        ))
+    }
+}
+
+/// Bounded timeout for on-demand `agy usage --json` manual quota refresh.
+const ANTIGRAVITY_USAGE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Runs `agy usage --json` on explicit user refresh and parses any reported quota windows.
+async fn probe_usage_windows(
+    settings: &ProviderSettings,
+) -> Option<Vec<pamu_provider_api::QuotaWindowSlot>> {
+    let executable = locate_agy(settings).ok()?;
+    let temp_guard = profile::RunTempGuard::create(
+        settings.runtime.data_dir.as_deref(),
+        &format!("usage-{}", settings.effective_instance_id()),
+    )
+    .ok()?;
+    let profile_dir = resolve_profile_dir(settings);
+    let (env_remove, env_set) =
+        env::build_antigravity_env(settings, &profile_dir, temp_guard.path());
+    let mut command = process::cli_command(&executable).ok()?;
+    command
+        .args(["usage", "--json", "--gemini-dir"])
+        .arg(&profile_dir)
+        .stdin(std::process::Stdio::null());
+    for key in &env_remove {
+        command.env_remove(key);
+    }
+    for (key, value) in &env_set {
+        command.env(key, value);
+    }
+    let output = tokio::time::timeout(ANTIGRAVITY_USAGE_TIMEOUT, command.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let windows = parse_antigravity_usage_json(&parsed);
+    (!windows.is_empty()).then_some(windows)
+}
+
+/// Parses `agy usage --json` output into normalized `QuotaWindowSlot` entries.
+pub(crate) fn parse_antigravity_usage_json(
+    value: &serde_json::Value,
+) -> Vec<pamu_provider_api::QuotaWindowSlot> {
+    let entries = value
+        .get("windows")
+        .or_else(|| value.get("quotas"))
+        .or_else(|| value.get("models"))
+        .and_then(serde_json::Value::as_array)
+        .or_else(|| value.as_array());
+    let Some(items) = entries else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let label = obj
+            .get("label")
+            .or_else(|| obj.get("model"))
+            .or_else(|| obj.get("name"))
+            .or_else(|| obj.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("Window {}", idx + 1));
+        let window_id = obj
+            .get("windowId")
+            .or_else(|| obj.get("id"))
+            .or_else(|| obj.get("model"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| format!("agy-{}", idx + 1));
+        let used_percent = obj
+            .get("usedPercent")
+            .or_else(|| obj.get("used_percent"))
+            .and_then(serde_json::Value::as_f64)
+            .or_else(|| {
+                obj.get("remainingPercent")
+                    .or_else(|| obj.get("remaining_percent"))
+                    .and_then(serde_json::Value::as_f64)
+                    .map(|rem| 100.0 - rem)
+            })
+            .or_else(|| {
+                obj.get("remainingFraction")
+                    .or_else(|| obj.get("remaining_fraction"))
+                    .and_then(serde_json::Value::as_f64)
+                    .map(|frac| (1.0 - frac) * 100.0)
+            })
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 100.0));
+        let reset_at_ms = obj
+            .get("resetAtMs")
+            .or_else(|| obj.get("resetAt"))
+            .or_else(|| obj.get("resetsAt"))
+            .or_else(|| obj.get("resetTime"))
+            .and_then(|v| {
+                if let Some(n) = v.as_i64().filter(|&n| n > 0) {
+                    Some(if n < 100_000_000_000 { n * 1_000 } else { n })
+                } else {
+                    v.as_str()
+                        .and_then(pamu_adapter_support::sessions::parse_iso8601_ms)
+                }
+            });
+        if used_percent.is_none() && reset_at_ms.is_none() {
+            continue;
+        }
+        out.push(pamu_provider_api::QuotaWindowSlot {
+            window_id,
+            label,
+            used_percent,
+            reset_at_ms,
+        });
+    }
+    out
 }
 
 /// Spawns `agy --version` on a cold cache miss using a short per-run temp directory cleaned up on exit.

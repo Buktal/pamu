@@ -486,6 +486,103 @@ pub(super) fn parse_plan_update(turn_id: Uuid, params: &Value) -> Option<Provide
     })
 }
 
+/// Formats a Codex rate-limit duration in minutes into a concise window label (e.g. `5h`, `7d`).
+fn format_codex_window_label(window_duration_mins: Option<u64>, fallback: &str) -> String {
+    match window_duration_mins {
+        Some(mins) if mins >= 1440 && mins % 1440 == 0 => format!("{}d", mins / 1440),
+        Some(mins) if mins >= 60 && mins % 60 == 0 => format!("{}h", mins / 60),
+        Some(mins) if mins > 0 => format!("{mins}m"),
+        _ => fallback.to_string(),
+    }
+}
+
+/// Normalizes an epoch timestamp (seconds or milliseconds) or RFC3339 string into epoch milliseconds.
+fn normalize_quota_reset_ms(value: Option<&Value>) -> Option<i64> {
+    let val = value?;
+    if let Some(raw) = val.as_i64() {
+        if raw <= 0 {
+            return None;
+        }
+        return Some(if raw < 100_000_000_000 {
+            raw * 1_000
+        } else {
+            raw
+        });
+    }
+    if let Some(raw) = val.as_f64().filter(|v| v.is_finite() && *v > 0.0) {
+        let int = raw.round() as i64;
+        return Some(if int < 100_000_000_000 {
+            int * 1_000
+        } else {
+            int
+        });
+    }
+    val.as_str()
+        .and_then(pamu_adapter_support::sessions::parse_iso8601_ms)
+}
+
+/// Extracts one `QuotaWindowSlot` from a Codex rate-limit window object (`primary`/`secondary`).
+fn parse_codex_window_slot(
+    id: &str,
+    default_label: &str,
+    entry: &Value,
+) -> Option<pamu_provider_api::QuotaWindowSlot> {
+    let obj = entry.as_object()?;
+    let used_percent = obj
+        .get("usedPercent")
+        .or_else(|| obj.get("used_percent"))
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 100.0));
+    let reset_at_ms = normalize_quota_reset_ms(
+        obj.get("resetsAt")
+            .or_else(|| obj.get("resets_at"))
+            .or_else(|| obj.get("resetAt")),
+    );
+    if used_percent.is_none() && reset_at_ms.is_none() {
+        return None;
+    }
+    let duration_mins = obj
+        .get("windowDurationMins")
+        .or_else(|| obj.get("window_duration_mins"))
+        .and_then(Value::as_u64);
+    let label = obj
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| format_codex_window_label(duration_mins, default_label));
+    Some(pamu_provider_api::QuotaWindowSlot {
+        window_id: id.to_string(),
+        label,
+        used_percent,
+        reset_at_ms,
+    })
+}
+
+/// Parses a Codex `account/rateLimits/updated` notification into passive `QuotaWindowSlot` entries.
+pub(crate) fn parse_codex_rate_limits(params: &Value) -> Vec<pamu_provider_api::QuotaWindowSlot> {
+    let container = params
+        .get("rateLimits")
+        .or_else(|| params.get("rate_limits"))
+        .unwrap_or(params);
+    let mut windows = Vec::new();
+    if let Some(primary) = container
+        .get("primary")
+        .and_then(|v| parse_codex_window_slot("primary", "5h", v))
+    {
+        windows.push(primary);
+    }
+    if let Some(secondary) = container
+        .get("secondary")
+        .and_then(|v| parse_codex_window_slot("secondary", "7d", v))
+    {
+        windows.push(secondary);
+    }
+    windows
+}
+
 /// Parses a Codex error object (`turn.error` or `error` notification) into a structured `ProviderFailure`.
 pub(super) fn parse_codex_failure(error_value: &Value, fallback_summary: &str) -> ProviderFailure {
     let summary = error_value["message"]

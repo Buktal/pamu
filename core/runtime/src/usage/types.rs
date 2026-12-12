@@ -440,17 +440,7 @@ pub struct UsageResetResult {
     pub deleted_rollup_rows: u64,
 }
 
-/// Reserved optional contract slot for passive in-band subscription quota windows (ADR 0016).
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct QuotaWindowSlot {
-    pub window_id: String,
-    pub label: String,
-    pub used_percent: Option<f64>,
-    #[ts(type = "number | null")]
-    pub reset_at_ms: Option<i64>,
-}
+pub use pamu_provider_api::QuotaWindowSlot;
 
 /// Most recent structured turn failure observed on a provider instance for Runtime Status display.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]

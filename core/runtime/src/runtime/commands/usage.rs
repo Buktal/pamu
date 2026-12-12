@@ -174,6 +174,12 @@ impl AgentRuntime {
             .read()
             .expect("lock poisoned")
             .clone();
+        let quotas = self
+            .inner
+            .instance_quota_windows
+            .read()
+            .expect("lock poisoned")
+            .clone();
         let pricing_status = self
             .inner
             .pricing_status
@@ -202,6 +208,7 @@ impl AgentRuntime {
             let probe = probes.get(&desc.instance_id);
             let last_failure = failures.get(&desc.instance_id).cloned();
             let latest_model_id = latest_models.get(&desc.instance_id).cloned().flatten();
+            let quota_windows = quotas.get(&desc.instance_id).cloned().unwrap_or_default();
             instances.push(ProviderRuntimeStatusItem {
                 instance_id: desc.instance_id,
                 display_name: desc.display_name,
@@ -213,8 +220,7 @@ impl AgentRuntime {
                 latest_model_id,
                 last_probe_at_ms: probe.map(|p| p.probed_at_ms),
                 last_failure,
-                // Passive in-band quota windows remain empty until populated by provider events.
-                quota_windows: Vec::new(),
+                quota_windows,
             });
         }
         Ok(RuntimeStatusSnapshot {
@@ -425,5 +431,34 @@ impl super::super::state::State {
         }
         self.trigger_unpriced_live_refresh(&record, now_ms);
         Ok(())
+    }
+}
+
+/// Upserts passive in-band or manually refreshed quota windows by `window_id`, clamping percentages
+/// to `0.0..=100.0` and capping stored slots at `QUOTA_WINDOWS_MAX_SLOTS`.
+pub(in crate::runtime) fn merge_instance_quota_windows(
+    existing: &mut Vec<crate::usage::QuotaWindowSlot>,
+    incoming: Vec<crate::usage::QuotaWindowSlot>,
+) {
+    for mut slot in incoming {
+        let id = slot.window_id.trim();
+        let label = slot.label.trim();
+        if id.is_empty() || label.is_empty() {
+            continue;
+        }
+        slot.window_id = id.to_string();
+        slot.label = label.to_string();
+        slot.used_percent = slot
+            .used_percent
+            .filter(|v| v.is_finite())
+            .map(|v| v.clamp(0.0, 100.0));
+        if let Some(current) = existing.iter_mut().find(|w| w.window_id == slot.window_id) {
+            *current = slot;
+        } else {
+            if existing.len() >= pamu_provider_api::QUOTA_WINDOWS_MAX_SLOTS {
+                existing.remove(0);
+            }
+            existing.push(slot);
+        }
     }
 }

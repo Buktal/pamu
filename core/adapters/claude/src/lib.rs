@@ -152,6 +152,14 @@ impl ProviderAdapter for ClaudeAdapter {
         Some(env::continuation_identity(settings))
     }
 
+    /// Reads optional local `.claude.json` cached quota windows on explicit user refresh (zero polling).
+    fn refresh_quota_windows(
+        &self,
+        settings: ProviderSettings,
+    ) -> ProviderFuture<Option<Vec<pamu_provider_api::QuotaWindowSlot>>> {
+        Box::pin(async move { probe::read_cached_quota_windows(&settings) })
+    }
+
     fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
         let bridge = self.bridge.clone();
         Box::pin(async move {

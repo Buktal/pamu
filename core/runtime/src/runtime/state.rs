@@ -35,8 +35,8 @@ use crate::{
     terminal::TerminalExitSummaryProvider,
     turn::live::{LiveTurnState, StreamingConfig},
     usage::{
-        PricingCatalogService, PricingResolver, PricingSyncStatus, RuntimeInstanceFailureSummary,
-        UsagePolicy,
+        PricingCatalogService, PricingResolver, PricingSyncStatus, QuotaWindowSlot,
+        RuntimeInstanceFailureSummary, UsagePolicy,
     },
     worktrees::{WorktreeExitSummaryProvider, WorktreeRemovalGate},
 };
@@ -91,6 +91,7 @@ pub(super) struct RuntimeInner {
     pub pricing_status: StdRwLock<PricingSyncStatus>,
     pub instance_probes: StdRwLock<HashMap<String, CachedInstanceProbe>>,
     pub instance_failures: StdRwLock<HashMap<String, RuntimeInstanceFailureSummary>>,
+    pub instance_quota_windows: StdRwLock<HashMap<String, Vec<QuotaWindowSlot>>>,
     pub store: StoreHandle,
     pub history_page: HistoryPagePolicy,
     pub search: SearchPolicy,

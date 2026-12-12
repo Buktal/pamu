@@ -78,6 +78,7 @@ impl AgentRuntime {
         };
 
         let secret_values = settings.runtime.secret_values.clone();
+        let settings_for_quota = settings.clone();
         let provider = self.provider(&settings.provider)?;
         let probe_fut = provider.probe(settings);
         let mut status = tokio::select! {
@@ -88,6 +89,27 @@ impl AgentRuntime {
             ),
             result = probe_fut => result,
         };
+        if matches!(status, ProviderStatus::Available { .. }) {
+            let quota_fut = provider.refresh_quota_windows(settings_for_quota);
+            let refreshed = tokio::select! {
+                biased;
+                _ = ticket.preempted() => None,
+                result = quota_fut => result,
+            };
+            if let Some(windows) = refreshed
+                && !windows.is_empty()
+            {
+                let mut quotas = self
+                    .inner
+                    .instance_quota_windows
+                    .write()
+                    .expect("lock poisoned");
+                super::usage::merge_instance_quota_windows(
+                    quotas.entry(instance_key.clone()).or_default(),
+                    windows,
+                );
+            }
+        }
         if let ProviderStatus::Unavailable { reason, .. } = &mut status {
             let scrubbed = crate::redaction::redact_secrets_with_values(reason, &secret_values);
             let id = diagnostics::failure(diagnostics::stage::PROVIDER, "Provider 探测不可用");

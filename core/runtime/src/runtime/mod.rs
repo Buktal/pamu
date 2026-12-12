@@ -238,6 +238,7 @@ impl AgentRuntime {
             pricing_status: StdRwLock::new(initial_pricing_status),
             instance_probes: StdRwLock::new(HashMap::new()),
             instance_failures: StdRwLock::new(HashMap::new()),
+            instance_quota_windows: StdRwLock::new(HashMap::new()),
             store: store.clone(),
             history_page: options.history_page,
             search: options.search,

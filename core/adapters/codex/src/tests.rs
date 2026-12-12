@@ -487,5 +487,28 @@ mod subagents_tests {
         );
         assert_eq!(failure.retry_after_ms, Some(90_000));
         assert!(failure.reset_at_ms.is_some());
+
+        let quota_windows = crate::events::parse_codex_rate_limits(&json!({
+            "rateLimits": {
+                "primary": {
+                    "usedPercent": 42.5,
+                    "windowDurationMins": 300,
+                    "resetsAt": 1_760_000_500
+                },
+                "secondary": {
+                    "usedPercent": 81.0,
+                    "windowDurationMins": 10080,
+                    "resetsAt": 1_760_500_000
+                }
+            }
+        }));
+        assert_eq!(quota_windows.len(), 2);
+        assert_eq!(quota_windows[0].window_id, "primary");
+        assert_eq!(quota_windows[0].label, "5h");
+        assert_eq!(quota_windows[0].used_percent, Some(42.5));
+        assert_eq!(quota_windows[0].reset_at_ms, Some(1_760_000_500_000));
+        assert_eq!(quota_windows[1].window_id, "secondary");
+        assert_eq!(quota_windows[1].label, "7d");
+        assert_eq!(quota_windows[1].used_percent, Some(81.0));
     }
 }
