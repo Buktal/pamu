@@ -31,7 +31,7 @@ export const TREE_CHEVRON_DATA_ATTR = "data-tree-chevron";
 /** Maximum number of expanded directories watched simultaneously (from Rust `MAX_WATCHED_DIRS`). */
 export const MAX_WATCHED_EXPANDED_DIRS = MAX_WATCHED_DIRS;
 
-/** Hierarchical node rendered inside `react-aria-components` `<Tree>`. */
+/** Hierarchical node rendered inside the virtualized workspace file tree. */
 export interface WorkspaceFileTreeNode {
   id: string;
   entry: WorkspaceDirectoryEntry;
@@ -41,6 +41,21 @@ export interface WorkspaceFileTreeNode {
   error: string | null;
   truncated: boolean;
 }
+
+/** One flattened visible row produced for `@tanstack/react-virtual` + ARIA `role="treeitem"`. */
+export interface FlattenedFileTreeRow {
+  node: WorkspaceFileTreeNode;
+  level: number;
+  parentId: string | null;
+  posInSet: number;
+  setSize: number;
+}
+
+/** Keyboard navigation command resolved from one WAI-ARIA TreeView keydown event. */
+export type TreeKeyAction =
+  | { type: "focus"; index: number; path: string }
+  | { type: "toggleDir"; path: string }
+  | { type: "openFile"; path: string };
 
 /** Pure immutable snapshot of lazy-loaded directory children, expansion state, and selection. */
 export interface WorkspaceFileTreeState {
@@ -328,6 +343,31 @@ export function buildTreeNodes(
   });
 }
 
+// Flattens currently visible tree nodes in visual order with ARIA level and sibling position metadata.
+export function flattenVisibleTreeRows(
+  nodes: readonly WorkspaceFileTreeNode[],
+  parentId: string | null = null,
+  level = 1,
+  out: FlattenedFileTreeRow[] = [],
+): FlattenedFileTreeRow[] {
+  const setSize = nodes.length;
+  for (let index = 0; index < setSize; index += 1) {
+    const node = nodes[index];
+    if (!node) continue;
+    out.push({
+      node,
+      level,
+      parentId,
+      posInSet: index + 1,
+      setSize,
+    });
+    if (node.children.length > 0) {
+      flattenVisibleTreeRows(node.children, node.id, level + 1, out);
+    }
+  }
+  return out;
+}
+
 // Flattens currently visible tree nodes in visual order so search-reveal can scroll virtualized rows accurately.
 export function flattenVisibleNodeIds(
   nodes: readonly WorkspaceFileTreeNode[],
@@ -340,6 +380,82 @@ export function flattenVisibleNodeIds(
     }
   }
   return out;
+}
+
+// Resolves one WAI-ARIA TreeView keyboard command against the flattened visible rows.
+export function resolveTreeKeyAction(params: {
+  key: string;
+  rows: readonly FlattenedFileTreeRow[];
+  activeIndex: number;
+  expandedDirs: ReadonlySet<string>;
+}): TreeKeyAction | null {
+  const { key, rows, expandedDirs } = params;
+  if (rows.length === 0) return null;
+  const clamped =
+    params.activeIndex >= 0 && params.activeIndex < rows.length
+      ? params.activeIndex
+      : 0;
+  const current = rows[clamped];
+  if (!current) return null;
+
+  if (key === "ArrowDown") {
+    const nextIndex = Math.min(rows.length - 1, clamped + 1);
+    const nextRow = rows[nextIndex];
+    return nextRow
+      ? { type: "focus", index: nextIndex, path: nextRow.node.id }
+      : null;
+  }
+  if (key === "ArrowUp") {
+    const nextIndex = Math.max(0, clamped - 1);
+    const nextRow = rows[nextIndex];
+    return nextRow
+      ? { type: "focus", index: nextIndex, path: nextRow.node.id }
+      : null;
+  }
+  if (key === "Home") {
+    const first = rows[0];
+    return first ? { type: "focus", index: 0, path: first.node.id } : null;
+  }
+  if (key === "End") {
+    const lastIndex = rows.length - 1;
+    const last = rows[lastIndex];
+    return last
+      ? { type: "focus", index: lastIndex, path: last.node.id }
+      : null;
+  }
+  const isDir = current.node.entry.kind === "directory";
+  const isExpanded = isDir && expandedDirs.has(current.node.id);
+  if (key === "ArrowRight") {
+    if (!isDir) return null;
+    if (!isExpanded) {
+      return { type: "toggleDir", path: current.node.id };
+    }
+    const firstChild = rows[clamped + 1];
+    if (firstChild && firstChild.parentId === current.node.id) {
+      return { type: "focus", index: clamped + 1, path: firstChild.node.id };
+    }
+    return null;
+  }
+  if (key === "ArrowLeft") {
+    if (isExpanded) {
+      return { type: "toggleDir", path: current.node.id };
+    }
+    if (current.parentId) {
+      const parentIndex = rows.findIndex(
+        (row) => row.node.id === current.parentId,
+      );
+      if (parentIndex !== -1) {
+        return { type: "focus", index: parentIndex, path: current.parentId };
+      }
+    }
+    return null;
+  }
+  if (key === "Enter" || key === " ") {
+    return isDir
+      ? { type: "toggleDir", path: current.node.id }
+      : { type: "openFile", path: current.node.id };
+  }
+  return null;
 }
 
 // Resolves the semantic text color class for one tree row from optional Git status and ignore metadata.

@@ -16,6 +16,7 @@ import {
   computeTabsToRefreshOnWatchEvent,
   createEmptyFileTreeState,
   dispatchTreeRowClick,
+  flattenVisibleTreeRows,
   getAncestorDirs,
   getParentRelativeDir,
   getWatchedExpandedDirs,
@@ -25,6 +26,7 @@ import {
   MAX_WATCHED_EXPANDED_DIRS,
   markDirectoryLoading,
   resolveTreeEntryColorClass,
+  resolveTreeKeyAction,
   revealPathInTreeState,
   toggleExpandedDirectorySet,
 } from "@/features/workspace-pane/file-tree/fileTreeModel";
@@ -437,5 +439,118 @@ describe("fileTreeModel", () => {
     });
     expect(toggleCalls).toBe(2);
     expect(openedFiles).toEqual(["src/main.rs"]);
+  });
+
+  test("flattens visible rows with ARIA levels and handles WAI-ARIA TreeView keyboard navigation", () => {
+    let state = createEmptyFileTreeState({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey: "ws-1::",
+    });
+    state = applyDirectoryListing(state, {
+      relativeDir: "",
+      entries: [
+        {
+          name: "src",
+          relativePath: "src",
+          kind: "directory",
+          isSymlink: false,
+          hidden: false,
+          ignored: false,
+          sizeBytes: null,
+        },
+        {
+          name: "README.md",
+          relativePath: "README.md",
+          kind: "file",
+          isSymlink: false,
+          hidden: false,
+          ignored: false,
+          sizeBytes: 120,
+        },
+      ],
+      truncated: false,
+      maxEntries: 2000,
+    });
+    state = applyDirectoryListing(state, {
+      relativeDir: "src",
+      entries: [
+        {
+          name: "main.rs",
+          relativePath: "src/main.rs",
+          kind: "file",
+          isSymlink: false,
+          hidden: false,
+          ignored: false,
+          sizeBytes: 400,
+        },
+      ],
+      truncated: false,
+      maxEntries: 2000,
+    });
+    state = { ...state, expandedDirs: new Set(["src"]) };
+
+    const rows = flattenVisibleTreeRows(buildTreeNodes(state));
+    expect(
+      rows.map((r) => ({
+        id: r.node.id,
+        level: r.level,
+        parentId: r.parentId,
+        posInSet: r.posInSet,
+        setSize: r.setSize,
+      })),
+    ).toEqual([
+      { id: "src", level: 1, parentId: null, posInSet: 1, setSize: 2 },
+      { id: "src/main.rs", level: 2, parentId: "src", posInSet: 1, setSize: 1 },
+      { id: "README.md", level: 1, parentId: null, posInSet: 2, setSize: 2 },
+    ]);
+
+    // Expanded dir + ArrowRight moves into first child; ArrowLeft from child moves back to parent.
+    expect(
+      resolveTreeKeyAction({
+        key: "ArrowRight",
+        rows,
+        activeIndex: 0,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "focus", index: 1, path: "src/main.rs" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "ArrowLeft",
+        rows,
+        activeIndex: 1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "focus", index: 0, path: "src" });
+
+    // Expanded dir + ArrowLeft collapses; Enter on file opens it.
+    expect(
+      resolveTreeKeyAction({
+        key: "ArrowLeft",
+        rows,
+        activeIndex: 0,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "toggleDir", path: "src" });
+
+    expect(
+      resolveTreeKeyAction({
+        key: "Enter",
+        rows,
+        activeIndex: 2,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "openFile", path: "README.md" });
+
+    // End / Home jump cleanly to boundary rows.
+    expect(
+      resolveTreeKeyAction({
+        key: "End",
+        rows,
+        activeIndex: 0,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "focus", index: 2, path: "README.md" });
   });
 });
