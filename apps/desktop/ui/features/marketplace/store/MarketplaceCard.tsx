@@ -5,7 +5,6 @@
  */
 import type { MarketplaceAgentEntry } from "@pamu/contracts";
 import {
-  AlertTriangle,
   ArrowUpCircle,
   Check,
   Download,
@@ -165,16 +164,6 @@ export function MarketplaceCard({
           {versionDetail && (
             <span className="truncate font-mono text-ui-xs tabular-nums text-subtle-foreground">
               {versionDetail}
-            </span>
-          )}
-
-          {entry.conflicts.hasConflict && (
-            <span
-              data-testid={`marketplace-conflict-badge-${entry.id}`}
-              className="inline-flex items-center gap-1 rounded-md bg-warning-surface px-1.5 py-0.5 text-ui-xs font-medium text-warning-surface-foreground"
-            >
-              <AlertTriangle className="size-3 shrink-0" />
-              <span>{t("marketplace.badgeConflict")}</span>
             </span>
           )}
         </div>

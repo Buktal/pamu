@@ -13,9 +13,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type {
   AntigravityAuthEvent,
+  CliCommandGuidance,
   CreateProviderInstanceInput,
-  InstallerSnapshot,
-  InstallPlan,
   ProviderAuthChangedEvent,
   ProviderCapabilities,
   ProviderDriverConfig,
@@ -58,7 +57,6 @@ import { ProviderCapabilityMatrix } from "@/features/providers/status/ProviderCa
 import { ProviderStatusInstallSection } from "@/features/providers/status/ProviderStatusInstallSection";
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
-import { applyInstallProgressEvent } from "@/features/providers/status/useProviderInstaller";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { useNoticeStore, useSettingsStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
@@ -495,61 +493,8 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
   });
 });
 
-describe("One-Click Installer Lifecycle, Manual-Only Fallback, Diagnostics & Antigravity 4-Method Auth", () => {
-  test("tracks queued -> running -> log output -> cancel -> succeeded installer transitions and renders manual-only downgrade", () => {
-    const baseSnapshot: InstallerSnapshot = {
-      active: null,
-      queued: [],
-      recent: null,
-      logLines: [],
-      logTruncated: false,
-    };
-
-    const queued = applyInstallProgressEvent(baseSnapshot, {
-      taskId: "t-install-1",
-      driver: "claude",
-      instanceId: "claude",
-      action: "install",
-      stage: "queued",
-      message: "Waiting for active job",
-      error: null,
-      manualFallback: null,
-      refreshedStatus: null,
-      timestampMs: 1000,
-    });
-    expect(queued.queued).toHaveLength(1);
-    expect(queued.queued[0]?.stage).toBe("queued");
-
-    const running = applyInstallProgressEvent(queued, {
-      taskId: "t-install-1",
-      driver: "claude",
-      instanceId: "claude",
-      action: "install",
-      stage: "running",
-      message: "Downloading official installer…",
-      error: null,
-      manualFallback: null,
-      refreshedStatus: null,
-      timestampMs: 1100,
-    });
-    expect(running.active?.stage).toBe("running");
-    expect(running.queued).toHaveLength(0);
-
-    const streaming = applyInstallProgressEvent(running, {
-      taskId: "t-install-1",
-      driver: "claude",
-      instanceId: "claude",
-      action: "install",
-      stage: "output",
-      message: "Installing claude-code v2.1.0",
-      error: null,
-      manualFallback: null,
-      refreshedStatus: null,
-      timestampMs: 1200,
-    });
-    expect(streaming.logLines).toContain("Installing claude-code v2.1.0");
-
-    // Render running state: displays Cancel button + monospace log output + Claude diagnostics
+describe("Official-Channel CLI Command Guidance, Diagnostics & Antigravity 4-Method Auth", () => {
+  test("renders Claude Node 18.14+ diagnostics, OpenCode 1.x upgrade alert, and official-channel command guidance without background install actions", () => {
     const claudeInstance = createDefaultBuiltinInstances().claude;
     if (!claudeInstance) throw new Error("expected default claude instance");
     const activeClaude = makeInstanceState(claudeInstance, {
@@ -557,12 +502,12 @@ describe("One-Click Installer Lifecycle, Manual-Only Fallback, Diagnostics & Ant
         status: {
           status: "unavailable",
           kind: "other",
-          reason: "Claude SDK 需要 Node.js 24+",
+          reason: "Claude SDK 需要 Node.js 18.14+",
           diagnostics: [
             {
               code: "claude_node_too_old",
               severity: "error",
-              summary: "Node.js v20.11.0 detected; Node 24+ required",
+              summary: "Node.js v16.20.0 detected; Node 18.14+ required",
             },
             {
               code: "claude_bridge_ok",
@@ -577,60 +522,35 @@ describe("One-Click Installer Lifecycle, Manual-Only Fallback, Diagnostics & Ant
       }),
     });
 
-    const installPlan: InstallPlan = {
-      driver: "claude",
-      instanceId: "claude",
-      installed: false,
-      binaryPath: null,
-      resolvedPath: null,
-      source: "not_installed",
-      recommendedAction: "install",
-      installChannelLabel: "Official Installer",
-      manualGuidance: null,
+    const installGuidance: CliCommandGuidance = {
+      targetId: "claude",
+      displayName: "Claude Code",
+      action: "install",
+      channelLabel: "Official Shell Installer",
+      command: "curl -fsSL https://claude.ai/install.sh | bash",
+      docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
+      note: "Run in your terminal.",
     };
 
-    const runningHtml = renderToStaticMarkup(
+    const claudeHtml = renderToStaticMarkup(
       createElement(ProviderStatusInstallSection, {
         active: activeClaude,
         hostActionsAvailable: true,
-        supportsInstaller: true,
-        plan: installPlan,
-        isInspectingPlan: false,
-        currentTask: streaming.active,
-        logLines: streaming.logLines,
-        logTruncated: false,
-        installerError: null,
-        installerSubmitting: false,
+        supportsGuidance: true,
+        guidance: installGuidance,
+        loadingGuidance: false,
         onRecheck: () => {},
-        onStartInstall: () => {},
-        onStartUpgrade: () => {},
-        onCancelInstall: () => {},
         onOpenDocs: () => {},
       }),
     );
-    expect(runningHtml).toContain("installer-cancel-button");
-    expect(runningHtml).toContain("installer-log-output");
-    expect(runningHtml).toContain("Installing claude-code v2.1.0");
-    expect(runningHtml).toContain("claude_node_too_old");
-    expect(runningHtml).toContain("claude_bridge_ok");
+    expect(claudeHtml).toContain("claude_node_too_old");
+    expect(claudeHtml).toContain("claude_bridge_ok");
+    expect(claudeHtml).toContain(
+      "curl -fsSL https://claude.ai/install.sh | bash",
+    );
+    expect(claudeHtml).toContain('data-testid="provider-cli-guidance-copy"');
+    expect(claudeHtml).not.toContain("installer-install-button");
 
-    // Verify terminal cancelled & succeeded state transitions
-    const cancelled = applyInstallProgressEvent(streaming, {
-      taskId: "t-install-1",
-      driver: "claude",
-      instanceId: "claude",
-      action: "install",
-      stage: "cancelled",
-      message: "Cancelled by user",
-      error: null,
-      manualFallback: null,
-      refreshedStatus: null,
-      timestampMs: 1300,
-    });
-    expect(cancelled.active).toBeNull();
-    expect(cancelled.recent?.stage).toBe("cancelled");
-
-    // Verify read-only external package manager (Nix) manual update fallback + OpenCode 1.x upgrade alert
     const ocInstance = createDefaultBuiltinInstances().opencode;
     if (!ocInstance) throw new Error("expected default opencode instance");
     const activeOcV1 = makeInstanceState(ocInstance, {
@@ -652,45 +572,29 @@ describe("One-Click Installer Lifecycle, Manual-Only Fallback, Diagnostics & Ant
         probeError: null,
       }),
     });
-    const manualPlan: InstallPlan = {
-      driver: "opencode",
-      instanceId: "opencode",
-      installed: true,
-      binaryPath: "/nix/store/abc-opencode/bin/opencode",
-      resolvedPath: "/nix/store/abc-opencode/bin/opencode",
-      source: "manual_external",
-      recommendedAction: "manual_only",
-      installChannelLabel: "Nix",
-      manualGuidance: {
-        manager: "Nix",
-        command: "nix profile upgrade opencode",
-        reason: "Binary resides in read-only /nix/store.",
-      },
+    const upgradeGuidance: CliCommandGuidance = {
+      targetId: "opencode",
+      displayName: "OpenCode",
+      action: "upgrade",
+      channelLabel: "OpenCode CLI",
+      command: "opencode upgrade",
+      docsUrl: "https://opencode.ai",
+      note: "Upgrade via OpenCode CLI.",
     };
-    const manualHtml = renderToStaticMarkup(
+    const ocHtml = renderToStaticMarkup(
       createElement(ProviderStatusInstallSection, {
         active: activeOcV1,
         hostActionsAvailable: true,
-        supportsInstaller: true,
-        plan: manualPlan,
-        isInspectingPlan: false,
-        currentTask: null,
-        logLines: [],
-        logTruncated: false,
-        installerError: null,
-        installerSubmitting: false,
+        supportsGuidance: true,
+        guidance: upgradeGuidance,
+        loadingGuidance: false,
         onRecheck: () => {},
-        onStartInstall: () => {},
-        onStartUpgrade: () => {},
-        onCancelInstall: () => {},
         onOpenDocs: () => {},
       }),
     );
-    expect(manualHtml).toContain("installer-manual-guidance");
-    expect(manualHtml).toContain("nix profile upgrade opencode");
-    expect(manualHtml).toContain("opencode_v1_unsupported");
-    expect(manualHtml).not.toContain("installer-install-button");
-    expect(manualHtml).not.toContain("installer-upgrade-button");
+    expect(ocHtml).toContain("opencode upgrade");
+    expect(ocHtml).toContain("opencode_v1_unsupported");
+    expect(ocHtml).not.toContain("installer-upgrade-button");
   });
 
   test("renders Antigravity 4 auth methods, conditional GCP/API key fields, in-app login/cancel/logout/refresh controls, and handles auth event lifecycle", async () => {

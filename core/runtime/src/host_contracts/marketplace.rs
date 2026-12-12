@@ -1,5 +1,6 @@
-//! Wire DTOs, domain enums, and capacity upper bounds for the Agent Marketplace
-//! and official ACP Registry catalog (`packages/contracts/host.ts` and `constants.ts`).
+//! Wire DTOs, domain enums, and capacity upper bounds for the Agent Marketplace,
+//! official ACP Registry catalog, and read-only official-channel CLI command guidance
+//! (`packages/contracts/host.ts` and `constants.ts`).
 
 use std::collections::BTreeMap;
 
@@ -7,10 +8,7 @@ use pamu_provider_api::{AcpDistributionKind, ProviderAuthStatus, ProviderDriverK
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{
-    HOST_CONTRACTS_FILE,
-    installer::{InstallSourceKind, InstallationConflictSummary, RecommendedInstallAction},
-};
+use super::HOST_CONTRACTS_FILE;
 
 /// Official ACP Registry JSON endpoint consumed by the Agent Marketplace.
 pub const ACP_REGISTRY_URL: &str =
@@ -40,8 +38,114 @@ pub const MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS: u64 = 10_000;
 /// Maximum concurrent local/remote probes executed while refreshing marketplace state.
 pub const MARKETPLACE_PROBE_MAX_CONCURRENCY: usize = 6;
 
-/// Maximum number of candidate local CLI locations recorded per agent for conflict detection.
-pub const MAX_DETECTED_CLI_LOCATIONS: usize = 16;
+/// Built-in first-class provider drivers with official-channel CLI discovery and command guidance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(rename = "BuiltinProviderDriver", export_to = HOST_CONTRACTS_FILE)]
+pub enum BuiltinDriver {
+    Claude,
+    Codex,
+    Antigravity,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    Pi,
+}
+
+impl BuiltinDriver {
+    /// Parses a driver identifier into one of the five supported built-in providers.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "claude" => Ok(Self::Claude),
+            "codex" => Ok(Self::Codex),
+            "antigravity" => Ok(Self::Antigravity),
+            "opencode" => Ok(Self::OpenCode),
+            "pi" => Ok(Self::Pi),
+            "acp" => Err("通用 ACP 实例请直接填写本地可执行命令".into()),
+            other => Err(format!("不支持的内置 Provider：{other}")),
+        }
+    }
+
+    /// Returns the canonical lowercase driver identifier string.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "antigravity",
+            Self::OpenCode => "opencode",
+            Self::Pi => "pi",
+        }
+    }
+
+    /// Returns the corresponding `ProviderDriverKind` enum value.
+    pub const fn driver_kind(self) -> ProviderDriverKind {
+        match self {
+            Self::Claude => ProviderDriverKind::Claude,
+            Self::Codex => ProviderDriverKind::Codex,
+            Self::Antigravity => ProviderDriverKind::Antigravity,
+            Self::OpenCode => ProviderDriverKind::OpenCode,
+            Self::Pi => ProviderDriverKind::Pi,
+        }
+    }
+
+    /// Returns the human-readable display name used in marketplace cards and command guidance.
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Codex => "Codex",
+            Self::Antigravity => "Google Antigravity",
+            Self::OpenCode => "OpenCode",
+            Self::Pi => "Pi",
+        }
+    }
+
+    /// Returns the primary CLI executable base name for discovery on `PATH` and vendor directories.
+    pub const fn binary_name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "agy",
+            Self::OpenCode => "opencode",
+            Self::Pi => "pi",
+        }
+    }
+
+    /// Returns the official npm package name for drivers distributed through npm.
+    pub const fn npm_package(self) -> Option<&'static str> {
+        match self {
+            Self::Claude => Some("@anthropic-ai/claude-code"),
+            Self::Codex => Some("@openai/codex"),
+            Self::Antigravity => None,
+            Self::OpenCode => Some("opencode-ai"),
+            Self::Pi => Some("@earendil-works/pi-coding-agent"),
+        }
+    }
+}
+
+/// Lifecycle operation for which Pamu surfaces read-only official-channel terminal commands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export_to = HOST_CONTRACTS_FILE)]
+pub enum CliGuidanceAction {
+    Install,
+    Upgrade,
+    Uninstall,
+}
+
+/// Read-only official-channel CLI command guidance for copying or running in Pamu's terminal.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = HOST_CONTRACTS_FILE)]
+pub struct CliCommandGuidance {
+    pub target_id: String,
+    pub display_name: String,
+    pub action: CliGuidanceAction,
+    pub channel_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docs_url: Option<String>,
+    pub note: String,
+}
 
 /// Origin category distinguishing Pamu's 5 first-class native integrations from ACP Registry entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -143,7 +247,7 @@ pub struct AcpRegistryEntry {
 }
 
 /// Unified Agent Marketplace catalog entry merging built-in native drivers and ACP Registry agents
-/// with live local CLI discovery, version comparison, conflict detection, and configured instances.
+/// with live local CLI discovery, version comparison, and configured Pamu instances.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = HOST_CONTRACTS_FILE)]
@@ -176,10 +280,7 @@ pub struct MarketplaceAgentEntry {
     pub binary_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_path: Option<String>,
-    pub source: InstallSourceKind,
-    pub recommended_action: RecommendedInstallAction,
-    pub can_uninstall_automatically: bool,
-    pub conflicts: InstallationConflictSummary,
+    pub has_cli_command: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broken_reason: Option<String>,
     #[serde(default)]

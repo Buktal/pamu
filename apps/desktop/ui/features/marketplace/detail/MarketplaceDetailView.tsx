@@ -1,20 +1,19 @@
 /**
  * Complete single-agent detail workbench (`detail` view) inside the Agent Marketplace:
  * - Upper summary: icon, full description, controlled `https://` website/repository external links,
- *   local vs remote version comparison, active executable path & source badge, multi-location conflict
- *   list (highlighting `shadowedAfterUpgrade`), primary install/upgrade/website/add CTA, and top-right
- *   `⋯` dropdown menu strictly separating "Uninstall local CLI" from "Remove from Pamu".
+ *   local vs remote version comparison, active executable path, primary install/upgrade/website/add CTA,
+ *   and top-right `⋯` dropdown menu strictly separating local CLI uninstall command guidance from
+ *   "Remove from Pamu".
  * - Lower workbench: owned Pamu instance tabs, Clone/Add Instance, explicit "Remove from Pamu",
  *   3-way standard ACP auth panel (`AcpAuthMethodsPanel`), and embedded `ProviderDetailSection`.
  */
 import type {
-  InstallAction,
+  CliGuidanceAction,
   MarketplaceAgentEntry,
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowUpCircle,
   Download,
@@ -33,7 +32,6 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
-import { StatusAlert } from "@/components/StatusAlert";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -47,9 +45,7 @@ import {
 import type { TerminalExecutionRootRef } from "@/features/terminal";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { cn } from "@/lib/utils";
-import type { MarketplacePostInstallOutcome } from "../dialogs";
 import {
-  installSourceLabelKey,
   resolveConfiguredInstanceIds,
   resolveMarketplaceCardAction,
   versionBadgeSpec,
@@ -63,14 +59,13 @@ export interface MarketplaceDetailViewProps {
   atInstanceLimit: boolean;
   hostActionsAvailable: boolean;
   busy: boolean;
-  postInstallOutcome: MarketplacePostInstallOutcome;
   terminalRoot?: TerminalExecutionRootRef | null;
   onBackToStore: () => void;
   onOpenManage: (instanceId?: string) => void;
   onRefreshAgent: (agentId: string) => void;
   onTriggerCliAction: (
     entry: MarketplaceAgentEntry,
-    action: InstallAction,
+    action: CliGuidanceAction,
   ) => void;
   onAddToPamu: (entry: MarketplaceAgentEntry) => void;
   onCloneInstance: (entry: MarketplaceAgentEntry) => void;
@@ -112,7 +107,7 @@ function MarketplaceDetailHeaderCard({
   busy: boolean;
   onTriggerCliAction: (
     entry: MarketplaceAgentEntry,
-    action: InstallAction,
+    action: CliGuidanceAction,
   ) => void;
   onAddToPamu: (entry: MarketplaceAgentEntry) => void;
   onOpenExternalUrl: (url: string) => Promise<void>;
@@ -163,9 +158,6 @@ function MarketplaceDetailHeaderCard({
               >
                 <span className={cn("size-1.5 rounded-full", badge.dotClass)} />
                 <span>{t(badge.labelKey)}</span>
-              </span>
-              <span className="rounded-md bg-surface px-2 py-0.5 text-ui-xs text-muted-foreground">
-                {t(installSourceLabelKey(entry.source))}
               </span>
             </div>
             <p className="text-ui-sm text-muted-foreground">
@@ -287,7 +279,7 @@ function MarketplaceDetailHeaderCard({
         </div>
       </div>
 
-      <dl className="grid grid-cols-1 gap-3 border-t border-border-subtle pt-4 sm:grid-cols-3">
+      <dl className="grid grid-cols-1 gap-3 border-t border-border-subtle pt-4 sm:grid-cols-2">
         <div className="flex flex-col gap-0.5">
           <dt className="text-ui-xs text-subtle-foreground">
             {t("marketplace.detailOriginLabel")}
@@ -306,15 +298,7 @@ function MarketplaceDetailHeaderCard({
             {versionSummary}
           </dd>
         </div>
-        <div className="flex flex-col gap-0.5">
-          <dt className="text-ui-xs text-subtle-foreground">
-            {t("marketplace.detailSourceLabel")}
-          </dt>
-          <dd className="text-ui-control text-foreground">
-            {t(installSourceLabelKey(entry.source))}
-          </dd>
-        </div>
-        <div className="flex flex-col gap-0.5 sm:col-span-3">
+        <div className="flex flex-col gap-0.5 sm:col-span-2">
           <dt className="text-ui-xs text-subtle-foreground">
             {t("marketplace.detailPathLabel")}
           </dt>
@@ -323,54 +307,6 @@ function MarketplaceDetailHeaderCard({
           </dd>
         </div>
       </dl>
-
-      {entry.conflicts.hasConflict && (
-        <div
-          data-testid="marketplace-detail-conflicts"
-          data-shadowed={
-            entry.conflicts.shadowedAfterUpgrade ? "true" : "false"
-          }
-          className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-warning-surface p-3.5 text-warning-surface-foreground"
-        >
-          <div className="flex items-center gap-2 text-ui-control font-medium">
-            <AlertTriangle className="size-4 shrink-0" />
-            <span>
-              {t("marketplace.detailConflictsTitle", {
-                count: entry.conflicts.locations.length,
-              })}
-            </span>
-          </div>
-          {entry.conflicts.shadowedAfterUpgrade && (
-            <p
-              data-testid="marketplace-detail-shadowed-warning"
-              className="text-ui-xs font-medium"
-            >
-              {t("marketplace.detailConflictsShadowed")}
-            </p>
-          )}
-          <ul className="flex flex-col gap-1 font-mono text-ui-xs">
-            {entry.conflicts.locations.map((loc) => (
-              <li
-                key={loc.path}
-                className={cn(
-                  "break-all",
-                  loc.isPathDefault && "font-semibold",
-                )}
-              >
-                {loc.isPathDefault ? "* " : "  "}
-                {loc.path}
-              </li>
-            ))}
-          </ul>
-          {entry.conflicts.truncated && (
-            <p className="text-ui-xs opacity-85">
-              {t("marketplace.detailConflictsTruncated", {
-                count: entry.conflicts.locations.length,
-              })}
-            </p>
-          )}
-        </div>
-      )}
     </div>
   );
 }
@@ -382,7 +318,6 @@ export function MarketplaceDetailView({
   atInstanceLimit,
   hostActionsAvailable,
   busy,
-  postInstallOutcome,
   terminalRoot = null,
   onBackToStore,
   onOpenManage,
@@ -495,32 +430,6 @@ export function MarketplaceDetailView({
           </Button>
         </div>
       </div>
-
-      {/* Post-install automatic default instance creation or 64-cap notice */}
-      {postInstallOutcome?.kind === "auto_created" && (
-        <StatusAlert
-          tone="success"
-          density="compact"
-          title={t("marketplace.detailAutoAddedNotice", {
-            name: postInstallOutcome.agentName,
-          })}
-          description={
-            activeInstance?.readiness.auth?.status === "unauthenticated"
-              ? t("marketplace.detailAutoAddAuthHint")
-              : undefined
-          }
-        />
-      )}
-      {postInstallOutcome?.kind === "limit_reached" && (
-        <StatusAlert
-          tone="warning"
-          density="compact"
-          title={t("marketplace.instanceLimitReachedTitle", {
-            max: postInstallOutcome.maxInstances,
-          })}
-          description={t("marketplace.instanceLimitReachedDescription")}
-        />
-      )}
 
       <MarketplaceDetailHeaderCard
         entry={entry}

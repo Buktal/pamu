@@ -143,7 +143,6 @@ describe("updater transport seam and type guards", () => {
                 activeTerminals: [],
                 activeLocalGitWrites: [],
                 activeMcpToolCalls: [],
-                activeInstallerTasks: [],
                 activeMcpServers: 0,
               },
             };

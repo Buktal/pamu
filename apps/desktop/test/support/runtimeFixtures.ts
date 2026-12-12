@@ -17,7 +17,6 @@ export function createExitSummary(
     activeTerminals: [],
     activeLocalGitWrites: [],
     activeMcpToolCalls: [],
-    activeInstallerTasks: [],
     ...overrides,
   };
 }

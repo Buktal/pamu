@@ -25,7 +25,7 @@ mod command_registry_tests {
     fn modular_command_fragments_cover_all_desktop_commands_without_duplicates() {
         let mut seen_commands = HashSet::new();
 
-        assert_eq!(COMMAND_FRAGMENTS.len(), 24);
+        assert_eq!(COMMAND_FRAGMENTS.len(), 23);
         for (index, fragment) in COMMAND_FRAGMENTS.iter().enumerate() {
             assert!(
                 !fragment.names.is_empty(),
@@ -44,16 +44,24 @@ mod command_registry_tests {
             }
         }
 
-        assert_eq!(seen_commands.len(), 156);
-        assert!(
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_terminal_ack").is_none(),
-            "retired terminal credit-ack command must not be registered"
-        );
-        assert!(
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_preview_diagnostic_bundle")
-                .is_none(),
-            "retired diagnostic preview command must not be registered"
-        );
+        assert_eq!(seen_commands.len(), 148);
+        for retired in [
+            "agent_terminal_ack",
+            "shell_preview_diagnostic_bundle",
+            "inspect_provider_install_plan",
+            "start_provider_install",
+            "start_provider_upgrade",
+            "cancel_provider_install",
+            "get_provider_install_status",
+            "marketplace_start_install",
+            "marketplace_start_upgrade",
+            "marketplace_start_uninstall",
+        ] {
+            assert!(
+                commands::resolve_fragment(COMMAND_FRAGMENTS, retired).is_none(),
+                "retired command must not be registered: {retired}"
+            );
+        }
         let data_recovery_owner =
             commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_restore_database_snapshot")
                 .expect("shell_restore_database_snapshot must be registered");

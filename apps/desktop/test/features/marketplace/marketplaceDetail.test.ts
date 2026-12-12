@@ -13,13 +13,11 @@
  *   zero-echo secret persistence preserving existing env vars).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  type AcpAuthMethodInfo,
-  type InstallExecutionPreview,
-  type InstallTaskSummary,
-  MAX_PROVIDER_INSTANCES,
-  type MarketplaceAgentEntry,
-  type ProviderInstanceConfig,
+import type {
+  AcpAuthMethodInfo,
+  CliCommandGuidance,
+  MarketplaceAgentEntry,
+  ProviderInstanceConfig,
 } from "@pamu/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
@@ -28,10 +26,8 @@ import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   AcpAuthMethodsPanel,
-  appendBoundedInstallerLog,
   buildEnvVarSecretUpdateInput,
-  canConfirmMarketplacePreview,
-  MarketplaceActionConfirmBody,
+  MarketplaceCommandDialogBody,
   MarketplaceDetailView,
   runAgentAuthFlow,
   runTerminalAuthHandoff,
@@ -87,28 +83,7 @@ function makeEntry(
     latestVersion: "1.5.0",
     binaryPath: "/usr/local/bin/goose",
     resolvedPath: "/usr/local/bin/goose",
-    source: "npm_global",
-    recommendedAction: "upgrade",
-    canUninstallAutomatically: true,
-    conflicts: {
-      hasConflict: true,
-      shadowedAfterUpgrade: true,
-      truncated: false,
-      locations: [
-        {
-          path: "/opt/old/bin/goose",
-          resolvedPath: "/opt/old/bin/goose",
-          source: "manual_external",
-          isPathDefault: true,
-        },
-        {
-          path: "/usr/local/bin/goose",
-          resolvedPath: "/usr/local/bin/goose",
-          source: "npm_global",
-          isPathDefault: false,
-        },
-      ],
-    },
+    hasCliCommand: true,
     brokenReason: null,
     configuredInstanceIds: ["acp-goose"],
     ...overrides,
@@ -189,8 +164,8 @@ afterEach(async () => {
   await i18n.changeLanguage("zh-CN");
 });
 
-describe("MarketplaceDetailView — metadata, conflicts, external links, embedded instances & remove vs uninstall separation", () => {
-  test("renders version comparison, active path, shadowed conflicts, HTTPS links, embedded ProviderDetailSection, and separated remove/uninstall triggers", () => {
+describe("MarketplaceDetailView — metadata, external links, embedded instances & remove vs uninstall command separation", () => {
+  test("renders version comparison, active path, HTTPS links, embedded ProviderDetailSection, and separated remove/uninstall triggers", () => {
     const entry = makeEntry();
     const acpInstance = makeAcpInstanceState({
       authStatus: "unauthenticated",
@@ -213,11 +188,6 @@ describe("MarketplaceDetailView — metadata, conflicts, external links, embedde
         atInstanceLimit: false,
         hostActionsAvailable: true,
         busy: false,
-        postInstallOutcome: {
-          kind: "auto_created",
-          agentName: entry.name,
-          instanceId: acpInstance.instance.id,
-        },
         onBackToStore: () => {},
         onOpenManage: () => {},
         onRefreshAgent: () => {},
@@ -239,25 +209,12 @@ describe("MarketplaceDetailView — metadata, conflicts, external links, embedde
     expect(html).toContain('data-testid="marketplace-detail-website-link"');
     expect(html).toContain('data-testid="marketplace-detail-repo-link"');
 
-    // Version comparison, active path, source badge, and shadowed conflict highlight
+    // Version comparison & active path (without retired conflict diagnostics)
     expect(html).toContain("本机 v1.4.0 · 最新 v1.5.0");
     expect(html).toContain("/usr/local/bin/goose");
-    expect(html).toContain("npm 全局安装");
-    expect(html).toContain(
-      'data-testid="marketplace-detail-conflicts" data-shadowed="true"',
-    );
-    expect(html).toContain('data-testid="marketplace-detail-shadowed-warning"');
-    expect(html).toContain("/opt/old/bin/goose");
+    expect(html).not.toContain('data-testid="marketplace-detail-conflicts"');
 
-    // Post-install auto-created notice + in-place auth hint
-    expect(html).toContain(
-      "安装完成，已自动为「Goose Agent」创建默认实例并启用。",
-    );
-    expect(html).toContain(
-      "CLI 已安装就绪，请在下方认证区完成登录或凭据配置后即可开始对话。",
-    );
-
-    // Strict separation: instance-level "Remove from Pamu" + secondary `⋯` menu for local CLI uninstall
+    // Strict separation: instance-level "Remove from Pamu" + secondary `⋯` menu for local CLI uninstall guidance
     expect(html).toContain('data-testid="marketplace-detail-remove-instance"');
     expect(html).toContain("从 Pamu 移除实例");
     expect(html).toContain('data-testid="marketplace-detail-more-menu"');
@@ -267,7 +224,7 @@ describe("MarketplaceDetailView — metadata, conflicts, external links, embedde
     expect(html).toContain('data-testid="provider-detail-section"');
   });
 
-  test("omits non-HTTPS external links and shows explicit 64-instance limit notice when cap is reached", () => {
+  test("omits non-HTTPS external links cleanly", () => {
     const entry = makeEntry({
       website: "javascript:alert(1)",
       repository: "http://insecure.example.com/repo",
@@ -280,11 +237,6 @@ describe("MarketplaceDetailView — metadata, conflicts, external links, embedde
         atInstanceLimit: true,
         hostActionsAvailable: true,
         busy: false,
-        postInstallOutcome: {
-          kind: "limit_reached",
-          agentName: entry.name,
-          maxInstances: MAX_PROVIDER_INSTANCES,
-        },
         onBackToStore: () => {},
         onOpenManage: () => {},
         onRefreshAgent: () => {},
@@ -304,326 +256,84 @@ describe("MarketplaceDetailView — metadata, conflicts, external links, embedde
 
     expect(html).not.toContain('data-testid="marketplace-detail-website-link"');
     expect(html).not.toContain('data-testid="marketplace-detail-repo-link"');
-    expect(html).toContain(
-      `已达到最大实例数量上限（${MAX_PROVIDER_INSTANCES} 个）`,
-    );
   });
 });
 
-describe("MarketplaceActionConfirmBody — transparent preview, prereq gating, streaming logs, binary & manual guidance, safe uninstall", () => {
-  test("disables confirm button when node/npm/uv prerequisite is missing and enables when all pass", () => {
+describe("MarketplaceCommandDialogBody — read-only official-channel terminal command guidance", () => {
+  test("renders copyable CLI command, integrated terminal launch CTA when workspace bound, and refresh trigger", () => {
     const entry = makeEntry();
-    const missingPreview: InstallExecutionPreview = {
+    const guidance: CliCommandGuidance = {
       targetId: "goose",
       displayName: "Goose Agent",
       action: "install",
-      canExecute: true,
-      commandPreview: "npm install -g @block/goose-acp",
-      channelLabel: "npm global",
-      environmentNote: "Installs into your system global npm environment.",
-      prerequisites: [
-        {
-          tool: "node",
-          available: true,
-          version: "v22.14.0",
-          minVersion: "18+",
-          detail: null,
-        },
-        {
-          tool: "npm",
-          available: false,
-          version: null,
-          minVersion: "9+",
-          detail: "npm was not found on PATH",
-        },
-      ],
-      websiteUrl: null,
-      manualGuidance: null,
-    };
-
-    expect(canConfirmMarketplacePreview(missingPreview)).toBe(false);
-    const missingHtml = renderMarkup(
-      createElement(MarketplaceActionConfirmBody, {
-        entry,
-        action: "install",
-        loadingPreview: false,
-        preview: missingPreview,
-        previewError: null,
-        submitting: false,
-        submitError: null,
-        task: null,
-        logLines: [],
-        logTruncated: false,
-        postUpgradeConflict: null,
-        onConfirm: () => {},
-        onCancelTask: () => {},
-        onRefreshAfterWebsite: () => {},
-        onClose: () => {},
-      }),
-    );
-    expect(missingHtml).toContain("npm install -g @block/goose-acp");
-    expect(missingHtml).toContain(
-      'data-testid="marketplace-prereq-npm" data-available="false"',
-    );
-    expect(missingHtml).toContain(
-      'data-testid="marketplace-prereq-missing-hint"',
-    );
-    expect(missingHtml).toMatch(
-      /disabled=""[^>]*data-testid="marketplace-confirm-action-button"/,
-    );
-
-    const readyPreview: InstallExecutionPreview = {
-      ...missingPreview,
-      prerequisites: missingPreview.prerequisites.map((p) => ({
-        ...p,
-        available: true,
-      })),
-    };
-    expect(canConfirmMarketplacePreview(readyPreview)).toBe(true);
-  });
-
-  test("renders pure binary website guidance + refresh button and read-only manual upgrade guidance without confirm button", () => {
-    const entry = makeEntry({ recommendedAction: "website_only" });
-    const websitePreview: InstallExecutionPreview = {
-      targetId: "goose",
-      displayName: "Goose Agent",
-      action: "install",
-      canExecute: false,
-      commandPreview: null,
-      channelLabel: "Official Website",
-      environmentNote: "Download the official installer for your platform.",
-      prerequisites: [],
-      websiteUrl: "https://block.github.io/goose",
-      manualGuidance: null,
-    };
-
-    const websiteHtml = renderMarkup(
-      createElement(MarketplaceActionConfirmBody, {
-        entry,
-        action: "install",
-        loadingPreview: false,
-        preview: websitePreview,
-        previewError: null,
-        submitting: false,
-        submitError: null,
-        task: null,
-        logLines: [],
-        logTruncated: false,
-        postUpgradeConflict: null,
-        onConfirm: () => {},
-        onCancelTask: () => {},
-        onRefreshAfterWebsite: () => {},
-        onClose: () => {},
-      }),
-    );
-    expect(websiteHtml).toContain('data-testid="marketplace-website-guidance"');
-    expect(websiteHtml).toContain(
-      'data-testid="marketplace-open-website-button"',
-    );
-    expect(websiteHtml).toContain(
-      'data-testid="marketplace-refresh-after-website-button"',
-    );
-    expect(websiteHtml).not.toContain(
-      'data-testid="marketplace-confirm-action-button"',
-    );
-
-    const manualUpgradePreview: InstallExecutionPreview = {
-      targetId: "goose",
-      displayName: "Goose Agent",
-      action: "upgrade",
-      canExecute: false,
-      commandPreview: null,
-      channelLabel: "Scoop",
-      environmentNote: "Managed by external package manager.",
-      prerequisites: [],
-      websiteUrl: null,
-      manualGuidance: {
-        manager: "Scoop",
-        command: "scoop update goose",
-        reason: "Managed by Scoop; update via Scoop to avoid PATH conflicts.",
-      },
-    };
-    const manualHtml = renderMarkup(
-      createElement(MarketplaceActionConfirmBody, {
-        entry,
-        action: "upgrade",
-        loadingPreview: false,
-        preview: manualUpgradePreview,
-        previewError: null,
-        submitting: false,
-        submitError: null,
-        task: null,
-        logLines: [],
-        logTruncated: false,
-        postUpgradeConflict: null,
-        onConfirm: () => {},
-        onCancelTask: () => {},
-        onRefreshAfterWebsite: () => {},
-        onClose: () => {},
-      }),
-    );
-    expect(manualHtml).toContain('data-testid="marketplace-manual-guidance"');
-    expect(manualHtml).toContain("scoop update goose");
-    expect(manualHtml).not.toContain(
-      'data-testid="marketplace-confirm-action-button"',
-    );
-  });
-
-  test("renders destructive secondary uninstall confirmation guaranteeing preserved user config and read-only manual uninstall fallback", () => {
-    const entry = makeEntry();
-    const autoUninstallPreview: InstallExecutionPreview = {
-      targetId: "goose",
-      displayName: "Goose Agent",
-      action: "uninstall",
-      canExecute: true,
-      commandPreview: "npm uninstall -g @block/goose-acp",
-      channelLabel: "npm global",
-      environmentNote: "Preserves personal configuration and login cache.",
-      prerequisites: [],
-      websiteUrl: null,
-      manualGuidance: null,
-    };
-
-    const autoHtml = renderMarkup(
-      createElement(MarketplaceActionConfirmBody, {
-        entry,
-        action: "uninstall",
-        loadingPreview: false,
-        preview: autoUninstallPreview,
-        previewError: null,
-        submitting: false,
-        submitError: null,
-        task: null,
-        logLines: [],
-        logTruncated: false,
-        postUpgradeConflict: null,
-        onConfirm: () => {},
-        onCancelTask: () => {},
-        onRefreshAfterWebsite: () => {},
-        onClose: () => {},
-      }),
-    );
-    expect(autoHtml).toContain("npm uninstall -g @block/goose-acp");
-    expect(autoHtml).toContain(
-      "此操作将从系统环境移除本机 CLI，但会保留你的个人配置文件、登录缓存与 Pamu 历史会话。",
-    );
-    expect(autoHtml).toContain("确认卸载本机 CLI");
-
-    const manualUninstallPreview: InstallExecutionPreview = {
-      targetId: "goose",
-      displayName: "Goose Agent",
-      action: "uninstall",
-      canExecute: false,
-      commandPreview: null,
-      channelLabel: "Manual",
-      environmentNote: "Installed manually outside supported package managers.",
-      prerequisites: [],
-      websiteUrl: null,
-      manualGuidance: {
-        manager: "Manual",
-        command: "rm /opt/bin/goose",
-        reason:
-          "Cannot uninstall automatically without risking unrelated files.",
-      },
-    };
-    const manualHtml = renderMarkup(
-      createElement(MarketplaceActionConfirmBody, {
-        entry,
-        action: "uninstall",
-        loadingPreview: false,
-        preview: manualUninstallPreview,
-        previewError: null,
-        submitting: false,
-        submitError: null,
-        task: null,
-        logLines: [],
-        logTruncated: false,
-        postUpgradeConflict: null,
-        onConfirm: () => {},
-        onCancelTask: () => {},
-        onRefreshAfterWebsite: () => {},
-        onClose: () => {},
-      }),
-    );
-    expect(manualHtml).toContain("手动卸载指引：Goose Agent");
-    expect(manualHtml).toContain("rm /opt/bin/goose");
-    expect(manualHtml).not.toContain(
-      'data-testid="marketplace-confirm-action-button"',
-    );
-  });
-
-  test("renders live streaming execution logs, bounded 200-line truncation, Cancel button, and post-upgrade conflict warning", () => {
-    let lines: string[] = [];
-    let truncated = false;
-    for (let i = 0; i < 205; i += 1) {
-      const next = appendBoundedInstallerLog(lines, truncated, `line-${i}`);
-      lines = next.logLines;
-      truncated = next.logTruncated;
-    }
-    expect(lines).toHaveLength(200);
-    expect(truncated).toBe(true);
-    expect(lines[0]).toBe("line-5");
-    expect(lines[199]).toBe("line-204");
-
-    const activeTask: InstallTaskSummary = {
-      taskId: "task-42",
-      driver: "acp",
-      targetId: "goose",
-      instanceId: "acp-goose",
-      action: "upgrade",
-      stage: "running",
-      lastMessage: "added 12 packages",
-      error: null,
-      manualFallback: null,
-      startedAtMs: 1_000,
-      updatedAtMs: 2_000,
+      channelLabel: "npm / npx",
+      command: "npm install -g @block/goose-acp",
+      docsUrl: "https://block.github.io/goose",
+      note: "Installs into your system global npm environment.",
     };
 
     const html = renderMarkup(
-      createElement(MarketplaceActionConfirmBody, {
-        entry: makeEntry(),
-        action: "upgrade",
-        loadingPreview: false,
-        preview: null,
-        previewError: null,
-        submitting: false,
-        submitError: null,
-        task: activeTask,
-        logLines: ["downloading @block/goose-acp", "added 12 packages"],
-        logTruncated: true,
-        postUpgradeConflict: {
-          hasConflict: true,
-          shadowedAfterUpgrade: true,
-          truncated: false,
-          locations: [
-            {
-              path: "/opt/old/goose",
-              resolvedPath: "/opt/old/goose",
-              source: "manual_external",
-              isPathDefault: true,
-            },
-            {
-              path: "/usr/local/bin/goose",
-              resolvedPath: "/usr/local/bin/goose",
-              source: "npm_global",
-              isPathDefault: false,
-            },
-          ],
+      createElement(MarketplaceCommandDialogBody, {
+        entry,
+        action: "install",
+        loading: false,
+        guidance,
+        error: null,
+        terminalRoot: {
+          workspaceId: "ws-1",
+          worktreePath: null,
+          rootKey: "ws-1::root",
+          workspaceName: "pamu",
         },
-        onConfirm: () => {},
-        onCancelTask: () => {},
-        onRefreshAfterWebsite: () => {},
+        launchedInTerminal: false,
+        onRunInTerminal: () => {},
+        onOpenExternalUrl: async () => {},
+        onRefresh: () => {},
         onClose: () => {},
       }),
     );
 
-    expect(html).toContain(
-      'data-testid="marketplace-execution-panel" data-stage="running"',
+    expect(html).toContain('data-testid="marketplace-command-dialog"');
+    expect(html).toContain("npm install -g @block/goose-acp");
+    expect(html).toContain('data-testid="marketplace-command-copy"');
+    expect(html).toContain('data-testid="marketplace-command-run-terminal"');
+    expect(html).toContain('data-testid="marketplace-command-open-docs"');
+    expect(html).toContain('data-testid="marketplace-command-refresh"');
+  });
+
+  test("renders website-only guidance without CLI command box or run-in-terminal button", () => {
+    const entry = makeEntry({ hasCliCommand: false });
+    const guidance: CliCommandGuidance = {
+      targetId: "goose",
+      displayName: "Goose Agent",
+      action: "install",
+      channelLabel: "Official Website",
+      command: null,
+      docsUrl: "https://block.github.io/goose",
+      note: "Download the official installer for your platform.",
+    };
+
+    const html = renderMarkup(
+      createElement(MarketplaceCommandDialogBody, {
+        entry,
+        action: "install",
+        loading: false,
+        guidance,
+        error: null,
+        terminalRoot: null,
+        launchedInTerminal: false,
+        onRunInTerminal: () => {},
+        onOpenExternalUrl: async () => {},
+        onRefresh: () => {},
+        onClose: () => {},
+      }),
     );
-    expect(html).toContain("downloading @block/goose-acp");
-    expect(html).toContain("日志已达到 64 KiB 滚动上界");
-    expect(html).toContain('data-testid="marketplace-cancel-task-button"');
-    expect(html).toContain("升级后仍被其他路径遮蔽");
+
+    expect(html).not.toContain('data-testid="marketplace-command-code"');
+    expect(html).not.toContain(
+      'data-testid="marketplace-command-run-terminal"',
+    );
+    expect(html).toContain('data-testid="marketplace-command-open-docs"');
   });
 });
 

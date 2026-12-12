@@ -1,5 +1,5 @@
-//! MainWindow-guarded Tauri IPC commands for the Agent Marketplace and ACP standard authentication.
-//! Extracted from `mod.rs` so `mod.rs` remains strictly assembly-only and narrow-facade compliant.
+//! MainWindow-guarded Tauri IPC commands for the Agent Marketplace, official-channel
+//! command guidance, and ACP standard authentication (ADR 0001).
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -7,9 +7,8 @@ use pamu_agent_runtime::{
     AgentRuntime, CommandFailureCode,
     diagnostics::stage,
     host_contracts::{
-        AcpAuthenticateResult, AcpTerminalAuthCommand, DesktopSettings, InstallAction,
-        InstallExecutionPreview, InstallTaskHandle, MarketplaceAgentEntry,
-        MarketplaceCatalogSnapshot,
+        AcpAuthenticateResult, AcpTerminalAuthCommand, CliCommandGuidance, CliGuidanceAction,
+        DesktopSettings, MarketplaceAgentEntry, MarketplaceCatalogSnapshot,
     },
     model::{ProviderDriverKind, ProviderStatus},
 };
@@ -19,10 +18,9 @@ use tauri::{AppHandle, Manager, State};
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
     host_store::settings::SettingsStore,
-    providers::installer::InstallerManager,
 };
 
-use super::service::{self, MarketplaceManager};
+use super::service::MarketplaceManager;
 
 /// Resolves the desktop host data directory and current settings snapshot in one shared helper.
 fn resolve_host_context(app: &AppHandle) -> HostResult<(PathBuf, DesktopSettings)> {
@@ -81,7 +79,7 @@ pub async fn marketplace_list_catalog(
         .await)
 }
 
-/// Force-refreshes local discovery, version comparison, and conflict detection for one agent.
+/// Force-refreshes local discovery and version comparison for one agent.
 #[tauri::command]
 pub async fn marketplace_refresh_agent(
     main: MainWindow,
@@ -102,114 +100,22 @@ pub async fn marketplace_refresh_agent(
         })
 }
 
-/// Builds a read-only pre-execution preview for install, in-place upgrade, or safe uninstall.
+/// Returns read-only official-channel CLI command guidance for copying or running in Pamu's terminal.
 #[tauri::command]
-pub async fn marketplace_preview_action(
+pub async fn marketplace_get_command_guidance(
     main: MainWindow,
     marketplace: State<'_, MarketplaceManager>,
     agent_id: String,
-    action: InstallAction,
-    instance_id: Option<String>,
-) -> HostResult<InstallExecutionPreview> {
-    let (data_dir, settings) = resolve_host_context(main.app_handle())?;
-    service::preview_marketplace_action(
-        &marketplace,
-        &agent_id,
-        action,
-        instance_id.as_deref(),
-        &data_dir,
-        &settings,
-    )
-    .await
-    .map_err(|msg| {
-        HostCommandError::host_with_message(
-            CommandFailureCode::MarketplaceAgentNotFound,
-            stage::PROVIDER,
-            "预览智能体操作计划失败",
-            msg,
-        )
-    })
-}
-
-/// Enqueues a marketplace install task on the global serial installer queue.
-#[tauri::command]
-pub async fn marketplace_start_install(
-    main: MainWindow,
-    marketplace: State<'_, MarketplaceManager>,
-    installer: State<'_, InstallerManager>,
-    agent_id: String,
-    instance_id: Option<String>,
-) -> HostResult<InstallTaskHandle> {
+    action: CliGuidanceAction,
+) -> HostResult<CliCommandGuidance> {
+    let (data_dir, _) = resolve_host_context(main.app_handle())?;
     marketplace
-        .start_action(
-            main.app_handle(),
-            &installer,
-            &agent_id,
-            InstallAction::Install,
-            instance_id,
-        )
-        .await
-        .map_err(|(code, msg)| {
+        .get_command_guidance(&agent_id, action, &data_dir)
+        .map_err(|msg| {
             HostCommandError::host_with_message(
-                code,
+                CommandFailureCode::MarketplaceAgentNotFound,
                 stage::PROVIDER,
-                "创建智能体安装任务失败",
-                msg,
-            )
-        })
-}
-
-/// Enqueues a marketplace in-place upgrade task on the global serial installer queue.
-#[tauri::command]
-pub async fn marketplace_start_upgrade(
-    main: MainWindow,
-    marketplace: State<'_, MarketplaceManager>,
-    installer: State<'_, InstallerManager>,
-    agent_id: String,
-    instance_id: Option<String>,
-) -> HostResult<InstallTaskHandle> {
-    marketplace
-        .start_action(
-            main.app_handle(),
-            &installer,
-            &agent_id,
-            InstallAction::Upgrade,
-            instance_id,
-        )
-        .await
-        .map_err(|(code, msg)| {
-            HostCommandError::host_with_message(
-                code,
-                stage::PROVIDER,
-                "创建智能体升级任务失败",
-                msg,
-            )
-        })
-}
-
-/// Enqueues a secondary-confirmed safe CLI uninstall task on the global serial installer queue.
-#[tauri::command]
-pub async fn marketplace_start_uninstall(
-    main: MainWindow,
-    marketplace: State<'_, MarketplaceManager>,
-    installer: State<'_, InstallerManager>,
-    agent_id: String,
-    instance_id: Option<String>,
-) -> HostResult<InstallTaskHandle> {
-    marketplace
-        .start_action(
-            main.app_handle(),
-            &installer,
-            &agent_id,
-            InstallAction::Uninstall,
-            instance_id,
-        )
-        .await
-        .map_err(|(code, msg)| {
-            HostCommandError::host_with_message(
-                code,
-                stage::PROVIDER,
-                "创建智能体安全卸载任务失败",
+                "获取官方命令引导失败",
                 msg,
             )
         })
@@ -354,10 +260,7 @@ crate::define_command_fragment!(
     pub(crate) const COMMAND_FRAGMENT => [
         marketplace_list_catalog,
         marketplace_refresh_agent,
-        marketplace_preview_action,
-        marketplace_start_install,
-        marketplace_start_upgrade,
-        marketplace_start_uninstall,
+        marketplace_get_command_guidance,
         acp_authenticate_instance,
         acp_prepare_terminal_auth,
     ]

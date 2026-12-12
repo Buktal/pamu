@@ -1,13 +1,11 @@
 /**
- * Agent Marketplace and standard ACP authentication command shard of the Tauri desktop adapter.
- * Maps catalog loading, per-agent refresh, pre-execution action previews, serial install/upgrade/
- * uninstall scheduling, and ACP agent/terminal authentication onto Rust IPC commands.
+ * Agent Marketplace, official-channel CLI command guidance, and standard ACP authentication
+ * command shard of the Tauri desktop adapter.
  */
 import type {
   AcpAuthenticateResult,
   AcpTerminalAuthCommand,
-  InstallExecutionPreview,
-  InstallTaskHandle,
+  CliCommandGuidance,
   MarketplaceAgentEntry,
   MarketplaceCatalogSnapshot,
 } from "@pamu/contracts";
@@ -19,10 +17,7 @@ export type MarketplaceCommands = Pick<
   ShellTransport,
   | "listMarketplaceCatalog"
   | "refreshMarketplaceAgent"
-  | "previewMarketplaceAction"
-  | "startMarketplaceInstall"
-  | "startMarketplaceUpgrade"
-  | "startMarketplaceUninstall"
+  | "getMarketplaceCommandGuidance"
   | "authenticateAcpInstance"
   | "prepareAcpTerminalAuth"
 >;
@@ -39,33 +34,14 @@ export function createMarketplaceCommands(
       invoke<MarketplaceCatalogSnapshot>("marketplace_list_catalog", {
         forceRefresh: options?.forceRefresh ?? false,
       }),
-    // Refreshes local discovery, version comparison, and conflict detection for a single agent.
+    // Refreshes local discovery and version comparison for a single agent.
     refreshMarketplaceAgent: (agentId) =>
       invoke<MarketplaceAgentEntry>("marketplace_refresh_agent", { agentId }),
-    // Builds a read-only pre-execution preview with command, channel, prerequisites, or manual guidance.
-    previewMarketplaceAction: (params) =>
-      invoke<InstallExecutionPreview>("marketplace_preview_action", {
+    // Fetches read-only official-channel CLI command guidance for copying or running in Pamu's terminal.
+    getMarketplaceCommandGuidance: (params) =>
+      invoke<CliCommandGuidance>("marketplace_get_command_guidance", {
         agentId: params.agentId,
         action: params.action,
-        instanceId: params.instanceId ?? null,
-      }),
-    // Enqueues a marketplace install task on the global serial host queue.
-    startMarketplaceInstall: (params) =>
-      invoke<InstallTaskHandle>("marketplace_start_install", {
-        agentId: params.agentId,
-        instanceId: params.instanceId ?? null,
-      }),
-    // Enqueues a high-confidence in-place upgrade task on the global serial host queue.
-    startMarketplaceUpgrade: (params) =>
-      invoke<InstallTaskHandle>("marketplace_start_upgrade", {
-        agentId: params.agentId,
-        instanceId: params.instanceId ?? null,
-      }),
-    // Enqueues a secondary-confirmed safe CLI uninstall task on the global serial host queue.
-    startMarketplaceUninstall: (params) =>
-      invoke<InstallTaskHandle>("marketplace_start_uninstall", {
-        agentId: params.agentId,
-        instanceId: params.instanceId ?? null,
       }),
     // Runs standard ACP protocol-level `authenticate(methodId)` for one configured ACP instance.
     authenticateAcpInstance: (params) =>

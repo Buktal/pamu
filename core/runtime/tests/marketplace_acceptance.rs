@@ -21,7 +21,7 @@ use pamu_agent_runtime::{
     export::ThreadExportFormat,
     host_contracts::{
         ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS, ACP_REGISTRY_MAX_BYTES,
-        MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_PROBE_MAX_CONCURRENCY, MAX_DETECTED_CLI_LOCATIONS,
+        MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_PROBE_MAX_CONCURRENCY,
     },
     marketplace::{parse_and_validate_registry_for_targets, registry_executable_candidates},
     model::{
@@ -187,7 +187,6 @@ fn live_shaped_official_acp_registry_v1_validates_all_distributions_and_dedups_a
     assert_eq!(ACP_REGISTRY_MAX_AGENTS, 512);
     assert_eq!(MARKETPLACE_CACHE_TTL_MS, 600_000);
     assert_eq!(MARKETPLACE_PROBE_MAX_CONCURRENCY, 6);
-    assert_eq!(MAX_DETECTED_CLI_LOCATIONS, 16);
     assert_eq!(MAX_PROVIDER_INSTANCES, 64);
 
     let payload = serde_json::json!({

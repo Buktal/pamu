@@ -76,7 +76,6 @@ function makeBusyExitSummary(): RuntimeExitSummary {
     activeTerminals: [],
     activeLocalGitWrites: [],
     activeMcpToolCalls: [],
-    activeInstallerTasks: [],
     activeMcpServers: 0,
   };
 }
@@ -349,7 +348,6 @@ describe("updaterFormat helpers", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     });
     await useLifecycleStore.getState().cancelExit();

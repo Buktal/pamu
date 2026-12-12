@@ -90,7 +90,6 @@ describe("safe-exit and updater barrier for in-flight worktree creations", () =>
           activeTerminals: [],
           activeLocalGitWrites: [],
           activeMcpToolCalls: [],
-          activeInstallerTasks: [],
           activeMcpServers: 0,
         }),
       ),
@@ -110,7 +109,6 @@ describe("safe-exit and updater barrier for in-flight worktree creations", () =>
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     };
 
@@ -160,7 +158,6 @@ describe("safe-exit and updater barrier for in-flight worktree creations", () =>
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     };
 

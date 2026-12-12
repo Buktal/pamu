@@ -28,7 +28,7 @@ import { ProviderAuthSection } from "./status/ProviderAuthSection";
 import { ProviderCapabilityMatrix } from "./status/ProviderCapabilityMatrix";
 import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";
 import { useAntigravityAuth } from "./status/useAntigravityAuth";
-import { useProviderInstaller } from "./status/useProviderInstaller";
+import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
 import type { ProviderInstanceState } from "./status/useProviderInstances";
 
 export interface ProviderDetailSectionProps {
@@ -66,12 +66,9 @@ export function ProviderDetailSection({
     onRecheck,
   });
 
-  const installer = useProviderInstaller({
+  const guidance = useProviderCliGuidance({
     driver: active.instance.driver,
-    instanceId: active.instance.id,
-    onCompleted: () => {
-      void onRecheck(active.instance.id);
-    },
+    installed: active.readiness.cliAvailable,
   });
 
   const agyAuth = useAntigravityAuth({
@@ -206,22 +203,14 @@ export function ProviderDetailSection({
         </div>
       </div>
 
-      {/* 1. Status, Diagnostics & One-Click Installer / Updater */}
+      {/* 1. Status, Diagnostics & Official-Channel CLI Guidance */}
       <ProviderStatusInstallSection
         active={active}
         hostActionsAvailable={hostActionsAvailable}
-        supportsInstaller={installer.supportsInstaller}
-        plan={installer.plan}
-        isInspectingPlan={installer.isInspectingPlan}
-        currentTask={installer.currentTask}
-        logLines={installer.logLines}
-        logTruncated={installer.logTruncated}
-        installerError={installer.actionError}
-        installerSubmitting={installer.submitting}
+        supportsGuidance={guidance.supportsGuidance}
+        guidance={guidance.guidance}
+        loadingGuidance={guidance.loading}
         onRecheck={() => void onRecheck(active.instance.id)}
-        onStartInstall={() => void installer.startInstall()}
-        onStartUpgrade={() => void installer.startUpgrade()}
-        onCancelInstall={(taskId) => void installer.cancelTask(taskId)}
         onOpenDocs={() => void onOpenDocs(active.instance.driver)}
       />
 

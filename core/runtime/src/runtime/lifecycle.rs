@@ -190,7 +190,6 @@ impl AgentRuntime {
             active_terminals,
             active_local_git_writes,
             active_mcp_tool_calls,
-            active_installer_tasks: Vec::new(),
         }
     }
 

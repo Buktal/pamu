@@ -953,16 +953,13 @@ mod exit_tests {
         );
     }
 
-    // Verifies complete exit barrier prompts on active terminals, local Git writes, in-flight MCP
-    // tool calls, and installer tasks, while exiting immediately when only idle MCP servers exist.
+    // Verifies complete exit barrier prompts on active terminals, local Git writes, and in-flight MCP
+    // tool calls, while exiting immediately when only idle MCP servers exist.
     #[test]
     fn exit_coordinator_handles_complete_blockers_and_ignores_idle_mcp_servers() {
-        use pamu_agent_runtime::{
-            host_contracts::{InstallAction, InstallStage},
-            model::{
-                ActiveInstallerTaskSummary, ActiveLocalGitWriteSummary, ActiveMcpToolCallSummary,
-                ActiveTerminalSummary, LocalGitWriteKind,
-            },
+        use pamu_agent_runtime::model::{
+            ActiveLocalGitWriteSummary, ActiveMcpToolCallSummary, ActiveTerminalSummary,
+            LocalGitWriteKind,
         };
 
         let coordinator = ExitCoordinator::default();
@@ -1035,23 +1032,6 @@ mod exit_tests {
             ExitRequestDecision::Prompt(summary) if summary.active_mcp_tool_calls.len() == 1
         ));
         coordinator.cancel_prompt();
-
-        let installer_task = ActiveInstallerTaskSummary {
-            task_id: "task-1".into(),
-            target_id: "claude".into(),
-            display_name: "Claude Code".into(),
-            action: InstallAction::Upgrade,
-            stage: InstallStage::Running,
-        };
-        let merged = RuntimeExitSummary {
-            active_installer_tasks: vec![installer_task.clone()],
-            ..RuntimeExitSummary::default()
-        };
-        assert_eq!(merged.active_installer_tasks, vec![installer_task]);
-        assert!(matches!(
-            coordinator.evaluate_exit_request(merged, true),
-            ExitRequestDecision::Prompt(summary) if summary.active_installer_tasks.len() == 1
-        ));
     }
 
     // Verifies tracked lifecycle background tasks cancel cleanly via shutdown_token and drain before timeout.

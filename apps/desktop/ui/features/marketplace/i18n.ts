@@ -107,8 +107,8 @@ export const marketplaceLocale = defineLocaleBundle({
         "安装完成，已自动为「{{name}}」创建默认实例并启用。",
       detailAutoAddAuthHint:
         "CLI 已安装就绪，请在下方认证区完成登录或凭据配置后即可开始对话。",
-      detailActionDialogInstallTitle: "确认安装 {{name}}",
-      detailActionDialogUpgradeTitle: "确认升级 {{name}}",
+      detailActionDialogInstallTitle: "安装指引：{{name}}",
+      detailActionDialogUpgradeTitle: "升级指引：{{name}}",
       detailActionDialogUninstallTitle: "确认卸载本机 CLI：{{name}}",
       detailActionDialogWebsiteTitle: "前往官网安装 {{name}}",
       detailActionDialogManualUpgradeTitle: "手动升级指引：{{name}}",
@@ -284,8 +284,8 @@ export const marketplaceLocale = defineLocaleBundle({
         'Installed successfully. A default instance for "{{name}}" has been created and enabled.',
       detailAutoAddAuthHint:
         "The CLI is ready. Complete sign-in or credential setup in the authentication section below.",
-      detailActionDialogInstallTitle: "Confirm install: {{name}}",
-      detailActionDialogUpgradeTitle: "Confirm upgrade: {{name}}",
+      detailActionDialogInstallTitle: "Install guide: {{name}}",
+      detailActionDialogUpgradeTitle: "Upgrade guide: {{name}}",
       detailActionDialogUninstallTitle: "Confirm local CLI uninstall: {{name}}",
       detailActionDialogWebsiteTitle: "Install {{name}} from official website",
       detailActionDialogManualUpgradeTitle: "Manual upgrade guide: {{name}}",

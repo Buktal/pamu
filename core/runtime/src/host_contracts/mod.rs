@@ -6,7 +6,6 @@
 pub mod antigravity;
 pub mod data_recovery;
 pub mod errors;
-pub mod installer;
 pub mod marketplace;
 pub mod settings;
 pub mod shell;
@@ -18,20 +17,14 @@ mod tests;
 pub use antigravity::{AntigravityAuthEventPayload, AntigravityLoginStartResult};
 pub use data_recovery::{DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult};
 pub use errors::{CommandFailureCode, CommandFailureEnvelope};
-pub use installer::{
-    BuiltinDriver, DetectedCliLocation, InstallAction, InstallExecutionPreview, InstallPlan,
-    InstallPrerequisiteCheck, InstallSourceKind, InstallStage, InstallTaskHandle,
-    InstallTaskSummary, InstallationConflictSummary, InstallerSnapshot, ManualUpdateGuidance,
-    ProviderInstallProgressEvent, RecommendedInstallAction,
-};
 pub use marketplace::{
     ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,
     ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpAuthenticateRequest, AcpAuthenticateResult,
     AcpRegistryBinaryDist, AcpRegistryDistribution, AcpRegistryEntry, AcpRegistryNpxDist,
-    AcpRegistryUvxDist, AcpTerminalAuthCommand, MARKETPLACE_CACHE_TTL_MS,
-    MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS, MARKETPLACE_PROBE_MAX_CONCURRENCY,
-    MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS, MAX_DETECTED_CLI_LOCATIONS, MarketplaceAgentEntry,
-    MarketplaceCatalogSnapshot, MarketplaceOrigin, MarketplaceVersionState,
+    AcpRegistryUvxDist, AcpTerminalAuthCommand, BuiltinDriver, CliCommandGuidance,
+    CliGuidanceAction, MARKETPLACE_CACHE_TTL_MS, MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
+    MARKETPLACE_PROBE_MAX_CONCURRENCY, MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
+    MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin, MarketplaceVersionState,
 };
 pub use settings::{
     CURRENT_SETTINGS_VERSION, DesktopSettings, DesktopSettingsPatch, LanguagePreference,
@@ -66,9 +59,6 @@ pub const MENU_ACTION_EVENT: &str = "pamu://menu-action";
 
 /// Tauri event channel emitted when an external provider credential file (e.g. Codex `auth.json`) changes.
 pub const PROVIDER_AUTH_CHANGED_EVENT: &str = "pamu://provider-auth-changed";
-
-/// Tauri event channel carrying throttled built-in provider install/upgrade lifecycle updates.
-pub const PROVIDER_INSTALL_PROGRESS_EVENT: &str = "pamu://provider-install-progress";
 
 /// Tauri event channel emitted when watched expanded workspace directories change on disk.
 pub const WORKSPACE_DIRS_CHANGED_EVENT: &str = "pamu://workspace-dirs-changed";

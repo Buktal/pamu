@@ -18,7 +18,10 @@ describe("createShellCommands", () => {
 
     await adapter.getDesktopSettings();
     await adapter.cancelAntigravityLogin("antigravity");
-    await adapter.getProviderInstallStatus();
+    await adapter.getMarketplaceCommandGuidance({
+      agentId: "claude",
+      action: "install",
+    });
     await adapter.getUpdateState();
     await adapter.pickAttachments();
     await adapter.subscribeMenuActions(() => {});
@@ -28,7 +31,7 @@ describe("createShellCommands", () => {
     expect(fake.invokes.map((entry) => entry.command)).toEqual([
       "shell_get_settings",
       "antigravity_cancel_login",
-      "get_provider_install_status",
+      "marketplace_get_command_guidance",
       "shell_get_update_state",
       "shell_pick_attachments",
       "shell_host_info",

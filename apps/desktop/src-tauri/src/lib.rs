@@ -19,7 +19,6 @@ const COMMAND_FRAGMENTS: &[&commands::CommandFragment] = &[
     &commands::dialogs::COMMAND_FRAGMENT,
     &providers::instances::COMMAND_FRAGMENT,
     &providers::antigravity_auth::COMMAND_FRAGMENT,
-    &providers::installer::COMMAND_FRAGMENT,
     &providers::marketplace::COMMAND_FRAGMENT,
     &commands::diagnostics_bundle::COMMAND_FRAGMENT,
     &commands::extensions::COMMAND_FRAGMENT,
@@ -45,7 +44,6 @@ pub fn run() {
         .manage(lifecycle::startup::Startup::default())
         .manage(lifecycle::exit::ExitCoordinator::default())
         .manage(providers::antigravity_auth::AntigravityAuthManager::default())
-        .manage(providers::installer::InstallerManager::default())
         .manage(providers::marketplace::MarketplaceManager::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             lifecycle::startup::activate(app)

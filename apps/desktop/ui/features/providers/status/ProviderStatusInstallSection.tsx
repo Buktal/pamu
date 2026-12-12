@@ -1,32 +1,32 @@
 /**
- * Section 1 of the Provider Instance detail panel: live status, resolved path,
- * structured diagnostics (Claude Node/Bridge/CLI, OpenCode 1.x upgrade alert, Pi launchArgs),
- * one-click Install / In-Place Upgrade controls, throttled live log viewer with Cancel,
- * and read-only external package manager manual update guidance.
+ * Section 1 of the Provider Instance detail panel and Onboarding view:
+ * live readiness status, resolved executable path, structured diagnostics
+ * (Claude Node/Bridge/CLI, OpenCode 1.x upgrade alert, Pi launchArgs),
+ * and read-only official-channel CLI command guidance with one-click copy
+ * and optional integrated terminal handoff (ADR 0001).
  */
 
-import type { InstallPlan, InstallTaskSummary } from "@pamu/contracts";
+import type { CliCommandGuidance } from "@pamu/contracts";
 import {
   AlertCircle,
   AlertTriangle,
-  ArrowUpCircle,
   Check,
-  CheckCircle2,
   Copy,
-  Download,
   ExternalLink,
   Info,
   RefreshCw,
-  Square,
   Terminal,
 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { isTerminalInstallStage } from "@/agent/installer";
+import { writeTerminal } from "@/agent/client";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
-import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import type { TranslationKey } from "@/i18n";
+import {
+  type TerminalExecutionRootRef,
+  useTerminalStore,
+} from "@/features/terminal";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
 import { readinessBadgeSpec } from "./providerReadiness";
@@ -35,86 +35,46 @@ import type { ProviderInstanceState } from "./useProviderInstances";
 export interface ProviderStatusInstallSectionProps {
   active: ProviderInstanceState;
   hostActionsAvailable: boolean;
-  supportsInstaller: boolean;
-  plan: InstallPlan | null;
-  isInspectingPlan: boolean;
-  currentTask: InstallTaskSummary | null;
-  logLines: readonly string[];
-  logTruncated: boolean;
-  installerError: string | null;
-  installerSubmitting: boolean;
+  supportsGuidance: boolean;
+  guidance: CliCommandGuidance | null;
+  loadingGuidance: boolean;
+  terminalRoot?: TerminalExecutionRootRef | null;
   onRecheck: () => void;
-  onStartInstall: () => void;
-  onStartUpgrade: () => void;
-  onCancelInstall: (taskId: string) => void;
   onOpenDocs: () => void;
 }
 
-// Resolves localized stage pill text and semantic StatusBadge tone for an installer task.
-function installStageSpec(stage: InstallTaskSummary["stage"]): {
-  labelKey: TranslationKey;
-  tone: StatusBadgeTone;
-} {
-  switch (stage) {
-    case "queued":
-      return {
-        labelKey: "provider.installStageQueued",
-        tone: "neutral",
-      };
-    case "running":
-    case "output":
-      return {
-        labelKey: "provider.installStageRunning",
-        tone: "info",
-      };
-    case "succeeded":
-      return {
-        labelKey: "provider.installStageSucceeded",
-        tone: "success",
-      };
-    case "cancelled":
-      return {
-        labelKey: "provider.installStageCancelled",
-        tone: "warning",
-      };
-    case "failed":
-      return {
-        labelKey: "provider.installStageFailed",
-        tone: "destructive",
-      };
-  }
-}
-
-// Renders status diagnostics, one-click install/upgrade actions, live logs, and manual update guidance.
+// Renders status diagnostics and read-only official-channel CLI command guidance.
 export function ProviderStatusInstallSection({
   active,
   hostActionsAvailable,
-  supportsInstaller,
-  plan,
-  isInspectingPlan,
-  currentTask,
-  logLines,
-  logTruncated,
-  installerError,
-  installerSubmitting,
+  supportsGuidance,
+  guidance,
+  loadingGuidance,
+  terminalRoot = null,
   onRecheck,
-  onStartInstall,
-  onStartUpgrade,
-  onCancelInstall,
   onOpenDocs,
 }: ProviderStatusInstallSectionProps) {
   const { t } = useTranslation();
   const [copiedPath, copyPath] = useCopyFeedback();
-  const [copiedManual, copyManual] = useCopyFeedback();
+  const [copiedCommand, copyCommand] = useCopyFeedback();
+  const [launchedInTerminal, setLaunchedInTerminal] = useState(false);
   const badge = readinessBadgeSpec(active.readiness.kind);
 
   const errorText = active.readiness.errorReason;
 
-  const taskInFlight =
-    currentTask !== null && !isTerminalInstallStage(currentTask.stage);
-  const manualGuidance =
-    currentTask?.manualFallback ?? plan?.manualGuidance ?? null;
-  const stageBadge = currentTask ? installStageSpec(currentTask.stage) : null;
+  // Opens Pamu's integrated terminal drawer and sends the official CLI command transparently.
+  const handleRunInTerminal = async (command: string) => {
+    if (!terminalRoot) return;
+    const store = useTerminalStore.getState();
+    const tab = await store.createTab(terminalRoot);
+    if (!tab) return;
+    store.setDrawerOpen(true);
+    await writeTerminal({
+      terminalId: tab.terminalId,
+      data: `${command}\n`,
+    });
+    setLaunchedInTerminal(true);
+  };
 
   return (
     <div
@@ -268,173 +228,85 @@ export function ProviderStatusInstallSection({
         </StatusAlert>
       )}
 
-      {/* One-click Install / In-Place Upgrade controls for the 5 built-in drivers */}
-      {supportsInstaller && (
-        <div className="flex flex-col gap-2.5 rounded-lg border border-border-subtle bg-panel p-3">
+      {/* Official-channel CLI command guidance (copy or run transparently in integrated terminal) */}
+      {supportsGuidance && (
+        <div
+          data-testid="provider-cli-guidance-card"
+          className="flex flex-col gap-2.5 rounded-lg border border-border-subtle bg-panel p-3"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="text-ui-control font-medium text-foreground">
                 {t("provider.installerTitle")}
               </span>
               <span className="text-ui-xs text-muted-foreground">
-                {isInspectingPlan
+                {loadingGuidance
                   ? t("provider.installerInspecting")
-                  : plan
-                    ? plan.recommendedAction === "install"
-                      ? t("provider.installerChannelInstall", {
-                          channel: plan.installChannelLabel,
+                  : guidance
+                    ? guidance.action === "upgrade"
+                      ? t("provider.installerChannelUpgrade", {
+                          channel: guidance.channelLabel,
                         })
-                      : plan.recommendedAction === "upgrade"
-                        ? t("provider.installerChannelUpgrade", {
-                            channel: plan.installChannelLabel,
-                          })
-                        : t("provider.installerChannelManual", {
-                            manager:
-                              plan.manualGuidance?.manager ??
-                              plan.installChannelLabel,
-                          })
+                      : t("provider.installerChannelInstall", {
+                          channel: guidance.channelLabel,
+                        })
                     : t("provider.installerUnavailableHint")}
               </span>
             </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {taskInFlight && currentTask && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  data-testid="installer-cancel-button"
-                  onClick={() => onCancelInstall(currentTask.taskId)}
-                >
-                  <Square data-icon="inline-start" className="fill-current" />
-                  {t("provider.installCancel")}
-                </Button>
-              )}
-
-              {plan?.recommendedAction === "install" && (
-                <Button
-                  type="button"
-                  size="xs"
-                  data-testid="installer-install-button"
-                  disabled={taskInFlight || installerSubmitting}
-                  onClick={onStartInstall}
-                >
-                  {installerSubmitting ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <Download data-icon="inline-start" />
-                  )}
-                  {t("provider.installOneClick")}
-                </Button>
-              )}
-
-              {plan?.recommendedAction === "upgrade" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  data-testid="installer-upgrade-button"
-                  disabled={taskInFlight || installerSubmitting}
-                  onClick={onStartUpgrade}
-                >
-                  {installerSubmitting ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <ArrowUpCircle data-icon="inline-start" />
-                  )}
-                  {t("provider.upgradeInPlace")}
-                </Button>
-              )}
-            </div>
           </div>
 
-          {/* Read-only manual update card for Nix / winget / choco / MacPorts / unmanaged installs */}
-          {manualGuidance && (
-            <div
-              data-testid="installer-manual-guidance"
-              className="flex flex-col gap-2 rounded-lg border border-warning bg-warning-surface p-3 text-warning-surface-foreground"
-            >
-              <div className="flex flex-col gap-0.5">
-                <span className="text-ui-xs font-medium">
-                  {t("provider.manualUpdateTitle", {
-                    manager: manualGuidance.manager,
-                  })}
-                </span>
-                <span className="text-ui-xs">{manualGuidance.reason}</span>
-              </div>
-              <div className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-card px-2.5 py-1.5 text-foreground">
-                <code className="min-w-0 flex-1 truncate font-mono text-ui-xs">
-                  {manualGuidance.command}
+          {guidance?.command && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface px-2.5 py-2">
+                <code
+                  data-testid="provider-cli-guidance-command"
+                  className="min-w-0 flex-1 overflow-x-auto font-mono text-ui-xs text-foreground"
+                >
+                  {guidance.command}
                 </code>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  data-testid="installer-copy-manual-button"
-                  aria-label={
-                    copiedManual
-                      ? t("provider.copied")
-                      : t("provider.copyManualCommand")
-                  }
-                  onClick={() => void copyManual(manualGuidance.command)}
-                  className="shrink-0 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                >
-                  {copiedManual ? <Check className="text-success" /> : <Copy />}
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {installerError && (
-            <StatusAlert
-              tone="destructive"
-              density="compact"
-              description={installerError}
-            />
-          )}
-
-          {/* Live serial progress drawer + bounded monospace output tail */}
-          {currentTask && stageBadge && (
-            <div
-              data-testid="installer-progress-panel"
-              data-install-stage={currentTask.stage}
-              className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-card p-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <StatusBadge
-                  tone={stageBadge.tone}
-                  shape="pill"
-                  className="border-0 py-0.5"
-                >
-                  {taskInFlight ? (
-                    <Spinner className="size-3" />
-                  ) : currentTask.stage === "succeeded" ? (
-                    <CheckCircle2 className="size-3" />
-                  ) : null}
-                  <span>{t(stageBadge.labelKey)}</span>
-                </StatusBadge>
-                {currentTask.error && (
-                  <span className="truncate text-ui-xs text-destructive">
-                    {currentTask.error}
-                  </span>
-                )}
-              </div>
-
-              {logLines.length > 0 && (
-                <div
-                  data-testid="installer-log-output"
-                  className="max-h-36 overflow-y-auto rounded-md border border-border-subtle bg-terminal-background px-2.5 py-2 font-mono text-ui-xs text-terminal-foreground"
-                >
-                  {logTruncated && (
-                    <div className="pb-1 text-subtle-foreground">
-                      {t("provider.installerLogTruncated")}
-                    </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    data-testid="provider-cli-guidance-copy"
+                    aria-label={t("provider.copyManualCommand")}
+                    onClick={() => {
+                      if (guidance.command) {
+                        void copyCommand(guidance.command);
+                      }
+                    }}
+                  >
+                    {copiedCommand ? (
+                      <Check className="text-success" />
+                    ) : (
+                      <Copy />
+                    )}
+                  </Button>
+                  {terminalRoot && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-testid="provider-cli-guidance-run-terminal"
+                      onClick={() => {
+                        if (guidance.command) {
+                          void handleRunInTerminal(guidance.command);
+                        }
+                      }}
+                    >
+                      <Terminal data-icon="inline-start" />
+                      {t("provider.runInTerminal")}
+                    </Button>
                   )}
-                  <pre className="m-0 whitespace-pre-wrap break-words font-mono">
-                    {logLines.join("\n")}
-                  </pre>
                 </div>
-              )}
+              </div>
+
+              <p className="text-ui-xs text-muted-foreground">
+                {launchedInTerminal
+                  ? t("provider.commandSentToTerminal")
+                  : guidance.note}
+              </p>
             </div>
           )}
         </div>

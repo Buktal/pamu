@@ -615,16 +615,10 @@ impl UpdateManager {
     }
 
     async fn collect_exit_summary(&self) -> RuntimeExitSummary {
-        let mut summary = match self.app.try_state::<AgentRuntime>() {
+        match self.app.try_state::<AgentRuntime>() {
             Some(rt) => rt.exit_summary().await,
             None => RuntimeExitSummary::default(),
-        };
-        summary.active_installer_tasks = self
-            .app
-            .try_state::<crate::providers::installer::InstallerManager>()
-            .map(|m| m.active_exit_summaries())
-            .unwrap_or_default();
-        summary
+        }
     }
 
     async fn prepare_safe_exit(&self) -> Result<(), String> {

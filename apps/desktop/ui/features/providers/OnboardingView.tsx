@@ -14,7 +14,7 @@ import { useSettingsStore } from "@/state";
 import { resolveAccentDotClass } from "./providerDrivers";
 import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";
 import { readinessBadgeSpec } from "./status/providerReadiness";
-import { useProviderInstaller } from "./status/useProviderInstaller";
+import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
 import { useProviderInstances } from "./status/useProviderInstances";
 
 // Centered first-launch onboarding canvas covering all 5 built-in Coding Agents with one-click install.
@@ -45,16 +45,9 @@ export function OnboardingView() {
     builtinDefaults.find((entry) => entry.instance.id === selectedId) ??
     builtinDefaults[0];
 
-  const installer = useProviderInstaller({
+  const guidance = useProviderCliGuidance({
     driver: selectedEntry?.instance.driver ?? "claude",
-    instanceId: selectedEntry?.instance.id ?? "claude",
-    onCompleted: (_driver, completedInstanceId) => {
-      if (completedInstanceId) {
-        void recheckInstance(completedInstanceId);
-      } else if (selectedEntry) {
-        void recheckInstance(selectedEntry.instance.id);
-      }
-    },
+    installed: selectedEntry?.readiness.cliAvailable ?? false,
   });
 
   // Atomically persists the chosen ready instance and dismisses onboarding in a single settings write.
@@ -141,24 +134,16 @@ export function OnboardingView() {
           })}
         </div>
 
-        {/* Selected provider status, diagnostics, and one-click installer */}
+        {/* Selected provider status, diagnostics, and official-channel CLI command guidance */}
         {selectedEntry && (
           <div className="flex flex-col gap-3">
             <ProviderStatusInstallSection
               active={selectedEntry}
               hostActionsAvailable={hostActionsAvailable}
-              supportsInstaller={installer.supportsInstaller}
-              plan={installer.plan}
-              isInspectingPlan={installer.isInspectingPlan}
-              currentTask={installer.currentTask}
-              logLines={installer.logLines}
-              logTruncated={installer.logTruncated}
-              installerError={installer.actionError}
-              installerSubmitting={installer.submitting}
+              supportsGuidance={guidance.supportsGuidance}
+              guidance={guidance.guidance}
+              loadingGuidance={guidance.loading}
               onRecheck={() => void recheckInstance(selectedEntry.instance.id)}
-              onStartInstall={() => void installer.startInstall()}
-              onStartUpgrade={() => void installer.startUpgrade()}
-              onCancelInstall={(taskId) => void installer.cancelTask(taskId)}
               onOpenDocs={() => void openDocs(selectedEntry.instance.driver)}
             />
 

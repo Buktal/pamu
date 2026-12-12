@@ -216,23 +216,23 @@ mod entry_tests {
     fn dynamic_host_messages_never_leak_raw_paths_or_credentials() {
         let _ = diagnostic_capture();
 
-        // Installer status probe failure carrying a spaced Windows executable path.
-        let installer_err = HostCommandError::host_with_message(
-            CommandFailureCode::ProviderInstallFailed,
+        // Provider probe failure carrying a spaced Windows executable path.
+        let probe_err = HostCommandError::host_with_message(
+            CommandFailureCode::HostCommandFailed,
             stage::PROVIDER,
-            "探测 Provider 安装状态失败",
+            "探测 Provider 状态失败",
             format!(
-                "探测安装状态失败：无法启动安装进程：程序 \"{}\" 无法启动（os error 2）",
+                "探测状态失败：无法启动程序 \"{}\"（os error 2）",
                 r"C:\Users\Alice\AppData\Local\Programs\Vendor App\claude.exe"
             ),
         );
-        let installer_wire = serde_json::to_value(&installer_err).unwrap();
-        let installer_message = installer_wire["message"].as_str().unwrap();
-        assert!(installer_message.contains("探测安装状态失败"));
-        assert!(!installer_message.contains("Alice"));
-        assert!(!installer_message.contains("C:\\"));
-        assert!(!installer_message.contains("claude.exe"));
-        assert!(!installer_message.contains("Vendor App"));
+        let probe_wire = serde_json::to_value(&probe_err).unwrap();
+        let probe_message = probe_wire["message"].as_str().unwrap();
+        assert!(probe_message.contains("探测状态失败"));
+        assert!(!probe_message.contains("Alice"));
+        assert!(!probe_message.contains("C:\\"));
+        assert!(!probe_message.contains("claude.exe"));
+        assert!(!probe_message.contains("Vendor App"));
 
         // Antigravity resolver / adapter message carrying a POSIX configured executable path.
         let posix_err = HostCommandError::host_with_message(

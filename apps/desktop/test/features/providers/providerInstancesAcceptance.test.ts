@@ -16,9 +16,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type {
+  CliCommandGuidance,
   CreateProviderInstanceInput,
-  InstallerSnapshot,
-  InstallPlan,
   ProviderDriverConfig,
   ProviderDriverKind,
   ProviderInstanceConfig,
@@ -41,7 +40,6 @@ import { ProviderCapabilityMatrix } from "@/features/providers/status/ProviderCa
 import { ProviderStatusInstallSection } from "@/features/providers/status/ProviderStatusInstallSection";
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
-import { applyInstallProgressEvent } from "@/features/providers/status/useProviderInstaller";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { useSettingsStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
@@ -288,81 +286,44 @@ describe("Provider Four-Class Boundary Samples — 64/65 Instances & Installer L
     );
   });
 
-  test("renders 64 KiB log truncation notice, timeout failure, cancel transition, and read-only manual downgrade", () => {
+  test("renders read-only official-channel CLI command guidance with copy and terminal actions without background installer buttons", () => {
     const claudeInst = createDefaultBuiltinInstances().claude;
     if (!claudeInst) throw new Error("expected default claude instance");
     const activeState = buildInstanceState(claudeInst);
 
-    const basePlan: InstallPlan = {
-      driver: "claude",
-      instanceId: "claude",
-      installed: false,
-      binaryPath: null,
-      resolvedPath: null,
-      source: "not_installed",
-      recommendedAction: "install",
-      installChannelLabel: "Official Installer",
-      manualGuidance: null,
+    const guidance: CliCommandGuidance = {
+      targetId: "claude",
+      displayName: "Claude Code",
+      action: "install",
+      channelLabel: "Official Shell Installer",
+      command: "curl -fsSL https://claude.ai/install.sh | bash",
+      docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
+      note: "Run in your terminal so Pamu and your shell share the same CLI.",
     };
 
-    // Over-limit 64 KiB log truncation + timeout failure stage rendering.
-    let snapshot: InstallerSnapshot = {
-      active: null,
-      queued: [],
-      recent: null,
-      logLines: [],
-      logTruncated: false,
-    };
-    snapshot = applyInstallProgressEvent(snapshot, {
-      taskId: "t-timeout-1",
-      driver: "claude",
-      instanceId: "claude",
-      action: "install",
-      stage: "running",
-      message: "Starting install…",
-      error: null,
-      manualFallback: null,
-      refreshedStatus: null,
-      timestampMs: 1000,
-    });
-    snapshot = applyInstallProgressEvent(snapshot, {
-      taskId: "t-timeout-1",
-      driver: "claude",
-      instanceId: "claude",
-      action: "install",
-      stage: "failed",
-      message: "操作超时（超过 1200 秒），已终止子进程树",
-      error: "操作超时（超过 1200 秒），已终止子进程树",
-      manualFallback: null,
-      refreshedStatus: null,
-      timestampMs: 2000,
-    });
-    expect(snapshot.active).toBeNull();
-    expect(snapshot.recent?.stage).toBe("failed");
-
-    const truncatedTimeoutHtml = renderToStaticMarkup(
+    const html = renderToStaticMarkup(
       createElement(ProviderStatusInstallSection, {
         active: activeState,
         hostActionsAvailable: true,
-        supportsInstaller: true,
-        plan: basePlan,
-        isInspectingPlan: false,
-        currentTask: snapshot.recent,
-        logLines: ["[line-1] downloading...", "[line-2] timed out"],
-        logTruncated: true,
-        installerError: null,
-        installerSubmitting: false,
+        supportsGuidance: true,
+        guidance,
+        loadingGuidance: false,
+        terminalRoot: {
+          workspaceId: "ws-1",
+          worktreePath: null,
+          rootKey: "ws-1::root",
+          workspaceName: "pamu",
+        },
         onRecheck: () => {},
-        onStartInstall: () => {},
-        onStartUpgrade: () => {},
-        onCancelInstall: () => {},
         onOpenDocs: () => {},
       }),
     );
-    expect(truncatedTimeoutHtml).toContain('data-install-stage="failed"');
-    expect(truncatedTimeoutHtml).toContain("installer-log-output");
-    expect(truncatedTimeoutHtml).toContain("64 KiB");
-    expect(truncatedTimeoutHtml).toContain("1200");
+    expect(html).toContain('data-testid="provider-cli-guidance-card"');
+    expect(html).toContain("curl -fsSL https://claude.ai/install.sh | bash");
+    expect(html).toContain('data-testid="provider-cli-guidance-copy"');
+    expect(html).toContain('data-testid="provider-cli-guidance-run-terminal"');
+    expect(html).not.toContain("installer-install-button");
+    expect(html).not.toContain("installer-cancel-button");
   });
 });
 

@@ -1,47 +1,29 @@
 //! High-level Agent Marketplace coordinator combining official ACP Registry caching,
-//! bounded 6-way concurrent local/remote probing, pre-execution action planning, and
-//! unified serial installer queue scheduling with post-upgrade conflict verification.
+//! bounded 6-way concurrent local/remote version probing, and read-only official-channel
+//! command guidance (ADR 0001).
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
     time::Duration,
 };
 
 use pamu_agent_runtime::{
-    AcpRegistryCache, AgentRuntime, current_epoch_ms,
+    AcpRegistryCache, current_epoch_ms,
     host_contracts::{
         ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_MAX_BYTES, ACP_REGISTRY_URL, AcpRegistryEntry,
-        BuiltinDriver, DesktopSettings, InstallAction, InstallExecutionPreview, InstallSourceKind,
-        InstallTaskHandle, MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin,
-        MarketplaceVersionState,
+        BuiltinDriver, CliCommandGuidance, CliGuidanceAction, DesktopSettings,
+        MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin,
     },
     registry_executable_candidates,
 };
-use pamu_provider_api::{
-    AcpDistributionKind, AcpSourceKind, ProviderDriverConfig, ProviderDriverKind,
-};
-use tauri::{AppHandle, Manager};
-
-use crate::{
-    host_store::settings::SettingsStore,
-    providers::installer::{
-        InstallerManager,
-        channels::TargetPlatform,
-        queue::{
-            CustomInstallRequest, CustomPostSuccessHook, CustomPostSuccessOutcome,
-            ResolvedExecution,
-        },
-    },
-};
+use pamu_provider_api::{AcpSourceKind, ProviderDriverConfig, ProviderDriverKind};
 
 use super::{
-    actions::{
-        PlannedMarketplaceAction, collect_prerequisites_for_action, evaluate_post_upgrade_conflict,
-        plan_builtin_action, plan_registry_action, recommended_action_for,
-        resolve_configured_binary_override, supports_safe_auto_uninstall,
+    discovery::{DiscoveryTarget, discover_primary_binary},
+    guidance::{
+        TargetPlatform, build_builtin_guidance, build_registry_guidance,
+        builtin_marketplace_metadata, registry_has_cli_command,
     },
-    discovery::{AgentDiscoveryResult, DiscoveryTarget, discover_agent_locations},
     version::{
         CachedAgentProbe, LocalVersionProbe, MarketplaceProbeCoordinator, evaluate_version_state,
         fetch_builtin_latest_version, probe_local_cli_version,
@@ -66,6 +48,7 @@ pub struct MarketplaceManager {
 
 impl MarketplaceManager {
     /// Invalidates cached version probes for one agent (or all agents when `agent_id` is `None`).
+    #[allow(dead_code)]
     pub fn invalidate_probe_cache(&self, agent_id: Option<&str>) {
         self.coordinator.invalidate(agent_id);
     }
@@ -165,7 +148,7 @@ impl MarketplaceManager {
         }
     }
 
-    /// Force-refreshes discovery, version comparison, and conflict state for a single agent.
+    /// Force-refreshes local discovery and version comparison for a single agent.
     pub async fn refresh_single_agent(
         &self,
         agent_id: &str,
@@ -175,6 +158,9 @@ impl MarketplaceManager {
         let trimmed = agent_id.trim();
         self.coordinator.invalidate(Some(trimmed));
         if let Ok(driver) = BuiltinDriver::parse(trimmed) {
+            if driver == BuiltinDriver::Antigravity {
+                let _ = pamu_adapters::antigravity::invalidate_version_cache(data_dir, None);
+            }
             return Ok(self
                 .build_builtin_entry(driver, data_dir, settings, true)
                 .await);
@@ -182,288 +168,32 @@ impl MarketplaceManager {
         let cache = AcpRegistryCache::in_data_dir(data_dir);
         let entry = cache
             .find_cached_entry(trimmed)
-            .ok_or_else(|| format!("智能体市场中未找到条目：{trimmed}"))?;
+            .ok_or_else(|| format!("智能体目录中未找到条目：{trimmed}"))?;
         Ok(self
             .build_registry_entry(entry, data_dir, settings, true)
             .await)
     }
 
-    /// Builds a read-only pre-execution preview and optional runnable command for `agent_id`.
-    pub async fn plan_action(
+    /// Returns read-only official-channel command guidance for `agent_id` and `action`.
+    pub fn get_command_guidance(
         &self,
         agent_id: &str,
-        action: InstallAction,
-        instance_id: Option<&str>,
+        action: CliGuidanceAction,
         data_dir: &Path,
-        settings: &DesktopSettings,
-    ) -> Result<
-        (
-            PlannedMarketplaceAction,
-            DiscoveryTarget,
-            AgentDiscoveryResult,
-        ),
-        String,
-    > {
+    ) -> Result<CliCommandGuidance, String> {
         let trimmed = agent_id.trim();
-        let platform = TargetPlatform::current();
-
         if let Ok(driver) = BuiltinDriver::parse(trimmed) {
-            let target = builtin_discovery_target(driver);
-            let override_bin =
-                resolve_configured_binary_override(settings, Some(driver), instance_id);
-            let target_clone = target.clone();
-            let discovery = tokio::task::spawn_blocking(move || {
-                discover_agent_locations(&target_clone, override_bin.as_deref())
-            })
-            .await
-            .map_err(|err| format!("发现本机 CLI 失败：{err}"))?;
-
-            let needs_node_npm = match action {
-                InstallAction::Install => driver == BuiltinDriver::Pi,
-                InstallAction::Upgrade => matches!(
-                    discovery.primary_source,
-                    InstallSourceKind::NpmGlobal | InstallSourceKind::PnpmGlobal
-                ),
-                InstallAction::Uninstall => false,
-            };
-            let prereqs = collect_prerequisites_for_action(needs_node_npm, false, platform).await;
-            let planned = plan_builtin_action(driver, action, &discovery, prereqs, platform);
-            return Ok((planned, target, discovery));
+            return Ok(build_builtin_guidance(
+                driver,
+                action,
+                TargetPlatform::current(),
+            ));
         }
-
         let cache = AcpRegistryCache::in_data_dir(data_dir);
         let entry = cache
             .find_cached_entry(trimmed)
-            .ok_or_else(|| format!("智能体市场中未找到条目：{trimmed}"))?;
-        let target = registry_discovery_target(&entry);
-        let override_bin = resolve_configured_binary_override(settings, None, instance_id);
-        let target_clone = target.clone();
-        let discovery = tokio::task::spawn_blocking(move || {
-            discover_agent_locations(&target_clone, override_bin.as_deref())
-        })
-        .await
-        .map_err(|err| format!("发现本机 CLI 失败：{err}"))?;
-
-        let needs_node_npm = match action {
-            InstallAction::Install => {
-                entry.preferred_distribution == Some(AcpDistributionKind::Npx)
-            }
-            InstallAction::Upgrade => matches!(
-                discovery.primary_source,
-                InstallSourceKind::NpmGlobal | InstallSourceKind::PnpmGlobal
-            ),
-            InstallAction::Uninstall => false,
-        };
-        let needs_uv = match action {
-            InstallAction::Install => {
-                entry.preferred_distribution == Some(AcpDistributionKind::Uvx)
-            }
-            InstallAction::Upgrade => discovery.primary_source == InstallSourceKind::UvTool,
-            InstallAction::Uninstall => false,
-        };
-        let prereqs = collect_prerequisites_for_action(needs_node_npm, needs_uv, platform).await;
-        let planned = plan_registry_action(&entry, action, &discovery, prereqs, platform);
-        Ok((planned, target, discovery))
-    }
-}
-
-/// Context bundled for constructing the post-success marketplace hook without wide parameter lists.
-struct PostSuccessHookContext {
-    app: AppHandle,
-    data_dir: PathBuf,
-    agent_id: String,
-    target: DiscoveryTarget,
-    instance_id: Option<String>,
-    action: InstallAction,
-    before_version: Option<String>,
-}
-
-/// Maps a non-executable preview into the structured failure code and error reason.
-fn map_non_executable_error(
-    action: InstallAction,
-    preview: &InstallExecutionPreview,
-) -> (pamu_agent_runtime::CommandFailureCode, String) {
-    let code = if preview.prerequisites.iter().any(|p| !p.available) {
-        pamu_agent_runtime::CommandFailureCode::MarketplacePrerequisiteMissing
-    } else if action == InstallAction::Uninstall {
-        pamu_agent_runtime::CommandFailureCode::MarketplaceUninstallUnsupported
-    } else {
-        pamu_agent_runtime::CommandFailureCode::ProviderInstallFailed
-    };
-    let detail = preview
-        .manual_guidance
-        .as_ref()
-        .map(|g| g.reason.clone())
-        .unwrap_or_else(|| preview.environment_note.clone());
-    (code, detail)
-}
-
-/// Probes the current CLI version before an upgrade so post-upgrade shadowing conflicts can be detected.
-async fn capture_before_upgrade_version(
-    action: InstallAction,
-    discovery: &AgentDiscoveryResult,
-    target: &DiscoveryTarget,
-    data_dir: &Path,
-) -> Option<String> {
-    if action != InstallAction::Upgrade {
-        return None;
-    }
-    let bin = discovery.primary_bin_path.as_deref()?;
-    match probe_local_cli_version(Path::new(bin), target.builtin, Some(data_dir)).await {
-        LocalVersionProbe::FoundSemver(ver) => Some(ver),
-        _ => None,
-    }
-}
-
-impl MarketplaceManager {
-    /// Enqueues a verified marketplace install, upgrade, or safe uninstall task onto `InstallerManager`.
-    pub async fn start_action(
-        &self,
-        app: &AppHandle,
-        installer: &InstallerManager,
-        agent_id: &str,
-        action: InstallAction,
-        instance_id: Option<String>,
-    ) -> Result<InstallTaskHandle, (pamu_agent_runtime::CommandFailureCode, String)> {
-        let data_dir = app.path().app_data_dir().map_err(|err| {
-            (
-                pamu_agent_runtime::CommandFailureCode::HostCommandFailed,
-                format!("无法获取用户数据目录：{err}"),
-            )
-        })?;
-        let settings = app
-            .try_state::<Arc<SettingsStore>>()
-            .map(|s| s.current())
-            .unwrap_or_default();
-
-        let (planned, target, discovery) = self
-            .plan_action(
-                agent_id,
-                action,
-                instance_id.as_deref(),
-                &data_dir,
-                &settings,
-            )
-            .await
-            .map_err(|msg| {
-                (
-                    pamu_agent_runtime::CommandFailureCode::MarketplaceAgentNotFound,
-                    msg,
-                )
-            })?;
-
-        if !planned.preview.can_execute {
-            return Err(map_non_executable_error(action, &planned.preview));
-        }
-        let Some(command_spec) = planned.command else {
-            return Err((
-                pamu_agent_runtime::CommandFailureCode::ProviderInstallFailed,
-                planned.preview.environment_note,
-            ));
-        };
-
-        let before_version =
-            capture_before_upgrade_version(action, &discovery, &target, &data_dir).await;
-        let driver_str = target
-            .builtin
-            .map(|b| b.as_str().to_string())
-            .unwrap_or_else(|| "acp".to_string());
-        let post_hook = self.build_post_success_hook(PostSuccessHookContext {
-            app: app.clone(),
-            data_dir,
-            agent_id: agent_id.trim().to_string(),
-            target,
-            instance_id: instance_id.clone(),
-            action,
-            before_version,
-        });
-
-        installer
-            .enqueue_marketplace_task(
-                app,
-                CustomInstallRequest {
-                    driver: driver_str,
-                    target_id: agent_id.trim().to_string(),
-                    display_name: planned.preview.display_name,
-                    instance_id,
-                    action,
-                    execution: ResolvedExecution::Run(command_spec),
-                    post_success: Some(post_hook),
-                },
-            )
-            .map_err(|msg| {
-                (
-                    pamu_agent_runtime::CommandFailureCode::ProviderInstallFailed,
-                    msg,
-                )
-            })
-    }
-
-    /// Builds the post-success hook that invalidates caches, re-probes version/conflicts,
-    /// and flags upgrade shadowing when `PATH` still resolves an older duplicate binary.
-    fn build_post_success_hook(&self, ctx: PostSuccessHookContext) -> CustomPostSuccessHook {
-        let manager = self.clone();
-        Arc::new(move || {
-            let app = ctx.app.clone();
-            let data_dir = ctx.data_dir.clone();
-            let agent_id = ctx.agent_id.clone();
-            let target = ctx.target.clone();
-            let instance_id = ctx.instance_id.clone();
-            let before_version = ctx.before_version.clone();
-            let action = ctx.action;
-            let manager = manager.clone();
-            Box::pin(async move {
-                manager.invalidate_probe_cache(Some(&agent_id));
-                if target.builtin == Some(BuiltinDriver::Antigravity) {
-                    let _ = pamu_adapters::antigravity::invalidate_version_cache(&data_dir, None);
-                }
-
-                let target_for_scan = target.clone();
-                let post_discovery = tokio::task::spawn_blocking(move || {
-                    discover_agent_locations(&target_for_scan, None)
-                })
-                .await
-                .unwrap_or_default();
-
-                let post_upgrade_conflict = if action == InstallAction::Upgrade {
-                    let after_probe = match post_discovery.primary_bin_path.as_deref() {
-                        Some(bin) => {
-                            probe_local_cli_version(Path::new(bin), target.builtin, Some(&data_dir))
-                                .await
-                        }
-                        None => LocalVersionProbe::NotInstalled,
-                    };
-                    evaluate_post_upgrade_conflict(
-                        before_version.as_deref(),
-                        &after_probe,
-                        post_discovery.conflicts,
-                    )
-                } else {
-                    None
-                };
-
-                let refreshed_status = if let Some(runtime) = app.try_state::<AgentRuntime>() {
-                    if let Some(ref id) = instance_id {
-                        runtime.invalidate_provider_catalog(Some(id)).await;
-                        runtime.probe_instance(id).await.ok()
-                    } else if let Some(builtin) = target.builtin {
-                        runtime
-                            .invalidate_provider_catalog(Some(builtin.as_str()))
-                            .await;
-                        runtime.probe_instance(builtin.as_str()).await.ok()
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-
-                CustomPostSuccessOutcome {
-                    refreshed_status,
-                    post_upgrade_conflict,
-                }
-            })
-        })
+            .ok_or_else(|| format!("智能体目录中未找到条目：{trimmed}"))?;
+        Ok(build_registry_guidance(&entry, action))
     }
 
     /// Probes and assembles one built-in first-class provider's `MarketplaceAgentEntry`.
@@ -475,10 +205,10 @@ impl MarketplaceManager {
         force_refresh: bool,
     ) -> MarketplaceAgentEntry {
         let target = builtin_discovery_target(driver);
-        let override_bin = resolve_configured_binary_override(settings, Some(driver), None);
+        let override_bin = resolve_configured_binary_override(settings, driver);
         let target_clone = target.clone();
         let discovery = tokio::task::spawn_blocking(move || {
-            discover_agent_locations(&target_clone, override_bin.as_deref())
+            discover_primary_binary(&target_clone, override_bin.as_deref())
         })
         .await
         .unwrap_or_default();
@@ -490,7 +220,7 @@ impl MarketplaceManager {
         {
             Some(cached) => cached,
             None => {
-                let bin_path = discovery.primary_bin_path.clone();
+                let bin_path = discovery.binary_path.clone();
                 let dir = data_dir.to_path_buf();
                 let client = pamu_adapter_support::http::shared_http_client();
                 let fresh = self
@@ -526,7 +256,6 @@ impl MarketplaceManager {
 
         let (version_state, local_version, broken_reason) =
             evaluate_version_state(&probe.local_probe, probe.latest_version.as_deref());
-        let installed = discovery.primary_bin_path.is_some();
         let (description, website) = builtin_marketplace_metadata(driver);
 
         MarketplaceAgentEntry {
@@ -545,22 +274,9 @@ impl MarketplaceManager {
             version_state,
             local_version,
             latest_version: probe.latest_version,
-            binary_path: discovery.primary_bin_path,
-            resolved_path: discovery.primary_real_target,
-            source: discovery.primary_source,
-            recommended_action: recommended_action_for(
-                installed,
-                discovery.primary_source,
-                None,
-                true,
-                version_state == MarketplaceVersionState::UpdateAvailable,
-            ),
-            can_uninstall_automatically: supports_safe_auto_uninstall(discovery.primary_source)
-                && (matches!(
-                    discovery.primary_source,
-                    InstallSourceKind::HomebrewFormula | InstallSourceKind::HomebrewCask
-                ) || driver.npm_package().is_some()),
-            conflicts: discovery.conflicts,
+            binary_path: discovery.binary_path,
+            resolved_path: discovery.resolved_path,
+            has_cli_command: true,
             broken_reason,
             configured_instance_ids: configured_instance_ids_for(
                 settings,
@@ -582,7 +298,7 @@ impl MarketplaceManager {
         let target = registry_discovery_target(&entry);
         let target_clone = target.clone();
         let discovery =
-            tokio::task::spawn_blocking(move || discover_agent_locations(&target_clone, None))
+            tokio::task::spawn_blocking(move || discover_primary_binary(&target_clone, None))
                 .await
                 .unwrap_or_default();
 
@@ -590,7 +306,7 @@ impl MarketplaceManager {
         let local_probe = match self.coordinator.get_fresh(&entry.id, force_refresh, now) {
             Some(cached) => cached.local_probe,
             None => {
-                let bin_path = discovery.primary_bin_path.clone();
+                let bin_path = discovery.binary_path.clone();
                 let dir = data_dir.to_path_buf();
                 let probed = match bin_path.as_deref() {
                     Some(path) => {
@@ -618,15 +334,7 @@ impl MarketplaceManager {
 
         let (version_state, local_version, broken_reason) =
             evaluate_version_state(&local_probe, Some(&entry.version));
-        let installed = discovery.primary_bin_path.is_some();
-        let has_pkg_for_uninstall = match discovery.primary_source {
-            InstallSourceKind::NpmGlobal
-            | InstallSourceKind::PnpmGlobal
-            | InstallSourceKind::BunGlobal => entry.distribution.npx.is_some(),
-            InstallSourceKind::UvTool => entry.distribution.uvx.is_some(),
-            InstallSourceKind::HomebrewFormula | InstallSourceKind::HomebrewCask => true,
-            _ => false,
-        };
+        let has_cli_command = registry_has_cli_command(&entry);
         let configured_instance_ids = configured_instance_ids_for(
             settings,
             MarketplaceOrigin::AcpRegistry,
@@ -650,70 +358,40 @@ impl MarketplaceManager {
             version_state,
             local_version,
             latest_version: Some(entry.version),
-            binary_path: discovery.primary_bin_path,
-            resolved_path: discovery.primary_real_target,
-            source: discovery.primary_source,
-            recommended_action: recommended_action_for(
-                installed,
-                discovery.primary_source,
-                entry.preferred_distribution,
-                false,
-                version_state == MarketplaceVersionState::UpdateAvailable,
-            ),
-            can_uninstall_automatically: supports_safe_auto_uninstall(discovery.primary_source)
-                && has_pkg_for_uninstall,
-            conflicts: discovery.conflicts,
+            binary_path: discovery.binary_path,
+            resolved_path: discovery.resolved_path,
+            has_cli_command,
             broken_reason,
             configured_instance_ids,
         }
     }
 }
 
+/// Resolves any user-configured custom binary path for a built-in provider from desktop settings.
+fn resolve_configured_binary_override(
+    settings: &DesktopSettings,
+    driver: BuiltinDriver,
+) -> Option<PathBuf> {
+    settings
+        .provider_instances
+        .get(driver.as_str())
+        .and_then(|inst| inst.config.binary_or_command_path())
+        .map(PathBuf::from)
+}
+
 /// Builds a `DiscoveryTarget` for one of the 5 built-in native drivers.
 pub(crate) fn builtin_discovery_target(driver: BuiltinDriver) -> DiscoveryTarget {
     DiscoveryTarget {
-        display_name: driver.display_name().to_string(),
         builtin: Some(driver),
         binary_names: vec![driver.binary_name().to_string()],
-        npm_package: driver.npm_package().map(str::to_string),
-        uv_package: None,
     }
 }
 
 /// Builds a `DiscoveryTarget` for one validated official ACP Registry entry.
 pub(crate) fn registry_discovery_target(entry: &AcpRegistryEntry) -> DiscoveryTarget {
     DiscoveryTarget {
-        display_name: entry.name.clone(),
         builtin: None,
         binary_names: registry_executable_candidates(entry),
-        npm_package: entry.distribution.npx.as_ref().map(|d| d.package.clone()),
-        uv_package: entry.distribution.uvx.as_ref().map(|d| d.package.clone()),
-    }
-}
-
-/// Returns the static description and official website URL for each built-in first-class provider.
-pub(crate) fn builtin_marketplace_metadata(driver: BuiltinDriver) -> (&'static str, &'static str) {
-    match driver {
-        BuiltinDriver::Claude => (
-            "Anthropic 官方编程智能体 CLI，支持原生 SDK 桥接与完整会话操作。",
-            "https://docs.anthropic.com/en/docs/claude-code",
-        ),
-        BuiltinDriver::Codex => (
-            "OpenAI 官方编程智能体 CLI，支持 app-server 协议、多账号目录隔离与上下文注入。",
-            "https://github.com/openai/codex",
-        ),
-        BuiltinDriver::Antigravity => (
-            "Google Antigravity 专属 ACP 集成，支持隔离账号与多方式应用内认证。",
-            "https://antigravity.google",
-        ),
-        BuiltinDriver::OpenCode => (
-            "OpenCode 2.x 原生 HTTP/SSE 集成，支持本机托管与远端服务连接。",
-            "https://opencode.ai",
-        ),
-        BuiltinDriver::Pi => (
-            "Pi 编程智能体 RPC 集成，内置权限审批扩展与原生会话恢复。",
-            "https://github.com/badlogic/pi-mono",
-        ),
     }
 }
 
@@ -739,19 +417,4 @@ fn configured_instance_ids_for(
         })
         .map(|inst| inst.id.clone())
         .collect()
-}
-
-/// Convenience helper returning just the `InstallExecutionPreview` for `marketplace_preview_action`.
-pub async fn preview_marketplace_action(
-    manager: &MarketplaceManager,
-    agent_id: &str,
-    action: InstallAction,
-    instance_id: Option<&str>,
-    data_dir: &Path,
-    settings: &DesktopSettings,
-) -> Result<InstallExecutionPreview, String> {
-    manager
-        .plan_action(agent_id, action, instance_id, data_dir, settings)
-        .await
-        .map(|(planned, _, _)| planned.preview)
 }

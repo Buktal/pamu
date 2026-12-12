@@ -1,16 +1,8 @@
 /**
- * Public exports for Agent Marketplace confirmation and streaming execution dialogs.
+ * Narrow facade for Agent Marketplace official-channel command guidance dialogs.
  */
 export {
-  MarketplaceActionConfirmBody,
-  type MarketplaceActionConfirmBodyProps,
-  MarketplaceActionConfirmDialog,
-  type MarketplaceActionConfirmDialogProps,
-} from "./MarketplaceActionConfirmDialog";
-export {
-  appendBoundedInstallerLog,
-  canConfirmMarketplacePreview,
-  type MarketplaceActionDialogState,
-  type MarketplacePostInstallOutcome,
-  useMarketplaceAction,
-} from "./useMarketplaceAction";
+  MarketplaceCommandDialog,
+  MarketplaceCommandDialogBody,
+  type MarketplaceCommandDialogProps,
+} from "./MarketplaceCommandDialog";

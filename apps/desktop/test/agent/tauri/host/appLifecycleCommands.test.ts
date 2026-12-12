@@ -78,7 +78,6 @@ describe("createAppLifecycleCommands", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     });
     expect(exitPrompts).toEqual([]);
@@ -105,7 +104,6 @@ describe("createAppLifecycleCommands", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     };
     fake.emit(EXIT_PROMPT_EVENT, validExit);

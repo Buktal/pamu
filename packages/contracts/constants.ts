@@ -76,7 +76,6 @@ export const MARKETPLACE_CACHE_TTL_MS = 600000;
 export const MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS = 5000;
 export const MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS = 10000;
 export const MARKETPLACE_PROBE_MAX_CONCURRENCY = 6;
-export const MAX_DETECTED_CLI_LOCATIONS = 16;
 export const MAX_USER_EXTERNAL_MCP_SERVERS = 64;
 export const MAX_WORKSPACE_EXTERNAL_MCP_SERVERS = 64;
 export const MAX_WORKSPACE_EXTENSION_TRUST_RECORDS = 256;
@@ -109,7 +108,6 @@ export const EXIT_SETTLING_EVENT = "pamu://exit-settling";
 export const GIT_CHANGED_EVENT = "pamu://git-changed";
 export const MENU_ACTION_EVENT = "pamu://menu-action";
 export const PROVIDER_AUTH_CHANGED_EVENT = "pamu://provider-auth-changed";
-export const PROVIDER_INSTALL_PROGRESS_EVENT = "pamu://provider-install-progress";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
 export const WORKTREE_CREATION_PROGRESS_EVENT = "pamu://worktree-creation-progress";
@@ -120,7 +118,6 @@ export const COMMAND_FAILURE_CODES = [
   "provider_instance_disabled",
   "provider_instance_limit_reached",
   "provider_instance_invalid",
-  "provider_install_failed",
   "provider_auth_failed",
   "invalid_server_url",
   "invalid_path",
@@ -253,8 +250,6 @@ export const COMMAND_FAILURE_CODES = [
   "marketplace_registry_unavailable",
   "marketplace_registry_invalid",
   "marketplace_agent_not_found",
-  "marketplace_prerequisite_missing",
-  "marketplace_uninstall_unsupported",
   "acp_auth_method_unsupported",
   "external_mcp_limit_reached",
   "external_mcp_not_found",

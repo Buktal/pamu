@@ -146,7 +146,6 @@ describe("queued turn status, projection, and per-thread permission isolation", 
         activeTerminals: [],
         activeLocalGitWrites: [],
         activeMcpToolCalls: [],
-        activeInstallerTasks: [],
         activeMcpServers: 0,
       }),
     ).toBe(true);

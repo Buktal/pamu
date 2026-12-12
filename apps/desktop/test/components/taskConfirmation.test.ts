@@ -111,15 +111,6 @@ describe("TaskWorkSummary", () => {
           toolName: "search_docs",
         },
       ],
-      activeInstallerTasks: [
-        {
-          taskId: "inst-1",
-          targetId: "claude",
-          displayName: "Claude Code",
-          action: "upgrade",
-          stage: "running",
-        },
-      ],
     });
 
     const html = await render(createElement(TaskWorkSummary, { summary }));
@@ -134,7 +125,6 @@ describe("TaskWorkSummary", () => {
       'data-testid="exit-terminals-section"',
       'data-testid="exit-local-git-writes-section"',
       'data-testid="exit-mcp-tool-calls-section"',
-      'data-testid="exit-installer-tasks-section"',
     ];
     let previousIndex = -1;
     for (const marker of orderedMarkers) {

@@ -1,6 +1,5 @@
 /** Projects the complete native exit summary into localized, ordered task rows. */
 import type {
-  InstallAction,
   LocalGitWriteKind,
   RuntimeExitSummary,
   TurnStatus,
@@ -8,7 +7,6 @@ import type {
 import type { TFunction } from "i18next";
 import {
   CloudUpload,
-  Download,
   FolderGit2,
   GitBranch,
   type LucideIcon,
@@ -47,11 +45,6 @@ const LOCAL_GIT_LABELS: Record<LocalGitWriteKind, TranslationKey> = {
   commit: "exit.localGitWriteCommit",
   switch_branch: "exit.localGitWriteSwitchBranch",
   create_branch: "exit.localGitWriteCreateBranch",
-};
-const INSTALL_LABELS: Record<InstallAction, TranslationKey> = {
-  install: "exit.installerActionInstall",
-  upgrade: "exit.installerActionUpgrade",
-  uninstall: "exit.installerActionUninstall",
 };
 
 // Selects the active turn's localized lifecycle status.
@@ -263,27 +256,6 @@ function serviceSections(
           tone: "info",
           mono: true,
           testId: `exit-mcp-tool-call-${item.callId}`,
-        }),
-      ),
-    },
-    {
-      id: "installers",
-      heading: "exit.activeInstallerTasksHeading",
-      icon: Download,
-      tone: "warning",
-      testId: "exit-installer-tasks-section",
-      rows: summary.activeInstallerTasks.map(
-        (item): WorkRow => ({
-          id: item.taskId,
-          title: item.displayName,
-          detail: t(INSTALL_LABELS[item.action]),
-          status: t(
-            item.stage === "queued"
-              ? "exit.installerStatusQueued"
-              : "exit.installerStatusRunning",
-          ),
-          tone: item.stage === "queued" ? "warning" : "info",
-          testId: `exit-installer-task-${item.taskId}`,
         }),
       ),
     },

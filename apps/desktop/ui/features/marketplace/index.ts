@@ -1,6 +1,6 @@
 /**
  * Public entry point for the Agent Marketplace domain (`store` / `detail` / `manage` views,
- * pre-execution install/upgrade/uninstall confirmation dialogs, 3-way ACP auth panel,
+ * read-only official-channel command guidance dialogs, 3-way ACP auth panel,
  * pure catalog filtering & action helpers, and bilingual copy).
  */
 export {
@@ -13,15 +13,9 @@ export {
   runTerminalAuthHandoff,
 } from "./detail";
 export {
-  appendBoundedInstallerLog,
-  canConfirmMarketplacePreview,
-  MarketplaceActionConfirmBody,
-  type MarketplaceActionConfirmBodyProps,
-  MarketplaceActionConfirmDialog,
-  type MarketplaceActionConfirmDialogProps,
-  type MarketplaceActionDialogState,
-  type MarketplacePostInstallOutcome,
-  useMarketplaceAction,
+  MarketplaceCommandDialog,
+  MarketplaceCommandDialogBody,
+  type MarketplaceCommandDialogProps,
 } from "./dialogs";
 export {
   MarketplaceManageView,
@@ -34,7 +28,6 @@ export {
   computeMarketplaceFilterCounts,
   filterMarketplaceEntries,
   groupMarketplaceEntries,
-  installSourceLabelKey,
   isAllowedMarketplaceIconUrl,
   isMarketplaceEntryInstalled,
   type MarketplaceCardPrimaryAction,

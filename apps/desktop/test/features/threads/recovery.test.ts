@@ -322,7 +322,6 @@ describe("isRuntimeExitSummary", () => {
         activeTerminals: [],
         activeLocalGitWrites: [],
         activeMcpToolCalls: [],
-        activeInstallerTasks: [],
         activeMcpServers: 0,
       }),
     ).toBe(true);
@@ -339,7 +338,6 @@ describe("isRuntimeExitSummary", () => {
         activeTerminals: [],
         activeLocalGitWrites: [],
         activeMcpToolCalls: [],
-        activeInstallerTasks: [],
         activeMcpServers: 0,
       }),
     ).toBe(false);
@@ -367,7 +365,6 @@ describe("isRuntimeExitSummary", () => {
         activeTerminals: [],
         activeLocalGitWrites: [],
         activeMcpToolCalls: [],
-        activeInstallerTasks: [],
         activeMcpServers: 0,
       }),
     ).toBe(false);
@@ -393,7 +390,6 @@ describe("isRuntimeExitSummary", () => {
         activeTerminals: [],
         activeLocalGitWrites: [],
         activeMcpToolCalls: [],
-        activeInstallerTasks: [],
         activeMcpServers: 0,
       }),
     ).toBe(false);
@@ -410,7 +406,6 @@ describe("isRuntimeExitSummary", () => {
         activeTerminals: [{ terminalId: "terminal-1" }],
         activeLocalGitWrites: [],
         activeMcpToolCalls: [],
-        activeInstallerTasks: [],
         activeMcpServers: 0,
       }),
     ).toBe(false);

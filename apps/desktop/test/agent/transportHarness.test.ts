@@ -9,7 +9,7 @@ import type { DesktopUpdateState } from "@pamu/contracts";
 import { startAntigravityLogin } from "@/agent/antigravityAuth";
 import { listWorkspaces } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
-import { inspectProviderInstallPlan } from "@/agent/installer";
+import { getMarketplaceCommandGuidance } from "@/agent/marketplace";
 import { getHostInfo, subscribeUpdateState } from "@/agent/shell";
 import type { AgentTransport, ShellTransport } from "@/agent/transport";
 import {
@@ -45,16 +45,14 @@ describe("scoped test transport injection seam", () => {
           platform: "windows",
           logDir: "C:\\logs",
         }),
-        inspectProviderInstallPlan: async ({ driver, instanceId }) => ({
-          driver,
-          instanceId: instanceId ?? null,
-          installed: true,
-          binaryPath: "/usr/bin/claude",
-          resolvedPath: "/usr/bin/claude",
-          source: "cli_self_update",
-          recommendedAction: "upgrade",
-          installChannelLabel: "Official",
-          manualGuidance: null,
+        getMarketplaceCommandGuidance: async ({ agentId, action }) => ({
+          targetId: agentId,
+          displayName: "Claude Code",
+          action,
+          channelLabel: "CLI Self-Update",
+          command: "claude update",
+          docsUrl: "https://docs.anthropic.com/en/docs/claude-code",
+          note: "Run in terminal",
         }),
         startAntigravityLogin: async (instanceId) => ({
           instanceId,
@@ -68,12 +66,12 @@ describe("scoped test transport injection seam", () => {
       expect((await getHostInfo()).version).toBe("0.2.0");
       expect(
         (
-          await inspectProviderInstallPlan({
-            driver: "claude",
-            instanceId: "claude",
+          await getMarketplaceCommandGuidance({
+            agentId: "claude",
+            action: "upgrade",
           })
-        ).recommendedAction,
-      ).toBe("upgrade");
+        ).command,
+      ).toBe("claude update");
       expect(await startAntigravityLogin("antigravity")).toEqual({
         instanceId: "antigravity",
         started: true,

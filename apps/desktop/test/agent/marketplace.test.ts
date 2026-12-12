@@ -1,6 +1,6 @@
 /**
- * Behavior tests for the Agent Marketplace & ACP standard auth command shard,
- * uninstall progress event validation, and marketplace contract constants.
+ * Behavior tests for the Agent Marketplace, official-channel CLI command guidance,
+ * and ACP standard auth command shard.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -14,19 +14,13 @@ import {
   MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS,
   MARKETPLACE_PROBE_MAX_CONCURRENCY,
   MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS,
-  MAX_DETECTED_CLI_LOCATIONS,
-  type ProviderInstallProgressEvent,
 } from "@pamu/contracts";
-import { isProviderInstallProgressEvent } from "@/agent/eventGuards";
 import {
   authenticateAcpInstance,
+  getMarketplaceCommandGuidance,
   listMarketplaceCatalog,
   prepareAcpTerminalAuth,
-  previewMarketplaceAction,
   refreshMarketplaceAgent,
-  startMarketplaceInstall,
-  startMarketplaceUninstall,
-  startMarketplaceUpgrade,
 } from "@/agent/marketplace";
 import { createMarketplaceCommands } from "@/agent/tauri/host/marketplaceCommands";
 import { createFakeTauriBridge } from "../support/fakeTauriBridge";
@@ -54,33 +48,10 @@ describe("agent marketplace transport and contracts", () => {
     expect(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS).toBe(5_000);
     expect(MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS).toBe(10_000);
     expect(MARKETPLACE_PROBE_MAX_CONCURRENCY).toBe(6);
-    expect(MAX_DETECTED_CLI_LOCATIONS).toBe(16);
     expect(COMMAND_FAILURE_CODES).toContain("marketplace_registry_unavailable");
     expect(COMMAND_FAILURE_CODES).toContain("marketplace_registry_invalid");
     expect(COMMAND_FAILURE_CODES).toContain("marketplace_agent_not_found");
-    expect(COMMAND_FAILURE_CODES).toContain("marketplace_prerequisite_missing");
-    expect(COMMAND_FAILURE_CODES).toContain(
-      "marketplace_uninstall_unsupported",
-    );
     expect(COMMAND_FAILURE_CODES).toContain("acp_auth_method_unsupported");
-  });
-
-  test("validates uninstall progress events across the host event guard", () => {
-    const event: ProviderInstallProgressEvent = {
-      taskId: "uninstall-1",
-      driver: "acp",
-      targetId: "gemini",
-      instanceId: null,
-      action: "uninstall",
-      stage: "succeeded",
-      message: "Uninstalled via npm",
-      error: null,
-      manualFallback: null,
-      refreshedStatus: null,
-      postUpgradeConflict: null,
-      timestampMs: 1700000000000,
-    };
-    expect(isProviderInstallProgressEvent(event)).toBe(true);
   });
 
   test("maps all marketplace and ACP auth commands onto their exact Tauri IPC names", async () => {
@@ -88,10 +59,7 @@ describe("agent marketplace transport and contracts", () => {
       handlers: {
         marketplace_list_catalog: () => ({}),
         marketplace_refresh_agent: () => ({}),
-        marketplace_preview_action: () => ({}),
-        marketplace_start_install: () => ({}),
-        marketplace_start_upgrade: () => ({}),
-        marketplace_start_uninstall: () => ({}),
+        marketplace_get_command_guidance: () => ({}),
         acp_authenticate_instance: () => ({}),
         acp_prepare_terminal_auth: () => ({}),
       },
@@ -100,16 +68,10 @@ describe("agent marketplace transport and contracts", () => {
 
     await shard.listMarketplaceCatalog({ forceRefresh: true });
     await shard.refreshMarketplaceAgent("gemini");
-    await shard.previewMarketplaceAction({
+    await shard.getMarketplaceCommandGuidance({
       agentId: "gemini",
       action: "install",
     });
-    await shard.startMarketplaceInstall({ agentId: "gemini" });
-    await shard.startMarketplaceUpgrade({
-      agentId: "claude",
-      instanceId: "claude",
-    });
-    await shard.startMarketplaceUninstall({ agentId: "gemini" });
     await shard.authenticateAcpInstance({
       instanceId: "acp_gemini",
       methodId: "oauth",
@@ -123,20 +85,8 @@ describe("agent marketplace transport and contracts", () => {
       { command: "marketplace_list_catalog", args: { forceRefresh: true } },
       { command: "marketplace_refresh_agent", args: { agentId: "gemini" } },
       {
-        command: "marketplace_preview_action",
-        args: { agentId: "gemini", action: "install", instanceId: null },
-      },
-      {
-        command: "marketplace_start_install",
-        args: { agentId: "gemini", instanceId: null },
-      },
-      {
-        command: "marketplace_start_upgrade",
-        args: { agentId: "claude", instanceId: "claude" },
-      },
-      {
-        command: "marketplace_start_uninstall",
-        args: { agentId: "gemini", instanceId: null },
+        command: "marketplace_get_command_guidance",
+        args: { agentId: "gemini", action: "install" },
       },
       {
         command: "acp_authenticate_instance",
@@ -149,13 +99,13 @@ describe("agent marketplace transport and contracts", () => {
     ]);
   });
 
-  test("delegates marketplace facade entry points through scoped test transports", async () => {
+  test("routes public marketplace entry functions through installed test transports", async () => {
     installTestTransports({
       shell: {
         listMarketplaceCatalog: async () => ({
           entries: [],
           registryVersion: "1.0.0",
-          fetchedAtMs: 1234,
+          fetchedAtMs: 1_700_000_000_000,
           staleOffline: false,
           registryError: null,
           skippedMalformedCount: 0,
@@ -166,7 +116,7 @@ describe("agent marketplace transport and contracts", () => {
           origin: "acp_registry",
           driver: "acp",
           name: "Gemini CLI",
-          description: "",
+          description: "Test",
           authors: [],
           license: null,
           website: null,
@@ -174,69 +124,31 @@ describe("agent marketplace transport and contracts", () => {
           icon: null,
           preferredDistribution: "npx",
           distribution: null,
-          versionState: "not_installed",
-          localVersion: null,
-          latestVersion: "0.5.0",
-          binaryPath: null,
-          resolvedPath: null,
-          source: "not_installed",
-          recommendedAction: "install",
-          canUninstallAutomatically: false,
-          conflicts: {
-            hasConflict: false,
-            shadowedAfterUpgrade: false,
-            locations: [],
-            truncated: false,
-          },
+          versionState: "up_to_date",
+          localVersion: "1.0.0",
+          latestVersion: "1.0.0",
+          binaryPath: "/usr/local/bin/gemini",
+          resolvedPath: "/usr/local/bin/gemini",
+          hasCliCommand: true,
           brokenReason: null,
           configuredInstanceIds: [],
         }),
-        previewMarketplaceAction: async (params) => ({
-          targetId: params.agentId,
+        getMarketplaceCommandGuidance: async ({ agentId, action }) => ({
+          targetId: agentId,
           displayName: "Gemini CLI",
-          action: params.action,
-          canExecute: true,
-          commandPreview: "npm install -g @google/gemini-cli",
-          channelLabel: "npm global",
-          environmentNote: "Installs into user global PATH",
-          prerequisites: [],
-          websiteUrl: null,
-          manualGuidance: null,
+          action,
+          channelLabel: "npm / npx",
+          command: "npm install -g @google/gemini-cli",
+          docsUrl: "https://github.com/google-gemini/gemini-cli",
+          note: "Install via npm",
         }),
-        startMarketplaceInstall: async (params) => ({
-          taskId: "t1",
-          driver: "acp",
-          targetId: params.agentId,
-          instanceId: null,
-          action: "install",
-          stage: "running",
-          queuePosition: 0,
-        }),
-        startMarketplaceUpgrade: async (params) => ({
-          taskId: "t2",
-          driver: "acp",
-          targetId: params.agentId,
-          instanceId: null,
-          action: "upgrade",
-          stage: "running",
-          queuePosition: 0,
-        }),
-        startMarketplaceUninstall: async (params) => ({
-          taskId: "t3",
-          driver: "acp",
-          targetId: params.agentId,
-          instanceId: null,
-          action: "uninstall",
-          stage: "running",
-          queuePosition: 0,
-        }),
-        authenticateAcpInstance: async (params) => ({
-          instanceId: params.instanceId,
+        authenticateAcpInstance: async ({ instanceId }) => ({
+          instanceId,
           auth: { status: "authenticated", label: "OAuth", account: null },
         }),
-        prepareAcpTerminalAuth: async (params) => ({
-          instanceId: params.instanceId,
-          methodId: params.methodId,
+        prepareAcpTerminalAuth: async ({ instanceId, methodId }) => ({
+          instanceId,
+          methodId,
           command: "gemini",
           args: ["auth", "login"],
           displayCommand: "gemini auth login",
@@ -245,31 +157,26 @@ describe("agent marketplace transport and contracts", () => {
     });
 
     const catalog = await listMarketplaceCatalog();
-    expect(catalog.dedupedBuiltinCount).toBe(5);
+    expect(catalog.registryVersion).toBe("1.0.0");
+
     const refreshed = await refreshMarketplaceAgent("gemini");
-    expect(refreshed.id).toBe("gemini");
-    const preview = await previewMarketplaceAction({
+    expect(refreshed.versionState).toBe("up_to_date");
+
+    const guidance = await getMarketplaceCommandGuidance({
       agentId: "gemini",
       action: "install",
     });
-    expect(preview.commandPreview).toContain("npm install -g");
-    expect((await startMarketplaceInstall({ agentId: "gemini" })).taskId).toBe(
-      "t1",
-    );
-    expect((await startMarketplaceUpgrade({ agentId: "gemini" })).taskId).toBe(
-      "t2",
-    );
-    expect(
-      (await startMarketplaceUninstall({ agentId: "gemini" })).taskId,
-    ).toBe("t3");
-    const authRes = await authenticateAcpInstance({
+    expect(guidance.command).toBe("npm install -g @google/gemini-cli");
+
+    const authResult = await authenticateAcpInstance({
       instanceId: "acp_gemini",
       methodId: "oauth",
     });
-    expect(authRes.auth.status).toBe("authenticated");
+    expect(authResult.auth.status).toBe("authenticated");
+
     const termCmd = await prepareAcpTerminalAuth({
       instanceId: "acp_gemini",
-      methodId: "cli",
+      methodId: "cli-login",
     });
     expect(termCmd.displayCommand).toBe("gemini auth login");
   });

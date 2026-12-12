@@ -24,22 +24,16 @@ use crate::{
         exit::{self, ExitCoordinator},
         startup::DATABASE_FILE_NAME,
     },
-    providers::installer::InstallerManager,
 };
 
 /// Returns a live snapshot of all active exit-barrier work for restore and reset confirmation dialogs.
 #[tauri::command]
 pub async fn shell_get_pending_exit_summary(main: MainWindow) -> HostResult<RuntimeExitSummary> {
     let app = main.app_handle();
-    let mut runtime_summary = match app.try_state::<AgentRuntime>() {
+    let runtime_summary = match app.try_state::<AgentRuntime>() {
         Some(runtime) => runtime.exit_summary().await,
         None => RuntimeExitSummary::default(),
     };
-    let active_installers = app
-        .try_state::<InstallerManager>()
-        .map(|installer| installer.active_exit_summaries())
-        .unwrap_or_default();
-    runtime_summary.active_installer_tasks = active_installers;
     Ok(runtime_summary)
 }
 

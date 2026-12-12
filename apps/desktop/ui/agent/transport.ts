@@ -17,6 +17,8 @@ import type {
   CheckpointDiffRequest,
   CheckpointDiffResult,
   CheckpointRestorePreview,
+  CliCommandGuidance,
+  CliGuidanceAction,
   CommitProviderSwitchRequest,
   CommitProviderSwitchResult,
   CompactThreadRequest,
@@ -60,11 +62,6 @@ import type {
   HostInfo,
   ImportNativeSessionsRequest,
   ImportNativeSessionsResult,
-  InstallAction,
-  InstallExecutionPreview,
-  InstallerSnapshot,
-  InstallPlan,
-  InstallTaskHandle,
   InteractionReply,
   ListNativeSessionsRequest,
   ListNativeSessionsResult,
@@ -84,7 +81,6 @@ import type {
   ProviderAuthStatus,
   ProviderCatalogSnapshot,
   ProviderDescription,
-  ProviderInstallProgressEvent,
   ProviderInstanceConfig,
   ProviderSettings,
   ProviderStatus,
@@ -485,44 +481,14 @@ export interface ShellTransport {
   subscribeProviderAuthChanged(
     onEvent: (event: ProviderAuthChangedEvent) => void,
   ): Promise<UnlistenFn>;
-  inspectProviderInstallPlan(params: {
-    driver: string;
-    instanceId?: string | null;
-  }): Promise<InstallPlan>;
-  startProviderInstall(params: {
-    driver: string;
-    instanceId?: string | null;
-  }): Promise<InstallTaskHandle>;
-  startProviderUpgrade(params: {
-    driver: string;
-    instanceId?: string | null;
-  }): Promise<InstallTaskHandle>;
-  cancelProviderInstall(taskId: string): Promise<boolean>;
-  getProviderInstallStatus(): Promise<InstallerSnapshot>;
-  subscribeProviderInstallProgress(
-    onEvent: (event: ProviderInstallProgressEvent) => void,
-  ): Promise<UnlistenFn>;
   listMarketplaceCatalog(options?: {
     forceRefresh?: boolean;
   }): Promise<MarketplaceCatalogSnapshot>;
   refreshMarketplaceAgent(agentId: string): Promise<MarketplaceAgentEntry>;
-  previewMarketplaceAction(params: {
+  getMarketplaceCommandGuidance(params: {
     agentId: string;
-    action: InstallAction;
-    instanceId?: string | null;
-  }): Promise<InstallExecutionPreview>;
-  startMarketplaceInstall(params: {
-    agentId: string;
-    instanceId?: string | null;
-  }): Promise<InstallTaskHandle>;
-  startMarketplaceUpgrade(params: {
-    agentId: string;
-    instanceId?: string | null;
-  }): Promise<InstallTaskHandle>;
-  startMarketplaceUninstall(params: {
-    agentId: string;
-    instanceId?: string | null;
-  }): Promise<InstallTaskHandle>;
+    action: CliGuidanceAction;
+  }): Promise<CliCommandGuidance>;
   authenticateAcpInstance(params: {
     instanceId: string;
     methodId: string;

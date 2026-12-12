@@ -12,7 +12,6 @@ import { createDataRecoveryCommands } from "./dataRecoveryCommands";
 import { createDialogCommands } from "./dialogCommands";
 import { createHostExtensionsCommands } from "./extensionsCommands";
 import { createHostSystemCommands } from "./hostSystemCommands";
-import { createInstallerCommands } from "./installerCommands";
 import { createMarketplaceCommands } from "./marketplaceCommands";
 import { createSettingsCommands } from "./settingsCommands";
 import { createUpdaterCommands } from "./updaterCommands";
@@ -24,7 +23,6 @@ export function createShellCommands(bridge: TauriBridge): ShellTransport {
     ...createSettingsCommands(bridge),
     ...createHostExtensionsCommands(bridge),
     ...createAuthCommands(bridge),
-    ...createInstallerCommands(bridge),
     ...createMarketplaceCommands(bridge),
     ...createUpdaterCommands(bridge),
     ...createDialogCommands(bridge),

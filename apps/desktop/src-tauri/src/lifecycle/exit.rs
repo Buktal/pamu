@@ -24,10 +24,7 @@ use super::{
 };
 use crate::{
     commands::{runtime::IpcSubscriptions, terminal::TerminalSubscriptions},
-    providers::{
-        antigravity_auth::AntigravityAuthManager, codex_auth_watcher::CodexAuthWatcher,
-        installer::InstallerManager,
-    },
+    providers::{antigravity_auth::AntigravityAuthManager, codex_auth_watcher::CodexAuthWatcher},
 };
 
 /// Total wall-clock budget for explicit desktop exit before the OS failsafe exits the host.
@@ -258,11 +255,7 @@ pub fn request_exit(app: &AppHandle) {
         };
 
         let ui_ready = host.state::<Startup>().is_ready();
-        let mut runtime_summary = runtime.exit_summary().await;
-        runtime_summary.active_installer_tasks = host
-            .try_state::<InstallerManager>()
-            .map(|installer| installer.active_exit_summaries())
-            .unwrap_or_default();
+        let runtime_summary = runtime.exit_summary().await;
         let coordinator = host.state::<ExitCoordinator>();
         let summary = match coordinator.evaluate_exit_request(runtime_summary, ui_ready) {
             ExitRequestDecision::AlreadyShuttingDown => return,
@@ -369,7 +362,7 @@ pub(crate) async fn settle_host_resources_bounded(app: &AppHandle, budget: Durat
     }
 }
 
-// Stops live IPC streams, cancels active auth flows and installers, settles runtime sessions within the 9s window, reclaims verified children, and clears RunMarker.
+// Stops live IPC streams, cancels active auth flows, settles runtime sessions within the 9s window, reclaims verified children, and clears RunMarker.
 pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
     if let Some(subscriptions) = app.try_state::<IpcSubscriptions>() {
         subscriptions.cancel_all();
@@ -387,10 +380,6 @@ pub(crate) async fn settle_and_reclaim_host_resources(app: &AppHandle) {
         coordinator
             .cancel_and_drain_background_tasks(Duration::from_secs(2))
             .await;
-    }
-
-    if let Some(installer) = app.try_state::<InstallerManager>() {
-        installer.cancel_all_and_wait().await;
     }
 
     if let Some(runtime) = app.try_state::<AgentRuntime>() {

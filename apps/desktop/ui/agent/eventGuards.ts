@@ -8,7 +8,6 @@ import {
   type ActiveCheckpointRestoreSummary,
   type ActiveCompactionSummary,
   type ActiveGitDeliverySummary,
-  type ActiveInstallerTaskSummary,
   type ActiveLocalGitWriteSummary,
   type ActiveMcpToolCallSummary,
   type ActiveTerminalSummary,
@@ -23,16 +22,12 @@ import {
   type DesktopUpdateState,
   type DesktopUpdateStatus,
   type GitChangedEvent,
-  type InstallAction,
-  type InstallStage,
   type LocalGitWriteKind,
-  type ManualUpdateGuidance,
   type MenuAction,
   type PendingInteractionKind,
   type PendingInteractionSummary,
   type ProviderAuthChangedEvent,
   type ProviderAuthStatus,
-  type ProviderInstallProgressEvent,
   type RuntimeExitSummary,
   type TurnStatus,
   type WorkspaceDirectoriesChangedEvent,
@@ -367,21 +362,6 @@ function isActiveMcpToolCallSummary(
   );
 }
 
-// Validates an ActiveInstallerTaskSummary item inside a RuntimeExitSummary payload.
-function isActiveInstallerTaskSummary(
-  value: unknown,
-): value is ActiveInstallerTaskSummary {
-  const item = asRecord(value);
-  return (
-    item !== null &&
-    typeof item.taskId === "string" &&
-    typeof item.targetId === "string" &&
-    typeof item.displayName === "string" &&
-    isInstallAction(item.action) &&
-    isInstallStage(item.stage)
-  );
-}
-
 // Validates a RuntimeExitSummary payload emitted by the desktop host exit coordinator.
 export function isRuntimeExitSummary(
   value: unknown,
@@ -408,9 +388,7 @@ export function isRuntimeExitSummary(
     Array.isArray(payload.activeLocalGitWrites) &&
     payload.activeLocalGitWrites.every(isActiveLocalGitWriteSummary) &&
     Array.isArray(payload.activeMcpToolCalls) &&
-    payload.activeMcpToolCalls.every(isActiveMcpToolCallSummary) &&
-    Array.isArray(payload.activeInstallerTasks) &&
-    payload.activeInstallerTasks.every(isActiveInstallerTaskSummary)
+    payload.activeMcpToolCalls.every(isActiveMcpToolCallSummary)
   );
 }
 
@@ -456,56 +434,6 @@ export function isWorktreeCreationProgressEvent(
 ): value is WorktreeCreationProgressEvent {
   const payload = asRecord(value);
   return payload !== null && isWorktreeCreationRecord(payload.record);
-}
-
-// Validates an InstallAction literal received across the Tauri event seam.
-function isInstallAction(value: unknown): value is InstallAction {
-  return value === "install" || value === "upgrade" || value === "uninstall";
-}
-
-// Validates an InstallStage literal received across the Tauri event seam.
-function isInstallStage(value: unknown): value is InstallStage {
-  return (
-    value === "queued" ||
-    value === "running" ||
-    value === "output" ||
-    value === "succeeded" ||
-    value === "failed" ||
-    value === "cancelled"
-  );
-}
-
-// Validates a ManualUpdateGuidance payload received from the desktop host.
-export function isManualUpdateGuidance(
-  value: unknown,
-): value is ManualUpdateGuidance {
-  const item = asRecord(value);
-  return (
-    item !== null &&
-    typeof item.manager === "string" &&
-    typeof item.command === "string" &&
-    typeof item.reason === "string"
-  );
-}
-
-// Validates an incoming `pamu://provider-install-progress` event payload before dispatching to UI state.
-export function isProviderInstallProgressEvent(
-  value: unknown,
-): value is ProviderInstallProgressEvent {
-  const item = asRecord(value);
-  return (
-    item !== null &&
-    typeof item.taskId === "string" &&
-    typeof item.driver === "string" &&
-    isNullableString(item.instanceId) &&
-    isInstallAction(item.action) &&
-    isInstallStage(item.stage) &&
-    isNullableString(item.message) &&
-    isNullableString(item.error) &&
-    (item.manualFallback === null ||
-      isManualUpdateGuidance(item.manualFallback)) &&
-    typeof item.timestampMs === "number"
-  );
 }
 
 // Validates a ProviderAuthStatus payload embedded inside a completed auth event.

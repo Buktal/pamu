@@ -7,7 +7,6 @@
 import {
   ACP_REGISTRY_ICON_PREFIX,
   type CreateProviderInstanceInput,
-  type InstallSourceKind,
   type MarketplaceAgentEntry,
   type MarketplaceVersionState,
   type ProviderInstanceConfig,
@@ -96,14 +95,14 @@ export function resolveConfiguredInstanceIds(
   return [...ids];
 }
 
-// Computes the single deterministic primary action for a discovery card based on local state, recommendation, and Pamu membership.
+// Computes the single deterministic primary action for a discovery card based on local state and Pamu membership.
 export function resolveMarketplaceCardAction(
   entry: MarketplaceAgentEntry,
   configuredInstanceIds: readonly string[],
 ): MarketplaceCardPrimaryAction {
   const hasInstance = configuredInstanceIds.length > 0;
   if (entry.versionState === "not_installed") {
-    return entry.recommendedAction === "website_only" ? "website" : "install";
+    return entry.hasCliCommand ? "install" : "website";
   }
   if (entry.versionState === "update_available") {
     return "upgrade";
@@ -152,32 +151,7 @@ export function versionBadgeSpec(
   }
 }
 
-// Maps an InstallSourceKind enum value to its localized label key.
-export function installSourceLabelKey(
-  source: InstallSourceKind,
-): TranslationKey {
-  switch (source) {
-    case "npm_global":
-      return "marketplace.sourceNpm";
-    case "pnpm_global":
-      return "marketplace.sourcePnpm";
-    case "bun_global":
-      return "marketplace.sourceBun";
-    case "homebrew_formula":
-    case "homebrew_cask":
-      return "marketplace.sourceHomebrew";
-    case "uv_tool":
-      return "marketplace.sourceUvTool";
-    case "cli_self_update":
-      return "marketplace.sourceNativeInstaller";
-    case "manual_external":
-      return "marketplace.sourceManual";
-    case "not_installed":
-      return "marketplace.sourceUnknown";
-  }
-}
-
-// Filters catalog entries by selected pill category and live search query (name, id, description, authors, source).
+// Filters catalog entries by selected pill category and live search query (name, id, description, authors).
 export function filterMarketplaceEntries(
   entries: readonly MarketplaceAgentEntry[],
   filter: MarketplaceFilterKey,

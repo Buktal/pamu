@@ -998,7 +998,6 @@ describe("Git remote delivery cross-feature wiring", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     };
 

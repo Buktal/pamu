@@ -100,7 +100,6 @@ describe("safe-exit and updater barrier for active context compactions", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     };
     const noop = () => {};
@@ -152,7 +151,6 @@ describe("safe-exit and updater barrier for active context compactions", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     };
     const noop = () => {};

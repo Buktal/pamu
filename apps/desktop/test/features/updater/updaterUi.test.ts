@@ -257,7 +257,6 @@ describe("UpdateStatusDialogBody phases and safe-exit handoff", () => {
         activeTerminals: [],
         activeLocalGitWrites: [],
         activeMcpToolCalls: [],
-        activeInstallerTasks: [],
         activeMcpServers: 0,
       },
     };

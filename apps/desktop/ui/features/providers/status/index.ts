@@ -41,10 +41,9 @@ export {
   useAntigravityAuth,
 } from "./useAntigravityAuth";
 export {
-  applyInstallProgressEvent,
-  type UseProviderInstallerParams,
-  useProviderInstaller,
-} from "./useProviderInstaller";
+  type UseProviderCliGuidanceParams,
+  useProviderCliGuidance,
+} from "./useProviderCliGuidance";
 export {
   type ProviderInstanceState,
   useProviderInstances,

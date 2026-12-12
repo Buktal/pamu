@@ -82,15 +82,3 @@ export function openExternalUrl(url: string): Promise<void> {
   }
   return desktopTransport.openExternalUrl(classified.url);
 }
-
-export {
-  cancelProviderInstall,
-  getProviderInstallStatus,
-  inspectProviderInstallPlan,
-  isManualUpdateGuidance,
-  isProviderInstallProgressEvent,
-  isTerminalInstallStage,
-  startProviderInstall,
-  startProviderUpgrade,
-  subscribeProviderInstallProgress,
-} from "./installer";

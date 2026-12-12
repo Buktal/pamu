@@ -231,10 +231,6 @@ export const errorsLocale = defineLocaleBundle({
         marketplace_registry_invalid:
           "官方 ACP 目录数据校验未通过，已保留上次合法离线缓存。",
         marketplace_agent_not_found: "智能体市场中未找到目标条目。",
-        marketplace_prerequisite_missing:
-          "缺少执行该安装或升级所需的前置运行环境（如 Node.js/npm 或 uv）。",
-        marketplace_uninstall_unsupported:
-          "该智能体的安装来源不支持自动卸载，请按只读手动卸载命令操作。",
         acp_auth_method_unsupported:
           "当前 ACP 实例不支持所选认证方式，请刷新状态后重试。",
         external_mcp_limit_reached:
@@ -541,10 +537,6 @@ export const errorsLocale = defineLocaleBundle({
           "The official ACP Registry payload failed validation; the last valid offline cache has been kept.",
         marketplace_agent_not_found:
           "The requested agent was not found in the Agent Marketplace.",
-        marketplace_prerequisite_missing:
-          "A required runtime prerequisite (such as Node.js/npm or uv) is missing for this action.",
-        marketplace_uninstall_unsupported:
-          "Automatic uninstall is not supported for this installation source; use the read-only manual uninstall command instead.",
         acp_auth_method_unsupported:
           "This ACP instance does not support the requested authentication method.",
         external_mcp_limit_reached:

@@ -31,7 +31,6 @@ function makeBaseSummary(
     activeTerminals: [],
     activeLocalGitWrites: [],
     activeMcpToolCalls: [],
-    activeInstallerTasks: [],
     activeWorktreeCreations: [],
     activeCheckpointRestores: [],
 
@@ -116,27 +115,9 @@ describe("Complete exit barrier", () => {
         ),
       ),
     ).toBeGreaterThan(0);
-
-    expect(
-      countPendingExitBarrierItems(
-        createExitSummary(
-          makeBaseSummary({
-            activeInstallerTasks: [
-              {
-                taskId: "inst-1",
-                targetId: "claude",
-                displayName: "Claude Code",
-                action: "upgrade",
-                stage: "running",
-              },
-            ],
-          }),
-        ),
-      ),
-    ).toBeGreaterThan(0);
   });
 
-  test("ExitConfirmDialogBody and UpdateStatusDialogBody render all 4 extra blocker sections in zh-CN and en-US", async () => {
+  test("ExitConfirmDialogBody and UpdateStatusDialogBody render all 3 extra blocker sections in zh-CN and en-US", async () => {
     const summary = makeBaseSummary({
       activeTerminals: [
         {
@@ -164,15 +145,6 @@ describe("Complete exit barrier", () => {
           toolName: "query",
         },
       ],
-      activeInstallerTasks: [
-        {
-          taskId: "inst-1",
-          targetId: "codex",
-          displayName: "Codex CLI",
-          action: "install",
-          stage: "queued",
-        },
-      ],
     });
     expect(isRuntimeExitSummary(summary)).toBe(true);
 
@@ -192,8 +164,6 @@ describe("Complete exit barrier", () => {
     expect(zhHtml).toContain("feat/exit-barrier");
     expect(zhHtml).toContain('data-testid="exit-mcp-tool-calls-section"');
     expect(zhHtml).toContain("postgres");
-    expect(zhHtml).toContain('data-testid="exit-installer-tasks-section"');
-    expect(zhHtml).toContain("Codex CLI");
 
     const updateState: DesktopUpdateState = {
       ...createInitialUpdateState(),
@@ -225,8 +195,5 @@ describe("Complete exit barrier", () => {
       'data-testid="exit-local-git-writes-section"',
     );
     expect(enUpdateHtml).toContain('data-testid="exit-mcp-tool-calls-section"');
-    expect(enUpdateHtml).toContain(
-      'data-testid="exit-installer-tasks-section"',
-    );
   });
 });

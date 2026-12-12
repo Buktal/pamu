@@ -208,7 +208,6 @@ describe("registerShellModalPredicates & subscribeHostMenuActions", () => {
         activeTerminals: [],
         activeLocalGitWrites: [],
         activeMcpToolCalls: [],
-        activeInstallerTasks: [],
         activeMcpServers: 0,
       });
       expect(isBlockingModalOpen()).toBe(true);
@@ -286,7 +285,6 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     });
     expect(useLifecycleStore.getState().exitPrompt).not.toBeNull();
@@ -308,7 +306,6 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     });
     settlingChannel.emit(undefined);

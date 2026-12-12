@@ -7,7 +7,6 @@ use uuid::Uuid;
 
 use super::CONTRACTS_FILE;
 use crate::checkpoints::ActiveCheckpointRestoreSummary;
-use crate::host_contracts::{InstallAction, InstallStage};
 use crate::pull_requests::ActiveGitDeliverySummary;
 use crate::session_ops::ActiveCompactionSummary;
 use crate::worktrees::ActiveWorktreeCreationSummary;
@@ -94,21 +93,9 @@ pub struct ActiveMcpToolCallSummary {
     pub tool_name: String,
 }
 
-/// Summary of one active or queued CLI install/upgrade/uninstall task blocking silent desktop exit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export_to = CONTRACTS_FILE)]
-pub struct ActiveInstallerTaskSummary {
-    pub task_id: String,
-    pub target_id: String,
-    pub display_name: String,
-    pub action: InstallAction,
-    pub stage: InstallStage,
-}
-
 /// Snapshot of active turns, pending interactions, active terminal
 /// sessions, in-flight worktree creations, checkpoint restores, local Git writes, remote Git
-/// deliveries, context compactions, in-flight MCP tool calls, and installer tasks queried by
+/// deliveries, context compactions, and in-flight MCP tool calls queried by
 /// the desktop exit and update barriers.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -125,13 +112,12 @@ pub struct RuntimeExitSummary {
     pub active_terminals: Vec<ActiveTerminalSummary>,
     pub active_local_git_writes: Vec<ActiveLocalGitWriteSummary>,
     pub active_mcp_tool_calls: Vec<ActiveMcpToolCallSummary>,
-    pub active_installer_tasks: Vec<ActiveInstallerTaskSummary>,
 }
 
 impl RuntimeExitSummary {
     /// Returns whether any active turn, pending interaction, active terminal,
     /// in-flight worktree creation, checkpoint restore, local Git write, remote Git delivery,
-    /// context compaction, in-flight MCP tool call, or installer task requires exit confirmation.
+    /// context compaction, or in-flight MCP tool call requires exit confirmation.
     /// Idle connected external MCP servers do not trigger confirmation on their own.
     pub fn has_pending_work(&self) -> bool {
         !self.active_turns.is_empty()
@@ -143,7 +129,6 @@ impl RuntimeExitSummary {
             || !self.active_terminals.is_empty()
             || !self.active_local_git_writes.is_empty()
             || !self.active_mcp_tool_calls.is_empty()
-            || !self.active_installer_tasks.is_empty()
     }
 }
 

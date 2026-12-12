@@ -5,7 +5,7 @@
  * instance management (`ProviderSetupPanel` + Custom Local ACP + Native Session Import).
  */
 import type {
-  InstallAction,
+  CliGuidanceAction,
   MarketplaceAgentEntry,
   ProviderInstanceConfig,
 } from "@pamu/contracts";
@@ -25,11 +25,7 @@ import { useWorkspacesQuery } from "@/features/workspaces";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { type MarketplaceView, useNavigationStore } from "@/state";
 import { MarketplaceDetailView } from "./detail";
-import {
-  MarketplaceActionConfirmDialog,
-  type MarketplacePostInstallOutcome,
-  useMarketplaceAction,
-} from "./dialogs";
+import { MarketplaceCommandDialog } from "./dialogs";
 import {
   buildMarketplaceInstanceInput,
   type MarketplaceCardPrimaryAction,
@@ -152,8 +148,10 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusBanner, setStatusBanner] =
     useState<MarketplaceStoreBanner | null>(null);
-  const [postInstallOutcome, setPostInstallOutcome] =
-    useState<MarketplacePostInstallOutcome>(null);
+  const [guidanceDialog, setGuidanceDialog] = useState<{
+    entry: MarketplaceAgentEntry;
+    action: CliGuidanceAction;
+  } | null>(null);
   const [pendingDeleteInstance, setPendingDeleteInstance] =
     useState<ProviderInstanceConfig | null>(null);
 
@@ -174,26 +172,6 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
       workspaceName: target.name,
     };
   }, [activeWorkspaceId, workspaces]);
-
-  const actionController = useMarketplaceAction({
-    refreshAgent: catalog.refreshAgent,
-    addAgentToPamu: catalog.addAgentToPamu,
-    recheckInstance: providers.recheckInstance,
-    setAgentBusy: catalog.setAgentBusy,
-    onPostInstallOutcome: (outcome) => {
-      setPostInstallOutcome(outcome);
-      if (outcome?.kind === "limit_reached") {
-        setStatusBanner({
-          tone: "warning",
-          title: t("marketplace.instanceLimitReachedTitle", {
-            max: outcome.maxInstances,
-          }),
-          description: t("marketplace.instanceLimitReachedDescription"),
-          showManageLink: true,
-        });
-      }
-    },
-  });
 
   const selectedEntry = useMemo(
     () =>
@@ -251,13 +229,12 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
     [catalog.configuredInstances, providers],
   );
 
-  // Opens the pre-execution preview & confirmation dialog for install, upgrade, or uninstall.
+  // Opens the read-only official-channel CLI command guidance dialog for install, upgrade, or uninstall.
   const handleTriggerCliAction = useCallback(
-    (entry: MarketplaceAgentEntry, action: InstallAction) => {
-      setPostInstallOutcome(null);
-      void actionController.openAction(entry, action);
+    (entry: MarketplaceAgentEntry, action: CliGuidanceAction) => {
+      setGuidanceDialog({ entry, action });
     },
-    [actionController],
+    [],
   );
 
   // Dispatches the single primary button on a discovery card to explicit add, manage, or pre-execution confirm.
@@ -316,7 +293,6 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
           onRetry={() => void catalog.refetch()}
           onOpenManage={() => setMarketplaceView("manage")}
           onOpenDetail={(agentId) => {
-            setPostInstallOutcome(null);
             selectMarketplaceAgent(agentId);
           }}
           onCardPrimaryAction={handleCardPrimaryAction}
@@ -333,10 +309,8 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
           busy={
             selectedEntry ? catalog.busyAgentIds.has(selectedEntry.id) : false
           }
-          postInstallOutcome={postInstallOutcome}
           terminalRoot={terminalRoot}
           onBackToStore={() => {
-            setPostInstallOutcome(null);
             setMarketplaceView("store");
           }}
           onOpenManage={(instanceId) =>
@@ -363,29 +337,13 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
         />
       )}
 
-      <MarketplaceActionConfirmDialog
-        open={actionController.state.open}
-        entry={actionController.state.entry}
-        action={actionController.state.action}
-        loadingPreview={actionController.state.loadingPreview}
-        preview={actionController.state.preview}
-        previewError={actionController.state.previewError}
-        submitting={actionController.state.submitting}
-        submitError={actionController.state.submitError}
-        task={actionController.state.task}
-        logLines={actionController.state.logLines}
-        logTruncated={actionController.state.logTruncated}
-        postUpgradeConflict={actionController.state.postUpgradeConflict}
-        onConfirm={() => void actionController.confirmExecution()}
-        onCancelTask={() => void actionController.cancelExecution()}
-        onRefreshAfterWebsite={() => {
-          const targetId = actionController.state.entry?.id;
-          actionController.closeDialog();
-          if (targetId) {
-            void catalog.refreshAgent(targetId);
-          }
-        }}
-        onClose={actionController.closeDialog}
+      <MarketplaceCommandDialog
+        open={guidanceDialog !== null}
+        entry={guidanceDialog?.entry ?? null}
+        action={guidanceDialog?.action ?? "install"}
+        terminalRoot={terminalRoot}
+        onRefreshAgent={(agentId) => void catalog.refreshAgent(agentId)}
+        onClose={() => setGuidanceDialog(null)}
       />
 
       <DeleteProviderInstanceDialog

@@ -86,15 +86,7 @@ function makeEntry(
     latestVersion: "1.2.0",
     binaryPath: null,
     resolvedPath: null,
-    source: "not_installed",
-    recommendedAction: "install",
-    canUninstallAutomatically: false,
-    conflicts: {
-      hasConflict: false,
-      locations: [],
-      truncated: false,
-      shadowedAfterUpgrade: false,
-    },
+    hasCliCommand: true,
     brokenReason: null,
     configuredInstanceIds: [],
     ...overrides,
@@ -115,8 +107,6 @@ function makeSampleCatalog(
       localVersion: "2.1.0",
       latestVersion: "2.1.0",
       binaryPath: "/usr/local/bin/claude",
-      source: "cli_self_update",
-      recommendedAction: "upgrade",
       configuredInstanceIds: ["claude"],
     }),
     makeEntry({
@@ -128,8 +118,6 @@ function makeSampleCatalog(
       localVersion: "0.40.0",
       latestVersion: "0.42.0",
       binaryPath: "/usr/local/bin/codex",
-      source: "npm_global",
-      recommendedAction: "upgrade",
       configuredInstanceIds: ["codex"],
     }),
     makeEntry({
@@ -141,8 +129,6 @@ function makeSampleCatalog(
       localVersion: "1.0.0",
       latestVersion: "1.0.0",
       binaryPath: "/usr/local/bin/agy",
-      source: "cli_self_update",
-      recommendedAction: "upgrade",
       configuredInstanceIds: ["antigravity"],
     }),
     makeEntry({
@@ -153,7 +139,6 @@ function makeSampleCatalog(
       versionState: "not_installed",
       localVersion: null,
       latestVersion: "2.0.0",
-      recommendedAction: "install",
       configuredInstanceIds: ["opencode"],
     }),
     makeEntry({
@@ -165,8 +150,6 @@ function makeSampleCatalog(
       localVersion: null,
       latestVersion: "1.3.0",
       binaryPath: "/usr/local/bin/pi",
-      source: "npm_global",
-      recommendedAction: "upgrade",
       configuredInstanceIds: ["pi"],
     }),
     makeEntry({
@@ -179,8 +162,6 @@ function makeSampleCatalog(
       localVersion: "1.4.0",
       latestVersion: "1.4.0",
       binaryPath: "/usr/local/bin/goose",
-      source: "npm_global",
-      recommendedAction: "upgrade",
       configuredInstanceIds: [],
     }),
     makeEntry({
@@ -193,28 +174,7 @@ function makeSampleCatalog(
       localVersion: null,
       latestVersion: "0.9.0",
       binaryPath: "/usr/local/bin/kimi",
-      source: "uv_tool",
-      recommendedAction: "upgrade",
       brokenReason: "Exited with code 127: missing shared library",
-      conflicts: {
-        hasConflict: true,
-        locations: [
-          {
-            path: "/usr/local/bin/kimi",
-            resolvedPath: "/usr/local/bin/kimi",
-            source: "uv_tool",
-            isPathDefault: true,
-          },
-          {
-            path: "/opt/bin/kimi",
-            resolvedPath: "/opt/bin/kimi",
-            source: "manual_external",
-            isPathDefault: false,
-          },
-        ],
-        truncated: false,
-        shadowedAfterUpgrade: false,
-      },
       configuredInstanceIds: [],
     }),
     makeEntry({
@@ -236,7 +196,7 @@ function makeSampleCatalog(
       versionState: "not_installed",
       localVersion: null,
       latestVersion: "3.0.0",
-      recommendedAction: "website_only",
+      hasCliCommand: false,
       configuredInstanceIds: [],
     }),
   ];
@@ -430,7 +390,6 @@ describe("Marketplace discovery view, filters, version badges, icon fallback, an
     expect(html).toContain("已定位但无法运行");
     expect(html).toContain("未安装");
     expect(html).toContain("Exited with code 127");
-    expect(html).toContain('data-testid="marketplace-conflict-badge-kimi-cli"');
 
     // Allowlisted icon renders <img>, disallowed URL falls back to monogram tile
     expect(html).toContain('data-testid="marketplace-agent-icon-image"');

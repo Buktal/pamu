@@ -93,7 +93,6 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
           activeTerminals: [],
           activeLocalGitWrites: [],
           activeMcpToolCalls: [],
-          activeInstallerTasks: [],
           activeMcpServers: 0,
         }),
       ),
@@ -121,7 +120,6 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     };
 
@@ -176,7 +174,6 @@ describe("safe-exit and updater barrier for in-flight Git deliveries", () => {
       activeTerminals: [],
       activeLocalGitWrites: [],
       activeMcpToolCalls: [],
-      activeInstallerTasks: [],
       activeMcpServers: 0,
     };
 
