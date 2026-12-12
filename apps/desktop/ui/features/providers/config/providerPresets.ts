@@ -1,0 +1,279 @@
+/**
+ * First-class API Key, Base URL, and curated endpoint preset definitions mapped cleanly
+ * onto encrypted per-instance `EnvVarDraftRow` entries for Claude, Codex, OpenCode, and Pi.
+ */
+
+import type { ProviderDriverKind } from "@pamu/contracts";
+import type { EnvVarDraftRow } from "./driverFieldSchema";
+import type { SecretFieldDraft } from "./SecretField";
+
+export interface ProviderApiEndpointPreset {
+  id: string;
+  label: string;
+  apiKeyEnvName: string;
+  baseUrlEnvName: string;
+  baseUrl: string;
+}
+
+export interface DriverApiCredentialBinding {
+  defaultApiKeyEnvName: string;
+  defaultBaseUrlEnvName: string;
+  baseUrlPlaceholder: string;
+  presets: readonly ProviderApiEndpointPreset[];
+}
+
+export const DRIVER_API_CREDENTIAL_BINDINGS: Readonly<
+  Partial<Record<ProviderDriverKind, DriverApiCredentialBinding>>
+> = {
+  claude: {
+    defaultApiKeyEnvName: "ANTHROPIC_API_KEY",
+    defaultBaseUrlEnvName: "ANTHROPIC_BASE_URL",
+    baseUrlPlaceholder: "https://api.anthropic.com",
+    presets: [
+      {
+        id: "anthropic-official",
+        label: "Anthropic Official",
+        apiKeyEnvName: "ANTHROPIC_API_KEY",
+        baseUrlEnvName: "ANTHROPIC_BASE_URL",
+        baseUrl: "",
+      },
+      {
+        id: "claude-openrouter",
+        label: "OpenRouter",
+        apiKeyEnvName: "ANTHROPIC_API_KEY",
+        baseUrlEnvName: "ANTHROPIC_BASE_URL",
+        baseUrl: "https://openrouter.ai/api",
+      },
+      {
+        id: "claude-deepseek",
+        label: "DeepSeek",
+        apiKeyEnvName: "ANTHROPIC_API_KEY",
+        baseUrlEnvName: "ANTHROPIC_BASE_URL",
+        baseUrl: "https://api.deepseek.com/anthropic",
+      },
+      {
+        id: "claude-zhipu",
+        label: "Zhipu GLM",
+        apiKeyEnvName: "ANTHROPIC_API_KEY",
+        baseUrlEnvName: "ANTHROPIC_BASE_URL",
+        baseUrl: "https://open.bigmodel.cn/api/anthropic",
+      },
+      {
+        id: "claude-moonshot",
+        label: "Moonshot Kimi",
+        apiKeyEnvName: "ANTHROPIC_API_KEY",
+        baseUrlEnvName: "ANTHROPIC_BASE_URL",
+        baseUrl: "https://api.moonshot.cn/anthropic",
+      },
+    ],
+  },
+  codex: {
+    defaultApiKeyEnvName: "OPENAI_API_KEY",
+    defaultBaseUrlEnvName: "OPENAI_BASE_URL",
+    baseUrlPlaceholder: "https://api.openai.com/v1",
+    presets: [
+      {
+        id: "openai-official",
+        label: "OpenAI Official",
+        apiKeyEnvName: "OPENAI_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "",
+      },
+      {
+        id: "codex-openrouter",
+        label: "OpenRouter",
+        apiKeyEnvName: "OPENAI_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "https://openrouter.ai/api/v1",
+      },
+      {
+        id: "codex-deepseek",
+        label: "DeepSeek",
+        apiKeyEnvName: "OPENAI_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "https://api.deepseek.com/v1",
+      },
+      {
+        id: "codex-ollama",
+        label: "Ollama (Local)",
+        apiKeyEnvName: "OPENAI_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "http://127.0.0.1:11434/v1",
+      },
+    ],
+  },
+  opencode: {
+    defaultApiKeyEnvName: "OPENAI_API_KEY",
+    defaultBaseUrlEnvName: "OPENAI_BASE_URL",
+    baseUrlPlaceholder: "https://api.openai.com/v1",
+    presets: [
+      {
+        id: "opencode-openrouter",
+        label: "OpenRouter",
+        apiKeyEnvName: "OPENROUTER_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "https://openrouter.ai/api/v1",
+      },
+      {
+        id: "opencode-anthropic",
+        label: "Anthropic",
+        apiKeyEnvName: "ANTHROPIC_API_KEY",
+        baseUrlEnvName: "ANTHROPIC_BASE_URL",
+        baseUrl: "https://api.anthropic.com",
+      },
+      {
+        id: "opencode-openai",
+        label: "OpenAI",
+        apiKeyEnvName: "OPENAI_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "https://api.openai.com/v1",
+      },
+      {
+        id: "opencode-deepseek",
+        label: "DeepSeek",
+        apiKeyEnvName: "DEEPSEEK_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "https://api.deepseek.com/v1",
+      },
+      {
+        id: "opencode-ollama",
+        label: "Ollama (Local)",
+        apiKeyEnvName: "OPENAI_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "http://127.0.0.1:11434/v1",
+      },
+    ],
+  },
+  pi: {
+    defaultApiKeyEnvName: "ANTHROPIC_API_KEY",
+    defaultBaseUrlEnvName: "ANTHROPIC_BASE_URL",
+    baseUrlPlaceholder: "https://api.anthropic.com",
+    presets: [
+      {
+        id: "pi-anthropic",
+        label: "Anthropic",
+        apiKeyEnvName: "ANTHROPIC_API_KEY",
+        baseUrlEnvName: "ANTHROPIC_BASE_URL",
+        baseUrl: "",
+      },
+      {
+        id: "pi-openai",
+        label: "OpenAI",
+        apiKeyEnvName: "OPENAI_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "https://api.openai.com/v1",
+      },
+      {
+        id: "pi-openrouter",
+        label: "OpenRouter",
+        apiKeyEnvName: "OPENROUTER_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "https://openrouter.ai/api/v1",
+      },
+      {
+        id: "pi-deepseek",
+        label: "DeepSeek",
+        apiKeyEnvName: "OPENAI_API_KEY",
+        baseUrlEnvName: "OPENAI_BASE_URL",
+        baseUrl: "https://api.deepseek.com/v1",
+      },
+    ],
+  },
+};
+
+// Reads a non-sensitive environment variable's current string value from form rows.
+export function readPlainEnvVar(
+  rows: readonly EnvVarDraftRow[],
+  envName: string,
+): string {
+  const row = rows.find((item) => item.name.trim() === envName);
+  return row ? row.value : "";
+}
+
+// Projects a sensitive environment variable row onto a `SecretFieldDraft` without echoing stored plaintext.
+export function readSecretEnvVarDraft(
+  rows: readonly EnvVarDraftRow[],
+  envName: string,
+): SecretFieldDraft {
+  const row = rows.find((item) => item.name.trim() === envName);
+  if (!row) {
+    return {
+      hasStoredSecret: false,
+      mode: "keep",
+      inputValue: "",
+    };
+  }
+  return {
+    hasStoredSecret: row.hasStoredSecret,
+    mode: row.secretMode,
+    inputValue: row.value,
+  };
+}
+
+// Upserts or removes a plain environment variable row (such as a Base URL override).
+export function upsertPlainEnvVar(
+  rows: readonly EnvVarDraftRow[],
+  envName: string,
+  rawValue: string,
+): EnvVarDraftRow[] {
+  const trimmed = rawValue.trim();
+  const idx = rows.findIndex((item) => item.name.trim() === envName);
+  if (!trimmed) {
+    return idx >= 0 ? rows.filter((_, i) => i !== idx) : [...rows];
+  }
+  const updated: EnvVarDraftRow = {
+    rowId: idx >= 0 ? (rows[idx]?.rowId ?? `env-${envName}`) : `env-${envName}`,
+    name: envName,
+    sensitive: false,
+    value: rawValue,
+    hasStoredSecret: false,
+    secretMode: "keep",
+  };
+  if (idx >= 0) {
+    return rows.map((row, i) => (i === idx ? updated : row));
+  }
+  return [...rows, updated];
+}
+
+// Upserts a vault-backed sensitive environment variable row (such as an API Key) from `SecretFieldDraft`.
+export function upsertSecretEnvVar(
+  rows: readonly EnvVarDraftRow[],
+  envName: string,
+  secret: SecretFieldDraft,
+): EnvVarDraftRow[] {
+  const idx = rows.findIndex((item) => item.name.trim() === envName);
+  const existing = idx >= 0 ? rows[idx] : undefined;
+
+  if (!existing && secret.mode === "keep" && !secret.hasStoredSecret) {
+    return [...rows];
+  }
+  if (
+    secret.mode === "clear" &&
+    !secret.hasStoredSecret &&
+    existing &&
+    !existing.hasStoredSecret
+  ) {
+    return rows.filter((_, i) => i !== idx);
+  }
+
+  const nextRow: EnvVarDraftRow = {
+    rowId: existing?.rowId ?? `env-secret-${envName}`,
+    name: envName,
+    sensitive: true,
+    value: secret.inputValue,
+    hasStoredSecret: secret.hasStoredSecret,
+    secretMode: secret.mode,
+  };
+  if (idx >= 0) {
+    return rows.map((row, i) => (i === idx ? nextRow : row));
+  }
+  return [...rows, nextRow];
+}
+
+// Applies a curated provider endpoint preset by updating the preset's Base URL env var cleanly.
+export function applyProviderPresetToEnv(
+  rows: readonly EnvVarDraftRow[],
+  preset: ProviderApiEndpointPreset,
+): EnvVarDraftRow[] {
+  return upsertPlainEnvVar(rows, preset.baseUrlEnvName, preset.baseUrl);
+}

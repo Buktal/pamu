@@ -25,6 +25,7 @@ import {
   type ProviderInstanceFormDraft,
   validateEditInstanceDraft,
 } from "./driverFieldSchema";
+import { ProviderApiCredentialsPanel } from "./ProviderApiCredentialsPanel";
 import { ProviderDriverFields } from "./ProviderDriverFields";
 import { ProviderEnvVarsEditor } from "./ProviderEnvVarsEditor";
 import { isInstanceDraftDirty } from "./providerFormModel";
@@ -182,6 +183,16 @@ export function ProviderConfigForm({
         urlInvalid={urlInvalid}
         onDraftChange={onDraftChange}
         onBrowseDirectory={onBrowseDirectory}
+      />
+
+      {/* First-class API Key, Base URL, and endpoint presets synced to encrypted environment rows */}
+      <ProviderApiCredentialsPanel
+        driver={driver}
+        rows={draft.environment}
+        disabled={saving}
+        onChange={(nextEnv) =>
+          onDraftChange((prev) => ({ ...prev, environment: nextEnv }))
+        }
       />
 
       {/* Custom models list */}

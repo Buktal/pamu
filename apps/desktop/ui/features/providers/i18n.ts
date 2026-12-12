@@ -199,6 +199,13 @@ export const providersLocale = defineLocaleBundle({
       configSectionTitle: "专属配置与环境变量",
       configSectionSubtitle:
         "敏感字段仅存入用户数据目录下的独立受限凭据存储，界面绝不回显明文。",
+      apiCredentialsTitle: "API 密钥与自定义端点预设",
+      apiCredentialsDescription:
+        "选择常用官方或兼容端点预设，密钥将加密写入实例凭据库，与下方环境变量自动同步。",
+      apiPresetsLabel: "快速预设",
+      apiKeyFieldLabel: "API Key",
+      baseUrlFieldLabel: "API Base URL",
+      baseUrlFieldHint: "留空使用官方默认端点；可切换兼容代理或本地模型网关。",
       pathLabel: "自定义可执行文件路径",
       pathHint:
         "留空将自动从系统 PATH 与默认安装目录探测；也可直接粘贴或浏览选择文件。",
@@ -478,6 +485,14 @@ export const providersLocale = defineLocaleBundle({
       configSectionTitle: "Configuration & Environment",
       configSectionSubtitle:
         "Sensitive fields are written exclusively to the restricted Instance Secret Store and never echoed back.",
+      apiCredentialsTitle: "API Key & Endpoint Presets",
+      apiCredentialsDescription:
+        "Pick an official or compatible endpoint preset. Keys are stored encrypted in the Instance Secret Store and stay synced with environment variables below.",
+      apiPresetsLabel: "Quick presets",
+      apiKeyFieldLabel: "API Key",
+      baseUrlFieldLabel: "API Base URL",
+      baseUrlFieldHint:
+        "Leave blank for the official default endpoint, or set a compatible gateway / local server URL.",
       pathLabel: "Custom executable path",
       pathHint:
         "Leave blank to auto-detect from PATH and default install folders, or browse for a local binary.",
