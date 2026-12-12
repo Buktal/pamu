@@ -25,6 +25,7 @@ import {
   mergeSlashCommandCandidates,
   normalizeLeadingChineseSlash,
   rankSlashCommandCandidates,
+  shouldNormalizeLeadingChineseSlash,
 } from "@/features/composer/editor/slashCommandHelpers";
 import {
   $createWorkspaceReferenceNode,
@@ -62,6 +63,50 @@ describe("slashCommandHelpers trigger, Chinese normalization, and suppression", 
     ).toBeNull();
     expect(extractPromptStartSlashTrigger("/review", false)).toBeNull();
     expect(extractPromptStartSlashTrigger("/review arg", true)).toBeNull();
+  });
+
+  test("refuses Chinese dunhao normalization during IME composition or on CJK prose", () => {
+    expect(
+      shouldNormalizeLeadingChineseSlash({
+        text: "、",
+        cursorOffset: 1,
+        isAtPromptStart: true,
+        isComposing: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldNormalizeLeadingChineseSlash({
+        text: "、mod",
+        cursorOffset: 4,
+        isAtPromptStart: true,
+        isComposing: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldNormalizeLeadingChineseSlash({
+        text: "、",
+        cursorOffset: 1,
+        isAtPromptStart: true,
+        isComposing: false,
+      }),
+    ).toBe(true);
+    // Pasted or composed CJK prose starting with `、` must not be rewritten into `/`.
+    expect(
+      shouldNormalizeLeadingChineseSlash({
+        text: "、中文内容",
+        cursorOffset: 5,
+        isAtPromptStart: true,
+        isComposing: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldNormalizeLeadingChineseSlash({
+        text: "、",
+        cursorOffset: 1,
+        isAtPromptStart: false,
+        isComposing: false,
+      }),
+    ).toBe(false);
   });
 
   test("suppresses slash popup during programmatic hydration and undo/redo history navigation", () => {

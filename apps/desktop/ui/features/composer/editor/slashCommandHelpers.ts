@@ -67,6 +67,24 @@ const SUPPRESSED_UPDATE_TAGS = new Set<string>([
   "history-merge",
 ]);
 
+const LEADING_CHINESE_SLASH_ONLY_RE = /^、[A-Za-z0-9_:-]*$/;
+
+// Returns true only when outside IME composition and a prompt-start `、` looks like a slash-command trigger.
+export function shouldNormalizeLeadingChineseSlash(params: {
+  text: string;
+  cursorOffset: number;
+  isAtPromptStart: boolean;
+  isComposing: boolean;
+}): boolean {
+  if (params.isComposing || !params.isAtPromptStart) {
+    return false;
+  }
+  if (params.cursorOffset < 1 || !params.text.startsWith("、")) {
+    return false;
+  }
+  return LEADING_CHINESE_SLASH_ONLY_RE.test(params.text);
+}
+
 // Normalizes a leading Chinese dunhao (`、`) at prompt start into an ASCII `/`.
 export function normalizeLeadingChineseSlash(text: string): string {
   if (text.startsWith("、")) {

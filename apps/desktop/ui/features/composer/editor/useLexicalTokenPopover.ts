@@ -43,6 +43,7 @@ export interface UseLexicalTokenPopoverOptions {
     editorState: EditorState;
     previousToken: ActiveComposerTokenSnapshot | null;
     selectionOnly: boolean;
+    isComposing: boolean;
   }) => {
     nextToken: ActiveComposerTokenSnapshot | null;
     handledMutation?: boolean;
@@ -153,11 +154,8 @@ export function useLexicalTokenPopover({
           }
           return;
         }
-        if (
-          shouldFreezeTriggerWhileComposing(
-            composingRef.current || editor.isComposing(),
-          )
-        ) {
+        const isComposing = composingRef.current || editor.isComposing();
+        if (shouldFreezeTriggerWhileComposing(isComposing)) {
           return;
         }
 
@@ -167,6 +165,7 @@ export function useLexicalTokenPopover({
           editorState,
           previousToken: activeTokenRef.current,
           selectionOnly,
+          isComposing,
         });
         if (handledMutation) {
           return;

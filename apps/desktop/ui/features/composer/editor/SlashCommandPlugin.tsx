@@ -32,6 +32,7 @@ import {
   mergeSlashCommandCandidates,
   normalizeLeadingChineseSlash,
   rankSlashCommandCandidates,
+  shouldNormalizeLeadingChineseSlash,
   slashCommandBadgeKey,
 } from "./slashCommandHelpers";
 import {
@@ -107,9 +108,15 @@ export function SlashCommandPlugin({
   const normalizingChineseRef = useRef(false);
   const commitCandidateRef = useRef<(index: number) => void>(() => {});
 
-  // Reads the prompt-start `/` token and normalizes leading Chinese `、` -> `/` when encountered.
+  // Reads the prompt-start `/` token and defers Chinese `、` -> `/` normalization strictly outside IME composition.
   const readNextToken = useCallback(
-    ({ editorState }: { editorState: EditorState }) => {
+    ({
+      editorState,
+      isComposing,
+    }: {
+      editorState: EditorState;
+      isComposing: boolean;
+    }) => {
       let needsChineseSlashNormalization = false;
       let nextToken: ActiveComposerTokenSnapshot | null = null;
       editorState.read(() => {
@@ -119,8 +126,13 @@ export function SlashCommandPlugin({
           return;
         }
         if (
-          current.snapshot.text.startsWith("、") &&
-          !normalizingChineseRef.current
+          !normalizingChineseRef.current &&
+          shouldNormalizeLeadingChineseSlash({
+            text: current.snapshot.text,
+            cursorOffset: current.snapshot.cursorOffset,
+            isAtPromptStart: current.isAtPromptStart,
+            isComposing,
+          })
         ) {
           needsChineseSlashNormalization = true;
         }
@@ -129,21 +141,38 @@ export function SlashCommandPlugin({
 
       if (needsChineseSlashNormalization) {
         normalizingChineseRef.current = true;
-        editor.update(() => {
-          const current = readPromptStartTextSelection();
-          if (
-            !current?.isAtPromptStart ||
-            !current.snapshot.text.startsWith("、")
-          ) {
+        queueMicrotask(() => {
+          if (editor.isComposing()) {
+            normalizingChineseRef.current = false;
             return;
           }
-          const offset = current.snapshot.cursorOffset;
-          current.node.setTextContent(
-            normalizeLeadingChineseSlash(current.snapshot.text),
+          editor.update(
+            () => {
+              const current = readPromptStartTextSelection();
+              if (
+                !current ||
+                !shouldNormalizeLeadingChineseSlash({
+                  text: current.snapshot.text,
+                  cursorOffset: current.snapshot.cursorOffset,
+                  isAtPromptStart: current.isAtPromptStart,
+                  isComposing: false,
+                })
+              ) {
+                return;
+              }
+              const offset = current.snapshot.cursorOffset;
+              current.node.setTextContent(
+                normalizeLeadingChineseSlash(current.snapshot.text),
+              );
+              current.node.select(offset, offset);
+            },
+            {
+              onUpdate: () => {
+                normalizingChineseRef.current = false;
+              },
+            },
           );
-          current.node.select(offset, offset);
         });
-        normalizingChineseRef.current = false;
         return { nextToken: null, handledMutation: true };
       }
 
