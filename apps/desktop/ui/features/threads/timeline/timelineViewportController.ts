@@ -92,11 +92,8 @@ export interface TimelineScrollContext {
 export interface SyncAnchoredTurnParams {
   anchoredTurnId: string | null;
   anchorNonce: number;
-  anchoredRowKind?: "user" | "assistant";
   rows: readonly TimelineRow[];
   frozenCount: number;
-  matches: readonly TimelineSearchMatch[];
-  activeMatchIndex: number;
 }
 
 export interface JumpToSearchMatchParams {
@@ -354,9 +351,6 @@ export class TimelineViewportController {
     const targetRowIndex = resolveAnchoredTimelineRowIndex(
       params.rows,
       params.anchoredTurnId,
-      params.anchoredRowKind,
-      params.matches,
-      params.activeMatchIndex,
     );
     if (targetRowIndex === -1) return;
 

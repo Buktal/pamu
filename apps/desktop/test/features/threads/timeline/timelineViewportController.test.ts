@@ -506,27 +506,24 @@ describe("TimelineViewportController", () => {
       makeTurn("t-2", "Live prompt", "Streaming answer", "running"),
     ]);
     const { frozenRows } = partitionTimelineRows(rows);
-    expect(frozenRows).toHaveLength(2);
+    expect(frozenRows).toHaveLength(1);
 
     controller.syncLayout({
       threadId: "thread-anchor",
       frozenRowKeys: frozenRows.map((row) => row.key),
       totalSize: 1200,
       rowCount: rows.length,
-      tailSignature: "t-2:assistant:16:running",
+      tailSignature: "t-2:16:running",
     });
 
-    // Anchor jump to frozen assistant row (index 1) routes through frozen virtualizer.
+    // Anchor jump to frozen turn row (index 0) routes through frozen virtualizer.
     controller.syncAnchoredTurn({
       anchoredTurnId: "t-1",
       anchorNonce: 1,
-      anchoredRowKind: "assistant",
       rows,
       frozenCount: frozenRows.length,
-      matches: [],
-      activeMatchIndex: -1,
     });
-    expect(fake.frozenScrollCalls).toEqual([{ index: 1, align: "center" }]);
+    expect(fake.frozenScrollCalls).toEqual([{ index: 0, align: "center" }]);
     expect(fake.liveTailScrollCalls).toHaveLength(0);
     expect(controller.getPinnedToBottom()).toBe(false);
     expect(fake.pendingTimerCount).toBe(1);
@@ -535,11 +532,8 @@ describe("TimelineViewportController", () => {
     controller.syncAnchoredTurn({
       anchoredTurnId: "t-1",
       anchorNonce: 1,
-      anchoredRowKind: "assistant",
       rows,
       frozenCount: frozenRows.length,
-      matches: [],
-      activeMatchIndex: -1,
     });
     expect(fake.frozenScrollCalls).toHaveLength(1);
 
@@ -551,14 +545,11 @@ describe("TimelineViewportController", () => {
     controller.syncAnchoredTurn({
       anchoredTurnId: "t-2",
       anchorNonce: 2,
-      anchoredRowKind: "assistant",
       rows,
       frozenCount: frozenRows.length,
-      matches: [],
-      activeMatchIndex: -1,
     });
     expect(fake.liveTailScrollCalls).toEqual([
-      { rowKey: "t-2:assistant", block: "center" },
+      { rowKey: "t-2", block: "center" },
     ]);
     expect(fake.pendingTimerCount).toBe(1);
 
@@ -635,7 +626,7 @@ describe("TimelineViewportController", () => {
     expect(
       memory.isDisclosureExpanded("thread-search", "t-1:group:tool-1"),
     ).toBe(true);
-    expect(fake.frozenScrollCalls).toEqual([{ index: 1, align: "center" }]);
+    expect(fake.frozenScrollCalls).toEqual([{ index: 0, align: "center" }]);
     expect(fake.searchTargetCalls).toHaveLength(0);
 
     // Frame 1 schedules Frame 2 because disclosures changed.
@@ -646,7 +637,7 @@ describe("TimelineViewportController", () => {
     // Frame 2 centers the exact target element and syncs Markdown highlights.
     fake.flushAnimationFrames();
     expect(fake.searchTargetCalls).toEqual([
-      { rowKey: "t-1:assistant", targetId: "text-t-1" },
+      { rowKey: "t-1", targetId: "text-t-1" },
     ]);
     expect(highlightSyncCount).toBe(1);
 
@@ -658,7 +649,7 @@ describe("TimelineViewportController", () => {
       frozenRowKeys: frozenRows.map((row) => row.key),
       totalSize: 3000,
       rowCount: rows.length,
-      tailSignature: "t-2:assistant:15:running",
+      tailSignature: "t-2:15:running",
     });
     expect(fake.scrollTop).toBe(topAfterJump);
 
@@ -668,12 +659,12 @@ describe("TimelineViewportController", () => {
       frozenCount: frozenRows.length,
     });
     expect(fake.liveTailScrollCalls).toEqual([
-      { rowKey: "t-2:assistant", block: "center" },
+      { rowKey: "t-2", block: "center" },
     ]);
     fake.flushAnimationFrames();
     expect(fake.searchTargetCalls).toHaveLength(2);
     expect(fake.searchTargetCalls[1]).toEqual({
-      rowKey: "t-2:assistant",
+      rowKey: "t-2",
       targetId: "text-t-2",
     });
     expect(highlightSyncCount).toBe(2);
@@ -757,7 +748,7 @@ describe("TimelineViewportController", () => {
 
     const target = buildActiveMarkdownFindTarget(rows, matches, 2);
     expect(target).toEqual({
-      rowKey: "t-1:assistant",
+      rowKey: "t-1",
       targetId: "text-t-1",
       occurrenceInTarget: 2,
       totalSourceMatchesInTarget: 3,

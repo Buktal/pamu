@@ -417,7 +417,7 @@ describe("ForkNoticeDivider and AssistantMessageRow rendering", () => {
 
     const rows = buildTimelineRows([syntheticTurn]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.kind).toBe("assistant");
+    expect(rows[0]?.showUserRow).toBe(false);
 
     const htmlZh = await renderInLocale(
       "zh-CN",

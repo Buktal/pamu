@@ -625,13 +625,14 @@ describe("Bounded in-memory rich drafts, hide-not-unmount composer, popover, and
     const matches = findTimelineMatches(rows, "main.rs");
     expect(matches.length).toBeGreaterThan(0);
 
-    const userRow = rows[0];
-    expect(userRow?.kind).toBe("user");
-    if (userRow?.kind === "user") {
+    const turnRow = rows[0];
+    expect(turnRow?.showUserRow).toBe(true);
+    if (turnRow) {
       const userHtml = renderToStaticMarkup(
         createElement(UserMessageRow, {
-          text: userRow.text,
-          references: userRow.references,
+          turnId: turnRow.turnId,
+          text: turnRow.turn.prompt,
+          references: turnRow.turn.references,
           searchQuery: "main.rs",
           matches,
           activeMatchIndex: 0,

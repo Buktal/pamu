@@ -100,7 +100,9 @@ export function useThreadSearch({
       ? matches.findIndex(
           (match) =>
             rows[match.rowIndex]?.turnId === primedSearch.turnId &&
-            rows[match.rowIndex]?.kind === primedSearch.matchKind,
+            (primedSearch.matchKind === "user"
+              ? match.targetKind === "user_prompt"
+              : match.targetKind !== "user_prompt"),
         )
       : -1;
     const matchIdx =

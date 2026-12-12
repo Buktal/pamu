@@ -179,23 +179,19 @@ describe("timeline rows, live tail partitioning, and active turn projection", ()
       runningStandard,
       queuedCompaction,
     ]);
-    // t-1 (user+assistant) + t-2 (user+assistant) + t-3 (assistant only, NO user bubble).
-    expect(rows.map((r) => `${r.turnId}:${r.kind}`)).toEqual([
-      "t-1:user",
-      "t-1:assistant",
-      "t-2:user",
-      "t-2:assistant",
-      "t-3:assistant",
+    // One virtual row per turn; compaction turns hide the user prompt bubble.
+    expect(rows.map((r) => `${r.turnId}:${r.showUserRow}`)).toEqual([
+      "t-1:true",
+      "t-2:true",
+      "t-3:false",
     ]);
 
     const { frozenRows, liveTailRows } = partitionTimelineRows(rows);
-    expect(frozenRows.map((r) => `${r.turnId}:${r.kind}`)).toEqual([
-      "t-1:user",
-      "t-1:assistant",
+    expect(frozenRows.map((r) => r.turnId)).toEqual(["t-1"]);
+    expect(liveTailRows.map((entry) => entry.row.turnId)).toEqual([
+      "t-2",
+      "t-3",
     ]);
-    expect(
-      liveTailRows.map((entry) => `${entry.row.turnId}:${entry.row.kind}`),
-    ).toEqual(["t-2:user", "t-2:assistant", "t-3:assistant"]);
   });
 
   test("separates active standard turn from active or queued compaction turn", () => {

@@ -1,14 +1,9 @@
 /**
- * Projects persisted turns into virtualized user/assistant timeline rows, partitions frozen history
+ * Projects persisted turns into per-turn virtualized timeline rows, partitions frozen history
  * from the active streaming tail, and provides case-insensitive in-thread search across unmounted rows.
  */
 
-import type {
-  Turn,
-  TurnAttachmentMeta,
-  TurnStatus,
-  WorkspaceReference,
-} from "@pamu/contracts";
+import type { Turn, TurnStatus } from "@pamu/contracts";
 import { isTurnStatusActive } from "@/agent/projection";
 import {
   findCaseInsensitiveSpans,
@@ -28,27 +23,16 @@ import {
   toolDisclosureKey,
 } from "../turn/turnWorkModel";
 
-export type TimelineRow =
-  | {
-      key: string;
-      kind: "user";
-      turnId: string;
-      text: string;
-      attachments: readonly TurnAttachmentMeta[];
-      references?: readonly WorkspaceReference[];
-    }
-  | {
-      key: string;
-      kind: "assistant";
-      turnId: string;
-      turn: Turn;
-      hasPendingInteraction: boolean;
-      presentation: TurnWorkPresentation;
-      text: string;
-      status: TurnStatus;
-      error: string | null;
-      canRetry: boolean;
-    };
+export interface TimelineRow {
+  key: string;
+  turnId: string;
+  turn: Turn;
+  showUserRow: boolean;
+  hasPendingInteraction: boolean;
+  presentation: TurnWorkPresentation;
+  status: TurnStatus;
+  canRetry: boolean;
+}
 
 export type TimelineSearchTargetKind =
   | "user_prompt"
@@ -86,6 +70,11 @@ export interface TimelinePartition {
   liveTailRows: LiveTailRowEntry[];
 }
 
+// Returns the stable DOM search target identifier for one turn's user prompt bubble.
+export function userPromptTargetId(turnId: string): string {
+  return `${turnId}:user`;
+}
+
 // Returns whether a turn is a synthetic fork-notice-only record carrying no user prompt or attachments.
 export function isSyntheticForkNoticeTurn(turn: Turn): boolean {
   return (
@@ -97,68 +86,40 @@ export function isSyntheticForkNoticeTurn(turn: Turn): boolean {
   );
 }
 
-// Expands each Turn into stable-keyed timeline rows, omitting user bubbles for compaction and fork-notice-only turns.
+// Projects each Turn into one stable-keyed per-turn virtual row, hiding user bubbles for compaction and fork-notice turns.
 export function buildTimelineRows(
   turns: readonly Turn[],
   pendingInteractionTurnId: string | null = null,
 ): TimelineRow[] {
-  const rows: TimelineRow[] = [];
-  for (const turn of turns) {
+  return turns.map((turn) => {
     const hasPendingInteraction = pendingInteractionTurnId === turn.id;
-    if (turn.kind !== "compaction" && !isSyntheticForkNoticeTurn(turn)) {
-      rows.push({
-        key: `${turn.id}:user`,
-        kind: "user",
-        turnId: turn.id,
-        text: turn.prompt,
-        attachments: turn.attachments ?? [],
-        references: turn.references,
-      });
-    }
-    rows.push({
-      key: `${turn.id}:assistant`,
-      kind: "assistant",
+    return {
+      key: turn.id,
       turnId: turn.id,
       turn,
+      showUserRow:
+        turn.kind !== "compaction" && !isSyntheticForkNoticeTurn(turn),
       hasPendingInteraction,
       presentation: buildTurnWorkPresentation(turn, {
         hasPendingInteraction,
       }),
-      text: turn.response,
       status: turn.status,
-      error: turn.error,
       canRetry: isLatestFailedTurn(turns, turn.id),
-    });
-  }
-  return rows;
+    };
+  });
 }
 
-// Splits frozen historical turns (virtualized) from all active/queued tail turns (normal flow outside virtualizer).
+// Splits frozen historical turns (virtualized) from trailing active/queued turns (normal flow outside virtualizer).
 export function partitionTimelineRows(
   rows: readonly TimelineRow[],
 ): TimelinePartition {
-  let firstActiveAssistantIndex = -1;
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const row = rows[index];
-    if (row?.kind === "assistant" && isTurnStatusActive(row.status)) {
-      firstActiveAssistantIndex = index;
-    } else if (row?.kind === "assistant" && firstActiveAssistantIndex !== -1) {
-      break;
-    }
-  }
-
-  if (firstActiveAssistantIndex === -1) {
-    return { frozenRows: [...rows], liveTailRows: [] };
-  }
-
-  const firstActiveRow = rows[firstActiveAssistantIndex];
-  let splitIndex = firstActiveAssistantIndex;
-  while (
-    splitIndex > 0 &&
-    firstActiveRow &&
-    rows[splitIndex - 1]?.turnId === firstActiveRow.turnId
-  ) {
+  let splitIndex = rows.length;
+  while (splitIndex > 0 && isTurnStatusActive(rows[splitIndex - 1].status)) {
     splitIndex -= 1;
+  }
+
+  if (splitIndex === rows.length) {
+    return { frozenRows: [...rows], liveTailRows: [] };
   }
 
   return {
@@ -288,9 +249,14 @@ export function findTimelineMatches(
       rowKey: row.key,
       needle,
     };
-    if (row.kind === "user") {
-      pushFieldMatches(ctx, row.text, "user_prompt", null, []);
-      continue;
+    if (row.showUserRow) {
+      pushFieldMatches(
+        ctx,
+        row.turn.prompt,
+        "user_prompt",
+        userPromptTargetId(row.turnId),
+        [],
+      );
     }
 
     const { presentation } = row;
@@ -330,38 +296,11 @@ export function stepSearchMatchIndex(
   return (currentIndex + direction + total) % total;
 }
 
-// Resolves the best timeline row index for an anchored turn, preferring active/matching assistant or user rows.
+// Resolves the per-turn virtual row index for an anchored turn ID, or -1 if unloaded.
 export function resolveAnchoredTimelineRowIndex(
   rows: readonly TimelineRow[],
   anchoredTurnId: string,
-  preferredKind?: "user" | "assistant",
-  matches: readonly TimelineSearchMatch[] = [],
-  activeMatchIndex = -1,
 ): number {
-  const activeMatch =
-    activeMatchIndex >= 0 ? matches[activeMatchIndex] : undefined;
-  if (
-    activeMatch &&
-    rows[activeMatch.rowIndex]?.turnId === anchoredTurnId &&
-    (!preferredKind || rows[activeMatch.rowIndex]?.kind === preferredKind)
-  ) {
-    return activeMatch.rowIndex;
-  }
-
-  if (preferredKind) {
-    const preferredIdx = rows.findIndex(
-      (row) => row.turnId === anchoredTurnId && row.kind === preferredKind,
-    );
-    if (preferredIdx !== -1) return preferredIdx;
-  }
-
-  const matchedInTurn = matches.find(
-    (match) => rows[match.rowIndex]?.turnId === anchoredTurnId,
-  );
-  if (matchedInTurn) {
-    return matchedInTurn.rowIndex;
-  }
-
   return rows.findIndex((row) => row.turnId === anchoredTurnId);
 }
 

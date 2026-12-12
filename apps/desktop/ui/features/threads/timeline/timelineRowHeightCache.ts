@@ -4,14 +4,14 @@
  */
 import { setBoundedMapEntry } from "@/lib/utils";
 
-/** Fallback height estimate in pixels before a timeline row is measured in the DOM. */
-export const DEFAULT_ROW_HEIGHT_ESTIMATE_PX = 84;
+/** Fallback height estimate in pixels before a per-turn timeline row is measured in the DOM. */
+export const DEFAULT_ROW_HEIGHT_ESTIMATE_PX = 180;
 
-/** Maximum number of measured row heights retained in memory to bound long-session RAM usage. */
+/** Maximum number of measured per-turn row heights retained in memory to bound long-session RAM usage. */
 export const MAX_ROW_HEIGHT_CACHE_ENTRIES = 4000;
 
 /**
- * Pure LRU cache mapping globally unique timeline row keys (`${turnId}:user|assistant`) to measured pixel heights.
+ * Pure LRU cache mapping globally unique per-turn timeline row keys (`turnId`) to measured pixel heights.
  * Evicts the least recently updated entry when exceeding MAX_ROW_HEIGHT_CACHE_ENTRIES.
  */
 export class TimelineRowHeightCache {

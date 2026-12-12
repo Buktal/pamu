@@ -583,11 +583,6 @@ export function ThreadView({
           historyError={historyError}
           anchoredTurnId={anchoredTurnId}
           anchorNonce={anchorNonce}
-          anchoredRowKind={
-            search.primedSearch?.turnId === anchoredTurnId
-              ? search.primedSearch.matchKind
-              : undefined
-          }
           onClearAnchoredTurn={handleClearAnchoredTurn}
           onLoadOlderHistory={handleLoadOlderHistory}
           onLoadNewerHistory={handleLoadNewerHistory}

@@ -63,7 +63,6 @@ interface ConversationTimelineProps {
   historyError?: string | null;
   anchoredTurnId?: string | null;
   anchorNonce?: number;
-  anchoredRowKind?: "user" | "assistant";
   onClearAnchoredTurn?: () => void;
   onLoadOlderHistory?: () => void;
   onLoadNewerHistory?: () => void;
@@ -74,11 +73,13 @@ interface ConversationTimelineProps {
   forkContext?: ThreadForkContext;
 }
 
-// Summarizes a timeline row's streaming content footprint using the precomputed assistant presentation model.
+// Summarizes one per-turn timeline row's streaming content footprint.
 function computeRowContentLength(row: TimelineRow | undefined): number {
   if (!row) return 0;
-  if (row.kind === "user") return row.text.length;
-  return row.presentation.contentLength;
+  return (
+    (row.showUserRow ? row.turn.prompt.length : 0) +
+    row.presentation.contentLength
+  );
 }
 
 // Collects rendered live-tail row heights so freeze transitions reuse exact measured sizes.
@@ -119,7 +120,6 @@ export function ConversationTimeline({
   historyError = null,
   anchoredTurnId = null,
   anchorNonce = 0,
-  anchoredRowKind,
   onClearAnchoredTurn,
   onLoadOlderHistory,
   onLoadNewerHistory,
@@ -221,7 +221,7 @@ export function ConversationTimeline({
   });
 
   const lastRow = rows[rows.length - 1];
-  const tailSignature = `${lastRow?.key ?? ""}:${computeRowContentLength(lastRow)}:${lastRow?.kind === "assistant" ? lastRow.status : ""}`;
+  const tailSignature = `${lastRow?.key ?? ""}:${computeRowContentLength(lastRow)}:${lastRow?.status ?? ""}`;
 
   // Reconciles thread switch restore, prepend compensation, deferred restore, and streaming follow in one ordered pass.
   useLayoutEffect(() => {
@@ -241,27 +241,15 @@ export function ConversationTimeline({
     totalSize,
   ]);
 
-  // Centers the viewport on an anchor-loaded turn/row and arms highlight auto-dismissal.
+  // Centers the viewport on an anchor-loaded turn and arms highlight auto-dismissal.
   useEffect(() => {
     controller.syncAnchoredTurn({
       anchoredTurnId,
       anchorNonce,
-      anchoredRowKind,
       rows,
       frozenCount: frozenRows.length,
-      matches,
-      activeMatchIndex,
     });
-  }, [
-    activeMatchIndex,
-    anchorNonce,
-    anchoredRowKind,
-    anchoredTurnId,
-    controller,
-    frozenRows.length,
-    matches,
-    rows,
-  ]);
+  }, [anchorNonce, anchoredTurnId, controller, frozenRows.length, rows]);
 
   // Connects viewport width ResizeObserver, upward keyboard unpinning, and unmount work cancellation.
   useEffect(() => {
@@ -328,39 +316,49 @@ export function ConversationTimeline({
     });
   };
 
-  // Renders either a user bubble or an assistant turn row with matched search highlights.
+  // Renders one complete turn (optional user bubble + assistant response) as a single virtualized row.
   const renderTimelineRow = (row: TimelineRow, rowIndex: number) => {
     const rowMatches = matchesByRow.get(rowIndex) ?? [];
-    if (row.kind === "user") {
-      return (
-        <UserMessageRow
-          threadId={threadId}
-          text={row.text}
-          attachments={row.attachments}
-          references={row.references}
-          searchQuery={searchQuery}
-          matches={rowMatches}
-          activeMatchIndex={activeMatchIndex}
-        />
-      );
-    }
+    const userMatches =
+      rowMatches.length > 0
+        ? rowMatches.filter((m) => m.targetKind === "user_prompt")
+        : [];
+    const assistantMatches =
+      rowMatches.length > 0
+        ? rowMatches.filter((m) => m.targetKind !== "user_prompt")
+        : [];
+
     return (
-      <AssistantMessageRow
-        threadId={threadId}
-        turn={row.turn}
-        hasPendingInteraction={row.hasPendingInteraction}
-        presentation={row.presentation}
-        canRetry={row.canRetry}
-        retryDisabled={retryDisabled}
-        onRetryTurn={onRetryTurn}
-        matches={rowMatches}
-        activeMatchIndex={activeMatchIndex}
-        showRowHighlightRing={showMarkdownFallbackRing}
-        checkpointRestoreContext={checkpointRestoreContext}
-        cancellingCompaction={cancellingCompaction}
-        onCancelCompaction={onCancelCompaction}
-        forkContext={forkContext}
-      />
+      <div className="flex flex-col gap-4">
+        {row.showUserRow && (
+          <UserMessageRow
+            threadId={threadId}
+            turnId={row.turnId}
+            text={row.turn.prompt}
+            attachments={row.turn.attachments ?? []}
+            references={row.turn.references}
+            searchQuery={searchQuery}
+            matches={userMatches}
+            activeMatchIndex={activeMatchIndex}
+          />
+        )}
+        <AssistantMessageRow
+          threadId={threadId}
+          turn={row.turn}
+          hasPendingInteraction={row.hasPendingInteraction}
+          presentation={row.presentation}
+          canRetry={row.canRetry}
+          retryDisabled={retryDisabled}
+          onRetryTurn={onRetryTurn}
+          matches={assistantMatches}
+          activeMatchIndex={activeMatchIndex}
+          showRowHighlightRing={showMarkdownFallbackRing}
+          checkpointRestoreContext={checkpointRestoreContext}
+          cancellingCompaction={cancellingCompaction}
+          onCancelCompaction={onCancelCompaction}
+          forkContext={forkContext}
+        />
+      </div>
     );
   };
 

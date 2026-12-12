@@ -70,30 +70,28 @@ function turn(id: string, prompt: string, response: string): Turn {
 }
 
 describe("timelineModel and in-thread search", () => {
-  test("projects 200 and 201 turns into ordered user and assistant rows", () => {
+  test("projects 200 and 201 turns into one per-turn virtual row each", () => {
     const turns = Array.from({ length: 201 }, (_, i) =>
       turn(`t-${i}`, `Ask ${i}`, `Answer ${i}`),
     );
     const rows = buildTimelineRows(turns);
-    expect(rows).toHaveLength(402);
+    expect(rows).toHaveLength(201);
     expect(rows[0]).toMatchObject({
-      key: "t-0:user",
-      kind: "user",
-      text: "Ask 0",
+      key: "t-0",
+      turnId: "t-0",
+      showUserRow: true,
     });
-    expect(rows[1]).toMatchObject({
-      key: "t-0:assistant",
-      kind: "assistant",
-      text: "Answer 0",
+    expect(rows[0]?.turn.prompt).toBe("Ask 0");
+    expect(rows[0]?.turn.response).toBe("Answer 0");
+    expect(rows[200]).toMatchObject({
+      key: "t-200",
+      turnId: "t-200",
+      showUserRow: true,
     });
-    expect(rows[401]).toMatchObject({
-      key: "t-200:assistant",
-      kind: "assistant",
-      text: "Answer 200",
-    });
+    expect(rows[200]?.turn.response).toBe("Answer 200");
   });
 
-  test("finds case-insensitive matches across user and assistant rows and wraps navigation", () => {
+  test("finds case-insensitive matches across user prompt and assistant response within per-turn rows and wraps navigation", () => {
     const rows = buildTimelineRows([
       turn("t-1", "Inspect Claude adapter", "Claude bridge streams deltas"),
       turn("t-2", "Check virtualization", "No hit here"),
@@ -102,10 +100,10 @@ describe("timelineModel and in-thread search", () => {
 
     const matches = findTimelineMatches(rows, "CLAUDE");
     expect(matches).toHaveLength(3);
-    expect(matches.map((m) => m.rowKey)).toEqual([
-      "t-1:user",
-      "t-1:assistant",
-      "t-3:user",
+    expect(matches.map((m) => `${m.rowKey}:${m.targetKind}`)).toEqual([
+      "t-1:user_prompt",
+      "t-1:assistant_text",
+      "t-3:user_prompt",
     ]);
 
     expect(stepSearchMatchIndex(0, 3, 1)).toBe(1);
@@ -114,7 +112,7 @@ describe("timelineModel and in-thread search", () => {
 
     const segments = splitTextByMatches(
       "Inspect Claude adapter",
-      matches.filter((m) => m.rowIndex === 0),
+      matches.filter((m) => m.rowIndex === 0 && m.targetKind === "user_prompt"),
       0,
     );
     expect(segments).toEqual([
@@ -130,7 +128,7 @@ describe("timelineModel and in-thread search", () => {
       turn("t-2", "Second", "Done 2"),
     ]);
     const settled = partitionTimelineRows(completedRows);
-    expect(settled.frozenRows).toHaveLength(4);
+    expect(settled.frozenRows).toHaveLength(2);
     expect(settled.liveTailRows).toHaveLength(0);
 
     const runningTurn: Turn = {
@@ -143,13 +141,9 @@ describe("timelineModel and in-thread search", () => {
       runningTurn,
     ]);
     const partitioned = partitionTimelineRows(streamingRows);
-    expect(partitioned.frozenRows.map((row) => row.key)).toEqual([
-      "t-1:user",
-      "t-1:assistant",
-    ]);
+    expect(partitioned.frozenRows.map((row) => row.key)).toEqual(["t-1"]);
     expect(partitioned.liveTailRows).toEqual([
-      { row: streamingRows[2], rowIndex: 2 },
-      { row: streamingRows[3], rowIndex: 3 },
+      { row: streamingRows[1], rowIndex: 1 },
     ]);
 
     const startingRows = buildTimelineRows([
@@ -163,7 +157,7 @@ describe("timelineModel and in-thread search", () => {
     expect(startingPartition.frozenRows).toHaveLength(0);
     expect(
       startingPartition.liveTailRows.map((entry) => entry.rowIndex),
-    ).toEqual([0, 1]);
+    ).toEqual([0]);
   });
 
   test("indexes tool title, command, error summary, and failure summary while excluding 64 KiB output and recording expandKeys", () => {
@@ -284,7 +278,7 @@ describe("timelineModel and in-thread search", () => {
     const cmdMatches = findTimelineMatches(rows, "needle_cmd");
     expect(cmdMatches).toHaveLength(1);
     expect(cmdMatches[0]).toMatchObject({
-      rowKey: "turn-folded:assistant",
+      rowKey: "turn-folded",
       targetKind: "tool_call",
       targetId: "tool-1",
       expandKeys: ["turn-folded:work-fold", "turn-folded:group:tool-1"],
@@ -311,7 +305,7 @@ describe("timelineModel and in-thread search", () => {
     const mdMatches = findTimelineMatches(rows, "needle_markdown");
     expect(mdMatches).toHaveLength(1);
     expect(mdMatches[0]).toMatchObject({
-      rowKey: "turn-folded:assistant",
+      rowKey: "turn-folded",
       targetKind: "assistant_text",
       targetId: "txt-final",
       expandKeys: [],
@@ -320,7 +314,7 @@ describe("timelineModel and in-thread search", () => {
     const failureMatches = findTimelineMatches(rows, "needle_failure");
     expect(failureMatches).toHaveLength(1);
     expect(failureMatches[0]).toMatchObject({
-      rowKey: "turn-failed:assistant",
+      rowKey: "turn-failed",
       targetKind: "failure_summary",
       targetId: "turn-failed:failure",
       expandKeys: [],
@@ -336,23 +330,14 @@ describe("timelineModel and in-thread search", () => {
     ]);
   });
 
-  test("resolves anchored timeline row preferring assistant or matched search row over always picking user row", () => {
+  test("resolves anchored timeline row index directly by per-turn ID", () => {
     const rows = buildTimelineRows([
       turn("t-1", "Check gateway", "Gateway auth token refreshed"),
       turn("t-2", "Inspect quota", "Quota reached 85%"),
     ]);
-    const matches = findTimelineMatches(rows, "token");
-    expect(matches).toHaveLength(1);
 
-    // Explicit assistant kind targets the assistant row (index 1), not user row (index 0).
-    expect(resolveAnchoredTimelineRowIndex(rows, "t-1", "assistant")).toBe(1);
-    // Search match inside assistant row also resolves directly to row 1 even without preferredKind.
-    expect(
-      resolveAnchoredTimelineRowIndex(rows, "t-1", undefined, matches, 0),
-    ).toBe(1);
-    // Without preferredKind or matches, falls back to the turn's first (user) row.
-    expect(resolveAnchoredTimelineRowIndex(rows, "t-2")).toBe(2);
-    // Missing turn returns -1.
+    expect(resolveAnchoredTimelineRowIndex(rows, "t-1")).toBe(0);
+    expect(resolveAnchoredTimelineRowIndex(rows, "t-2")).toBe(1);
     expect(resolveAnchoredTimelineRowIndex(rows, "t-missing")).toBe(-1);
   });
 
@@ -438,18 +423,17 @@ describe("timelineModel and in-thread search", () => {
       [settledTurn, awaitingTurn],
       "turn-awaiting",
     );
-    const assistantRow = rowsWithPending[3];
-    expect(assistantRow?.kind).toBe("assistant");
-    if (assistantRow?.kind !== "assistant") {
-      throw new Error("expected assistant row");
+    const awaitingRow = rowsWithPending[1];
+    if (!awaitingRow) {
+      throw new Error("expected awaiting turn row");
     }
 
     // Rendered segments split the 2 completed tools into one group and isolate the running tool awaiting approval.
-    expect(assistantRow.presentation.segments.map((s) => s.kind)).toEqual([
+    expect(awaitingRow.presentation.segments.map((s) => s.kind)).toEqual([
       "activity_group",
       "tool_call",
     ]);
-    const renderedGroupId = assistantRow.presentation.segments[0]?.id;
+    const renderedGroupId = awaitingRow.presentation.segments[0]?.id;
     expect(renderedGroupId).toBe("turn-awaiting:group:tool-done-1");
 
     // Search match on completed tool expands the exact rendered group ID.
@@ -473,18 +457,7 @@ describe("timelineModel and in-thread search", () => {
       [settledTurn, { ...awaitingTurn, response: "streaming..." }],
       "turn-awaiting",
     );
-    const prevSettledAssistant = rowsWithPending[1];
-    const nextSettledAssistant = nextRows[1];
-    expect(prevSettledAssistant?.kind).toBe("assistant");
-    expect(nextSettledAssistant?.kind).toBe("assistant");
-    if (
-      prevSettledAssistant?.kind === "assistant" &&
-      nextSettledAssistant?.kind === "assistant"
-    ) {
-      expect(nextSettledAssistant.presentation).toBe(
-        prevSettledAssistant.presentation,
-      );
-    }
+    expect(nextRows[0]?.presentation).toBe(rowsWithPending[0]?.presentation);
   });
 });
 

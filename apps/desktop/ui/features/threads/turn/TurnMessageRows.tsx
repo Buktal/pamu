@@ -30,6 +30,7 @@ import {
   resolveSearchTargetHighlight,
   splitTextByMatches,
   type TimelineSearchMatch,
+  userPromptTargetId,
 } from "../timeline/timelineModel";
 import {
   CompactionDivider,
@@ -82,6 +83,7 @@ function HighlightedText({
 
 interface UserMessageRowProps {
   threadId?: string;
+  turnId?: string;
   text: string;
   attachments?: readonly TurnAttachmentMeta[];
   references?: readonly WorkspaceReference[];
@@ -112,6 +114,7 @@ function buildReferenceLabelMatches(
 // Renders one right-aligned user prompt bubble with attachment thumbnails/chips, workspace reference chips, and Mod+F highlights.
 export function UserMessageRow({
   threadId = "",
+  turnId,
   text,
   attachments = [],
   references,
@@ -120,7 +123,10 @@ export function UserMessageRow({
   activeMatchIndex,
 }: UserMessageRowProps) {
   return (
-    <div className="flex justify-end">
+    <div
+      className="flex justify-end"
+      data-search-target-id={turnId ? userPromptTargetId(turnId) : undefined}
+    >
       <div className="max-w-2xl rounded-2xl bg-message-user px-4 py-2.5 text-ui-reading whitespace-pre-wrap break-words text-message-user-foreground">
         {attachments.length > 0 && (
           <TurnAttachmentsList threadId={threadId} attachments={attachments} />

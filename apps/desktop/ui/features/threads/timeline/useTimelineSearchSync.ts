@@ -87,7 +87,7 @@ export function buildActiveMarkdownFindTarget(
 
   let sourceText: string | null = null;
   const row = rows[activeMatch.rowIndex];
-  if (row?.kind === "assistant" && activeMatch.targetId) {
+  if (row && activeMatch.targetId) {
     sourceText =
       (row.presentation.workFold
         ? findAssistantTextSegment(
