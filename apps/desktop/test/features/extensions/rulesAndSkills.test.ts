@@ -8,6 +8,7 @@ import type { Workspace, WorkspaceExtensionsSnapshot } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import type { ShellTransport } from "@/agent/transport";
 import {
   filterRulesAndSkills,
   openWorkspaceExtensionFile,
@@ -232,12 +233,9 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     expect(filtered.skills.map((s) => s.name)).toEqual(["tdd"]);
   });
   test("opens workspace rules and skills through the external application boundary", async () => {
-    const requested: Array<{
-      workspaceId: string;
-      relativePath?: string | null;
-      worktreePath?: string | null;
-      line?: number | null;
-    }> = [];
+    const requested: Array<
+      Parameters<ShellTransport["openInExternalEditor"]>[0]
+    > = [];
     installTestTransports({
       shell: {
         openInExternalEditor: async (params) => {

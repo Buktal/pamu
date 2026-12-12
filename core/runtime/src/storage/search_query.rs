@@ -384,7 +384,12 @@ impl Store {
         let mut stmt = self.connection.prepare_cached(&sql)?;
         let mut candidates: Vec<CandidateDocRow> = stmt
             .query_map(
-                params![match_expr, workspace_id, fetch_limit, i64::from(include_archived)],
+                params![
+                    match_expr,
+                    workspace_id,
+                    fetch_limit,
+                    i64::from(include_archived)
+                ],
                 read_candidate_doc_row,
             )?
             .collect::<Result<_, _>>()?;
@@ -445,16 +450,17 @@ impl Store {
             .query_map(
                 params![workspace_id, fetch_limit, i64::from(include_archived)],
                 |row| {
-                Ok(ActiveTitleRow {
-                    rowid: row.get("rowid")?,
-                    thread_id: row.get("thread_id")?,
-                    workspace_id: row.get("workspace_id")?,
-                    workspace_name: row.get("workspace_name")?,
-                    workspace_path: row.get("workspace_path")?,
-                    thread_title: row.get("thread_title")?,
-                    thread_updated_at: row.get("thread_updated_at")?,
-                })
-            })?
+                    Ok(ActiveTitleRow {
+                        rowid: row.get("rowid")?,
+                        thread_id: row.get("thread_id")?,
+                        workspace_id: row.get("workspace_id")?,
+                        workspace_name: row.get("workspace_name")?,
+                        workspace_path: row.get("workspace_path")?,
+                        thread_title: row.get("thread_title")?,
+                        thread_updated_at: row.get("thread_updated_at")?,
+                    })
+                },
+            )?
             .collect::<Result<_, _>>()?;
         drop(stmt);
 

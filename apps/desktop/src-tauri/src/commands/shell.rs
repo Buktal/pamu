@@ -348,29 +348,28 @@ pub(super) fn resolve_allowlisted_user_extension_path(
     let expected_file_name = std::path::Path::new(rel)
         .file_name()
         .ok_or("无效的用户全局扩展文件路径")?;
-    let allowed_root = if pamu_agent_runtime::extensions::USER_GLOBAL_RULE_RELATIVE_PATHS
-        .contains(&rel)
-    {
-        let mut parent = home_dir.to_path_buf();
-        if let Some(dir) = std::path::Path::new(rel).parent() {
-            parent.push(dir);
-        }
-        parent
-    } else if let Some(root_prefix) =
-        pamu_agent_runtime::extensions::USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS
-            .iter()
-            .find(|prefix| {
-                rel.strip_prefix(**prefix)
-                    .is_some_and(|rest| rest.starts_with('/'))
-            })
-    {
-        if expected_file_name != std::ffi::OsStr::new("SKILL.md") {
-            return Err("仅允许打开技能目录下的 SKILL.md 文件");
-        }
-        home_dir.join(root_prefix)
-    } else {
-        return Err("仅允许打开已白名单授权的用户全局规则或技能文件");
-    };
+    let allowed_root =
+        if pamu_agent_runtime::extensions::USER_GLOBAL_RULE_RELATIVE_PATHS.contains(&rel) {
+            let mut parent = home_dir.to_path_buf();
+            if let Some(dir) = std::path::Path::new(rel).parent() {
+                parent.push(dir);
+            }
+            parent
+        } else if let Some(root_prefix) =
+            pamu_agent_runtime::extensions::USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS
+                .iter()
+                .find(|prefix| {
+                    rel.strip_prefix(**prefix)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+        {
+            if expected_file_name != std::ffi::OsStr::new("SKILL.md") {
+                return Err("仅允许打开技能目录下的 SKILL.md 文件");
+            }
+            home_dir.join(root_prefix)
+        } else {
+            return Err("仅允许打开已白名单授权的用户全局规则或技能文件");
+        };
 
     let candidate = home_dir.join(rel);
     let candidate_meta =

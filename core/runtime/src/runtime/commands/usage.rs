@@ -604,7 +604,9 @@ impl super::super::state::RuntimeInner {
                         return;
                     }
                     entry.trailing_scheduled = true;
-                    Some(QUOTA_PUSH_MIN_INTERVAL.saturating_sub(now.duration_since(entry.last_sent)))
+                    Some(
+                        QUOTA_PUSH_MIN_INTERVAL.saturating_sub(now.duration_since(entry.last_sent)),
+                    )
                 }
                 _ => {
                     throttle.insert(
