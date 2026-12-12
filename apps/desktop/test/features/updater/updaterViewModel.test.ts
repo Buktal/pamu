@@ -12,7 +12,7 @@ import {
   deriveAboutUpdateViewModel,
   deriveUpdateDialogViewModel,
   isManualDownloadOnly,
-} from "@/features/updater/updaterViewModel";
+} from "@/features/settings/updater/updaterViewModel";
 
 // Builds a baseline DesktopUpdateState fixture for updater view-model tests.
 function makeState(

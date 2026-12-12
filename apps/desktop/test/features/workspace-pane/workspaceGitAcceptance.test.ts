@@ -27,32 +27,32 @@ import {
   resolveCodeViewTokenizeMaxLength,
   resolveDiffWorkerPoolSize,
 } from "@/components/code-view/codeViewModel";
-import { classifyGitDiffView } from "@/features/git/gitModel";
-import { isGitWorkflowAvailable } from "@/features/git/workflow/gitWorkflowModel";
-import {
-  createGitWorkflowStore,
-  type GitWorkflowTransport,
-} from "@/features/git/workflow/gitWorkflowStore";
-import {
-  createWorkspaceGitStore,
-  type WorkspaceGitTransport,
-} from "@/features/git/workspaceGitStore";
-import { createWorkspaceWriteLeaseStore } from "@/features/git/writeLeaseStore";
 import {
   classifyWorkspaceFilePreview,
   formatFileByteSize,
-} from "@/features/workspace-pane/file-preview/filePreviewModel";
+} from "@/features/workspace/file-preview/filePreviewModel";
 import {
   createWorkspaceFilePreviewStore,
   getExecutionRootFilePreviewSlice,
-} from "@/features/workspace-pane/file-preview/filePreviewStore";
+} from "@/features/workspace/file-preview/filePreviewStore";
 import {
   applyDirectoryListing,
   createEmptyFileTreeState,
   getWatchedExpandedDirs,
   MAX_WATCHED_EXPANDED_DIRS,
   revealPathInTreeState,
-} from "@/features/workspace-pane/file-tree/fileTreeModel";
+} from "@/features/workspace/file-tree/fileTreeModel";
+import { classifyGitDiffView } from "@/features/workspace/git/gitModel";
+import {
+  createWorkspaceGitStore,
+  type WorkspaceGitTransport,
+} from "@/features/workspace/git/workspaceGitStore";
+import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
+import { isGitWorkflowAvailable } from "@/features/workspace/git-workflow/gitWorkflowModel";
+import {
+  createGitWorkflowStore,
+  type GitWorkflowTransport,
+} from "@/features/workspace/git-workflow/gitWorkflowStore";
 import {
   buildExecutionRootKey,
   createExecutionRootTarget,
@@ -723,7 +723,7 @@ describe("Cross-Layer Workspace Files & Git Scenario Regressions", () => {
 
 function loadedPreview(
   tab:
-    | import("@/features/workspace-pane/file-preview/filePreviewStore").WorkspaceFilePreviewTab
+    | import("@/features/workspace/file-preview/filePreviewStore").WorkspaceFilePreviewTab
     | undefined,
 ): WorkspaceFilePreview | null {
   return tab?.status.kind === "ready" ? tab.status.preview : null;
@@ -731,7 +731,7 @@ function loadedPreview(
 
 function previewError(
   tab:
-    | import("@/features/workspace-pane/file-preview/filePreviewStore").WorkspaceFilePreviewTab
+    | import("@/features/workspace/file-preview/filePreviewStore").WorkspaceFilePreviewTab
     | undefined,
 ): string | null {
   return tab?.status.kind === "error" ? tab.status.error : null;

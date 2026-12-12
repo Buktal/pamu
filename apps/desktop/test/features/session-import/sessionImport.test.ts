@@ -24,12 +24,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { MarketplaceManageView } from "@/features/marketplace";
 import {
   DEFAULT_DRIVER_CAPABILITIES,
   PROVIDER_DRIVER_CATALOG,
   type ProviderInstanceState,
 } from "@/features/providers";
+import { MarketplaceManageView } from "@/features/providers/marketplace";
 import {
   buildBatchImportItems,
   createSessionImportDialogStore,
@@ -43,7 +43,7 @@ import {
   openNativeSessionImportDialog,
   type SessionImportDialogDeps,
   useSessionImportDialogStore,
-} from "@/features/session-import";
+} from "@/features/providers/session-import";
 import { Sidebar } from "@/features/shell/sidebar/Sidebar";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
 import i18n from "@/i18n";

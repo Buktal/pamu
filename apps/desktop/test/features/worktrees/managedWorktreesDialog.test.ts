@@ -22,7 +22,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
 import { WorkspaceSidebarGroup } from "@/features/shell/sidebar/WorkspaceSidebarGroup";
-import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import {
   createManagedWorktreesDialogStore,
   dispatchOpenManageWorktrees,
@@ -31,7 +31,7 @@ import {
   OPEN_MANAGE_WORKTREES_EVENT,
   RemoveWorktreeConfirmDialogBody,
   START_THREAD_IN_WORKTREE_EVENT,
-} from "@/features/worktrees/manage";
+} from "@/features/workspace/worktree-manage";
 import i18n from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { resetAppStateForTests } from "../../support/resetAppState";

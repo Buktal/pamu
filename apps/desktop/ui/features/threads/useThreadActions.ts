@@ -32,7 +32,7 @@ import { threadProjectionStore } from "@/agent/projection";
 import {
   type ComposerEditorHandle,
   parseCompactSlashCommand,
-} from "@/features/composer";
+} from "@/features/threads/composer";
 import { extractErrorMessage } from "@/i18n";
 import { useDraftStore } from "@/state";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";

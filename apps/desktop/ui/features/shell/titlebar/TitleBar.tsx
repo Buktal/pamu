@@ -25,9 +25,9 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { WindowControls } from "@/components/WindowControls";
+import { UpdateStatusButton } from "@/features/settings/updater";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
-import { UpdateStatusButton } from "@/features/updater";
-import { TitleBarWorkspaceBadge } from "@/features/worktrees/creation";
+import { TitleBarWorkspaceBadge } from "@/features/workspace/worktree-creation";
 import { normalizeWorktreePath } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";

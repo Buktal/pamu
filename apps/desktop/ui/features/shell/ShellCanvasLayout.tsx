@@ -16,10 +16,9 @@ import {
   ExternalMcpSection,
   RulesAndSkillsSection,
 } from "@/features/extensions";
-import type { useWorkspaceGitSync } from "@/features/git";
-import { MarketplacePage } from "@/features/marketplace";
 import { OnboardingView } from "@/features/providers";
-import { openNativeSessionImportDialog } from "@/features/session-import";
+import { MarketplacePage } from "@/features/providers/marketplace";
+import { openNativeSessionImportDialog } from "@/features/providers/session-import";
 import { SettingsView } from "@/features/settings";
 import {
   MAX_TERMINAL_DRAWER_SIZE,
@@ -29,15 +28,16 @@ import {
 import { ThreadExportMenu } from "@/features/threads";
 import { UsageStatsSection } from "@/features/usage";
 import {
-  WorkspaceChangesPane,
-  WorkspaceFilesPane,
-  WorkspaceSidePane,
-} from "@/features/workspace-pane";
-import {
   deleteArchivedWorkspaceThreads,
   deleteWorkspaceThread,
   restoreWorkspaceThread,
-} from "@/features/workspaces";
+} from "@/features/workspace";
+import type { useWorkspaceGitSync } from "@/features/workspace/git";
+import {
+  WorkspaceChangesPane,
+  WorkspaceFilesPane,
+  WorkspaceSidePane,
+} from "@/features/workspace/pane";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import {
   type ShellView,

@@ -30,6 +30,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { countPendingExitBarrierItems } from "@/features/settings/storage/storageUtils";
+import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
+import { WorkspaceChangesToolbar } from "@/features/workspace/changes/WorkspaceChangesToolbar";
 import {
   ComposerGitChangesPillTrigger,
   ComposerGitChangesPopoverBody,
@@ -40,7 +43,7 @@ import {
   type OpenPullRequestDialogDetail,
   shouldShowComposerGitPill,
   workspaceGitStore,
-} from "@/features/git";
+} from "@/features/workspace/git";
 import {
   GitPullRequestDialogBody,
   getExecutionRootPullRequestSlice,
@@ -48,10 +51,7 @@ import {
   navigateToPullRequestLinkedThread,
   PullRequestStatusPopoverBody,
   pullRequestStore,
-} from "@/features/pull-requests";
-import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
-import { countPendingExitBarrierItems } from "@/features/storage/storageUtils";
-import { WorkspaceChangesToolbar } from "@/features/workspace-pane/changes/WorkspaceChangesToolbar";
+} from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import {

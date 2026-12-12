@@ -17,6 +17,12 @@ import React, {
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { AboutSettingsSection } from "@/features/settings/AboutSettingsSection";
+import { UpdaterErrorBanner } from "@/features/settings/updater/UpdaterErrorBanner";
+import { UpdateStatusDialog } from "@/features/settings/updater/UpdateStatusDialog";
+import {
+  createInitialUpdateState,
+  useUpdaterStore,
+} from "@/features/settings/updater/updaterStore";
 import {
   buildCurrentBugReportUrl,
   openBugReport,
@@ -29,12 +35,6 @@ import { PAMU_BUG_REPORT_BASE_URL } from "@/features/shell/diagnostics/feedbackL
 import { AboutDialog } from "@/features/shell/titlebar/AboutDialog";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
-import { UpdaterErrorBanner } from "@/features/updater/UpdaterErrorBanner";
-import { UpdateStatusDialog } from "@/features/updater/UpdateStatusDialog";
-import {
-  createInitialUpdateState,
-  useUpdaterStore,
-} from "@/features/updater/updaterStore";
 import i18n from "@/i18n";
 import { useDialogStore, useSettingsStore } from "@/state";
 import {

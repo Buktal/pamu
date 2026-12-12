@@ -10,7 +10,7 @@ import { AlertCircle, Ban, ChevronRight, Clock, Minimize2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MarkdownContent } from "@/components/markdown";
 import { Spinner } from "@/components/ui/spinner";
-import { formatCompactTokenCount } from "@/features/composer";
+import { formatCompactTokenCount } from "@/features/threads/composer";
 import type { TranslationKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { useThreadDisclosure } from "../threadViewMemory";

@@ -7,7 +7,7 @@ import {
   matchesExecutionRootEvent,
   normalizeExecutionRootPathKey,
   resolveThreadExecutionPath,
-} from "@/features/workspaces";
+} from "@/features/workspace";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {

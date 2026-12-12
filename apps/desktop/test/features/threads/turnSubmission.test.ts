@@ -9,7 +9,7 @@ import type { TurnAttachmentMeta, WorkspaceReference } from "@pamu/contracts";
 import {
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
-} from "@/features/composer/attachments/composerAttachmentStore";
+} from "@/features/threads/composer-attachments/composerAttachmentStore";
 import {
   handoffFailedHomeSubmission,
   submitComposerTurn,

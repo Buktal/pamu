@@ -17,7 +17,7 @@ import { Dialog } from "@/components/ui/dialog";
 import {
   GitPullRequestDialogBody,
   type GitPullRequestDialogBodyProps,
-} from "@/features/pull-requests";
+} from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 
 const NOOP = () => {};

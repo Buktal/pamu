@@ -16,7 +16,7 @@ import type {
   ManagedWorktreeInfo,
   ManagedWorktreeListResult,
 } from "@pamu/contracts";
-import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
 import {
   buildThreadWorktreeStrategy,
   consumePendingStartInWorktree,
@@ -25,14 +25,14 @@ import {
   OPEN_MANAGE_WORKTREES_EVENT,
   START_THREAD_IN_WORKTREE_EVENT,
   subscribeStartThreadInWorktree,
-} from "@/features/worktrees/creation";
+} from "@/features/workspace/worktree-creation";
 import {
   dispatchStartThreadInWorktree as dispatchStartFromManageDialog,
   OPEN_MANAGE_WORKTREES_EVENT as MANAGE_OPEN_EVENT,
   START_THREAD_IN_WORKTREE_EVENT as MANAGE_START_EVENT,
   subscribeOpenManageWorktrees,
   useManagedWorktreesDialogStore,
-} from "@/features/worktrees/manage";
+} from "@/features/workspace/worktree-manage";
 import { isBlockingModalOpen, useNavigationStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { installTestTransports } from "../../support/transportHarness";

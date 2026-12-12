@@ -24,7 +24,7 @@ import {
   parseCheckpointError,
   requiresConflictOverwriteConfirmation,
   toggleRestoreFileSelection,
-} from "@/features/checkpoints/checkpointRestoreModel";
+} from "@/features/threads/checkpoints/checkpointRestoreModel";
 import i18n from "@/i18n";
 
 // Builds a minimal CheckpointRestorePreviewFile fixture for restore model tests.

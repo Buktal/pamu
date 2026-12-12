@@ -21,6 +21,17 @@ import type {
   Turn,
   WorkspaceReference,
 } from "@pamu/contracts";
+import { getDefaultDriverCapabilities } from "@/features/providers/status/providerCapabilitiesModel";
+import { ComposerActionMenuBody } from "@/features/threads/composer/ComposerActionMenu";
+import {
+  MUTATING_PERMISSION_SPECS,
+  READ_ONLY_PERMISSION_SPEC,
+} from "@/features/threads/composer/permissionModes";
+import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
+import {
+  fitComposerToolbar,
+  measureComposerToolbarOverflow,
+} from "@/features/threads/composer/useComposerToolbarFit";
 import {
   type ComposerAttachmentItem,
   evaluateAttachmentSubmissionGuard,
@@ -29,12 +40,11 @@ import {
   MAX_TURN_ATTACHMENTS_TOTAL_BYTES,
   OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES,
   shouldConvertPastedTextToAttachment,
-} from "@/features/composer/attachments/attachmentModel";
+} from "@/features/threads/composer-attachments/attachmentModel";
 import {
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
-} from "@/features/composer/attachments/composerAttachmentStore";
-import { ComposerActionMenuBody } from "@/features/composer/ComposerActionMenu";
+} from "@/features/threads/composer-attachments/composerAttachmentStore";
 import {
   $applyWorkspaceReferenceIssues,
   $collectWorkspaceReferenceNodes,
@@ -46,17 +56,7 @@ import {
   normalizeLeadingChineseSlash,
   validateReferencesBeforeSubmit,
   WorkspaceReferenceNode,
-} from "@/features/composer/editor";
-import {
-  MUTATING_PERMISSION_SPECS,
-  READ_ONLY_PERMISSION_SPEC,
-} from "@/features/composer/permissionModes";
-import { QueuedTurnBanner } from "@/features/composer/QueuedTurnBanner";
-import {
-  fitComposerToolbar,
-  measureComposerToolbarOverflow,
-} from "@/features/composer/useComposerToolbarFit";
-import { getDefaultDriverCapabilities } from "@/features/providers/status/providerCapabilitiesModel";
+} from "@/features/threads/composer-editor";
 import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnSubmission";
 import {
   dispatchIdempotentTurn,

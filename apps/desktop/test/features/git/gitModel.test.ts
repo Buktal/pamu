@@ -23,7 +23,7 @@ import {
   isWriteLeaseBusyError,
   projectGitStatusByPath,
   splitChangePath,
-} from "@/features/git/gitModel";
+} from "@/features/workspace/git/gitModel";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 // Creates a minimal GitChangeEntry fixture for unit tests.

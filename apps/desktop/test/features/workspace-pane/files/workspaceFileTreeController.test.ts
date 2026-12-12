@@ -14,7 +14,7 @@ import type {
 import {
   createWorkspaceFileTreeController,
   type WorkspaceFileTreeTransport,
-} from "@/features/workspace-pane/file-tree/workspaceFileTreeController";
+} from "@/features/workspace/file-tree/workspaceFileTreeController";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 
 // Builds a main-directory execution root descriptor for workspace file tree tests.

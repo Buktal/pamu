@@ -37,7 +37,7 @@ import {
   formatReleaseDate,
   UpdaterErrorBanner,
   useUpdaterStore,
-} from "@/features/updater";
+} from "@/features/settings/updater";
 import {
   openBugReport,
   PAMU_PRIVACY_DOC_URL,

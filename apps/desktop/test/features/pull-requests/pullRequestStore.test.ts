@@ -20,7 +20,7 @@ import {
   isPullRequestDialogOpen,
   type PullRequestStoreTransport,
   pullRequestStore,
-} from "@/features/pull-requests";
+} from "@/features/workspace/pull-requests";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
 

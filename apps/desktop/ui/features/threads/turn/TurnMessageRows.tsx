@@ -20,8 +20,8 @@ import { Spinner } from "@/components/ui/spinner";
 import {
   type CheckpointRestoreContext,
   TurnCheckpointCard,
-} from "@/features/checkpoints";
-import { TurnAttachmentsList } from "@/features/composer";
+} from "@/features/threads/checkpoints";
+import { TurnAttachmentsList } from "@/features/threads/composer";
 import { cn } from "@/lib/utils";
 import { ForkDestinationMenu, type ThreadForkContext } from "../fork";
 import { interruptedReasonKey } from "../submission/recoveryModel";

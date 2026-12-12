@@ -23,15 +23,15 @@ import {
   DEFAULT_DESKTOP_SETTINGS,
   getInstanceExecutablePath,
 } from "@/agent/shell";
-import { FullAccessConfirmDialog } from "@/features/composer/FullAccessConfirmDialog";
-import { PermissionModeSelector } from "@/features/composer/PermissionModeSelector";
+import { FullAccessConfirmDialog } from "@/features/threads/composer/FullAccessConfirmDialog";
+import { PermissionModeSelector } from "@/features/threads/composer/PermissionModeSelector";
 import {
   getNextPermissionMode,
   MUTATING_PERMISSION_SPECS,
   READ_ONLY_PERMISSION_SPEC,
   resolveProviderSeedPermissionMode,
-} from "@/features/composer/permissionModes";
-import { QueuedTurnBanner } from "@/features/composer/QueuedTurnBanner";
+} from "@/features/threads/composer/permissionModes";
+import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
 import {
   installTestTransports,
   resetTestTransports,

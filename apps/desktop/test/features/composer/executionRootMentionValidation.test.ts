@@ -4,8 +4,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { WorkspaceReference } from "@pamu/contracts";
-import { routeComposerDrop } from "@/features/composer/composerDropRouter";
-import { validateReferencesBeforeSubmit } from "@/features/composer/editor/validateReferencesBeforeSubmit";
+import { routeComposerDrop } from "@/features/threads/composer/composerDropRouter";
+import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
 import { submitComposerTurn } from "@/features/threads/submission/turnSubmission";
 import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
 

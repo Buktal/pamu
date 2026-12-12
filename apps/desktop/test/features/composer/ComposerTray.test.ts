@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
-import { ComposerTray } from "@/features/composer/ComposerTray";
+import { ComposerTray } from "@/features/threads/composer/ComposerTray";
 
 describe("ComposerTray", () => {
   test("renders drop overlay, notices, dismissible error row, editor, and unified toolbar standalone", () => {

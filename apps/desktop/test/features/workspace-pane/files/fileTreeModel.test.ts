@@ -29,7 +29,7 @@ import {
   resolveTreeKeyAction,
   revealPathInTreeState,
   toggleExpandedDirectorySet,
-} from "@/features/workspace-pane/file-tree/fileTreeModel";
+} from "@/features/workspace/file-tree/fileTreeModel";
 
 describe("fileTreeModel", () => {
   test("computes ordered ancestor directories from workspace root to parent", () => {

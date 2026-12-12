@@ -30,7 +30,7 @@ import {
 } from "@/features/threads/fork";
 import { buildTimelineRows } from "@/features/threads/timeline/timelineModel";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
-import { THREADS_QUERY_KEY } from "@/features/workspaces";
+import { THREADS_QUERY_KEY } from "@/features/workspace";
 import i18n from "@/i18n";
 import {
   appToast,

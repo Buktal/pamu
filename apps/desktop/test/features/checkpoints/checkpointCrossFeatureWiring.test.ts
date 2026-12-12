@@ -37,10 +37,10 @@ import {
   createCheckpointRestoreDialogStore,
   openCheckpointRestoreDialog,
   TurnCheckpointCard,
-} from "@/features/checkpoints";
-import { createWorkspaceGitStore } from "@/features/git/workspaceGitStore";
-import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace-pane";
-import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
+} from "@/features/threads/checkpoints";
+import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
+import { createWorkspaceGitStore } from "@/features/workspace/git/workspaceGitStore";
+import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace/pane";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { isBlockingModalOpen } from "@/state";

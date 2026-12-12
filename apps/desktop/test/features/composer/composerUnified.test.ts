@@ -18,25 +18,25 @@ import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type { Thread, WorkspaceReference } from "@pamu/contracts";
 import {
-  HOME_ATTACHMENT_SCOPE,
-  useComposerAttachmentStore,
-} from "@/features/composer/attachments/composerAttachmentStore";
-import {
   ComposerActionMenu,
   ComposerActionMenuBody,
-} from "@/features/composer/ComposerActionMenu";
-import { ComposerToolbar } from "@/features/composer/ComposerToolbar";
+} from "@/features/threads/composer/ComposerActionMenu";
+import { ComposerToolbar } from "@/features/threads/composer/ComposerToolbar";
+import {
+  HOME_ATTACHMENT_SCOPE,
+  useComposerAttachmentStore,
+} from "@/features/threads/composer-attachments/composerAttachmentStore";
 import {
   insertMentionTriggerInEditor,
   insertSlashTriggerInEditor,
-} from "@/features/composer/editor/ComposerEditor";
-import { SlashCommandNode } from "@/features/composer/editor/SlashCommandNode";
-import { createPromptStartSlashSnapshot } from "@/features/composer/editor/slashCommandHelpers";
-import { extractActiveMentionTrigger } from "@/features/composer/editor/tokenTriggers";
+} from "@/features/threads/composer-editor/ComposerEditor";
+import { SlashCommandNode } from "@/features/threads/composer-editor/SlashCommandNode";
+import { createPromptStartSlashSnapshot } from "@/features/threads/composer-editor/slashCommandHelpers";
+import { extractActiveMentionTrigger } from "@/features/threads/composer-editor/tokenTriggers";
 import {
   $createWorkspaceReferenceNode,
   WorkspaceReferenceNode,
-} from "@/features/composer/editor/WorkspaceReferenceNode";
+} from "@/features/threads/composer-editor/WorkspaceReferenceNode";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnSubmission";
 import {

@@ -21,7 +21,7 @@ import {
   type GitPushDialogBodyProps,
   type GitPushFailureState,
   resolvePushFailureCopyKeys,
-} from "@/features/git";
+} from "@/features/workspace/git";
 import i18n from "@/i18n";
 
 const NOOP = () => {};

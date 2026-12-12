@@ -30,11 +30,11 @@ import {
   ComposerTray,
   type ComposerTrayAttachments,
   ContextUsageButton,
-} from "@/features/composer";
+} from "@/features/threads/composer";
 import {
   SwitchStrip,
   type ThreadProviderSwitchBinding,
-} from "@/features/provider-switch";
+} from "@/features/threads/provider-switch";
 import { cn } from "@/lib/utils";
 import type { ThreadActivityState } from "./submission/threadActivityModel";
 import { ThreadExportMenu } from "./ThreadExportMenu";

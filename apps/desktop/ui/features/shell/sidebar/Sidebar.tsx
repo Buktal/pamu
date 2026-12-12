@@ -35,7 +35,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useProviderInstances } from "@/features/providers";
-import { openNativeSessionImportDialog } from "@/features/session-import";
+import { openNativeSessionImportDialog } from "@/features/providers/session-import";
 import {
   evaluateSidebarThreadForkAvailability,
   executeForkThread,
@@ -55,8 +55,8 @@ import {
   useArchivedThreadsQuery,
   useThreadsQuery,
   useWorkspacesQuery,
-} from "@/features/workspaces";
-import { openManagedWorktreesDialog } from "@/features/worktrees/manage";
+} from "@/features/workspace";
+import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useDialogStore, useNavigationStore, useSettingsStore } from "@/state";

@@ -9,7 +9,7 @@ import {
   formatFileByteSize,
   sanitizePreviewErrorMessage,
   splitBreadcrumbSegments,
-} from "@/features/workspace-pane/file-preview/filePreviewModel";
+} from "@/features/workspace/file-preview/filePreviewModel";
 
 const EIGHT_MIB = 8 * 1024 * 1024;
 const BASE_TEXT_META = {};

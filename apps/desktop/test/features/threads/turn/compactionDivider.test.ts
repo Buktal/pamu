@@ -15,7 +15,7 @@ import {
   hasActiveCompaction,
 } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueuedTurnBanner } from "@/features/composer/QueuedTurnBanner";
+import { QueuedTurnBanner } from "@/features/threads/composer/QueuedTurnBanner";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import {
   buildTimelineRows,

@@ -17,12 +17,12 @@ import { threadProjectionStore } from "@/agent/projection";
 import {
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
-} from "@/features/composer/attachments/composerAttachmentStore";
+} from "@/features/threads/composer-attachments/composerAttachmentStore";
 import type {
   ComposerEditorHandle,
   ComposerRichDraftPayload,
-} from "@/features/composer/editor/ComposerEditor";
-import { validateReferencesBeforeSubmit } from "@/features/composer/editor/validateReferencesBeforeSubmit";
+} from "@/features/threads/composer-editor/ComposerEditor";
+import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
 import { extractErrorMessage } from "@/i18n";
 import { useDraftStore, useSettingsStore } from "@/state";
 import type { ThreadRecoveryBannerModel } from "./recoveryModel";

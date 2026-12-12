@@ -17,7 +17,7 @@ import {
   ComposerGitChangesPillTrigger,
   ComposerGitChangesPopoverBody,
   hasMatchingBranchUpstream,
-} from "@/features/git";
+} from "@/features/workspace/git";
 import i18n from "@/i18n";
 
 const NOOP = () => {};

@@ -18,11 +18,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { CheckpointRestoreDialogBody } from "@/features/checkpoints/CheckpointRestoreDialog";
+import { CheckpointRestoreDialogBody } from "@/features/threads/checkpoints/CheckpointRestoreDialog";
 import {
   buildInlineDiffCacheKey,
   checkpointRestoreDialogStore,
-} from "@/features/checkpoints/checkpointRestoreDialogStore";
+} from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 import i18n from "@/i18n";
 import { isBlockingModalOpen } from "@/state";
 

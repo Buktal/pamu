@@ -20,7 +20,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   CheckpointDiffDialogBody,
   fetchTurnCheckpointDiff,
-} from "@/features/checkpoints";
+} from "@/features/threads/checkpoints";
 import i18n from "@/i18n";
 import {
   installTestTransports,

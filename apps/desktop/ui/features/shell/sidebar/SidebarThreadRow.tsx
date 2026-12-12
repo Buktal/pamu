@@ -43,8 +43,8 @@ import type { ForkAvailability } from "@/features/threads";
 import {
   formatRelativeTime,
   validateThreadTitleInput,
-} from "@/features/workspaces";
-import { SidebarWorktreeIndicator } from "@/features/worktrees/creation";
+} from "@/features/workspace";
+import { SidebarWorktreeIndicator } from "@/features/workspace/worktree-creation";
 import { providerDisplayLabel } from "@/lib/providerLabel";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";

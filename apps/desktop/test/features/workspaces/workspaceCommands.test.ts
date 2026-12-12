@@ -8,7 +8,7 @@ import "@/i18n";
 import type { Thread, Workspace } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
 import { threadSubmitRegistry } from "@/features/threads";
-import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview/filePreviewStore";
+import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   archiveWorkspaceThread,
@@ -22,7 +22,7 @@ import {
   THREADS_QUERY_KEY,
   useWorkspaceCommandStore,
   WORKSPACES_QUERY_KEY,
-} from "@/features/workspaces/workspaceCommands";
+} from "@/features/workspace/workspaceCommands";
 import {
   getToastSnapshot,
   useDraftStore,

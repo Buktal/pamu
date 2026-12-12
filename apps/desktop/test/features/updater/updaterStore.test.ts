@@ -9,8 +9,8 @@ import {
   formatDownloadProgressSummary,
   resolveExternalDownloadUrl,
   shouldShowTitleBarUpdatePill,
-} from "@/features/updater/updaterFormat";
-import { useUpdaterStore } from "@/features/updater/updaterStore";
+} from "@/features/settings/updater/updaterFormat";
+import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import { useLifecycleStore } from "@/state";
 import {
   createEventChannel,

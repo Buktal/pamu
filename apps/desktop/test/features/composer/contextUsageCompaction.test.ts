@@ -13,8 +13,8 @@ import {
   deriveContextUsageRingModel,
   formatCompactTokenCount,
   parseCompactSlashCommand,
-} from "@/features/composer";
-import { mergeSlashCommandCandidates } from "@/features/composer/editor/slashCommandHelpers";
+} from "@/features/threads/composer";
+import { mergeSlashCommandCandidates } from "@/features/threads/composer-editor/slashCommandHelpers";
 import i18n from "@/i18n";
 
 const LOCAL_DESCRIPTIONS = {

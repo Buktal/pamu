@@ -11,29 +11,29 @@ import type {
 import { type MutableRefObject, type RefObject, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  type ComposerEditorHandle,
-  type ComposerRichDraftPayload,
-  HOME_ATTACHMENT_SCOPE,
-  toTurnAttachmentMetas,
-  useComposerAttachmentStore,
-} from "@/features/composer";
-import { validateReferencesBeforeSubmit } from "@/features/composer/editor/validateReferencesBeforeSubmit";
-import {
   handoffFailedHomeSubmission,
   readComposerSubmissionSnapshot,
   submitComposerTurn,
   type TurnSubmitGuard,
 } from "@/features/threads";
 import {
+  type ComposerEditorHandle,
+  type ComposerRichDraftPayload,
+  HOME_ATTACHMENT_SCOPE,
+  toTurnAttachmentMetas,
+  useComposerAttachmentStore,
+} from "@/features/threads/composer";
+import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
+import {
   createWorkspaceThread,
   openWorkspaceWithPicker,
   refreshWorkspaces,
-} from "@/features/workspaces";
+} from "@/features/workspace";
 import {
   type HomeWorktreeSelection,
   type StartNewWorktreeCreationRequest,
   validateWorktreeCustomBranchName,
-} from "@/features/worktrees/creation";
+} from "@/features/workspace/worktree-creation";
 import { useDraftStore } from "@/state";
 
 export interface UseHomeSubmissionParams {

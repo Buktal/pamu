@@ -9,10 +9,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
+import { countPendingExitBarrierItems } from "@/features/settings/storage/storageUtils";
+import { UpdateStatusDialogBody } from "@/features/settings/updater/UpdateStatusDialog";
+import { createInitialUpdateState } from "@/features/settings/updater/updaterStore";
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
-import { countPendingExitBarrierItems } from "@/features/storage/storageUtils";
-import { UpdateStatusDialogBody } from "@/features/updater/UpdateStatusDialog";
-import { createInitialUpdateState } from "@/features/updater/updaterStore";
 import i18n from "@/i18n";
 import { createExitSummary } from "../../support/runtimeFixtures";
 

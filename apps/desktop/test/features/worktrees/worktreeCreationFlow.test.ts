@@ -18,7 +18,7 @@ import {
   executeNewWorktreeThreadLaunch,
   rebuildMissingThreadWorktree,
   requestCancelWorktreeCreation,
-} from "@/features/worktrees/creation/worktreeCreationFlow";
+} from "@/features/workspace/worktree-creation/worktreeCreationFlow";
 import i18n from "@/i18n";
 import { useDraftStore, useNavigationStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";

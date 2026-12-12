@@ -11,7 +11,7 @@ import { I18nextProvider } from "react-i18next";
 import {
   ContextUsagePopoverBody,
   deriveContextUsageRingModel,
-} from "@/features/composer";
+} from "@/features/threads/composer";
 import {
   findLatestRecoverableTurnFailure,
   TurnFailureRecoveryBanner,

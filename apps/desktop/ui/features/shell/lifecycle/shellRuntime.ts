@@ -10,15 +10,15 @@ import { useEffect, useRef } from "react";
 import { threadProjectionStore } from "@/agent/projection";
 import { requestAppExit, subscribeMenuActions } from "@/agent/shell";
 import { notifyMainWindowReady } from "@/agent/startup";
+import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   type TerminalExecutionRootRef,
   useTerminalStore,
 } from "@/features/terminal/terminalStore";
-import { useUpdaterStore } from "@/features/updater/updaterStore";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   THREADS_QUERY_KEY,
-} from "@/features/workspaces";
+} from "@/features/workspace";
 import { applyLanguagePreference } from "@/i18n";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {

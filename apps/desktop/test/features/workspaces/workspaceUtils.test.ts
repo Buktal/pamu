@@ -14,7 +14,7 @@ import {
   sortWorkspaceThreads,
   truncatePathMiddle,
   validateThreadTitleInput,
-} from "@/features/workspaces/workspaceUtils";
+} from "@/features/workspace/workspaceUtils";
 
 const WS_PAMU: Workspace = {
   id: "ws-pamu",

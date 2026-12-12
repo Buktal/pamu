@@ -4,8 +4,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { WorkspaceDirectoryListing } from "@pamu/contracts";
-import { createFileTreeRevealStore } from "@/features/workspace-pane/file-tree/fileTreeRevealStore";
-import { createWorkspaceFileTreeController } from "@/features/workspace-pane/file-tree/workspaceFileTreeController";
+import { createFileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
+import { createWorkspaceFileTreeController } from "@/features/workspace/file-tree/workspaceFileTreeController";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 describe("ExecutionRoot file tree & external directory sync isolation", () => {

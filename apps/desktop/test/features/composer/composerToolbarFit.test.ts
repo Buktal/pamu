@@ -10,7 +10,7 @@ import {
   COMPOSER_COLLAPSE_PRIORITIES,
   fitComposerToolbar,
   measureComposerToolbarOverflow,
-} from "@/features/composer/useComposerToolbarFit";
+} from "@/features/threads/composer/useComposerToolbarFit";
 
 interface MockControlNode {
   dataset: Record<string, string | undefined>;

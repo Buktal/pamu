@@ -24,15 +24,15 @@ import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import {
   HomeWorktreePickerPanel,
   HomeWorktreeToggle,
-} from "@/features/worktrees/creation/HomeWorktreeControls";
-import { MissingWorktreeBanner } from "@/features/worktrees/creation/MissingWorktreeBanner";
-import { WorktreeCreationStage } from "@/features/worktrees/creation/WorktreeCreationStage";
+} from "@/features/workspace/worktree-creation/HomeWorktreeControls";
+import { MissingWorktreeBanner } from "@/features/workspace/worktree-creation/MissingWorktreeBanner";
+import { WorktreeCreationStage } from "@/features/workspace/worktree-creation/WorktreeCreationStage";
 import {
   SidebarWorktreeIndicator,
   TitleBarWorkspaceBadge,
   WorktreeHoverCardBody,
   WorktreeInfoPopoverBody,
-} from "@/features/worktrees/creation/WorktreeInfoPopover";
+} from "@/features/workspace/worktree-creation/WorktreeInfoPopover";
 import i18n from "@/i18n";
 
 const NOOP = () => {};

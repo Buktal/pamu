@@ -11,12 +11,12 @@ import type {
   GitDiffScope,
   GitStatusSnapshot,
 } from "@pamu/contracts";
-import { MAX_CACHED_GIT_DIFFS } from "@/features/git/gitModel";
+import { MAX_CACHED_GIT_DIFFS } from "@/features/workspace/git/gitModel";
 import {
   createWorkspaceGitStore,
   type WorkspaceGitTransport,
-} from "@/features/git/workspaceGitStore";
-import { createWorkspaceWriteLeaseStore } from "@/features/git/writeLeaseStore";
+} from "@/features/workspace/git/workspaceGitStore";
+import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import {
   createCommandFailure,

@@ -16,8 +16,6 @@ import type {
 } from "@pamu/contracts";
 import { createThread } from "@/agent/client";
 import { createDefaultBuiltinInstances } from "@/agent/shell";
-import { ComposerToolbar } from "@/features/composer/ComposerToolbar";
-import { buildProviderCatalogQueryKey } from "@/features/composer/catalog/useProviderCatalog";
 import { OnboardingView } from "@/features/providers/OnboardingView";
 import {
   buildInstanceProviderSettings,
@@ -29,6 +27,8 @@ import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/provide
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
 import { HomeProviderSwitcher } from "@/features/shell/home/HomeProviderSwitcher";
+import { ComposerToolbar } from "@/features/threads/composer/ComposerToolbar";
+import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import { resetAppStateForTests } from "../../support/resetAppState";

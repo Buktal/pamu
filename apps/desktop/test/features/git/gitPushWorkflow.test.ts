@@ -15,17 +15,17 @@ import type {
   GitStatusSnapshot,
 } from "@pamu/contracts";
 import {
+  createWorkspaceGitStore,
+  type WorkspaceGitTransport,
+} from "@/features/workspace/git/workspaceGitStore";
+import {
   formatPushFailureDetails,
   shouldShowComposerGitPill,
-} from "@/features/git/workflow/gitPushModel";
+} from "@/features/workspace/git-workflow/gitPushModel";
 import {
   createGitWorkflowStore,
   type GitWorkflowTransport,
-} from "@/features/git/workflow/gitWorkflowStore";
-import {
-  createWorkspaceGitStore,
-  type WorkspaceGitTransport,
-} from "@/features/git/workspaceGitStore";
+} from "@/features/workspace/git-workflow/gitWorkflowStore";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import {

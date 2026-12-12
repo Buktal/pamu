@@ -19,7 +19,7 @@ import {
   navigateToPullRequestLinkedThread,
   PullRequestStatusPopoverBody,
   type PullRequestStatusPopoverBodyProps,
-} from "@/features/pull-requests";
+} from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 import { useNavigationStore } from "@/state";
 

@@ -6,13 +6,13 @@
 
 import { describe, expect, test } from "bun:test";
 import type { GitChangedEvent, GitStatusSnapshot } from "@pamu/contracts";
-import { MAX_CACHED_GIT_DIFFS } from "@/features/git/gitModel";
-import { createWorkspaceGitSyncController } from "@/features/git/useWorkspaceGitSync";
+import { MAX_CACHED_GIT_DIFFS } from "@/features/workspace/git/gitModel";
+import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWorkspaceGitSync";
 import {
   createWorkspaceGitStore,
   type WorkspaceGitTransport,
-} from "@/features/git/workspaceGitStore";
-import { createWorkspaceWriteLeaseStore } from "@/features/git/writeLeaseStore";
+} from "@/features/workspace/git/workspaceGitStore";
+import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 // Builds a minimal Git status snapshot fixture for sync controller tests.

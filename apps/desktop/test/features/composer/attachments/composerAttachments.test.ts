@@ -18,7 +18,8 @@ import {
   subscribeDragDrop,
   type WindowDragDropEvent,
 } from "@/agent/shell";
-import { AttachmentStrip } from "@/features/composer/attachments/AttachmentStrip";
+import { getDefaultDriverCapabilities } from "@/features/providers/status/providerCapabilitiesModel";
+import { AttachmentStrip } from "@/features/threads/composer-attachments/AttachmentStrip";
 import {
   type ComposerAttachmentItem,
   evaluateAttachmentSubmissionGuard,
@@ -29,14 +30,13 @@ import {
   shouldConvertPastedTextToAttachment,
   sortComposerAttachments,
   toTurnAttachmentMetas,
-} from "@/features/composer/attachments/attachmentModel";
-import { ComposerDropOverlay } from "@/features/composer/attachments/ComposerDropOverlay";
+} from "@/features/threads/composer-attachments/attachmentModel";
+import { ComposerDropOverlay } from "@/features/threads/composer-attachments/ComposerDropOverlay";
 import {
   getActiveStagingScopeCount,
   HOME_ATTACHMENT_SCOPE,
   useComposerAttachmentStore,
-} from "@/features/composer/attachments/composerAttachmentStore";
-import { getDefaultDriverCapabilities } from "@/features/providers/status/providerCapabilitiesModel";
+} from "@/features/threads/composer-attachments/composerAttachmentStore";
 import { UserMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
 import {

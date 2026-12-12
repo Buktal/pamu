@@ -10,10 +10,10 @@ import type { GitStatusSnapshot } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Dialog } from "@/components/ui/dialog";
-import { GitBranchSwitchAssistDialogBody } from "@/features/git/workflow/GitBranchSwitchAssistDialog";
-import { GitCommitDialogBody } from "@/features/git/workflow/GitCommitDialog";
-import { GitCreateBranchDialogBody } from "@/features/git/workflow/GitCreateBranchDialog";
-import type { GitSwitchAssistContext } from "@/features/git/workflow/gitWorkflowModel";
+import { GitBranchSwitchAssistDialogBody } from "@/features/workspace/git-workflow/GitBranchSwitchAssistDialog";
+import { GitCommitDialogBody } from "@/features/workspace/git-workflow/GitCommitDialog";
+import { GitCreateBranchDialogBody } from "@/features/workspace/git-workflow/GitCreateBranchDialog";
+import type { GitSwitchAssistContext } from "@/features/workspace/git-workflow/gitWorkflowModel";
 import i18n from "@/i18n";
 
 const NOOP = () => {};

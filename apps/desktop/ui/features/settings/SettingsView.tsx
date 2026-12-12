@@ -36,7 +36,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { DataStorageSection } from "@/features/storage";
+import { DataStorageSection } from "@/features/settings/storage";
 import type { TranslationKey } from "@/i18n";
 import { APP_SHORTCUTS, formatShortcutKeys } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";

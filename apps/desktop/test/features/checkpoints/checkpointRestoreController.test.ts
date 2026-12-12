@@ -19,7 +19,7 @@ import { CommandFailure } from "@/agent/errors";
 import {
   buildInlineDiffCacheKey,
   createCheckpointRestoreDialogStore,
-} from "@/features/checkpoints/checkpointRestoreDialogStore";
+} from "@/features/threads/checkpoints/checkpointRestoreDialogStore";
 
 // Builds a minimal TurnCheckpointSummary fixture for controller tests.
 function makeCheckpoint() {

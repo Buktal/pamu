@@ -11,10 +11,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { UpdateStatusButtonView } from "@/features/updater/UpdateStatusButton";
-import { UpdateStatusDialogBody } from "@/features/updater/UpdateStatusDialog";
-import { extractUpdateDialogReleaseNotes } from "@/features/updater/updaterFormat";
-import type { PendingUpdateInstallConfirmation } from "@/features/updater/updaterStore";
+import { UpdateStatusButtonView } from "@/features/settings/updater/UpdateStatusButton";
+import { UpdateStatusDialogBody } from "@/features/settings/updater/UpdateStatusDialog";
+import { extractUpdateDialogReleaseNotes } from "@/features/settings/updater/updaterFormat";
+import type { PendingUpdateInstallConfirmation } from "@/features/settings/updater/updaterStore";
 import i18n from "@/i18n";
 
 // Builds a baseline DesktopUpdateState snapshot for deterministic UI view tests.

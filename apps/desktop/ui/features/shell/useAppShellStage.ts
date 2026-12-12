@@ -7,21 +7,21 @@
 import type { Thread, Workspace } from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useThreadProjection } from "@/agent/projection";
-import { useWorkspaceGitSync } from "@/features/git";
 import {
   isInitialOnboardingProbing,
   shouldShowFirstLaunchOnboarding,
   useProviderInstances,
 } from "@/features/providers";
 import { useTerminalStore } from "@/features/terminal";
-import { useWorkspaceFileExternalSync } from "@/features/workspace-pane";
 import {
   useActiveThread,
   useActiveWorkspaceSync,
   useArchivedThreadsQuery,
   useThreadsQuery,
   useWorkspacesQuery,
-} from "@/features/workspaces";
+} from "@/features/workspace";
+import { useWorkspaceGitSync } from "@/features/workspace/git";
+import { useWorkspaceFileExternalSync } from "@/features/workspace/pane";
 import { deriveExecutionRootContext } from "@/lib/executionRoot";
 import {
   computeShellPaneVisibility,

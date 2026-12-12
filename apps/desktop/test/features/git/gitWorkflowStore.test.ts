@@ -14,13 +14,13 @@ import type {
   GitStatusSnapshot,
 } from "@pamu/contracts";
 import {
-  createGitWorkflowStore,
-  type GitWorkflowTransport,
-} from "@/features/git/workflow/gitWorkflowStore";
-import {
   createWorkspaceGitStore,
   type WorkspaceGitTransport,
-} from "@/features/git/workspaceGitStore";
+} from "@/features/workspace/git/workspaceGitStore";
+import {
+  createGitWorkflowStore,
+  type GitWorkflowTransport,
+} from "@/features/workspace/git-workflow/gitWorkflowStore";
 import {
   buildExecutionRootKey,
   createExecutionRootTarget,

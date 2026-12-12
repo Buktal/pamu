@@ -9,10 +9,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
-  extractActiveComposerTrigger,
-  extractActiveSkillTrigger,
-} from "@/features/composer/editor/tokenTriggers";
-import {
   filterRulesAndSkills,
   formatInsertedSkillToken,
   openWorkspaceExtensionFile,
@@ -21,6 +17,10 @@ import {
   summarizeDiagnostics,
 } from "@/features/extensions";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
+import {
+  extractActiveComposerTrigger,
+  extractActiveSkillTrigger,
+} from "@/features/threads/composer-editor/tokenTriggers";
 import i18n from "@/i18n";
 import { getToastSnapshot, useLayoutStore, useNavigationStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";

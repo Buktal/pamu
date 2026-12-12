@@ -15,12 +15,12 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type { Thread, WorkspaceReference } from "@pamu/contracts";
-import { ComposerTokenPopover } from "@/features/composer/editor/ComposerTokenPopover";
+import { ComposerTokenPopover } from "@/features/threads/composer-editor/ComposerTokenPopover";
 import {
   buildInvalidReferenceIssueMap,
   buildWorkspaceReferenceMarkdown,
   workspaceReferenceIssueMessageKey,
-} from "@/features/composer/editor/referenceMarkdown";
+} from "@/features/threads/composer-editor/referenceMarkdown";
 import {
   createActiveTokenSnapshot,
   extractActiveMentionTrigger,
@@ -31,8 +31,8 @@ import {
   resolveDroppedWorkspacePaths,
   shouldFreezeTriggerWhileComposing,
   shouldSubmitComposerEnter,
-} from "@/features/composer/editor/tokenTriggers";
-import { validateReferencesBeforeSubmit } from "@/features/composer/editor/validateReferencesBeforeSubmit";
+} from "@/features/threads/composer-editor/tokenTriggers";
+import { validateReferencesBeforeSubmit } from "@/features/threads/composer-editor/validateReferencesBeforeSubmit";
 import {
   $applyWorkspaceReferenceIssues,
   $collectWorkspaceReferenceNodes,
@@ -40,7 +40,7 @@ import {
   $createWorkspaceReferenceNode,
   $getComposerPromptMarkdown,
   WorkspaceReferenceNode,
-} from "@/features/composer/editor/WorkspaceReferenceNode";
+} from "@/features/threads/composer-editor/WorkspaceReferenceNode";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import {

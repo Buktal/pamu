@@ -12,14 +12,6 @@ import { isDesktopHost } from "@/agent/shell";
 import { BrandWatermark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  type ComposerEditorHandle,
-  type ComposerRichDraftPayload,
-  ComposerTray,
-  HOME_ATTACHMENT_SCOPE,
-  resolveProviderSeedExecutionSettings,
-  useComposerAttachments,
-} from "@/features/composer";
 import { ComposerExtensionsButton } from "@/features/extensions";
 import {
   buildInstanceProviderSettings,
@@ -31,6 +23,14 @@ import {
   handoffFailedHomeSubmission,
   TurnSubmitGuard,
 } from "@/features/threads";
+import {
+  type ComposerEditorHandle,
+  type ComposerRichDraftPayload,
+  ComposerTray,
+  HOME_ATTACHMENT_SCOPE,
+  resolveProviderSeedExecutionSettings,
+  useComposerAttachments,
+} from "@/features/threads/composer";
 
 import {
   openWorkspaceWithPicker,
@@ -38,11 +38,11 @@ import {
   useActiveWorkspace,
   useWorkspaceCommandBusy,
   useWorkspacesQuery,
-} from "@/features/workspaces";
+} from "@/features/workspace";
 import {
   useHomeWorktreeState,
   WorktreeCreationStage,
-} from "@/features/worktrees/creation";
+} from "@/features/workspace/worktree-creation";
 import type { TranslationKey } from "@/i18n";
 import { useNavigationStore, useSettingsStore } from "@/state";
 import { HomeHeaderControls } from "./HomeHeaderControls";

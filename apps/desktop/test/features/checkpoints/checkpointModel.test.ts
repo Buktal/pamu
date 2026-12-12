@@ -11,7 +11,7 @@ import {
   type TurnCheckpointSummary,
   type TurnStatus,
 } from "@pamu/contracts";
-import { createCheckpointRestoreDialogStore } from "@/features/checkpoints";
+import { createCheckpointRestoreDialogStore } from "@/features/threads/checkpoints";
 import {
   classifyCheckpointDiff,
   getCheckpointFileKindBadge,
@@ -19,7 +19,7 @@ import {
   resolveCheckpointRestoreAvailability,
   resolveCheckpointStatusBadge,
   splitCheckpointPath,
-} from "@/features/checkpoints/checkpointModel";
+} from "@/features/threads/checkpoints/checkpointModel";
 import i18n from "@/i18n";
 
 // Builds a minimal TurnCheckpointSummary fixture for model tests.

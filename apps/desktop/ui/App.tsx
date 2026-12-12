@@ -11,14 +11,6 @@ import { useTranslation } from "react-i18next";
 import { AppToaster } from "@/components/AppToaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ComposerExtensionsButton } from "@/features/extensions";
-import {
-  ComposerGitChangesPill,
-  GitBranchSwitcher,
-  shouldShowComposerGitPill,
-  useGitWorkflowStore,
-  useWorkspaceGitStore,
-  useWriteLeaseBusy,
-} from "@/features/git";
 import { SettingsSidebar } from "@/features/settings";
 import {
   HomeView,
@@ -34,11 +26,19 @@ import { ThreadExportMenu, ThreadView } from "@/features/threads";
 import {
   relocateWorkspaceWithPicker,
   restoreWorkspaceThread,
-} from "@/features/workspaces";
+} from "@/features/workspace";
+import {
+  ComposerGitChangesPill,
+  GitBranchSwitcher,
+  shouldShowComposerGitPill,
+  useGitWorkflowStore,
+  useWorkspaceGitStore,
+  useWriteLeaseBusy,
+} from "@/features/workspace/git";
 import {
   MissingWorktreeBanner,
   rebuildMissingThreadWorktree,
-} from "@/features/worktrees/creation";
+} from "@/features/workspace/worktree-creation";
 import type { SimpleTranslateFn } from "@/i18n";
 import {
   buildExecutionRootKey,

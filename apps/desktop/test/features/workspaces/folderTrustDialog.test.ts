@@ -14,7 +14,7 @@ import {
   handleFolderTrustKeyDown,
   openWorkspaceWithPicker,
   useFolderTrustStore,
-} from "@/features/workspaces";
+} from "@/features/workspace";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { installTestTransports } from "../../support/transportHarness";
 

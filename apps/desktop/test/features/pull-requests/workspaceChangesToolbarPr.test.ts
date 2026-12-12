@@ -12,13 +12,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
-  handleOpenPullRequestEvent,
-  pullRequestStore,
-} from "@/features/pull-requests";
-import {
   WorkspaceChangesToolbar,
   type WorkspaceChangesToolbarProps,
-} from "@/features/workspace-pane/changes/WorkspaceChangesToolbar";
+} from "@/features/workspace/changes/WorkspaceChangesToolbar";
+import {
+  handleOpenPullRequestEvent,
+  pullRequestStore,
+} from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { useLayoutStore } from "@/state";

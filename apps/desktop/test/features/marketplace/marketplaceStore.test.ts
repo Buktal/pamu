@@ -32,7 +32,7 @@ import {
   MarketplaceStoreView,
   resolveConfiguredInstanceIds,
   resolveMarketplaceCardAction,
-} from "@/features/marketplace";
+} from "@/features/providers/marketplace";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { Sidebar } from "@/features/shell/sidebar/Sidebar";
 import i18n from "@/i18n";

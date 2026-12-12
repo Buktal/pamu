@@ -17,7 +17,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import {
   checkpointRestoreDialogStore,
   TurnCheckpointCard,
-} from "@/features/checkpoints";
+} from "@/features/threads/checkpoints";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import i18n from "@/i18n";
 

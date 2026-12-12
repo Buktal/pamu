@@ -25,18 +25,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
+  DEFAULT_DRIVER_CAPABILITIES,
+  PROVIDER_DRIVER_CATALOG,
+  type ProviderInstanceState,
+} from "@/features/providers";
+import {
   AcpAuthMethodsPanel,
   buildEnvVarSecretUpdateInput,
   MarketplaceCommandDialogBody,
   MarketplaceDetailView,
   runAgentAuthFlow,
   runTerminalAuthHandoff,
-} from "@/features/marketplace";
-import {
-  DEFAULT_DRIVER_CAPABILITIES,
-  PROVIDER_DRIVER_CATALOG,
-  type ProviderInstanceState,
-} from "@/features/providers";
+} from "@/features/providers/marketplace";
 import i18n from "@/i18n";
 
 // Renders a React element with i18next, React Query, and Tooltip providers for deterministic SSR checks.

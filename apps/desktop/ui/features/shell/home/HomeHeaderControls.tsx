@@ -28,19 +28,19 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import type { ProviderInstanceState } from "@/features/providers";
+import { truncatePathMiddle } from "@/features/workspace";
 import {
   GitBranchSwitcher,
   isGitWorkflowAvailable,
   useWorkspaceGitStore,
-} from "@/features/git";
-import type { ProviderInstanceState } from "@/features/providers";
-import { truncatePathMiddle } from "@/features/workspaces";
+} from "@/features/workspace/git";
 import {
   HomeWorktreePicker,
   type HomeWorktreeSelection,
   HomeWorktreeToggle,
   isWorktreeToggleEligible,
-} from "@/features/worktrees/creation";
+} from "@/features/workspace/worktree-creation";
 
 export interface HomeHeaderControlsProps {
   workspaces: readonly Workspace[];

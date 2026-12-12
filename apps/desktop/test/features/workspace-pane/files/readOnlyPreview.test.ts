@@ -8,13 +8,13 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { create } from "zustand";
-import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview/filePreviewStore";
-import { WorkspaceFilePreviewPane } from "@/features/workspace-pane/file-preview/WorkspaceFilePreviewPane";
+import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
+import { WorkspaceFilePreviewPane } from "@/features/workspace/file-preview/WorkspaceFilePreviewPane";
 import {
   bindWorkspaceFileTree,
   createWorkspaceFileSync,
   workspaceFileSyncStore,
-} from "@/features/workspace-pane/file-preview/workspaceFileSync";
+} from "@/features/workspace/file-preview/workspaceFileSync";
 import i18n from "@/i18n";
 import {
   createExecutionRootTarget,

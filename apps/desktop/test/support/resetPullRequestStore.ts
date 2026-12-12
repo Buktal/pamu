@@ -2,7 +2,7 @@
  * Test-only helper isolating the singleton `pullRequestStore` between test cases without
  * exposing any test-only `reset()` method on production store interfaces.
  */
-import { pullRequestStore } from "@/features/pull-requests";
+import { pullRequestStore } from "@/features/workspace/pull-requests";
 
 // Resets the singleton `pullRequestStore` state and bumps generation counters cleanly for tests.
 export function resetPullRequestStoreForTests(): void {

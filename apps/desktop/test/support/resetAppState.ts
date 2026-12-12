@@ -8,7 +8,7 @@ import {
   DEFAULT_DESKTOP_SETTINGS,
 } from "@/agent/desktopSettingsModel";
 import { useExtensionUnreadStore } from "@/features/extensions";
-import { useFolderTrustStore } from "@/features/workspaces/folderTrustStore";
+import { useFolderTrustStore } from "@/features/workspace/folderTrustStore";
 import {
   appToast,
   DEFAULT_SIDE_PANE_SIZE,

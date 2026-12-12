@@ -23,7 +23,7 @@ import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import {
   ModelPickerContent,
   ModelPickerPopover,
-} from "@/features/composer/catalog/ModelPickerPopover";
+} from "@/features/threads/composer-catalog/ModelPickerPopover";
 import {
   filterCatalogModels,
   findSelectedCatalogModel,
@@ -31,11 +31,11 @@ import {
   matchesDefaultModelOption,
   resolveEffectiveReasoningEffort,
   resolveProviderSeedExecutionSettings,
-} from "@/features/composer/catalog/modelCatalogUtils";
+} from "@/features/threads/composer-catalog/modelCatalogUtils";
 import {
   buildProviderCatalogQueryKey,
   clearRendererCatalogCache,
-} from "@/features/composer/catalog/useProviderCatalog";
+} from "@/features/threads/composer-catalog/useProviderCatalog";
 import {
   installTestTransports,
   resetTestTransports,

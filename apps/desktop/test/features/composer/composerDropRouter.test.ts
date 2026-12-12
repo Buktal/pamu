@@ -13,7 +13,7 @@ import {
   extractDroppedPathsFromTransfer,
   routeComposerDrop,
   shouldInterceptHtmlDrop,
-} from "@/features/composer/composerDropRouter";
+} from "@/features/threads/composer/composerDropRouter";
 
 describe("extractDroppedPathsFromTransfer", () => {
   test("extracts non-comment URIs from text/uri-list and ignores text/plain fallback when URIs exist", () => {

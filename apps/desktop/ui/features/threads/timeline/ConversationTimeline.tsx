@@ -15,7 +15,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import type { CheckpointRestoreContext } from "@/features/checkpoints";
+import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import type { ThreadForkContext } from "../fork";

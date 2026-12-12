@@ -54,7 +54,7 @@ import {
   useActiveWorkspace,
   useThreadsQuery,
   useWorkspacesQuery,
-} from "@/features/workspaces";
+} from "@/features/workspace";
 import { extractErrorMessage } from "@/i18n";
 import { providerDisplayLabel } from "@/lib/providerLabel";
 import { isImeComposing } from "@/lib/shortcuts";

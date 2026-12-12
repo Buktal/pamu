@@ -5,16 +5,13 @@
 import type { DeleteThreadOptions, Thread } from "@pamu/contracts";
 import { useCallback } from "react";
 import { previewThreadDelete } from "@/agent/client";
-import { CheckpointRestoreDialog } from "@/features/checkpoints";
-import { GitWorkflowHost } from "@/features/git";
-import { PullRequestHost } from "@/features/pull-requests";
-import { NativeSessionImportDialog } from "@/features/session-import";
-import { UpdateStatusDialog } from "@/features/updater";
-import {
-  deleteWorkspaceThread,
-  FolderTrustDialog,
-} from "@/features/workspaces";
-import { ManagedWorktreesDialog } from "@/features/worktrees/manage";
+import { NativeSessionImportDialog } from "@/features/providers/session-import";
+import { UpdateStatusDialog } from "@/features/settings/updater";
+import { CheckpointRestoreDialog } from "@/features/threads/checkpoints";
+import { deleteWorkspaceThread, FolderTrustDialog } from "@/features/workspace";
+import { GitWorkflowHost } from "@/features/workspace/git";
+import { PullRequestHost } from "@/features/workspace/pull-requests";
+import { ManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
 import { DiagnosticBundleDialog } from "./diagnostics";
 import { ExitConfirmDialog } from "./lifecycle";
 import { ThreadDeleteDialog, ThreadSearchDialog } from "./sidebar";

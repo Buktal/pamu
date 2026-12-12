@@ -5,7 +5,7 @@
 import {
   createInitialUpdateState,
   useUpdaterStore,
-} from "@/features/updater/updaterStore";
+} from "@/features/settings/updater/updaterStore";
 
 // Resets updater store singleton state between unit tests.
 export function resetUpdaterStoreForTesting(): void {

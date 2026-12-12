@@ -15,7 +15,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
-import { HandoffDivider } from "@/features/provider-switch";
+import { HandoffDivider } from "@/features/threads/provider-switch";
 import type { TranslationKey } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { ForkNoticeDivider } from "../fork";

@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { createFileTreeRevealStore } from "@/features/workspace-pane/file-tree/fileTreeRevealStore";
+import { createFileTreeRevealStore } from "@/features/workspace/file-tree/fileTreeRevealStore";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 
 describe("fileTreeRevealStore", () => {

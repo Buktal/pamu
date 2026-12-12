@@ -17,7 +17,7 @@ import {
   $collectSlashCommandNodes,
   $createSlashCommandNode,
   SlashCommandNode,
-} from "@/features/composer/editor/SlashCommandNode";
+} from "@/features/threads/composer-editor/SlashCommandNode";
 import {
   createPromptStartSlashSnapshot,
   extractPromptStartSlashTrigger,
@@ -26,12 +26,12 @@ import {
   normalizeLeadingChineseSlash,
   rankSlashCommandCandidates,
   shouldNormalizeLeadingChineseSlash,
-} from "@/features/composer/editor/slashCommandHelpers";
+} from "@/features/threads/composer-editor/slashCommandHelpers";
 import {
   $createWorkspaceReferenceNode,
   $getComposerPromptMarkdown,
   WorkspaceReferenceNode,
-} from "@/features/composer/editor/WorkspaceReferenceNode";
+} from "@/features/threads/composer-editor/WorkspaceReferenceNode";
 
 const LOCAL_DESCRIPTIONS = {
   model: "Open model and reasoning effort picker",

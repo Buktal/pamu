@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import {
   createWorkspaceExternalChangeSubscription,
   type WorkspaceExternalChangeEvent,
-} from "@/features/workspaces/workspaceExternalChange";
+} from "@/features/workspace/workspaceExternalChange";
 
 describe("workspaceExternalChange", () => {
   test("aggregates focus, turn-metadata, and watcher signals and releases all listeners on dispose", async () => {

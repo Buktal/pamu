@@ -9,14 +9,14 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { ModelPickerContent } from "@/features/composer/catalog/ModelPickerPopover";
+import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import {
   HandoffDividerBody,
   PendingHandoffPreviewDivider,
   type PendingProviderSwitchDraft,
   SwitchStrip,
   useProviderSwitchStore,
-} from "@/features/provider-switch";
+} from "@/features/threads/provider-switch";
 import { buildTurnWorkPresentation } from "@/features/threads/turn/turnWorkModel";
 import i18n from "@/i18n";
 import { installTestTransports } from "../../support/transportHarness";

@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import type { PermissionMode, TurnStatus, Workspace } from "@pamu/contracts";
 import { createStore } from "zustand/vanilla";
 import type { ThreadProjection } from "@/agent/projection";
-import { createWorkspaceWriteLeaseStore } from "@/features/git/writeLeaseStore";
+import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 const ROOT_A = createExecutionRootTarget({

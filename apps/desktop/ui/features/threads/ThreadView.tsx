@@ -29,7 +29,7 @@ import {
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
-import type { CheckpointRestoreContext } from "@/features/checkpoints";
+import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import {
   type ComposerCompactionState,
   type ComposerEditorHandle,
@@ -37,11 +37,11 @@ import {
   toTurnAttachmentMetas,
   useComposerAttachmentStore,
   useComposerAttachments,
-} from "@/features/composer";
+} from "@/features/threads/composer";
 import {
   PendingHandoffPreviewDivider,
   useThreadProviderSwitch,
-} from "@/features/provider-switch";
+} from "@/features/threads/provider-switch";
 import {
   canRebuildMissingWorktree,
   isThreadWorktreeMissing,

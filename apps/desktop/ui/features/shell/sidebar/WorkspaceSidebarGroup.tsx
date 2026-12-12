@@ -45,7 +45,7 @@ import {
   DEFAULT_VISIBLE_UNPINNED_THREADS,
   SHOW_MORE_THREADS_STEP,
   sliceVisibleWorkspaceThreads,
-} from "@/features/workspaces";
+} from "@/features/workspace";
 import { cn } from "@/lib/utils";
 import { SidebarThreadRow } from "./SidebarThreadRow";
 

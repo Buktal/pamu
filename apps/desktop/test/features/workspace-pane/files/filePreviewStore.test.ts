@@ -3,8 +3,8 @@ import type { WorkspaceFilePreview } from "@pamu/contracts";
 import {
   MAX_PENDING_READS,
   PreviewReadQueue,
-} from "@/features/workspace-pane/file-preview/filePreviewRequests";
-import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview/filePreviewStore";
+} from "@/features/workspace/file-preview/filePreviewRequests";
+import { createWorkspaceFilePreviewStore } from "@/features/workspace/file-preview/filePreviewStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 
 const mainRoot = createExecutionRootTarget({

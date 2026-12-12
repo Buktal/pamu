@@ -4,15 +4,15 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { RuntimeExitSummary } from "@pamu/contracts";
-import { gitWorkflowStore } from "@/features/git/workflow/gitWorkflowStore";
-import { pullRequestStore } from "@/features/pull-requests";
+import { useUpdaterStore } from "@/features/settings/updater/updaterStore";
 import {
   registerGlobalShellShortcuts,
   subscribeHostMenuActions,
   subscribeSettingsLanguageSync,
 } from "@/features/shell/lifecycle/shellRuntime";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
-import { useUpdaterStore } from "@/features/updater/updaterStore";
+import { gitWorkflowStore } from "@/features/workspace/git-workflow/gitWorkflowStore";
+import { pullRequestStore } from "@/features/workspace/pull-requests";
 import i18n from "@/i18n";
 import { createShortcutRegistry } from "@/lib/shortcuts";
 import {

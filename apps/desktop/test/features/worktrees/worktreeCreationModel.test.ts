@@ -17,7 +17,7 @@ import {
   dispatchStartThreadInWorktree,
   OPEN_MANAGE_WORKTREES_EVENT,
   START_THREAD_IN_WORKTREE_EVENT,
-} from "@/features/worktrees";
+} from "@/features/workspace/worktree-creation";
 import {
   applyCreationProgressRecord,
   buildThreadWorktreeStrategy,
@@ -29,7 +29,7 @@ import {
   isWorktreeToggleEligible,
   type PendingWorktreeCreationState,
   validateWorktreeCustomBranchName,
-} from "@/features/worktrees/creation/worktreeCreationModel";
+} from "@/features/workspace/worktree-creation/worktreeCreationModel";
 
 // Builds a minimal Workspace fixture for eligibility checks.
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
