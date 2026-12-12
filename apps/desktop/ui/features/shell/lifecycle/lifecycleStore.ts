@@ -11,7 +11,7 @@ import {
   subscribeExitSettling,
 } from "@/agent/shell";
 import { extractErrorMessage } from "@/i18n";
-import { appToast } from "@/state";
+import { appToast, useDialogStore } from "@/state";
 
 export const MAX_DISMISSED_RECOVERY_IDS = 200;
 
@@ -126,3 +126,9 @@ export const useLifecycleStore = create<LifecycleState>((set, get) => ({
       };
     }),
 }));
+
+useLifecycleStore.subscribe((state) => {
+  useDialogStore
+    .getState()
+    .setModalScope("exit-confirm-dialog", state.exitPrompt !== null);
+});

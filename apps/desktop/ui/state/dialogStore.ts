@@ -1,7 +1,8 @@
 /**
  * Dedicated Zustand store owning shell-level modal dialog open flags and the unified
- * blocking-modal scope registry used by the shortcut system (eliminating DOM `data-slot` sniffing
- * and scattered multi-store modal checks).
+ * blocking-modal scope set used by the shortcut system.
+ * Feature modal stores synchronize their open state into `activeModalScopes` via `setModalScope`,
+ * eliminating DOM sniffing and global mutable predicate callback registries.
  */
 
 import { useEffect, useId } from "react";
@@ -17,42 +18,22 @@ export interface DialogStoreState {
   setDiagnosticBundleOpen: (open: boolean) => void;
   enterModalScope: (scopeId: string) => void;
   leaveModalScope: (scopeId: string) => void;
+  setModalScope: (scopeId: string, open: boolean) => void;
   reset: () => void;
-}
-
-const modalPredicates = new Map<string, () => boolean>();
-
-// Registers an external store-driven modal predicate so headless tests and shortcuts observe it uniformly.
-export function registerModalPredicate(
-  id: string,
-  predicate: () => boolean,
-): () => void {
-  modalPredicates.set(id, predicate);
-  return () => {
-    if (modalPredicates.get(id) === predicate) {
-      modalPredicates.delete(id);
-    }
-  };
 }
 
 // Single authoritative check returning whether any blocking modal dialog is currently open across the app.
 export function isBlockingModalOpen(): boolean {
   const state = useDialogStore.getState();
-  if (
+  return (
     state.searchDialogOpen ||
     state.aboutOpen ||
     state.diagnosticBundleOpen ||
     state.activeModalScopes.size > 0
-  ) {
-    return true;
-  }
-  for (const predicate of modalPredicates.values()) {
-    if (predicate()) return true;
-  }
-  return false;
+  );
 }
 
-// Zustand store tracking shell modal visibility and active component-owned modal scopes.
+// Zustand store tracking shell modal visibility and active modal scopes across all features.
 export const useDialogStore = create<DialogStoreState>((set) => ({
   searchDialogOpen: false,
   aboutOpen: false,
@@ -69,7 +50,7 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
   setDiagnosticBundleOpen: (diagnosticBundleOpen) =>
     set({ diagnosticBundleOpen }),
 
-  // Marks one component-owned modal dialog as open so scoped shortcuts yield cleanly.
+  // Marks one modal dialog scope as open so scoped shortcuts yield cleanly.
   enterModalScope: (scopeId) =>
     set((state) => {
       if (state.activeModalScopes.has(scopeId)) return state;
@@ -78,12 +59,26 @@ export const useDialogStore = create<DialogStoreState>((set) => ({
       return { activeModalScopes: next };
     }),
 
-  // Releases a component-owned modal scope when the dialog closes or unmounts.
+  // Releases a modal scope when its dialog closes or unmounts.
   leaveModalScope: (scopeId) =>
     set((state) => {
       if (!state.activeModalScopes.has(scopeId)) return state;
       const next = new Set(state.activeModalScopes);
       next.delete(scopeId);
+      return { activeModalScopes: next };
+    }),
+
+  // Synchronizes a named modal scope's open boolean idempotently.
+  setModalScope: (scopeId, open) =>
+    set((state) => {
+      const hasScope = state.activeModalScopes.has(scopeId);
+      if (open === hasScope) return state;
+      const next = new Set(state.activeModalScopes);
+      if (open) {
+        next.add(scopeId);
+      } else {
+        next.delete(scopeId);
+      }
       return { activeModalScopes: next };
     }),
 

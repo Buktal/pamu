@@ -23,6 +23,7 @@ import {
   restoreCheckpoint,
 } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
+import { useDialogStore } from "@/state";
 import {
   canSubmitCheckpointRestore,
   createDefaultRestoreSelection,
@@ -561,6 +562,12 @@ export function createCheckpointRestoreDialogStore(
 /** Singleton checkpoint restore dialog store shared between timeline cards and the modal host. */
 export const checkpointRestoreDialogStore =
   createCheckpointRestoreDialogStore();
+
+checkpointRestoreDialogStore.subscribe((state) => {
+  useDialogStore
+    .getState()
+    .setModalScope("checkpoint-restore-dialog", state.open);
+});
 
 // React selector hook bound to the shared singleton `checkpointRestoreDialogStore`.
 export function useCheckpointRestoreDialogStore<T>(

@@ -16,6 +16,7 @@ import { gitWorkflowStore } from "@/features/git";
 import { formatCommandFailureParts } from "@/i18n";
 import { normalizeWorktreePath } from "@/lib/executionRoot";
 import { upsertLruRecord } from "@/lib/utils";
+import { useDialogStore } from "@/state";
 import { evaluatePullRequestCreateGuard } from "./pullRequestModel";
 import {
   buildLinkedThreadsKey,
@@ -595,6 +596,12 @@ export const pullRequestStore = createPullRequestStore(defaultTransport, {
   onActiveBranchPullRequestChange: (pr) => {
     gitWorkflowStore.getState().setActiveBranchPullRequest(pr);
   },
+});
+
+pullRequestStore.subscribe((state) => {
+  useDialogStore
+    .getState()
+    .setModalScope("pull-request-dialog", state.dialogOpen);
 });
 
 // React selector hook bound to the shared singleton `pullRequestStore`.

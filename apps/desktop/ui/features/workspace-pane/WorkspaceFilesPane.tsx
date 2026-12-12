@@ -21,11 +21,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { insertWorkspaceReferenceIntoActiveComposer } from "@/features/composer";
 import type { GitFileStatusKind } from "@/features/workspaces/workspacePath";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { cn } from "@/lib/utils";
-import { appToast } from "@/state";
+import { appToast, useDraftStore } from "@/state";
 import {
   getExecutionRootFilePreviewSlice,
   useWorkspaceFilePreviewStore,
@@ -146,7 +145,7 @@ export function WorkspaceFilesPane({
   // Inserts a structured `@` workspace reference into whichever Lexical composer is active.
   const handleInsertMention = useCallback(
     (entry: WorkspaceDirectoryEntry) => {
-      const inserted = insertWorkspaceReferenceIntoActiveComposer({
+      const inserted = useDraftStore.getState().requestReferenceInsert({
         relativePath: entry.relativePath,
         label: entry.name,
         kind: entry.kind,

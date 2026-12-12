@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { cancelStagedAttachment, stageAttachment } from "@/agent/client";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { MAX_CACHED_THREADS, upsertLruRecord } from "@/lib/utils";
-import { registerThreadEphemeralCleaner } from "@/state";
+import { useDraftStore } from "@/state";
 import {
   basenameFromPath,
   type ComposerAttachmentItem,
@@ -525,8 +525,13 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
 );
 
 // Automatically clears staged attachments whenever a thread's ephemeral draft state is purged.
-registerThreadEphemeralCleaner("composer-attachments", (threadId) => {
-  useComposerAttachmentStore
-    .getState()
-    .clearScope(threadId, { cancelRemote: true });
+useDraftStore.subscribe((state, prev) => {
+  if (
+    state.lastClearedThread &&
+    state.lastClearedThread !== prev.lastClearedThread
+  ) {
+    useComposerAttachmentStore
+      .getState()
+      .clearScope(state.lastClearedThread.threadId, { cancelRemote: true });
+  }
 });

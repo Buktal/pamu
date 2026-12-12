@@ -21,6 +21,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { TranslationKey } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { useDraftStore } from "@/state";
 import {
   AttachmentStrip,
   type ComposerAttachmentItem,
@@ -29,7 +30,6 @@ import {
 } from "./attachments";
 import { ComposerToolbar } from "./ComposerToolbar";
 import type { ProviderInstanceSwitchControl } from "./catalog/ModelPickerSections";
-import { registerActiveComposerReferenceInserter } from "./composerReferenceBridge";
 import {
   ComposerEditor,
   type ComposerEditorChange,
@@ -158,14 +158,38 @@ export function ComposerTray({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
   const [slashPopoverOpen, setSlashPopoverOpen] = useState(false);
+  const pendingReferenceInsert = useDraftStore(
+    (state) => state.pendingReferenceInsert,
+  );
 
-  // Registers the mounted editable composer so the File Explorer can insert `@` references directly.
+  // Declares this mounted editable composer as active so the File Explorer can queue `@` references.
   useEffect(() => {
     if (!referenceInserterEnabled || editorDisabled || !editorRef) return;
-    return registerActiveComposerReferenceInserter((reference) => {
-      editorRef.current?.insertWorkspaceReference(reference);
-    });
+    return useDraftStore.getState().attachComposerReferenceTarget();
   }, [editorDisabled, editorRef, referenceInserterEnabled]);
+
+  // Consumes queued `@` workspace reference inserts from `useDraftStore` into the active Lexical editor.
+  useEffect(() => {
+    if (
+      !pendingReferenceInsert ||
+      !referenceInserterEnabled ||
+      editorDisabled ||
+      !editorRef?.current
+    ) {
+      return;
+    }
+    editorRef.current.insertWorkspaceReference(
+      pendingReferenceInsert.reference,
+    );
+    useDraftStore
+      .getState()
+      .consumePendingReferenceInsert(pendingReferenceInsert.seq);
+  }, [
+    editorDisabled,
+    editorRef,
+    pendingReferenceInsert,
+    referenceInserterEnabled,
+  ]);
 
   // Routes zero-side-effect local `/` commands to their corresponding composer popovers.
   const handleExecuteLocalSlashCommand = useCallback(

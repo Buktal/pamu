@@ -40,6 +40,16 @@ export interface BoundedDraftState {
   truncated: Record<string, true>;
 }
 
+export interface PendingReferenceInsert {
+  seq: number;
+  reference: WorkspaceReference;
+}
+
+export interface ClearedThreadSignal {
+  seq: number;
+  threadId: string;
+}
+
 export interface DraftStoreState {
   threadDrafts: Record<string, string>;
   threadRichDrafts: Record<string, ComposerRichDraft>;
@@ -47,6 +57,9 @@ export interface DraftStoreState {
   threadDraftTruncated: Record<string, true>;
   threadSendErrors: Record<string, string>;
   threadSendErrorOrder: string[];
+  composerReferenceTargetCount: number;
+  pendingReferenceInsert: PendingReferenceInsert | null;
+  lastClearedThread: ClearedThreadSignal | null;
   setThreadDraft: (
     threadId: string,
     draft: string,
@@ -54,23 +67,11 @@ export interface DraftStoreState {
   ) => void;
   dismissThreadDraftTruncated: (threadId: string) => void;
   setThreadSendError: (threadId: string, error: string | null) => void;
+  attachComposerReferenceTarget: () => () => void;
+  requestReferenceInsert: (reference: WorkspaceReference) => boolean;
+  consumePendingReferenceInsert: (seq: number) => void;
   clearThreadEphemeralState: (threadId: string) => void;
   reset: () => void;
-}
-
-const ephemeralCleaners = new Map<string, (threadId: string) => void>();
-
-// Registers a keyed feature-owned cleanup callback invoked when a thread's ephemeral state is purged.
-export function registerThreadEphemeralCleaner(
-  id: string,
-  cleaner: (threadId: string) => void,
-): () => void {
-  ephemeralCleaners.set(id, cleaner);
-  return () => {
-    if (ephemeralCleaners.get(id) === cleaner) {
-      ephemeralCleaners.delete(id);
-    }
-  };
 }
 
 // Truncates text on a Unicode scalar boundary so its UTF-8 encoding never exceeds maxBytes.
@@ -236,6 +237,9 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
   threadDraftTruncated: {},
   threadSendErrors: {},
   threadSendErrorOrder: [],
+  composerReferenceTargetCount: 0,
+  pendingReferenceInsert: null,
+  lastClearedThread: null,
 
   // Keeps per-thread composer drafts purely in WebView memory (ADR 0003) with 64-thread LRU and 256 KiB cap.
   setThreadDraft: (threadId, draft, richDraft) =>
@@ -301,15 +305,45 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
       return { threadSendErrors: record, threadSendErrorOrder: order };
     }),
 
-  // Purges all ephemeral composer drafts, registered attachment scopes, truncation flags, and send errors for one thread.
-  clearThreadEphemeralState: (threadId) => {
-    for (const cleaner of ephemeralCleaners.values()) {
-      try {
-        cleaner(threadId);
-      } catch {
-        // Isolate feature cleaner failures so core draft and send-error eviction always finishes.
-      }
+  // Marks an active editable composer as mounted so file-explorer reference inserts can be queued.
+  attachComposerReferenceTarget: () => {
+    set((state) => ({
+      composerReferenceTargetCount: state.composerReferenceTargetCount + 1,
+    }));
+    let detached = false;
+    return () => {
+      if (detached) return;
+      detached = true;
+      set((state) => ({
+        composerReferenceTargetCount: Math.max(
+          0,
+          state.composerReferenceTargetCount - 1,
+        ),
+      }));
+    };
+  },
+
+  // Queues one workspace reference for the active editable composer; returns false when no composer is mounted.
+  requestReferenceInsert: (reference) => {
+    const state = useDraftStore.getState();
+    if (state.composerReferenceTargetCount <= 0) {
+      return false;
     }
+    const nextSeq = (state.pendingReferenceInsert?.seq ?? 0) + 1;
+    set({ pendingReferenceInsert: { seq: nextSeq, reference } });
+    return true;
+  },
+
+  // Clears a queued reference insert once the active composer has applied it.
+  consumePendingReferenceInsert: (seq) =>
+    set((state) =>
+      state.pendingReferenceInsert?.seq === seq
+        ? { pendingReferenceInsert: null }
+        : state,
+    ),
+
+  // Purges ephemeral composer drafts and send errors for one thread and signals subscribed feature stores.
+  clearThreadEphemeralState: (threadId) => {
     set((state) => {
       const nextDraftState = removeBoundedDraft(
         {
@@ -321,11 +355,6 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
         threadId,
       );
       const hasError = threadId in state.threadSendErrors;
-      const draftChanged =
-        nextDraftState.drafts !== state.threadDrafts ||
-        nextDraftState.richDrafts !== state.threadRichDrafts ||
-        nextDraftState.truncated !== state.threadDraftTruncated;
-      if (!draftChanged && !hasError) return state;
       const nextErrors = hasError
         ? { ...state.threadSendErrors }
         : state.threadSendErrors;
@@ -339,6 +368,10 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
         threadSendErrorOrder: hasError
           ? state.threadSendErrorOrder.filter((id) => id !== threadId)
           : state.threadSendErrorOrder,
+        lastClearedThread: {
+          seq: (state.lastClearedThread?.seq ?? 0) + 1,
+          threadId,
+        },
       };
     });
   },
@@ -352,5 +385,8 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
       threadDraftTruncated: {},
       threadSendErrors: {},
       threadSendErrorOrder: [],
+      composerReferenceTargetCount: 0,
+      pendingReferenceInsert: null,
+      lastClearedThread: null,
     }),
 }));

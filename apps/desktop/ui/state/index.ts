@@ -5,19 +5,19 @@
 export {
   type DialogStoreState,
   isBlockingModalOpen,
-  registerModalPredicate,
   useDialogStore,
   useModalScope,
 } from "./dialogStore";
 export {
   type BoundedDraftState,
+  type ClearedThreadSignal,
   type ComposerRichDraft,
   clearDraftTruncatedNotice,
   type DraftStoreState,
   type DraftTruncationResult,
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
-  registerThreadEphemeralCleaner,
+  type PendingReferenceInsert,
   removeBoundedDraft,
   truncateDraftToUtf8ByteLimit,
   upsertBoundedDraft,

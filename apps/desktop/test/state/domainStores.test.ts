@@ -20,7 +20,6 @@ import {
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
   MIN_SIDE_PANE_SIZE,
-  registerThreadEphemeralCleaner,
   truncateDraftToUtf8ByteLimit,
   useDraftStore,
   useLayoutStore,
@@ -319,35 +318,18 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
     );
   });
 
-  test("registerThreadEphemeralCleaner overwrites by key idempotently and isolates throwing cleaners", () => {
-    const calls: string[] = [];
-    const disposeFirst = registerThreadEphemeralCleaner("test-cleaner", () => {
-      calls.push("first");
+  test("clearThreadEphemeralState advances lastClearedThread signal and clears subscribed feature UI state", () => {
+    useDraftStore.getState().setThreadDraft("t-clean", "draft text");
+    useQuestionDraftStore.getState().setQuestionDraft("t-clean", "req-1", {
+      q1: { mode: "choices", optionIds: ["yes"], text: "" },
     });
-    const disposeSecond = registerThreadEphemeralCleaner(
-      "test-cleaner",
-      (threadId) => {
-        calls.push(`second:${threadId}`);
-      },
-    );
-    const disposeThrower = registerThreadEphemeralCleaner(
-      "test-thrower",
-      () => {
-        throw new Error("cleaner failed");
-      },
-    );
 
-    try {
-      // Stale disposer from replaced key must not remove the newer registration.
-      disposeFirst();
-      useDraftStore.getState().setThreadDraft("t-clean", "draft text");
-      useDraftStore.getState().clearThreadEphemeralState("t-clean");
+    useDraftStore.getState().clearThreadEphemeralState("t-clean");
 
-      expect(calls).toEqual(["second:t-clean"]);
-      expect(useDraftStore.getState().threadDrafts["t-clean"]).toBeUndefined();
-    } finally {
-      disposeSecond();
-      disposeThrower();
-    }
+    expect(useDraftStore.getState().threadDrafts["t-clean"]).toBeUndefined();
+    expect(useDraftStore.getState().lastClearedThread?.threadId).toBe(
+      "t-clean",
+    );
+    expect(useQuestionDraftStore.getState().drafts["req-1"]).toBeUndefined();
   });
 });

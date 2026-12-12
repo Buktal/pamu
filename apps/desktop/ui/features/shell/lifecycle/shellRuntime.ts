@@ -10,9 +10,6 @@ import { useEffect, useRef } from "react";
 import { threadProjectionStore } from "@/agent/projection";
 import { requestAppExit, subscribeMenuActions } from "@/agent/shell";
 import { notifyMainWindowReady } from "@/agent/startup";
-import { checkpointRestoreDialogStore } from "@/features/checkpoints";
-import { gitWorkflowStore } from "@/features/git";
-import { isPullRequestDialogOpen } from "@/features/pull-requests";
 import {
   type TerminalExecutionRootRef,
   useTerminalStore,
@@ -22,12 +19,10 @@ import {
   ARCHIVED_THREADS_QUERY_KEY,
   THREADS_QUERY_KEY,
 } from "@/features/workspaces";
-import { useManagedWorktreesDialogStore } from "@/features/worktrees/manage";
 import { applyLanguagePreference } from "@/i18n";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
-  registerModalPredicate,
   subscribeSettingsThemeSync,
   useDialogStore,
   useLayoutStore,
@@ -88,43 +83,6 @@ export function registerGlobalShellShortcuts(
     ),
   ];
 
-  return () => {
-    for (const dispose of disposers) dispose();
-  };
-}
-
-// Registers store-driven modal predicates so `isBlockingModalOpen()` stays complete without DOM sniffing.
-export function registerShellModalPredicates(): () => void {
-  const disposers: Array<() => void> = [
-    registerModalPredicate(
-      "updater-dialog",
-      () => useUpdaterStore.getState().dialogOpen,
-    ),
-    registerModalPredicate(
-      "exit-confirm-dialog",
-      () => useLifecycleStore.getState().exitPrompt !== null,
-    ),
-    registerModalPredicate("git-workflow-dialogs", () => {
-      const git = gitWorkflowStore.getState();
-      return (
-        git.createBranchOpen ||
-        git.commitDialogOpen ||
-        git.pushDialogOpen ||
-        (git.switchAssistStep !== null && git.switchAssistContext !== null)
-      );
-    }),
-    registerModalPredicate("pull-request-dialog", () =>
-      isPullRequestDialogOpen(),
-    ),
-    registerModalPredicate(
-      "managed-worktrees-dialog",
-      () => useManagedWorktreesDialogStore.getState().open,
-    ),
-    registerModalPredicate(
-      "checkpoint-restore-dialog",
-      () => checkpointRestoreDialogStore.getState().open,
-    ),
-  ];
   return () => {
     for (const dispose of disposers) dispose();
   };
@@ -208,7 +166,6 @@ export function useShellRuntime(params: {
     const stopThemeSync = subscribeSettingsThemeSync();
     const stopLanguageSync = subscribeSettingsLanguageSync();
     const stopMenu = subscribeHostMenuActions();
-    const stopModalPredicates = registerShellModalPredicates();
     const stopShortcuts = registerGlobalShellShortcuts({
       canShowTerminal: () => canShowTerminalRef.current,
       getActiveExecutionRoot: () => activeExecutionRootRef.current,
@@ -224,7 +181,6 @@ export function useShellRuntime(params: {
       stopThemeSync();
       stopLanguageSync();
       stopMenu();
-      stopModalPredicates();
       stopShortcuts();
       stopWindowKeydown();
     };

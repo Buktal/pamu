@@ -10,10 +10,7 @@ import {
   onWorkspaceDirectoriesChanged,
   watchWorkspaceDirectories,
 } from "@/agent/client";
-import {
-  insertWorkspaceReferenceIntoActiveComposer,
-  registerActiveComposerReferenceInserter,
-} from "@/features/composer/composerReferenceBridge";
+import { useDraftStore } from "@/state";
 import {
   createCommandFailure,
   createEventChannel,
@@ -22,6 +19,7 @@ import {
 } from "../../../support/transportHarness";
 
 afterEach(() => {
+  useDraftStore.getState().reset();
   resetTestTransports();
 });
 
@@ -109,24 +107,27 @@ describe("expanded-directory watcher transport & composer bridge", () => {
     unlisten();
   });
 
-  test("routes inserted `@` workspace references to the active mounted composer and cleans up on unmount", () => {
-    const ref = {
+  test("queues inserted `@` workspace references via draftStore when an editable composer is mounted and rejects when unmounted", () => {
+    const ref: WorkspaceReference = {
       relativePath: "src/App.tsx",
       label: "App.tsx",
       kind: "file" as const,
     };
 
-    expect(insertWorkspaceReferenceIntoActiveComposer(ref)).toBe(false);
+    expect(useDraftStore.getState().requestReferenceInsert(ref)).toBe(false);
+    expect(useDraftStore.getState().pendingReferenceInsert).toBeNull();
 
-    const inserted: WorkspaceReference[] = [];
-    const unregister = registerActiveComposerReferenceInserter((item) => {
-      inserted.push(item);
-    });
+    const detach = useDraftStore.getState().attachComposerReferenceTarget();
+    expect(useDraftStore.getState().requestReferenceInsert(ref)).toBe(true);
+    const pending = useDraftStore.getState().pendingReferenceInsert;
+    expect(pending?.reference).toEqual(ref);
 
-    expect(insertWorkspaceReferenceIntoActiveComposer(ref)).toBe(true);
-    expect(inserted).toEqual([ref]);
+    if (pending) {
+      useDraftStore.getState().consumePendingReferenceInsert(pending.seq);
+    }
+    expect(useDraftStore.getState().pendingReferenceInsert).toBeNull();
 
-    unregister();
-    expect(insertWorkspaceReferenceIntoActiveComposer(ref)).toBe(false);
+    detach();
+    expect(useDraftStore.getState().requestReferenceInsert(ref)).toBe(false);
   });
 });

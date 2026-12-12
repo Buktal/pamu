@@ -30,6 +30,7 @@ import {
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
+import { useDialogStore } from "@/state";
 import { requiresWorktreeForceConfirmation } from "./worktreeManageModel";
 
 export interface WorktreeRowError {
@@ -443,6 +444,12 @@ export function createManagedWorktreesDialogStore(
 /** Application singleton store backing `<ManagedWorktreesDialog />`. */
 export const useManagedWorktreesDialogStore =
   createManagedWorktreesDialogStore();
+
+useManagedWorktreesDialogStore.subscribe((state) => {
+  useDialogStore
+    .getState()
+    .setModalScope("managed-worktrees-dialog", state.open);
+});
 
 // Imperative helper opening the Managed Worktrees dialog for a local Git workspace.
 export function openManagedWorktreesDialog(workspaceId: string): void {

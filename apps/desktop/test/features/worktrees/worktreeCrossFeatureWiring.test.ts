@@ -16,7 +16,6 @@ import type {
   ManagedWorktreeInfo,
   ManagedWorktreeListResult,
 } from "@pamu/contracts";
-import { registerShellModalPredicates } from "@/features/shell/lifecycle/shellRuntime";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import {
   buildThreadWorktreeStrategy,
@@ -112,7 +111,6 @@ describe("Cross-feature Worktree UI wiring", () => {
       },
     });
 
-    const disposeModalPredicates = registerShellModalPredicates();
     const disposeDialogListener = subscribeOpenManageWorktrees((wsId) => {
       void useManagedWorktreesDialogStore.getState().openDialog(wsId);
     });
@@ -138,7 +136,6 @@ describe("Cross-feature Worktree UI wiring", () => {
       expect(isBlockingModalOpen()).toBe(false);
     } finally {
       disposeDialogListener();
-      disposeModalPredicates();
     }
   });
 

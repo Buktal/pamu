@@ -2,18 +2,14 @@
  * Unit tests for `useDialogStore` and unified blocking-modal scope tracking (`isBlockingModalOpen`).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  isBlockingModalOpen,
-  registerModalPredicate,
-  useDialogStore,
-} from "@/state";
+import { isBlockingModalOpen, useDialogStore } from "@/state";
 
 afterEach(() => {
   useDialogStore.getState().reset();
 });
 
 describe("useDialogStore and isBlockingModalOpen", () => {
-  test("tracks shell dialog flags, component modal scopes, and external store predicates uniformly", () => {
+  test("tracks shell dialog flags, component modal scopes, and declarative feature modal scopes uniformly", () => {
     expect(isBlockingModalOpen()).toBe(false);
 
     // 1. Shell dialog flags.
@@ -40,26 +36,12 @@ describe("useDialogStore and isBlockingModalOpen", () => {
     useDialogStore.getState().leaveModalScope("modal-b");
     expect(isBlockingModalOpen()).toBe(false);
 
-    // 3. External store modal predicates with safe disposer identity checking.
-    let externalOpen = false;
-    const disposeFirst = registerModalPredicate(
-      "ext-modal",
-      () => externalOpen,
-    );
-    expect(isBlockingModalOpen()).toBe(false);
-    externalOpen = true;
+    // 3. Declarative idempotent feature modal scopes via setModalScope.
+    useDialogStore.getState().setModalScope("feature-dialog", true);
     expect(isBlockingModalOpen()).toBe(true);
-
-    // Replacing the same predicate ID prevents the stale first disposer from removing the replacement.
-    let replacementOpen = true;
-    const disposeReplacement = registerModalPredicate(
-      "ext-modal",
-      () => replacementOpen,
-    );
-    disposeFirst();
+    useDialogStore.getState().setModalScope("feature-dialog", true);
     expect(isBlockingModalOpen()).toBe(true);
-    replacementOpen = false;
+    useDialogStore.getState().setModalScope("feature-dialog", false);
     expect(isBlockingModalOpen()).toBe(false);
-    disposeReplacement();
   });
 });

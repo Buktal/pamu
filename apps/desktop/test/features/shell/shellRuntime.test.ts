@@ -9,7 +9,6 @@ import { pullRequestStore } from "@/features/pull-requests";
 import { useLifecycleStore } from "@/features/shell/lifecycle/lifecycleStore";
 import {
   registerGlobalShellShortcuts,
-  registerShellModalPredicates,
   subscribeHostMenuActions,
   subscribeSettingsLanguageSync,
 } from "@/features/shell/lifecycle/shellRuntime";
@@ -183,52 +182,47 @@ describe("registerGlobalShellShortcuts", () => {
   });
 });
 
-describe("registerShellModalPredicates & subscribeHostMenuActions", () => {
+describe("declarative feature modal scopes & subscribeHostMenuActions", () => {
   test("observes updater, exit, and git-workflow modals via isBlockingModalOpen", () => {
-    const dispose = registerShellModalPredicates();
-    try {
-      expect(isBlockingModalOpen()).toBe(false);
+    expect(isBlockingModalOpen()).toBe(false);
 
-      useUpdaterStore.setState({ dialogOpen: true });
-      expect(isBlockingModalOpen()).toBe(true);
-      useUpdaterStore.setState({ dialogOpen: false });
-      expect(isBlockingModalOpen()).toBe(false);
+    useUpdaterStore.setState({ dialogOpen: true });
+    expect(isBlockingModalOpen()).toBe(true);
+    useUpdaterStore.setState({ dialogOpen: false });
+    expect(isBlockingModalOpen()).toBe(false);
 
-      useLifecycleStore.getState().openExitPrompt({
-        shuttingDown: false,
-        activeTurns: [],
-        pendingInteractions: [],
-        activeGitDeliveries: [],
-        activeCompactions: [],
+    useLifecycleStore.getState().openExitPrompt({
+      shuttingDown: false,
+      activeTurns: [],
+      pendingInteractions: [],
+      activeGitDeliveries: [],
+      activeCompactions: [],
 
-        activeWorktreeCreations: [],
-        activeCheckpointRestores: [],
-        activeTerminals: [],
-        activeLocalGitWrites: [],
-        activeMcpToolCalls: [],
-        activeMcpServers: 0,
-      });
-      expect(isBlockingModalOpen()).toBe(true);
-      useLifecycleStore.setState({ exitPrompt: null });
-      expect(isBlockingModalOpen()).toBe(false);
+      activeWorktreeCreations: [],
+      activeCheckpointRestores: [],
+      activeTerminals: [],
+      activeLocalGitWrites: [],
+      activeMcpToolCalls: [],
+      activeMcpServers: 0,
+    });
+    expect(isBlockingModalOpen()).toBe(true);
+    useLifecycleStore.setState({ exitPrompt: null });
+    expect(isBlockingModalOpen()).toBe(false);
 
-      gitWorkflowStore.setState({ commitDialogOpen: true });
-      expect(isBlockingModalOpen()).toBe(true);
-      gitWorkflowStore.setState({ commitDialogOpen: false });
-      expect(isBlockingModalOpen()).toBe(false);
+    gitWorkflowStore.setState({ commitDialogOpen: true });
+    expect(isBlockingModalOpen()).toBe(true);
+    gitWorkflowStore.setState({ commitDialogOpen: false });
+    expect(isBlockingModalOpen()).toBe(false);
 
-      gitWorkflowStore.setState({ pushDialogOpen: true });
-      expect(isBlockingModalOpen()).toBe(true);
-      gitWorkflowStore.setState({ pushDialogOpen: false });
-      expect(isBlockingModalOpen()).toBe(false);
+    gitWorkflowStore.setState({ pushDialogOpen: true });
+    expect(isBlockingModalOpen()).toBe(true);
+    gitWorkflowStore.setState({ pushDialogOpen: false });
+    expect(isBlockingModalOpen()).toBe(false);
 
-      pullRequestStore.setState({ dialogOpen: true });
-      expect(isBlockingModalOpen()).toBe(true);
-      pullRequestStore.setState({ dialogOpen: false });
-      expect(isBlockingModalOpen()).toBe(false);
-    } finally {
-      dispose();
-    }
+    pullRequestStore.setState({ dialogOpen: true });
+    expect(isBlockingModalOpen()).toBe(true);
+    pullRequestStore.setState({ dialogOpen: false });
+    expect(isBlockingModalOpen()).toBe(false);
   });
 
   test("routes native menu actions to navigation, dialog, and layout stores and stops after dispose", async () => {

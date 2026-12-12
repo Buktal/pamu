@@ -15,7 +15,6 @@ export {
 export {
   type RegisterGlobalShellShortcutsParams,
   registerGlobalShellShortcuts,
-  registerShellModalPredicates,
   subscribeHostMenuActions,
   subscribeSettingsLanguageSync,
   useShellRuntime,

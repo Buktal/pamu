@@ -30,7 +30,6 @@ export type {
   ProviderInstanceSwitchOption,
 } from "./catalog/ModelPickerSections";
 export { resolveProviderSeedExecutionSettings } from "./catalog/modelCatalogUtils";
-export { insertWorkspaceReferenceIntoActiveComposer } from "./composerReferenceBridge";
 export type {
   ComposerEditorChange,
   ComposerEditorHandle,

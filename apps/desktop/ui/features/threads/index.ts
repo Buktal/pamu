@@ -3,7 +3,7 @@
  * Exposes `ThreadView`, `ThreadExportMenu`, single-source thread activity derivation,
  * the headless turn submission pipeline, and unified thread UI cleanup registered into `draftStore`.
  */
-import { registerThreadEphemeralCleaner } from "@/state";
+import { useDraftStore } from "@/state";
 import { useQuestionDraftStore } from "./interactions/questionDraftStore";
 import {
   dispatchIdempotentTurn,
@@ -51,4 +51,11 @@ export function clearThreadUiState(threadId: string): void {
   threadSubmitRegistry.clear(threadId);
 }
 
-registerThreadEphemeralCleaner("thread-ui-state", clearThreadUiState);
+useDraftStore.subscribe((state, prev) => {
+  if (
+    state.lastClearedThread &&
+    state.lastClearedThread !== prev.lastClearedThread
+  ) {
+    clearThreadUiState(state.lastClearedThread.threadId);
+  }
+});

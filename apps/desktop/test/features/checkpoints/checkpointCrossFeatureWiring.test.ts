@@ -40,7 +40,6 @@ import {
   TurnCheckpointCard,
 } from "@/features/checkpoints";
 import { createWorkspaceGitStore } from "@/features/git/workspaceGitStore";
-import { registerShellModalPredicates } from "@/features/shell/lifecycle/shellRuntime";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
@@ -588,7 +587,6 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       shell: {},
     });
 
-    const disposeModalPredicates = registerShellModalPredicates();
     const dialogStore = createCheckpointRestoreDialogStore({
       syncWorkbench: (params) =>
         syncWorkbenchAfterCheckpointMutation({
@@ -747,7 +745,6 @@ describe("Cross-feature Checkpoint UI wiring", () => {
       );
       expect(partialCardHtml).toContain("Partially restored");
     } finally {
-      disposeModalPredicates();
       restoreTransport();
       await projectionStore.getState().activateThread(null);
     }

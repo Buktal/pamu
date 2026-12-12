@@ -23,7 +23,6 @@ import {
   buildInlineDiffCacheKey,
   checkpointRestoreDialogStore,
 } from "@/features/checkpoints/checkpointRestoreDialogStore";
-import { registerShellModalPredicates } from "@/features/shell/lifecycle/shellRuntime";
 import i18n from "@/i18n";
 import { isBlockingModalOpen } from "@/state";
 
@@ -368,35 +367,30 @@ describe("CheckpointRestoreDialogBody", () => {
     );
   });
 
-  test("registerShellModalPredicates exposes checkpointRestoreDialogStore.open via isBlockingModalOpen", () => {
-    const dispose = registerShellModalPredicates();
-    try {
-      expect(isBlockingModalOpen()).toBe(false);
-      checkpointRestoreDialogStore.getState().openDialog({
-        threadId: "thread-1",
+  test("checkpointRestoreDialogStore.open synchronizes automatically with isBlockingModalOpen", () => {
+    expect(isBlockingModalOpen()).toBe(false);
+    checkpointRestoreDialogStore.getState().openDialog({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      checkpoint: {
         turnId: "turn-1",
-        checkpoint: {
-          turnId: "turn-1",
-          status: "ready",
-          executionRoot: "/repo/pamu",
-          files: [],
-          totalFiles: 1,
-          totalAdditions: 1,
-          totalDeletions: 0,
-          filesTruncated: false,
-          headChanged: false,
-          errorCode: null,
-          errorMessage: null,
-          restoredAt: null,
-          updatedAt: 1000,
-        },
+        status: "ready",
         executionRoot: "/repo/pamu",
-      });
-      expect(isBlockingModalOpen()).toBe(true);
-      checkpointRestoreDialogStore.getState().closeDialog();
-      expect(isBlockingModalOpen()).toBe(false);
-    } finally {
-      dispose();
-    }
+        files: [],
+        totalFiles: 1,
+        totalAdditions: 1,
+        totalDeletions: 0,
+        filesTruncated: false,
+        headChanged: false,
+        errorCode: null,
+        errorMessage: null,
+        restoredAt: null,
+        updatedAt: 1000,
+      },
+      executionRoot: "/repo/pamu",
+    });
+    expect(isBlockingModalOpen()).toBe(true);
+    checkpointRestoreDialogStore.getState().closeDialog();
+    expect(isBlockingModalOpen()).toBe(false);
   });
 });
