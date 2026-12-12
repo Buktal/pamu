@@ -1,51 +1,109 @@
-//! Top-level desktop host assembly tests (IPC command fragment registry and diagnostic bundle service).
+//! Top-level desktop host assembly tests (native command handler registry and diagnostic bundle service).
 
 mod command_registry_tests {
-    use std::collections::HashSet;
+    use std::{
+        collections::HashSet,
+        fs,
+        path::{Path, PathBuf},
+    };
 
-    use crate::{COMMAND_FRAGMENTS, commands, providers};
+    /// Parses all registered command names from `tauri::generate_handler![...]` in `src/lib.rs`.
+    fn parse_registered_commands(lib_rs: &str) -> Vec<String> {
+        let marker = ".invoke_handler(tauri::generate_handler![";
+        let start = lib_rs
+            .find(marker)
+            .expect("lib.rs must register commands via native tauri::generate_handler![]")
+            + marker.len();
+        let end = lib_rs[start..]
+            .find("])")
+            .expect("tauri::generate_handler![] block must close with `])`");
+        lib_rs[start..start + end]
+            .lines()
+            .filter_map(|line| {
+                let code = line.split("//").next()?.trim().trim_end_matches(',');
+                if code.is_empty() {
+                    return None;
+                }
+                let name = code.rsplit("::").next()?.trim();
+                Some(name.to_string())
+            })
+            .collect()
+    }
 
-    /// Verifies startup storage failures are handled natively without recovery WebView commands.
-    #[test]
-    fn startup_storage_failures_have_no_recovery_webview_commands() {
-        for name in [
-            "shell_get_startup_recovery_state",
-            "shell_recovery_quarantine_and_fresh_start",
-            "shell_recovery_retry_restart",
-        ] {
-            assert!(
-                commands::resolve_fragment(COMMAND_FRAGMENTS, name).is_none(),
-                "startup recovery command remains registered: {name}"
-            );
+    /// Recursively collects all `#[tauri::command]` declarations and verifies each accepts `MainWindow`.
+    fn collect_declared_commands(dir: &Path, out: &mut Vec<(String, bool)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect_declared_commands(&path, out);
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+                continue;
+            }
+            let src = fs::read_to_string(&path).unwrap();
+            let lines: Vec<&str> = src.lines().collect();
+            for (idx, line) in lines.iter().enumerate() {
+                if line.trim() != "#[tauri::command]" {
+                    continue;
+                }
+                let mut sig = String::new();
+                for next in lines.iter().skip(idx + 1).take(25) {
+                    sig.push_str(next);
+                    sig.push('\n');
+                    if next.contains('{') {
+                        break;
+                    }
+                }
+                let fn_pos = sig
+                    .find("fn ")
+                    .expect("#[tauri::command] must precede a fn declaration");
+                let name: String = sig[fn_pos + 3..]
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                    .collect();
+                out.push((name, sig.contains("MainWindow")));
+            }
         }
     }
 
-    /// Verifies all domain command fragments are non-empty, conflict-free, and cover every IPC command.
+    /// Verifies native `tauri::generate_handler![]` registers every `#[tauri::command]` without duplicates,
+    /// enforces `MainWindow` on every command, and excludes retired commands.
     #[test]
-    fn modular_command_fragments_cover_all_desktop_commands_without_duplicates() {
-        let mut seen_commands = HashSet::new();
+    fn native_generate_handler_registers_every_main_window_guarded_command_without_retired_entries()
+    {
+        let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let lib_rs = fs::read_to_string(src_dir.join("lib.rs")).unwrap();
+        let registered = parse_registered_commands(&lib_rs);
 
-        assert_eq!(COMMAND_FRAGMENTS.len(), 23);
-        for (index, fragment) in COMMAND_FRAGMENTS.iter().enumerate() {
+        let mut seen = HashSet::new();
+        for name in &registered {
             assert!(
-                !fragment.names.is_empty(),
-                "command fragment #{index} must not be empty"
+                seen.insert(name.clone()),
+                "duplicate command registered in tauri::generate_handler![]: {name}"
             );
-            for &name in fragment.names {
-                assert!(
-                    seen_commands.insert(name),
-                    "duplicate command registered across fragments: {name}"
-                );
-                let owner = commands::resolve_fragment(COMMAND_FRAGMENTS, name);
-                assert!(
-                    owner.is_some_and(|owner| std::ptr::eq(owner, *fragment)),
-                    "command {name} must resolve to its registering fragment"
-                );
-            }
         }
 
-        assert_eq!(seen_commands.len(), 148);
+        let mut declared = Vec::new();
+        collect_declared_commands(&src_dir, &mut declared);
+        assert_eq!(registered.len(), 148);
+        assert_eq!(declared.len(), registered.len());
+
+        for (name, has_main_window) in &declared {
+            assert!(
+                *has_main_window,
+                "command `{name}` must accept the `MainWindow` extractor"
+            );
+            assert!(
+                seen.contains(name),
+                "command `{name}` is declared with #[tauri::command] but missing from lib.rs"
+            );
+        }
+
         for retired in [
+            "shell_get_startup_recovery_state",
+            "shell_recovery_quarantine_and_fresh_start",
+            "shell_recovery_retry_restart",
             "agent_terminal_ack",
             "shell_preview_diagnostic_bundle",
             "inspect_provider_install_plan",
@@ -58,112 +116,10 @@ mod command_registry_tests {
             "marketplace_start_uninstall",
         ] {
             assert!(
-                commands::resolve_fragment(COMMAND_FRAGMENTS, retired).is_none(),
+                !seen.contains(retired),
                 "retired command must not be registered: {retired}"
             );
         }
-        let data_recovery_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_restore_database_snapshot")
-                .expect("shell_restore_database_snapshot must be registered");
-        assert!(std::ptr::eq(
-            data_recovery_owner,
-            &commands::data_recovery::COMMAND_FRAGMENT
-        ));
-        let exit_summary_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_get_pending_exit_summary")
-                .expect("shell_get_pending_exit_summary must be registered");
-        assert!(std::ptr::eq(
-            exit_summary_owner,
-            &commands::data_recovery::COMMAND_FRAGMENT
-        ));
-        let extensions_shell_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_create_external_mcp_server")
-                .expect("shell_create_external_mcp_server must be registered");
-        assert!(std::ptr::eq(
-            extensions_shell_owner,
-            &commands::extensions::COMMAND_FRAGMENT
-        ));
-        let extensions_runtime_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_get_workspace_extensions")
-                .expect("agent_get_workspace_extensions must be registered");
-        assert!(std::ptr::eq(
-            extensions_runtime_owner,
-            &commands::extensions::COMMAND_FRAGMENT
-        ));
-        let marketplace_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "marketplace_list_catalog")
-                .expect("marketplace_list_catalog must be registered");
-        assert!(std::ptr::eq(
-            marketplace_owner,
-            &providers::marketplace::COMMAND_FRAGMENT
-        ));
-        let acp_auth_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "acp_authenticate_instance")
-                .expect("acp_authenticate_instance must be registered");
-        assert!(std::ptr::eq(
-            acp_auth_owner,
-            &providers::marketplace::COMMAND_FRAGMENT
-        ));
-        let session_ops_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_compact_thread")
-                .expect("agent_compact_thread must be registered");
-        assert!(std::ptr::eq(
-            session_ops_owner,
-            &commands::runtime::session_ops::COMMAND_FRAGMENT
-        ));
-        let handoff_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_commit_provider_switch")
-                .expect("agent_commit_provider_switch must be registered");
-        assert!(std::ptr::eq(
-            handoff_owner,
-            &commands::runtime::session_ops::COMMAND_FRAGMENT
-        ));
-        let git_push_owner = commands::resolve_fragment(COMMAND_FRAGMENTS, "git_preview_push")
-            .expect("git_preview_push must be registered");
-        assert!(std::ptr::eq(
-            git_push_owner,
-            &commands::git::COMMAND_FRAGMENT
-        ));
-        let pr_owner = commands::resolve_fragment(COMMAND_FRAGMENTS, "pr_get_branch_status")
-            .expect("pr_get_branch_status must be registered");
-        assert!(std::ptr::eq(
-            pr_owner,
-            &commands::pull_requests::COMMAND_FRAGMENT
-        ));
-        let checkpoints_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_get_checkpoint_diff")
-                .expect("agent_get_checkpoint_diff must be registered");
-        assert!(std::ptr::eq(
-            checkpoints_owner,
-            &commands::checkpoints::COMMAND_FRAGMENT
-        ));
-        let shell_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_get_worktrees_directory_info")
-                .expect("shell_get_worktrees_directory_info must be registered");
-        assert!(std::ptr::eq(
-            shell_owner,
-            &commands::shell::COMMAND_FRAGMENT
-        ));
-        let dialogs_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_pick_worktrees_directory")
-                .expect("shell_pick_worktrees_directory must be registered");
-        assert!(std::ptr::eq(
-            dialogs_owner,
-            &commands::dialogs::COMMAND_FRAGMENT
-        ));
-        let worktrees_owner =
-            commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_list_managed_worktrees")
-                .expect("agent_list_managed_worktrees must be registered");
-        assert!(std::ptr::eq(
-            worktrees_owner,
-            &commands::worktrees::COMMAND_FRAGMENT
-        ));
-        let terminal_owner = commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_terminal_attach")
-            .expect("agent_terminal_attach must be registered");
-        assert!(std::ptr::eq(
-            terminal_owner,
-            &commands::terminal::COMMAND_FRAGMENT
-        ));
     }
 }
 

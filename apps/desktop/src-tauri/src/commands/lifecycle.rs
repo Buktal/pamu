@@ -52,14 +52,3 @@ pub fn shell_startup_recovery(main: MainWindow) -> HostResult<Vec<ReconciledTurn
         .map(|runtime| runtime.reconciled_turns())
         .unwrap_or_default())
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        main_window_ready,
-        report_ui_failure,
-        shell_request_exit,
-        shell_cancel_exit,
-        shell_confirm_exit,
-        shell_startup_recovery,
-    ]
-);

@@ -69,12 +69,3 @@ pub async fn shell_install_update_and_restart(
         .install_update_and_restart(confirmed.unwrap_or(false))
         .await)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        shell_get_update_state,
-        shell_check_for_updates,
-        shell_download_update,
-        shell_install_update_and_restart,
-    ]
-);

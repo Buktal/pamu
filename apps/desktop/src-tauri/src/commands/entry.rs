@@ -1,6 +1,5 @@
-//! Unified desktop host IPC command boundary implementation: main-window `CommandArg` extractor,
-//! structured `HostCommandError` wrapper serializing `CommandFailureEnvelope`, and modular
-//! domain command fragment router.
+//! Unified desktop host IPC command boundary: main-window `CommandArg` extractor
+//! and structured `HostCommandError` wrapper serializing `CommandFailureEnvelope`.
 
 use pamu_agent_runtime::{
     CommandFailureCode, CommandFailureEnvelope, DiagnosticBundleError, RuntimeError,
@@ -10,7 +9,7 @@ use pamu_agent_runtime::{
 use serde::{Serialize, Serializer};
 use tauri::{
     AppHandle, Manager, Runtime, WebviewWindow, Wry,
-    ipc::{CommandArg, CommandItem, Invoke, InvokeError},
+    ipc::{CommandArg, CommandItem, InvokeError},
 };
 use uuid::Uuid;
 
@@ -152,56 +151,4 @@ impl Serialize for HostCommandError {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.envelope().serialize(serializer)
     }
-}
-
-/// Descriptor for one domain module's self-owned IPC command registration fragment.
-pub(crate) struct CommandFragment {
-    pub(crate) names: &'static [&'static str],
-    pub(crate) dispatch: fn(Invoke<Wry>) -> bool,
-}
-
-impl CommandFragment {
-    /// Reports whether `command_name` is registered in this domain fragment.
-    pub(crate) fn handles(&self, command_name: &str) -> bool {
-        self.names.contains(&command_name)
-    }
-}
-
-/// Resolves the unique domain fragment owning `command_name`, if registered.
-pub(crate) fn resolve_fragment<'a>(
-    fragments: &'a [&'a CommandFragment],
-    command_name: &str,
-) -> Option<&'a CommandFragment> {
-    fragments
-        .iter()
-        .copied()
-        .find(|fragment| fragment.handles(command_name))
-}
-
-/// Builds the Tauri invoke handler dispatching across domain fragments with mandatory main-window enforcement.
-pub(crate) fn build_invoke_handler(
-    fragments: &'static [&'static CommandFragment],
-) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
-    move |invoke| {
-        let Some(fragment) = resolve_fragment(fragments, invoke.message.command()) else {
-            return false;
-        };
-        if let Err(error) = ensure_main_window_label(invoke.message.webview().label()) {
-            invoke.resolver.invoke_error(InvokeError::from(error));
-            return true;
-        }
-        (fragment.dispatch)(invoke)
-    }
-}
-
-/// Declares a domain module's `COMMAND_FRAGMENT` constant owning its command names and Tauri dispatch closure.
-#[macro_export]
-macro_rules! define_command_fragment {
-    ($vis:vis const $ident:ident => [$($cmd:ident),* $(,)?]) => {
-        $vis const $ident: $crate::commands::CommandFragment =
-            $crate::commands::CommandFragment {
-                names: &[$(stringify!($cmd)),*],
-                dispatch: tauri::generate_handler![$($cmd),*],
-            };
-    };
 }

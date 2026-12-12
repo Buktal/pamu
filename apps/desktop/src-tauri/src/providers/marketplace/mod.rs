@@ -1,8 +1,8 @@
 //! Assembly-only narrow facade for the desktop host Agent Marketplace subsystem.
-//! Exposes `MarketplaceManager` and `COMMAND_FRAGMENT` while keeping discovery,
-//! version probing, official-channel guidance, commands, and service internals private.
+//! Exposes `MarketplaceManager` and its `commands` module while keeping discovery,
+//! version probing, official-channel guidance, and service internals private.
 
-mod commands;
+pub(crate) mod commands;
 mod discovery;
 mod guidance;
 mod service;
@@ -10,5 +10,4 @@ mod service;
 mod tests;
 mod version;
 
-pub(crate) use commands::COMMAND_FRAGMENT;
 pub use service::MarketplaceManager;

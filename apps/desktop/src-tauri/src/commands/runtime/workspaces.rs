@@ -56,12 +56,3 @@ pub async fn agent_remove_workspace(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_workspaces,
-        agent_register_workspace,
-        agent_relocate_workspace,
-        agent_remove_workspace,
-    ]
-);

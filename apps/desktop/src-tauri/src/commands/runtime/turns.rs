@@ -212,17 +212,3 @@ pub fn agent_unsubscribe(
     }
     Ok(())
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_snapshot,
-        agent_get_thread_history_page,
-        agent_get_thread_history_around_turn,
-        agent_get_turn_item_detail,
-        agent_send,
-        agent_interrupt,
-        agent_respond,
-        agent_subscribe,
-        agent_unsubscribe,
-    ]
-);

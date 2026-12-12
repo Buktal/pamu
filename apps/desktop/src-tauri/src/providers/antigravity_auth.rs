@@ -214,15 +214,6 @@ pub async fn antigravity_refresh_models(
         .map_err(HostCommandError::from)
 }
 
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        antigravity_start_login,
-        antigravity_cancel_login,
-        antigravity_logout,
-        antigravity_refresh_models,
-    ]
-);
-
 /// Helper invoked at startup to clean orphaned Antigravity per-run temp directories.
 pub fn sweep_startup_temp_dirs(data_dir: &std::path::Path) {
     let _ = antigravity::sweep_stale_run_temp_dirs(data_dir);

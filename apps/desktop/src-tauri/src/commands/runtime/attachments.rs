@@ -50,11 +50,3 @@ pub async fn agent_get_attachment_preview(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_stage_attachment,
-        agent_cancel_staged_attachment,
-        agent_get_attachment_preview,
-    ]
-);

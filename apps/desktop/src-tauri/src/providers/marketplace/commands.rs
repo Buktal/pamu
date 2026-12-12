@@ -255,13 +255,3 @@ pub async fn acp_prepare_terminal_auth(
         display_command,
     })
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        marketplace_list_catalog,
-        marketplace_refresh_agent,
-        marketplace_get_command_guidance,
-        acp_authenticate_instance,
-        acp_prepare_terminal_auth,
-    ]
-);

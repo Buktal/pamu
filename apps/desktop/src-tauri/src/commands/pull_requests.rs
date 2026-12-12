@@ -76,13 +76,3 @@ pub async fn pr_list_linked_threads(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        pr_get_branch_status,
-        pr_prepare_create,
-        pr_create,
-        pr_list_thread_links,
-        pr_list_linked_threads,
-    ]
-);

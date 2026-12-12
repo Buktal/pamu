@@ -50,11 +50,3 @@ pub async fn agent_restore_checkpoint(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_get_checkpoint_diff,
-        agent_preview_checkpoint_restore,
-        agent_restore_checkpoint,
-    ]
-);

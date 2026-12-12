@@ -74,13 +74,3 @@ pub async fn agent_sync_model_pricing(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_get_usage_dashboard,
-        agent_get_thread_usage_summary,
-        agent_get_runtime_status,
-        agent_reset_usage_stats,
-        agent_sync_model_pricing,
-    ]
-);

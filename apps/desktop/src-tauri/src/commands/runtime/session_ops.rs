@@ -133,17 +133,3 @@ pub async fn agent_commit_provider_switch(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_compact_thread,
-        agent_cancel_thread_compaction,
-        agent_fork_thread,
-        agent_list_native_sessions,
-        agent_import_native_sessions,
-        agent_list_thread_context_handoffs,
-        agent_get_thread_context_handoff,
-        agent_preview_provider_switch,
-        agent_commit_provider_switch,
-    ]
-);

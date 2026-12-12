@@ -298,18 +298,3 @@ pub(super) async fn forward_terminal_stream<F>(
         }
     }
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_terminal_create,
-        agent_terminal_list,
-        agent_terminal_attach,
-        agent_terminal_detach,
-        agent_terminal_write,
-        agent_terminal_resize,
-        agent_terminal_stop,
-        agent_terminal_restart,
-        agent_terminal_clear,
-        agent_terminal_close,
-    ]
-);

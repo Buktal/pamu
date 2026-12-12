@@ -1,6 +1,5 @@
 //! Unified desktop host IPC command module facade.
-//! Re-exports the main-window extractor, structured error boundary, fragment router,
-//! and domain IPC command modules.
+//! Re-exports the main-window extractor, structured error boundary, and domain IPC command modules.
 
 pub mod checkpoints;
 pub mod data_recovery;
@@ -21,7 +20,7 @@ pub mod worktrees;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use entry::{CommandFragment, HostResult, build_invoke_handler};
+pub(crate) use entry::HostResult;
 pub use entry::{HostCommandError, MainWindow};
 #[cfg(test)]
-pub(crate) use entry::{MAIN_WINDOW_REQUIRED_MESSAGE, ensure_main_window_label, resolve_fragment};
+pub(crate) use entry::{MAIN_WINDOW_REQUIRED_MESSAGE, ensure_main_window_label};

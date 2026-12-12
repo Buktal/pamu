@@ -259,23 +259,3 @@ pub async fn agent_set_thread_execution_settings(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_threads,
-        agent_search_threads,
-        agent_create_thread,
-        agent_set_thread_permission_mode,
-        agent_set_thread_execution_settings,
-        agent_rename_thread,
-        agent_set_thread_pinned,
-        agent_archive_thread,
-        agent_restore_thread,
-        agent_archived_threads,
-        agent_preview_batch_thread_delete,
-        agent_delete_archived_threads,
-        agent_preview_thread_delete,
-        agent_delete_thread,
-        agent_export_thread,
-    ]
-);

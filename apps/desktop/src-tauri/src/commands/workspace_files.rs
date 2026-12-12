@@ -105,13 +105,3 @@ pub async fn agent_watch_workspace_directories(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_search_workspace_files,
-        agent_validate_workspace_references,
-        agent_list_workspace_directory,
-        agent_read_workspace_file_preview,
-        agent_watch_workspace_directories,
-    ]
-);

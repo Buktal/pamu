@@ -269,13 +269,3 @@ fn map_storage_error(error: StorageError) -> HostCommandError {
         _ => HostCommandError::host(error.code(), stage::STORAGE, error.summary()),
     }
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        shell_get_pending_exit_summary,
-        shell_export_database_snapshot,
-        shell_pick_database_snapshot,
-        shell_restore_database_snapshot,
-        shell_reset_local_data,
-    ]
-);

@@ -144,13 +144,3 @@ fn file_path_to_path_buf(path: FilePath) -> Option<PathBuf> {
 pub(super) fn file_path_to_string(path: FilePath) -> Option<String> {
     file_path_to_path_buf(path).map(|path_buf| path_buf.to_string_lossy().into_owned())
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        shell_pick_terminal_shell,
-        shell_pick_provider_executable,
-        shell_pick_workspace_directory,
-        shell_pick_worktrees_directory,
-        shell_pick_attachments,
-    ]
-);

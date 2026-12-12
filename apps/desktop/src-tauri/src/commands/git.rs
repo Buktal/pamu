@@ -175,20 +175,3 @@ pub async fn git_cancel_push(
 ) -> HostResult<bool> {
     Ok(git.cancel_git_push(&operation_id))
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_git_status,
-        agent_git_diff,
-        agent_git_stage_files,
-        agent_git_unstage_files,
-        agent_git_commit,
-        agent_git_list_branches,
-        agent_git_switch_branch,
-        agent_git_create_branch,
-        agent_git_watch_workspace,
-        git_preview_push,
-        git_push_branch,
-        git_cancel_push,
-    ]
-);

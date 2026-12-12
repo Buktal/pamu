@@ -74,13 +74,3 @@ pub async fn agent_list_instance_catalog(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_providers,
-        agent_probe,
-        agent_probe_instance,
-        agent_list_provider_catalog,
-        agent_list_instance_catalog,
-    ]
-);

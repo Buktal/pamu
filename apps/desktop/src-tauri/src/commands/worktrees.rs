@@ -112,16 +112,3 @@ pub async fn agent_rebuild_thread_worktree(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        agent_list_managed_worktrees,
-        agent_list_worktree_start_refs,
-        agent_create_managed_worktree,
-        agent_cancel_worktree_creation,
-        agent_list_worktree_creations,
-        agent_remove_managed_worktree,
-        agent_prune_managed_worktrees,
-        agent_rebuild_thread_worktree,
-    ]
-);

@@ -13,7 +13,6 @@ mod entry_tests {
         diagnostics::{LOG_TARGET, stage},
     };
 
-    use tauri::{Wry, ipc::Invoke};
     use uuid::Uuid;
 
     use super::super::*;
@@ -274,34 +273,6 @@ mod entry_tests {
             resolver_wire["message"].as_str().unwrap(),
             "找不到 Provider 实例：claude-work"
         );
-    }
-
-    /// Verifies modular command fragment lookup routes known commands to their owning domain and rejects unknown names.
-    #[test]
-    fn resolves_command_fragments_by_command_name() {
-        fn noop_dispatch(_invoke: Invoke<Wry>) -> bool {
-            false
-        }
-
-        const ALPHA: CommandFragment = CommandFragment {
-            names: &["alpha_one", "alpha_two"],
-            dispatch: noop_dispatch,
-        };
-        const BETA: CommandFragment = CommandFragment {
-            names: &["beta_one"],
-            dispatch: noop_dispatch,
-        };
-        let fragments = [&ALPHA, &BETA];
-
-        assert!(std::ptr::eq(
-            resolve_fragment(&fragments, "alpha_two").unwrap(),
-            &ALPHA
-        ));
-        assert!(std::ptr::eq(
-            resolve_fragment(&fragments, "beta_one").unwrap(),
-            &BETA
-        ));
-        assert!(resolve_fragment(&fragments, "unknown_cmd").is_none());
     }
 }
 

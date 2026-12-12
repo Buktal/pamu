@@ -198,18 +198,3 @@ pub async fn agent_probe_external_mcp(
         .await
         .map_err(HostCommandError::from)
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        shell_list_external_mcp_servers,
-        shell_create_external_mcp_server,
-        shell_update_external_mcp_server,
-        shell_clone_external_mcp_server,
-        shell_delete_external_mcp_server,
-        agent_get_workspace_extensions,
-        agent_grant_workspace_extension_trust,
-        agent_revoke_workspace_extension_trust,
-        agent_set_workspace_extension_override,
-        agent_probe_external_mcp,
-    ]
-);

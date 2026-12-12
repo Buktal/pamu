@@ -54,9 +54,3 @@ pub async fn shell_export_diagnostic_bundle(
         omitted_events: summary.omitted_events,
     })
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        shell_export_diagnostic_bundle,
-    ]
-);

@@ -323,18 +323,3 @@ pub(super) fn allowlisted_provider_docs_url(provider_id: &str) -> Option<&'stati
         _ => None,
     }
 }
-
-crate::define_command_fragment!(
-    pub(crate) const COMMAND_FRAGMENT => [
-        shell_get_settings,
-        shell_update_settings,
-        shell_get_terminal_shell_info,
-        shell_get_worktrees_directory_info,
-        shell_host_info,
-        shell_open_log_dir,
-        shell_open_provider_docs,
-        shell_open_external_url,
-        shell_open_workspace_path,
-        shell_reveal_workspace_path,
-    ]
-);
