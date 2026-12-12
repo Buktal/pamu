@@ -17,7 +17,12 @@ import { Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getWorkspaceExtensions } from "@/agent/extensions";
-import { formatInsertedSkillToken, rankComposerSkills } from "@/lib/format";
+import {
+  filterEnabledSkills,
+  formatInsertedSkillToken,
+  rankComposerSkills,
+} from "@/lib/format";
+import { useSettingsStore } from "@/state";
 import {
   ComposerTokenPopover,
   type ComposerTokenPopoverItem,
@@ -148,10 +153,17 @@ export function SkillMentionPlugin({
     };
   }, [popover.isOpen, workspaceId, worktreePath]);
 
+  const disabledUserSkills = useSettingsStore(
+    (state) => state.settings.disabledUserSkills,
+  );
   const activeQuery = popover.activeToken?.query ?? "";
   const rankedSkills = useMemo(
-    () => rankComposerSkills(skills, activeQuery),
-    [activeQuery, skills],
+    () =>
+      rankComposerSkills(
+        filterEnabledSkills(skills, disabledUserSkills),
+        activeQuery,
+      ),
+    [activeQuery, disabledUserSkills, skills],
   );
   rankedSkillsRef.current = rankedSkills;
 

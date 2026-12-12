@@ -230,6 +230,34 @@ export function confidenceBadgeClass(confidence: CostConfidence): string {
   }
 }
 
+// Toggles a user-global skill name in the sorted deduplicated disabled-skills list.
+export function toggleDisabledUserSkillList(
+  current: readonly string[],
+  skillName: string,
+): string[] {
+  const normalized = skillName.trim();
+  if (!normalized) return [...current];
+  const next = new Set(current);
+  if (next.has(normalized)) {
+    next.delete(normalized);
+  } else {
+    next.add(normalized);
+  }
+  return Array.from(next).sort();
+}
+
+// Excludes disabled user-global skills while preserving workspace-scoped skills unchanged.
+export function filterEnabledSkills(
+  skills: readonly SkillEntry[],
+  disabledUserSkills: readonly string[],
+): SkillEntry[] {
+  if (disabledUserSkills.length === 0) return [...skills];
+  const disabledSet = new Set(disabledUserSkills);
+  return skills.filter(
+    (skill) => !(skill.scope === "user_global" && disabledSet.has(skill.name)),
+  );
+}
+
 // Ranks effective (non-shadowed) skills for the composer `$` popover by prefix then substring match.
 export function rankComposerSkills(
   skills: readonly SkillEntry[],

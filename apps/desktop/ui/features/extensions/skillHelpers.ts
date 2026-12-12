@@ -8,7 +8,12 @@ import type {
   SkillEntry,
 } from "@pamu/contracts";
 
-export { formatInsertedSkillToken, rankComposerSkills } from "@/lib/format";
+export {
+  filterEnabledSkills,
+  formatInsertedSkillToken,
+  rankComposerSkills,
+  toggleDisabledUserSkillList,
+} from "@/lib/format";
 
 export interface DiagnosticsCounts {
   errors: number;

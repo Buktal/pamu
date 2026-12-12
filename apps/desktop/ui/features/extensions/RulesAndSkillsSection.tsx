@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { openWorkspacePath } from "@/agent/shell";
+import { openInExternalEditor } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
   AppInputGroup,
@@ -42,6 +42,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
   appToast,
@@ -49,7 +50,11 @@ import {
   useSettingsStore,
   useWorkspacesQuery,
 } from "@/state";
-import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
+import {
+  filterRulesAndSkills,
+  summarizeDiagnostics,
+  toggleDisabledUserSkillList,
+} from "./skillHelpers";
 import { useWorkspaceExtensions } from "./useWorkspaceExtensions";
 
 export interface RulesAndSkillsSectionBodyProps {
@@ -60,14 +65,16 @@ export interface RulesAndSkillsSectionBodyProps {
   isFetching?: boolean;
   onRefresh: () => void;
   onOpenFile: (params: { workspaceId: string; relativePath: string }) => void;
+  disabledUserSkills?: readonly string[];
+  onToggleUserSkill?: (skillName: string) => void;
 }
 
-// Opens the original file externally and reports host failures without changing app navigation.
+// Opens the original file in the user's preferred external editor (falling back to OS default) without changing navigation.
 export async function openWorkspaceExtensionFile(
-  params: Parameters<typeof openWorkspacePath>[0],
+  params: Parameters<typeof openInExternalEditor>[0],
 ): Promise<void> {
   try {
-    await openWorkspacePath(params);
+    await openInExternalEditor(params);
   } catch (error) {
     appToast.errorFromUnknown(error, "errors.openDocsFailed");
   }
@@ -247,90 +254,103 @@ function ProjectRuleRow({
   );
 }
 
-// Renders one read-only skill row with shadowing attribution and an optional external-file action.
+// Renders one skill row with shadowing attribution, optional user-global disable toggle, and external-editor action.
 function SkillRow({
   skill,
+  disabled,
+  onToggleUserSkill,
   onOpenFile,
 }: {
   skill: SkillEntry;
+  disabled: boolean;
+  onToggleUserSkill?: (skillName: string) => void;
   onOpenFile: (params: { workspaceId: string; relativePath: string }) => void;
 }) {
   const { t } = useTranslation();
   const canOpen = Boolean(skill.workspaceId && skill.relativePath);
-
-  const content = (
-    <div className="flex min-w-0 flex-1 items-start gap-3">
-      <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
-        <Sparkles className="size-4" />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={cn(
-              "truncate text-ui-base font-medium",
-              skill.shadowedByWorkspace
-                ? "text-muted-foreground line-through"
-                : "text-foreground",
-            )}
-          >
-            {skill.name}
-          </span>
-          <ExtensionBadge tone="neutral">
-            {t(`extensions.scopeBadge.${skill.scope}`)}
-          </ExtensionBadge>
-          {skill.shadowsUserGlobal && (
-            <ExtensionBadge tone="info">
-              {t("extensions.shadowsUserGlobal")}
-            </ExtensionBadge>
-          )}
-          {skill.shadowedByWorkspace && (
-            <ExtensionBadge tone="warning">
-              {t("extensions.shadowedByWorkspace")}
-            </ExtensionBadge>
-          )}
-        </div>
-        {skill.description && (
-          <p className="line-clamp-2 text-ui-sm text-muted-foreground">
-            {skill.description}
-          </p>
-        )}
-        <span className="truncate font-mono text-ui-xs text-subtle-foreground">
-          {skill.displayPath ?? skill.sourceLabel}
-        </span>
-      </div>
-      {canOpen && (
-        <span
-          aria-hidden="true"
-          className="inline-flex shrink-0 items-center gap-1 self-center text-ui-xs text-subtle-foreground"
-        >
-          <ExternalLink className="size-3.5" />
-        </span>
-      )}
-    </div>
-  );
-
-  if (canOpen && skill.workspaceId && skill.relativePath) {
-    const workspaceId = skill.workspaceId;
-    const relativePath = skill.relativePath;
-    return (
-      <button
-        type="button"
-        data-testid={`skill-row-${skill.id}`}
-        aria-label={`${skill.name} - ${t("extensions.openInExternalApp")}`}
-        onClick={() => onOpenFile({ workspaceId, relativePath })}
-        className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
-      >
-        {content}
-      </button>
-    );
-  }
+  const canToggle = skill.scope === "user_global" && Boolean(onToggleUserSkill);
 
   return (
     <div
       data-testid={`skill-row-${skill.id}`}
       className="flex w-full items-center gap-3 px-4 py-3"
     >
-      {content}
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
+          <Sparkles className="size-4" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={cn(
+                "truncate text-ui-base font-medium",
+                skill.shadowedByWorkspace || disabled
+                  ? "text-muted-foreground line-through"
+                  : "text-foreground",
+              )}
+            >
+              {skill.name}
+            </span>
+            <ExtensionBadge tone="neutral">
+              {t(`extensions.scopeBadge.${skill.scope}`)}
+            </ExtensionBadge>
+            {disabled && (
+              <ExtensionBadge tone="warning">
+                {t("extensions.skillDisabledBadge")}
+              </ExtensionBadge>
+            )}
+            {skill.shadowsUserGlobal && (
+              <ExtensionBadge tone="info">
+                {t("extensions.shadowsUserGlobal")}
+              </ExtensionBadge>
+            )}
+            {skill.shadowedByWorkspace && (
+              <ExtensionBadge tone="warning">
+                {t("extensions.shadowedByWorkspace")}
+              </ExtensionBadge>
+            )}
+          </div>
+          {skill.description && (
+            <p className="line-clamp-2 text-ui-sm text-muted-foreground">
+              {skill.description}
+            </p>
+          )}
+          <span className="truncate font-mono text-ui-xs text-subtle-foreground">
+            {skill.displayPath ?? skill.sourceLabel}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {canToggle && onToggleUserSkill && (
+          <Switch
+            data-testid={`skill-toggle-${skill.name}`}
+            checked={!disabled}
+            onCheckedChange={() => onToggleUserSkill(skill.name)}
+            aria-label={t("extensions.toggleUserSkillLabel", {
+              name: skill.name,
+            })}
+          />
+        )}
+        {canOpen && skill.workspaceId && skill.relativePath && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={`${skill.name} - ${t("extensions.openInExternalApp")}`}
+            title={t("extensions.openInExternalApp")}
+            onClick={() =>
+              onOpenFile({
+                workspaceId: skill.workspaceId as string,
+                relativePath: skill.relativePath as string,
+              })
+            }
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <ExternalLink className="size-3.5" />
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -344,10 +364,16 @@ export function RulesAndSkillsSectionBody({
   isFetching = false,
   onRefresh,
   onOpenFile,
+  disabledUserSkills = [],
+  onToggleUserSkill,
 }: RulesAndSkillsSectionBodyProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
   const activeWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId);
+  const disabledUserSkillSet = useMemo(
+    () => new Set(disabledUserSkills),
+    [disabledUserSkills],
+  );
 
   const filtered = useMemo(
     () => filterRulesAndSkills(snapshot.rules, snapshot.skills, searchQuery),
@@ -514,7 +540,16 @@ export function RulesAndSkillsSectionBody({
             </p>
           ) : (
             filtered.skills.map((skill) => (
-              <SkillRow key={skill.id} skill={skill} onOpenFile={onOpenFile} />
+              <SkillRow
+                key={skill.id}
+                skill={skill}
+                disabled={
+                  skill.scope === "user_global" &&
+                  disabledUserSkillSet.has(skill.name)
+                }
+                onToggleUserSkill={onToggleUserSkill}
+                onOpenFile={onOpenFile}
+              />
             ))
           )}
         </div>
@@ -535,6 +570,12 @@ export function RulesAndSkillsSection() {
   const defaultProviderId = useSettingsStore(
     (state) => state.settings.defaultProviderInstanceId,
   );
+  const disabledUserSkills = useSettingsStore(
+    (state) => state.settings.disabledUserSkills,
+  );
+  const setDisabledUserSkills = useSettingsStore(
+    (state) => state.setDisabledUserSkills,
+  );
 
   const { snapshot, isFetching, refresh } = useWorkspaceExtensions({
     workspaceId: selectedWorkspaceId,
@@ -550,6 +591,12 @@ export function RulesAndSkillsSection() {
       isFetching={isFetching}
       onRefresh={() => void refresh()}
       onOpenFile={(params) => void openWorkspaceExtensionFile(params)}
+      disabledUserSkills={disabledUserSkills}
+      onToggleUserSkill={(skillName) =>
+        void setDisabledUserSkills(
+          toggleDisabledUserSkillList(disabledUserSkills, skillName),
+        )
+      }
     />
   );
 }

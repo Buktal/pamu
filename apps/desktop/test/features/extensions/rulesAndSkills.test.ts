@@ -232,12 +232,13 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
   test("opens workspace rules and skills through the external application boundary", async () => {
     const requested: Array<{
       workspaceId: string;
-      relativePath: string;
+      relativePath?: string | null;
       worktreePath?: string | null;
+      line?: number | null;
     }> = [];
     installTestTransports({
       shell: {
-        openWorkspacePath: async (params) => {
+        openInExternalEditor: async (params) => {
           requested.push(params);
         },
       },
@@ -262,7 +263,7 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
   test("surfaces external-file failures with the host error identifier", async () => {
     installTestTransports({
       shell: {
-        openWorkspacePath: async () => {
+        openInExternalEditor: async () => {
           throw createCommandFailure(
             "host_open_failed",
             "Cannot open workspace file",
