@@ -18,7 +18,7 @@ use crate::{
 
 use super::{
     classify::{TreeEntry, is_safe_repo_relative_path, normalize_rel_path},
-    git_exec::{CheckpointGitCall, CheckpointGitRunner, MAX_PATHSPEC_CHARS, batch_literal_paths},
+    git_capture::{MAX_PATHSPEC_CHARS, batch_literal_paths, run_git_owned_timed, run_git_timed},
 };
 
 /// Returns whether `meta` (from `symlink_metadata`) represents a POSIX symlink or Windows NTFS reparse point.
@@ -48,7 +48,6 @@ pub(super) fn read_tree_entries_for_paths(
     if paths.is_empty() {
         return Ok(map);
     }
-    let runner = CheckpointGitRunner::new(cli);
     for batch in batch_literal_paths(paths, MAX_PATHSPEC_CHARS) {
         let mut args = vec![
             "ls-tree".to_string(),
@@ -60,7 +59,8 @@ pub(super) fn read_tree_entries_for_paths(
         for path in batch {
             args.push(format!(":(top,literal){path}"));
         }
-        let out = runner.run_owned(
+        let out = run_git_owned_timed(
+            cli,
             repo_root,
             &args,
             None,
@@ -104,7 +104,6 @@ pub(super) fn hash_worktree_files_batch(
     if paths.is_empty() {
         return Ok(hashes);
     }
-    let runner = CheckpointGitRunner::new(cli);
     let (special_paths, simple_paths): (Vec<_>, Vec<_>) = paths
         .iter()
         .partition(|path| path.contains('\n') || path.contains('\r'));
@@ -115,14 +114,15 @@ pub(super) fn hash_worktree_files_batch(
             stdin.push_str(path);
             stdin.push('\n');
         }
-        let out = runner.run(CheckpointGitCall {
-            cwd: repo_root,
-            args: &["hash-object", "--stdin-paths"],
-            stdin: Some(stdin.as_bytes()),
-            extra_env: &[],
+        let out = run_git_timed(
+            cli,
+            repo_root,
+            &["hash-object", "--stdin-paths"],
+            Some(stdin.as_bytes()),
+            &[],
             timeout,
-            max_stdout_bytes: (simple_paths.len() * 64).max(4_096),
-        })?;
+            (simple_paths.len() * 64).max(4_096),
+        )?;
         if out.succeeded() {
             for (path, line) in simple_paths.iter().zip(out.stdout_lossy().lines()) {
                 let oid = line.trim();
@@ -134,14 +134,15 @@ pub(super) fn hash_worktree_files_batch(
     }
 
     for path in special_paths {
-        let out = runner.run(CheckpointGitCall {
-            cwd: repo_root,
-            args: &["hash-object", "--", path],
-            stdin: None,
-            extra_env: &[],
+        let out = run_git_timed(
+            cli,
+            repo_root,
+            &["hash-object", "--", path],
+            None,
+            &[],
             timeout,
-            max_stdout_bytes: 256,
-        })?;
+            256,
+        )?;
         if out.succeeded() {
             let oid = out.stdout_lossy().trim().to_string();
             if !oid.is_empty() {
@@ -161,17 +162,16 @@ pub(super) fn hash_symlink_target(
 ) -> Option<String> {
     let target = fs::read_link(abs_path).ok()?;
     let target_str = target.to_string_lossy().replace('\\', "/");
-    let runner = CheckpointGitRunner::new(cli);
-    let out = runner
-        .run(CheckpointGitCall {
-            cwd: repo_root,
-            args: &["hash-object", "--stdin"],
-            stdin: Some(target_str.as_bytes()),
-            extra_env: &[],
-            timeout,
-            max_stdout_bytes: 256,
-        })
-        .ok()?;
+    let out = run_git_timed(
+        cli,
+        repo_root,
+        &["hash-object", "--stdin"],
+        Some(target_str.as_bytes()),
+        &[],
+        timeout,
+        256,
+    )
+    .ok()?;
     out.succeeded()
         .then(|| out.stdout_lossy().trim().to_string())
         .filter(|oid| !oid.is_empty())
@@ -188,7 +188,6 @@ pub(super) fn run_git_restore_worktree(
     if paths.is_empty() {
         return Ok(());
     }
-    let runner = CheckpointGitRunner::new(cli);
     for batch in batch_literal_paths(paths, MAX_PATHSPEC_CHARS) {
         let mut args = vec![
             "restore".to_string(),
@@ -199,7 +198,7 @@ pub(super) fn run_git_restore_worktree(
         for path in batch {
             args.push(format!(":(top,literal){path}"));
         }
-        let out = runner.run_owned(repo_root, &args, None, &[], timeout, 64 * 1024)?;
+        let out = run_git_owned_timed(cli, repo_root, &args, None, &[], timeout, 64 * 1024)?;
         if !out.succeeded() {
             return Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
                 out.stderr.trim().to_string(),

@@ -281,6 +281,14 @@ function CheckpointExpandedBody({
       data-testid="turn-checkpoint-file-list"
       className="border-t border-border-subtle"
     >
+      {checkpoint.headChanged && (
+        <div
+          data-testid="turn-checkpoint-head-changed"
+          className="border-b border-border-subtle bg-surface px-3 py-1.5 text-ui-xs text-muted-foreground"
+        >
+          {t("checkpoints.headChangedNotice")}
+        </div>
+      )}
       {showTruncatedBanner && (
         <div
           data-testid="turn-checkpoint-files-truncated"

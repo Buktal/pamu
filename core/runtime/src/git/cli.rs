@@ -4,34 +4,34 @@
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
-    collections::HashSet,
     env,
-    io::{ErrorKind, Read},
+    io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering as AtomicOrdering},
+        mpsc,
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use pamu_adapter_support::process::{StdManagedChild, spawn_std_wrapped, std_command};
 
-use pamu_provider_api::util::{
-    find_executable_in_path, is_within_canonical_root, strip_outer_quotes,
-};
+use pamu_provider_api::util::{find_executable_in_path, strip_outer_quotes};
 
-use crate::{
-    RuntimeError,
-    workspace::{GitHeadState, identity_key_for_stored_path, read_git_head_state},
-    workspace_files::validate::{contains_git_metadata_relative, parse_safe_relative_path},
-};
+use crate::RuntimeError;
 
 use super::{
-    repo_cache::{RepoResolutionCache, is_cached_repository_valid},
-    types::{
-        GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitOperationInProgress,
-        GitUnavailableReason,
-    },
+    repo_cache::{RepoResolutionCache, is_cached_repository_valid, parse_rev_parse_repository},
+    types::{GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitUnavailableReason},
+};
+
+pub(crate) use super::repo_cache::{
+    contains_nul_byte, decode_utf8_prefix_tolerant, detect_operation_in_progress,
+    normalize_git_posix_path, read_head_orientation, to_workspace_relative_path,
+    validate_and_dedup_repo_paths, validate_and_resolve_repo_path,
 };
 
 /// Environment variables inherited from parent shells or hooks that must be stripped from every child `git` invocation.
@@ -41,6 +41,7 @@ pub(crate) const STRIPPED_GIT_ENV_VARS: &[&str] = &[
     "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_QUARANTINE_PATH",
     "GIT_COMMON_DIR",
     "GIT_PREFIX",
     "GIT_SUPER_PREFIX",
@@ -129,6 +130,20 @@ pub(crate) struct ResolvedRepository {
     pub git_common_dir: PathBuf,
 }
 
+/// Polling cadence when enforcing wall-clock timeouts on blocking `git` subprocesses.
+const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+
+/// Execution parameters for a single hardened `git` subprocess invocation.
+pub(crate) struct GitRunOptions<'a> {
+    pub cwd: &'a Path,
+    pub args: &'a [&'a str],
+    pub stdin: Option<&'a [u8]>,
+    pub extra_env: &'a [(&'a str, &'a str)],
+    pub timeout: Option<Duration>,
+    pub max_stdout_bytes: usize,
+    pub truncate_prefix_bytes: Option<usize>,
+}
+
 /// Raw outcome of a single bounded `git` subprocess invocation.
 #[derive(Clone, Debug)]
 pub(crate) struct GitOutput {
@@ -136,13 +151,14 @@ pub(crate) struct GitOutput {
     pub stdout: Vec<u8>,
     pub stderr: String,
     pub truncated: bool,
+    pub timed_out: bool,
     pub total_stdout_bytes: u64,
 }
 
 impl GitOutput {
-    /// Returns whether the command exited cleanly with status code `0` and untruncated stdout.
+    /// Returns whether the command exited cleanly with status code `0`, untruncated stdout, and no timeout.
     pub(crate) fn succeeded(&self) -> bool {
-        self.exit_code == Some(0) && !self.truncated
+        self.exit_code == Some(0) && !self.truncated && !self.timed_out
     }
 
     /// Decodes `stdout` as UTF-8 lossily for metadata parsers.
@@ -261,19 +277,21 @@ impl GitCli {
         Ok(resolved)
     }
 
-    /// Executes one `git` subprocess with standardized env isolation, config guardrails, and bounded streaming capture.
-    pub(crate) fn run(
+    /// Executes one `git` subprocess with standardized env isolation, config guardrails, optional stdin, timeout, and bounded streaming capture.
+    pub(crate) fn run_with_options(
         &self,
-        cwd: &Path,
-        args: &[&str],
-        extra_env: &[(&str, &str)],
-        max_stdout_bytes: usize,
-        truncate_prefix_bytes: Option<usize>,
+        opts: GitRunOptions<'_>,
     ) -> Result<GitOutput, RuntimeError> {
         let binary = self
             .resolve_binary()
             .ok_or(RuntimeError::Git(crate::error::GitError::Unavailable))?;
-        let command = build_git_command(&binary, cwd, args, extra_env);
+        let command = build_git_command(
+            &binary,
+            opts.cwd,
+            opts.args,
+            opts.extra_env,
+            opts.stdin.is_some(),
+        );
         let mut child = spawn_std_wrapped(command).map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
                 RuntimeError::Git(crate::error::GitError::Unavailable)
@@ -282,6 +300,7 @@ impl GitCli {
             }
         })?;
 
+        let stdin_handle = spawn_stdin_writer(&mut child, opts.stdin);
         let stdout_pipe = child.take_stdout().ok_or_else(|| {
             RuntimeError::Git(crate::error::GitError::CommandFailed(
                 "failed to capture git stdout".into(),
@@ -293,25 +312,83 @@ impl GitCli {
             ))
         })?;
 
-        // Drain stderr on a dedicated helper thread so pipes never deadlock even on large stdout/stderr writes.
+        let (stdout_tx, stdout_rx) = mpsc::channel();
+        let stdout_overflowed = Arc::new(AtomicBool::new(false));
+        let overflow_flag = Arc::clone(&stdout_overflowed);
+        let max_bytes = opts.max_stdout_bytes;
+        let truncate_prefix = opts.truncate_prefix_bytes;
+        let stdout_handle = thread::spawn(move || {
+            let result =
+                read_bounded_stdout(stdout_pipe, max_bytes, truncate_prefix, &overflow_flag);
+            let _ = stdout_tx.send(result);
+        });
         let stderr_handle = thread::spawn(move || read_bounded_stderr(stderr_pipe));
-        let (stdout, truncated, total_stdout_bytes, stderr) = stream_bounded_stdout(
-            &mut child,
-            stdout_pipe,
-            max_stdout_bytes,
-            truncate_prefix_bytes,
-            stderr_handle,
-        )?;
-        let status = child
-            .wait()
-            .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?;
+
+        let (exit_code, timed_out, stdout_result) = if let Some(limit) = opts.timeout {
+            let wait_result = wait_child_with_timeout(&mut child, limit, &stdout_overflowed);
+            if wait_result.is_err() {
+                let _ = child.kill_tree();
+            }
+            if let Some(handle) = stdin_handle {
+                let _ = handle.join();
+            }
+            let _ = stdout_handle.join();
+            let (code, timed_out) = wait_result?;
+            let out = if timed_out {
+                (Vec::new(), false, 0)
+            } else {
+                recv_stdout_result(&stdout_rx)?
+            };
+            (code, timed_out, out)
+        } else {
+            let out = recv_stdout_result(&stdout_rx)?;
+            if out.1 {
+                let _ = child.kill_tree();
+            }
+            if let Some(handle) = stdin_handle {
+                let _ = handle.join();
+            }
+            let _ = stdout_handle.join();
+            let code = if out.1 {
+                None
+            } else {
+                child
+                    .wait()
+                    .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
+                    .code()
+            };
+            (code, false, out)
+        };
+        let stderr = stderr_handle.join().unwrap_or_default();
+        let (stdout, truncated, total_stdout_bytes) = stdout_result;
 
         Ok(GitOutput {
-            exit_code: status.code(),
+            exit_code,
             stdout,
             stderr,
             truncated,
+            timed_out,
             total_stdout_bytes,
+        })
+    }
+
+    /// Executes one `git` subprocess with standardized env isolation, config guardrails, and bounded streaming capture.
+    pub(crate) fn run(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        extra_env: &[(&str, &str)],
+        max_stdout_bytes: usize,
+        truncate_prefix_bytes: Option<usize>,
+    ) -> Result<GitOutput, RuntimeError> {
+        self.run_with_options(GitRunOptions {
+            cwd,
+            args,
+            stdin: None,
+            extra_env,
+            timeout: None,
+            max_stdout_bytes,
+            truncate_prefix_bytes,
         })
     }
 
@@ -410,11 +487,16 @@ fn build_git_command(
     cwd: &Path,
     args: &[&str],
     extra_env: &[(&str, &str)],
+    has_stdin: bool,
 ) -> Command {
     let mut command = std_command(binary);
     command
         .current_dir(cwd)
-        .stdin(Stdio::null())
+        .stdin(if has_stdin {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .arg("-c")
@@ -429,65 +511,111 @@ fn build_git_command(
     for &(key, value) in HARDENED_GIT_ENV_OVERRIDES {
         command.env(key, value);
     }
-
-    for (key, value) in extra_env {
+    for &(key, value) in extra_env {
         command.env(key, value);
     }
 
     command
 }
 
-/// Streams child `stdout` up to `max_stdout_bytes`, terminating the child early and retaining a safe prefix on overflow.
-fn stream_bounded_stdout(
+/// Spawns a helper thread to write optional `stdin` bytes and close the pipe without deadlocking.
+fn spawn_stdin_writer(
     child: &mut StdManagedChild,
-    mut stdout_pipe: std::process::ChildStdout,
+    stdin: Option<&[u8]>,
+) -> Option<thread::JoinHandle<()>> {
+    let bytes = stdin?.to_vec();
+    let mut pipe = child.take_stdin()?;
+    Some(thread::spawn(move || {
+        let _ = pipe.write_all(&bytes);
+        let _ = pipe.flush();
+    }))
+}
+
+/// Bounded stdout capture tuple `(bytes, truncated, total_bytes)`.
+type BoundedStdout = (Vec<u8>, bool, u64);
+
+/// Reads child `stdout` up to `max_stdout_bytes`, retaining an optional prefix and signaling overflow early.
+fn read_bounded_stdout(
+    mut pipe: impl Read,
     max_stdout_bytes: usize,
     truncate_prefix_bytes: Option<usize>,
-    stderr_handle: thread::JoinHandle<String>,
-) -> Result<(Vec<u8>, bool, u64, String), RuntimeError> {
-    let mut stdout_buf = Vec::new();
+    overflow_flag: &AtomicBool,
+) -> Result<BoundedStdout, std::io::Error> {
+    let mut out = Vec::new();
     let mut chunk = vec![0u8; STREAM_CHUNK_BYTES];
-    let mut total_stdout_bytes: u64 = 0;
+    let mut total: u64 = 0;
     let mut truncated = false;
 
     loop {
-        match stdout_pipe.read(&mut chunk) {
+        match pipe.read(&mut chunk) {
             Ok(0) => break,
-            Ok(bytes_read) => {
-                total_stdout_bytes = total_stdout_bytes.saturating_add(bytes_read as u64);
-                if !truncated {
-                    if total_stdout_bytes as usize > max_stdout_bytes {
-                        truncated = true;
-                        if let Some(prefix_limit) = truncate_prefix_bytes {
-                            if stdout_buf.len() < prefix_limit {
-                                let remaining = prefix_limit - stdout_buf.len();
-                                let take = remaining.min(bytes_read);
-                                stdout_buf.extend_from_slice(&chunk[..take]);
-                            } else {
-                                stdout_buf.truncate(prefix_limit);
-                            }
+            Ok(n) => {
+                total = total.saturating_add(n as u64);
+                if total as usize > max_stdout_bytes {
+                    if let Some(prefix_limit) = truncate_prefix_bytes {
+                        let remaining = prefix_limit.saturating_sub(out.len());
+                        if remaining > 0 {
+                            out.extend_from_slice(&chunk[..remaining.min(n)]);
                         } else {
-                            stdout_buf.truncate(max_stdout_bytes);
+                            out.truncate(prefix_limit);
                         }
-                        // Stop reading immediately once the cap is exceeded and terminate the child tree cleanly.
-                        drop(stdout_pipe);
-                        let _ = child.kill_tree();
-                        break;
+                    } else {
+                        let remaining = max_stdout_bytes.saturating_sub(out.len());
+                        if remaining > 0 {
+                            out.extend_from_slice(&chunk[..remaining.min(n)]);
+                        }
                     }
-                    stdout_buf.extend_from_slice(&chunk[..bytes_read]);
+                    truncated = true;
+                    overflow_flag.store(true, AtomicOrdering::Release);
+                    break;
                 }
+                out.extend_from_slice(&chunk[..n]);
             }
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(err) => {
-                let _ = child.kill_tree();
-                let _ = stderr_handle.join();
-                return Err(RuntimeError::Storage(crate::error::StorageError::Io(err)));
-            }
+            Err(err) => return Err(err),
         }
     }
+    Ok((out, truncated, total))
+}
 
-    let stderr = stderr_handle.join().unwrap_or_default();
-    Ok((stdout_buf, truncated, total_stdout_bytes, stderr))
+/// Receives the bounded stdout reader result and maps channel/IO failures into `RuntimeError`.
+fn recv_stdout_result(
+    rx: &mpsc::Receiver<Result<BoundedStdout, std::io::Error>>,
+) -> Result<BoundedStdout, RuntimeError> {
+    rx.recv()
+        .map_err(|_| {
+            RuntimeError::Git(crate::error::GitError::CommandFailed(
+                "missing git stdout result".into(),
+            ))
+        })?
+        .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))
+}
+
+/// Waits for `child` to exit within `timeout`, killing its process tree on stdout overflow or expiry.
+fn wait_child_with_timeout(
+    child: &mut StdManagedChild,
+    timeout: Duration,
+    stdout_overflowed: &AtomicBool,
+) -> Result<(Option<i32>, bool), RuntimeError> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .map_err(|err| RuntimeError::Storage(crate::error::StorageError::Io(err)))?
+        {
+            return Ok((status.code(), false));
+        }
+        if stdout_overflowed.load(AtomicOrdering::Acquire) {
+            let _ = child.kill_tree();
+            return Ok((None, false));
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            let _ = child.kill_tree();
+            return Ok((None, true));
+        }
+        thread::sleep(WAIT_POLL_INTERVAL.min(deadline.saturating_duration_since(now)));
+    }
 }
 
 /// Maps a non-zero `git` command result into a controlled `RuntimeError`, classifying `index.lock` contention cleanly.
@@ -504,268 +632,6 @@ pub(crate) fn map_git_command_error(label: &str, output: &GitOutput) -> RuntimeE
         detail.to_string()
     };
     RuntimeError::Git(crate::error::GitError::CommandFailed(summary))
-}
-
-/// Normalizes `--show-prefix` into `None` (at repo root) or a slash-separated relative prefix without trailing `/`.
-fn normalize_workspace_prefix(raw: &str) -> Option<String> {
-    let normalized = raw.replace('\\', "/");
-    let trimmed = normalized.trim_matches('/');
-    if trimmed.is_empty() || trimmed == "." {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
-/// Normalizes a Git repository-relative path to forward slashes without leading `./`.
-pub(crate) fn normalize_git_posix_path(raw: &str) -> String {
-    let replaced = raw.replace('\\', "/");
-    replaced
-        .strip_prefix("./")
-        .unwrap_or(&replaced)
-        .trim_end_matches('/')
-        .to_string()
-}
-
-/// Computes the workspace-relative path for a repo-relative path when the workspace is a subdirectory.
-pub(crate) fn to_workspace_relative_path(
-    repo_relative_path: &str,
-    workspace_prefix: Option<&str>,
-) -> Option<String> {
-    let normalized = normalize_git_posix_path(repo_relative_path);
-    match workspace_prefix {
-        None => Some(normalized),
-        Some(prefix) => {
-            let prefix_with_slash = format!("{prefix}/");
-            normalized
-                .strip_prefix(&prefix_with_slash)
-                .map(ToOwned::to_owned)
-        }
-    }
-}
-
-/// Validates a user-supplied relative path against workspace/repository boundaries and `.git` guards,
-/// returning a deduplicated repo-relative POSIX path suitable for `git -- <path>` arguments.
-pub(crate) fn validate_and_resolve_repo_path(
-    repo: &ResolvedRepository,
-    raw_path: &str,
-) -> Result<String, RuntimeError> {
-    let Some(clean_rel) = parse_safe_relative_path(raw_path) else {
-        return Err(RuntimeError::Git(crate::error::GitError::InvalidPath(
-            raw_path.to_string(),
-        )));
-    };
-    let clean_posix = normalize_git_posix_path(&clean_rel.to_string_lossy());
-
-    let repo_relative = if let Some(prefix) = repo.workspace_prefix.as_deref() {
-        let prefix_with_slash = format!("{prefix}/");
-        if clean_posix == prefix || clean_posix.starts_with(&prefix_with_slash) {
-            clean_posix
-        } else {
-            let ws_candidate = repo.workspace_path.join(&clean_rel);
-            let root_candidate = repo.repo_root.join(&clean_rel);
-            if ws_candidate.exists() || !root_candidate.exists() {
-                format!("{prefix}/{clean_posix}")
-            } else {
-                clean_posix
-            }
-        }
-    } else {
-        clean_posix
-    };
-
-    // Re-validate the resolved repo-relative path and check realpath containment for existing targets/ancestors.
-    let Some(final_rel) = parse_safe_relative_path(&repo_relative) else {
-        return Err(RuntimeError::Git(crate::error::GitError::InvalidPath(
-            raw_path.to_string(),
-        )));
-    };
-    let target = repo.repo_root.join(&final_rel);
-    if let Ok(resolved) = dunce::canonicalize(&target) {
-        if !is_within_canonical_root(&repo.repo_root, &resolved)
-            || contains_git_metadata_relative(&repo.repo_root, &resolved)
-        {
-            return Err(RuntimeError::Git(crate::error::GitError::InvalidPath(
-                raw_path.to_string(),
-            )));
-        }
-    } else if let Some(existing_ancestor) = nearest_existing_ancestor(&target, &repo.repo_root)
-        && let Ok(resolved) = dunce::canonicalize(&existing_ancestor)
-        && (!is_within_canonical_root(&repo.repo_root, &resolved)
-            || contains_git_metadata_relative(&repo.repo_root, &resolved))
-    {
-        return Err(RuntimeError::Git(crate::error::GitError::InvalidPath(
-            raw_path.to_string(),
-        )));
-    }
-
-    Ok(normalize_git_posix_path(&final_rel.to_string_lossy()))
-}
-
-/// Validates and deduplicates a list of relative paths while preserving caller order.
-pub(crate) fn validate_and_dedup_repo_paths(
-    repo: &ResolvedRepository,
-    paths: &[String],
-) -> Result<Vec<String>, RuntimeError> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::with_capacity(paths.len());
-    for raw in paths {
-        let resolved = validate_and_resolve_repo_path(repo, raw)?;
-        if seen.insert(resolved.clone()) {
-            out.push(resolved);
-        }
-    }
-    Ok(out)
-}
-
-/// Walks upward from `target` to find the nearest existing ancestor inside `stop_at`.
-fn nearest_existing_ancestor(target: &Path, stop_at: &Path) -> Option<PathBuf> {
-    let mut current = target.parent()?;
-    loop {
-        if current.exists() {
-            return Some(current.to_path_buf());
-        }
-        if current == stop_at {
-            return None;
-        }
-        current = current.parent()?;
-    }
-}
-
-/// Detects whether the repository currently has an in-progress merge, rebase, cherry-pick, revert, or bisect.
-pub(crate) fn detect_operation_in_progress(git_dir: &Path) -> Option<GitOperationInProgress> {
-    if git_dir.join("MERGE_HEAD").exists() {
-        return Some(GitOperationInProgress::Merge);
-    }
-    if git_dir.join("rebase-merge").exists()
-        || git_dir.join("rebase-apply").exists()
-        || git_dir.join("REBASE_HEAD").exists()
-    {
-        return Some(GitOperationInProgress::Rebase);
-    }
-    if git_dir.join("CHERRY_PICK_HEAD").exists() {
-        return Some(GitOperationInProgress::CherryPick);
-    }
-    if git_dir.join("REVERT_HEAD").exists() {
-        return Some(GitOperationInProgress::Revert);
-    }
-    if git_dir.join("BISECT_LOG").exists() {
-        return Some(GitOperationInProgress::Bisect);
-    }
-    None
-}
-
-/// Parses the four-line `git rev-parse` output into a canonical `ResolvedRepository`.
-fn parse_rev_parse_repository(
-    canonical_ws: PathBuf,
-    stdout: &str,
-) -> Result<ResolvedRepository, GitUnavailableReason> {
-    let lines: Vec<&str> = stdout.lines().collect();
-    let raw_root = lines.first().map(|line| line.trim()).unwrap_or("");
-    if raw_root.is_empty() {
-        return Err(GitUnavailableReason::NotRepository);
-    }
-
-    let repo_root =
-        dunce::canonicalize(Path::new(raw_root)).unwrap_or_else(|_| PathBuf::from(raw_root));
-    let repo_root_str = repo_root.to_string_lossy().into_owned();
-    let (_, repo_lock_key, _) = identity_key_for_stored_path(&repo_root_str);
-
-    let raw_prefix = lines.get(1).copied().unwrap_or("").trim();
-    let workspace_prefix = normalize_workspace_prefix(raw_prefix);
-
-    let raw_git_dir = lines.get(2).map(|line| line.trim()).unwrap_or("");
-    let git_dir_path = if raw_git_dir.is_empty() {
-        repo_root.join(".git")
-    } else {
-        PathBuf::from(raw_git_dir)
-    };
-    let git_dir = dunce::canonicalize(&git_dir_path).unwrap_or(git_dir_path);
-
-    // `git rev-parse --git-common-dir` returns a path relative to the command's cwd (`canonical_ws`), NOT `repo_root`.
-    let raw_common_dir = lines.get(3).map(|line| line.trim()).unwrap_or("");
-    let common_dir_path = if raw_common_dir.is_empty() {
-        git_dir.clone()
-    } else {
-        let candidate = Path::new(raw_common_dir);
-        if candidate.is_absolute() {
-            candidate.to_path_buf()
-        } else {
-            canonical_ws.join(candidate)
-        }
-    };
-    let git_common_dir = dunce::canonicalize(&common_dir_path).unwrap_or(common_dir_path);
-
-    Ok(ResolvedRepository {
-        workspace_path: canonical_ws,
-        repo_root,
-        repo_root_str,
-        repo_lock_key,
-        workspace_prefix,
-        git_dir,
-        git_common_dir,
-    })
-}
-
-/// Reads current branch name and detached-HEAD state directly from `git_dir/HEAD` without spawning a subprocess.
-pub(crate) fn read_head_orientation(git_dir: &Path) -> (Option<String>, bool) {
-    match read_git_head_state(git_dir) {
-        GitHeadState::Branch(branch) => (Some(branch), false),
-        GitHeadState::Detached { .. } => (None, true),
-        GitHeadState::Unknown => (None, false),
-    }
-}
-
-/// Decodes a potentially mid-codepoint-truncated byte slice as valid UTF-8, dropping any trailing incomplete sequence.
-pub(crate) fn decode_utf8_prefix_tolerant(bytes: &[u8]) -> String {
-    match std::str::from_utf8(bytes) {
-        Ok(valid) => valid.to_string(),
-        Err(err) => {
-            if err.error_len().is_none() {
-                // Truncated mid-character at the slice boundary; keep the exact valid UTF-8 prefix.
-                std::str::from_utf8(&bytes[..err.valid_up_to()])
-                    .unwrap_or_default()
-                    .to_string()
-            } else {
-                // Non-UTF-8 text (e.g. Latin-1 diff); trim any trailing incomplete sequence then decode lossily.
-                let safe_end = trim_trailing_incomplete_utf8(bytes);
-                String::from_utf8_lossy(&bytes[..safe_end]).into_owned()
-            }
-        }
-    }
-}
-
-/// Returns the byte length excluding any trailing incomplete multi-byte UTF-8 sequence at the end of `bytes`.
-fn trim_trailing_incomplete_utf8(bytes: &[u8]) -> usize {
-    let len = bytes.len();
-    let max_back = len.min(4);
-    for back in 1..=max_back {
-        let start = len - back;
-        let first = bytes[start];
-        if first & 0b1100_0000 != 0b1000_0000 {
-            let expected_len = if first < 0x80 {
-                1
-            } else if first & 0b1110_0000 == 0b1100_0000 {
-                2
-            } else if first & 0b1111_0000 == 0b1110_0000 {
-                3
-            } else if first & 0b1111_1000 == 0b1111_0000 {
-                4
-            } else {
-                return len;
-            };
-            if back < expected_len {
-                return start;
-            }
-            return len;
-        }
-    }
-    len
-}
-
-/// Returns whether a byte buffer contains NUL bytes indicating binary content.
-pub(crate) fn contains_nul_byte(bytes: &[u8]) -> bool {
-    bytes.contains(&0)
 }
 
 /// Default debounce duration for Git metadata filesystem notifications.

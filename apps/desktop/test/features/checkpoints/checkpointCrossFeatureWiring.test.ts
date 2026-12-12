@@ -148,6 +148,7 @@ function makeCheckpointSummary(
     totalAdditions: 11,
     totalDeletions: 2,
     filesTruncated: false,
+    headChanged: false,
     errorCode: null,
     errorMessage: null,
     restoredAt,

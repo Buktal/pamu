@@ -132,7 +132,7 @@ impl CheckpointService {
 
         let pre_restore_ref = pre_restore_ref_name(request.thread_id, tx_id);
         let pre_snap = self
-            .capture_pre_restore_snapshot(execution_root, request.thread_id, &pre_restore_ref)
+            .capture_pre_restore_snapshot(execution_root, &pre_restore_ref)
             .await?;
 
         let apply_result = self
@@ -162,20 +162,17 @@ impl CheckpointService {
     async fn capture_pre_restore_snapshot(
         &self,
         execution_root: &Path,
-        thread_id: Uuid,
         pre_restore_ref: &str,
     ) -> Result<CapturedSnapshot, RuntimeError> {
         let request = CaptureSnapshotRequest {
             cwd: execution_root.to_path_buf(),
             checkpoint_ref: pre_restore_ref.to_string(),
-            scope_key: thread_id.to_string(),
             timeout: self.inner.policy.git_op_timeout,
         };
         let cli = Arc::clone(&self.inner.cli);
-        let index_policy = self.inner.policy.capture_index_policy();
         let outcome = self
             .run_blocking("checkpoint pre-restore capture failed", move || {
-                capture_checkpoint_snapshot(&cli, &request, index_policy)
+                capture_checkpoint_snapshot(&cli, &request)
             })
             .await?;
         match outcome {

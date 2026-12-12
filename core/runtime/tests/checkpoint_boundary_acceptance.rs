@@ -33,9 +33,8 @@ use std::{
 
 use pamu_agent_runtime::{
     CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_DIFF_TRUNCATED_MARKER,
-    CheckpointError, CheckpointPolicy, MAX_CAPTURE_INDEXES_PER_REPO, MAX_CHECKPOINT_FILES_SUMMARY,
-    MAX_CHECKPOINTS_PER_THREAD, RuntimeError, RuntimeServices, RuntimeServicesOptions,
-    StaticManagedWorktreeRoots,
+    CheckpointError, CheckpointPolicy, MAX_CHECKPOINT_FILES_SUMMARY, MAX_CHECKPOINTS_PER_THREAD,
+    RuntimeError, RuntimeServices, RuntimeServicesOptions, StaticManagedWorktreeRoots,
     checkpoints::{
         CheckpointDiffMode, CheckpointDiffRequest, CheckpointFileChangeKind,
         CheckpointRestoreFileClassification, CheckpointRestoreScope, CheckpointStatus,
@@ -347,17 +346,6 @@ fn list_hidden_refs(repo: &Path, prefix: &str) -> Vec<String> {
         .filter(|line| !line.is_empty())
         .map(ToOwned::to_owned)
         .collect()
-}
-
-/// Counts subdirectory entries directly inside `dir` (returns 0 if `dir` does not exist).
-fn count_subdirs(dir: &Path) -> usize {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .count()
 }
 
 /// Creates a directory symlink (Unix) or NTFS directory junction (Windows) at `link` pointing to `target`.
@@ -730,33 +718,32 @@ async fn cumulative_restore_and_head_movement_attribution() {
     assert!(!repo.join("turn1_only.txt").exists());
     assert!(!repo.join("turn2_only.txt").exists());
 
-    // Part B: Mid-turn `git pull --ff-only` and `git checkout` must exclude imported files.
+    // Part B: Mid-turn `HEAD` movement sets `head_changed = true` and presents the honest `before -> after` tree diff.
     let (_turn_pull, cp_pull) =
         run_turn_and_wait_checkpoint(&services, &adapter, thread.id, |ws, _| {
             run_git(ws, &["pull", "--ff-only", "origin", "main"]);
             fs::write(ws.join("local_authored.txt"), "local v1\n").unwrap();
         })
         .await;
+    assert!(cp_pull.head_changed, "mid-turn pull must set head_changed");
     let pull_paths: Vec<&str> = cp_pull.files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(pull_paths, vec!["local_authored.txt"]);
-    assert!(
-        !pull_paths.contains(&"upstream_pulled.txt"),
-        "upstream commit pulled during turn must be excluded from turn summary"
-    );
+    assert!(pull_paths.contains(&"local_authored.txt"));
+    assert!(pull_paths.contains(&"upstream_pulled.txt"));
 
-    // Mid-turn `git checkout feature-side` brings in `side_only.txt`; only local edit is attributed.
+    // Mid-turn `git checkout feature-side` also sets `head_changed = true` and reflects real tree delta.
     let (_turn_checkout, cp_checkout) =
         run_turn_and_wait_checkpoint(&services, &adapter, thread.id, |ws, _| {
             run_git(ws, &["checkout", "feature-side"]);
             fs::write(ws.join("local_authored.txt"), "local v2\n").unwrap();
         })
         .await;
-    let checkout_paths: Vec<&str> = cp_checkout.files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(checkout_paths, vec!["local_authored.txt"]);
     assert!(
-        !checkout_paths.contains(&"side_only.txt"),
-        "branch files brought in by git checkout must be excluded"
+        cp_checkout.head_changed,
+        "mid-turn checkout must set head_changed"
     );
+    let checkout_paths: Vec<&str> = cp_checkout.files.iter().map(|f| f.path.as_str()).collect();
+    assert!(checkout_paths.contains(&"local_authored.txt"));
+    assert!(checkout_paths.contains(&"side_only.txt"));
 }
 
 /// Verifies crash recovery (`applying -> interrupted`) with both rollback and dismiss resolutions,
@@ -1097,14 +1084,13 @@ async fn diff_preview_ceiling_at_8_mib_and_8_mib_plus_1_byte() {
     );
 }
 
-/// Verifies per-repository scratch capture index LRU eviction at the exact 16 / 17 ceiling.
+/// Verifies lightweight capture writes directly to shared `.git/objects` without creating
+/// persistent cache dirs or private temp object dirs inside `.git/`.
 #[tokio::test]
-async fn capture_index_lru_eviction_at_16_and_17() {
-    assert_eq!(MAX_CAPTURE_INDEXES_PER_REPO, 16);
+async fn lightweight_capture_leaves_zero_cache_or_temp_dirs_inside_git_dir() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     init_git_repo(&repo);
-    let index_store = repo.join(".git").join("pamu-checkpoint-indexes");
 
     let (adapter, _started) = ScriptedCheckpointAdapter::new();
     let services = open_services(
@@ -1113,64 +1099,32 @@ async fn capture_index_lru_eviction_at_16_and_17() {
         CheckpointPolicy::default(),
     );
 
-    let mut threads = Vec::with_capacity(17);
-    for idx in 1..=16 {
-        let thread = services
-            .runtime
-            .create_thread(make_auto_edit_thread(&repo, None))
-            .await
-            .unwrap();
-        run_turn_and_wait_checkpoint(&services, &adapter, thread.id, move |ws, _| {
-            fs::write(ws.join(format!("idx_{idx:02}.txt")), format!("t{idx}\n")).unwrap();
-        })
-        .await;
-        threads.push(thread.id);
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-
-    // At-limit (16): exactly 16 capture index slots exist in `.git/pamu-checkpoint-indexes`.
-    assert_eq!(count_subdirs(&index_store), 16);
-
-    // Refresh thread #1 so thread #2 becomes the least-recently-used slot.
-    let slot_names_before: HashSet<String> = fs::read_dir(&index_store)
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    run_turn_and_wait_checkpoint(&services, &adapter, threads[0], |ws, _| {
-        fs::write(ws.join("idx_01.txt"), "refreshed\n").unwrap();
-    })
-    .await;
-    tokio::time::sleep(Duration::from_millis(5)).await;
-
-    // Over-limit (17): creating a 17th thread slot evicts the single LRU slot (staying at 16).
-    let thread_17 = services
+    let thread = services
         .runtime
         .create_thread(make_auto_edit_thread(&repo, None))
         .await
         .unwrap();
-    run_turn_and_wait_checkpoint(&services, &adapter, thread_17.id, |ws, _| {
-        fs::write(ws.join("idx_17.txt"), "t17\n").unwrap();
+    let (_turn_id, cp) = run_turn_and_wait_checkpoint(&services, &adapter, thread.id, |ws, _| {
+        fs::write(ws.join("clean_capture.txt"), "hello\n").unwrap();
     })
     .await;
+    assert_eq!(cp.status, CheckpointStatus::Ready);
+    assert!(!cp.head_changed);
 
-    assert_eq!(count_subdirs(&index_store), 16);
-    let slot_names_after: HashSet<String> = fs::read_dir(&index_store)
+    assert!(
+        !repo.join(".git/pamu-checkpoint-indexes").exists(),
+        "no persistent scratch index cache directory may exist under .git/"
+    );
+    let obj_entries: Vec<String> = fs::read_dir(repo.join(".git/objects"))
         .unwrap()
         .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(
-        slot_names_before.difference(&slot_names_after).count(),
-        1,
-        "exactly one LRU index slot must be evicted when adding the 17th slot"
-    );
-    assert_eq!(
-        slot_names_after.difference(&slot_names_before).count(),
-        1,
-        "the newly created 17th slot must be retained"
+    assert!(
+        obj_entries
+            .iter()
+            .all(|name| !name.starts_with("tmp_objdir-pamu-")),
+        "no private object quarantine directory may exist under .git/objects/: {obj_entries:?}"
     );
 }
 

@@ -1,7 +1,12 @@
-//! Bounded 8 MiB checkpoint unified diff queries (`turn` and `restore_preview` modes),
-//! literal pathspec batching, and atomic hidden Git reference cleanup via `git update-ref --stdin`.
+//! Direct `before -> after` turn file change summaries, bounded 8 MiB checkpoint unified diffs
+//! (`turn` and `restore_preview` modes), literal pathspec batching, and atomic hidden Git ref cleanup.
 
-use std::{collections::HashSet, fs, path::Path, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+    time::Duration,
+};
 
 use uuid::Uuid;
 
@@ -12,12 +17,45 @@ use crate::{
 };
 
 use super::{
-    git_exec::{
-        CheckpointGitCall, CheckpointGitRunner, MAX_PATHSPEC_CHARS, batch_literal_paths,
-        durable_write_args,
+    git_capture::{
+        MAX_PATHSPEC_CHARS, batch_literal_paths, durable_write_args, run_git_owned_timed,
+        run_git_timed,
     },
-    types::{CHECKPOINT_DIFF_TRUNCATED_MARKER, CHECKPOINT_GIT_OP_TIMEOUT_MS},
+    types::{
+        CHECKPOINT_DIFF_TRUNCATED_MARKER, CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointFileChangeKind,
+        CheckpointFileSummary, MAX_CHECKPOINT_FILES_SUMMARY,
+    },
 };
+
+/// Zero OID emitted by `git diff --raw` when a path is absent on one side of the comparison.
+const ZERO_OID_PREFIX: &str = "0000000000000000000000000000000000000000";
+
+/// Computed direct `before -> after` summary for one turn checkpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComputedTurnChanges {
+    pub files: Vec<CheckpointFileSummary>,
+    pub total_files: u32,
+    pub total_additions: u32,
+    pub total_deletions: u32,
+    pub files_truncated: bool,
+}
+
+/// Intermediate file entry parsed from `git diff --raw -z --find-renames`.
+struct RawDiffEntry {
+    path: String,
+    old_path: Option<String>,
+    kind: CheckpointFileChangeKind,
+    before_blob: Option<String>,
+    after_blob: Option<String>,
+}
+
+/// Intermediate line-stat entry parsed from `git diff --numstat -z --find-renames`.
+#[derive(Clone, Copy, Default)]
+struct NumstatCounts {
+    additions: u32,
+    deletions: u32,
+    is_binary: bool,
+}
 
 /// Bounded unified diff output produced by `compute_turn_diff` or `compute_restore_preview_diff`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,6 +105,237 @@ impl BoundedDiffAccumulator {
     }
 }
 
+/// Computes the complete unbounded list of changed files directly between `before_commit` and `after_commit`.
+pub(crate) fn compute_unbounded_turn_files(
+    cli: &GitCli,
+    cwd: &Path,
+    before_commit: &str,
+    after_commit: &str,
+) -> Result<Vec<CheckpointFileSummary>, RuntimeError> {
+    let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
+    let raw_text = run_turn_diff_summary(
+        cli,
+        cwd,
+        &["--raw", "--no-abbrev"],
+        before_commit,
+        after_commit,
+        timeout,
+    )?;
+    let numstat_text = run_turn_diff_summary(
+        cli,
+        cwd,
+        &["--numstat"],
+        before_commit,
+        after_commit,
+        timeout,
+    )?;
+
+    let raw_entries = parse_raw_diff_entries(&raw_text);
+    let numstats = parse_numstat_entries(&numstat_text);
+
+    Ok(raw_entries
+        .into_iter()
+        .map(|entry| {
+            let stat = numstats.get(&entry.path).copied().unwrap_or_default();
+            CheckpointFileSummary {
+                path: entry.path,
+                old_path: entry.old_path,
+                kind: entry.kind,
+                additions: stat.additions,
+                deletions: stat.deletions,
+                is_binary: stat.is_binary,
+                before_blob: entry.before_blob,
+                after_blob: entry.after_blob,
+            }
+        })
+        .collect())
+}
+
+/// Computes per-file changes (capped at `MAX_CHECKPOINT_FILES_SUMMARY` for DB persistence)
+/// alongside complete totals directly between `before_commit` and `after_commit`.
+pub(crate) fn compute_turn_changes(
+    cli: &GitCli,
+    cwd: &Path,
+    before_commit: &str,
+    after_commit: &str,
+) -> Result<ComputedTurnChanges, RuntimeError> {
+    let mut all_files = compute_unbounded_turn_files(cli, cwd, before_commit, after_commit)?;
+    let total_files = all_files.len() as u32;
+    let total_additions = all_files
+        .iter()
+        .fold(0u32, |acc, f| acc.saturating_add(f.additions));
+    let total_deletions = all_files
+        .iter()
+        .fold(0u32, |acc, f| acc.saturating_add(f.deletions));
+    let files_truncated = all_files.len() > MAX_CHECKPOINT_FILES_SUMMARY;
+    if files_truncated {
+        all_files.truncate(MAX_CHECKPOINT_FILES_SUMMARY);
+    }
+
+    Ok(ComputedTurnChanges {
+        files: all_files,
+        total_files,
+        total_additions,
+        total_deletions,
+        files_truncated,
+    })
+}
+
+/// Executes `git diff` with `--raw -z` or `--numstat -z` and returns its decoded stdout.
+fn run_turn_diff_summary(
+    cli: &GitCli,
+    cwd: &Path,
+    mode_args: &[&str],
+    before_commit: &str,
+    after_commit: &str,
+    timeout: Duration,
+) -> Result<String, RuntimeError> {
+    let mut args = vec![
+        "-c",
+        "diff.relative=false",
+        "diff",
+        "-z",
+        "--find-renames",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+    ];
+    args.extend_from_slice(mode_args);
+    args.push(before_commit);
+    args.push(after_commit);
+    let out = run_git_timed(
+        cli,
+        cwd,
+        &args,
+        None,
+        &[],
+        timeout,
+        DEFAULT_GIT_METADATA_MAX_BYTES,
+    )?;
+    if !out.succeeded() {
+        return Err(RuntimeError::Git(GitError::CommandFailed(
+            out.stderr.trim().to_string(),
+        )));
+    }
+    Ok(out.stdout_lossy())
+}
+
+/// Parses NUL-delimited `git diff --raw -z --find-renames --no-abbrev` records.
+fn parse_raw_diff_entries(raw: &str) -> Vec<RawDiffEntry> {
+    let fields: Vec<&str> = raw.split('\0').collect();
+    let mut entries = Vec::new();
+    let mut idx = 0;
+
+    while idx < fields.len() {
+        let header = fields[idx];
+        idx += 1;
+        let Some(rest) = header.strip_prefix(':') else {
+            continue;
+        };
+        let parts: Vec<&str> = rest.split_whitespace().collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        let status_code = parts[4].chars().next().unwrap_or('M');
+        let before_blob = non_zero_oid(parts[2]);
+        let after_blob = non_zero_oid(parts[3]);
+
+        if matches!(status_code, 'R' | 'C') {
+            if idx + 1 >= fields.len() {
+                break;
+            }
+            let old_path = fields[idx].to_string();
+            let new_path = fields[idx + 1].to_string();
+            idx += 2;
+            entries.push(RawDiffEntry {
+                path: new_path,
+                old_path: Some(old_path),
+                kind: if status_code == 'R' {
+                    CheckpointFileChangeKind::Renamed
+                } else {
+                    CheckpointFileChangeKind::Added
+                },
+                before_blob,
+                after_blob,
+            });
+        } else {
+            if idx >= fields.len() {
+                break;
+            }
+            let path = fields[idx].to_string();
+            idx += 1;
+            let kind = match status_code {
+                'A' => CheckpointFileChangeKind::Added,
+                'D' => CheckpointFileChangeKind::Deleted,
+                _ => CheckpointFileChangeKind::Modified,
+            };
+            entries.push(RawDiffEntry {
+                path,
+                old_path: None,
+                kind,
+                before_blob,
+                after_blob,
+            });
+        }
+    }
+    entries
+}
+
+/// Converts a non-zero Git OID string into `Some(oid)`, mapping all-zero OIDs to `None`.
+fn non_zero_oid(oid: &str) -> Option<String> {
+    if oid.is_empty() || oid.starts_with(ZERO_OID_PREFIX) || oid.bytes().all(|b| b == b'0') {
+        None
+    } else {
+        Some(oid.to_string())
+    }
+}
+
+/// Parses NUL-delimited `git diff --numstat -z --find-renames` records keyed by destination path.
+fn parse_numstat_entries(raw: &str) -> HashMap<String, NumstatCounts> {
+    let fields: Vec<&str> = raw.split('\0').collect();
+    let mut map = HashMap::new();
+    let mut idx = 0;
+
+    while idx < fields.len() {
+        let field = fields[idx];
+        idx += 1;
+        if field.is_empty() {
+            continue;
+        }
+        let mut tab_parts = field.splitn(3, '\t');
+        let added_raw = tab_parts.next().unwrap_or("");
+        let deleted_raw = tab_parts.next().unwrap_or("");
+        let path_part = tab_parts.next().unwrap_or("");
+
+        let is_binary = added_raw == "-" || deleted_raw == "-";
+        let additions = added_raw.parse::<u32>().unwrap_or(0);
+        let deletions = deleted_raw.parse::<u32>().unwrap_or(0);
+
+        let final_path = if path_part.is_empty() {
+            if idx + 1 >= fields.len() {
+                break;
+            }
+            let new_path = fields[idx + 1];
+            idx += 2;
+            new_path.to_string()
+        } else {
+            path_part.to_string()
+        };
+
+        if !final_path.is_empty() {
+            map.insert(
+                final_path,
+                NumstatCounts {
+                    additions,
+                    deletions,
+                    is_binary,
+                },
+            );
+        }
+    }
+    map
+}
+
 /// Computes a bounded unified diff between `before_commit` and `after_commit` (optionally scoped to `paths`),
 /// truncating cleanly on UTF-8 boundaries and appending `\n\n[truncated]` when output exceeds `max_bytes`.
 pub(crate) fn compute_turn_diff(
@@ -87,7 +356,6 @@ pub(crate) fn compute_turn_diff(
         });
     }
 
-    let runner = CheckpointGitRunner::new(cli);
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
     let batches: Vec<Option<Vec<String>>> = match paths {
         Some(list) => batch_literal_paths(list, MAX_PATHSPEC_CHARS)
@@ -124,7 +392,15 @@ pub(crate) fn compute_turn_diff(
         }
 
         // Request `remaining + 1` bytes so an exact `max_bytes` diff never trips truncation.
-        let out = runner.run_owned(cwd, &args, None, &[], timeout, remaining.saturating_add(1))?;
+        let out = run_git_owned_timed(
+            cli,
+            cwd,
+            &args,
+            None,
+            &[],
+            timeout,
+            remaining.saturating_add(1),
+        )?;
         if out.exit_code != Some(0) && !out.truncated {
             return Err(RuntimeError::Git(GitError::CommandFailed(
                 out.stderr.trim().to_string(),
@@ -156,9 +432,8 @@ pub(crate) fn compute_restore_preview_diff(
         });
     }
 
-    let runner = CheckpointGitRunner::new(cli);
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
-    let before_present = list_tree_paths(&runner, cwd, before_commit, timeout)?;
+    let before_present = list_tree_paths(cli, cwd, before_commit, timeout)?;
 
     let mut tracked_in_before = Vec::new();
     let mut created_after_before = Vec::new();
@@ -189,7 +464,15 @@ pub(crate) fn compute_restore_preview_diff(
         for path in batch {
             args.push(format!(":(top,literal){path}"));
         }
-        let out = runner.run_owned(cwd, &args, None, &[], timeout, remaining.saturating_add(1))?;
+        let out = run_git_owned_timed(
+            cli,
+            cwd,
+            &args,
+            None,
+            &[],
+            timeout,
+            remaining.saturating_add(1),
+        )?;
         if out.exit_code != Some(0) && !out.truncated {
             return Err(RuntimeError::Git(GitError::CommandFailed(
                 out.stderr.trim().to_string(),
@@ -201,14 +484,7 @@ pub(crate) fn compute_restore_preview_diff(
     }
 
     if !acc.truncated && !created_after_before.is_empty() {
-        append_deleted_untracked_diffs(
-            cli,
-            &runner,
-            cwd,
-            &created_after_before,
-            timeout,
-            &mut acc,
-        )?;
+        append_deleted_untracked_diffs(cli, cwd, &created_after_before, timeout, &mut acc)?;
     }
 
     Ok(acc.finish())
@@ -224,7 +500,6 @@ pub(crate) fn delete_checkpoint_refs(
     if refs.is_empty() {
         return Ok(0);
     }
-    let runner = CheckpointGitRunner::new(cli);
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
 
     let mut existing = Vec::new();
@@ -236,7 +511,8 @@ pub(crate) fn delete_checkpoint_refs(
             "--".to_string(),
         ];
         args.extend(chunk.iter().cloned());
-        let out = runner.run_owned(
+        let out = run_git_owned_timed(
+            cli,
             cwd,
             &args,
             None,
@@ -259,7 +535,6 @@ pub(crate) fn delete_checkpoint_refs(
         return Ok(0);
     }
 
-    // Format for `git update-ref --no-deref -z --stdin`: `delete <ref>\0\0` deletes unconditionally.
     let mut stdin_buf = Vec::new();
     for ref_name in &existing {
         stdin_buf.extend_from_slice(b"delete ");
@@ -270,14 +545,7 @@ pub(crate) fn delete_checkpoint_refs(
 
     let mut args: Vec<&str> = durable_write_args().to_vec();
     args.extend(["update-ref", "--no-deref", "-z", "--stdin"]);
-    let out = runner.run(CheckpointGitCall {
-        cwd,
-        args: &args,
-        stdin: Some(&stdin_buf),
-        extra_env: &[],
-        timeout,
-        max_stdout_bytes: 4_096,
-    })?;
+    let out = run_git_timed(cli, cwd, &args, Some(&stdin_buf), &[], timeout, 4_096)?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),
@@ -292,16 +560,16 @@ pub(crate) fn list_checkpoint_refs(
     cwd: &Path,
     prefix: &str,
 ) -> Result<Vec<String>, RuntimeError> {
-    let runner = CheckpointGitRunner::new(cli);
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
-    let out = runner.run(CheckpointGitCall {
+    let out = run_git_timed(
+        cli,
         cwd,
-        args: &["for-each-ref", "--format=%(refname)", prefix],
-        stdin: None,
-        extra_env: &[],
+        &["for-each-ref", "--format=%(refname)", prefix],
+        None,
+        &[],
         timeout,
-        max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
-    })?;
+        DEFAULT_GIT_METADATA_MAX_BYTES,
+    )?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),
@@ -322,17 +590,17 @@ pub(crate) fn resolve_checkpoint_ref(
     cwd: &Path,
     ref_name: &str,
 ) -> Result<Option<String>, RuntimeError> {
-    let runner = CheckpointGitRunner::new(cli);
     let timeout = Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS);
     let target = format!("{ref_name}^{{commit}}");
-    let out = runner.run(CheckpointGitCall {
+    let out = run_git_timed(
+        cli,
         cwd,
-        args: &["rev-parse", "--verify", "--quiet", &target],
-        stdin: None,
-        extra_env: &[],
+        &["rev-parse", "--verify", "--quiet", &target],
+        None,
+        &[],
         timeout,
-        max_stdout_bytes: 4_096,
-    })?;
+        4_096,
+    )?;
     if out.exit_code != Some(0) {
         return Ok(None);
     }
@@ -343,7 +611,6 @@ pub(crate) fn resolve_checkpoint_ref(
 /// Appends deletion diffs (`disk -> /dev/null`) for files newly created after `before_commit`.
 fn append_deleted_untracked_diffs(
     cli: &GitCli,
-    runner: &CheckpointGitRunner<'_>,
     cwd: &Path,
     paths: &[String],
     timeout: Duration,
@@ -372,7 +639,8 @@ fn append_deleted_untracked_diffs(
             disk_path.to_string_lossy().into_owned(),
             empty_str.clone(),
         ];
-        let out = runner.run_owned(
+        let out = run_git_owned_timed(
+            cli,
             &repo_root,
             &args,
             None,
@@ -443,19 +711,20 @@ fn rewrite_deleted_no_index_header(raw: &str, rel_path: &str) -> String {
 
 /// Lists all repo-relative paths present in `commit_oid`'s tree.
 fn list_tree_paths(
-    runner: &CheckpointGitRunner<'_>,
+    cli: &GitCli,
     cwd: &Path,
     commit_oid: &str,
     timeout: Duration,
 ) -> Result<HashSet<String>, RuntimeError> {
-    let out = runner.run(CheckpointGitCall {
+    let out = run_git_timed(
+        cli,
         cwd,
-        args: &["ls-tree", "-r", "-z", "--name-only", commit_oid],
-        stdin: None,
-        extra_env: &[],
+        &["ls-tree", "-r", "-z", "--name-only", commit_oid],
+        None,
+        &[],
         timeout,
-        max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
-    })?;
+        DEFAULT_GIT_METADATA_MAX_BYTES,
+    )?;
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),

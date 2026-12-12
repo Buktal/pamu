@@ -897,7 +897,7 @@ export type Turn = { id: string, kind: TurnKind, ordinal: number, instanceId: st
 /**
  * UI-facing turn checkpoint summary embedded inside `Turn` and broadcast via `ThreadChange::TurnCheckpointUpdated`.
  */
-export type TurnCheckpointSummary = { turnId: string, status: CheckpointStatus, executionRoot: string, files: Array<CheckpointFileSummary>, totalFiles: number, totalAdditions: number, totalDeletions: number, filesTruncated: boolean, errorCode: string | null, errorMessage: string | null, restoredAt: number | null, updatedAt: number, };
+export type TurnCheckpointSummary = { turnId: string, status: CheckpointStatus, executionRoot: string, files: Array<CheckpointFileSummary>, totalFiles: number, totalAdditions: number, totalDeletions: number, filesTruncated: boolean, headChanged: boolean, errorCode: string | null, errorMessage: string | null, restoredAt: number | null, updatedAt: number, };
 
 /**
  * Ordered execution item within a turn.

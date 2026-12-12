@@ -13,9 +13,8 @@ use uuid::Uuid;
 use crate::{RuntimeError, git::cli::GitCli, storage::StoredTurnCheckpoint};
 
 use super::{
-    attribution::{TurnChangesInput, compute_unbounded_turn_files},
-    diff_ops::resolve_checkpoint_ref,
-    git_exec::{CheckpointGitCall, CheckpointGitRunner},
+    diff_ops::{compute_unbounded_turn_files, resolve_checkpoint_ref},
+    git_capture::run_git_timed,
     types::{
         CheckpointFileChangeKind, CheckpointFileSummary, CheckpointRestoreFileClassification,
         CheckpointRestoreFileReason,
@@ -276,17 +275,7 @@ pub(super) fn load_complete_checkpoint_files(
     else {
         return Ok(cp.files.clone());
     };
-    compute_unbounded_turn_files(
-        cli,
-        &TurnChangesInput {
-            cwd: repo_root,
-            before_commit,
-            after_commit,
-            before_head: cp.before_head.as_deref(),
-            after_head: cp.after_head.as_deref(),
-            before_captured_at_secs: None,
-        },
-    )
+    compute_unbounded_turn_files(cli, repo_root, before_commit, after_commit)
 }
 
 /// Collects every repo-relative path (including rename old paths) attributed to one turn checkpoint.
@@ -549,16 +538,15 @@ fn verify_commit_present(
     commit_oid: &str,
     timeout: Duration,
 ) -> bool {
-    let runner = CheckpointGitRunner::new(cli);
     let target = format!("{commit_oid}^{{commit}}");
-    runner
-        .run(CheckpointGitCall {
-            cwd: repo_root,
-            args: &["cat-file", "-e", &target],
-            stdin: None,
-            extra_env: &[],
-            timeout,
-            max_stdout_bytes: 256,
-        })
-        .is_ok_and(|out| out.succeeded())
+    run_git_timed(
+        cli,
+        repo_root,
+        &["cat-file", "-e", &target],
+        None,
+        &[],
+        timeout,
+        256,
+    )
+    .is_ok_and(|out| out.succeeded())
 }

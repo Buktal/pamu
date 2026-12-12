@@ -43,6 +43,7 @@ function makeCheckpoint() {
     totalAdditions: 2,
     totalDeletions: 1,
     filesTruncated: false,
+    headChanged: false,
     errorCode: null,
     errorMessage: null,
     restoredAt: null,

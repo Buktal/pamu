@@ -51,6 +51,15 @@ impl StoredTurnCheckpoint {
         if files.len() > MAX_CHECKPOINT_FILES_SUMMARY {
             files.truncate(MAX_CHECKPOINT_FILES_SUMMARY);
         }
+        let head_changed = self.before_head != self.after_head
+            && (self.before_head.is_some() || self.after_head.is_some())
+            && matches!(
+                self.status,
+                CheckpointStatus::Ready
+                    | CheckpointStatus::Restored
+                    | CheckpointStatus::PartiallyRestored
+                    | CheckpointStatus::Pruned
+            );
         TurnCheckpointSummary {
             turn_id: self.turn_id,
             status: self.status,
@@ -60,6 +69,7 @@ impl StoredTurnCheckpoint {
             total_additions: self.total_additions,
             total_deletions: self.total_deletions,
             files_truncated,
+            head_changed,
             error_code: self.error_code.clone(),
             error_message: self.error_message.clone(),
             restored_at: self.restored_at,

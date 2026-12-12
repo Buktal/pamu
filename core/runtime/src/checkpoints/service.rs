@@ -24,13 +24,9 @@ use crate::{
     worktrees::WorktreeRemovalGate,
 };
 
-use super::{
-    capture_index::CaptureIndexPolicy,
-    types::{
-        ActiveCheckpointRestoreSummary, CAPTURE_INDEX_IDLE_TTL_MS, CHECKPOINT_BASELINE_TIMEOUT_MS,
-        CHECKPOINT_DIFF_MAX_BYTES, CHECKPOINT_GIT_OP_TIMEOUT_MS, MAX_CAPTURE_INDEXES_PER_REPO,
-        MAX_CHECKPOINTS_PER_THREAD,
-    },
+use super::types::{
+    ActiveCheckpointRestoreSummary, CHECKPOINT_BASELINE_TIMEOUT_MS, CHECKPOINT_DIFF_MAX_BYTES,
+    CHECKPOINT_GIT_OP_TIMEOUT_MS, MAX_CHECKPOINTS_PER_THREAD,
 };
 
 /// Number of consecutive pre-turn baseline timeouts on one execution root before temporary backoff triggers.
@@ -45,31 +41,17 @@ pub struct CheckpointPolicy {
     pub baseline_timeout: Duration,
     pub git_op_timeout: Duration,
     pub max_checkpoints_per_thread: usize,
-    pub max_capture_indexes_per_repo: usize,
-    pub capture_index_idle_ttl_ms: u64,
     pub diff_max_bytes: usize,
 }
 
 impl Default for CheckpointPolicy {
-    /// Builds the ADR 0012 production policy (5s baseline, 30s Git op, 64/thread, 16/repo, 8 MiB diff).
+    /// Builds the ADR 0012 production policy (5s baseline, 30s Git op, 64/thread, 8 MiB diff).
     fn default() -> Self {
         Self {
             baseline_timeout: Duration::from_millis(CHECKPOINT_BASELINE_TIMEOUT_MS),
             git_op_timeout: Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS),
             max_checkpoints_per_thread: MAX_CHECKPOINTS_PER_THREAD,
-            max_capture_indexes_per_repo: MAX_CAPTURE_INDEXES_PER_REPO,
-            capture_index_idle_ttl_ms: CAPTURE_INDEX_IDLE_TTL_MS,
             diff_max_bytes: CHECKPOINT_DIFF_MAX_BYTES,
-        }
-    }
-}
-
-impl CheckpointPolicy {
-    /// Projects this service policy into the scratch capture index LRU/TTL policy.
-    pub(super) fn capture_index_policy(&self) -> CaptureIndexPolicy {
-        CaptureIndexPolicy {
-            max_indexes: self.max_capture_indexes_per_repo,
-            idle_ttl_ms: self.capture_index_idle_ttl_ms,
         }
     }
 }
@@ -204,7 +186,6 @@ pub(super) struct CheckpointServiceInner {
     pub(super) removal_gate: Arc<WorktreeRemovalGate>,
     pub(super) active_restores: Arc<ActiveRestoreRegistry>,
     pub(super) consecutive_timeouts: StdMutex<HashMap<String, u32>>,
-    pub(super) before_timestamps: StdMutex<HashMap<Uuid, i64>>,
     #[cfg(test)]
     pub(super) restore_fault_hook: StdMutex<Option<RestoreFaultHook>>,
 }
@@ -365,7 +346,6 @@ impl CheckpointService {
                 removal_gate,
                 active_restores: Arc::new(ActiveRestoreRegistry::default()),
                 consecutive_timeouts: StdMutex::new(HashMap::new()),
-                before_timestamps: StdMutex::new(HashMap::new()),
                 #[cfg(test)]
                 restore_fault_hook: StdMutex::new(None),
             }),

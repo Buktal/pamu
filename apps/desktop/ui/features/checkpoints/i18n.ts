@@ -28,6 +28,8 @@ export const checkpointsLocale = defineLocaleBundle({
       renamedFrom: "原路径 {{oldPath}}",
       filesTruncatedNotice:
         "仅展示前 {{shown}} 个文件（本轮共更改 {{total}} 个文件）；恢复操作仍覆盖完整检查点。",
+      headChangedNotice:
+        "本轮期间 Git HEAD 发生变更；以下展示检查点前后工作区快照的真实树差异。",
       skippedTimeoutDetail:
         "本轮执行前基线捕获超过 5 秒上限，已自动跳过检查点以保持启动流畅。",
       skippedTimeoutBackoffDetail:
@@ -153,6 +155,8 @@ export const checkpointsLocale = defineLocaleBundle({
       renamedFrom: "from {{oldPath}}",
       filesTruncatedNotice:
         "Showing the first {{shown}} of {{total}} changed files; restore still covers the full checkpoint.",
+      headChangedNotice:
+        "Git HEAD changed during this turn; showing the exact tree diff between before and after snapshots.",
       skippedTimeoutDetail:
         "Baseline capture exceeded the 5-second budget before this turn started, so checkpoint capture was skipped to avoid blocking execution.",
       skippedTimeoutBackoffDetail:

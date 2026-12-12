@@ -1,7 +1,7 @@
-//! Unit and seam tests for the workspace checkpoint Git engine:
-//! zero-mutation hidden ref capture, `.gitignore` & uncommitted nested repo handling,
-//! `HEAD` reflog attribution filtering, bounded 8 MiB diff truncation,
-//! scratch capture index LRU/TTL eviction, and atomic batch ref deletion.
+//! Unit and seam tests for the lightweight workspace checkpoint Git engine:
+//! zero-mutation hidden ref capture directly into shared `.git/objects`, temp `.git/index` preheat
+//! & `read-tree HEAD` fallback, `.gitignore` & uncommitted nested repo handling, direct `before -> after`
+//! diff summaries, bounded 8 MiB diff truncation, and atomic batch ref deletion.
 #![allow(clippy::disallowed_methods)]
 
 use std::{
@@ -16,33 +16,23 @@ use uuid::Uuid;
 use crate::git::cli::{GitBinaryPolicy, GitCli};
 
 use super::{
-    attribution::{TurnChangesInput, compute_turn_changes},
-    capture_index::{
-        CaptureIndexPolicy, locate_capture_index, remove_capture_indexes_for_scopes,
-        save_capture_index, store_root,
-    },
     diff_ops::{
-        compute_restore_preview_diff, compute_turn_diff, delete_checkpoint_refs,
-        list_checkpoint_refs, resolve_checkpoint_ref,
+        compute_restore_preview_diff, compute_turn_changes, compute_turn_diff,
+        delete_checkpoint_refs, list_checkpoint_refs, resolve_checkpoint_ref,
     },
     git_capture::{CaptureOutcome, CaptureSnapshotRequest, capture_checkpoint_snapshot},
     types::{
         CHECKPOINT_AUTHOR_EMAIL, CHECKPOINT_AUTHOR_NAME, CHECKPOINT_DIFF_TRUNCATED_MARKER,
-        CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointFileChangeKind, MAX_CAPTURE_INDEXES_PER_REPO,
-        after_ref_name, before_ref_name, thread_ref_prefix,
+        CHECKPOINT_GIT_OP_TIMEOUT_MS, CheckpointFileChangeKind, after_ref_name, before_ref_name,
+        thread_ref_prefix,
     },
 };
 
 /// Builds a `CaptureSnapshotRequest` with the standard 30-second timeout for unit tests.
-fn test_capture_request(
-    cwd: PathBuf,
-    checkpoint_ref: String,
-    scope_key: String,
-) -> CaptureSnapshotRequest {
+fn test_capture_request(cwd: PathBuf, checkpoint_ref: String) -> CaptureSnapshotRequest {
     CaptureSnapshotRequest {
         cwd,
         checkpoint_ref,
-        scope_key,
         timeout: Duration::from_millis(CHECKPOINT_GIT_OP_TIMEOUT_MS),
     }
 }
@@ -114,12 +104,7 @@ fn hidden_ref_capture_is_zero_mutation_and_respects_gitignore() {
     let ref_name = before_ref_name(thread_id, turn_id);
     let outcome = capture_checkpoint_snapshot(
         &cli,
-        &test_capture_request(
-            dir.path().to_path_buf(),
-            ref_name.clone(),
-            thread_id.to_string(),
-        ),
-        CaptureIndexPolicy::default(),
+        &test_capture_request(dir.path().to_path_buf(), ref_name.clone()),
     )
     .unwrap();
 
@@ -128,6 +113,10 @@ fn hidden_ref_capture_is_zero_mutation_and_respects_gitignore() {
     };
     assert_eq!(snap.ref_name, ref_name);
     assert_eq!(snap.head_oid.as_deref(), Some(head_before.as_str()));
+    assert!(
+        !dir.path().join(".git/pamu-checkpoint-indexes").exists(),
+        "lightweight capture must never create persistent index caches inside .git/"
+    );
 
     // Verify user Git state is 100% untouched.
     assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head_before);
@@ -193,9 +182,7 @@ fn non_git_directory_returns_non_git_without_initializing_repo() {
         &test_capture_request(
             dir.path().to_path_buf(),
             before_ref_name(Uuid::new_v4(), Uuid::new_v4()),
-            "scope-non-git".into(),
         ),
-        CaptureIndexPolicy::default(),
     )
     .unwrap();
 
@@ -220,8 +207,7 @@ fn capture_recovers_from_uncommitted_nested_repository() {
     let ref_name = before_ref_name(Uuid::new_v4(), Uuid::new_v4());
     let outcome = capture_checkpoint_snapshot(
         &cli,
-        &test_capture_request(dir.path().to_path_buf(), ref_name, "scope-nested".into()),
-        CaptureIndexPolicy::default(),
+        &test_capture_request(dir.path().to_path_buf(), ref_name),
     )
     .unwrap();
 
@@ -240,160 +226,63 @@ fn capture_recovers_from_uncommitted_nested_repository() {
     );
 }
 
-/// Verifies `HEAD` reflog attribution filtering excludes upstream files imported via `git pull`
-/// and branch switches via `git checkout` while retaining local working-tree edits and local commits.
+/// Verifies capture falls back to `git read-tree HEAD` when `.git/index` is absent, and direct
+/// `before -> after` diff reports exact tree changes even when `HEAD` moves mid-turn.
 #[test]
-fn head_move_attribution_excludes_pull_and_checkout_imports_while_keeping_local_work() {
-    let root = tempfile::tempdir().unwrap();
-    let remote_dir = root.path().join("remote.git");
-    let local_dir = root.path().join("local");
-    let peer_dir = root.path().join("peer");
-    fs::create_dir_all(&remote_dir).unwrap();
-    fs::create_dir_all(&local_dir).unwrap();
-
-    git(&remote_dir, &["init", "--bare", "-b", "main"]);
-    init_repo(&local_dir);
-    git(
-        &local_dir,
-        &["remote", "add", "origin", remote_dir.to_str().unwrap()],
-    );
-    git(&local_dir, &["push", "-u", "origin", "main"]);
-
-    // Peer pushes an upstream commit touching `upstream.txt` to origin/main.
-    git(
-        root.path(),
-        &[
-            "clone",
-            remote_dir.to_str().unwrap(),
-            peer_dir.to_str().unwrap(),
-        ],
-    );
-    git(&peer_dir, &["config", "user.name", "Upstream Dev"]);
-    git(&peer_dir, &["config", "user.email", "upstream@example.com"]);
-    fs::write(peer_dir.join("upstream.txt"), "from upstream\n").unwrap();
-    git(&peer_dir, &["add", "upstream.txt"]);
-    git(&peer_dir, &["commit", "-m", "upstream commit"]);
-    git(&peer_dir, &["push", "origin", "main"]);
-
+fn missing_index_falls_back_to_read_tree_and_head_move_reports_direct_tree_diff() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path());
     let cli = GitCli::new(GitBinaryPolicy::Auto);
     let thread_id = Uuid::new_v4();
     let turn_id = Uuid::new_v4();
 
-    // Capture `before` snapshot on local repo.
+    // Remove `.git/index` to exercise the `read-tree HEAD` fallback without polluting `.git/`.
+    fs::remove_file(dir.path().join(".git/index")).unwrap();
     let CaptureOutcome::Captured(before) = capture_checkpoint_snapshot(
         &cli,
         &test_capture_request(
-            local_dir.clone(),
+            dir.path().to_path_buf(),
             before_ref_name(thread_id, turn_id),
-            thread_id.to_string(),
         ),
-        CaptureIndexPolicy::default(),
     )
     .unwrap() else {
-        panic!("expected before capture");
+        panic!("expected before capture with missing .git/index");
     };
+    assert!(
+        !dir.path().join(".git/index").exists(),
+        "fallback capture must not recreate user's missing .git/index"
+    );
 
-    // During turn: pull upstream (fast-forward), author a local commit, and make a working-tree edit.
-    git(&local_dir, &["pull", "--ff-only", "origin", "main"]);
-    fs::write(local_dir.join("local_committed.txt"), "agent committed\n").unwrap();
-    git(&local_dir, &["add", "local_committed.txt"]);
-    git(&local_dir, &["commit", "-m", "agent local commit"]);
-    fs::write(local_dir.join("agent_worktree.txt"), "agent unstaged\n").unwrap();
+    // Restore index via reset, make a commit (moving HEAD), and write a worktree edit.
+    git(dir.path(), &["reset"]);
+    fs::write(dir.path().join("committed.txt"), "new commit\n").unwrap();
+    git(dir.path(), &["add", "committed.txt"]);
+    git(dir.path(), &["commit", "-m", "move head"]);
+    fs::write(dir.path().join("base.txt"), "edited after head move\n").unwrap();
 
     let CaptureOutcome::Captured(after) = capture_checkpoint_snapshot(
         &cli,
-        &test_capture_request(
-            local_dir.clone(),
-            after_ref_name(thread_id, turn_id),
-            thread_id.to_string(),
-        ),
-        CaptureIndexPolicy::default(),
+        &test_capture_request(dir.path().to_path_buf(), after_ref_name(thread_id, turn_id)),
     )
     .unwrap() else {
         panic!("expected after capture");
     };
+    assert_ne!(before.head_oid, after.head_oid);
 
-    let changes = compute_turn_changes(
-        &cli,
-        &TurnChangesInput {
-            cwd: &local_dir,
-            before_commit: &before.commit_oid,
-            after_commit: &after.commit_oid,
-            before_head: before.head_oid.as_deref(),
-            after_head: after.head_oid.as_deref(),
-            before_captured_at_secs: Some(before.captured_at_secs),
-        },
-    )
-    .unwrap();
-
+    let changes =
+        compute_turn_changes(&cli, dir.path(), &before.commit_oid, &after.commit_oid).unwrap();
     let paths: Vec<&str> = changes.files.iter().map(|f| f.path.as_str()).collect();
-    assert!(
-        paths.contains(&"local_committed.txt"),
-        "local commit must be attributed: {paths:?}"
+    assert!(paths.contains(&"committed.txt"));
+    assert!(paths.contains(&"base.txt"));
+    assert_eq!(
+        changes
+            .files
+            .iter()
+            .find(|f| f.path == "base.txt")
+            .unwrap()
+            .kind,
+        CheckpointFileChangeKind::Modified
     );
-    assert!(
-        paths.contains(&"agent_worktree.txt"),
-        "local worktree edit must be attributed: {paths:?}"
-    );
-    assert!(
-        !paths.contains(&"upstream.txt"),
-        "upstream file imported by git pull must be filtered out: {paths:?}"
-    );
-
-    // Also verify branch switch (`git checkout`) excludes files introduced solely by switching branches.
-    git(&local_dir, &["add", "agent_worktree.txt"]);
-    git(&local_dir, &["commit", "-m", "save worktree"]);
-    git(&local_dir, &["checkout", "-b", "other-branch"]);
-    fs::write(local_dir.join("branch_only.txt"), "from other branch\n").unwrap();
-    git(&local_dir, &["add", "branch_only.txt"]);
-    git(&local_dir, &["commit", "-m", "other branch commit"]);
-    git(&local_dir, &["checkout", "main"]);
-
-    let turn2 = Uuid::new_v4();
-    let CaptureOutcome::Captured(before2) = capture_checkpoint_snapshot(
-        &cli,
-        &test_capture_request(
-            local_dir.clone(),
-            before_ref_name(thread_id, turn2),
-            thread_id.to_string(),
-        ),
-        CaptureIndexPolicy::default(),
-    )
-    .unwrap() else {
-        panic!("expected before2");
-    };
-
-    git(&local_dir, &["checkout", "other-branch"]);
-    fs::write(local_dir.join("base.txt"), "edited on other branch\n").unwrap();
-
-    let CaptureOutcome::Captured(after2) = capture_checkpoint_snapshot(
-        &cli,
-        &test_capture_request(
-            local_dir.clone(),
-            after_ref_name(thread_id, turn2),
-            thread_id.to_string(),
-        ),
-        CaptureIndexPolicy::default(),
-    )
-    .unwrap() else {
-        panic!("expected after2");
-    };
-
-    let changes2 = compute_turn_changes(
-        &cli,
-        &TurnChangesInput {
-            cwd: &local_dir,
-            before_commit: &before2.commit_oid,
-            after_commit: &after2.commit_oid,
-            before_head: before2.head_oid.as_deref(),
-            after_head: after2.head_oid.as_deref(),
-            before_captured_at_secs: Some(before2.captured_at_secs),
-        },
-    )
-    .unwrap();
-    let paths2: Vec<&str> = changes2.files.iter().map(|f| f.path.as_str()).collect();
-    assert_eq!(paths2, vec!["base.txt"]);
-    assert_eq!(changes2.files[0].kind, CheckpointFileChangeKind::Modified);
 }
 
 /// Verifies diff ceiling enforces exact-fit without truncation, truncates on `limit + 1` with
@@ -411,9 +300,7 @@ fn bounded_diff_enforces_exact_fit_truncation_marker_and_restore_preview() {
         &test_capture_request(
             dir.path().to_path_buf(),
             before_ref_name(thread_id, turn_id),
-            thread_id.to_string(),
         ),
-        CaptureIndexPolicy::default(),
     )
     .unwrap() else {
         panic!("expected before");
@@ -425,12 +312,7 @@ fn bounded_diff_enforces_exact_fit_truncation_marker_and_restore_preview() {
 
     let CaptureOutcome::Captured(after) = capture_checkpoint_snapshot(
         &cli,
-        &test_capture_request(
-            dir.path().to_path_buf(),
-            after_ref_name(thread_id, turn_id),
-            thread_id.to_string(),
-        ),
-        CaptureIndexPolicy::default(),
+        &test_capture_request(dir.path().to_path_buf(), after_ref_name(thread_id, turn_id)),
     )
     .unwrap() else {
         panic!("expected after");
@@ -493,82 +375,6 @@ fn bounded_diff_enforces_exact_fit_truncation_marker_and_restore_preview() {
     assert!(preview.diff.contains("+line1"));
 }
 
-/// Verifies scratch capture index cache evicts least-recently-used entries beyond 16 per repo,
-/// sweeps expired TTL entries, and deletes scope-owned indexes on demand.
-#[test]
-fn capture_index_enforces_lru_cap_of_16_ttl_and_scope_cleanup() {
-    let dir = tempfile::tempdir().unwrap();
-    let git_common = dir.path().join(".git");
-    fs::create_dir_all(&git_common).unwrap();
-    let policy = CaptureIndexPolicy::default();
-    assert_eq!(policy.max_indexes, MAX_CAPTURE_INDEXES_PER_REPO);
-
-    let cwd = dir.path().join("workspace");
-    let mut locations = Vec::new();
-    // Save 17 distinct scopes (1 over the 16 cap) with ascending timestamps.
-    for i in 0..17u64 {
-        let scope = format!("thread-{i:02}");
-        let loc = locate_capture_index(&git_common, &scope, &cwd);
-        let temp_idx = dir.path().join(format!("tmp-idx-{i}"));
-        fs::write(&temp_idx, format!("index-{i}")).unwrap();
-        save_capture_index(
-            &loc,
-            &temp_idx,
-            &format!("{i:040x}"),
-            "fp-v1",
-            1_000_000 + i * 1_000,
-            policy,
-        );
-        locations.push((scope, loc));
-    }
-
-    let remaining: Vec<_> = fs::read_dir(store_root(&git_common))
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .collect();
-    assert_eq!(
-        remaining.len(),
-        16,
-        "17th save must evict oldest LRU entry to stay at 16"
-    );
-    assert!(
-        !locations[0].1.directory.exists(),
-        "oldest scope thread-00 must be evicted"
-    );
-    assert!(
-        locations[16].1.directory.exists(),
-        "newest scope thread-16 must remain"
-    );
-
-    // Saving a new entry 15 days later must sweep all 14-day-expired slots.
-    let future_ms = 1_000_000 + 15 * 24 * 60 * 60 * 1_000;
-    let fresh_scope = "thread-fresh".to_string();
-    let fresh_loc = locate_capture_index(&git_common, &fresh_scope, &cwd);
-    let fresh_tmp = dir.path().join("tmp-idx-fresh");
-    fs::write(&fresh_tmp, "fresh").unwrap();
-    save_capture_index(
-        &fresh_loc,
-        &fresh_tmp,
-        &format!("{:040x}", 999),
-        "fp-v1",
-        future_ms,
-        policy,
-    );
-
-    let after_ttl: Vec<_> = fs::read_dir(store_root(&git_common))
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .collect();
-    assert_eq!(after_ttl.len(), 1, "expired 14d+ entries must be swept");
-    assert!(fresh_loc.directory.exists());
-
-    // Scope cleanup removes the remaining scope cleanly.
-    remove_capture_indexes_for_scopes(&git_common, &[fresh_scope]);
-    assert!(!fresh_loc.directory.exists());
-}
-
 /// Verifies atomic batch deletion via `git update-ref --no-deref -z --stdin` removes all hidden refs
 /// with zero leftovers and tolerates already-deleted refs without failing.
 #[test]
@@ -586,23 +392,13 @@ fn batch_delete_checkpoint_refs_leaves_zero_residuals() {
         fs::write(dir.path().join("base.txt"), format!("iteration {i}\n")).unwrap();
         capture_checkpoint_snapshot(
             &cli,
-            &test_capture_request(
-                dir.path().to_path_buf(),
-                before.clone(),
-                thread_id.to_string(),
-            ),
-            CaptureIndexPolicy::default(),
+            &test_capture_request(dir.path().to_path_buf(), before.clone()),
         )
         .unwrap();
         fs::write(dir.path().join("base.txt"), format!("iteration {i} done\n")).unwrap();
         capture_checkpoint_snapshot(
             &cli,
-            &test_capture_request(
-                dir.path().to_path_buf(),
-                after.clone(),
-                thread_id.to_string(),
-            ),
-            CaptureIndexPolicy::default(),
+            &test_capture_request(dir.path().to_path_buf(), after.clone()),
         )
         .unwrap();
         created_refs.push(before);
@@ -674,9 +470,8 @@ mod service_tests {
     };
 
     use super::{
-        CaptureIndexPolicy, CaptureOutcome, capture_checkpoint_snapshot, git, init_repo,
-        list_checkpoint_refs, locate_capture_index, resolve_checkpoint_ref, store_root,
-        test_capture_request, thread_ref_prefix,
+        CaptureOutcome, capture_checkpoint_snapshot, git, init_repo, list_checkpoint_refs,
+        resolve_checkpoint_ref, test_capture_request, thread_ref_prefix,
     };
 
     type TurnMutationFn = Box<dyn FnOnce(&Path) + Send + 'static>;
@@ -989,28 +784,20 @@ mod service_tests {
         assert_eq!(ng_cp.status, CheckpointStatus::NonGit);
         assert!(!non_git_dir.path().join(".git").exists());
 
-        // 5. `delete_thread` batch-deletes all hidden refs and scratch capture indexes for the thread.
-        let resolved_repo = cli.resolve_repository(repo_dir.path()).unwrap();
+        // 5. `delete_thread` batch-deletes all hidden refs and leaves zero cache directories in `.git/`.
         services.runtime.delete_thread(thread_id).await.unwrap();
         assert!(
             list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
                 .unwrap()
                 .is_empty()
         );
-        let index_root = store_root(&resolved_repo.git_common_dir);
-        if index_root.exists() {
-            let prefix =
-                super::super::capture_index::scope_directory_prefix(&thread_id.to_string());
-            let remaining: Vec<_> = fs::read_dir(&index_root)
-                .unwrap()
-                .flatten()
-                .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
-                .collect();
-            assert!(
-                remaining.is_empty(),
-                "capture indexes for deleted thread must be removed"
-            );
-        }
+        assert!(
+            !repo_dir
+                .path()
+                .join(".git/pamu-checkpoint-indexes")
+                .exists(),
+            "lightweight checkpoints must never persist scratch index caches in .git/"
+        );
     }
 
     /// Verifies baseline timeout does not block turn startup, marks `skipped_timeout`,
@@ -1783,10 +1570,10 @@ mod service_tests {
         ));
     }
 
-    /// Regression test (S1): verifies workspace cleanup deletes both hidden Git refs and scratch
-    /// capture indexes for removed scopes and workspace cwd, without touching unrelated scopes.
+    /// Regression test (S1): verifies workspace cleanup deletes hidden Git refs for removed scopes
+    /// without touching unrelated sibling refs or creating persistent cache dirs in `.git/`.
     #[tokio::test]
-    async fn workspace_cleanup_removes_hidden_refs_and_scratch_capture_indexes() {
+    async fn workspace_cleanup_removes_hidden_refs_without_touching_siblings() {
         let repo_dir = tempfile::tempdir().unwrap();
         init_repo(repo_dir.path());
         let db_dir = tempfile::tempdir().unwrap();
@@ -1805,47 +1592,21 @@ mod service_tests {
         let removed_ref = before_ref_name(removed_thread, removed_turn);
         let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot(
             &cli,
-            &test_capture_request(
-                repo_dir.path().to_path_buf(),
-                removed_ref.clone(),
-                removed_thread.to_string(),
-            ),
-            CaptureIndexPolicy::default(),
+            &test_capture_request(repo_dir.path().to_path_buf(), removed_ref.clone()),
         )
         .unwrap() else {
             panic!("expected removed thread snapshot");
         };
 
-        // Keep an unrelated thread scope in a sibling subdir so we verify cleanup stays scoped.
-        let sibling_dir = repo_dir.path().join("sibling");
-        fs::create_dir_all(&sibling_dir).unwrap();
         let sibling_thread = Uuid::new_v4();
         let sibling_ref = before_ref_name(sibling_thread, Uuid::new_v4());
         let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot(
             &cli,
-            &test_capture_request(
-                sibling_dir.clone(),
-                sibling_ref.clone(),
-                sibling_thread.to_string(),
-            ),
-            CaptureIndexPolicy::default(),
+            &test_capture_request(repo_dir.path().to_path_buf(), sibling_ref.clone()),
         )
         .unwrap() else {
             panic!("expected sibling snapshot");
         };
-
-        let removed_slot = locate_capture_index(
-            &resolved.git_common_dir,
-            &removed_thread.to_string(),
-            repo_dir.path(),
-        );
-        let sibling_slot = locate_capture_index(
-            &resolved.git_common_dir,
-            &sibling_thread.to_string(),
-            &sibling_dir,
-        );
-        assert!(removed_slot.directory.is_dir());
-        assert!(sibling_slot.directory.is_dir());
 
         services
             .checkpoints
@@ -1865,38 +1626,16 @@ mod service_tests {
             "workspace cleanup must delete hidden Git refs"
         );
         assert!(
-            !removed_slot.directory.exists(),
-            "workspace cleanup must remove scratch capture index for removed scope"
+            resolve_checkpoint_ref(&cli, repo_dir.path(), &sibling_ref)
+                .unwrap()
+                .is_some(),
+            "unrelated sibling ref must remain intact"
         );
         assert!(
-            sibling_slot.directory.is_dir(),
-            "unrelated sibling scope capture index must remain intact"
-        );
-
-        // Also verify `remove_workspace` cleans up an orphaned capture index for workspace_path
-        // even when `collected_refs` is empty (all threads already deleted).
-        let ws = services
-            .runtime
-            .register_workspace(repo_dir.path().to_path_buf())
-            .await
-            .unwrap();
-        let orphan_scope = Uuid::new_v4().to_string();
-        let orphan_ref = format!("refs/pamu/checkpoints/{orphan_scope}/orphan/before");
-        let CaptureOutcome::Captured(_) = capture_checkpoint_snapshot(
-            &cli,
-            &test_capture_request(ws.path.clone(), orphan_ref, orphan_scope.clone()),
-            CaptureIndexPolicy::default(),
-        )
-        .unwrap() else {
-            panic!("expected orphan snapshot");
-        };
-        let orphan_slot = locate_capture_index(&resolved.git_common_dir, &orphan_scope, &ws.path);
-        assert!(orphan_slot.directory.is_dir());
-
-        services.runtime.remove_workspace(ws.id).await.unwrap();
-        assert!(
-            !orphan_slot.directory.exists(),
-            "remove_workspace must clean up scratch capture index entries for the removed workspace path"
+            !resolved
+                .git_common_dir
+                .join("pamu-checkpoint-indexes")
+                .exists()
         );
     }
 
@@ -2205,12 +1944,7 @@ mod service_tests {
 
         let CaptureOutcome::Captured(before) = capture_checkpoint_snapshot(
             &cli,
-            &test_capture_request(
-                repo_dir.path().to_path_buf(),
-                b_ref.clone(),
-                thread_id.to_string(),
-            ),
-            CaptureIndexPolicy::default(),
+            &test_capture_request(repo_dir.path().to_path_buf(), b_ref.clone()),
         )
         .unwrap() else {
             panic!("expected before snapshot");
@@ -2220,12 +1954,7 @@ mod service_tests {
         fs::write(repo_dir.path().join("copy.txt"), "line1\nline2\n").unwrap();
         let CaptureOutcome::Captured(after) = capture_checkpoint_snapshot(
             &cli,
-            &test_capture_request(
-                repo_dir.path().to_path_buf(),
-                a_ref.clone(),
-                thread_id.to_string(),
-            ),
-            CaptureIndexPolicy::default(),
+            &test_capture_request(repo_dir.path().to_path_buf(), a_ref.clone()),
         )
         .unwrap() else {
             panic!("expected after snapshot");

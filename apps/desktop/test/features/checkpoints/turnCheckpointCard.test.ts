@@ -67,6 +67,7 @@ function makeCheckpoint(
     totalAdditions: 23,
     totalDeletions: 3,
     filesTruncated: false,
+    headChanged: false,
     errorCode: null,
     errorMessage: null,
     restoredAt: null,
@@ -456,6 +457,21 @@ describe("TurnCheckpointCard", () => {
     );
     expect(readyRowHtml).toContain('data-testid="turn-checkpoint-card"');
     expect(readyRowHtml).toContain("3 个文件已更改");
+
+    const headChangedHtml = await renderInLocale(
+      "en-US",
+      createElement(TurnCheckpointCard, {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        turnStatus: "completed",
+        checkpoint: makeCheckpoint({ headChanged: true }),
+        defaultOpen: true,
+      }),
+    );
+    expect(headChangedHtml).toContain(
+      'data-testid="turn-checkpoint-head-changed"',
+    );
+    expect(headChangedHtml).toContain("Git HEAD changed during this turn");
     expect(readyRowHtml).toContain('data-disabled-reason="write_lease_busy"');
   });
 

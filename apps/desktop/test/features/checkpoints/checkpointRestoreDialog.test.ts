@@ -384,6 +384,7 @@ describe("CheckpointRestoreDialogBody", () => {
           totalAdditions: 1,
           totalDeletions: 0,
           filesTruncated: false,
+          headChanged: false,
           errorCode: null,
           errorMessage: null,
           restoredAt: null,

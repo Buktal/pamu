@@ -16,12 +16,6 @@ pub const CHECKPOINT_GIT_OP_TIMEOUT_MS: u64 = 30_000;
 /// Maximum number of retained turn checkpoints per thread before FIFO pruning deletes the oldest refs.
 pub const MAX_CHECKPOINTS_PER_THREAD: usize = 64;
 
-/// Maximum number of reusable scratch capture indexes retained per Git repository.
-pub const MAX_CAPTURE_INDEXES_PER_REPO: usize = 16;
-
-/// Idle expiration window (14 days) after which unused scratch capture indexes are swept.
-pub const CAPTURE_INDEX_IDLE_TTL_MS: u64 = 14 * 24 * 60 * 60 * 1_000;
-
 /// Maximum number of per-file summary entries stored inside a single `TurnCheckpointSummary`.
 pub const MAX_CHECKPOINT_FILES_SUMMARY: usize = 500;
 
@@ -39,9 +33,6 @@ pub const CHECKPOINT_AUTHOR_NAME: &str = "Pamu Checkpoint";
 
 /// Fixed Git author and committer email recorded on every hidden checkpoint commit.
 pub const CHECKPOINT_AUTHOR_EMAIL: &str = "checkpoint@pamu.local";
-
-/// Maximum number of `HEAD` reflog entries inspected when attributing changes across `HEAD` movements.
-pub const CHECKPOINT_HEAD_REFLOG_SCAN_LIMIT: usize = 512;
 
 /// Maximum number of untracked directory candidates inspected when recovering from uncommitted nested repos.
 pub const CHECKPOINT_NESTED_REPO_MAX_CANDIDATES: usize = 64;
@@ -160,6 +151,8 @@ pub struct TurnCheckpointSummary {
     pub total_additions: u32,
     pub total_deletions: u32,
     pub files_truncated: bool,
+    #[serde(default)]
+    pub head_changed: bool,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
     #[ts(type = "number | null")]

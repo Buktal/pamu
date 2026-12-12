@@ -1,6 +1,6 @@
 //! Automatic pre-turn (`before`) and post-turn (`after`) checkpoint capture lifecycle,
 //! consecutive baseline timeout backoff, 64-checkpoint FIFO pruning, and thread/workspace
-//! hidden Git ref + scratch capture index cleanup.
+//! hidden Git ref cleanup.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -20,16 +20,15 @@ use crate::{
 };
 
 use super::{
-    attribution::{ComputedTurnChanges, TurnChangesInput, compute_turn_changes},
-    capture_index::{remove_capture_indexes_for_cwd, remove_capture_indexes_for_scopes},
-    diff_ops::{delete_checkpoint_refs, list_checkpoint_refs},
+    diff_ops::{
+        ComputedTurnChanges, compute_turn_changes, delete_checkpoint_refs, list_checkpoint_refs,
+    },
     git_capture::{
         CaptureOutcome, CaptureSnapshotRequest, CapturedSnapshot, capture_checkpoint_snapshot,
     },
     service::{BASELINE_TIMEOUT_BACKOFF_THRESHOLD, CheckpointService},
     types::{
-        CHECKPOINT_REFS_PREFIX, CheckpointStatus, TurnCheckpointSummary, after_ref_name,
-        before_ref_name, thread_ref_prefix,
+        CheckpointStatus, TurnCheckpointSummary, after_ref_name, before_ref_name, thread_ref_prefix,
     },
 };
 
@@ -113,14 +112,12 @@ impl CheckpointService {
         let request = CaptureSnapshotRequest {
             cwd: execution_root,
             checkpoint_ref: before_ref_name(thread_id, turn_id),
-            scope_key: thread_id.to_string(),
             timeout: self.inner.policy.baseline_timeout,
         };
         let cli = Arc::clone(&self.inner.cli);
-        let index_policy = self.inner.policy.capture_index_policy();
         let capture_result = self
             .run_blocking("checkpoint before capture failed", move || {
-                capture_checkpoint_snapshot(&cli, &request, index_policy)
+                capture_checkpoint_snapshot(&cli, &request)
             })
             .await;
 
@@ -159,11 +156,6 @@ impl CheckpointService {
             }
             Ok(CaptureOutcome::Captured(snap)) => {
                 self.record_timeout_reset(&ctx.root_key);
-                self.inner
-                    .before_timestamps
-                    .lock()
-                    .expect("lock poisoned")
-                    .insert(ctx.turn_id, snap.captured_at_secs);
                 let record = StoredTurnCheckpoint {
                     turn_id: ctx.turn_id,
                     thread_id: ctx.thread_id,
@@ -255,62 +247,42 @@ impl CheckpointService {
         if existing.status != CheckpointStatus::Capturing {
             return Vec::new();
         }
-        let before_captured_at_secs = self
-            .inner
-            .before_timestamps
-            .lock()
-            .expect("lock poisoned")
-            .remove(&turn_id);
         let Some(before_commit) = existing.before_commit.clone() else {
             return Vec::new();
         };
         let after_ref = after_ref_name(thread_id, turn_id);
         let outcome = self
-            .capture_after_and_attribute(
-                &existing,
-                &before_commit,
-                &after_ref,
-                before_captured_at_secs,
-            )
+            .capture_after_and_diff(&existing, &before_commit, &after_ref)
             .await;
         self.apply_after_capture_outcome(existing, &root_key, after_ref, outcome)
             .await
     }
 
-    /// Executes blocking `after` snapshot capture, turn change attribution, and zero-change ref deletion.
-    async fn capture_after_and_attribute(
+    /// Executes blocking `after` snapshot capture, direct `before -> after` diff, and zero-change ref deletion.
+    async fn capture_after_and_diff(
         &self,
         existing: &StoredTurnCheckpoint,
         before_commit: &str,
         after_ref: &str,
-        before_captured_at_secs: Option<i64>,
     ) -> Result<Option<(CapturedSnapshot, ComputedTurnChanges)>, RuntimeError> {
         let request = CaptureSnapshotRequest {
             cwd: PathBuf::from(&existing.execution_root),
             checkpoint_ref: after_ref.to_string(),
-            scope_key: existing.thread_id.to_string(),
             timeout: self.inner.policy.git_op_timeout,
         };
         let cli = Arc::clone(&self.inner.cli);
-        let index_policy = self.inner.policy.capture_index_policy();
         let before_commit = before_commit.to_string();
-        let before_head = existing.before_head.clone();
         let before_ref = existing.before_ref.clone();
 
         self.run_blocking("checkpoint after capture failed", move || {
-            match capture_checkpoint_snapshot(&cli, &request, index_policy)? {
+            match capture_checkpoint_snapshot(&cli, &request)? {
                 CaptureOutcome::NonGit => Ok(None),
                 CaptureOutcome::Captured(snap) => {
                     let changes = compute_turn_changes(
                         &cli,
-                        &TurnChangesInput {
-                            cwd: &snap.repo_root,
-                            before_commit: &before_commit,
-                            after_commit: &snap.commit_oid,
-                            before_head: before_head.as_deref(),
-                            after_head: snap.head_oid.as_deref(),
-                            before_captured_at_secs,
-                        },
+                        &snap.repo_root,
+                        &before_commit,
+                        &snap.commit_oid,
                     )?;
                     if changes.total_files == 0 {
                         let mut refs = vec![snap.ref_name.clone()];
@@ -432,14 +404,12 @@ impl CheckpointService {
         let request = CaptureSnapshotRequest {
             cwd: PathBuf::from(execution_root),
             checkpoint_ref: probe_ref.clone(),
-            scope_key: thread_id.to_string(),
             timeout: self.inner.policy.baseline_timeout,
         };
         let cli = Arc::clone(&self.inner.cli);
-        let index_policy = self.inner.policy.capture_index_policy();
         let ok = self
             .run_blocking("checkpoint timeout recovery probe", move || {
-                match capture_checkpoint_snapshot(&cli, &request, index_policy)? {
+                match capture_checkpoint_snapshot(&cli, &request)? {
                     CaptureOutcome::Captured(snap) => {
                         let _ = delete_checkpoint_refs(&cli, &snap.repo_root, &[probe_ref]);
                         Ok(true)
@@ -456,11 +426,6 @@ impl CheckpointService {
 
     /// Cleans up an orphaned `before` snapshot when a turn was cancelled before provider dispatch.
     pub(super) async fn handle_abort_before(&self, thread_id: Uuid, turn_id: Uuid) {
-        self.inner
-            .before_timestamps
-            .lock()
-            .expect("lock poisoned")
-            .remove(&turn_id);
         let Ok(Some(mut existing)) = self.inner.runtime.turn_checkpoint(thread_id, turn_id).await
         else {
             return;
@@ -550,7 +515,7 @@ impl CheckpointService {
             .unwrap_or_default()
     }
 
-    /// Batch-deletes all hidden Git refs and scratch capture indexes owned by `thread_ids`.
+    /// Batch-deletes all hidden Git refs owned by `thread_ids`.
     pub(super) async fn handle_cleanup_threads(
         &self,
         thread_ids: Vec<Uuid>,
@@ -566,7 +531,6 @@ impl CheckpointService {
                         .or_default()
                         .insert(item.ref_name);
                 }
-                let scopes: Vec<String> = thread_ids.iter().map(Uuid::to_string).collect();
                 for (repo_root, mut refs) in refs_by_repo {
                     if !repo_root.is_dir() {
                         continue;
@@ -580,56 +544,35 @@ impl CheckpointService {
                     }
                     let ref_list: Vec<String> = refs.into_iter().collect();
                     let _ = delete_checkpoint_refs(&cli, &repo_root, &ref_list);
-                    if let Ok(resolved) = cli.resolve_repository(&repo_root) {
-                        remove_capture_indexes_for_scopes(&resolved.git_common_dir, &scopes);
-                    }
                 }
                 Ok(())
             })
             .await;
     }
 
-    /// Batch-deletes any hidden Git refs and scratch capture indexes owned by a removed workspace.
+    /// Batch-deletes any hidden Git refs owned by a removed workspace.
     pub(super) async fn handle_cleanup_workspace(
         &self,
-        workspace_path: PathBuf,
+        _workspace_path: PathBuf,
         collected_refs: Vec<StoredCheckpointRef>,
     ) {
-        if collected_refs.is_empty() && !workspace_path.is_dir() {
+        if collected_refs.is_empty() {
             return;
         }
         let cli = Arc::clone(&self.inner.cli);
         let _ = self
             .run_blocking("checkpoint workspace cleanup", move || {
                 let mut refs_by_repo: HashMap<PathBuf, Vec<String>> = HashMap::new();
-                let mut scopes_by_repo: HashMap<PathBuf, HashSet<String>> = HashMap::new();
                 for item in collected_refs {
-                    let repo = PathBuf::from(item.repo_root);
-                    if let Some(scope) = scope_from_checkpoint_ref(&item.ref_name) {
-                        scopes_by_repo
-                            .entry(repo.clone())
-                            .or_default()
-                            .insert(scope.to_string());
-                    }
-                    refs_by_repo.entry(repo).or_default().push(item.ref_name);
+                    refs_by_repo
+                        .entry(PathBuf::from(item.repo_root))
+                        .or_default()
+                        .push(item.ref_name);
                 }
                 for (repo_root, refs) in refs_by_repo {
-                    if !repo_root.is_dir() {
-                        continue;
+                    if repo_root.is_dir() {
+                        let _ = delete_checkpoint_refs(&cli, &repo_root, &refs);
                     }
-                    let _ = delete_checkpoint_refs(&cli, &repo_root, &refs);
-                    if let Some(scope_set) = scopes_by_repo.remove(&repo_root)
-                        && !scope_set.is_empty()
-                        && let Ok(resolved) = cli.resolve_repository(&repo_root)
-                    {
-                        let scopes: Vec<String> = scope_set.into_iter().collect();
-                        remove_capture_indexes_for_scopes(&resolved.git_common_dir, &scopes);
-                    }
-                }
-                if workspace_path.is_dir()
-                    && let Ok(resolved) = cli.resolve_repository(&workspace_path)
-                {
-                    remove_capture_indexes_for_cwd(&resolved.git_common_dir, &workspace_path);
                 }
                 Ok(())
             })
@@ -667,16 +610,6 @@ impl CheckpointService {
             .expect("lock poisoned")
             .remove(root_key);
     }
-}
-
-/// Extracts the owning thread scope key from a hidden ref `refs/pamu/checkpoints/<scope>/...`.
-fn scope_from_checkpoint_ref(ref_name: &str) -> Option<&str> {
-    ref_name
-        .strip_prefix(CHECKPOINT_REFS_PREFIX)?
-        .strip_prefix('/')?
-        .split('/')
-        .next()
-        .filter(|scope| !scope.is_empty())
 }
 
 /// Returns whether `error` represents a checkpoint Git subprocess or deadline timeout.
