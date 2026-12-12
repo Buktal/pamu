@@ -68,6 +68,10 @@ pub enum LocalGitWriteKind {
     Commit,
     SwitchBranch,
     CreateBranch,
+    Discard,
+    Stash,
+    Fetch,
+    Pull,
 }
 
 /// Summary of one in-flight local Git write operation blocking silent desktop exit.

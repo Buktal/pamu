@@ -7,7 +7,7 @@
 
 import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Copy, FolderOpen, FolderTree, Minus, Plus } from "lucide-react";
+import { Copy, FolderOpen, FolderTree, Minus, Plus, Undo2 } from "lucide-react";
 import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -46,6 +46,7 @@ export interface GitChangeListProps {
   mutating: boolean;
   onSelectEntry: (entry: GitChangeEntry) => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
+  onDiscardEntry?: (entry: GitChangeEntry) => void;
   onRevealInTree: (entry: GitChangeEntry) => void;
   onRevealInFileManager: (entry: GitChangeEntry) => void;
   onCopyRelativePath: (entry: GitChangeEntry) => void;
@@ -86,6 +87,7 @@ function GitChangeRow({
   mutating,
   onSelectEntry,
   onToggleStageEntry,
+  onDiscardEntry,
   onRevealInTree,
   onRevealInFileManager,
   onCopyRelativePath,
@@ -98,6 +100,7 @@ function GitChangeRow({
   mutating: boolean;
   onSelectEntry: (entry: GitChangeEntry) => void;
   onToggleStageEntry: (entry: GitChangeEntry) => void;
+  onDiscardEntry?: (entry: GitChangeEntry) => void;
   onRevealInTree: (entry: GitChangeEntry) => void;
   onRevealInFileManager: (entry: GitChangeEntry) => void;
   onCopyRelativePath: (entry: GitChangeEntry) => void;
@@ -182,6 +185,42 @@ function GitChangeRow({
           </span>
         </div>
 
+        {!isStagedScope && onDiscardEntry && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  data-testid={`git-row-discard-action-${entry.path}`}
+                  aria-label={`${t("git.discardFile")}: ${displayPath}`}
+                  disabled={stageDisabled}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onDiscardEntry(entry);
+                  }}
+                  className={cn(
+                    "shrink-0 text-muted-foreground transition-opacity hover:bg-surface hover:text-destructive",
+                    !isSelected &&
+                      !writeLeaseBusy &&
+                      "opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                  )}
+                />
+              }
+            >
+              <Undo2 />
+            </TooltipTrigger>
+            <TooltipContent side="left">
+              <span className="text-ui-sm">
+                {writeLeaseBusy
+                  ? t("git.writeLeaseBlockedTooltip")
+                  : t("git.discardFileTooltip")}
+              </span>
+            </TooltipContent>
+          </Tooltip>
+        )}
+
         <Tooltip>
           <TooltipTrigger
             render={
@@ -226,6 +265,16 @@ function GitChangeRow({
           )}
           <span>{stageActionLabel}</span>
         </ContextMenuItem>
+        {!isStagedScope && onDiscardEntry && (
+          <ContextMenuItem
+            disabled={stageDisabled}
+            onClick={() => onDiscardEntry(entry)}
+            className="text-ui-control text-destructive focus:text-destructive"
+          >
+            <Undo2 className="size-3.5" />
+            <span>{t("git.discardFile")}</span>
+          </ContextMenuItem>
+        )}
         <ContextMenuSeparator />
         <ContextMenuItem
           disabled={!canRevealInWorkspace}
@@ -272,6 +321,7 @@ export function GitChangeList({
   mutating,
   onSelectEntry,
   onToggleStageEntry,
+  onDiscardEntry,
   onRevealInTree,
   onRevealInFileManager,
   onCopyRelativePath,
@@ -345,6 +395,7 @@ export function GitChangeList({
                   mutating={mutating}
                   onSelectEntry={onSelectEntry}
                   onToggleStageEntry={onToggleStageEntry}
+                  onDiscardEntry={onDiscardEntry}
                   onRevealInTree={onRevealInTree}
                   onRevealInFileManager={onRevealInFileManager}
                   onCopyRelativePath={onCopyRelativePath}

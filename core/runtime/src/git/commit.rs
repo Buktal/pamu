@@ -5,6 +5,7 @@ use std::{
     collections::HashSet,
     env, fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use uuid::Uuid;
@@ -13,8 +14,8 @@ use crate::RuntimeError;
 
 use super::{
     cli::{
-        DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, ResolvedRepository, map_git_command_error,
-        normalize_git_posix_path, validate_and_dedup_repo_paths,
+        DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, GitRunOptions, ResolvedRepository,
+        map_git_command_error, normalize_git_posix_path, validate_and_dedup_repo_paths,
     },
     diff::unavailable_reason_to_error,
     status::{collect_status_for_resolved, parse_status_porcelain_v2, read_optional_git_config},
@@ -514,4 +515,169 @@ fn parse_staged_index_entries(stdout: &str) -> Result<Vec<StagedIndexEntry>, Run
         });
     }
     Ok(entries)
+}
+
+/// Timeout budget applied to network-bound `git fetch` and `git pull --ff-only` operations.
+const REMOTE_SYNC_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Discards working-tree edits for tracked paths (`git checkout --`) and removes untracked paths (`git clean -f -d --`).
+pub(crate) fn discard_workspace_files(
+    cli: &GitCli,
+    workspace_id: Uuid,
+    workspace_path: &Path,
+    paths: &[String],
+) -> Result<GitStatusSnapshot, RuntimeError> {
+    let repo = cli
+        .resolve_repository(workspace_path)
+        .map_err(unavailable_reason_to_error)?;
+    let repo_paths = validate_and_dedup_repo_paths(&repo, paths)?;
+    if !repo_paths.is_empty() {
+        let mut untracked_args = vec![
+            "ls-files".to_string(),
+            "--others".to_string(),
+            "--exclude-standard".to_string(),
+            "-z".to_string(),
+            "--".to_string(),
+        ];
+        untracked_args.extend(repo_paths.iter().cloned());
+        let untracked_out = cli.run_owned(&repo.repo_root, &untracked_args, &[])?;
+        if !untracked_out.succeeded() {
+            return Err(map_git_command_error("git ls-files --others", &untracked_out));
+        }
+        let untracked_set: HashSet<String> = untracked_out
+            .stdout_lossy()
+            .split('\0')
+            .filter(|entry| !entry.is_empty())
+            .map(normalize_git_posix_path)
+            .collect();
+
+        let mut tracked = Vec::new();
+        let mut untracked = Vec::new();
+        for path in repo_paths {
+            if untracked_set.contains(&path) {
+                untracked.push(path);
+            } else {
+                tracked.push(path);
+            }
+        }
+
+        if !tracked.is_empty() {
+            let mut checkout_args = Vec::with_capacity(tracked.len() + 2);
+            checkout_args.push("checkout".to_string());
+            checkout_args.push("--".to_string());
+            checkout_args.extend(tracked);
+            let out = cli.run_owned(&repo.repo_root, &checkout_args, &[])?;
+            if !out.succeeded() {
+                return Err(map_git_command_error("git checkout --", &out));
+            }
+        }
+
+        if !untracked.is_empty() {
+            let mut clean_args = Vec::with_capacity(untracked.len() + 4);
+            clean_args.push("clean".to_string());
+            clean_args.push("-f".to_string());
+            clean_args.push("-d".to_string());
+            clean_args.push("--".to_string());
+            clean_args.extend(untracked);
+            let out = cli.run_owned(&repo.repo_root, &clean_args, &[])?;
+            if !out.succeeded() {
+                return Err(map_git_command_error("git clean", &out));
+            }
+        }
+    }
+    collect_status_for_resolved(cli, workspace_id, &repo, false)
+}
+
+/// Saves local working-tree modifications onto the Git stash stack and returns fresh repository status.
+pub(crate) fn stash_push_workspace_changes(
+    cli: &GitCli,
+    workspace_id: Uuid,
+    workspace_path: &Path,
+    message: Option<&str>,
+    include_untracked: bool,
+) -> Result<GitStatusSnapshot, RuntimeError> {
+    let repo = cli
+        .resolve_repository(workspace_path)
+        .map_err(unavailable_reason_to_error)?;
+    let mut args = vec!["stash".to_string(), "push".to_string()];
+    if include_untracked {
+        args.push("--include-untracked".to_string());
+    }
+    if let Some(trimmed) = message.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("-m".to_string());
+        args.push(trimmed.to_string());
+    }
+    let out = cli.run_owned(&repo.repo_root, &args, &[])?;
+    if !out.succeeded() {
+        return Err(map_git_command_error("git stash push", &out));
+    }
+    collect_status_for_resolved(cli, workspace_id, &repo, false)
+}
+
+/// Restores and drops the latest Git stash entry onto the working tree and returns fresh repository status.
+pub(crate) fn stash_pop_workspace_changes(
+    cli: &GitCli,
+    workspace_id: Uuid,
+    workspace_path: &Path,
+) -> Result<GitStatusSnapshot, RuntimeError> {
+    let repo = cli
+        .resolve_repository(workspace_path)
+        .map_err(unavailable_reason_to_error)?;
+    let out = cli.run_owned(
+        &repo.repo_root,
+        &["stash".to_string(), "pop".to_string()],
+        &[],
+    )?;
+    if !out.succeeded() {
+        return Err(map_git_command_error("git stash pop", &out));
+    }
+    collect_status_for_resolved(cli, workspace_id, &repo, false)
+}
+
+/// Fetches remote refs with `--prune` under a bounded timeout and returns refreshed repository status.
+pub(crate) fn fetch_workspace_remote(
+    cli: &GitCli,
+    workspace_id: Uuid,
+    workspace_path: &Path,
+) -> Result<GitStatusSnapshot, RuntimeError> {
+    let repo = cli
+        .resolve_repository(workspace_path)
+        .map_err(unavailable_reason_to_error)?;
+    let out = cli.run_with_options(GitRunOptions {
+        cwd: &repo.repo_root,
+        args: &["fetch", "--prune"],
+        stdin: None,
+        extra_env: &[],
+        timeout: Some(REMOTE_SYNC_TIMEOUT),
+        max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+        truncate_prefix_bytes: None,
+    })?;
+    if !out.succeeded() {
+        return Err(map_git_command_error("git fetch --prune", &out));
+    }
+    collect_status_for_resolved(cli, workspace_id, &repo, false)
+}
+
+/// Fast-forward pulls the current branch (`git pull --ff-only`) under a bounded timeout and returns refreshed status.
+pub(crate) fn pull_workspace_remote(
+    cli: &GitCli,
+    workspace_id: Uuid,
+    workspace_path: &Path,
+) -> Result<GitStatusSnapshot, RuntimeError> {
+    let repo = cli
+        .resolve_repository(workspace_path)
+        .map_err(unavailable_reason_to_error)?;
+    let out = cli.run_with_options(GitRunOptions {
+        cwd: &repo.repo_root,
+        args: &["pull", "--ff-only"],
+        stdin: None,
+        extra_env: &[],
+        timeout: Some(REMOTE_SYNC_TIMEOUT),
+        max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+        truncate_prefix_bytes: None,
+    })?;
+    if !out.succeeded() {
+        return Err(map_git_command_error("git pull --ff-only", &out));
+    }
+    collect_status_for_resolved(cli, workspace_id, &repo, false)
 }

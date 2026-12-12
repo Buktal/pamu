@@ -73,6 +73,78 @@ pub async fn agent_git_unstage_files(
         .map_err(HostCommandError::from)
 }
 
+/// Discards working-tree edits or removes untracked files for validated paths and returns refreshed status.
+#[tauri::command]
+pub async fn agent_git_discard_files(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    paths: Vec<String>,
+    worktree_path: Option<String>,
+) -> HostResult<GitStatusSnapshot> {
+    git.discard_files(ExecutionRoot::new(workspace_id, worktree_path), paths)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Pushes current working-tree modifications onto the Git stash stack and returns refreshed status.
+#[tauri::command]
+pub async fn agent_git_stash_push(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    message: Option<String>,
+    include_untracked: bool,
+    worktree_path: Option<String>,
+) -> HostResult<GitStatusSnapshot> {
+    git.stash_push(
+        ExecutionRoot::new(workspace_id, worktree_path),
+        message,
+        include_untracked,
+    )
+    .await
+    .map_err(HostCommandError::from)
+}
+
+/// Pops the latest Git stash entry onto the working tree and returns refreshed status.
+#[tauri::command]
+pub async fn agent_git_stash_pop(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    worktree_path: Option<String>,
+) -> HostResult<GitStatusSnapshot> {
+    git.stash_pop(ExecutionRoot::new(workspace_id, worktree_path))
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Fetches remote refs with `--prune` and returns refreshed status.
+#[tauri::command]
+pub async fn agent_git_fetch(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    worktree_path: Option<String>,
+) -> HostResult<GitStatusSnapshot> {
+    git.fetch_remote(ExecutionRoot::new(workspace_id, worktree_path))
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Fast-forward pulls the current branch (`git pull --ff-only`) and returns refreshed status.
+#[tauri::command]
+pub async fn agent_git_pull(
+    _main: MainWindow,
+    git: State<'_, GitService>,
+    workspace_id: Uuid,
+    worktree_path: Option<String>,
+) -> HostResult<GitStatusSnapshot> {
+    git.pull_remote(ExecutionRoot::new(workspace_id, worktree_path))
+        .await
+        .map_err(HostCommandError::from)
+}
+
 /// Commits local repository changes honoring `includeUnstaged` vs `stagedOnly` subset isolation.
 #[tauri::command]
 pub async fn agent_git_commit(

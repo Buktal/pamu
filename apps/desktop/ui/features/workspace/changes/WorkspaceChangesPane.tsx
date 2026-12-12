@@ -124,6 +124,65 @@ export function WorkspaceChangesPane({
     [activeSource],
   );
 
+  // Discards unstaged modifications (or deletes untracked file) for a single row.
+  const handleDiscardEntry = useCallback(
+    (entry: GitChangeEntry) => {
+      void workspaceGitStore
+        .getState()
+        .discardFiles([entry.path])
+        .then((ok) => {
+          if (ok) {
+            appToast.info(
+              t("git.discardedFileNotice", {
+                path: entry.workspaceRelativePath ?? entry.path,
+              }),
+            );
+          }
+        });
+    },
+    [t],
+  );
+
+  // Fetches remote refs with `--prune` and surfaces a brief toast confirmation.
+  const handleFetchRemote = useCallback(() => {
+    void workspaceGitStore
+      .getState()
+      .fetchRemote()
+      .then((ok) => {
+        if (ok) appToast.info(t("git.fetchedRemoteNotice"));
+      });
+  }, [t]);
+
+  // Fast-forward pulls (`--ff-only`) remote commits for the active branch.
+  const handlePullRemote = useCallback(() => {
+    void workspaceGitStore
+      .getState()
+      .pullRemote()
+      .then((ok) => {
+        if (ok) appToast.info(t("git.pulledRemoteNotice"));
+      });
+  }, [t]);
+
+  // Pushes all current local changes onto the Git stash stack.
+  const handleStashPush = useCallback(() => {
+    void workspaceGitStore
+      .getState()
+      .stashPush({ includeUntracked: true })
+      .then((ok) => {
+        if (ok) appToast.info(t("git.stashedChangesNotice"));
+      });
+  }, [t]);
+
+  // Pops the latest Git stash entry onto the working tree.
+  const handleStashPop = useCallback(() => {
+    void workspaceGitStore
+      .getState()
+      .stashPop()
+      .then((ok) => {
+        if (ok) appToast.info(t("git.poppedStashNotice"));
+      });
+  }, [t]);
+
   // Runs batch stage-all or unstage-all for the active source tab.
   const handleBatchStageAction = useCallback(() => {
     const store = workspaceGitStore.getState();
@@ -253,6 +312,10 @@ export function WorkspaceChangesPane({
         onOpenCreatePullRequest={() =>
           void pullRequestStore.getState().openCreatePullRequestDialog()
         }
+        onFetchRemote={handleFetchRemote}
+        onPullRemote={handlePullRemote}
+        onStashPush={handleStashPush}
+        onStashPop={handleStashPop}
         onManualRefresh={handleManualRefresh}
         onDismissMutationError={() =>
           workspaceGitStore.getState().dismissMutationError()
@@ -281,6 +344,7 @@ export function WorkspaceChangesPane({
           mutating={mutating}
           onSelectEntry={handleSelectEntry}
           onToggleStageEntry={handleToggleStageEntry}
+          onDiscardEntry={handleDiscardEntry}
           onRevealInTree={handleRevealInTree}
           onRevealInFileManager={handleRevealInFileManager}
           onCopyRelativePath={handleCopyRelativePath}

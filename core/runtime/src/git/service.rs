@@ -339,29 +339,35 @@ impl GitService {
         Arc::new(WeakLocalGitWriteExitProvider(Arc::downgrade(&self.inner)))
     }
 
+    /// Executes a status-returning local Git mutation under write-lease protection and attaches execution-root metadata.
+    async fn run_status_write<F>(
+        &self,
+        target: ExecutionRoot,
+        kind: LocalGitWriteKind,
+        task_label: &'static str,
+        operation: F,
+    ) -> Result<GitStatusSnapshot, RuntimeError>
+    where
+        F: FnOnce(&GitCli, Uuid, &Path) -> Result<GitStatusSnapshot, RuntimeError> + Send + 'static,
+    {
+        self.run_write(target, kind, None, task_label, move |cli, root| {
+            let mut snapshot = operation(&cli, root.workspace_id, &root.execution_path)?;
+            snapshot.worktree_path = root.worktree_path;
+            snapshot.execution_root_key = root.execution_root_key;
+            Ok(snapshot)
+        })
+        .await
+    }
+
     /// Stages files in `target`, serialized per physical repository and guarded by a transient write lease.
     pub async fn stage_files(
         &self,
         target: ExecutionRoot,
         paths: Vec<String>,
     ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_write(
-            target,
-            LocalGitWriteKind::Stage,
-            None,
-            "git stage task failed",
-            move |cli, root| {
-                let mut snapshot = commit::stage_workspace_files(
-                    &cli,
-                    root.workspace_id,
-                    &root.execution_path,
-                    &paths,
-                )?;
-                snapshot.worktree_path = root.worktree_path;
-                snapshot.execution_root_key = root.execution_root_key;
-                Ok(snapshot)
-            },
-        )
+        self.run_status_write(target, LocalGitWriteKind::Stage, "git stage task failed", move |cli, id, root| {
+            commit::stage_workspace_files(cli, id, root, &paths)
+        })
         .await
     }
 
@@ -371,23 +377,64 @@ impl GitService {
         target: ExecutionRoot,
         paths: Vec<String>,
     ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_write(
-            target,
-            LocalGitWriteKind::Unstage,
-            None,
-            "git unstage task failed",
-            move |cli, root| {
-                let mut snapshot = commit::unstage_workspace_files(
-                    &cli,
-                    root.workspace_id,
-                    &root.execution_path,
-                    &paths,
-                )?;
-                snapshot.worktree_path = root.worktree_path;
-                snapshot.execution_root_key = root.execution_root_key;
-                Ok(snapshot)
-            },
-        )
+        self.run_status_write(target, LocalGitWriteKind::Unstage, "git unstage task failed", move |cli, id, root| {
+            commit::unstage_workspace_files(cli, id, root, &paths)
+        })
+        .await
+    }
+
+    /// Discards working-tree edits or removes untracked files for validated `paths` in `target`.
+    pub async fn discard_files(
+        &self,
+        target: ExecutionRoot,
+        paths: Vec<String>,
+    ) -> Result<GitStatusSnapshot, RuntimeError> {
+        self.run_status_write(target, LocalGitWriteKind::Discard, "git discard task failed", move |cli, id, root| {
+            commit::discard_workspace_files(cli, id, root, &paths)
+        })
+        .await
+    }
+
+    /// Saves working-tree changes onto the Git stash stack in `target`.
+    pub async fn stash_push(
+        &self,
+        target: ExecutionRoot,
+        message: Option<String>,
+        include_untracked: bool,
+    ) -> Result<GitStatusSnapshot, RuntimeError> {
+        self.run_status_write(target, LocalGitWriteKind::Stash, "git stash push task failed", move |cli, id, root| {
+            commit::stash_push_workspace_changes(cli, id, root, message.as_deref(), include_untracked)
+        })
+        .await
+    }
+
+    /// Pops the latest Git stash entry onto `target`.
+    pub async fn stash_pop(&self, target: ExecutionRoot) -> Result<GitStatusSnapshot, RuntimeError> {
+        self.run_status_write(target, LocalGitWriteKind::Stash, "git stash pop task failed", |cli, id, root| {
+            commit::stash_pop_workspace_changes(cli, id, root)
+        })
+        .await
+    }
+
+    /// Fetches remote refs with `--prune` for `target`.
+    pub async fn fetch_remote(
+        &self,
+        target: ExecutionRoot,
+    ) -> Result<GitStatusSnapshot, RuntimeError> {
+        self.run_status_write(target, LocalGitWriteKind::Fetch, "git fetch task failed", |cli, id, root| {
+            commit::fetch_workspace_remote(cli, id, root)
+        })
+        .await
+    }
+
+    /// Fast-forward pulls the current branch (`git pull --ff-only`) for `target`.
+    pub async fn pull_remote(
+        &self,
+        target: ExecutionRoot,
+    ) -> Result<GitStatusSnapshot, RuntimeError> {
+        self.run_status_write(target, LocalGitWriteKind::Pull, "git pull task failed", |cli, id, root| {
+            commit::pull_workspace_remote(cli, id, root)
+        })
         .await
     }
 

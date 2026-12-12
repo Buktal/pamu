@@ -9,9 +9,14 @@ import type { GitDiffScope, GitStatusSnapshot } from "@pamu/contracts";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import {
+  discardGitFiles,
+  fetchGitRemote,
   getGitDiff,
   getGitStatus,
+  pullGitRemote,
   stageGitFiles,
+  stashPopGitChanges,
+  stashPushGitChanges,
   unstageGitFiles,
 } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
@@ -50,6 +55,11 @@ const defaultTransport: WorkspaceGitTransport = {
   getGitDiff,
   stageGitFiles,
   unstageGitFiles,
+  discardGitFiles,
+  stashPushGitChanges,
+  stashPopGitChanges,
+  fetchGitRemote,
+  pullGitRemote,
 };
 
 type BoundGitRoot = Pick<
@@ -208,13 +218,12 @@ export function createWorkspaceGitStore(
       }
     }
 
-    // Runs a file-level stage or unstage mutation guarded by the single-source write-lease store.
-    async function runStagingMutation(
-      action: "stage" | "unstage",
-      paths: string[],
+    // Runs a write-lease-guarded status-returning local Git mutation on the bound execution root.
+    async function runStatusMutation(
+      execute: (targetRoot: BoundGitRoot) => Promise<GitStatusSnapshot>,
     ): Promise<boolean> {
       const targetRoot = currentBoundRoot();
-      if (!targetRoot || paths.length === 0) return false;
+      if (!targetRoot) return false;
 
       if (writeLeaseStore.getState().writeLeaseBusy) {
         set({
@@ -231,18 +240,7 @@ export function createWorkspaceGitStore(
       });
 
       try {
-        const nextSnapshot =
-          action === "stage"
-            ? await transport.stageGitFiles({
-                workspaceId: targetRoot.workspaceId,
-                worktreePath: targetRoot.worktreePath,
-                paths,
-              })
-            : await transport.unstageGitFiles({
-                workspaceId: targetRoot.workspaceId,
-                worktreePath: targetRoot.worktreePath,
-                paths,
-              });
+        const nextSnapshot = await execute(targetRoot);
         if (rootGen !== expectedRootGen) return false;
         set({ mutating: false });
         await commitSnapshot(targetRoot, nextSnapshot, {
@@ -405,21 +403,89 @@ export function createWorkspaceGitStore(
       },
 
       // Stages one or more execution-root files while enforcing active write-lease protection.
-      stageFiles: (paths) => runStagingMutation("stage", paths),
+      stageFiles: (paths) =>
+        paths.length === 0
+          ? Promise.resolve(false)
+          : runStatusMutation((root) =>
+              transport.stageGitFiles({
+                workspaceId: root.workspaceId,
+                worktreePath: root.worktreePath,
+                paths,
+              }),
+            ),
 
       // Unstages one or more execution-root files while enforcing active write-lease protection.
-      unstageFiles: (paths) => runStagingMutation("unstage", paths),
+      unstageFiles: (paths) =>
+        paths.length === 0
+          ? Promise.resolve(false)
+          : runStatusMutation((root) =>
+              transport.unstageGitFiles({
+                workspaceId: root.workspaceId,
+                worktreePath: root.worktreePath,
+                paths,
+              }),
+            ),
+
+      // Discards unstaged working-tree edits (or deletes untracked files) for the specified paths.
+      discardFiles: (paths) =>
+        paths.length === 0
+          ? Promise.resolve(false)
+          : runStatusMutation((root) =>
+              (transport.discardGitFiles ?? discardGitFiles)({
+                workspaceId: root.workspaceId,
+                worktreePath: root.worktreePath,
+                paths,
+              }),
+            ),
+
+      // Saves working-tree modifications onto the Git stash stack.
+      stashPush: (options) =>
+        runStatusMutation((root) =>
+          (transport.stashPushGitChanges ?? stashPushGitChanges)({
+            workspaceId: root.workspaceId,
+            worktreePath: root.worktreePath,
+            message: options?.message ?? null,
+            includeUntracked: options?.includeUntracked ?? true,
+          }),
+        ),
+
+      // Pops the latest Git stash entry onto the bound execution root.
+      stashPop: () =>
+        runStatusMutation((root) =>
+          (transport.stashPopGitChanges ?? stashPopGitChanges)({
+            workspaceId: root.workspaceId,
+            worktreePath: root.worktreePath,
+          }),
+        ),
+
+      // Fetches remote refs with `--prune` for the bound execution root.
+      fetchRemote: () =>
+        runStatusMutation((root) =>
+          (transport.fetchGitRemote ?? fetchGitRemote)({
+            workspaceId: root.workspaceId,
+            worktreePath: root.worktreePath,
+          }),
+        ),
+
+      // Fast-forward pulls (`git pull --ff-only`) the current branch for the bound execution root.
+      pullRemote: () =>
+        runStatusMutation((root) =>
+          (transport.pullGitRemote ?? pullGitRemote)({
+            workspaceId: root.workspaceId,
+            worktreePath: root.worktreePath,
+          }),
+        ),
 
       // Stages every currently unstaged file in the bound execution root.
       stageAll: () => {
         const paths = (get().status?.unstaged ?? []).map((entry) => entry.path);
-        return runStagingMutation("stage", paths);
+        return get().stageFiles(paths);
       },
 
       // Unstages every currently staged file in the bound execution root.
       unstageAll: () => {
         const paths = (get().status?.staged ?? []).map((entry) => entry.path);
-        return runStagingMutation("unstage", paths);
+        return get().unstageFiles(paths);
       },
 
       // Switches `<CodeView>` between unified and split diff presentation.

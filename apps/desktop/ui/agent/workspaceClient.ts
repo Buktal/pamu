@@ -180,6 +180,46 @@ export const unstageGitFiles = bindCommand("unstageGitFiles", (params) =>
   }),
 );
 
+export const discardGitFiles = bindCommand("discardGitFiles", (params) =>
+  invokeCommand<GitStatusSnapshot>("agent_git_discard_files", {
+    workspaceId: params.workspaceId,
+    paths: params.paths,
+    worktreePath: params.worktreePath ?? null,
+  }),
+);
+
+export const stashPushGitChanges = bindCommand(
+  "stashPushGitChanges",
+  (params) =>
+    invokeCommand<GitStatusSnapshot>("agent_git_stash_push", {
+      workspaceId: params.workspaceId,
+      message: params.message ?? null,
+      includeUntracked: params.includeUntracked ?? true,
+      worktreePath: params.worktreePath ?? null,
+    }),
+);
+
+export const stashPopGitChanges = bindCommand("stashPopGitChanges", (params) =>
+  invokeCommand<GitStatusSnapshot>("agent_git_stash_pop", {
+    workspaceId: params.workspaceId,
+    worktreePath: params.worktreePath ?? null,
+  }),
+);
+
+export const fetchGitRemote = bindCommand("fetchGitRemote", (params) =>
+  invokeCommand<GitStatusSnapshot>("agent_git_fetch", {
+    workspaceId: params.workspaceId,
+    worktreePath: params.worktreePath ?? null,
+  }),
+);
+
+export const pullGitRemote = bindCommand("pullGitRemote", (params) =>
+  invokeCommand<GitStatusSnapshot>("agent_git_pull", {
+    workspaceId: params.workspaceId,
+    worktreePath: params.worktreePath ?? null,
+  }),
+);
+
 export const commitGitChanges = bindCommand("commitGitChanges", (request) =>
   invokeCommand<GitCommitResult>("agent_git_commit", { request }),
 );

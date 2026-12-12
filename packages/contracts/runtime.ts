@@ -459,7 +459,7 @@ export type ListNativeSessionsResult = { instanceId: string, sessions: Array<Nat
 /**
  * Discriminates local mutating Git operations reported before confirming desktop exit.
  */
-export type LocalGitWriteKind = "stage" | "unstage" | "commit" | "switch_branch" | "create_branch";
+export type LocalGitWriteKind = "stage" | "unstage" | "commit" | "switch_branch" | "create_branch" | "discard" | "stash" | "fetch" | "pull";
 
 /**
  * Lifecycle health classification for one managed worktree entry.

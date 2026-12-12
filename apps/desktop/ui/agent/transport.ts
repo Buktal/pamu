@@ -327,6 +327,29 @@ export interface AgentTransport {
     paths: string[];
     worktreePath?: string | null;
   }): Promise<GitStatusSnapshot>;
+  discardGitFiles(params: {
+    workspaceId: string;
+    paths: string[];
+    worktreePath?: string | null;
+  }): Promise<GitStatusSnapshot>;
+  stashPushGitChanges(params: {
+    workspaceId: string;
+    message?: string | null;
+    includeUntracked?: boolean;
+    worktreePath?: string | null;
+  }): Promise<GitStatusSnapshot>;
+  stashPopGitChanges(params: {
+    workspaceId: string;
+    worktreePath?: string | null;
+  }): Promise<GitStatusSnapshot>;
+  fetchGitRemote(params: {
+    workspaceId: string;
+    worktreePath?: string | null;
+  }): Promise<GitStatusSnapshot>;
+  pullGitRemote(params: {
+    workspaceId: string;
+    worktreePath?: string | null;
+  }): Promise<GitStatusSnapshot>;
   commitGitChanges(request: GitCommitRequest): Promise<GitCommitResult>;
   listGitBranches(
     workspaceId: string,

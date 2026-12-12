@@ -33,6 +33,29 @@ export interface WorkspaceGitTransport {
     paths: string[];
     worktreePath?: string | null;
   }) => Promise<GitStatusSnapshot>;
+  discardGitFiles?: (params: {
+    workspaceId: string;
+    paths: string[];
+    worktreePath?: string | null;
+  }) => Promise<GitStatusSnapshot>;
+  stashPushGitChanges?: (params: {
+    workspaceId: string;
+    message?: string | null;
+    includeUntracked?: boolean;
+    worktreePath?: string | null;
+  }) => Promise<GitStatusSnapshot>;
+  stashPopGitChanges?: (params: {
+    workspaceId: string;
+    worktreePath?: string | null;
+  }) => Promise<GitStatusSnapshot>;
+  fetchGitRemote?: (params: {
+    workspaceId: string;
+    worktreePath?: string | null;
+  }) => Promise<GitStatusSnapshot>;
+  pullGitRemote?: (params: {
+    workspaceId: string;
+    worktreePath?: string | null;
+  }) => Promise<GitStatusSnapshot>;
 }
 
 export interface WorkspaceGitDataState {
@@ -75,6 +98,14 @@ export interface WorkspaceGitStoreState extends WorkspaceGitDataState {
   selectChange: (path: string | null, scope?: GitDiffScope) => Promise<void>;
   stageFiles: (paths: string[]) => Promise<boolean>;
   unstageFiles: (paths: string[]) => Promise<boolean>;
+  discardFiles: (paths: string[]) => Promise<boolean>;
+  stashPush: (options?: {
+    message?: string | null;
+    includeUntracked?: boolean;
+  }) => Promise<boolean>;
+  stashPop: () => Promise<boolean>;
+  fetchRemote: () => Promise<boolean>;
+  pullRemote: () => Promise<boolean>;
   stageAll: () => Promise<boolean>;
   unstageAll: () => Promise<boolean>;
   setDiffStyle: (style: GitDiffViewStyle) => void;

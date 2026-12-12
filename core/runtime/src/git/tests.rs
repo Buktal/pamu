@@ -1306,4 +1306,84 @@ mod remote_push_tests {
             targets.branches
         );
     }
+
+    /// Verifies `discard_files` restores tracked working-tree edits and deletes untracked files,
+    /// and verifies `stash_push` + `stash_pop` roundtrip cleanly on a real Git repository.
+    #[tokio::test]
+    async fn discard_files_and_stash_push_pop_roundtrip() {
+        let (root, _bare, work) = setup_repo_with_bare_remote();
+        let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
+        let exec_root = crate::ExecutionRoot::new(ws_id, None);
+
+        // Modify a tracked file and add an untracked file.
+        let tracked = work.join("README.md");
+        let original = fs::read_to_string(&tracked).unwrap();
+        fs::write(&tracked, "modified content\n").unwrap();
+        fs::write(work.join("scratch.tmp"), "untracked\n").unwrap();
+
+        let after_discard = services
+            .git
+            .discard_files(
+                exec_root.clone(),
+                vec!["README.md".into(), "scratch.tmp".into()],
+            )
+            .await
+            .unwrap();
+        assert!(after_discard.unstaged.is_empty());
+        assert_eq!(fs::read_to_string(&tracked).unwrap().trim(), original.trim());
+        assert!(!work.join("scratch.tmp").exists());
+
+        // Now stash tracked + untracked changes and pop them back.
+        fs::write(&tracked, "stashed edit\n").unwrap();
+        fs::write(work.join("wip.txt"), "wip\n").unwrap();
+
+        let after_stash = services
+            .git
+            .stash_push(exec_root.clone(), Some("quick wip".into()), true)
+            .await
+            .unwrap();
+        assert!(after_stash.unstaged.is_empty());
+        assert_eq!(fs::read_to_string(&tracked).unwrap().trim(), original.trim());
+        assert!(!work.join("wip.txt").exists());
+
+        let after_pop = services.git.stash_pop(exec_root).await.unwrap();
+        assert!(!after_pop.unstaged.is_empty());
+        assert_eq!(fs::read_to_string(&tracked).unwrap().trim(), "stashed edit");
+        assert_eq!(fs::read_to_string(work.join("wip.txt")).unwrap().trim(), "wip");
+    }
+
+    /// Verifies `fetch_remote` updates behind counts and `pull_remote` fast-forwards new commits from origin.
+    #[tokio::test]
+    async fn fetch_and_pull_fast_forward_updates_from_bare_remote() {
+        let (root, bare, work) = setup_repo_with_bare_remote();
+        let peer = root.path().join("peer");
+        run_git(
+            root.path(),
+            &[
+                "clone",
+                bare.to_str().unwrap(),
+                peer.to_str().unwrap(),
+            ],
+        );
+        run_git(&peer, &["config", "user.name", "Peer"]);
+        run_git(&peer, &["config", "user.email", "peer@example.com"]);
+        fs::write(peer.join("upstream.txt"), "from peer\n").unwrap();
+        run_git(&peer, &["add", "upstream.txt"]);
+        run_git(&peer, &["commit", "-m", "peer upstream commit"]);
+        run_git(&peer, &["push", "origin", "HEAD"]);
+
+        let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
+        let exec_root = crate::ExecutionRoot::new(ws_id, None);
+
+        let fetched = services.git.fetch_remote(exec_root.clone()).await.unwrap();
+        assert_eq!(fetched.summary.behind_count, 1);
+        assert!(!work.join("upstream.txt").exists());
+
+        let pulled = services.git.pull_remote(exec_root).await.unwrap();
+        assert_eq!(pulled.summary.behind_count, 0);
+        assert_eq!(
+            fs::read_to_string(work.join("upstream.txt")).unwrap().trim(),
+            "from peer"
+        );
+    }
 }

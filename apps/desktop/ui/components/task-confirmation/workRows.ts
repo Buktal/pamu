@@ -45,6 +45,10 @@ const LOCAL_GIT_LABELS: Record<LocalGitWriteKind, TranslationKey> = {
   commit: "exit.localGitWriteCommit",
   switch_branch: "exit.localGitWriteSwitchBranch",
   create_branch: "exit.localGitWriteCreateBranch",
+  discard: "exit.localGitWriteDiscard",
+  stash: "exit.localGitWriteStash",
+  fetch: "exit.localGitWriteFetch",
+  pull: "exit.localGitWritePull",
 };
 
 // Selects the active turn's localized lifecycle status.

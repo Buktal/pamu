@@ -6,18 +6,31 @@
 import type { GitDiffScope, PullRequestSnapshot } from "@pamu/contracts";
 import {
   AlertCircle,
+  Archive,
+  ArchiveRestore,
+  CloudDownload,
   CloudUpload,
   GitCommitHorizontal,
   GitPullRequest,
   Lock,
   Minus,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import {
+  AppDropdownMenuContent,
+  AppDropdownMenuItem,
+} from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
+import {
+  DropdownMenu,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
   Tooltip,
@@ -50,6 +63,10 @@ export interface WorkspaceChangesToolbarProps {
   onOpenCommitDialog: () => void;
   onOpenPushDialog: () => void;
   onOpenCreatePullRequest: () => void;
+  onFetchRemote?: () => void;
+  onPullRemote?: () => void;
+  onStashPush?: () => void;
+  onStashPop?: () => void;
   onManualRefresh: () => void;
   onDismissMutationError: () => void;
 }
@@ -438,6 +455,68 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
               <span className="text-ui-sm">{t("git.refresh")}</span>
             </TooltipContent>
           </Tooltip>
+
+          {(props.onFetchRemote ||
+            props.onPullRemote ||
+            props.onStashPush ||
+            props.onStashPop) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    data-testid="git-changes-more-actions"
+                    aria-label={t("git.moreActionsLabel")}
+                    disabled={props.writeLeaseBusy || props.mutating}
+                    className="shrink-0 text-muted-foreground"
+                  />
+                }
+              >
+                <MoreHorizontal />
+              </DropdownMenuTrigger>
+              <AppDropdownMenuContent align="end" className="w-56">
+                {props.onFetchRemote && (
+                  <AppDropdownMenuItem
+                    disabled={!props.hasRemotes}
+                    onClick={props.onFetchRemote}
+                  >
+                    <CloudDownload className="size-3.5" />
+                    <span>{t("git.fetchRemoteAction")}</span>
+                  </AppDropdownMenuItem>
+                )}
+                {props.onPullRemote && (
+                  <AppDropdownMenuItem
+                    disabled={!props.hasRemotes || props.detachedHead}
+                    onClick={props.onPullRemote}
+                  >
+                    <CloudDownload className="size-3.5" />
+                    <span>{t("git.pullRemoteAction")}</span>
+                  </AppDropdownMenuItem>
+                )}
+                {(props.onFetchRemote || props.onPullRemote) &&
+                  (props.onStashPush || props.onStashPop) && (
+                    <DropdownMenuSeparator />
+                  )}
+                {props.onStashPush && (
+                  <AppDropdownMenuItem
+                    disabled={props.totalChangeCount === 0}
+                    onClick={props.onStashPush}
+                  >
+                    <Archive className="size-3.5" />
+                    <span>{t("git.stashPushAction")}</span>
+                  </AppDropdownMenuItem>
+                )}
+                {props.onStashPop && (
+                  <AppDropdownMenuItem onClick={props.onStashPop}>
+                    <ArchiveRestore className="size-3.5" />
+                    <span>{t("git.stashPopAction")}</span>
+                  </AppDropdownMenuItem>
+                )}
+              </AppDropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </div>
 
