@@ -6,7 +6,7 @@ mod types;
 
 pub use pricing::{
     MODEL_PRICING_CACHE_FILENAME, ModelPricingEntry, PricingCatalogService,
-    parse_litellm_pricing_json,
+    parse_models_dev_pricing_json,
 };
 pub use types::{
     NANODOLLARS_PER_USD, NoopPricingResolver, PricingResolver, PricingSyncStatus,

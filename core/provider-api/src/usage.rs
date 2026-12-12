@@ -30,8 +30,7 @@ pub const PRICING_SYNC_COOLDOWN_SECS: u64 = 60;
 pub const PRICING_FETCH_TIMEOUT_SECS: u64 = 15;
 
 /// Default open remote pricing catalog URL (overridable via `PAMU_PRICING_CATALOG_URL`).
-pub const DEFAULT_PRICING_CATALOG_URL: &str =
-    "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
+pub const DEFAULT_PRICING_CATALOG_URL: &str = "https://models.dev/api.json";
 
 /// Environment variable overriding the remote model pricing catalog URL for mirrors or tests.
 pub const PRICING_CATALOG_URL_ENV_VAR: &str = "PAMU_PRICING_CATALOG_URL";

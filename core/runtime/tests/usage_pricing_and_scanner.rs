@@ -1,6 +1,7 @@
-//! Integration tests for dynamic remote pricing catalog (`16 MiB` cap, atomic cache,
+//! Integration tests for `models.dev` typed streaming pricing catalog (`16 MiB` cap, atomic cache,
 //! offline fallback, cooldown, `i64` nanodollar per-1M-token precision without sub-nanocent
-//! truncation, and 3-state historical cost upgrade) (ADR 0016).
+//! truncation, 3-state historical cost upgrade), `workspace_id` aggregation, and `[start_ms, end_ms)`
+//! indexed range queries (ADR 0016).
 
 use std::{
     sync::{
@@ -11,10 +12,10 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    AgentRuntime, NewUsageRecordInput, PRICING_CATALOG_MAX_BYTES,
+    AgentRuntime, DEFAULT_PRICING_CATALOG_URL, NewUsageRecordInput, PRICING_CATALOG_MAX_BYTES,
     usage::{
-        MODEL_PRICING_CACHE_FILENAME, PricingCatalogService, UsageDashboardQuery, UsageDateRange,
-        parse_litellm_pricing_json,
+        MODEL_PRICING_CACHE_FILENAME, PricingCatalogService, PricingResolver, UsageDashboardQuery,
+        UsageDateRange, UsageTokenBuckets, parse_models_dev_pricing_json,
     },
 };
 use pamu_provider_api::CostConfidence;
@@ -54,27 +55,64 @@ async fn spawn_http_mock(
         }
     });
 
-    (format!("http://{addr}/prices.json"), hits)
+    (format!("http://{addr}/api.json"), hits)
 }
 
 #[tokio::test]
-async fn pricing_catalog_syncs_atomically_upgrades_unknown_history_enforces_size_cap_and_falls_back_offline()
- {
+async fn pricing_catalog_syncs_models_dev_atomically_upgrades_history_enforces_cap_and_falls_back()
+{
+    assert_eq!(DEFAULT_PRICING_CATALOG_URL, "https://models.dev/api.json");
+
     let dir = tempdir().expect("tempdir");
     let db_path = dir.path().join("agent.sqlite3");
     let cache_path = dir.path().join("cache").join(MODEL_PRICING_CACHE_FILENAME);
 
     let catalog_json = serde_json::json!({
-        "claude-sonnet-4": {
-            "input_cost_per_token": 0.000003,
-            "output_cost_per_token": 0.000015,
-            "cache_read_input_token_cost": 0.0000003,
-            "cache_creation_input_token_cost": 0.00000375
+        "openrouter": {
+            "id": "openrouter",
+            "name": "OpenRouter",
+            "models": {
+                "anthropic/claude-sonnet-4": {
+                    "id": "anthropic/claude-sonnet-4",
+                    "name": "Aggregator Sonnet",
+                    "cost": { "input": 99.0, "output": 199.0 }
+                }
+            }
         },
-        "openai/gpt-5": {
-            "input_cost_per_token": 0.000002,
-            "output_cost_per_token": 0.000008,
-            "cache_read_input_token_cost": 0.0000005
+        "anthropic": {
+            "id": "anthropic",
+            "name": "Anthropic",
+            "env": ["ANTHROPIC_API_KEY"],
+            "models": {
+                "claude-sonnet-4": {
+                    "id": "claude-sonnet-4",
+                    "name": "Claude Sonnet 4",
+                    "modalities": { "input": ["text"], "output": ["text"] },
+                    "cost": {
+                        "input": 3.0,
+                        "output": 15.0,
+                        "cache_read": 0.3,
+                        "cache_write": 3.75,
+                        "context_over_200k": {
+                            "input": 6.0,
+                            "output": 22.5
+                        }
+                    }
+                }
+            }
+        },
+        "openai": {
+            "id": "openai",
+            "models": {
+                "gpt-5": {
+                    "id": "gpt-5",
+                    "cost": {
+                        "input": 2.0,
+                        "output": 8.0,
+                        "cache_read": 0.5
+                    }
+                }
+            }
         }
     });
     let valid_bytes = serde_json::to_vec(&catalog_json).expect("serialize");
@@ -99,7 +137,7 @@ async fn pricing_catalog_syncs_atomically_upgrades_unknown_history_enforces_size
         60_000,
         Duration::from_secs(5),
     ));
-    runtime.set_pricing_catalog_service(service);
+    runtime.set_pricing_catalog_service(Arc::clone(&service));
 
     let now_ms = 1_760_000_000_000_i64;
     // Historical unpriced turn BEFORE catalog sync -> `unknown` (never $0).
@@ -164,10 +202,20 @@ async fn pricing_catalog_syncs_atomically_upgrades_unknown_history_enforces_size
     assert_eq!(before_sync.summary.cost.total_priced_cost_nanodollars, None);
 
     let status0 = runtime.sync_model_pricing().await.expect("sync 0");
-    assert_eq!(status0.model_count, 2);
+    assert!(status0.model_count >= 4);
     assert!(!status0.using_cached_fallback);
     assert!(status0.last_error.is_none());
     assert!(cache_path.is_file());
+
+    // First-party `anthropic` pricing must win over `openrouter` aggregator pricing, and >200k tier applies.
+    let small_turn = service.resolve_record_cost(
+        "claude",
+        Some("claude-sonnet-4"),
+        &UsageTokenBuckets::new(100_000, 10_000, 0, 0, 0),
+        None,
+    );
+    assert_eq!(small_turn.confidence, CostConfidence::Estimated);
+    assert_eq!(small_turn.cost_nanodollars, Some(450_000_000)); // 0.1M*$3 + 0.01M*$15 = $0.45
 
     let after_sync = runtime
         .get_usage_dashboard_at(
@@ -186,11 +234,12 @@ async fn pricing_catalog_syncs_atomically_upgrades_unknown_history_enforces_size
     );
     assert_eq!(after_sync.summary.cost.estimated_cost_turns, 1);
     assert_eq!(after_sync.summary.cost.unknown_cost_turns, 1);
-    // Exact nanodollars: 1M * $3 + 0.1M * $15 + 1M * $0.30 = $4.80 (4_800_000_000);
+    // Input context = 1M + 1M cache_read > 200k -> over-200k tier ($6 input, $22.5 output) + $0.30 cache_read:
+    // 1M * $6 + 0.1M * $22.5 + 1M * $0.30 = $8.55 (8_550_000_000);
     // cache savings = 1M * ($3 - $0.30) = $2.70 (2_700_000_000).
     assert_eq!(
         after_sync.summary.cost.estimated_cost_nanodollars,
-        4_800_000_000
+        8_550_000_000
     );
     assert_eq!(
         after_sync.summary.cost.cache_savings_nanodollars,
@@ -200,7 +249,7 @@ async fn pricing_catalog_syncs_atomically_upgrades_unknown_history_enforces_size
     // Oversized (> cap) is rejected WITHOUT overwriting cache and sets 60s cooldown.
     let status1 = runtime.sync_model_pricing().await.expect("sync 1");
     assert!(status1.using_cached_fallback);
-    assert_eq!(status1.model_count, 2);
+    assert_eq!(status1.model_count, status0.model_count);
     assert!(status1.cooldown_until_ms.is_some());
     assert!(
         status1
@@ -227,25 +276,202 @@ async fn pricing_catalog_syncs_atomically_upgrades_unknown_history_enforces_size
         60_000,
         Duration::from_millis(200),
     );
-    assert_eq!(offline_service.status().model_count, 2);
+    assert_eq!(offline_service.status().model_count, status0.model_count);
 }
 
 #[tokio::test]
 async fn low_cost_model_nanodollars_per_million_avoids_truncation_and_local_free_ignored() {
     let payload = serde_json::json!({
-        "micro-budget-model": {
-            // $0.0005 / 1M tokens -> 0.5 nanodollar/token (would truncate to 0 if stored per-token!)
-            "input_cost_per_token": 0.0000000005,
-            "output_cost_per_token": 0.0000000025
-        },
-        "zero-sentinel-model": {
-            "input_cost_per_token": 0.0,
-            "output_cost_per_token": 0.0
+        "google": {
+            "id": "google",
+            "models": {
+                "micro-budget-model": {
+                    "id": "micro-budget-model",
+                    // $0.0005 / 1M tokens -> 500_000 nanodollars / 1M tokens (0.5 nanodollar/token; zero truncation!)
+                    "cost": {
+                        "input": 0.0005,
+                        "output": 0.0025
+                    }
+                },
+                "zero-sentinel-model": {
+                    "id": "zero-sentinel-model",
+                    "cost": {
+                        "input": 0.0,
+                        "output": 0.0
+                    }
+                },
+                "no-cost-model": {
+                    "id": "no-cost-model",
+                    "name": "Missing cost block"
+                }
+            }
         }
     });
-    let parsed = parse_litellm_pricing_json(&serde_json::to_vec(&payload).unwrap()).unwrap();
+    let parsed = parse_models_dev_pricing_json(&serde_json::to_vec(&payload).unwrap()).unwrap();
     assert!(!parsed.contains_key("zero-sentinel-model"));
-    let entry = parsed.get("micro-budget-model").expect("parsed entry");
+    assert!(!parsed.contains_key("no-cost-model"));
+    let entry = parsed
+        .get("google/micro-budget-model")
+        .expect("qualified entry");
     assert_eq!(entry.input_nanodollars_per_million, 500_000);
     assert_eq!(entry.output_nanodollars_per_million, 2_500_000);
+    assert_eq!(
+        parsed
+            .get("micro-budget-model")
+            .unwrap()
+            .input_nanodollars_per_million,
+        500_000
+    );
+}
+
+#[tokio::test]
+async fn workspace_id_aggregation_and_indexed_timestamp_range_queries() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("agent.sqlite3");
+    let ws_a_dir = dir.path().join("ws-a");
+    let ws_b_dir = dir.path().join("ws-b");
+    std::fs::create_dir_all(&ws_a_dir).unwrap();
+    std::fs::create_dir_all(&ws_b_dir).unwrap();
+
+    let runtime = AgentRuntime::open(&db_path, []).expect("open runtime");
+    let ws_a = runtime.register_workspace(ws_a_dir).await.unwrap();
+    let ws_b = runtime.register_workspace(ws_b_dir).await.unwrap();
+
+    // Pick a stable noon timestamp so `now_ms - 48h` is strictly before local midnight of `now_ms`.
+    let now_ms = 1_765_022_400_000_i64;
+    let two_days_ago_ms = now_ms - 48 * 60 * 60 * 1_000;
+
+    // WS-A: one turn today, one turn 2 days ago.
+    runtime
+        .record_usage(NewUsageRecordInput {
+            turn_id: Uuid::new_v4(),
+            thread_id: None,
+            workspace_id: Some(ws_a.id),
+            thread_title_snapshot: Some("WS-A today".into()),
+            instance_id: Some("claude".into()),
+            provider: "claude".into(),
+            native_session: None,
+            model_id: Some("claude-sonnet-4".into()),
+            started_at: now_ms - 1_000,
+            completed_at: now_ms,
+            duration_ms: Some(1_000),
+            input_tokens: 1_000,
+            output_tokens: 500,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+            reported_cost_nanodollars: Some(100_000_000),
+        })
+        .await
+        .unwrap();
+    runtime
+        .record_usage(NewUsageRecordInput {
+            turn_id: Uuid::new_v4(),
+            thread_id: None,
+            workspace_id: Some(ws_a.id),
+            thread_title_snapshot: Some("WS-A older".into()),
+            instance_id: Some("claude".into()),
+            provider: "claude".into(),
+            native_session: None,
+            model_id: Some("claude-sonnet-4".into()),
+            started_at: two_days_ago_ms - 1_000,
+            completed_at: two_days_ago_ms,
+            duration_ms: Some(1_000),
+            input_tokens: 4_000,
+            output_tokens: 1_000,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+            reported_cost_nanodollars: Some(250_000_000),
+        })
+        .await
+        .unwrap();
+    // WS-B: one turn today.
+    runtime
+        .record_usage(NewUsageRecordInput {
+            turn_id: Uuid::new_v4(),
+            thread_id: None,
+            workspace_id: Some(ws_b.id),
+            thread_title_snapshot: Some("WS-B today".into()),
+            instance_id: Some("codex".into()),
+            provider: "codex".into(),
+            native_session: None,
+            model_id: Some("gpt-5".into()),
+            started_at: now_ms - 500,
+            completed_at: now_ms,
+            duration_ms: Some(500),
+            input_tokens: 2_000,
+            output_tokens: 1_000,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            reasoning_tokens: 0,
+            reported_cost_nanodollars: Some(150_000_000),
+        })
+        .await
+        .unwrap();
+
+    // Workspace-scoped aggregation isolates WS-A from WS-B cleanly.
+    let ws_a_all = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::All,
+                workspace_id: Some(ws_a.id),
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws_a_all.summary.total_turns, 2);
+    assert_eq!(ws_a_all.summary.tokens.total_tokens, 6_500);
+    assert_eq!(
+        ws_a_all.summary.cost.total_priced_cost_nanodollars,
+        Some(350_000_000)
+    );
+
+    // `[start_ms, end_ms)` Today range excludes 2-day-old turn while preserving heatmap.
+    let ws_a_today = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::Today,
+                workspace_id: Some(ws_a.id),
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws_a_today.summary.total_turns, 1);
+    assert_eq!(ws_a_today.summary.tokens.total_tokens, 1_500);
+    assert_eq!(ws_a_today.heatmap_days.len(), 2);
+
+    let ws_b_today = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::Today,
+                workspace_id: Some(ws_b.id),
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws_b_today.summary.total_turns, 1);
+    assert_eq!(ws_b_today.summary.tokens.total_tokens, 3_000);
+
+    let global_today = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::Today,
+                workspace_id: None,
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+    assert_eq!(global_today.summary.total_turns, 2);
+    assert_eq!(global_today.summary.tokens.total_tokens, 4_500);
+
+    runtime.shutdown().await;
 }

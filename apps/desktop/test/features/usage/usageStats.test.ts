@@ -455,12 +455,28 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
     expect(html).toContain("Agent Marketplace");
   });
 
-  test("renders empty fallback in UsageTrendChartSlot without loading chart library", async () => {
-    const html = await renderInLocale(
+  test("renders empty fallback and pure SVG stacked bars in UsageTrendChartSlot", async () => {
+    const emptyHtml = await renderInLocale(
       "en-US",
       createElement(UsageTrendChartSlot, { points: [] }),
     );
-    expect(html).toContain("No daily points available in the selected range.");
+    expect(emptyHtml).toContain(
+      "No daily points available in the selected range.",
+    );
+
+    const chartHtml = await renderInLocale(
+      "en-US",
+      createElement(UsageTrendChartSlot, {
+        points: makeDashboard().dailySeries,
+      }),
+    );
+    expect(chartHtml).toContain('data-testid="usage-trend-chart-canvas"');
+    expect(chartHtml).toContain("<svg");
+    expect(chartHtml).toContain('data-testid="usage-trend-bar-2026-12-07"');
+    expect(chartHtml).toContain("12-07");
+    expect(chartHtml).toContain("var(--info)");
+    expect(chartHtml).toContain("var(--success)");
+    expect(chartHtml).toContain("var(--warning)");
   });
 });
 

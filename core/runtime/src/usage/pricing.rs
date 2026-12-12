@@ -3,8 +3,8 @@
 //! and strict three-state `CostConfidence` (`known > estimated > unknown`) resolution (ADR 0016).
 
 use std::{
-    collections::HashMap,
-    fs,
+    collections::{HashMap, HashSet},
+    fmt, fs,
     path::{Path, PathBuf},
     sync::RwLock,
     time::Duration,
@@ -15,8 +15,10 @@ use pamu_provider_api::{
     PRICING_CATALOG_TTL_SECS, PRICING_CATALOG_URL_ENV_VAR, PRICING_FETCH_TIMEOUT_SECS,
     PRICING_SYNC_COOLDOWN_SECS,
 };
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor},
+};
 use uuid::Uuid;
 
 use crate::{
@@ -27,8 +29,8 @@ use crate::{
 /// Filename of the atomic local disk cache inside `<data_dir>/cache/`.
 pub const MODEL_PRICING_CACHE_FILENAME: &str = "model-pricing.json";
 
-/// Scale multiplier converting per-token USD float rates into nanodollars per 1M tokens (`10^6 * 10^9`).
-const PER_TOKEN_USD_TO_NANODOLLARS_PER_MILLION: f64 = 1_000_000_000_000_000.0;
+/// Scale multiplier converting USD per 1M tokens into integer nanodollars per 1M tokens (`10^9`).
+const USD_PER_MILLION_TO_NANODOLLARS_PER_MILLION: f64 = 1_000_000_000.0;
 
 /// Compact per-model pricing entry storing integer nanodollars per 1M tokens to prevent sub-nanocent truncation.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
@@ -317,12 +319,12 @@ fn compute_cache_savings_nanodollars(entry: ModelPricingEntry, tokens: &UsageTok
     savings.clamp(0, i128::from(i64::MAX)) as i64
 }
 
-/// Converts a per-token USD float into integer nanodollars per 1M tokens.
-fn usd_per_token_to_nanodollars_per_million(rate: f64) -> Option<i64> {
+/// Converts a `models.dev` USD-per-1M-tokens float into integer nanodollars per 1M tokens.
+fn usd_per_million_to_nanodollars_per_million(rate: f64) -> Option<i64> {
     if !rate.is_finite() || rate < 0.0 {
         return None;
     }
-    let scaled = (rate * PER_TOKEN_USD_TO_NANODOLLARS_PER_MILLION).round();
+    let scaled = (rate * USD_PER_MILLION_TO_NANODOLLARS_PER_MILLION).round();
     if !scaled.is_finite() || scaled < 0.0 || scaled > (i64::MAX as f64) {
         return None;
     }
@@ -394,62 +396,229 @@ async fn fetch_and_parse_catalog(
         body.extend_from_slice(&chunk);
     }
 
-    parse_litellm_pricing_json(&body)
+    parse_models_dev_pricing_json(&body)
 }
 
-/// Parses a LiteLLM `model_prices_and_context_window.json` payload into nanodollar/1M lookup entries.
-pub fn parse_litellm_pricing_json(
-    bytes: &[u8],
-) -> Result<HashMap<String, ModelPricingEntry>, String> {
-    let root: Value =
-        serde_json::from_slice(bytes).map_err(|e| format!("Invalid pricing catalog JSON: {e}"))?;
-    let Some(map) = root.as_object() else {
-        return Err("Pricing catalog root must be a JSON object".into());
-    };
-    let mut models = HashMap::new();
-    for (raw_key, val) in map {
-        if raw_key == "sample_spec" {
-            continue;
-        }
-        let Some(obj) = val.as_object() else {
-            continue;
-        };
-        let input = obj
-            .get("input_cost_per_token")
-            .and_then(Value::as_f64)
-            .and_then(usd_per_token_to_nanodollars_per_million);
-        let output = obj
-            .get("output_cost_per_token")
-            .and_then(Value::as_f64)
-            .and_then(usd_per_token_to_nanodollars_per_million);
-        let (Some(input_rate), Some(output_rate)) = (input, output) else {
-            continue;
-        };
+/// Typed `context_over_200k` tier inside a `models.dev` model `cost` block (USD per 1M tokens).
+#[derive(Deserialize)]
+struct ModelsDevOver200kCost {
+    #[serde(default)]
+    input: Option<f64>,
+    #[serde(default)]
+    output: Option<f64>,
+}
+
+/// Typed `cost` block inside a `models.dev` model definition (USD per 1M tokens).
+#[derive(Deserialize)]
+struct ModelsDevCost {
+    #[serde(default)]
+    input: Option<f64>,
+    #[serde(default)]
+    output: Option<f64>,
+    #[serde(default)]
+    cache_read: Option<f64>,
+    #[serde(default)]
+    cache_write: Option<f64>,
+    #[serde(default)]
+    context_over_200k: Option<ModelsDevOver200kCost>,
+}
+
+impl ModelsDevCost {
+    /// Converts valid non-zero USD-per-1M rates into an integer `ModelPricingEntry`.
+    fn into_pricing_entry(self) -> Option<ModelPricingEntry> {
+        let input_rate = self
+            .input
+            .and_then(usd_per_million_to_nanodollars_per_million)?;
+        let output_rate = self
+            .output
+            .and_then(usd_per_million_to_nanodollars_per_million)?;
         if input_rate == 0 && output_rate == 0 {
-            continue;
+            return None;
         }
-        let entry = ModelPricingEntry {
+        let over_200k = self.context_over_200k.as_ref();
+        Some(ModelPricingEntry {
             input_nanodollars_per_million: input_rate,
             output_nanodollars_per_million: output_rate,
-            cache_read_nanodollars_per_million: obj
-                .get("cache_read_input_token_cost")
-                .and_then(Value::as_f64)
-                .and_then(usd_per_token_to_nanodollars_per_million),
-            cache_write_nanodollars_per_million: obj
-                .get("cache_creation_input_token_cost")
-                .and_then(Value::as_f64)
-                .and_then(usd_per_token_to_nanodollars_per_million),
-            input_above_200k_nanodollars_per_million: obj
-                .get("input_cost_per_token_above_200k_tokens")
-                .and_then(Value::as_f64)
-                .and_then(usd_per_token_to_nanodollars_per_million),
-            output_above_200k_nanodollars_per_million: obj
-                .get("output_cost_per_token_above_200k_tokens")
-                .and_then(Value::as_f64)
-                .and_then(usd_per_token_to_nanodollars_per_million),
-        };
-        models.insert(raw_key.to_ascii_lowercase(), entry);
+            cache_read_nanodollars_per_million: self
+                .cache_read
+                .and_then(usd_per_million_to_nanodollars_per_million),
+            cache_write_nanodollars_per_million: self
+                .cache_write
+                .and_then(usd_per_million_to_nanodollars_per_million),
+            input_above_200k_nanodollars_per_million: over_200k
+                .and_then(|tier| tier.input)
+                .and_then(usd_per_million_to_nanodollars_per_million),
+            output_above_200k_nanodollars_per_million: over_200k
+                .and_then(|tier| tier.output)
+                .and_then(usd_per_million_to_nanodollars_per_million),
+        })
     }
+}
+
+/// Typed projection of a `models.dev` model object that skips every non-pricing field.
+#[derive(Deserialize)]
+struct ModelsDevModelRecord {
+    #[serde(default)]
+    cost: Option<ModelsDevCost>,
+}
+
+/// Returns whether `provider_id` is a first-party model vendor whose bare model ID takes precedence.
+fn is_primary_vendor(provider_id: &str) -> bool {
+    matches!(provider_id, "anthropic" | "openai" | "google")
+}
+
+/// Accumulator populated in a single streaming `serde` pass over `models.dev/api.json`.
+struct CatalogBuilder {
+    models: HashMap<String, ModelPricingEntry>,
+    primary_bare_keys: HashSet<String>,
+}
+
+impl CatalogBuilder {
+    /// Inserts one parsed model under `<provider>/<model>` and (with vendor priority) bare `<model>`.
+    fn insert(&mut self, provider_id: &str, model_id: &str, entry: ModelPricingEntry) {
+        let provider_lower = provider_id.trim().to_ascii_lowercase();
+        let model_lower = model_id.trim().to_ascii_lowercase();
+        if model_lower.is_empty() {
+            return;
+        }
+        if !provider_lower.is_empty() {
+            let qualified = if model_lower.starts_with(&format!("{provider_lower}/")) {
+                model_lower.clone()
+            } else {
+                format!("{provider_lower}/{model_lower}")
+            };
+            self.models.insert(qualified, entry);
+        }
+        let bare = model_lower
+            .rsplit('/')
+            .next()
+            .unwrap_or(&model_lower)
+            .to_string();
+        if is_primary_vendor(&provider_lower) {
+            self.models.insert(bare.clone(), entry);
+            self.primary_bare_keys.insert(bare);
+        } else if !self.primary_bare_keys.contains(&bare) {
+            self.models.entry(bare).or_insert(entry);
+        }
+    }
+}
+
+/// Streaming seed reading one provider's `"models"` map while discarding all other provider fields.
+struct ModelsDevProviderSeed<'a> {
+    provider_id: &'a str,
+    builder: &'a mut CatalogBuilder,
+}
+
+impl<'de> DeserializeSeed<'de> for ModelsDevProviderSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        struct ProviderVisitor<'a> {
+            provider_id: &'a str,
+            builder: &'a mut CatalogBuilder,
+        }
+        impl<'de> Visitor<'de> for ProviderVisitor<'_> {
+            type Value = ();
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a models.dev provider object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "models" {
+                        map.next_value_seed(ModelsDevModelsSeed {
+                            provider_id: self.provider_id,
+                            builder: self.builder,
+                        })?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(())
+            }
+        }
+        deserializer.deserialize_map(ProviderVisitor {
+            provider_id: self.provider_id,
+            builder: self.builder,
+        })
+    }
+}
+
+/// Streaming seed visiting one provider's `"models": { "<id>": { "cost": ... } }` object.
+struct ModelsDevModelsSeed<'a> {
+    provider_id: &'a str,
+    builder: &'a mut CatalogBuilder,
+}
+
+impl<'de> DeserializeSeed<'de> for ModelsDevModelsSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        struct ModelsVisitor<'a> {
+            provider_id: &'a str,
+            builder: &'a mut CatalogBuilder,
+        }
+        impl<'de> Visitor<'de> for ModelsVisitor<'_> {
+            type Value = ();
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a models.dev models map")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<(), M::Error> {
+                while let Some(model_id) = map.next_key::<String>()? {
+                    let record: ModelsDevModelRecord = map.next_value()?;
+                    if let Some(entry) = record.cost.and_then(ModelsDevCost::into_pricing_entry) {
+                        self.builder.insert(self.provider_id, &model_id, entry);
+                    }
+                }
+                Ok(())
+            }
+        }
+        deserializer.deserialize_map(ModelsVisitor {
+            provider_id: self.provider_id,
+            builder: self.builder,
+        })
+    }
+}
+
+/// Streaming top-level `models.dev/api.json` deserializer with zero intermediate `serde_json::Value`.
+struct ModelsDevCatalogVisitor;
+
+impl<'de> Visitor<'de> for ModelsDevCatalogVisitor {
+    type Value = HashMap<String, ModelPricingEntry>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a models.dev/api.json root object keyed by provider ID")
+    }
+
+    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut builder = CatalogBuilder {
+            models: HashMap::new(),
+            primary_bare_keys: HashSet::new(),
+        };
+        while let Some(provider_id) = map.next_key::<String>()? {
+            map.next_value_seed(ModelsDevProviderSeed {
+                provider_id: &provider_id,
+                builder: &mut builder,
+            })?;
+        }
+        Ok(builder.models)
+    }
+}
+
+/// Streams and deserializes a `models.dev/api.json` payload directly into integer nanodollar/1M
+/// pricing entries without building an intermediate `serde_json::Value` DOM tree.
+pub fn parse_models_dev_pricing_json(
+    bytes: &[u8],
+) -> Result<HashMap<String, ModelPricingEntry>, String> {
+    let mut de = serde_json::Deserializer::from_slice(bytes);
+    let models = de
+        .deserialize_map(ModelsDevCatalogVisitor)
+        .map_err(|e| format!("Invalid pricing catalog JSON: {e}"))?;
+    de.end()
+        .map_err(|e| format!("Invalid trailing bytes in pricing catalog JSON: {e}"))?;
     if models.is_empty() {
         return Err("Pricing catalog contained no valid priced models".into());
     }
