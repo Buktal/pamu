@@ -1,17 +1,17 @@
 /**
- * Test-only doubles for the `ui/agent/tauri/` adapter layer.
- * Imported exclusively by `tauri/*.test.ts` suites and never by production code; provides an
- * in-memory `TauriBridge` that records every invoke in call order, resolves scripted command
- * handlers, and exposes manual control over window state, drag-drop payloads, and event listeners
- * without touching `@tauri-apps/api`.
+ * Test-only doubles for `ui/agent/bridge.ts`.
+ * Provides an in-memory `TauriBridge` that records every invoke in call order, resolves scripted
+ * command handlers, and exposes manual control over window state, drag-drop payloads, and event
+ * listeners without touching `@tauri-apps/api`.
  */
 
-import type {
-  TauriBridge,
-  TauriChannel,
-  TauriWindowDragDropEvent,
-  TauriWindowPort,
-} from "@/agent/tauri/bridge";
+import {
+  setTauriBridgeOverride,
+  type TauriBridge,
+  type TauriChannel,
+  type TauriWindowDragDropEvent,
+  type TauriWindowPort,
+} from "@/agent/bridge";
 import type { UnlistenFn } from "@/agent/transport";
 
 /** One recorded low-level IPC invocation with its exact command name and argument object. */
@@ -178,4 +178,26 @@ export function createFakeTauriBridge(
       return listeners.get(event)?.size ?? 0;
     },
   };
+}
+
+// Installs a scoped fake TauriBridge override for one test and returns a restore callback.
+export function installFakeTauriBridge(
+  options: FakeTauriBridgeOptions = {},
+): FakeTauriBridge & { restore(): void } {
+  const fake = createFakeTauriBridge(options);
+  const previous = setTauriBridgeOverride(fake.bridge);
+  let restored = false;
+  return {
+    ...fake,
+    restore() {
+      if (restored) return;
+      restored = true;
+      setTauriBridgeOverride(previous);
+    },
+  };
+}
+
+// Clears any active TauriBridge override left by a bridge test.
+export function resetTauriBridge(): void {
+  setTauriBridgeOverride(null);
 }

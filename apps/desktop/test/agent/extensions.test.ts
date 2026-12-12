@@ -31,15 +31,17 @@ import {
   setWorkspaceExtensionOverride,
   updateExternalMcpServer,
 } from "@/agent/extensions";
-import { createHostExtensionsCommands } from "@/agent/tauri/host/extensionsCommands";
-import { createRuntimeExtensionsCommands } from "@/agent/tauri/runtime/extensionsCommands";
-import { createFakeTauriBridge } from "../support/fakeTauriBridge";
+import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "../support/fakeTauriBridge";
 import {
   installTestTransports,
   resetTestTransports,
 } from "../support/transportHarness";
 
 afterEach(() => {
+  resetTauriBridge();
   resetTestTransports();
 });
 
@@ -83,7 +85,7 @@ describe("workspace extensions and external MCP transport and contracts", () => 
   });
 
   test("maps all host external MCP and runtime extension commands onto exact Tauri IPC names", async () => {
-    const fake = createFakeTauriBridge({
+    const fake = installFakeTauriBridge({
       handlers: {
         shell_list_external_mcp_servers: () => [],
         shell_create_external_mcp_server: () => ({}),
@@ -97,11 +99,9 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         agent_probe_external_mcp: () => ({}),
       },
     });
-    const hostShard = createHostExtensionsCommands(fake.bridge);
-    const runtimeShard = createRuntimeExtensionsCommands(fake.bridge);
 
-    await hostShard.listExternalMcpServers();
-    await hostShard.createExternalMcpServer({
+    await listExternalMcpServers();
+    await createExternalMcpServer({
       name: "GitHub",
       enabled: true,
       transport: {
@@ -112,21 +112,21 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         env: [],
       },
     });
-    await hostShard.updateExternalMcpServer({
+    await updateExternalMcpServer({
       id: "github",
       enabled: false,
     });
-    await hostShard.cloneExternalMcpServer({
+    await cloneExternalMcpServer({
       serverId: "github",
       newName: "GitHub Staging",
     });
-    await hostShard.deleteExternalMcpServer("github");
+    await deleteExternalMcpServer("github");
 
-    await runtimeShard.getWorkspaceExtensions({
+    await getWorkspaceExtensions({
       workspaceId: "ws-1",
       forceRefresh: true,
     });
-    await runtimeShard.grantWorkspaceExtensionTrust({
+    await grantWorkspaceExtensionTrust({
       workspaceId: "ws-1",
       items: [
         {
@@ -136,16 +136,16 @@ describe("workspace extensions and external MCP transport and contracts", () => 
         },
       ],
     });
-    await runtimeShard.revokeWorkspaceExtensionTrust({
+    await revokeWorkspaceExtensionTrust({
       workspaceId: "ws-1",
     });
-    await runtimeShard.setWorkspaceExtensionOverride({
+    await setWorkspaceExtensionOverride({
       workspaceId: "ws-1",
       extensionKind: "mcp_server",
       itemKey: "repo-mcp",
       enabled: false,
     });
-    await runtimeShard.probeExternalMcp({
+    await probeExternalMcp({
       serverId: "github",
       workspaceId: "ws-1",
     });

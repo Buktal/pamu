@@ -1,13 +1,25 @@
 /**
- * Bridges the React lifecycle to the desktop host through `desktopTransport`.
- * Only categories cross IPC; exception messages and stacks stay out of local diagnostics.
+ * Bridges React startup lifecycle and uncaught UI failures to the desktop host.
+ * Only failure categories cross IPC; exception messages and stacks stay out of local diagnostics.
  */
 import type { UiFailure } from "@pamu/contracts";
-import { desktopTransport, isDesktopHost } from "./desktop";
+import { invokeCommand, isDesktopHost } from "./bridge";
+import { bindCommand } from "./transport";
 
 const reported = new Set<UiFailure>();
 
-// Runs `action` only inside the desktop WebView: the one host-environment decision shared by every startup report.
+const invokeReportUiFailure = bindCommand("reportUiFailure", (kind) =>
+  invokeCommand<string>("report_ui_failure", { kind }),
+);
+
+const invokeNotifyMainWindowReady = bindCommand(
+  "notifyMainWindowReady",
+  async () => {
+    await invokeCommand("main_window_ready");
+  },
+);
+
+// Runs `action` only inside the desktop WebView: the one host-environment decision for startup reports.
 function onDesktopHost(action: () => void): void {
   if (!isDesktopHost()) return;
   action();
@@ -18,8 +30,7 @@ export function reportUiFailure(kind: UiFailure): void {
   onDesktopHost(() => {
     if (reported.has(kind)) return;
     reported.add(kind);
-    void desktopTransport
-      .reportUiFailure(kind)
+    void invokeReportUiFailure(kind)
       .then((id) => console.error(`Pamu 界面错误编号：${id}`))
       .catch(() => console.error("Pamu 无法向桌面宿主报告界面异常"));
   });
@@ -38,8 +49,6 @@ export function watchUiFailures(): void {
 // Notifies the host after React commits the first screen.
 export function notifyMainWindowReady(): void {
   onDesktopHost(() => {
-    void desktopTransport
-      .notifyMainWindowReady()
-      .catch(() => reportUiFailure("script"));
+    void invokeNotifyMainWindowReady().catch(() => reportUiFailure("script"));
   });
 }

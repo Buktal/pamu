@@ -1,17 +1,23 @@
 /**
- * Behavior tests for the Antigravity auth facade, event payload runtime guards,
- * and scoped ShellTransport command/event delegation.
+ * Behavior tests for the Antigravity auth facade, typed Tauri IPC commands/events,
+ * and scoped ShellTransport delegation.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { AntigravityAuthEvent } from "@pamu/contracts";
+import {
+  ANTIGRAVITY_AUTH_EVENT,
+  type AntigravityAuthEvent,
+} from "@pamu/contracts";
 import {
   cancelAntigravityLogin,
-  isAntigravityAuthEvent,
   logoutAntigravity,
   refreshAntigravityModels,
   startAntigravityLogin,
   subscribeAntigravityAuthEvents,
 } from "@/agent/antigravityAuth";
+import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "../support/fakeTauriBridge";
 import {
   createEventChannel,
   installTestTransports,
@@ -19,65 +25,55 @@ import {
 } from "../support/transportHarness";
 
 afterEach(() => {
+  resetTauriBridge();
   resetTestTransports();
 });
 
-describe("antigravityAuth facade & type guards", () => {
-  test("validates all tagged AntigravityAuthEvent variants and rejects malformed payloads", () => {
-    expect(
-      isAntigravityAuthEvent({ type: "started", instanceId: "antigravity" }),
-    ).toBe(true);
-    expect(
-      isAntigravityAuthEvent({
-        type: "authUrl",
-        instanceId: "antigravity",
-        url: "https://accounts.google.com/o/oauth2/v2/auth",
-      }),
-    ).toBe(true);
-    expect(
-      isAntigravityAuthEvent({
-        type: "hint",
-        instanceId: "antigravity",
-        code: "connectivity",
-        message: "Waiting for Google",
-      }),
-    ).toBe(true);
-    expect(
-      isAntigravityAuthEvent({
-        type: "completed",
-        instanceId: "antigravity",
-        auth: {
-          status: "authenticated",
-          label: "Google Account",
-          account: "dev@example.com",
-        },
-      }),
-    ).toBe(true);
-    expect(
-      isAntigravityAuthEvent({ type: "cancelled", instanceId: "antigravity" }),
-    ).toBe(true);
-    expect(
-      isAntigravityAuthEvent({
-        type: "failed",
-        instanceId: "antigravity",
-        reason: "Timed out",
-      }),
-    ).toBe(true);
+describe("antigravityAuth facade", () => {
+  test("maps all Antigravity auth commands and event subscription onto exact IPC names", async () => {
+    const fake = installFakeTauriBridge();
+    const received: AntigravityAuthEvent[] = [];
+    const unlisten = await subscribeAntigravityAuthEvents((ev) => {
+      received.push(ev);
+    });
 
-    expect(isAntigravityAuthEvent(null)).toBe(false);
-    expect(
-      isAntigravityAuthEvent({ type: "authUrl", instanceId: "antigravity" }),
-    ).toBe(false);
-    expect(
-      isAntigravityAuthEvent({
-        type: "completed",
-        instanceId: "antigravity",
-        auth: { status: "bogus" },
-      }),
-    ).toBe(false);
-    expect(
-      isAntigravityAuthEvent({ type: "unknown", instanceId: "antigravity" }),
-    ).toBe(false);
+    await startAntigravityLogin("antigravity");
+    await cancelAntigravityLogin("antigravity");
+    await logoutAntigravity("antigravity");
+    await refreshAntigravityModels({
+      instanceId: "antigravity",
+      workspacePath: "/repo/demo",
+    });
+
+    fake.emit(ANTIGRAVITY_AUTH_EVENT, {
+      type: "started",
+      instanceId: "antigravity",
+    });
+    unlisten();
+    fake.emit(ANTIGRAVITY_AUTH_EVENT, {
+      type: "cancelled",
+      instanceId: "antigravity",
+    });
+
+    expect(received).toEqual([{ type: "started", instanceId: "antigravity" }]);
+    expect(fake.invokes).toEqual([
+      {
+        command: "antigravity_start_login",
+        args: { instanceId: "antigravity" },
+      },
+      {
+        command: "antigravity_cancel_login",
+        args: { instanceId: "antigravity" },
+      },
+      {
+        command: "antigravity_logout",
+        args: { instanceId: "antigravity" },
+      },
+      {
+        command: "antigravity_refresh_models",
+        args: { instanceId: "antigravity", workspacePath: "/repo/demo" },
+      },
+    ]);
   });
 
   test("routes login, cancel, logout, model refresh, and auth events through ShellTransport", async () => {

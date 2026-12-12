@@ -575,3 +575,17 @@ export function setDesktopTransportOverride(
   desktopTransportOverride = transport;
   return previous;
 }
+
+// Binds one desktop command to its production bridge implementation while honoring scoped test overrides.
+export function bindCommand<K extends keyof DesktopTransport>(
+  key: K,
+  prod: DesktopTransport[K],
+): DesktopTransport[K] {
+  return ((...args: unknown[]) => {
+    const override = desktopTransportOverride;
+    if (override) {
+      return (override[key] as (...callArgs: unknown[]) => unknown)(...args);
+    }
+    return (prod as (...callArgs: unknown[]) => unknown)(...args);
+  }) as DesktopTransport[K];
+}

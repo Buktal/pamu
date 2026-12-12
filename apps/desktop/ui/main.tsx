@@ -4,7 +4,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { DesktopHostRequiredNotice } from "@/features/shell";
 import App from "./App";
-import { isDesktopHost } from "./agent/desktop";
+import { isDesktopHost } from "./agent/bridge";
 import { reportUiFailure, watchUiFailures } from "./agent/startup";
 import "./i18n";
 import { appQueryClient } from "./lib/queryClient";

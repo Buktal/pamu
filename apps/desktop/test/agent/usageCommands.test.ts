@@ -6,8 +6,6 @@ import type {
   UsageDashboardSnapshot,
   UsageResetResult,
 } from "@pamu/contracts";
-import type { TauriBridge } from "@/agent/tauri/bridge";
-import { createRuntimeUsageCommands } from "@/agent/tauri/runtime/usageCommands";
 import {
   getRuntimeStatus,
   getThreadUsageSummary,
@@ -16,67 +14,56 @@ import {
   syncModelPricing,
 } from "@/agent/usage";
 import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "../support/fakeTauriBridge";
+import {
   installTestTransports,
   resetTestTransports,
 } from "../support/transportHarness";
 
 afterEach(() => {
+  resetTauriBridge();
   resetTestTransports();
 });
 
-describe("usageCommands Tauri IPC shard", () => {
+describe("agent/usage.ts IPC commands", () => {
   test("invokes all five usage IPC commands with exact payload shapes", async () => {
-    const calls: Array<{ cmd: string; args: unknown }> = [];
-    const bridge: TauriBridge = {
-      isTauri: () => true,
-      randomUUID: () => "00000000-0000-4000-8000-000000000001",
-      invoke: async <T>(cmd: string, args?: Record<string, unknown>) => {
-        calls.push({ cmd, args });
-        return {} as T;
-      },
-      listen: async () => () => {},
-      createChannel: <T>() => ({
-        onmessage: (_response: T) => {},
-      }),
-      getCurrentWindow: () => {
-        throw new Error("unused");
-      },
-    };
+    const fake = installFakeTauriBridge();
 
-    const commands = createRuntimeUsageCommands(bridge);
-    await commands.getUsageDashboard({
+    await getUsageDashboard({
       dateRange: "7d",
       workspaceId: "ws-1",
       threadLimit: 50,
     });
-    await commands.getUsageDashboard();
-    await commands.getThreadUsageSummary("thread-1");
-    await commands.getRuntimeStatus();
-    await commands.resetUsageStats();
-    await commands.syncModelPricing();
+    await getUsageDashboard();
+    await getThreadUsageSummary("thread-1");
+    await getRuntimeStatus();
+    await resetUsageStats();
+    await syncModelPricing();
 
-    expect(calls).toEqual([
+    expect(fake.invokes).toEqual([
       {
-        cmd: "agent_get_usage_dashboard",
+        command: "agent_get_usage_dashboard",
         args: {
           query: { dateRange: "7d", workspaceId: "ws-1", threadLimit: 50 },
         },
       },
       {
-        cmd: "agent_get_usage_dashboard",
+        command: "agent_get_usage_dashboard",
         args: { query: null },
       },
       {
-        cmd: "agent_get_thread_usage_summary",
+        command: "agent_get_thread_usage_summary",
         args: { threadId: "thread-1" },
       },
-      { cmd: "agent_get_runtime_status", args: undefined },
-      { cmd: "agent_reset_usage_stats", args: undefined },
-      { cmd: "agent_sync_model_pricing", args: undefined },
+      { command: "agent_get_runtime_status", args: undefined },
+      { command: "agent_reset_usage_stats", args: undefined },
+      { command: "agent_sync_model_pricing", args: undefined },
     ]);
   });
 
-  test("agent/usage.ts delegates cleanly through scoped test transports", async () => {
+  test("delegates cleanly through scoped test transports", async () => {
     const mockDash = { rawRecordCount: 4 } as UsageDashboardSnapshot;
     const mockThread = { turns: 2 } as ThreadUsageSummary;
     const mockStatus = { instances: [] } as unknown as RuntimeStatusSnapshot;

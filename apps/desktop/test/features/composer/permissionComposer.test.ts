@@ -22,7 +22,6 @@ import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
   getInstanceExecutablePath,
-  isRuntimeExitSummary,
 } from "@/agent/shell";
 import { FullAccessConfirmDialog } from "@/features/composer/FullAccessConfirmDialog";
 import { PermissionModeSelector } from "@/features/composer/PermissionModeSelector";
@@ -121,34 +120,9 @@ describe("permissionModes 1+3 grouping and provider seed inheritance", () => {
 });
 
 describe("queued turn status, projection, and per-thread permission isolation", () => {
-  test("treats queued as active in reducer and exit summary validation", () => {
+  test("treats queued as active in reducer", () => {
     expect(isTurnStatusActive("queued")).toBe(true);
     expect(isTurnStatusTerminal("queued")).toBe(false);
-    expect(
-      isRuntimeExitSummary({
-        shuttingDown: false,
-        activeTurns: [
-          {
-            threadId: "t-1",
-            threadTitle: "Queued task",
-            provider: "codex",
-            turnId: "turn-q",
-            status: "queued",
-            pendingRequests: 0,
-          },
-        ],
-        pendingInteractions: [],
-        activeGitDeliveries: [],
-        activeCompactions: [],
-
-        activeWorktreeCreations: [],
-        activeCheckpointRestores: [],
-        activeTerminals: [],
-        activeLocalGitWrites: [],
-        activeMcpToolCalls: [],
-        activeMcpServers: 0,
-      }),
-    ).toBe(true);
   });
 
   test("applies queued turnAdded, turnState wakeup clearing queue, and threadMetadataUpdated permissionMode", () => {

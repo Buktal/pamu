@@ -8,7 +8,6 @@ import type { DesktopUpdateState, RuntimeExitSummary } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { isRuntimeExitSummary } from "@/agent/eventGuards";
 import { Dialog } from "@/components/ui/dialog";
 import { ExitConfirmDialogBody } from "@/features/shell/lifecycle/ExitConfirmDialog";
 import { countPendingExitBarrierItems } from "@/features/storage/storageUtils";
@@ -60,7 +59,6 @@ afterEach(async () => {
 describe("Complete exit barrier", () => {
   test("idle connected MCP servers alone do not require exit confirmation, while all 4 new active blockers do", () => {
     const idleMcp = makeBaseSummary({ activeMcpServers: 3 });
-    expect(isRuntimeExitSummary(idleMcp)).toBe(true);
     expect(countPendingExitBarrierItems(createExitSummary(idleMcp))).toBe(0);
 
     expect(
@@ -146,7 +144,6 @@ describe("Complete exit barrier", () => {
         },
       ],
     });
-    expect(isRuntimeExitSummary(summary)).toBe(true);
 
     const noop = () => {};
     const zhHtml = await renderInLocale(

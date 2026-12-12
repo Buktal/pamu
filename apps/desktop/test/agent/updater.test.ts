@@ -19,7 +19,6 @@ import {
   getDesktopSettings,
   getUpdateState,
   installUpdateAndRestart,
-  isDesktopUpdateState,
   subscribeUpdateState,
 } from "@/agent/shell";
 import { appToast, getToastSnapshot, useSettingsStore } from "@/state";
@@ -36,51 +35,11 @@ afterEach(() => {
   appToast.dismissAll();
 });
 
-describe("updater transport seam and type guards", () => {
-  test("mirrors Rust updater constants and validates DesktopUpdateState payloads strictly", () => {
+describe("updater transport seam", () => {
+  test("mirrors Rust updater constants from @pamu/contracts", () => {
     expect(UPDATER_STATE_EVENT).toBe("pamu://updater-state");
     expect(AUTO_UPDATE_STARTUP_DELAY_MS).toBe(15_000);
     expect(AUTO_UPDATE_CHECK_INTERVAL_MS).toBe(6 * 60 * 60 * 1000);
-
-    const valid: DesktopUpdateState = {
-      status: "available",
-      currentVersion: "0.1.0",
-      availableVersion: "0.2.0",
-      downloadedVersion: null,
-      releaseNotes: "## Notes",
-      releaseDate: "2026-11-28T00:00:00Z",
-      downloadUrl: "https://github.com/Buktal/pamu/releases/latest",
-      inAppUpdateSupported: true,
-      packagingKind: "nsis",
-      checkedAt: "2026-11-28T00:00:00Z",
-      downloadProgress: {
-        downloadedBytes: 512,
-        totalBytes: 1024,
-        percent: 50,
-      },
-      message: null,
-      errorContext: null,
-      errorId: null,
-      canRetry: false,
-      endpointOverridden: false,
-    };
-
-    expect(isDesktopUpdateState(valid)).toBe(true);
-    expect(isDesktopUpdateState(null)).toBe(false);
-    expect(isDesktopUpdateState({ ...valid, status: "bogus" })).toBe(false);
-    expect(isDesktopUpdateState({ ...valid, packagingKind: "msi" })).toBe(
-      false,
-    );
-    expect(
-      isDesktopUpdateState({
-        ...valid,
-        downloadProgress: {
-          downloadedBytes: "bad",
-          totalBytes: null,
-          percent: null,
-        },
-      }),
-    ).toBe(false);
   });
 
   test("routes updater commands, live subscriptions, and safe-exit outcomes cleanly", async () => {

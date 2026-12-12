@@ -3,7 +3,6 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ReconciledTurn, ThreadSnapshot, Turn } from "@pamu/contracts";
-import { isRuntimeExitSummary } from "@/agent/shell";
 import {
   MAX_DISMISSED_RECOVERY_IDS,
   useLifecycleStore,
@@ -286,129 +285,6 @@ describe("findPendingThreadRecovery", () => {
         dismissedTurnIds: {},
       }),
     ).toBeNull();
-  });
-});
-
-describe("isRuntimeExitSummary", () => {
-  test("validates structured host exit payloads and rejects malformed input", () => {
-    expect(
-      isRuntimeExitSummary({
-        shuttingDown: false,
-        activeTurns: [
-          {
-            threadId: "t1",
-            threadTitle: "Task",
-            provider: "claude",
-            turnId: "turn-1",
-            status: "running",
-            pendingRequests: 1,
-          },
-        ],
-        pendingInteractions: [
-          {
-            threadId: "t1",
-            threadTitle: null,
-            turnId: "turn-1",
-            requestId: "req-1",
-            kind: "approval",
-            summary: "Run git status",
-          },
-        ],
-        activeGitDeliveries: [],
-        activeCompactions: [],
-
-        activeWorktreeCreations: [],
-        activeCheckpointRestores: [],
-        activeTerminals: [],
-        activeLocalGitWrites: [],
-        activeMcpToolCalls: [],
-        activeMcpServers: 0,
-      }),
-    ).toBe(true);
-    // Missing required `activeGitDeliveries` array must be rejected.
-    expect(
-      isRuntimeExitSummary({
-        shuttingDown: false,
-        activeTurns: [],
-        pendingInteractions: [],
-        activeCompactions: [],
-
-        activeWorktreeCreations: [],
-        activeCheckpointRestores: [],
-        activeTerminals: [],
-        activeLocalGitWrites: [],
-        activeMcpToolCalls: [],
-        activeMcpServers: 0,
-      }),
-    ).toBe(false);
-    expect(isRuntimeExitSummary(null)).toBe(false);
-    expect(isRuntimeExitSummary({ shuttingDown: "no" })).toBe(false);
-    expect(
-      isRuntimeExitSummary({
-        shuttingDown: false,
-        activeTurns: [
-          {
-            threadId: "t1",
-            threadTitle: null,
-            provider: "claude",
-            turnId: "turn-1",
-            status: "bogus",
-            pendingRequests: 0,
-          },
-        ],
-        pendingInteractions: [],
-        activeCompactions: [],
-
-        activeWorktreeCreations: [],
-        activeCheckpointRestores: [],
-        activeGitDeliveries: [],
-        activeTerminals: [],
-        activeLocalGitWrites: [],
-        activeMcpToolCalls: [],
-        activeMcpServers: 0,
-      }),
-    ).toBe(false);
-    expect(
-      isRuntimeExitSummary({
-        shuttingDown: false,
-        activeTurns: [],
-        pendingInteractions: [
-          {
-            threadId: "t1",
-            threadTitle: null,
-            turnId: "turn-1",
-            requestId: "req-1",
-            kind: "unknown",
-            summary: "Bad kind",
-          },
-        ],
-        activeCompactions: [],
-
-        activeWorktreeCreations: [],
-        activeCheckpointRestores: [],
-        activeGitDeliveries: [],
-        activeTerminals: [],
-        activeLocalGitWrites: [],
-        activeMcpToolCalls: [],
-        activeMcpServers: 0,
-      }),
-    ).toBe(false);
-    expect(
-      isRuntimeExitSummary({
-        shuttingDown: false,
-        activeTurns: [],
-        pendingInteractions: [],
-        activeCompactions: [],
-
-        activeWorktreeCreations: [],
-        activeCheckpointRestores: [],
-        activeGitDeliveries: [],
-        activeTerminals: [{ terminalId: "terminal-1" }],
-        activeLocalGitWrites: [],
-        activeMcpToolCalls: [],
-        activeMcpServers: 0,
-      }),
-    ).toBe(false);
   });
 });
 

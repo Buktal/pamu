@@ -22,14 +22,17 @@ import {
   prepareAcpTerminalAuth,
   refreshMarketplaceAgent,
 } from "@/agent/marketplace";
-import { createMarketplaceCommands } from "@/agent/tauri/host/marketplaceCommands";
-import { createFakeTauriBridge } from "../support/fakeTauriBridge";
+import {
+  installFakeTauriBridge,
+  resetTauriBridge,
+} from "../support/fakeTauriBridge";
 import {
   installTestTransports,
   resetTestTransports,
 } from "../support/transportHarness";
 
 afterEach(() => {
+  resetTauriBridge();
   resetTestTransports();
 });
 
@@ -55,7 +58,7 @@ describe("agent marketplace transport and contracts", () => {
   });
 
   test("maps all marketplace and ACP auth commands onto their exact Tauri IPC names", async () => {
-    const fake = createFakeTauriBridge({
+    const fake = installFakeTauriBridge({
       handlers: {
         marketplace_list_catalog: () => ({}),
         marketplace_refresh_agent: () => ({}),
@@ -64,19 +67,18 @@ describe("agent marketplace transport and contracts", () => {
         acp_prepare_terminal_auth: () => ({}),
       },
     });
-    const shard = createMarketplaceCommands(fake.bridge);
 
-    await shard.listMarketplaceCatalog({ forceRefresh: true });
-    await shard.refreshMarketplaceAgent("gemini");
-    await shard.getMarketplaceCommandGuidance({
+    await listMarketplaceCatalog({ forceRefresh: true });
+    await refreshMarketplaceAgent("gemini");
+    await getMarketplaceCommandGuidance({
       agentId: "gemini",
       action: "install",
     });
-    await shard.authenticateAcpInstance({
+    await authenticateAcpInstance({
       instanceId: "acp_gemini",
       methodId: "oauth",
     });
-    await shard.prepareAcpTerminalAuth({
+    await prepareAcpTerminalAuth({
       instanceId: "acp_gemini",
       methodId: "cli-login",
     });
