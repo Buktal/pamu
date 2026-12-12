@@ -60,6 +60,13 @@ describe("check-licenses.mjs", () => {
         license: "SEE LICENSE IN README.md",
         source: "https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk",
       },
+      {
+        ecosystem: "js",
+        name: "khroma",
+        version: "2.1.0",
+        license: "",
+        source: "https://github.com/fabiospampinato/khroma",
+      },
     ];
     expect(validateDependencies(validEntries)).toEqual({
       ok: true,

@@ -9,6 +9,8 @@ export const markdownLocale = defineLocaleBundle({
     markdown: {
       copied: "已复制",
       copyCode: "复制代码",
+      viewDiagram: "查看图表",
+      viewCode: "查看源码",
       codeEnableWrap: "开启自动换行",
       codeDisableWrap: "关闭自动换行",
       copyTableMarkdown: "复制 Markdown 表格",
@@ -23,6 +25,8 @@ export const markdownLocale = defineLocaleBundle({
     markdown: {
       copied: "Copied",
       copyCode: "Copy code",
+      viewDiagram: "View diagram",
+      viewCode: "View source",
       codeEnableWrap: "Wrap long lines",
       codeDisableWrap: "Disable line wrap",
       copyTableMarkdown: "Copy Markdown table",

@@ -390,10 +390,18 @@ describe("MarkdownContent end-to-end rendering and security", () => {
       "```mermaid\nflowchart TD\n  A --> B\n```",
       false,
     );
-    expect(closedHtml).toContain('data-markdown-code-block=""');
-    expect(closedHtml).toContain('data-language="mermaid"');
-    expect(closedHtml).toContain('data-incomplete="false"');
+    expect(closedHtml).toContain('data-testid="markdown-mermaid-block"');
     expect(closedHtml).toContain("flowchart TD");
+  });
+
+  test("disables single-tilde strikethrough statically while preserving double-tilde strikethrough", () => {
+    const html = renderMarkdown(
+      "Latency is ~10ms to ~20ms, while ~~legacy~~ is removed.",
+      false,
+    );
+    expect(html).toContain("~10ms to ~20ms");
+    expect(html).toContain("<del>legacy</del>");
+    expect(html).not.toContain("<del>10ms");
   });
 });
 

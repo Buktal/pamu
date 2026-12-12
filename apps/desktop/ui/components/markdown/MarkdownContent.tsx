@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { MarkdownExternalImageCard } from "./MarkdownExternalImageCard";
 import { MarkdownExternalLink } from "./MarkdownExternalLink";
+import { MarkdownMermaidBlock } from "./MarkdownMermaidBlock";
 import {
   MarkdownTable,
   MarkdownTableBody,
@@ -60,7 +61,7 @@ const MarkdownRenderContext = createContext<MarkdownRenderContextValue>({
   themeMode: "dark",
 });
 
-// Disables single-tilde strikethrough on CJK strikethrough plugin so "~10ms" renders literally.
+// Statically passes `{ singleTilde: false }` to a remark plugin entry without inspecting minified function names.
 function disableSingleTilde(plugin: PluginEntry): PluginEntry {
   if (!Array.isArray(plugin)) {
     return typeof plugin === "function"
@@ -77,17 +78,9 @@ function disableSingleTilde(plugin: PluginEntry): PluginEntry {
   ];
 }
 
-// Configures Streamdown CJK plugin with single-tilde strikethrough disabled.
-const pamuCjkRemarkPluginsAfter = cjk.remarkPluginsAfter.map((plugin) => {
-  const attacher = Array.isArray(plugin) ? plugin[0] : plugin;
-  if (
-    typeof attacher === "function" &&
-    attacher.name.toLowerCase().includes("strikethrough")
-  ) {
-    return disableSingleTilde(plugin);
-  }
-  return plugin;
-});
+// Configures Streamdown CJK post-GFM plugins statically with single-tilde strikethrough disabled (ADR 0004).
+const pamuCjkRemarkPluginsAfter =
+  cjk.remarkPluginsAfter.map(disableSingleTilde);
 
 const pamuCjkPlugin = {
   ...cjk,
@@ -107,7 +100,9 @@ const STREAMDOWN_PLUGINS = {
 };
 
 const REMARK_PLUGINS: PluginList = [
-  ...Object.values(defaultRemarkPlugins),
+  ...Object.entries(defaultRemarkPlugins).map(([key, plugin]) =>
+    key === "gfm" ? disableSingleTilde(plugin) : plugin,
+  ),
   remarkBreaks,
   escapeRawHtmlRemarkPlugin,
 ];
@@ -223,10 +218,22 @@ function MarkdownCodeRenderer({
     );
   }
 
+  const language = parseCodeLanguage(className);
+  const codeText = extractCodeText(children);
+  if (language.toLowerCase() === "mermaid") {
+    return (
+      <MarkdownMermaidBlock
+        code={codeText}
+        isIncomplete={streaming && fenceIncomplete}
+        themeMode={themeMode}
+      />
+    );
+  }
+
   return (
     <MarkdownCodeBlock
-      code={extractCodeText(children)}
-      language={parseCodeLanguage(className)}
+      code={codeText}
+      language={language}
       isIncomplete={streaming && fenceIncomplete}
       themeMode={themeMode}
     />

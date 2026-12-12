@@ -41,6 +41,11 @@ export const REVIEWED_PACKAGE_LICENSES = {
       "Anthropic Commercial Terms of Service (bundled Claude Agent SDK bridge)",
     url: "https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk",
   },
+  "js:khroma": {
+    expectedRaw: "",
+    label: "MIT (declared in package license file)",
+    url: "https://github.com/fabiospampinato/khroma",
+  },
 };
 
 const JS_PRODUCTION_ROOTS = [

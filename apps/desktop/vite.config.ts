@@ -12,12 +12,29 @@ export default defineConfig(() => ({
 
   // Source aliases kept in sync with apps/desktop/tsconfig paths so `@pamu/contracts` resolves runtime constants directly from `packages/contracts/`.
   resolve: {
-    alias: {
-      "@": fileURLToPath(new URL("./ui", import.meta.url)),
-      "@pamu/contracts": fileURLToPath(
-        new URL("../../packages/contracts/index.ts", import.meta.url),
-      ),
-    },
+    alias: [
+      {
+        find: "@",
+        replacement: fileURLToPath(new URL("./ui", import.meta.url)),
+      },
+      {
+        find: "@pamu/contracts",
+        replacement: fileURLToPath(
+          new URL("../../packages/contracts/index.ts", import.meta.url),
+        ),
+      },
+      {
+        // Restricts Shiki's dynamic `shiki/langs` lookup inside `@pierre/diffs` workers to Pamu's curated mainstream subset.
+        find: /^shiki\/langs$/,
+        replacement: fileURLToPath(
+          new URL("./ui/components/code-view/shikiSubset.ts", import.meta.url),
+        ),
+      },
+    ],
+  },
+
+  worker: {
+    format: "es" as const,
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

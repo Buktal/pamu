@@ -1,15 +1,19 @@
 /**
- * Singleton lazy-loading Shiki 4 syntax highlighter with dual light/dark themes and a bounded LRU token cache.
- * Produces structured token lines for safe React rendering without dangerouslySetInnerHTML.
+ * Worker-backed lazy Shiki syntax highlighter using Pamu's curated mainstream language subset
+ * and dual light/dark themes with a bounded 200-entry LRU token cache.
+ * Runs in a dedicated Web Worker in browser/Tauri environments and falls back to `shiki/core`
+ * locally in headless test runtimes without `Worker`.
  */
+import { createHighlighterCore, type HighlighterCore } from "shiki/core";
+import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import {
-  type BundledLanguage,
   bundledLanguages,
-  bundledLanguagesInfo,
-  createHighlighter,
-  type Highlighter,
-} from "shiki";
+  type CuratedThemeName,
+  SHIKI_LANGUAGE_ALIASES,
+  SHIKI_THEME_LOADERS,
+} from "@/components/code-view/shikiSubset";
 import { setBoundedMapEntry } from "@/lib/utils";
+import type { ShikiWorkerRequest, ShikiWorkerResponse } from "./shikiWorker";
 
 export type CodeThemeMode = "light" | "dark";
 
@@ -30,39 +34,12 @@ export interface HighlightedCodeResult {
 }
 
 export const MAX_SHIKI_CACHE_ENTRIES = 200;
+const WORKER_IDLE_TTL_MS = 30_000;
 
-const SHIKI_THEMES: Record<CodeThemeMode, "github-light" | "github-dark"> = {
+const SHIKI_THEMES: Record<CodeThemeMode, CuratedThemeName> = {
   light: "github-light",
   dark: "github-dark",
 };
-
-// Pamu-specific aliases not covered by Shiki's bundledLanguagesInfo plus canonical shell/plain-text display overrides.
-const EXTRA_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
-  bash: "bash",
-  gfm: "markdown",
-  golang: "go",
-  htm: "html",
-  plaintext: "text",
-  sh: "bash",
-  shell: "bash",
-  shellscript: "bash",
-  txt: "text",
-  zsh: "bash",
-};
-
-// Builds the standard alias lookup from Shiki's bundledLanguagesInfo and overlays Pamu-specific aliases.
-function buildLanguageAliasMap(): Readonly<Record<string, string>> {
-  const aliases: Record<string, string> = {};
-  for (const info of bundledLanguagesInfo) {
-    if (!info.aliases) continue;
-    for (const alias of info.aliases) {
-      aliases[alias.toLowerCase()] = info.id;
-    }
-  }
-  return Object.assign(aliases, EXTRA_LANGUAGE_ALIASES);
-}
-
-const LANGUAGE_ALIASES = buildLanguageAliasMap();
 
 /**
  * Bounded LRU cache holding tokenized Shiki highlight results so long conversation sessions
@@ -98,15 +75,26 @@ export class ShikiHighlightCache {
 }
 
 const highlightCache = new ShikiHighlightCache(MAX_SHIKI_CACHE_ENTRIES);
-let highlighterPromise: Promise<Highlighter> | null = null;
-const loadedLanguages = new Set<string>();
-const pendingLanguageLoads = new Map<string, Promise<boolean>>();
+
+// Fallback local Shiki core instance used solely when Web Workers are unavailable (e.g. Bun tests).
+let fallbackHighlighterPromise: Promise<HighlighterCore> | null = null;
+const fallbackLoadedLanguages = new Set<string>();
+const fallbackPendingLoads = new Map<string, Promise<boolean>>();
+
+// Shared idle-terminated Web Worker client for browser/Tauri highlighting off the main thread.
+let sharedWorker: Worker | null = null;
+let workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let nextRequestId = 1;
+const pendingWorkerRequests = new Map<
+  number,
+  (result: HighlightedCodeResult | null) => void
+>();
 
 // Normalizes a code fence language identifier to a canonical lowercase name or "text".
 export function normalizeCodeLanguage(raw?: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase();
   if (!cleaned) return "text";
-  return LANGUAGE_ALIASES[cleaned] ?? cleaned;
+  return SHIKI_LANGUAGE_ALIASES[cleaned] ?? cleaned;
 }
 
 // Computes a fast deterministic 32-bit FNV-1a cache fingerprint for a code string.
@@ -119,44 +107,122 @@ function hashCodeString(value: string): string {
   return `${value.length}:${hash >>> 0}`;
 }
 
-// Lazily creates and shares one Shiki 4 highlighter instance preconfigured with light and dark themes.
-function getSharedHighlighter(): Promise<Highlighter> {
-  if (!highlighterPromise) {
-    highlighterPromise = createHighlighter({
-      themes: [SHIKI_THEMES.light, SHIKI_THEMES.dark],
+// Schedules worker termination after idle inactivity once all in-flight requests complete.
+function scheduleWorkerIdleTeardown(): void {
+  if (workerIdleTimer !== null) {
+    clearTimeout(workerIdleTimer);
+    workerIdleTimer = null;
+  }
+  if (pendingWorkerRequests.size > 0 || !sharedWorker) return;
+  workerIdleTimer = setTimeout(() => {
+    workerIdleTimer = null;
+    if (pendingWorkerRequests.size > 0 || !sharedWorker) return;
+    sharedWorker.terminate();
+    sharedWorker = null;
+  }, WORKER_IDLE_TTL_MS);
+}
+
+// Resolves all pending worker calls with null and discards a crashed worker instance.
+function resetCrashedWorker(): void {
+  if (sharedWorker) {
+    sharedWorker.terminate();
+    sharedWorker = null;
+  }
+  for (const resolve of pendingWorkerRequests.values()) {
+    resolve(null);
+  }
+  pendingWorkerRequests.clear();
+}
+
+// Lazily creates and returns the shared Shiki Web Worker when running in a browser/WebView.
+function getSharedWorker(): Worker | null {
+  if (typeof window === "undefined" || typeof Worker === "undefined") {
+    return null;
+  }
+  if (workerIdleTimer !== null) {
+    clearTimeout(workerIdleTimer);
+    workerIdleTimer = null;
+  }
+  if (!sharedWorker) {
+    sharedWorker = new Worker(new URL("./shikiWorker.ts", import.meta.url), {
+      type: "module",
+    });
+    sharedWorker.addEventListener(
+      "message",
+      (event: MessageEvent<ShikiWorkerResponse>) => {
+        const { id, lines } = event.data;
+        const resolve = pendingWorkerRequests.get(id);
+        if (!resolve) return;
+        pendingWorkerRequests.delete(id);
+        resolve(lines ? { lines } : null);
+        scheduleWorkerIdleTeardown();
+      },
+    );
+    sharedWorker.addEventListener("error", () => {
+      resetCrashedWorker();
+    });
+  }
+  return sharedWorker;
+}
+
+// Runs syntax highlighting inside the shared Web Worker.
+function highlightInWorker(
+  worker: Worker,
+  code: string,
+  language: string,
+  theme: CuratedThemeName,
+): Promise<HighlightedCodeResult | null> {
+  const id = nextRequestId;
+  nextRequestId += 1;
+  return new Promise((resolve) => {
+    pendingWorkerRequests.set(id, resolve);
+    const request: ShikiWorkerRequest = { id, code, language, theme };
+    worker.postMessage(request);
+  });
+}
+
+// Lazily initializes the headless fallback Shiki core instance using Pamu's curated themes.
+function getFallbackHighlighter(): Promise<HighlighterCore> {
+  if (!fallbackHighlighterPromise) {
+    fallbackHighlighterPromise = createHighlighterCore({
+      themes: [
+        SHIKI_THEME_LOADERS["github-light"](),
+        SHIKI_THEME_LOADERS["github-dark"](),
+      ],
       langs: [],
+      engine: createJavaScriptRegexEngine(),
     }).catch((error) => {
-      highlighterPromise = null;
+      fallbackHighlighterPromise = null;
       throw error;
     });
   }
-  return highlighterPromise;
+  return fallbackHighlighterPromise;
 }
 
-// Loads a bundled Shiki grammar once on demand, returning false when the language is unsupported.
-async function ensureLanguageLoaded(
-  highlighter: Highlighter,
+// Loads one curated grammar once on demand in the fallback highlighter.
+async function ensureFallbackLanguage(
+  highlighter: HighlighterCore,
   language: string,
 ): Promise<boolean> {
-  if (language === "text") return false;
-  if (loadedLanguages.has(language)) return true;
-  if (!(language in bundledLanguages)) return false;
+  if (fallbackLoadedLanguages.has(language)) return true;
+  const loader = bundledLanguages[language];
+  if (!loader) return false;
 
-  const inflight = pendingLanguageLoads.get(language);
+  const inflight = fallbackPendingLoads.get(language);
   if (inflight) return inflight;
 
   const task = highlighter
-    .loadLanguage(language as BundledLanguage)
+    .loadLanguage(loader())
     .then(() => {
-      loadedLanguages.add(language);
-      pendingLanguageLoads.delete(language);
+      fallbackLoadedLanguages.add(language);
+      fallbackPendingLoads.delete(language);
       return true;
     })
     .catch(() => {
-      pendingLanguageLoads.delete(language);
+      fallbackPendingLoads.delete(language);
       return false;
     });
-  pendingLanguageLoads.set(language, task);
+  fallbackPendingLoads.set(language, task);
   return task;
 }
 
@@ -172,38 +238,47 @@ export function getCachedCodeTokens(
   return highlightCache.get(cacheKey) ?? null;
 }
 
-// Highlights code using Shiki 4 for the active theme mode and caches structured token lines.
+// Highlights code using Pamu's curated Shiki subset (in a Web Worker when available) and caches tokens.
 export async function highlightCodeToTokens(
   code: string,
   rawLanguage: string,
   themeMode: CodeThemeMode,
 ): Promise<HighlightedCodeResult | null> {
   const language = normalizeCodeLanguage(rawLanguage);
-  if (language === "text") return null;
+  if (language === "text" || !(language in bundledLanguages)) return null;
 
   const cacheKey = `${themeMode}:${language}:${hashCodeString(code)}`;
   const cached = highlightCache.get(cacheKey);
   if (cached) return cached;
 
-  const highlighter = await getSharedHighlighter();
-  const ready = await ensureLanguageLoaded(highlighter, language);
-  if (!ready) return null;
-
-  const tokensResult = highlighter.codeToTokens(code, {
-    lang: language as BundledLanguage,
-    theme: SHIKI_THEMES[themeMode],
-  });
-  const result: HighlightedCodeResult = {
-    lines: tokensResult.tokens.map((line, index) => ({
-      lineNumber: index + 1,
-      tokens: line.map((token) => ({
-        offset: token.offset,
-        content: token.content,
-        color: token.color,
-        fontStyle: token.fontStyle,
+  const theme = SHIKI_THEMES[themeMode];
+  const worker = getSharedWorker();
+  let result: HighlightedCodeResult | null = null;
+  if (worker) {
+    result = await highlightInWorker(worker, code, language, theme);
+  } else {
+    const highlighter = await getFallbackHighlighter();
+    const ready = await ensureFallbackLanguage(highlighter, language);
+    if (!ready) return null;
+    const tokensResult = highlighter.codeToTokens(code, {
+      lang: language,
+      theme,
+    });
+    result = {
+      lines: tokensResult.tokens.map((line, index) => ({
+        lineNumber: index + 1,
+        tokens: line.map((token) => ({
+          offset: token.offset,
+          content: token.content,
+          color: token.color,
+          fontStyle: token.fontStyle,
+        })),
       })),
-    })),
-  };
-  highlightCache.set(cacheKey, result);
+    };
+  }
+
+  if (result) {
+    highlightCache.set(cacheKey, result);
+  }
   return result;
 }
