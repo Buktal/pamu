@@ -458,6 +458,14 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             ) {
                 WindowCloseBehavior::LeaveFullScreen => {
                     let _ = handle.set_fullscreen(false);
+                    // Wait briefly for the macOS exit-fullscreen transition before hiding the window.
+                    let win = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(600)).await;
+                        if !win.is_fullscreen().unwrap_or(false) {
+                            let _ = win.hide();
+                        }
+                    });
                 }
                 WindowCloseBehavior::HideWindow => {
                     let _ = handle.hide();

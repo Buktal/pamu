@@ -43,55 +43,27 @@ impl KeepAwakeTracker {
     }
 }
 
-/// Platform RAII sleep-prevention guard; automatically releases on drop or explicit `set_active(false)`.
+/// Cross-platform RAII sleep-prevention guard backed by `keepawake` (Windows `PowerCreateRequest`,
+/// macOS `IOPMAssertion`, Linux D-Bus inhibit); releases cleanly across threads and on drop.
 #[derive(Default)]
 struct OsSleepGuard {
-    active: bool,
-    #[cfg(target_os = "macos")]
-    child: Option<std::process::Child>,
+    handle: Option<keepawake::KeepAwake>,
 }
 
 impl OsSleepGuard {
+    /// Acquires or releases the OS idle-sleep assertion matching `next`.
     fn set_active(&mut self, next: bool) {
-        if self.active == next {
-            return;
+        if next && self.handle.is_none() {
+            self.handle = keepawake::Builder::default()
+                .idle(true)
+                .reason("Pamu agent turn in progress")
+                .app_name("Pamu")
+                .app_reverse_domain("dev.pamu.desktop")
+                .create()
+                .ok();
+        } else if !next {
+            self.handle = None;
         }
-        self.active = next;
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::System::Power::{
-                ES_CONTINUOUS, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
-            };
-            let flags = if next {
-                ES_CONTINUOUS | ES_SYSTEM_REQUIRED
-            } else {
-                ES_CONTINUOUS
-            };
-            // SAFETY: Win32 thread execution state API takes a plain bitmask and has no pointer preconditions.
-            unsafe {
-                SetThreadExecutionState(flags);
-            }
-        }
-        #[cfg(target_os = "macos")]
-        {
-            if next {
-                let pid = std::process::id().to_string();
-                let mut cmd = pamu_adapter_support::process::std_command(std::path::Path::new(
-                    "/usr/bin/caffeinate",
-                ));
-                cmd.args(["-i", "-w", &pid]);
-                self.child = cmd.spawn().ok();
-            } else if let Some(mut child) = self.child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
-        }
-    }
-}
-
-impl Drop for OsSleepGuard {
-    fn drop(&mut self) {
-        self.set_active(false);
     }
 }
 

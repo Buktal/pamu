@@ -29,6 +29,7 @@ pamu-agent-runtime = { path = "../../../core/runtime" }
 pamu-provider-api = { path = "../../../core/provider-api" }
 chacha20poly1305 = { workspace = true }
 dunce = { workspace = true }
+keepawake = "0.6.1"
 keyring = { workspace = true }
 log = { workspace = true, features = ["kv", "std"] }
 reqwest = { workspace = true }
@@ -46,7 +47,7 @@ uuid = { workspace = true, features = ["serde"] }
 zeroize = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_Power"] }
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }

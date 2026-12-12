@@ -24,14 +24,9 @@ use crate::{
 };
 
 /// Returns the current persisted desktop shell settings to the main WebView.
-/// Falls back to defaults in Startup Recovery Mode when `SettingsStore` is not mounted.
 #[tauri::command]
 pub fn shell_get_settings(main: MainWindow) -> HostResult<DesktopSettings> {
-    Ok(main
-        .app_handle()
-        .try_state::<Arc<SettingsStore>>()
-        .map(|store| store.current())
-        .unwrap_or_default())
+    Ok(main.app_handle().state::<Arc<SettingsStore>>().current())
 }
 
 /// Persists a settings patch atomically and updates native window theme, zoom, and outbound proxy immediately.
