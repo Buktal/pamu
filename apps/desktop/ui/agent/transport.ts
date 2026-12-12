@@ -186,6 +186,12 @@ export interface AgentTransport {
   listWorkspaces(): Promise<Workspace[]>;
   registerWorkspace(path: string): Promise<Workspace>;
   relocateWorkspace(workspaceId: string, path: string): Promise<Workspace>;
+  updateWorkspaceDefaults(params: {
+    workspaceId: string;
+    defaultInstanceId: string | null;
+    defaultModelId: string | null;
+    defaultPermissionMode: PermissionMode | null;
+  }): Promise<Workspace>;
   removeWorkspace(workspaceId: string): Promise<void>;
   searchWorkspaceFiles(params: {
     workspaceId: string;

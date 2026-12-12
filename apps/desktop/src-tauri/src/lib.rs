@@ -154,6 +154,7 @@ pub fn run() {
             commands::runtime::workspaces::agent_workspaces,
             commands::runtime::workspaces::agent_register_workspace,
             commands::runtime::workspaces::agent_relocate_workspace,
+            commands::runtime::workspaces::agent_update_workspace_defaults,
             commands::runtime::workspaces::agent_remove_workspace,
             // Runtime: threads
             commands::runtime::threads::agent_threads,

@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
-use pamu_agent_runtime::{AgentRuntime, model::Workspace};
+use pamu_agent_runtime::{
+    AgentRuntime,
+    model::{PermissionMode, Workspace},
+};
 use tauri::State;
 use uuid::Uuid;
 
@@ -40,6 +43,27 @@ pub async fn agent_relocate_workspace(
 ) -> HostResult<Workspace> {
     runtime
         .relocate_workspace(workspace_id, path)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Updates persisted workspace-scoped default instance, model, and permission mode presets.
+#[tauri::command]
+pub async fn agent_update_workspace_defaults(
+    _main: MainWindow,
+    runtime: State<'_, AgentRuntime>,
+    workspace_id: Uuid,
+    default_instance_id: Option<String>,
+    default_model_id: Option<String>,
+    default_permission_mode: Option<PermissionMode>,
+) -> HostResult<Workspace> {
+    runtime
+        .update_workspace_defaults(
+            workspace_id,
+            default_instance_id,
+            default_model_id,
+            default_permission_mode,
+        )
         .await
         .map_err(HostCommandError::from)
 }

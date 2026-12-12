@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     RuntimeCoreError, RuntimeError, diagnostics,
-    model::{ProviderAuthStatus, ProviderSettings, ProviderStatus, Workspace},
+    model::{PermissionMode, ProviderAuthStatus, ProviderSettings, ProviderStatus, Workspace},
     storage::StoredWorkspace,
     support::now_epoch_millis,
     workspace::{canonicalize_local_workspace, inspect_workspace},
@@ -151,6 +151,37 @@ impl AgentRuntime {
             .inner
             .store
             .write(move |store| store.relocate_workspace(workspace_id, &canonical, now_ms))
+            .await?;
+        Ok(hydrate_workspace(stored))
+    }
+
+    /// Persists workspace-scoped default provider instance, model, and permission mode presets.
+    pub async fn update_workspace_defaults(
+        &self,
+        workspace_id: Uuid,
+        default_instance_id: Option<String>,
+        default_model_id: Option<String>,
+        default_permission_mode: Option<PermissionMode>,
+    ) -> Result<Workspace, RuntimeError> {
+        let normalized_instance = default_instance_id.and_then(|value| {
+            let trimmed = value.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+        let normalized_model = default_model_id.and_then(|value| {
+            let trimmed = value.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+        let stored = self
+            .inner
+            .store
+            .write(move |store| {
+                store.update_workspace_defaults(
+                    workspace_id,
+                    normalized_instance.as_deref(),
+                    normalized_model.as_deref(),
+                    default_permission_mode,
+                )
+            })
             .await?;
         Ok(hydrate_workspace(stored))
     }

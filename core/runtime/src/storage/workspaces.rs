@@ -54,7 +54,6 @@ impl Store {
     }
 
     /// Updates persisted default instance/model/permission presets on `workspace_id`.
-    #[allow(dead_code)]
     pub fn update_workspace_defaults(
         &mut self,
         workspace_id: Uuid,

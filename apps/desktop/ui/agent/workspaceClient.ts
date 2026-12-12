@@ -57,6 +57,17 @@ export const relocateWorkspace = bindCommand(
     invokeCommand<Workspace>("agent_relocate_workspace", { workspaceId, path }),
 );
 
+export const updateWorkspaceDefaults = bindCommand(
+  "updateWorkspaceDefaults",
+  (params) =>
+    invokeCommand<Workspace>("agent_update_workspace_defaults", {
+      workspaceId: params.workspaceId,
+      defaultInstanceId: params.defaultInstanceId,
+      defaultModelId: params.defaultModelId,
+      defaultPermissionMode: params.defaultPermissionMode,
+    }),
+);
+
 export const removeWorkspace = bindCommand(
   "removeWorkspace",
   async (workspaceId) => {

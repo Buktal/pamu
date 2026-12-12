@@ -5,9 +5,11 @@
  */
 
 import type { PermissionMode, ProviderSettings } from "@pamu/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUp } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { updateWorkspaceDefaults } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
 import { BrandWatermark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
@@ -38,6 +40,7 @@ import {
   useActiveWorkspace,
   useWorkspaceCommandBusy,
   useWorkspacesQuery,
+  WORKSPACES_QUERY_KEY,
 } from "@/features/workspace";
 import {
   useHomeWorktreeState,
@@ -65,6 +68,7 @@ function greetingKeyForHour(hour: number): TranslationKey {
 // Primary workspace home stage hosting the greeting, layered composer, and quick starter pills.
 export function HomeView() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const setActiveView = useNavigationStore((state) => state.setActiveView);
   const selectWorkspace = useNavigationStore((state) => state.selectWorkspace);
   const settings = useSettingsStore((state) => state.settings);
@@ -141,17 +145,76 @@ export function HomeView() {
     settings,
     activeInstanceId,
   );
+  const workspaceMatchesInstance =
+    !activeWorkspace?.defaultInstanceId ||
+    activeWorkspace.defaultInstanceId === activeInstanceId;
   const selectedPermissionMode =
-    permissionOverrides[activeInstanceId] ?? seedDefaults.permissionMode;
+    permissionOverrides[activeInstanceId] ??
+    activeWorkspace?.defaultPermissionMode ??
+    seedDefaults.permissionMode;
   const executionOverride = executionOverrides[activeInstanceId];
   const selectedModelId =
     executionOverride !== undefined
       ? executionOverride.modelId
-      : seedDefaults.modelId;
+      : workspaceMatchesInstance && activeWorkspace?.defaultModelId
+        ? activeWorkspace.defaultModelId
+        : seedDefaults.modelId;
   const selectedReasoningEffort =
     executionOverride !== undefined
       ? executionOverride.reasoningEffort
       : seedDefaults.reasoningEffort;
+
+  // Auto-applies workspace's persisted default provider instance once when switching workspaces.
+  const appliedWorkspacePresetRef = useRef<string | null>(null);
+  useEffect(() => {
+    const wsId = activeWorkspace?.id ?? null;
+    if (!wsId || appliedWorkspacePresetRef.current === wsId) return;
+    appliedWorkspacePresetRef.current = wsId;
+    const presetInstanceId = activeWorkspace?.defaultInstanceId;
+    if (
+      presetInstanceId &&
+      presetInstanceId !== activeInstanceId &&
+      enabledInstances.some((entry) => entry.instance.id === presetInstanceId)
+    ) {
+      void selectDefaultInstance(presetInstanceId);
+    }
+  }, [
+    activeInstanceId,
+    activeWorkspace?.defaultInstanceId,
+    activeWorkspace?.id,
+    enabledInstances,
+    selectDefaultInstance,
+  ]);
+
+  // Persists workspace-scoped default instance/model/permission presets back to SQLite.
+  const persistWorkspacePreset = useCallback(
+    (patch: {
+      instanceId?: string;
+      modelId?: string | null;
+      permissionMode?: PermissionMode;
+    }) => {
+      if (!activeWorkspace || !hostActionsAvailable) return;
+      void updateWorkspaceDefaults({
+        workspaceId: activeWorkspace.id,
+        defaultInstanceId: patch.instanceId ?? activeInstanceId,
+        defaultModelId:
+          patch.modelId !== undefined ? patch.modelId : selectedModelId,
+        defaultPermissionMode: patch.permissionMode ?? selectedPermissionMode,
+      })
+        .then(() =>
+          queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
+        )
+        .catch(() => {});
+    },
+    [
+      activeInstanceId,
+      activeWorkspace,
+      hostActionsAvailable,
+      queryClient,
+      selectedModelId,
+      selectedPermissionMode,
+    ],
+  );
 
   const activeProviderSettings = useMemo<ProviderSettings>(
     () => buildInstanceProviderSettings(activeInstance.instance),
@@ -337,12 +400,14 @@ export function HomeView() {
                 ...prev,
                 [activeInstanceId]: nextMode,
               }));
+              persistWorkspacePreset({ permissionMode: nextMode });
             }}
             onExecutionSettingsChange={(next) => {
               setExecutionOverrides((prev) => ({
                 ...prev,
                 [activeInstanceId]: next,
               }));
+              persistWorkspacePreset({ modelId: next.modelId });
             }}
             onOpenProviderSettings={() =>
               openProviderSettings(activeInstanceId)
@@ -364,7 +429,10 @@ export function HomeView() {
                 activeInstance={activeInstance}
                 activeLabel={activeShortName}
                 showActiveAccentDot={switcherDisplay.showAccentDot}
-                onSelectInstance={(id) => void selectDefaultInstance(id)}
+                onSelectInstance={(id) => {
+                  void selectDefaultInstance(id);
+                  persistWorkspacePreset({ instanceId: id, modelId: null });
+                }}
                 onManageProviders={openProviderSettings}
               />
             }
