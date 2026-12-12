@@ -9,7 +9,7 @@ Pamu 的 Provider 接入体系分为两类，所有运行时路由均以**Provid
   - **专属 ACP Flavor（1 家）**：Google Antigravity（`agy`）复用共享 ACP 通信底座，封装独立 Flavor 处理零重复解包探活、全平台路径发现、每实例独立 profile 目录隔离与凭据清洗、4 种认证方式与应用内登录/登出流、模型目录、权限模式映射，并通过 ACP 表单交互扩展补齐问答能力（`question`）与按需额度读取。
 - **共享底座与一等端点预设**：
   - 跨适配器抽取统一底座，收口 `PATH` 发现、语义化版本比较、时间解析与统一的思考深度（`reasoning_effort` / `thinking`）语义映射；
-  - 在实例配置模型（`ProviderDriverConfig`）引入一等 API Key、自定义 Base URL 与端点路由预设字段，替代手工拼接裸环境变量。
+  - 在 Provider 实例配置界面提供一等 API Key、自定义 Base URL 与端点路由预设控件，并统一映射到实例加密 `env_vars` / `InstanceSecretStore` 凭据引用模型（单一事实源，避免手工拼接裸环境变量与双份凭据漂移）。
 - **通用 ACP 轨道（1 个入口）**：
   - 不在代码内维护固定厂商静态声明表，而是提供单一通用 ACP Provider（无默认实例），用户按需创建任意多个实例；
   - 每个实例支持两种来源：**本地自定义命令**（`local`，指定可执行文件与字面参数数组）和**官方 ACP Registry**（`registry`，从官方清单校验发现、优先复用用户系统环境 CLI，并按原渠道命令引导安装）；
