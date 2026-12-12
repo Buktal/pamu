@@ -452,3 +452,80 @@ fn mutation_failure(
         summary,
     }
 }
+
+impl super::service::GitService {
+    /// Executes a branch mutation under the repo write lease and syncs worktree branch state on change.
+    async fn run_branch_write<F>(
+        &self,
+        target: crate::workspace::ExecutionRoot,
+        kind: crate::model::LocalGitWriteKind,
+        branch_name: String,
+        task_label: &'static str,
+        operation: F,
+    ) -> Result<GitBranchMutationResult, RuntimeError>
+    where
+        F: FnOnce(&GitCli, Uuid, &Path) -> Result<GitBranchMutationResult, RuntimeError>
+            + Send
+            + 'static,
+    {
+        let wt_path = target.worktree_path.clone();
+        let result = self
+            .run_write(
+                target,
+                kind,
+                Some(branch_name),
+                task_label,
+                move |cli, root| operation(&cli, root.workspace_id, &root.execution_path),
+            )
+            .await?;
+        if result.ok
+            && result.did_change
+            && let Some(wt) = wt_path
+            && result.branch_name.is_some()
+        {
+            self.notify_worktree_branch_sync(
+                std::path::PathBuf::from(wt),
+                result.branch_name.clone(),
+            )
+            .await;
+        }
+        Ok(result)
+    }
+
+    /// Switches branches in `target`, serialized per physical repository and guarded by a transient write lease.
+    pub async fn switch_branch(
+        &self,
+        target: crate::workspace::ExecutionRoot,
+        branch_name: String,
+    ) -> Result<GitBranchMutationResult, RuntimeError> {
+        let name_for_op = branch_name.clone();
+        self.run_branch_write(
+            target,
+            crate::model::LocalGitWriteKind::SwitchBranch,
+            branch_name,
+            "git switch branch task failed",
+            move |cli, id, root| switch_workspace_branch(cli, id, root, &name_for_op),
+        )
+        .await
+    }
+
+    /// Creates and switches to a local branch in `target`, serialized per repo and guarded by a transient write lease.
+    pub async fn create_branch(
+        &self,
+        target: crate::workspace::ExecutionRoot,
+        branch_name: String,
+        start_point: Option<String>,
+    ) -> Result<GitBranchMutationResult, RuntimeError> {
+        let name_for_op = branch_name.clone();
+        self.run_branch_write(
+            target,
+            crate::model::LocalGitWriteKind::CreateBranch,
+            branch_name,
+            "git create branch task failed",
+            move |cli, id, root| {
+                create_workspace_branch(cli, id, root, &name_for_op, start_point.as_deref())
+            },
+        )
+        .await
+    }
+}

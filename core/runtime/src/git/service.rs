@@ -35,9 +35,8 @@ use super::{
     remote_push::{self, GitPushBounds, PushInvalidationTargets},
     status,
     types::{
-        GitBranchListResult, GitBranchMutationResult, GitChangedEvent, GitCommitRequest,
-        GitCommitResult, GitDiffResult, GitDiffScope, GitStatusSnapshot, GitStatusSummary,
-        GitUnavailableReason,
+        GitBranchListResult, GitChangedEvent, GitCommitRequest, GitCommitResult, GitDiffResult,
+        GitDiffScope, GitStatusSnapshot, GitStatusSummary, GitUnavailableReason,
     },
     watcher::GitMetadataWatcher,
 };
@@ -365,9 +364,12 @@ impl GitService {
         target: ExecutionRoot,
         paths: Vec<String>,
     ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(target, LocalGitWriteKind::Stage, "git stage task failed", move |cli, id, root| {
-            commit::stage_workspace_files(cli, id, root, &paths)
-        })
+        self.run_status_write(
+            target,
+            LocalGitWriteKind::Stage,
+            "git stage task failed",
+            move |cli, id, root| commit::stage_workspace_files(cli, id, root, &paths),
+        )
         .await
     }
 
@@ -377,9 +379,12 @@ impl GitService {
         target: ExecutionRoot,
         paths: Vec<String>,
     ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(target, LocalGitWriteKind::Unstage, "git unstage task failed", move |cli, id, root| {
-            commit::unstage_workspace_files(cli, id, root, &paths)
-        })
+        self.run_status_write(
+            target,
+            LocalGitWriteKind::Unstage,
+            "git unstage task failed",
+            move |cli, id, root| commit::unstage_workspace_files(cli, id, root, &paths),
+        )
         .await
     }
 
@@ -389,9 +394,12 @@ impl GitService {
         target: ExecutionRoot,
         paths: Vec<String>,
     ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(target, LocalGitWriteKind::Discard, "git discard task failed", move |cli, id, root| {
-            commit::discard_workspace_files(cli, id, root, &paths)
-        })
+        self.run_status_write(
+            target,
+            LocalGitWriteKind::Discard,
+            "git discard task failed",
+            move |cli, id, root| commit::discard_workspace_files(cli, id, root, &paths),
+        )
         .await
     }
 
@@ -402,17 +410,34 @@ impl GitService {
         message: Option<String>,
         include_untracked: bool,
     ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(target, LocalGitWriteKind::Stash, "git stash push task failed", move |cli, id, root| {
-            commit::stash_push_workspace_changes(cli, id, root, message.as_deref(), include_untracked)
-        })
+        self.run_status_write(
+            target,
+            LocalGitWriteKind::Stash,
+            "git stash push task failed",
+            move |cli, id, root| {
+                commit::stash_push_workspace_changes(
+                    cli,
+                    id,
+                    root,
+                    message.as_deref(),
+                    include_untracked,
+                )
+            },
+        )
         .await
     }
 
     /// Pops the latest Git stash entry onto `target`.
-    pub async fn stash_pop(&self, target: ExecutionRoot) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(target, LocalGitWriteKind::Stash, "git stash pop task failed", |cli, id, root| {
-            commit::stash_pop_workspace_changes(cli, id, root)
-        })
+    pub async fn stash_pop(
+        &self,
+        target: ExecutionRoot,
+    ) -> Result<GitStatusSnapshot, RuntimeError> {
+        self.run_status_write(
+            target,
+            LocalGitWriteKind::Stash,
+            "git stash pop task failed",
+            commit::stash_pop_workspace_changes,
+        )
         .await
     }
 
@@ -421,9 +446,12 @@ impl GitService {
         &self,
         target: ExecutionRoot,
     ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(target, LocalGitWriteKind::Fetch, "git fetch task failed", |cli, id, root| {
-            commit::fetch_workspace_remote(cli, id, root)
-        })
+        self.run_status_write(
+            target,
+            LocalGitWriteKind::Fetch,
+            "git fetch task failed",
+            commit::fetch_workspace_remote,
+        )
         .await
     }
 
@@ -432,9 +460,12 @@ impl GitService {
         &self,
         target: ExecutionRoot,
     ) -> Result<GitStatusSnapshot, RuntimeError> {
-        self.run_status_write(target, LocalGitWriteKind::Pull, "git pull task failed", |cli, id, root| {
-            commit::pull_workspace_remote(cli, id, root)
-        })
+        self.run_status_write(
+            target,
+            LocalGitWriteKind::Pull,
+            "git pull task failed",
+            commit::pull_workspace_remote,
+        )
         .await
     }
 
@@ -458,78 +489,6 @@ impl GitService {
             },
         )
         .await
-    }
-
-    /// Switches branches in `target`, serialized per physical repository and guarded by a transient write lease.
-    pub async fn switch_branch(
-        &self,
-        target: ExecutionRoot,
-        branch_name: String,
-    ) -> Result<GitBranchMutationResult, RuntimeError> {
-        let wt_path = target.worktree_path.clone();
-        let detail = Some(branch_name.clone());
-        let result = self
-            .run_write(
-                target,
-                LocalGitWriteKind::SwitchBranch,
-                detail,
-                "git switch branch task failed",
-                move |cli, root| {
-                    branch::switch_workspace_branch(
-                        &cli,
-                        root.workspace_id,
-                        &root.execution_path,
-                        &branch_name,
-                    )
-                },
-            )
-            .await?;
-        if result.ok
-            && result.did_change
-            && let Some(wt) = wt_path
-            && result.branch_name.is_some()
-        {
-            self.notify_worktree_branch_sync(PathBuf::from(wt), result.branch_name.clone())
-                .await;
-        }
-        Ok(result)
-    }
-
-    /// Creates and switches to a local branch in `target`, serialized per repo and guarded by a transient write lease.
-    pub async fn create_branch(
-        &self,
-        target: ExecutionRoot,
-        branch_name: String,
-        start_point: Option<String>,
-    ) -> Result<GitBranchMutationResult, RuntimeError> {
-        let wt_path = target.worktree_path.clone();
-        let detail = Some(branch_name.clone());
-        let result = self
-            .run_write(
-                target,
-                LocalGitWriteKind::CreateBranch,
-                detail,
-                "git create branch task failed",
-                move |cli, root| {
-                    branch::create_workspace_branch(
-                        &cli,
-                        root.workspace_id,
-                        &root.execution_path,
-                        &branch_name,
-                        start_point.as_deref(),
-                    )
-                },
-            )
-            .await?;
-        if result.ok
-            && result.did_change
-            && let Some(wt) = wt_path
-            && result.branch_name.is_some()
-        {
-            self.notify_worktree_branch_sync(PathBuf::from(wt), result.branch_name.clone())
-                .await;
-        }
-        Ok(result)
     }
 
     /// Previews target remote, branch mapping, default-branch warning, redacted remote URL,
@@ -665,7 +624,11 @@ impl GitService {
     }
 
     /// Invokes the optional worktree branch sync hook without holding any lock across `.await`.
-    async fn notify_worktree_branch_sync(&self, worktree_path: PathBuf, branch: Option<String>) {
+    pub(super) async fn notify_worktree_branch_sync(
+        &self,
+        worktree_path: PathBuf,
+        branch: Option<String>,
+    ) {
         let hook = self
             .inner
             .branch_sync_hook
@@ -722,7 +685,7 @@ impl GitService {
 
     /// Executes a mutating Git operation under both the per-repo write mutex and a transient external write lease,
     /// registering an auto-cleaning exit-barrier blocker for the full duration of the write.
-    async fn run_write<T, F>(
+    pub(super) async fn run_write<T, F>(
         &self,
         target: ExecutionRoot,
         kind: LocalGitWriteKind,
