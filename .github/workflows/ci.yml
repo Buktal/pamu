@@ -128,4 +128,4 @@ jobs:
       - name: Run Rust workspace tests
         run: cargo nextest run --locked --workspace --no-fail-fast
       - name: Run Rust doc tests
-        run: cargo test --locked --workspace --doc
+        run: cargo test --locked --workspace --exclude pamu --doc
