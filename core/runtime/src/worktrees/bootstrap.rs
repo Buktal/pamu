@@ -160,10 +160,7 @@ pub(crate) fn discover_worktree_setup_command(source_repo_root: &Path) -> Option
     let raw = fs::read_to_string(&config_path).ok()?;
     let parsed: WorktreeSetupConfig = serde_json::from_str(&raw).ok()?;
     let command = parsed.setup_command?.trim().to_string();
-    if command.is_empty()
-        || command.len() > MAX_SETUP_COMMAND_CHARS
-        || command.contains('\0')
-    {
+    if command.is_empty() || command.len() > MAX_SETUP_COMMAND_CHARS || command.contains('\0') {
         return None;
     }
     Some(command)

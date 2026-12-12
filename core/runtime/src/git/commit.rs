@@ -542,7 +542,10 @@ pub(crate) fn discard_workspace_files(
         untracked_args.extend(repo_paths.iter().cloned());
         let untracked_out = cli.run_owned(&repo.repo_root, &untracked_args, &[])?;
         if !untracked_out.succeeded() {
-            return Err(map_git_command_error("git ls-files --others", &untracked_out));
+            return Err(map_git_command_error(
+                "git ls-files --others",
+                &untracked_out,
+            ));
         }
         let untracked_set: HashSet<String> = untracked_out
             .stdout_lossy()

@@ -1770,7 +1770,11 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("bootstrap-repo");
     init_git_repo(&repo);
-    fs::write(repo.join(".gitignore"), ".env\n.env.local\nconfig/local.json\n").unwrap();
+    fs::write(
+        repo.join(".gitignore"),
+        ".env\n.env.local\nconfig/local.json\n",
+    )
+    .unwrap();
     fs::write(
         repo.join(".worktreeinclude"),
         "# Local env files\n.env*\nconfig/local.json\n",
@@ -1782,7 +1786,15 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
         r#"{"setupCommand":"bun install --frozen-lockfile"}"#,
     )
     .unwrap();
-    run_git(&repo, &["add", ".gitignore", ".worktreeinclude", ".pamu/worktree-setup.json"]);
+    run_git(
+        &repo,
+        &[
+            "add",
+            ".gitignore",
+            ".worktreeinclude",
+            ".pamu/worktree-setup.json",
+        ],
+    );
     run_git(&repo, &["commit", "-m", "add worktree bootstrap config"]);
 
     // Write gitignored local secrets/config in the main repo root.

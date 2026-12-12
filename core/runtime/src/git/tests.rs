@@ -1330,7 +1330,10 @@ mod remote_push_tests {
             .await
             .unwrap();
         assert!(after_discard.unstaged.is_empty());
-        assert_eq!(fs::read_to_string(&tracked).unwrap().trim(), original.trim());
+        assert_eq!(
+            fs::read_to_string(&tracked).unwrap().trim(),
+            original.trim()
+        );
         assert!(!work.join("scratch.tmp").exists());
 
         // Now stash tracked + untracked changes and pop them back.
@@ -1343,13 +1346,19 @@ mod remote_push_tests {
             .await
             .unwrap();
         assert!(after_stash.unstaged.is_empty());
-        assert_eq!(fs::read_to_string(&tracked).unwrap().trim(), original.trim());
+        assert_eq!(
+            fs::read_to_string(&tracked).unwrap().trim(),
+            original.trim()
+        );
         assert!(!work.join("wip.txt").exists());
 
         let after_pop = services.git.stash_pop(exec_root).await.unwrap();
         assert!(!after_pop.unstaged.is_empty());
         assert_eq!(fs::read_to_string(&tracked).unwrap().trim(), "stashed edit");
-        assert_eq!(fs::read_to_string(work.join("wip.txt")).unwrap().trim(), "wip");
+        assert_eq!(
+            fs::read_to_string(work.join("wip.txt")).unwrap().trim(),
+            "wip"
+        );
     }
 
     /// Verifies `fetch_remote` updates behind counts and `pull_remote` fast-forwards new commits from origin.
@@ -1359,11 +1368,7 @@ mod remote_push_tests {
         let peer = root.path().join("peer");
         run_git(
             root.path(),
-            &[
-                "clone",
-                bare.to_str().unwrap(),
-                peer.to_str().unwrap(),
-            ],
+            &["clone", bare.to_str().unwrap(), peer.to_str().unwrap()],
         );
         run_git(&peer, &["config", "user.name", "Peer"]);
         run_git(&peer, &["config", "user.email", "peer@example.com"]);
@@ -1382,7 +1387,9 @@ mod remote_push_tests {
         let pulled = services.git.pull_remote(exec_root).await.unwrap();
         assert_eq!(pulled.summary.behind_count, 0);
         assert_eq!(
-            fs::read_to_string(work.join("upstream.txt")).unwrap().trim(),
+            fs::read_to_string(work.join("upstream.txt"))
+                .unwrap()
+                .trim(),
             "from peer"
         );
     }
