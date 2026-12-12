@@ -1,23 +1,18 @@
 //! Tauri IPC command handlers for integrated terminal sessions: lifecycle creation/listing/stop/
-//! restart/clear/close, input writing, PTY resizing, credit-gated streaming, and exact hub detach.
-//! Owns terminal stream backpressure accounting (`TerminalAckCredit`) and `TerminalSubscriptions`.
+//! restart/clear/close, input writing, PTY resizing, bounded event streaming, and exact hub detach.
 
 use std::{
     collections::{HashMap, hash_map::Entry},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, Mutex},
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalManager,
-    TerminalSubscription,
+    CommandFailureCode, TerminalManager, TerminalSubscription,
     diagnostics::stage,
     terminal::{CreateTerminalInput, TerminalSessionInfo, TerminalSnapshot, TerminalStreamEvent},
 };
 use tauri::{State, ipc::Channel};
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use super::{
@@ -26,93 +21,27 @@ use super::{
 };
 use crate::host_store::settings::SettingsStore;
 
-/// Tracks unacknowledged output bytes in flight over one Tauri terminal IPC channel.
-/// Pauses forwarding `Output` frames once unacked bytes hit `TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES`
-/// so a stalled WebView triggers Rust's 256 KiB `SubscriberHub` backpressure resync.
-#[derive(Default)]
-pub(crate) struct TerminalAckCredit {
-    unacked_bytes: AtomicUsize,
-    notify: Notify,
-}
-
-impl TerminalAckCredit {
-    /// Adds newly forwarded output byte count to the in-flight unacked window.
-    pub(crate) fn record_sent(&self, bytes: usize) -> usize {
-        self.unacked_bytes.fetch_add(bytes, Ordering::AcqRel) + bytes
-    }
-
-    /// Credits acknowledged output bytes consumed by the renderer and wakes a paused forwarder.
-    pub(crate) fn ack(&self, acked_bytes: usize) {
-        if acked_bytes == 0 {
-            return;
-        }
-        let mut current = self.unacked_bytes.load(Ordering::Acquire);
-        loop {
-            let next = current.saturating_sub(acked_bytes);
-            match self.unacked_bytes.compare_exchange_weak(
-                current,
-                next,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => break,
-                Err(actual) => current = actual,
-            }
-        }
-        self.notify.notify_waiters();
-    }
-
-    /// Resets unacked accounting to zero (used after forwarding a `ResyncRequired` control frame).
-    pub(crate) fn reset(&self) {
-        self.unacked_bytes.store(0, Ordering::Release);
-        self.notify.notify_waiters();
-    }
-
-    /// Returns the current count of unacknowledged output bytes in flight.
-    pub(crate) fn unacked(&self) -> usize {
-        self.unacked_bytes.load(Ordering::Acquire)
-    }
-
-    /// Reports whether output forwarding must pause until the renderer acknowledges prior chunks.
-    pub(crate) fn is_paused(&self, limit: usize) -> bool {
-        self.unacked() >= limit
-    }
-
-    /// Waits asynchronously until `unacked_bytes` drops strictly below `limit`.
-    pub(crate) async fn wait_below_limit(&self, limit: usize) {
-        loop {
-            let notified = self.notify.notified();
-            if self.unacked() < limit {
-                return;
-            }
-            notified.await;
-        }
-    }
-}
-
-/// Metadata linking one client terminal `subscription_id` to its cancel handle, `SubscriberHub` ID, and ack credit.
+/// Metadata linking one client terminal `subscription_id` to its cancel handle and `SubscriberHub` ID.
 struct TerminalStreamEntry {
     cancel: oneshot::Sender<()>,
     terminal_id: Uuid,
     hub_subscription_id: Uuid,
-    credit: Arc<TerminalAckCredit>,
 }
 
-/// Managed registry owning active terminal IPC stream cancellations, hub ID mappings, and ack credit windows.
+/// Managed registry owning active terminal IPC stream cancellations and hub ID mappings.
 #[derive(Clone, Default)]
 pub struct TerminalSubscriptions {
     entries: Arc<Mutex<HashMap<Uuid, TerminalStreamEntry>>>,
 }
 
 impl TerminalSubscriptions {
-    /// Registers a terminal stream cancellation alongside its real `SubscriberHub` ID and ack credit.
+    /// Registers a terminal stream cancellation alongside its real `SubscriberHub` ID.
     pub(super) fn insert(
         &self,
         subscription_id: Uuid,
         cancel: oneshot::Sender<()>,
         terminal_id: Uuid,
         hub_subscription_id: Uuid,
-        credit: Arc<TerminalAckCredit>,
     ) -> HostResult<()> {
         let mut entries = self
             .entries
@@ -125,7 +54,6 @@ impl TerminalSubscriptions {
             cancel,
             terminal_id,
             hub_subscription_id,
-            credit,
         });
         Ok(())
     }
@@ -144,18 +72,6 @@ impl TerminalSubscriptions {
             Ok(Some((item.terminal_id, item.hub_subscription_id)))
         } else {
             Ok(None)
-        }
-    }
-
-    /// Credits acknowledged renderer bytes to an active terminal subscription if still registered.
-    pub(super) fn ack(&self, subscription_id: Uuid, acked_bytes: usize) {
-        let credit = self
-            .entries
-            .lock()
-            .ok()
-            .and_then(|entries| entries.get(&subscription_id).map(|e| Arc::clone(&e.credit)));
-        if let Some(credit) = credit {
-            credit.ack(acked_bytes);
         }
     }
 
@@ -202,8 +118,8 @@ pub fn agent_terminal_list(
     Ok(terminals.list_for_execution_root(workspace_id, worktree_path.as_deref()))
 }
 
-/// Attaches a live credit-gated channel stream to `terminal_id`, delivering the initial snapshot first
-/// and forwarding bounded output, state-change, and backpressure resync frames without WebView flooding.
+/// Attaches a live channel stream to `terminal_id`, delivering the bounded initial tail snapshot first
+/// and forwarding live output, state-change, and backpressure resync frames.
 #[tauri::command]
 pub async fn agent_terminal_attach(
     _main: MainWindow,
@@ -218,17 +134,10 @@ pub async fn agent_terminal_attach(
         .map_err(HostCommandError::from)?;
     let hub_subscription_id = subscription.subscription_id;
     let snapshot = subscription.snapshot.clone();
-    let credit = Arc::new(TerminalAckCredit::default());
     let (cancel, cancelled) = oneshot::channel();
 
     // Register cancellation and real hub ID before sending the initial snapshot so duplicate IDs fail cleanly.
-    subscriptions.insert(
-        subscription_id,
-        cancel,
-        terminal_id,
-        hub_subscription_id,
-        Arc::clone(&credit),
-    )?;
+    subscriptions.insert(subscription_id, cancel, terminal_id, hub_subscription_id)?;
     if let Err(error) = events.send(TerminalStreamEvent::Snapshot {
         snapshot: snapshot.clone(),
     }) {
@@ -245,13 +154,9 @@ pub async fn agent_terminal_attach(
     let terminals_handle = terminals.inner().clone();
     let subscriptions_handle = subscriptions.inner().clone();
     tokio::spawn(async move {
-        forward_terminal_stream(
-            subscription,
-            cancelled,
-            credit,
-            TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES,
-            |frame| events.send(frame).map_err(|_| ()),
-        )
+        forward_terminal_stream(subscription, cancelled, |frame| {
+            events.send(frame).map_err(|_| ())
+        })
         .await;
         let _ = terminals_handle.detach(terminal_id, hub_subscription_id);
         subscriptions_handle.finish(subscription_id);
@@ -270,18 +175,6 @@ pub fn agent_terminal_detach(
     subscription_id: Uuid,
 ) -> HostResult<()> {
     detach_registered_terminal(&terminals, &subscriptions, terminal_id, subscription_id)
-}
-
-/// Acknowledges consumed output bytes from the WebView renderer to release IPC backpressure credit.
-#[tauri::command]
-pub fn agent_terminal_ack(
-    _main: MainWindow,
-    subscriptions: State<'_, TerminalSubscriptions>,
-    subscription_id: Uuid,
-    acked_bytes: usize,
-) -> HostResult<()> {
-    subscriptions.ack(subscription_id, acked_bytes);
-    Ok(())
 }
 
 /// Writes validated UTF-8 input (<= 64 KiB) to a running terminal session.
@@ -381,45 +274,23 @@ pub(super) fn detach_registered_terminal(
     Ok(())
 }
 
-/// Forwards terminal stream events into `send_frame` with credit-based output backpressure.
-/// Pauses popping `Output` chunks once `credit.unacked() >= max_unacked_bytes`, while still delivering
-/// urgent `ResyncRequired` and `Closed` control frames immediately without deadlocking.
+/// Forwards terminal stream events into `send_frame` until cancelled, closed, or channel send fails.
 pub(super) async fn forward_terminal_stream<F>(
     mut subscription: TerminalSubscription,
     mut cancelled: oneshot::Receiver<()>,
-    credit: Arc<TerminalAckCredit>,
-    max_unacked_bytes: usize,
     mut send_frame: F,
 ) where
     F: FnMut(TerminalStreamEvent) -> Result<(), ()>,
 {
     loop {
-        let next = if credit.is_paused(max_unacked_bytes) {
-            tokio::select! {
-                _ = &mut cancelled => break,
-                _ = credit.wait_below_limit(max_unacked_bytes) => continue,
-                event = subscription.recv_control_only() => event,
-            }
-        } else {
-            tokio::select! {
-                _ = &mut cancelled => break,
-                event = subscription.recv() => event,
-            }
+        let next = tokio::select! {
+            _ = &mut cancelled => break,
+            event = subscription.recv() => event,
         };
 
         let Some(frame) = next else {
             break;
         };
-
-        match &frame {
-            TerminalStreamEvent::Output { data, .. } => {
-                credit.record_sent(data.len());
-            }
-            TerminalStreamEvent::ResyncRequired { .. } => {
-                credit.reset();
-            }
-            _ => {}
-        }
 
         let is_closed = matches!(frame, TerminalStreamEvent::Closed { .. });
         if send_frame(frame).is_err() || is_closed {
@@ -434,7 +305,6 @@ crate::define_command_fragment!(
         agent_terminal_list,
         agent_terminal_attach,
         agent_terminal_detach,
-        agent_terminal_ack,
         agent_terminal_write,
         agent_terminal_resize,
         agent_terminal_stop,

@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::model::CONTRACTS_FILE;
 
-/// Maximum open terminal tabs permitted within a single workspace.
+/// Maximum simultaneously active (`starting` or `running`) PTY processes within a single execution root.
+/// Exited tabs do not count toward this active concurrency cap.
 /// Generated into the `constants.ts` contract consumed by the frontend.
 pub const MAX_TERMINALS_PER_WORKSPACE: usize = 4;
 
@@ -25,9 +26,22 @@ pub const TERMINAL_SCROLLBACK_MAX_LINES: usize = 10_000;
 /// Generated into the `constants.ts` contract consumed by the frontend.
 pub const TERMINAL_SCROLLBACK_MAX_BYTES: usize = 4 * 1024 * 1024;
 
+/// Maximum UTF-8 byte length (128 KiB) replayed in an attach or reconnect tail snapshot.
+/// Generated into the `constants.ts` contract consumed by the frontend.
+pub const TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES: usize = 128 * 1024;
+
 /// Maximum pending output bytes (256 KiB) queued for one slow subscriber before triggering snapshot resync.
 /// Generated into the `constants.ts` contract consumed by the frontend.
 pub const TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES: usize = 256 * 1024;
+
+/// High-watermark pending output bytes (128 KiB) at which the PTY reader throttles reads.
+pub const TERMINAL_BACKPRESSURE_HIGH_WATER_BYTES: usize = 128 * 1024;
+
+/// Low-watermark pending output bytes (32 KiB) at which PTY reader throttling releases.
+pub const TERMINAL_BACKPRESSURE_LOW_WATER_BYTES: usize = 32 * 1024;
+
+/// Bounded wait duration (milliseconds) per PTY reader backpressure pause so shutdown and overflow stay responsive.
+pub const TERMINAL_BACKPRESSURE_PAUSE_MAX_MS: u64 = 50;
 
 /// Maximum UTF-8 byte length (64 KiB) accepted by a single `TerminalManager::write` invocation.
 /// Generated into the `constants.ts` contract consumed by the frontend.
@@ -75,7 +89,11 @@ pub struct TerminalPolicy {
     pub max_global_active: usize,
     pub scrollback_max_lines: usize,
     pub scrollback_max_bytes: usize,
+    pub reconnect_snapshot_max_bytes: usize,
     pub subscriber_max_pending_bytes: usize,
+    pub backpressure_high_water_bytes: usize,
+    pub backpressure_low_water_bytes: usize,
+    pub backpressure_pause_max: Duration,
     pub max_write_bytes: usize,
     pub micro_batch_window: Duration,
     pub stop_grace_timeout: Duration,
@@ -89,7 +107,11 @@ impl Default for TerminalPolicy {
             max_global_active: MAX_ACTIVE_TERMINALS_GLOBAL,
             scrollback_max_lines: TERMINAL_SCROLLBACK_MAX_LINES,
             scrollback_max_bytes: TERMINAL_SCROLLBACK_MAX_BYTES,
+            reconnect_snapshot_max_bytes: TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES,
             subscriber_max_pending_bytes: TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES,
+            backpressure_high_water_bytes: TERMINAL_BACKPRESSURE_HIGH_WATER_BYTES,
+            backpressure_low_water_bytes: TERMINAL_BACKPRESSURE_LOW_WATER_BYTES,
+            backpressure_pause_max: Duration::from_millis(TERMINAL_BACKPRESSURE_PAUSE_MAX_MS),
             max_write_bytes: TERMINAL_MAX_WRITE_BYTES,
             micro_batch_window: Duration::from_millis(TERMINAL_MICRO_BATCH_WINDOW_MS),
             stop_grace_timeout: Duration::from_millis(TERMINAL_STOP_GRACE_MS),

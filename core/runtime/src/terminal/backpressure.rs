@@ -1,16 +1,98 @@
-//! Per-subscriber bounded delivery queue enforcing the 256 KiB pending output cap.
-//! Slow subscribers never block PTY reader threads or Agent conversation streams: overflowing
-//! subscribers drop stale backlog and receive a `ResyncRequired` event to re-attach from snapshot.
+//! Per-subscriber bounded delivery queue enforcing the 256 KiB pending output cap, paired with
+//! lightweight PTY reader high/low watermark backpressure so bursts throttle at the reader without
+//! blocking Agent conversation streams or requiring cross-IPC credit acks.
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
+    time::Duration,
 };
 
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::model::{TerminalSnapshot, TerminalStreamEvent};
+
+/// Shared high/low watermark state allowing the blocking PTY reader thread to throttle when any
+/// active subscriber accumulates pending output above `high_water_bytes`.
+#[derive(Clone)]
+pub(crate) struct ReaderBackpressure {
+    state: Arc<(Mutex<BackpressureState>, Condvar)>,
+    pause_max: Duration,
+}
+
+/// Guarded throttling and shutdown flags for `ReaderBackpressure`.
+struct BackpressureState {
+    throttled: bool,
+    closed: bool,
+}
+
+impl ReaderBackpressure {
+    /// Creates an unthrottled backpressure gate with a bounded per-wait ceiling of `pause_max`.
+    pub(crate) fn new(pause_max: Duration) -> Self {
+        Self {
+            state: Arc::new((
+                Mutex::new(BackpressureState {
+                    throttled: false,
+                    closed: false,
+                }),
+                Condvar::new(),
+            )),
+            pause_max,
+        }
+    }
+
+    /// Blocks the PTY reader thread up to `pause_max` while throttled, waking immediately when
+    /// pending bytes drop to or below the low watermark or shutdown begins.
+    pub(crate) fn wait_if_throttled(&self) {
+        let (lock, cv) = &*self.state;
+        let guard = lock.lock().expect("lock poisoned");
+        if !guard.throttled || guard.closed || self.pause_max.is_zero() {
+            return;
+        }
+        let _ = cv
+            .wait_timeout(guard, self.pause_max)
+            .expect("lock poisoned");
+    }
+
+    /// Returns whether the backpressure gate is currently throttling PTY reads.
+    #[cfg(test)]
+    pub(crate) fn is_throttled(&self) -> bool {
+        let (lock, _) = &*self.state;
+        let guard = lock.lock().expect("lock poisoned");
+        guard.throttled && !guard.closed
+    }
+
+    /// Updates throttling state using hysteresis (`high_water` to enter, `low_water` to leave).
+    fn update_watermarks(&self, max_active_pending: usize, high_water: usize, low_water: usize) {
+        let (lock, cv) = &*self.state;
+        let mut guard = lock.lock().expect("lock poisoned");
+        if guard.closed {
+            return;
+        }
+        if !guard.throttled && max_active_pending >= high_water {
+            guard.throttled = true;
+        } else if guard.throttled && max_active_pending <= low_water {
+            guard.throttled = false;
+            cv.notify_all();
+        }
+    }
+
+    /// Wakes any reader threads waiting on backpressure (used when stopping one PTY generation).
+    pub(crate) fn wake_waiters(&self) {
+        let (_, cv) = &*self.state;
+        cv.notify_all();
+    }
+
+    /// Permanently releases throttling so a closing session drains without delay.
+    pub(crate) fn wake_for_shutdown(&self) {
+        let (lock, cv) = &*self.state;
+        let mut guard = lock.lock().expect("lock poisoned");
+        guard.throttled = false;
+        guard.closed = true;
+        cv.notify_all();
+    }
+}
 
 /// Internal per-subscriber queue bounded by `max_pending_bytes` for output frames.
 struct SubscriberQueue {
@@ -63,8 +145,6 @@ impl SubscriberQueue {
                 }
                 if self.pending_bytes.saturating_add(chunk_bytes) > self.max_pending_bytes {
                     let dropped_bytes = self.pending_bytes.saturating_add(chunk_bytes);
-                    // Preserve any tiny non-output lifecycle frames already queued? Clear stale output backlog
-                    // so the subscriber immediately observes `ResyncRequired` and re-attaches from snapshot.
                     self.pending.clear();
                     self.pending_bytes = 0;
                     self.resync_pending = true;
@@ -112,36 +192,48 @@ impl SubscriberQueue {
         Some(event)
     }
 
-    /// Pops the first `ResyncRequired` or `Closed` control frame without draining queued `Output` frames.
-    fn pop_control(&mut self) -> Option<TerminalStreamEvent> {
-        let index = self.pending.iter().position(|event| {
-            matches!(
-                event,
-                TerminalStreamEvent::ResyncRequired { .. } | TerminalStreamEvent::Closed { .. }
-            )
-        })?;
-        let event = self.pending.remove(index)?;
-        if matches!(event, TerminalStreamEvent::ResyncRequired { .. }) {
-            self.resync_pending = false;
+    /// Returns queued output bytes that contribute to active reader backpressure.
+    fn active_pending_bytes(&self) -> usize {
+        if self.closed || self.resync_pending {
+            0
+        } else {
+            self.pending_bytes
         }
-        Some(event)
     }
 }
 
-/// Fan-out registry owning all active subscriber queues for a single terminal session.
+/// Fan-out registry owning all active subscriber queues and reader watermark state for one terminal session.
 #[derive(Clone)]
 pub(crate) struct SubscriberHub {
     queues: Arc<Mutex<HashMap<Uuid, SubscriberQueue>>>,
     max_pending_bytes: usize,
+    high_water_bytes: usize,
+    low_water_bytes: usize,
+    backpressure: ReaderBackpressure,
 }
 
 impl SubscriberHub {
-    /// Creates an empty subscriber hub enforcing `max_pending_bytes` per subscriber.
-    pub(crate) fn new(max_pending_bytes: usize) -> Self {
+    /// Creates an empty subscriber hub enforcing `max_pending_bytes` and reader watermarks.
+    pub(crate) fn new(
+        max_pending_bytes: usize,
+        high_water_bytes: usize,
+        low_water_bytes: usize,
+        pause_max: Duration,
+    ) -> Self {
+        let clamped_high = high_water_bytes.min(max_pending_bytes).max(1);
+        let clamped_low = low_water_bytes.min(clamped_high);
         Self {
             queues: Arc::new(Mutex::new(HashMap::new())),
             max_pending_bytes,
+            high_water_bytes: clamped_high,
+            low_water_bytes: clamped_low,
+            backpressure: ReaderBackpressure::new(pause_max),
         }
+    }
+
+    /// Returns a clone of the reader backpressure gate driven by this hub's subscriber watermarks.
+    pub(crate) fn reader_backpressure(&self) -> ReaderBackpressure {
+        self.backpressure.clone()
     }
 
     /// Registers a new subscriber and returns its paired `TerminalSubscription` handle.
@@ -161,30 +253,63 @@ impl SubscriberHub {
         }
     }
 
-    /// Removes one subscriber queue explicitly (idempotent).
+    /// Removes one subscriber queue explicitly (idempotent) and recalculates reader watermarks.
     pub(crate) fn detach(&self, subscription_id: Uuid) {
-        let removed = self
-            .queues
-            .lock()
-            .expect("lock poisoned")
-            .remove(&subscription_id);
+        let (removed, max_pending) = {
+            let mut queues = self.queues.lock().expect("lock poisoned");
+            let removed = queues.remove(&subscription_id);
+            let max_pending = max_active_pending_bytes(&queues);
+            (removed, max_pending)
+        };
         if let Some(queue) = removed {
             queue.notify.notify_one();
         }
+        self.backpressure.update_watermarks(
+            max_pending,
+            self.high_water_bytes,
+            self.low_water_bytes,
+        );
     }
 
-    /// Publishes one event to every currently attached subscriber without blocking.
+    /// Publishes one event to every currently attached subscriber without blocking and updates watermarks.
     pub(crate) fn publish(&self, event: TerminalStreamEvent) {
-        let mut queues = self.queues.lock().expect("lock poisoned");
-        for queue in queues.values_mut() {
-            queue.push(event.clone());
-        }
+        let max_pending = {
+            let mut queues = self.queues.lock().expect("lock poisoned");
+            for queue in queues.values_mut() {
+                queue.push(event.clone());
+            }
+            max_active_pending_bytes(&queues)
+        };
+        self.backpressure.update_watermarks(
+            max_pending,
+            self.high_water_bytes,
+            self.low_water_bytes,
+        );
     }
 
-    /// Closes all attached subscribers after delivering a final `Closed` frame.
+    /// Closes all attached subscribers after delivering a final `Closed` frame and releases backpressure.
     pub(crate) fn close_all(&self, terminal_id: Uuid, seq: u64) {
+        self.backpressure.wake_for_shutdown();
         self.publish(TerminalStreamEvent::Closed { terminal_id, seq });
     }
+
+    /// Recomputes watermarks after a subscriber consumes one frame.
+    fn notify_consumed(&self, max_pending: usize) {
+        self.backpressure.update_watermarks(
+            max_pending,
+            self.high_water_bytes,
+            self.low_water_bytes,
+        );
+    }
+}
+
+/// Computes the highest queued output byte count among active, non-overflowing subscribers.
+fn max_active_pending_bytes(queues: &HashMap<Uuid, SubscriberQueue>) -> usize {
+    queues
+        .values()
+        .map(SubscriberQueue::active_pending_bytes)
+        .max()
+        .unwrap_or(0)
 }
 
 /// Live attachment handle pairing an initial sequenced `TerminalSnapshot` with a bounded async stream.
@@ -201,34 +326,21 @@ impl TerminalSubscription {
     pub async fn recv(&mut self) -> Option<TerminalStreamEvent> {
         loop {
             let notified = self.notify.notified();
-            {
+            let popped = {
                 let mut queues = self.hub.queues.lock().expect("lock poisoned");
                 let queue = queues.get_mut(&self.subscription_id)?;
                 if let Some(event) = queue.pop() {
-                    return Some(event);
-                }
-                if queue.closed {
+                    let max_pending = max_active_pending_bytes(&queues);
+                    Some((event, max_pending))
+                } else if queue.closed {
                     return None;
+                } else {
+                    None
                 }
-            }
-            notified.await;
-        }
-    }
-
-    /// Receives the next urgent control frame (`ResyncRequired` or `Closed`) while output delivery is paused.
-    /// Leaves queued `Output` frames intact so a stalled renderer still trips the 256 KiB overflow cap.
-    pub async fn recv_control_only(&mut self) -> Option<TerminalStreamEvent> {
-        loop {
-            let notified = self.notify.notified();
-            {
-                let mut queues = self.hub.queues.lock().expect("lock poisoned");
-                let queue = queues.get_mut(&self.subscription_id)?;
-                if let Some(event) = queue.pop_control() {
-                    return Some(event);
-                }
-                if queue.closed {
-                    return None;
-                }
+            };
+            if let Some((event, max_pending)) = popped {
+                self.hub.notify_consumed(max_pending);
+                return Some(event);
             }
             notified.await;
         }

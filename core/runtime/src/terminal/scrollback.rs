@@ -1,11 +1,13 @@
 //! Pure in-memory bounded scrollback ring buffer (10,000 lines or 4 MiB UTF-8, whichever hits first)
 //! plus an incremental UTF-8 byte-stream decoder for chunked PTY reads.
-//! Front eviction strictly preserves UTF-8 codepoint boundaries and skips incomplete leading
-//! ANSI CSI/OSC/ESC control sequences so snapshot replay never corrupts terminal state.
+//! Front eviction and bounded tail snapshots use the `vte` state machine to align cuts to valid
+//! UTF-8 codepoint boundaries and skip any split ANSI/VT escape sequences.
 
 use std::collections::VecDeque;
 
-/// Maximum extra bytes scanned past a cut point when skipping an unterminated OSC/DCS sequence.
+use vte::{Params, Parser, Perform};
+
+/// Maximum extra bytes scanned past a cut point when skipping an unterminated escape sequence.
 const MAX_ESCAPE_SKIP_BYTES: usize = 4096;
 
 /// Incremental UTF-8 decoder that buffers trailing incomplete multi-byte sequences across raw PTY `read()` calls.
@@ -72,73 +74,65 @@ impl IncrementalUtf8Decoder {
     }
 }
 
-/// Minimal ANSI/VT escape parser state used during front eviction to detect whether a cut landed
-/// inside an active escape sequence (ESC, CSI, OSC, DCS/APC/PM/SOS, or charset designation).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EscapeState {
-    Ground,
-    Escape,
-    Csi,
-    Osc,
-    OscEsc,
-    StringSeq,
-    StringSeqEsc,
-    Charset,
+/// Minimal `vte::Perform` receiver that tracks whether the parser is currently at a clean Ground boundary.
+#[derive(Default)]
+struct VteBoundaryTracker {
+    in_dcs: bool,
+    finished_atom: bool,
 }
 
-impl EscapeState {
-    /// Advances the escape parser by one byte and returns the resulting state.
-    fn step(self, byte: u8) -> Self {
-        match self {
-            Self::Ground => match byte {
-                0x1B => Self::Escape,
-                // 8-bit C1 CSI / OSC / DCS controls in raw streams.
-                0x9B => Self::Csi,
-                0x9D => Self::Osc,
-                0x90 | 0x98 | 0x9E | 0x9F => Self::StringSeq,
-                _ => Self::Ground,
-            },
-            Self::Escape => match byte {
-                b'[' => Self::Csi,
-                b']' => Self::Osc,
-                b'P' | b'X' | b'^' | b'_' => Self::StringSeq,
-                b'(' | b')' | b'*' | b'+' | b'-' | b'.' | b'/' | b'#' => Self::Charset,
-                0x1B => Self::Escape,
-                // Intermediate bytes stay in Escape until a final byte arrives.
-                0x20..=0x2F => Self::Escape,
-                _ => Self::Ground,
-            },
-            Self::Charset => Self::Ground,
-            Self::Csi => match byte {
-                0x1B => Self::Escape,
-                // CSI final byte terminates the sequence.
-                0x40..=0x7E => Self::Ground,
-                // Parameter / intermediate bytes continue CSI; control bytes other than ESC terminate safely.
-                0x20..=0x3F => Self::Csi,
-                _ => Self::Ground,
-            },
-            Self::Osc => match byte {
-                0x07 | 0x9C => Self::Ground,
-                0x1B => Self::OscEsc,
-                _ => Self::Osc,
-            },
-            Self::OscEsc => match byte {
-                b'\\' => Self::Ground,
-                0x1B => Self::Escape,
-                _ => Self::Escape.step(byte),
-            },
-            Self::StringSeq => match byte {
-                0x9C => Self::Ground,
-                0x1B => Self::StringSeqEsc,
-                _ => Self::StringSeq,
-            },
-            Self::StringSeqEsc => match byte {
-                b'\\' => Self::Ground,
-                0x1B => Self::Escape,
-                _ => Self::Escape.step(byte),
-            },
-        }
+impl Perform for VteBoundaryTracker {
+    fn print(&mut self, _c: char) {
+        self.finished_atom = true;
     }
+
+    fn execute(&mut self, _byte: u8) {
+        self.finished_atom = true;
+    }
+
+    fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: char) {
+        self.in_dcs = true;
+    }
+
+    fn unhook(&mut self) {
+        self.in_dcs = false;
+        self.finished_atom = true;
+    }
+
+    fn osc_dispatch(&mut self, _params: &[&[u8]], _bell_terminated: bool) {
+        self.finished_atom = true;
+    }
+
+    fn csi_dispatch(
+        &mut self,
+        _params: &Params,
+        _intermediates: &[u8],
+        _ignore: bool,
+        _action: char,
+    ) {
+        self.finished_atom = true;
+    }
+
+    fn esc_dispatch(&mut self, _intermediates: &[u8], _ignore: bool, _byte: u8) {
+        self.finished_atom = true;
+    }
+}
+
+/// Advances `parser` across `byte` and returns whether the parser remains inside an active escape or UTF-8 sequence.
+fn step_vte_boundary(
+    parser: &mut Parser,
+    tracker: &mut VteBoundaryTracker,
+    in_sequence: bool,
+    byte: u8,
+) -> bool {
+    // DEL (0x7F) in Ground is ignored without invoking a `Perform` callback.
+    if !in_sequence && byte == 0x7F {
+        return false;
+    }
+    tracker.finished_atom = false;
+    parser.advance(tracker, &[byte]);
+    // ESC (0x1B) always transitions the VT500 state machine into Escape, even when exiting OSC/DCS.
+    byte == 0x1B || tracker.in_dcs || !tracker.finished_atom
 }
 
 /// Pure in-memory bounded UTF-8 scrollback buffer enforcing both line and byte ceilings simultaneously.
@@ -185,7 +179,7 @@ impl ScrollbackBuffer {
         self.truncated = false;
     }
 
-    /// Returns the retained valid UTF-8 scrollback snapshot and whether earlier history was evicted.
+    /// Returns the full retained valid UTF-8 scrollback snapshot and whether earlier history was evicted.
     pub fn snapshot(&self) -> (String, bool) {
         let mut owned = Vec::with_capacity(self.bytes.len());
         let (first, second) = self.bytes.as_slices();
@@ -194,6 +188,58 @@ impl ScrollbackBuffer {
         let text = String::from_utf8(owned)
             .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
         (text, self.truncated)
+    }
+
+    /// Returns a bounded tail snapshot of at most `max_bytes` aligned to valid UTF-8 and `vte` escape boundaries.
+    pub fn tail_snapshot(&self, max_bytes: usize) -> (String, bool) {
+        if self.bytes.len() <= max_bytes {
+            return self.snapshot();
+        }
+        if max_bytes == 0 {
+            return (String::new(), true);
+        }
+
+        let target_drop = self.bytes.len() - max_bytes;
+        // Look back up to `MAX_ESCAPE_SKIP_BYTES` so `vte` enters any escape sequence that spans `target_drop`.
+        let lookback_start = target_drop.saturating_sub(MAX_ESCAPE_SKIP_BYTES);
+        let window_len = self.bytes.len() - lookback_start;
+        let mut window = Vec::with_capacity(window_len);
+        for &byte in self.bytes.iter().skip(lookback_start) {
+            window.push(byte);
+        }
+
+        // Align the lookback start to a valid UTF-8 codepoint boundary (at most 3 bytes).
+        let mut scan_offset = 0usize;
+        while scan_offset < window.len() && is_utf8_continuation(window[scan_offset]) {
+            scan_offset += 1;
+        }
+
+        let min_cut = target_drop - lookback_start;
+        let mut parser = Parser::new();
+        let mut tracker = VteBoundaryTracker::default();
+        let mut in_sequence = false;
+
+        let mut index = scan_offset;
+        while index < min_cut {
+            in_sequence = step_vte_boundary(&mut parser, &mut tracker, in_sequence, window[index]);
+            index += 1;
+        }
+
+        let mut skipped = 0usize;
+        while in_sequence && index < window.len() && skipped < MAX_ESCAPE_SKIP_BYTES {
+            in_sequence = step_vte_boundary(&mut parser, &mut tracker, in_sequence, window[index]);
+            index += 1;
+            skipped += 1;
+        }
+
+        while index < window.len() && is_utf8_continuation(window[index]) {
+            index += 1;
+        }
+
+        let tail = &window[index..];
+        let text = String::from_utf8(tail.to_vec())
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+        (text, true)
     }
 
     /// Returns the current retained UTF-8 byte length.
@@ -248,51 +294,43 @@ impl ScrollbackBuffer {
         self.bytes.len()
     }
 
-    /// Drops at least `min_drop` bytes from the front, advancing to the next valid UTF-8 codepoint
-    /// boundary and skipping the remainder of any CSI/OSC/ESC control sequence split by the cut.
+    /// Drops at least `min_drop` bytes from the front, using `vte` to finish any split UTF-8
+    /// codepoint or CSI/OSC/DCS/ESC control sequence before resuming replay.
     fn drop_front_safely(&mut self, min_drop: usize) {
         if min_drop == 0 || self.bytes.is_empty() {
             return;
         }
         self.truncated = true;
         let clamped_min = min_drop.min(self.bytes.len());
-        let mut state = EscapeState::Ground;
+        let mut parser = Parser::new();
+        let mut tracker = VteBoundaryTracker::default();
+        let mut in_sequence = false;
 
-        // Advance parser state across the mandatory dropped prefix.
+        // Advance `vte` across the mandatory dropped prefix.
         for _ in 0..clamped_min {
             if let Some(byte) = self.bytes.pop_front() {
                 if byte == b'\n' {
                     self.newline_count = self.newline_count.saturating_sub(1);
                 }
-                state = state.step(byte);
+                in_sequence = step_vte_boundary(&mut parser, &mut tracker, in_sequence, byte);
             }
         }
 
-        // First align to a valid UTF-8 codepoint boundary so we never split a multi-byte character.
-        while let Some(&front) = self.bytes.front() {
-            if is_utf8_continuation(front) {
-                let byte = self.bytes.pop_front().unwrap();
-                state = state.step(byte);
-            } else {
-                break;
-            }
-        }
-
-        // If the cut landed inside an active escape sequence (CSI/OSC/ESC/DCS), consume its tail
-        // until the parser returns to Ground so replayed scrollback starts in a clean terminal state.
+        // If the cut landed inside a multi-byte UTF-8 char or escape sequence, consume its tail
+        // until `vte` returns to Ground so replayed scrollback starts in a clean terminal state.
         let mut skipped = 0usize;
-        while state != EscapeState::Ground && skipped < MAX_ESCAPE_SKIP_BYTES {
+        while in_sequence && skipped < MAX_ESCAPE_SKIP_BYTES {
             let Some(byte) = self.bytes.pop_front() else {
                 break;
             };
             if byte == b'\n' {
                 self.newline_count = self.newline_count.saturating_sub(1);
             }
-            state = state.step(byte);
+            in_sequence = step_vte_boundary(&mut parser, &mut tracker, in_sequence, byte);
             skipped += 1;
         }
 
-        // Re-align UTF-8 boundary in case an OSC/string skip stopped after a partial multi-byte char.
+        // Re-align UTF-8 boundary in case an unterminated escape hit `MAX_ESCAPE_SKIP_BYTES`.
         while let Some(&front) = self.bytes.front() {
             if is_utf8_continuation(front) {
                 self.bytes.pop_front();

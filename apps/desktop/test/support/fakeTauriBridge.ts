@@ -2,8 +2,8 @@
  * Test-only doubles for the `ui/agent/tauri/` adapter layer.
  * Imported exclusively by `tauri/*.test.ts` suites and never by production code; provides an
  * in-memory `TauriBridge` that records every invoke in call order, resolves scripted command
- * handlers, and exposes manual control over window state, drag-drop payloads, event listeners,
- * and terminal ack timers without touching `@tauri-apps/api` or wall-clock time.
+ * handlers, and exposes manual control over window state, drag-drop payloads, and event listeners
+ * without touching `@tauri-apps/api`.
  */
 
 import type {
@@ -12,7 +12,6 @@ import type {
   TauriWindowDragDropEvent,
   TauriWindowPort,
 } from "@/agent/tauri/bridge";
-import type { TerminalAckTimerDriver } from "@/agent/tauri/runtime";
 import type { UnlistenFn } from "@/agent/transport";
 
 /** One recorded low-level IPC invocation with its exact command name and argument object. */
@@ -43,13 +42,6 @@ export interface FakeTauriBridge {
   emitDragDrop(event: TauriWindowDragDropEvent): void;
   emit(event: string, payload: unknown): void;
   listenerCount(event: string): number;
-}
-
-/** Deterministic timer driver plus manual flush control for terminal ack batching. */
-export interface ManualAckTimers {
-  driver: TerminalAckTimerDriver;
-  readonly pendingCount: number;
-  fireAll(): void;
 }
 
 // Builds the in-memory TauriWindowPort plus its manual resize/drag-drop/maximize controls.
@@ -184,39 +176,6 @@ export function createFakeTauriBridge(
     // Returns the number of listeners currently registered for the event name.
     listenerCount(event: string) {
       return listeners.get(event)?.size ?? 0;
-    },
-  };
-}
-
-// Creates a deterministic manual timer driver that only fires when the test flushes it.
-export function createManualAckTimers(): ManualAckTimers {
-  let nextId = 1;
-  const tasks = new Map<number, () => void>();
-  const driver: TerminalAckTimerDriver = {
-    // Stores the callback under a fresh numeric handle instead of scheduling wall-clock time.
-    setTimeout(callback) {
-      const id = nextId++;
-      tasks.set(id, callback);
-      return id as unknown as ReturnType<typeof setTimeout>;
-    },
-    // Drops the callback stored under the handle.
-    clearTimeout(handle) {
-      tasks.delete(handle as unknown as number);
-    },
-  };
-  return {
-    driver,
-    // Exposes the number of stored callbacks that have not been fired or cleared.
-    get pendingCount() {
-      return tasks.size;
-    },
-    // Fires and clears every stored callback in scheduling order.
-    fireAll() {
-      const pending = [...tasks.values()];
-      tasks.clear();
-      for (const callback of pending) {
-        callback();
-      }
     },
   };
 }

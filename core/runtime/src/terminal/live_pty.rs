@@ -18,7 +18,7 @@ use tokio::sync::Notify;
 
 use crate::RuntimeError;
 
-use super::shell::apply_clean_terminal_env;
+use super::{backpressure::ReaderBackpressure, shell::apply_clean_terminal_env};
 
 /// Read chunk buffer size for blocking PTY reads.
 const PTY_READ_CHUNK_BYTES: usize = 4096;
@@ -93,6 +93,11 @@ impl LivePty {
                 pixel_height: 0,
             });
         }
+    }
+
+    /// Reports whether an explicit stop or force termination has been requested for this generation.
+    pub(super) fn is_stop_requested(&self) -> bool {
+        self.stop_requested.load(Ordering::Acquire)
     }
 
     /// Reports whether this PTY generation has already exited and settled its final state.
@@ -255,12 +260,14 @@ pub(super) fn open_and_spawn_pty_process(
     })
 }
 
-/// Launches the blocking PTY reader thread forwarding raw bytes (and answering ConPTY's initial DSR probe on Windows).
+/// Launches the blocking PTY reader thread forwarding raw bytes (and answering ConPTY's initial DSR probe on Windows),
+/// throttling reads briefly via `backpressure` whenever an attached subscriber exceeds its high watermark.
 pub(super) fn spawn_reader_thread(
     short_id: &str,
     live: Arc<LivePty>,
     mut reader: Box<dyn Read + Send>,
     raw_tx: mpsc::SyncSender<Vec<u8>>,
+    backpressure: ReaderBackpressure,
 ) {
     let _ = std::thread::Builder::new()
         .name(format!("pamu-pty-read-{short_id}"))
@@ -269,6 +276,9 @@ pub(super) fn spawn_reader_thread(
             #[cfg(windows)]
             let mut answered_initial_dsr = false;
             loop {
+                if !live.is_stop_requested() {
+                    backpressure.wait_if_throttled();
+                }
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {

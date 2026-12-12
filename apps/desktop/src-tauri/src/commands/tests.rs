@@ -521,16 +521,11 @@ mod dialogs_tests {
 mod terminal_tests {
     use std::time::Duration;
 
-    use pamu_agent_runtime::{TerminalPolicy, WorkspaceRoots};
-    use tokio::sync::mpsc;
-
-    use std::sync::Arc;
-
     use pamu_agent_runtime::{
-        CommandFailureCode, TerminalManager,
+        CommandFailureCode, TerminalManager, TerminalPolicy, WorkspaceRoots,
         terminal::{CreateTerminalInput, TerminalStreamEvent},
     };
-    use tokio::sync::oneshot;
+    use tokio::sync::{mpsc, oneshot};
     use uuid::Uuid;
 
     use super::super::terminal::*;
@@ -549,93 +544,28 @@ mod terminal_tests {
         if cfg!(windows) { "\r\n" } else { "\n" }
     }
 
-    /// Verifies `TerminalAckCredit` enforces its byte cap, saturates over-acks, resets cleanly, and wakes waiters.
-    #[tokio::test]
-    async fn credit_window_pauses_at_limit_saturates_acks_and_wakes_waiter() {
-        let credit = Arc::new(TerminalAckCredit::default());
-        let limit = 1024usize;
-
-        assert_eq!(credit.unacked(), 0);
-        assert!(!credit.is_paused(limit));
-
-        assert_eq!(credit.record_sent(600), 600);
-        assert!(!credit.is_paused(limit));
-
-        assert_eq!(credit.record_sent(424), 1024);
-        assert!(credit.is_paused(limit));
-
-        // Zero-byte ack must not unblock a paused credit window.
-        credit.ack(0);
-        assert!(credit.is_paused(limit));
-
-        let waiter_credit = Arc::clone(&credit);
-        let waiter = tokio::spawn(async move {
-            waiter_credit.wait_below_limit(limit).await;
-        });
-
-        // Yield so waiter registers on `Notify`, then release partial credit to wake it.
-        tokio::task::yield_now().await;
-        credit.ack(256);
-        tokio::time::timeout(Duration::from_secs(2), waiter)
-            .await
-            .expect("credit release must wake paused waiter")
-            .unwrap();
-        assert_eq!(credit.unacked(), 768);
-        assert!(!credit.is_paused(limit));
-
-        // Over-acking must saturate cleanly at zero without underflowing.
-        credit.ack(10_000);
-        assert_eq!(credit.unacked(), 0);
-
-        // Reset clears a saturated window immediately.
-        credit.record_sent(2048);
-        assert!(credit.is_paused(limit));
-        credit.reset();
-        assert_eq!(credit.unacked(), 0);
-        assert!(!credit.is_paused(limit));
-    }
-
-    /// Verifies `TerminalSubscriptions` rejects duplicate IDs, routes acks to the matching credit, and cancels all on shutdown.
+    /// Verifies `TerminalSubscriptions` rejects duplicate IDs and cancels all active streams on shutdown.
     #[test]
-    fn terminal_subscriptions_rejects_duplicates_routes_acks_and_cancels_all() {
+    fn terminal_subscriptions_rejects_duplicates_and_cancels_all() {
         let registry = TerminalSubscriptions::default();
         let sub_a = Uuid::new_v4();
         let sub_b = Uuid::new_v4();
         let term_id = Uuid::new_v4();
         let hub_a = Uuid::new_v4();
         let hub_b = Uuid::new_v4();
-        let credit_a = Arc::new(TerminalAckCredit::default());
-        let credit_b = Arc::new(TerminalAckCredit::default());
-        credit_a.record_sent(512);
-        credit_b.record_sent(512);
 
         let (cancel_a_tx, mut cancel_a_rx) = oneshot::channel();
         let (cancel_b_tx, mut cancel_b_rx) = oneshot::channel();
-        registry
-            .insert(sub_a, cancel_a_tx, term_id, hub_a, Arc::clone(&credit_a))
-            .unwrap();
-        registry
-            .insert(sub_b, cancel_b_tx, term_id, hub_b, Arc::clone(&credit_b))
-            .unwrap();
+        registry.insert(sub_a, cancel_a_tx, term_id, hub_a).unwrap();
+        registry.insert(sub_b, cancel_b_tx, term_id, hub_b).unwrap();
 
         // Duplicate client subscription ID must fail with a numbered `HostCommandError`.
         let (dup_tx, _dup_rx) = oneshot::channel();
         let dup_err = registry
-            .insert(
-                sub_a,
-                dup_tx,
-                term_id,
-                Uuid::new_v4(),
-                Arc::new(TerminalAckCredit::default()),
-            )
+            .insert(sub_a, dup_tx, term_id, Uuid::new_v4())
             .expect_err("duplicate subscription ID must fail");
         assert_eq!(dup_err.code(), CommandFailureCode::SubscriptionConflict);
         assert!(!dup_err.envelope().error_id.is_empty());
-
-        // Ack routes exclusively to `sub_a`, leaving `sub_b` untouched.
-        registry.ack(sub_a, 200);
-        assert_eq!(credit_a.unacked(), 312);
-        assert_eq!(credit_b.unacked(), 512);
 
         // Shutdown cancels every remaining terminal stream subscription.
         registry.cancel_all();
@@ -681,7 +611,6 @@ mod terminal_tests {
                 cancel_tx,
                 session.terminal_id,
                 hub_subscription_id,
-                Arc::new(TerminalAckCredit::default()),
             )
             .unwrap();
 
@@ -703,18 +632,13 @@ mod terminal_tests {
         terminals.shutdown_all().await;
     }
 
-    /// Verifies the IPC credit gate pauses `Output` forwarding at the unacked ceiling, resumes on ack,
-    /// and forwards `ResyncRequired` immediately (resetting unacked credit) when a stalled WebView overflows the hub.
+    /// Verifies `forward_terminal_stream` streams live output directly and stops cleanly on cancellation.
     #[tokio::test]
-    async fn credit_gate_pauses_output_wakes_on_ack_and_forwards_resync_without_deadlock() {
+    async fn forward_terminal_stream_delivers_live_output_and_stops_on_cancel() {
         let ws_dir = tempfile::tempdir().unwrap();
         let workspace_id = Uuid::new_v4();
-        let credit_limit = 512usize;
         let terminals = TerminalManager::new(
-            TerminalPolicy {
-                subscriber_max_pending_bytes: credit_limit,
-                ..TerminalPolicy::default()
-            },
+            TerminalPolicy::default(),
             WorkspaceRoots::in_memory([(workspace_id, ws_dir.path().to_path_buf())]),
         );
         let session = terminals
@@ -734,67 +658,30 @@ mod terminal_tests {
             .unwrap();
 
         let subscription = terminals.attach(session.terminal_id).unwrap();
-        let credit = Arc::new(TerminalAckCredit::default());
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let (frame_tx, mut frame_rx) = mpsc::unbounded_channel();
 
         let forward_task = tokio::spawn(forward_terminal_stream(
             subscription,
             cancel_rx,
-            Arc::clone(&credit),
-            credit_limit,
             move |frame| frame_tx.send(frame).map_err(|_| ()),
         ));
 
-        // 1. Pre-fill credit to exact cap so `Output` forwarding is paused while the renderer is stalled.
-        credit.record_sent(credit_limit);
-        assert!(credit.is_paused(credit_limit));
-
-        // Emit output larger than `credit_limit`: because `Output` is paused, the hub overflows -> `ResyncRequired`!
-        let payload = "X".repeat(credit_limit + 256);
         terminals
-            .write(session.terminal_id, format!("echo {payload}{}", nl()))
+            .write(
+                session.terminal_id,
+                format!("echo DIRECT_STREAM_OK{}", nl()),
+            )
             .await
             .unwrap();
 
-        let mut saw_resync = false;
+        let mut saw_marker = false;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while tokio::time::Instant::now() < deadline {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             match tokio::time::timeout(remaining, frame_rx.recv()).await {
-                Ok(Some(TerminalStreamEvent::ResyncRequired { dropped_bytes, .. })) => {
-                    assert!(dropped_bytes > credit_limit);
-                    saw_resync = true;
-                    break;
-                }
-                Ok(Some(_)) => {}
-                Ok(None) | Err(_) => break,
-            }
-        }
-        assert!(
-            saw_resync,
-            "stalled IPC credit gate must immediately forward ResyncRequired without deadlocking"
-        );
-        // ResyncRequired must reset unacked credit back to 0 so normal streaming can continue.
-        assert_eq!(credit.unacked(), 0);
-
-        // 2. Verify pause -> ack -> wake resumes normal `Output` forwarding cleanly.
-        credit.record_sent(credit_limit);
-        assert!(credit.is_paused(credit_limit));
-        terminals
-            .write(session.terminal_id, format!("echo ACK_WAKE_OK{}", nl()))
-            .await
-            .unwrap();
-        credit.ack(credit_limit);
-        assert!(!credit.is_paused(credit_limit));
-
-        let mut saw_marker = false;
-        let wake_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        while tokio::time::Instant::now() < wake_deadline {
-            let remaining = wake_deadline.saturating_duration_since(tokio::time::Instant::now());
-            match tokio::time::timeout(remaining, frame_rx.recv()).await {
                 Ok(Some(TerminalStreamEvent::Output { data, .. })) => {
-                    if data.contains("ACK_WAKE_OK") {
+                    if data.contains("DIRECT_STREAM_OK") {
                         saw_marker = true;
                         break;
                     }
@@ -805,11 +692,14 @@ mod terminal_tests {
         }
         assert!(
             saw_marker,
-            "acking unacked bytes must wake the forwarder and deliver subsequent Output frames"
+            "forward_terminal_stream must deliver live Output frames without credit acks"
         );
 
         let _ = cancel_tx.send(());
-        let _ = forward_task.await;
+        tokio::time::timeout(Duration::from_secs(2), forward_task)
+            .await
+            .expect("cancelled forward_terminal_stream must exit promptly")
+            .unwrap();
         terminals.shutdown_all().await;
     }
 }

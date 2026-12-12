@@ -447,7 +447,7 @@ impl TerminalManager {
             }
         };
 
-        // Atomically enforce the global active PTY cap and reserve `Starting` before releasing `sessions`.
+        // Atomically enforce both per-execution-root and global active PTY caps before releasing `sessions`.
         {
             let sessions = self.inner.sessions.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
@@ -456,6 +456,11 @@ impl TerminalManager {
                     crate::error::TerminalError::NotFound,
                 ));
             }
+            self.check_execution_root_cap(
+                &sessions,
+                session.workspace_id(),
+                session.execution_root_key(),
+            )?;
             self.check_global_active_cap(&sessions)?;
             session.reserve_restart_slot()?;
         }
@@ -549,7 +554,8 @@ impl TerminalManager {
             ))
     }
 
-    /// Enforces the per-execution-root open tab ceiling without evicting existing sessions.
+    /// Enforces the per-execution-root active PTY ceiling (`starting | running`) without evicting existing sessions.
+    /// Exited tabs do not count toward this active concurrency cap.
     fn check_execution_root_cap(
         &self,
         sessions: &HashMap<Uuid, Arc<SessionHandle>>,
@@ -561,6 +567,7 @@ impl TerminalManager {
             .filter(|session| {
                 session.workspace_id() == workspace_id
                     && session.execution_root_key() == execution_root_key
+                    && session.is_active_pty()
             })
             .count();
         if count >= self.inner.policy.max_per_workspace {

@@ -1,17 +1,13 @@
 /**
  * Unit tests for the single Tauri desktop adapter assembled by `createTauriDesktopAdapter`.
  * Verifies that one adapter instance bound to one bridge routes both the Runtime and the host
- * command families, forwards adapter options to the Runtime shard, and detects the desktop host
- * through the injected bridge.
+ * command families and detects the desktop host through the injected bridge.
  */
 import { describe, expect, test } from "bun:test";
 import type { TerminalStreamEvent } from "@pamu/contracts";
 import { isDesktopHost, type TauriChannel } from "@/agent/tauri/bridge";
 import { createTauriDesktopAdapter } from "@/agent/tauri/desktopAdapter";
-import {
-  createFakeTauriBridge,
-  createManualAckTimers,
-} from "../../support/fakeTauriBridge";
+import { createFakeTauriBridge } from "../../support/fakeTauriBridge";
 
 describe("createTauriDesktopAdapter", () => {
   test("routes Runtime and host command families through one adapter instance bound to one bridge", async () => {
@@ -27,8 +23,7 @@ describe("createTauriDesktopAdapter", () => {
     ]);
   });
 
-  test("forwards adapter options to the Runtime command shard", async () => {
-    const timers = createManualAckTimers();
+  test("streams terminal events directly over the bridge channel without credit acks", async () => {
     const channelRef: { current: TauriChannel<TerminalStreamEvent> | null } = {
       current: null,
     };
@@ -40,24 +35,20 @@ describe("createTauriDesktopAdapter", () => {
         },
       },
     });
-    const adapter = createTauriDesktopAdapter(fake.bridge, {
-      ackTimers: timers.driver,
-    });
+    const adapter = createTauriDesktopAdapter(fake.bridge);
 
-    const handle = await adapter.attachTerminal("term-1", () => {});
+    const received: TerminalStreamEvent[] = [];
+    const handle = await adapter.attachTerminal("term-1", (event) => {
+      received.push(event);
+    });
     channelRef.current?.onmessage({
       type: "output",
       terminalId: "term-1",
       seq: 1,
       data: "ls",
     });
-    // The injected driver owns the deferred ack, so it is only sent once the test flushes it.
+    expect(received).toHaveLength(1);
     expect(fake.invokes).toHaveLength(1);
-    timers.fireAll();
-    expect(fake.invokes[1]).toEqual({
-      command: "agent_terminal_ack",
-      args: { subscriptionId: "sub-1", ackedBytes: 2 },
-    });
     await handle.detach();
   });
 

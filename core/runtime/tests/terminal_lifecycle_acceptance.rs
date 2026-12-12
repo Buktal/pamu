@@ -27,8 +27,9 @@ use pamu_adapter_support::process::reclaim_all_managed_processes;
 use pamu_agent_runtime::{
     CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINALS_PER_WORKSPACE, RuntimeError,
     RuntimeServices, RuntimeServicesOptions, ScrollbackBuffer, TERMINAL_MAX_WRITE_BYTES,
-    TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_LINES,
-    TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalPolicy, TerminalSubscription,
+    TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
+    TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalPolicy,
+    TerminalSubscription,
     model::{
         ProviderAuthStatus, ProviderCapabilities, ProviderDescription, ProviderSettings,
         ProviderStatus, ThreadChange, TurnStatus,
@@ -349,7 +350,7 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
         CommandFailureCode::TerminalGlobalLimitReached
     );
 
-    // Exiting ws1[0] keeps ws1 at 4 tabs (workspace cap still full) while freeing 1 global active PTY slot.
+    // Exiting ws1[0] frees both 1 per-execution-root active PTY slot and 1 global active PTY slot.
     let mut exit_sub = services
         .terminals
         .attach(ws1_sessions[0].terminal_id)
@@ -363,14 +364,40 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
     assert_eq!(exit_code, Some(0));
     drop(exit_sub);
 
-    assert!(matches!(
-        services.terminals.create(shell_input(ws1.id), None).await,
-        Err(RuntimeError::Terminal(
-            pamu_agent_runtime::TerminalError::WorkspaceLimitReached
-        ))
-    ));
+    // Exited tab does NOT count against ws1's 4-active-PTY execution-root cap, so ws1 can spawn a 4th active PTY.
+    let ws1_fifth = services
+        .terminals
+        .create(shell_input(ws1.id), None)
+        .await
+        .unwrap();
+    assert_eq!(ws1_fifth.status, TerminalStatus::Running);
+    assert_eq!(ws1_fifth.label, "alpha 5");
 
-    // ws3 can now spawn a running PTY (global active returns to 8).
+    // Restarting exited ws1[0] while ws1 already has 4 active PTYs must fail with WorkspaceLimitReached
+    // without corrupting ws1[0]'s preserved Exited state.
+    let restart_ws_over = services
+        .terminals
+        .restart(ws1_sessions[0].terminal_id, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        restart_ws_over,
+        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::WorkspaceLimitReached)
+    ));
+    let preserved = services
+        .terminals
+        .attach(ws1_sessions[0].terminal_id)
+        .unwrap();
+    assert_eq!(preserved.snapshot.session.status, TerminalStatus::Exited);
+    assert_eq!(preserved.snapshot.session.exit_code, Some(0));
+    drop(preserved);
+
+    // Close ws1_fifth to free 1 slot in ws1 and 1 global slot, then fill global active to 8 via ws3.
+    services
+        .terminals
+        .close(ws1_fifth.terminal_id)
+        .await
+        .unwrap();
     let ws3_session = services
         .terminals
         .create(shell_input(ws3.id), None)
@@ -378,7 +405,7 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
         .unwrap();
     assert_eq!(ws3_session.status, TerminalStatus::Running);
 
-    // Restarting exited ws1[0] while global active == 8 must be rejected without corrupting its Exited state.
+    // Restarting exited ws1[0] while ws1 has 3 active PTYs but global active == 8 must hit GlobalLimitReached.
     let restart_over = services
         .terminals
         .restart(ws1_sessions[0].terminal_id, None)
@@ -388,13 +415,16 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
         restart_over,
         RuntimeError::Terminal(pamu_agent_runtime::TerminalError::GlobalLimitReached)
     ));
-    let preserved = services
+    let preserved_global = services
         .terminals
         .attach(ws1_sessions[0].terminal_id)
         .unwrap();
-    assert_eq!(preserved.snapshot.session.status, TerminalStatus::Exited);
-    assert_eq!(preserved.snapshot.session.exit_code, Some(0));
-    drop(preserved);
+    assert_eq!(
+        preserved_global.snapshot.session.status,
+        TerminalStatus::Exited
+    );
+    assert_eq!(preserved_global.snapshot.session.exit_code, Some(0));
+    drop(preserved_global);
 
     // Closing one ws2 session frees a global slot -> restarting exited ws1[0] now succeeds!
     services
@@ -715,6 +745,12 @@ pump();
     );
 
     let resynced = services.terminals.attach(session.terminal_id).unwrap();
+    assert!(
+        resynced.snapshot.scrollback.len() <= TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES,
+        "reconnect snapshot must stay within 128 KiB tail cap, got {} bytes",
+        resynced.snapshot.scrollback.len()
+    );
+    assert!(resynced.snapshot.truncated);
     assert!(
         resynced
             .snapshot

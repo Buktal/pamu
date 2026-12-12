@@ -1,19 +1,13 @@
 /**
- * Seam unit tests for the terminal command shard `createTerminalCommands(bridge, options)` of the desktop adapter.
- * Verifies exact `agent_terminal_*` Rust IPC command names and packed vs expanded payload shapes for
- * session creation and listing, and the streamed attachment Channel of `attachTerminal` with UTF-8
- * credit ack batching, resync reset, and idempotent detach, all against the injectable in-memory
- * `TauriBridge` with manual ack timers and without mocking global modules.
+ * Seam unit tests for the terminal command shard `createTerminalCommands(bridge)` of the desktop adapter.
+ * Verifies exact `agent_terminal_*` Rust IPC command names, payload shapes, direct Channel event forwarding,
+ * idempotent detach, and zero legacy credit-ack IPC calls.
  */
 import { describe, expect, test } from "bun:test";
 import type { TerminalSnapshot, TerminalStreamEvent } from "@pamu/contracts";
 import type { TauriChannel } from "@/agent/tauri/bridge";
-import { TERMINAL_ACK_BATCH_BYTES } from "@/agent/tauri/runtime/terminalAckBatcher";
 import { createTerminalCommands } from "@/agent/tauri/runtime/terminalCommands";
-import {
-  createFakeTauriBridge,
-  createManualAckTimers,
-} from "../../../support/fakeTauriBridge";
+import { createFakeTauriBridge } from "../../../support/fakeTauriBridge";
 
 describe("createTerminalCommands", () => {
   test("sends exact command names and packed vs expanded argument shapes for terminal creation and listing", async () => {
@@ -61,8 +55,7 @@ describe("createTerminalCommands", () => {
     ]);
   });
 
-  test("wires attachTerminal Channel with UTF-8 credit acks, resync reset, and idempotent detach", async () => {
-    const timers = createManualAckTimers();
+  test("wires attachTerminal Channel directly without credit acks and detaches idempotently", async () => {
     const channelRef: { current: TauriChannel<TerminalStreamEvent> | null } = {
       current: null,
     };
@@ -99,9 +92,7 @@ describe("createTerminalCommands", () => {
         },
       },
     });
-    const commands = createTerminalCommands(fake.bridge, {
-      ackTimers: timers.driver,
-    });
+    const commands = createTerminalCommands(fake.bridge);
 
     const events: TerminalStreamEvent[] = [];
     const handle = await commands.attachTerminal("term-7", (event) => {
@@ -110,65 +101,36 @@ describe("createTerminalCommands", () => {
 
     expect(handle.subscriptionId).toBe("sub-1");
     expect(handle.snapshot).toEqual(initialSnapshot);
+    expect(fake.invokes).toHaveLength(1);
     expect(fake.invokes[0]?.command).toBe("agent_terminal_attach");
     expect(fake.invokes[0]?.args?.terminalId).toBe("term-7");
     expect(fake.invokes[0]?.args?.subscriptionId).toBe("sub-1");
 
-    // Multi-byte UTF-8 ("你好" = 6 bytes) is accounted in UTF-8 bytes and flushed when the timer fires.
     channelRef.current?.onmessage({
       type: "output",
       terminalId: "term-7",
       seq: 2,
       data: "你好",
     });
-    expect(events).toHaveLength(1);
-    expect(timers.pendingCount).toBe(1);
-
-    timers.fireAll();
-    expect(fake.invokes[1]).toEqual({
-      command: "agent_terminal_ack",
-      args: { subscriptionId: "sub-1", ackedBytes: 6 },
-    });
-
-    // Crossing the 32 KiB threshold flushes immediately without waiting for the timer.
     channelRef.current?.onmessage({
-      type: "output",
+      type: "resyncRequired",
       terminalId: "term-7",
       seq: 3,
-      data: "a".repeat(TERMINAL_ACK_BATCH_BYTES),
+      droppedBytes: 1024,
     });
-    expect(fake.invokes[2]).toEqual({
-      command: "agent_terminal_ack",
-      args: { subscriptionId: "sub-1", ackedBytes: TERMINAL_ACK_BATCH_BYTES },
-    });
+    expect(events).toHaveLength(2);
+    // No credit-ack IPC calls are emitted after output or resync frames.
+    expect(fake.invokes).toHaveLength(1);
 
-    // Resync resets any pending small output bytes without sending a stale ack.
+    await handle.detach();
+    await handle.detach();
     channelRef.current?.onmessage({
       type: "output",
       terminalId: "term-7",
       seq: 4,
-      data: "pending",
-    });
-    channelRef.current?.onmessage({
-      type: "resyncRequired",
-      terminalId: "term-7",
-      seq: 5,
-      droppedBytes: 1024,
-    });
-    timers.fireAll();
-    expect(
-      fake.invokes.filter((entry) => entry.command === "agent_terminal_ack"),
-    ).toHaveLength(2);
-
-    await handle.detach();
-    await handle.detach();
-    channelRef.current?.onmessage({
-      type: "output",
-      terminalId: "term-7",
-      seq: 6,
       data: "after-detach",
     });
-    expect(events).toHaveLength(4);
+    expect(events).toHaveLength(2);
     expect(
       fake.invokes.filter((entry) => entry.command === "agent_terminal_detach"),
     ).toEqual([
@@ -179,8 +141,7 @@ describe("createTerminalCommands", () => {
     ]);
   });
 
-  test("disposes pending ack timers and ignores late frames when agent_terminal_attach rejects", async () => {
-    const timers = createManualAckTimers();
+  test("ignores late frames when agent_terminal_attach rejects", async () => {
     const channelRef: { current: TauriChannel<TerminalStreamEvent> | null } = {
       current: null,
     };
@@ -203,9 +164,7 @@ describe("createTerminalCommands", () => {
         },
       },
     });
-    const commands = createTerminalCommands(fake.bridge, {
-      ackTimers: timers.driver,
-    });
+    const commands = createTerminalCommands(fake.bridge);
 
     const events: TerminalStreamEvent[] = [];
     await expect(
@@ -214,8 +173,6 @@ describe("createTerminalCommands", () => {
       }),
     ).rejects.toMatchObject({ code: "terminal_not_found" });
 
-    expect(timers.pendingCount).toBe(0);
-    timers.fireAll();
     channelRef.current?.onmessage({
       type: "output",
       terminalId: "term-9",
@@ -223,8 +180,6 @@ describe("createTerminalCommands", () => {
       data: "late-frame",
     });
     expect(events).toHaveLength(1);
-    expect(
-      fake.invokes.filter((entry) => entry.command === "agent_terminal_ack"),
-    ).toHaveLength(0);
+    expect(fake.invokes).toHaveLength(1);
   });
 });

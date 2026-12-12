@@ -44,7 +44,11 @@ mod command_registry_tests {
             }
         }
 
-        assert_eq!(seen_commands.len(), 157);
+        assert_eq!(seen_commands.len(), 156);
+        assert!(
+            commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_terminal_ack").is_none(),
+            "retired terminal credit-ack command must not be registered"
+        );
         assert!(
             commands::resolve_fragment(COMMAND_FRAGMENTS, "shell_preview_diagnostic_bundle")
                 .is_none(),
@@ -146,8 +150,8 @@ mod command_registry_tests {
             worktrees_owner,
             &commands::worktrees::COMMAND_FRAGMENT
         ));
-        let terminal_owner = commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_terminal_ack")
-            .expect("agent_terminal_ack must be registered");
+        let terminal_owner = commands::resolve_fragment(COMMAND_FRAGMENTS, "agent_terminal_attach")
+            .expect("agent_terminal_attach must be registered");
         assert!(std::ptr::eq(
             terminal_owner,
             &commands::terminal::COMMAND_FRAGMENT

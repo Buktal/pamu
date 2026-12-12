@@ -13,25 +13,15 @@ import { createGitCommands } from "./gitCommands";
 import { createProviderCommands } from "./providerCommands";
 import { createPullRequestCommands } from "./pullRequestCommands";
 import { createSessionOpsCommands } from "./sessionOpsCommands";
-import {
-  createTerminalCommands,
-  type TerminalCommandsOptions,
-} from "./terminalCommands";
+import { createTerminalCommands } from "./terminalCommands";
 import { createThreadCommands } from "./threadCommands";
 import { createTurnCommands } from "./turnCommands";
 import { createRuntimeUsageCommands } from "./usageCommands";
 import { createWorkspaceFileCommands } from "./workspaceFileCommands";
 import { createWorktreeCommands } from "./worktreeCommands";
 
-/** Optional knobs for the Runtime command shards (deterministic ack timers in tests). */
-export type AgentCommandsOptions = TerminalCommandsOptions;
-export type { TerminalAckTimerDriver } from "./terminalAckBatcher";
-
 // Composes every Runtime command shard into one `AgentTransport` bound to `bridge`.
-export function createAgentCommands(
-  bridge: TauriBridge,
-  options: AgentCommandsOptions = {},
-): AgentTransport {
+export function createAgentCommands(bridge: TauriBridge): AgentTransport {
   return {
     ...createProviderCommands(bridge),
     ...createWorkspaceFileCommands(bridge),
@@ -45,6 +35,6 @@ export function createAgentCommands(
     ...createPullRequestCommands(bridge),
     ...createWorktreeCommands(bridge),
     ...createCheckpointCommands(bridge),
-    ...createTerminalCommands(bridge, options),
+    ...createTerminalCommands(bridge),
   };
 }

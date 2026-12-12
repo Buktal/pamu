@@ -131,12 +131,15 @@ pub use support::fs_atomic;
 pub use support::time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp};
 pub use terminal::{
     MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINAL_SHELL_CHARS, MAX_TERMINALS_PER_WORKSPACE,
-    ScrollbackBuffer, TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MAX_WRITE_BYTES,
+    ScrollbackBuffer, TERMINAL_BACKPRESSURE_HIGH_WATER_BYTES,
+    TERMINAL_BACKPRESSURE_LOW_WATER_BYTES, TERMINAL_BACKPRESSURE_PAUSE_MAX_MS,
+    TERMINAL_DEFAULT_COLS, TERMINAL_DEFAULT_ROWS, TERMINAL_MAX_WRITE_BYTES,
     TERMINAL_MICRO_BATCH_WINDOW_MS, TERMINAL_MIN_COLS, TERMINAL_MIN_ROWS,
-    TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SHELL_ENV_VAR,
-    TERMINAL_STOP_GRACE_MS, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalManager, TerminalPolicy,
-    TerminalSubscription, is_valid_terminal_shell, normalize_terminal_shell_input,
-    resolve_terminal_shell, resolve_terminal_shell_with, strip_outer_quotes,
+    TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
+    TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SHELL_ENV_VAR, TERMINAL_STOP_GRACE_MS,
+    TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalManager, TerminalPolicy, TerminalSubscription,
+    is_valid_terminal_shell, normalize_terminal_shell_input, resolve_terminal_shell,
+    resolve_terminal_shell_with, strip_outer_quotes,
 };
 pub use turn::{
     MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES,

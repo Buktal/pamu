@@ -122,7 +122,12 @@ impl SessionHandle {
             }),
             live: Mutex::new(None),
             restart_lock: tokio::sync::Mutex::new(()),
-            subscribers: SubscriberHub::new(spec.policy.subscriber_max_pending_bytes),
+            subscribers: SubscriberHub::new(
+                spec.policy.subscriber_max_pending_bytes,
+                spec.policy.backpressure_high_water_bytes,
+                spec.policy.backpressure_low_water_bytes,
+                spec.policy.backpressure_pause_max,
+            ),
             next_generation: AtomicU64::new(1),
         })
     }
@@ -210,7 +215,9 @@ impl SessionHandle {
                 crate::error::TerminalError::NotFound,
             ));
         }
-        let (scrollback, truncated) = state.scrollback.snapshot();
+        let (scrollback, truncated) = state
+            .scrollback
+            .tail_snapshot(self.policy.reconnect_snapshot_max_bytes);
         let snapshot = TerminalSnapshot {
             session: state.info.clone(),
             seq: state.seq,
@@ -482,8 +489,10 @@ impl SessionHandle {
     async fn terminate_live_pty(&self, live: &Arc<LivePty>) {
         if !live.is_exited() {
             let live_for_stop = Arc::clone(live);
+            let backpressure = self.subscribers.reader_backpressure();
             let _ = tokio::task::spawn_blocking(move || {
                 live_for_stop.initiate_graceful_stop();
+                backpressure.wake_waiters();
             })
             .await;
 
@@ -494,8 +503,10 @@ impl SessionHandle {
 
             if !exited_gracefully {
                 let live_for_kill = Arc::clone(live);
+                let backpressure = self.subscribers.reader_backpressure();
                 let _ = tokio::task::spawn_blocking(move || {
                     live_for_kill.force_terminate_tree();
+                    backpressure.wake_waiters();
                 })
                 .await;
                 let _ = tokio::time::timeout(FORCE_KILL_SETTLE_TIMEOUT, live.wait_exited()).await;
@@ -524,7 +535,13 @@ impl SessionHandle {
     ) {
         let short_id = self.terminal_id.simple().to_string()[..8].to_string();
         let (raw_tx, raw_rx) = mpsc::sync_channel::<Vec<u8>>(RAW_CHUNK_CHANNEL_DEPTH);
-        spawn_reader_thread(&short_id, Arc::clone(&live), reader, raw_tx);
+        spawn_reader_thread(
+            &short_id,
+            Arc::clone(&live),
+            reader,
+            raw_tx,
+            self.subscribers.reader_backpressure(),
+        );
         self.spawn_coalescer_thread(&short_id, Arc::clone(&live), raw_rx);
         self.spawn_waiter_thread(&short_id, live, child);
     }

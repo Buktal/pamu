@@ -1,12 +1,15 @@
 //! Unit tests for integrated terminal backpressure, live PTY handling, manager limits, scrollback, and shell resolution.
 
 mod backpressure {
+    use std::time::Duration;
+
     use uuid::Uuid;
 
     use super::super::backpressure::*;
     use crate::terminal::model::{
-        TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalSessionInfo, TerminalSnapshot,
-        TerminalStatus, TerminalStreamEvent,
+        TERMINAL_BACKPRESSURE_HIGH_WATER_BYTES, TERMINAL_BACKPRESSURE_LOW_WATER_BYTES,
+        TERMINAL_BACKPRESSURE_PAUSE_MAX_MS, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES,
+        TerminalSessionInfo, TerminalSnapshot, TerminalStatus, TerminalStreamEvent,
     };
 
     /// Builds a dummy terminal snapshot for backpressure unit tests.
@@ -41,7 +44,12 @@ mod backpressure {
     #[tokio::test]
     async fn enforces_exact_256kib_pending_cap_and_triggers_resync_on_overflow() {
         let terminal_id = Uuid::new_v4();
-        let hub = SubscriberHub::new(TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES);
+        let hub = SubscriberHub::new(
+            TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES,
+            TERMINAL_BACKPRESSURE_HIGH_WATER_BYTES,
+            TERMINAL_BACKPRESSURE_LOW_WATER_BYTES,
+            Duration::from_millis(TERMINAL_BACKPRESSURE_PAUSE_MAX_MS),
+        );
 
         // Exact 256 KiB fits without triggering resync.
         let mut exact_sub = hub.subscribe(sample_snapshot(terminal_id));
@@ -93,6 +101,54 @@ mod backpressure {
             }
             other => panic!("expected ResyncRequired, got {other:?}"),
         }
+    }
+
+    /// Verifies PTY reader high/low watermark hysteresis: enters throttling at high water, stays
+    /// throttled between low and high water, releases at low water, and never stays stuck on overflow.
+    #[tokio::test]
+    async fn reader_backpressure_follows_high_low_watermarks_and_releases_on_overflow() {
+        let terminal_id = Uuid::new_v4();
+        let hub = SubscriberHub::new(256, 128, 32, Duration::from_millis(10));
+        let gate = hub.reader_backpressure();
+        let mut sub = hub.subscribe(sample_snapshot(terminal_id));
+
+        assert!(!gate.is_throttled());
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 1,
+            data: "a".repeat(64),
+        });
+        assert!(!gate.is_throttled());
+
+        // Reaching high watermark (128 bytes) throttles the reader.
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 2,
+            data: "b".repeat(64),
+        });
+        assert!(gate.is_throttled());
+
+        // Consuming one 64-byte chunk leaves 64 bytes (> 32 low water), so hysteresis keeps throttling.
+        let _ = sub.recv().await.unwrap();
+        assert!(gate.is_throttled());
+
+        // Consuming the second chunk drops pending to 0 (<= 32 low water) and releases throttling.
+        let _ = sub.recv().await.unwrap();
+        assert!(!gate.is_throttled());
+
+        // Entering overflow (`ResyncRequired`) immediately stops throttling the PTY reader.
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 3,
+            data: "c".repeat(160),
+        });
+        assert!(gate.is_throttled());
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 4,
+            data: "d".repeat(160),
+        });
+        assert!(!gate.is_throttled());
     }
 }
 
@@ -378,6 +434,33 @@ mod scrollback {
         plain.push("01234[info] hi");
         let (snap, _) = plain.snapshot();
         assert_eq!(snap, "34[info] hi");
+    }
+
+    /// Verifies `tail_snapshot` bounds reconnect replay to `max_bytes` while aligning UTF-8 and `vte` escape sequences.
+    #[test]
+    fn tail_snapshot_caps_size_and_skips_split_escape_or_cjk_sequences() {
+        let mut buf = ScrollbackBuffer::new(10_000, 4 * 1024 * 1024);
+        buf.push(&"P".repeat(200_000));
+        buf.push("\x1b[38;5;196m中文尾部\x1b[0m\n");
+        let (tail, truncated) = buf.tail_snapshot(128 * 1024);
+        assert!(truncated);
+        assert!(tail.len() <= 128 * 1024);
+        assert!(!tail.contains('\u{FFFD}'));
+        assert!(tail.ends_with("\x1b[38;5;196m中文尾部\x1b[0m\n"));
+
+        // Cut landing directly inside a CSI sequence in `tail_snapshot` skips cleanly to "hello".
+        let mut tight = ScrollbackBuffer::new(100, 1024);
+        tight.push("xxxx\x1b[38;5;196mhello");
+        let (tight_tail, tight_trunc) = tight.tail_snapshot(14);
+        assert!(tight_trunc);
+        assert_eq!(tight_tail, "hello");
+
+        // Cut landing directly inside a DCS sequence skips cleanly through ST (`\x1b\\`).
+        let mut dcs = ScrollbackBuffer::new(100, 1024);
+        dcs.push("aaaa\x1bP1$rpayload\x1b\\after");
+        let (dcs_tail, dcs_trunc) = dcs.tail_snapshot(16);
+        assert!(dcs_trunc);
+        assert_eq!(dcs_tail, "after");
     }
 
     /// Verifies incremental UTF-8 decoder reassembles multi-byte CJK characters split across raw reads.

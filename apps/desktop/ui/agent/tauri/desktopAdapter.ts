@@ -6,20 +6,14 @@
 import type { DesktopTransport } from "../transport";
 import { defaultTauriBridge, type TauriBridge } from "./bridge";
 import { createShellCommands } from "./host";
-import { createAgentCommands, type TerminalAckTimerDriver } from "./runtime";
-
-/** Optional configuration for `createTauriDesktopAdapter` (deterministic ack timers in tests). */
-export interface TauriDesktopAdapterOptions {
-  ackTimers?: TerminalAckTimerDriver;
-}
+import { createAgentCommands } from "./runtime";
 
 // Creates the single desktop adapter bound to `bridge` (defaults to the live Tauri WebView bridge).
 export function createTauriDesktopAdapter(
   bridge: TauriBridge = defaultTauriBridge,
-  options: TauriDesktopAdapterOptions = {},
 ): DesktopTransport {
   return {
-    ...createAgentCommands(bridge, { ackTimers: options.ackTimers }),
+    ...createAgentCommands(bridge),
     ...createShellCommands(bridge),
   };
 }
