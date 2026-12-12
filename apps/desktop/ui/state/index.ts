@@ -65,6 +65,16 @@ export {
   useSettingsStore,
 } from "./settingsStore";
 export {
+  MAX_UNREAD_THREADS,
+  notifyUnfocusedThreadEvent,
+  resolveThreadLiveStatus,
+  snapshotHasActiveTurn,
+  type ThreadActivitySnapshotOutcome,
+  type ThreadActivityStoreState,
+  type ThreadLiveStatus,
+  useThreadActivityStore,
+} from "./threadActivityStore";
+export {
   type OpenSearchHitParams,
   type PrimedThreadSearch,
   type ThreadNavigationStoreState,

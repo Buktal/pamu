@@ -48,10 +48,16 @@ import { SidebarWorktreeIndicator } from "@/features/workspace/worktree-creation
 import { providerDisplayLabel } from "@/lib/providerLabel";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
+import {
+  resolveThreadLiveStatus,
+  type ThreadLiveStatus,
+  useThreadActivityStore,
+} from "@/state";
 
 interface SidebarThreadRowProps {
   thread: Thread;
   isSelected: boolean;
+  liveStatus?: ThreadLiveStatus;
   isGitRepo?: boolean;
   forkAvailability?: ForkAvailability;
   isForking?: boolean;
@@ -69,6 +75,7 @@ interface SidebarThreadRowProps {
 export function SidebarThreadRow({
   thread,
   isSelected,
+  liveStatus: liveStatusOverride,
   isGitRepo = false,
   forkAvailability,
   isForking = false,
@@ -92,6 +99,10 @@ export function SidebarThreadRow({
   const renameSettledRef = useRef(false);
 
   const isPinned = thread.pinnedAt !== null;
+  const storeLiveStatus = useThreadActivityStore((state) =>
+    resolveThreadLiveStatus(state, thread.id),
+  );
+  const liveStatus = liveStatusOverride ?? storeLiveStatus;
   const providerLabel = providerDisplayLabel(thread.provider.provider);
   const displayTitle =
     thread.title ??
@@ -231,6 +242,32 @@ export function SidebarThreadRow({
         title={displayTitle}
         className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-ui-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
+        {liveStatus !== "idle" && (
+          <span
+            role="img"
+            data-testid={`thread-status-dot-${liveStatus}`}
+            aria-label={t(
+              liveStatus === "pending-approval"
+                ? "sidebar.statusPendingApproval"
+                : liveStatus === "running"
+                  ? "sidebar.statusRunning"
+                  : "sidebar.statusUnreadComplete",
+            )}
+            title={t(
+              liveStatus === "pending-approval"
+                ? "sidebar.statusPendingApproval"
+                : liveStatus === "running"
+                  ? "sidebar.statusRunning"
+                  : "sidebar.statusUnreadComplete",
+            )}
+            className={cn(
+              "size-2 shrink-0 rounded-full",
+              liveStatus === "pending-approval" && "bg-warning",
+              liveStatus === "running" && "animate-pulse bg-info",
+              liveStatus === "unread-complete" && "bg-success",
+            )}
+          />
+        )}
         {isPinned && (
           <Pin
             aria-label={t("sidebar.pinnedBadge")}

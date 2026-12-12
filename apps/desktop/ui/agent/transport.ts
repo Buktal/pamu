@@ -530,6 +530,8 @@ export interface ShellTransport {
   minimizeWindow(): Promise<void>;
   toggleMaximizeWindow(): Promise<boolean>;
   closeWindow(): Promise<void>;
+  focusMainWindow(): Promise<void>;
+  requestUnfocusedAttention(critical?: boolean): Promise<boolean>;
   subscribeWindowMaximized(
     onChange: (maximized: boolean) => void,
   ): Promise<UnlistenFn>;

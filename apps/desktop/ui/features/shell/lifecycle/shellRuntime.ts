@@ -19,16 +19,18 @@ import {
   ARCHIVED_THREADS_QUERY_KEY,
   THREADS_QUERY_KEY,
 } from "@/features/workspace";
-import { applyLanguagePreference } from "@/i18n";
+import i18n, { applyLanguagePreference } from "@/i18n";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
+  notifyUnfocusedThreadEvent,
   subscribeSettingsThemeSync,
   useDialogStore,
   useLayoutStore,
   useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
+  useThreadActivityStore,
 } from "@/state";
 
 export interface RegisterGlobalShellShortcutsParams {
@@ -175,6 +177,52 @@ export function useShellRuntime(params: {
     const stopThemeSync = subscribeSettingsThemeSync();
     const stopLanguageSync = subscribeSettingsLanguageSync();
     const stopMenu = subscribeHostMenuActions();
+    const stopActivitySync = threadProjectionStore.subscribe((next, prev) => {
+      const nav = useNavigationStore.getState();
+      const viewedThreadId =
+        nav.activeView === "home" ? nav.activeThreadId : null;
+      const focused =
+        typeof document !== "undefined" ? document.hasFocus() : true;
+      const activity = useThreadActivityStore.getState();
+      for (const [threadId, entry] of Object.entries(next.projections)) {
+        if (!entry.snapshot || entry === prev.projections[threadId]) continue;
+        const { notify } = activity.syncProjectionSnapshot(
+          threadId,
+          entry.snapshot,
+          viewedThreadId,
+          focused,
+        );
+        if (!notify) continue;
+        const threadTitle =
+          entry.snapshot.thread.title ??
+          i18n.t("sidebar.newThreadFallbackTitle", {
+            provider: entry.snapshot.thread.provider.provider,
+          });
+        void notifyUnfocusedThreadEvent({
+          kind: notify,
+          threadId,
+          title: i18n.t(
+            notify === "approval"
+              ? "sidebar.notifyApprovalTitle"
+              : "sidebar.notifyCompletedTitle",
+          ),
+          body: i18n.t(
+            notify === "approval"
+              ? "sidebar.notifyApprovalBody"
+              : "sidebar.notifyCompletedBody",
+            { title: threadTitle },
+          ),
+          onSelectThread: (targetId) => {
+            useNavigationStore.getState().selectThread(targetId);
+          },
+        });
+      }
+    });
+    const stopUnreadClear = useNavigationStore.subscribe((next) => {
+      if (next.activeView === "home" && next.activeThreadId) {
+        useThreadActivityStore.getState().markThreadViewed(next.activeThreadId);
+      }
+    });
     const stopShortcuts = registerGlobalShellShortcuts({
       canShowTerminal: () => canShowTerminalRef.current,
       getActiveExecutionRoot: () => activeExecutionRootRef.current,
@@ -190,6 +238,8 @@ export function useShellRuntime(params: {
       stopThemeSync();
       stopLanguageSync();
       stopMenu();
+      stopActivitySync();
+      stopUnreadClear();
       stopShortcuts();
       stopWindowKeydown();
     };
