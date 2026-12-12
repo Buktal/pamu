@@ -554,6 +554,7 @@ impl ManagedWorktreeService {
                         workspace_id,
                         worktree_path: wt_path.to_string_lossy().into_owned(),
                         force: options.force_remove_worktree,
+                        delete_merged_branch: false,
                     })
                     .await;
                 if let Ok(removal_result) = outcome {

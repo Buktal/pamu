@@ -663,6 +663,7 @@ async fn creation_branch_naming_merge_base_monorepo_non_git_and_external_rejecti
             workspace_id: ws.id,
             worktree_path: external_wt.to_string_lossy().into_owned(),
             force: true,
+            delete_merged_branch: false,
         })
         .await
         .unwrap_err();
@@ -1110,6 +1111,7 @@ async fn anomaly_discovery_previous_roots_and_branch_sync() {
             workspace_id: ws.id,
             worktree_path: crash_entry.path.clone(),
             force: false,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -1127,6 +1129,7 @@ async fn anomaly_discovery_previous_roots_and_branch_sync() {
             workspace_id: ws.id,
             worktree_path: crash_entry.path.clone(),
             force: true,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -1233,6 +1236,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
             workspace_id: ws_id,
             worktree_path: wt_str.clone(),
             force: true,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -1279,6 +1283,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
             workspace_id: ws_id,
             worktree_path: wt_str.clone(),
             force: true,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -1303,6 +1308,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
             workspace_id: ws_id,
             worktree_path: wt_str.clone(),
             force: false,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -1353,6 +1359,7 @@ async fn removal_gate_blockers_dirty_junction_safe_and_branch_rebuild() {
             workspace_id: ws_id,
             worktree_path: wt_str.clone(),
             force: true,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -1700,6 +1707,7 @@ async fn missing_locked_worktree_requires_force_and_prunes_cleanly_when_forced()
             workspace_id: ws.id,
             worktree_path: wt_str.clone(),
             force: false,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -1725,6 +1733,7 @@ async fn missing_locked_worktree_requires_force_and_prunes_cleanly_when_forced()
             workspace_id: ws.id,
             worktree_path: wt_str.clone(),
             force: true,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -1748,6 +1757,139 @@ async fn missing_locked_worktree_requires_force_and_prunes_cleanly_when_forced()
     // Preserved local branch must still exist.
     let branch_check = run_git(&repo, &["branch", "--list", "feat/missing-locked"]);
     assert!(branch_check.contains("feat/missing-locked"));
+
+    services.runtime.shutdown().await;
+}
+
+/// Verifies W5.6b worktree bootstrap and cleanup:
+/// 1. `.worktreeinclude` copies gitignored local files into the newly created worktree without overwriting tracked files.
+/// 2. `.pamu/worktree-setup.json` discovers `setupCommand` without auto-executing it.
+/// 3. `delete_merged_branch: true` deletes fully merged branches (`git branch -d`) while preserving unmerged branches.
+#[tokio::test]
+async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("bootstrap-repo");
+    init_git_repo(&repo);
+    fs::write(repo.join(".gitignore"), ".env\n.env.local\nconfig/local.json\n").unwrap();
+    fs::write(
+        repo.join(".worktreeinclude"),
+        "# Local env files\n.env*\nconfig/local.json\n",
+    )
+    .unwrap();
+    fs::create_dir_all(repo.join(".pamu")).unwrap();
+    fs::write(
+        repo.join(".pamu").join("worktree-setup.json"),
+        r#"{"setupCommand":"bun install --frozen-lockfile"}"#,
+    )
+    .unwrap();
+    run_git(&repo, &["add", ".gitignore", ".worktreeinclude", ".pamu/worktree-setup.json"]);
+    run_git(&repo, &["commit", "-m", "add worktree bootstrap config"]);
+
+    // Write gitignored local secrets/config in the main repo root.
+    fs::write(repo.join(".env"), "PORT=3000\n").unwrap();
+    fs::create_dir_all(repo.join("config")).unwrap();
+    fs::write(repo.join("config").join("local.json"), "{\"debug\":true}\n").unwrap();
+
+    let wt_root = dir.path().join("managed-wt");
+    let (adapter, _rx) = GatedWorktreeAdapter::new();
+    let services = RuntimeServices::open(
+        &dir.path().join("agent.sqlite3"),
+        [Arc::clone(&adapter) as Arc<dyn ProviderAdapter>],
+    )
+    .unwrap();
+    services
+        .runtime
+        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([wt_root])));
+
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
+
+    // 1. Create a worktree and verify `.worktreeinclude` copy + setup command discovery.
+    let created_merged = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/merged-cleanup".into()),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        created_merged.copied_include_files,
+        vec![".env".to_string(), "config/local.json".to_string()]
+    );
+    assert_eq!(
+        created_merged.setup_command.as_deref(),
+        Some("bun install --frozen-lockfile")
+    );
+    let merged_wt_path = std::path::PathBuf::from(&created_merged.worktree.path);
+    assert_eq!(
+        fs::read_to_string(merged_wt_path.join(".env")).unwrap(),
+        "PORT=3000\n"
+    );
+    assert_eq!(
+        fs::read_to_string(merged_wt_path.join("config").join("local.json")).unwrap(),
+        "{\"debug\":true}\n"
+    );
+
+    // Removing a fully merged branch with `delete_merged_branch: true` deletes the local branch cleanly.
+    let rm_merged = services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: created_merged.worktree.path.clone(),
+            force: false,
+            delete_merged_branch: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rm_merged.status, RemoveManagedWorktreeStatus::Removed);
+    assert_eq!(
+        rm_merged.deleted_branch.as_deref(),
+        Some("feat/merged-cleanup")
+    );
+    assert!(rm_merged.branch_preserved.is_none());
+    let branch_after = run_git(&repo, &["branch", "--list", "feat/merged-cleanup"]);
+    assert!(branch_after.trim().is_empty());
+
+    // 2. Create a second worktree with an unmerged commit; `delete_merged_branch: true` MUST preserve it.
+    let created_unmerged = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/unmerged-keep".into()),
+        })
+        .await
+        .unwrap();
+    let unmerged_wt_path = std::path::PathBuf::from(&created_unmerged.worktree.path);
+    fs::write(unmerged_wt_path.join("unmerged.txt"), "keep me\n").unwrap();
+    run_git(&unmerged_wt_path, &["add", "unmerged.txt"]);
+    run_git(&unmerged_wt_path, &["commit", "-m", "unmerged work"]);
+
+    let rm_unmerged = services
+        .worktrees
+        .remove(RemoveManagedWorktreeRequest {
+            workspace_id: ws.id,
+            worktree_path: created_unmerged.worktree.path.clone(),
+            force: false,
+            delete_merged_branch: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(rm_unmerged.status, RemoveManagedWorktreeStatus::Removed);
+    assert!(rm_unmerged.deleted_branch.is_none());
+    assert_eq!(
+        rm_unmerged.branch_preserved.as_deref(),
+        Some("feat/unmerged-keep")
+    );
+    let kept = run_git(&repo, &["branch", "--list", "feat/unmerged-keep"]);
+    assert!(kept.contains("feat/unmerged-keep"));
 
     services.runtime.shutdown().await;
 }

@@ -484,6 +484,7 @@ async fn orphan_transition_after_thread_deletion_and_missing_branch_rebuild_erro
             workspace_id: ws_id,
             worktree_path: orphan_wt.to_string_lossy().into_owned(),
             force: false,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -515,6 +516,7 @@ async fn orphan_transition_after_thread_deletion_and_missing_branch_rebuild_erro
             workspace_id: ws_id,
             worktree_path: gone_wt.to_string_lossy().into_owned(),
             force: false,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -647,6 +649,7 @@ async fn root_migration_combines_capacity_across_old_and_new_roots_and_reopens_a
             workspace_id: ws.id,
             worktree_path: old_2.worktree.path.clone(),
             force: false,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();
@@ -751,6 +754,7 @@ async fn inflight_creation_blocks_removal_and_leaves_zero_partial_dirs_after_can
             workspace_id: ws.id,
             worktree_path: creating_path,
             force: true,
+            delete_merged_branch: false,
         })
         .await
         .unwrap();

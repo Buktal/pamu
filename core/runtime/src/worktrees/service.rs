@@ -21,6 +21,7 @@ use crate::{
 
 use super::{
     WorktreeExitSummaryProvider, WorktreePolicy,
+    bootstrap::{copy_worktree_included_files, discover_worktree_setup_command},
     creation::{
         ActiveCreationRegistry, CreationCancelHandle, WorktreeAddSpec, allocate_bucket_dir,
         ensure_active_managed_root, rollback_failed_creation, run_cancellable_worktree_add,
@@ -257,19 +258,20 @@ impl ManagedWorktreeService {
     fn settle_creation_outcome(
         &self,
         operation_id: Uuid,
-        outcome: Result<ManagedWorktreeInfo, RuntimeError>,
+        outcome: Result<(ManagedWorktreeInfo, Vec<String>, Option<String>), RuntimeError>,
     ) -> Result<CreateManagedWorktreeResult, RuntimeError> {
         match outcome {
-            Ok(worktree) => {
-                self.inner.creations.finish(
+            Ok((worktree, copied_include_files, setup_command)) => {
+                self.inner.creations.finish_completed(
                     operation_id,
-                    WorktreeCreationPhase::Completed,
-                    None,
-                    None,
+                    copied_include_files.clone(),
+                    setup_command.clone(),
                 );
                 Ok(CreateManagedWorktreeResult {
                     operation_id,
                     worktree,
+                    copied_include_files,
+                    setup_command,
                 })
             }
             Err(err) => {
@@ -291,11 +293,12 @@ impl ManagedWorktreeService {
     }
 
     /// Executes an admitted creation operation: allocates bucket, runs cancellable `git worktree add`
-    /// with `--lock --reason pamu-create-<opId>`, persists `pamu-merge-base`, unlocks, and rolls back cleanly on error.
+    /// with `--lock --reason pamu-create-<opId>`, persists `pamu-merge-base`, unlocks, copies `.worktreeinclude`
+    /// local files, discovers optional setup hook command, and rolls back cleanly on error.
     async fn execute_admitted_creation(
         &self,
         ctx: AdmittedCreationContext<'_>,
-    ) -> Result<ManagedWorktreeInfo, RuntimeError> {
+    ) -> Result<(ManagedWorktreeInfo, Vec<String>, Option<String>), RuntimeError> {
         let (bucket_dir, bucket, worktree_path, execution_path) = self
             .allocate_creation_paths(ctx.active_root, ctx.source)
             .await?;
@@ -331,44 +334,49 @@ impl ManagedWorktreeService {
             return Err(err);
         }
 
-        let (verified, dirty) = match self.finalize_created_worktree(&ctx, &worktree_path).await {
-            Ok(data) => data,
-            Err(err) => {
-                self.rollback_creation_blocking(
-                    ctx.source,
-                    &bucket_dir,
-                    &worktree_path,
-                    Some(ctx.branch_name),
-                )
-                .await;
-                return Err(err);
-            }
-        };
+        let (verified, dirty, copied_include_files, setup_command) =
+            match self.finalize_created_worktree(&ctx, &worktree_path).await {
+                Ok(data) => data,
+                Err(err) => {
+                    self.rollback_creation_blocking(
+                        ctx.source,
+                        &bucket_dir,
+                        &worktree_path,
+                        Some(ctx.branch_name),
+                    )
+                    .await;
+                    return Err(err);
+                }
+            };
 
         let path_str = verified.worktree_toplevel.to_string_lossy().into_owned();
         let exec_str = verified.execution_path.to_string_lossy().into_owned();
         let exec_key = normalize_identity_key(&exec_str);
 
-        Ok(ManagedWorktreeInfo {
-            workspace_id: ctx.workspace_id,
-            path: path_str,
-            execution_path: exec_str,
-            execution_root_key: exec_key,
-            bucket,
-            repo_name: ctx.source.repo_name.clone(),
-            branch: Some(ctx.branch_name.to_string()),
-            head_oid: Some(ctx.start_commit.to_string()),
-            merge_base: Some(ctx.merge_base.to_string()),
-            health: ManagedWorktreeHealth::Orphan,
-            locked: false,
-            lock_reason: None,
-            prunable: false,
-            prunable_reason: None,
-            has_submodules: false,
-            dirty: Some(dirty),
-            threads: Vec::new(),
-            active_operation_id: None,
-        })
+        Ok((
+            ManagedWorktreeInfo {
+                workspace_id: ctx.workspace_id,
+                path: path_str,
+                execution_path: exec_str,
+                execution_root_key: exec_key,
+                bucket,
+                repo_name: ctx.source.repo_name.clone(),
+                branch: Some(ctx.branch_name.to_string()),
+                head_oid: Some(ctx.start_commit.to_string()),
+                merge_base: Some(ctx.merge_base.to_string()),
+                health: ManagedWorktreeHealth::Orphan,
+                locked: false,
+                lock_reason: None,
+                prunable: false,
+                prunable_reason: None,
+                has_submodules: false,
+                dirty: Some(dirty),
+                threads: Vec::new(),
+                active_operation_id: None,
+            },
+            copied_include_files,
+            setup_command,
+        ))
     }
 
     /// Reserves a fresh `<active_root>/<8-hex>/<repoName>` bucket directory and computes its execution path.
@@ -393,7 +401,8 @@ impl ManagedWorktreeService {
         .await
     }
 
-    /// Persists `pamu-merge-base`, clears the creation crash-lock, verifies ownership, and probes dirty state.
+    /// Persists `pamu-merge-base`, clears the creation crash-lock, verifies ownership,
+    /// copies `.worktreeinclude` ignored files, discovers optional setup command, and probes dirty state.
     async fn finalize_created_worktree(
         &self,
         ctx: &AdmittedCreationContext<'_>,
@@ -402,11 +411,14 @@ impl ManagedWorktreeService {
         (
             crate::workspace::VerifiedLinkedWorktree,
             super::types::WorktreeDirtySummary,
+            Vec<String>,
+            Option<String>,
         ),
         RuntimeError,
     > {
         let cli = Arc::clone(&self.inner.cli);
         let common_dir = ctx.source.git_common_dir.clone();
+        let source_root = ctx.source.source_root.clone();
         let wt_path = worktree_path.to_path_buf();
         let ws_path = ctx.workspace_path.to_path_buf();
         let branch = ctx.branch_name.to_string();
@@ -416,8 +428,11 @@ impl ManagedWorktreeService {
             unlock_worktree_best_effort(&cli, &common_dir, &wt_path);
             let verified = verify_linked_git_worktree(&ws_path, &wt_path)
                 .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
+            let copied_include_files =
+                copy_worktree_included_files(&source_root, &verified.worktree_toplevel);
+            let setup_command = discover_worktree_setup_command(&source_root);
             let dirty = probe_dirty_status(&cli, &verified.worktree_toplevel)?;
-            Ok((verified, dirty))
+            Ok((verified, dirty, copied_include_files, setup_command))
         })
         .await
     }

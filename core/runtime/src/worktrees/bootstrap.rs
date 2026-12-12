@@ -1,0 +1,170 @@
+//! Bounded `.worktreeinclude` local ignored-file copying and `.pamu/worktree-setup.json`
+//! setup command discovery for newly created managed Git worktrees.
+
+use std::{
+    fs,
+    path::{Component, Path},
+};
+
+use ignore::{WalkBuilder, overrides::OverrideBuilder};
+use serde::Deserialize;
+
+/// Maximum `.worktreeinclude` file size read from the source repository root (64 KiB).
+const MAX_WORKTREE_INCLUDE_SPEC_BYTES: u64 = 64 * 1024;
+/// Maximum pattern lines parsed from `.worktreeinclude`.
+const MAX_WORKTREE_INCLUDE_RULES: usize = 256;
+/// Maximum local files copied per newly created worktree.
+pub(crate) const MAX_WORKTREE_INCLUDE_FILES: usize = 64;
+/// Maximum total bytes copied per newly created worktree (16 MiB).
+pub(crate) const MAX_WORKTREE_INCLUDE_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum `.pamu/worktree-setup.json` config file size (16 KiB).
+const MAX_SETUP_CONFIG_BYTES: u64 = 16 * 1024;
+/// Maximum accepted length for a discovered worktree setup command.
+const MAX_SETUP_COMMAND_CHARS: usize = 2048;
+
+/// Optional repository-local worktree setup descriptor stored at `.pamu/worktree-setup.json`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorktreeSetupConfig {
+    setup_command: Option<String>,
+}
+
+/// Returns whether a relative path stays strictly inside its root without parent-dir traversal or `.git`.
+fn is_safe_relative_worktree_path(rel: &Path) -> bool {
+    let mut components = rel.components().peekable();
+    if components.peek().is_none() {
+        return false;
+    }
+    for (idx, component) in components.enumerate() {
+        match component {
+            Component::Normal(part) => {
+                if idx == 0 && part == ".git" {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Parses `.worktreeinclude` glob rules from `source_repo_root`, returning `None` when absent or empty.
+fn read_worktree_include_rules(source_repo_root: &Path) -> Option<Vec<String>> {
+    let spec_path = source_repo_root.join(".worktreeinclude");
+    let meta = fs::symlink_metadata(&spec_path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_WORKTREE_INCLUDE_SPEC_BYTES {
+        return None;
+    }
+    let raw = fs::read_to_string(&spec_path).ok()?;
+    let rules: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .take(MAX_WORKTREE_INCLUDE_RULES)
+        .map(str::to_string)
+        .collect();
+    (!rules.is_empty()).then_some(rules)
+}
+
+/// Copies bounded, symlink-free local files matching `.worktreeinclude` from `source_repo_root`
+/// into `worktree_root` without overwriting files already checked out by Git.
+pub(crate) fn copy_worktree_included_files(
+    source_repo_root: &Path,
+    worktree_root: &Path,
+) -> Vec<String> {
+    let Some(rules) = read_worktree_include_rules(source_repo_root) else {
+        return Vec::new();
+    };
+
+    let mut override_builder = OverrideBuilder::new(source_repo_root);
+    // Exclude `.git` unconditionally before applying positive user include patterns.
+    let _ = override_builder.add("!.git/**");
+    for rule in &rules {
+        let normalized = rule.trim_start_matches("./");
+        if normalized.is_empty() {
+            continue;
+        }
+        let _ = override_builder.add(normalized);
+    }
+    let Ok(overrides) = override_builder.build() else {
+        return Vec::new();
+    };
+
+    let walker = WalkBuilder::new(source_repo_root)
+        .standard_filters(false)
+        .hidden(false)
+        .follow_links(false)
+        .overrides(overrides)
+        .build();
+
+    let mut copied = Vec::new();
+    let mut copied_bytes: u64 = 0;
+
+    for entry in walker.flatten() {
+        if copied.len() >= MAX_WORKTREE_INCLUDE_FILES {
+            break;
+        }
+        if entry.depth() == 0 || entry.path_is_symlink() {
+            continue;
+        }
+        let Some(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let src_path = entry.path();
+        let Ok(rel) = src_path.strip_prefix(source_repo_root) else {
+            continue;
+        };
+        if !is_safe_relative_worktree_path(rel) {
+            continue;
+        }
+        let dest_path = worktree_root.join(rel);
+        if dest_path.exists() {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(src_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            continue;
+        }
+        let next_total = copied_bytes.saturating_add(meta.len());
+        if next_total > MAX_WORKTREE_INCLUDE_BYTES {
+            continue;
+        }
+        if let Some(parent) = dest_path.parent()
+            && fs::create_dir_all(parent).is_err()
+        {
+            continue;
+        }
+        if fs::copy(src_path, &dest_path).is_ok() {
+            copied_bytes = next_total;
+            copied.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+
+    copied.sort();
+    copied
+}
+
+/// Discovers an optional setup command declared in `<source_repo_root>/.pamu/worktree-setup.json`
+/// without ever executing it automatically (returned to the UI for explicit user trust and terminal launch).
+pub(crate) fn discover_worktree_setup_command(source_repo_root: &Path) -> Option<String> {
+    let config_path = source_repo_root.join(".pamu").join("worktree-setup.json");
+    let meta = fs::symlink_metadata(&config_path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_SETUP_CONFIG_BYTES {
+        return None;
+    }
+    let raw = fs::read_to_string(&config_path).ok()?;
+    let parsed: WorktreeSetupConfig = serde_json::from_str(&raw).ok()?;
+    let command = parsed.setup_command?.trim().to_string();
+    if command.is_empty()
+        || command.len() > MAX_SETUP_COMMAND_CHARS
+        || command.contains('\0')
+    {
+        return None;
+    }
+    Some(command)
+}

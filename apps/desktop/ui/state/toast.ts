@@ -41,10 +41,16 @@ export type NoticeErrorKey =
 
 export type AppToastTone = "success" | "info" | "error";
 
+export interface AppToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface AppToastData {
   tone: AppToastTone;
   errorKey?: NoticeErrorKey;
   rawError?: unknown;
+  action?: AppToastAction;
 }
 
 interface QueuedToastEntry {
@@ -146,15 +152,18 @@ export const appToast = {
     });
   },
 
-  // Emits a transient informational toast.
-  info(message: string): void {
+  // Emits a transient informational toast, optionally attaching one explicit action button.
+  info(
+    message: string,
+    options?: { action?: AppToastAction; timeout?: number },
+  ): void {
     const trimmed = message.trim();
     if (!trimmed) return;
     latestNotice = trimmed;
     enqueueOrEmit({
       description: trimmed,
-      timeout: TOAST_DEFAULT_TIMEOUT_MS,
-      data: { tone: "info" },
+      timeout: options?.timeout ?? TOAST_DEFAULT_TIMEOUT_MS,
+      data: { tone: "info", action: options?.action },
     });
   },
 

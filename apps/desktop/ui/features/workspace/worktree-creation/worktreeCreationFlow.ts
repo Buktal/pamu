@@ -25,15 +25,18 @@ import {
 import { threadProjectionStore } from "@/agent/projection";
 import { getInstanceExecutablePath } from "@/agent/shell";
 import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { buildInstanceProviderSettings } from "@/lib/providerDrivers";
 import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
+  appToast,
   type ComposerRichDraftPayload,
   THREADS_QUERY_KEY,
   useDraftStore,
   useNavigationStore,
   useSettingsStore,
+  useWorkbenchSyncStore,
   WORKSPACES_QUERY_KEY,
 } from "@/state";
 import type { PendingCreationExecutionSettings } from "./worktreeCreationModel";
@@ -239,15 +242,67 @@ async function createThreadWithStrategy(params: {
   }
 }
 
+// Emits post-creation toasts for copied `.worktreeinclude` files and opt-in terminal execution of `.pamu/worktree-setup.json`.
+export function notifyWorktreeBootstrap(
+  workspace: Workspace,
+  worktreePath: string | null,
+  record: WorktreeCreationRecord | null,
+): void {
+  if (!record) return;
+  if (record.copiedIncludeFiles.length > 0) {
+    appToast.info(
+      String(
+        i18n.t("worktreeManage.confirm.copiedIncludeFilesNotice", {
+          count: record.copiedIncludeFiles.length,
+        }),
+      ),
+    );
+  }
+  if (record.setupCommand && worktreePath) {
+    const setupCommand = record.setupCommand;
+    appToast.info(
+      String(
+        i18n.t("worktreeManage.confirm.setupHookReadyNotice", {
+          command: setupCommand,
+        }),
+      ),
+      {
+        timeout: 20_000,
+        action: {
+          label: String(i18n.t("worktreeManage.confirm.setupHookRunAction")),
+          onClick: () => {
+            useWorkbenchSyncStore.getState().requestRunInTerminal({
+              root: {
+                workspaceId: workspace.id,
+                worktreePath,
+                rootKey: buildExecutionRootKey(workspace.id, worktreePath),
+                workspaceName: workspace.name,
+              },
+              title: String(
+                i18n.t("worktreeManage.confirm.setupHookTerminalTitle"),
+              ),
+              command: setupCommand,
+            });
+          },
+        },
+      },
+    );
+  }
+}
+
 // Creates a new thread inside a newly created managed worktree while streaming live progress events.
 export async function executeNewWorktreeThreadLaunch(
   params: ExecuteNewWorktreeLaunchParams,
 ): Promise<WorktreeThreadLaunchOutcome> {
   const queryClient = params.queryClient ?? appQueryClient;
   let unlisten: (() => void) | null = null;
+  let completedRecord: WorktreeCreationRecord | null = null;
   try {
     unlisten = await onWorktreeCreationProgress((event) => {
       if (event.record.operationId === params.operationId) {
+        if (event.record.phase === "completed") {
+          completedRecord = event.record;
+        }
         params.onProgress(event.record);
       }
     });
@@ -274,6 +329,12 @@ export async function executeNewWorktreeThreadLaunch(
         failureCode: created.failureCode,
       };
     }
+
+    notifyWorktreeBootstrap(
+      params.workspace,
+      created.thread.worktreePath,
+      completedRecord,
+    );
 
     params.onPhaseChange("starting_session");
     await finishCreatedThreadHandoff({

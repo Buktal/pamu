@@ -31,23 +31,28 @@ function makeTurn(
 ): Turn {
   return {
     id,
-    threadId: "t-1",
     kind,
+    ordinal: Number.parseInt(id, 10) || 1,
+    instanceId: "claude",
+    provider: "claude",
+    modelId: null,
     status: "completed",
+    permissionMode: "ask",
     prompt,
     response: assistantTexts.join("\n\n"),
     attachments: [],
     references: [],
+    queue: null,
     items: assistantTexts.map((text, idx) => ({
       id: `item-${id}-${idx}`,
       kind: "assistant_text" as const,
       text,
+      createdAt: 1_700_000_000_100 + idx,
     })),
     startedAt: 1_700_000_000_000,
     completedAt: 1_700_000_001_000,
     error: null,
     failure: null,
-    usage: null,
     checkpoint: null,
   };
 }

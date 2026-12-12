@@ -301,6 +301,7 @@ export function ManagedWorktreesDialog() {
         target={dialog.confirmTarget}
         removing={dialog.removing}
         onForceConfirmedChange={dialog.setForceConfirmed}
+        onDeleteMergedBranchChange={dialog.setDeleteMergedBranch}
         onCancel={dialog.cancelRemove}
         onConfirm={() => void dialog.confirmRemove()}
       />

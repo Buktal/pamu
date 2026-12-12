@@ -53,6 +53,13 @@ export const worktreeManageLocale = defineLocaleBundle({
           "保留 Git 本地分支「{{branch}}」，绝不删除本地提交历史。",
         impactBranchPreservedGeneric:
           "保留对应 Git 本地分支，绝不删除本地提交历史。",
+        deleteMergedBranchLabel:
+          "同时安全删除已完全合并的本地分支「{{branch}}」（仅执行 git branch -d）",
+        copiedIncludeFilesNotice:
+          "已按 .worktreeinclude 复制 {{count}} 个本地文件到新 Worktree。",
+        setupHookReadyNotice: "检测到仓库 Setup 脚本：{{command}}",
+        setupHookRunAction: "在内置终端运行",
+        setupHookTerminalTitle: "Worktree Setup",
         impactThreadsReadOnly:
           "原关联会话将保留为只读历史记录，后续可随时从原分支重建 Worktree 恢复。",
         dirtyWarningTitle: "检测到未提交改动或特殊保护状态",
@@ -131,6 +138,13 @@ export const worktreeManageLocale = defineLocaleBundle({
           'Preserves the local Git branch "{{branch}}" and never deletes local commits.',
         impactBranchPreservedGeneric:
           "Preserves the local Git branch and never deletes local commits.",
+        deleteMergedBranchLabel:
+          'Also safely delete local branch "{{branch}}" if already merged (git branch -d)',
+        copiedIncludeFilesNotice:
+          "Copied {{count}} local file(s) from .worktreeinclude into the new worktree.",
+        setupHookReadyNotice: "Worktree setup command detected: {{command}}",
+        setupHookRunAction: "Run in Terminal",
+        setupHookTerminalTitle: "Worktree Setup",
         impactThreadsReadOnly:
           "Linked threads remain readable as read-only history and can be rebuilt from the preserved branch anytime.",
         dirtyWarningTitle: "Uncommitted changes or protection detected",

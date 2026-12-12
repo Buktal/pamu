@@ -3,6 +3,7 @@
 //! synchronous removal gating, Windows NTFS junction-safe `.git`-last removal,
 //! explicit branch rebuild recovery, and exclusive-worktree thread deletion coordination.
 
+mod bootstrap;
 mod creation;
 mod git_ops;
 mod reconcile;

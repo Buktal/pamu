@@ -46,6 +46,7 @@ export interface RemoveWorktreeConfirmState {
   hasSubmodules: boolean;
   serverRequiresForce: boolean;
   forceConfirmed: boolean;
+  deleteMergedBranch: boolean;
   blockers: WorktreeRemovalBlocker[];
   errorMessage: string | null;
 }
@@ -84,6 +85,7 @@ export interface ManagedWorktreesDialogState {
   requestRemove: (worktree: ManagedWorktreeInfo) => void;
   cancelRemove: () => void;
   setForceConfirmed: (checked: boolean) => void;
+  setDeleteMergedBranch: (checked: boolean) => void;
   confirmRemove: () => Promise<boolean>;
   pruneWorktree: (worktree: ManagedWorktreeInfo) => Promise<boolean>;
   reset: () => void;
@@ -179,6 +181,7 @@ function createConfirmTarget(
     hasSubmodules: worktree.hasSubmodules,
     serverRequiresForce: false,
     forceConfirmed: false,
+    deleteMergedBranch: false,
     blockers: [],
     errorMessage: null,
   };
@@ -215,6 +218,7 @@ async function executeConfirmRemove(
       workspaceId,
       worktreePath: target.worktree.path,
       force: needsForce ? target.forceConfirmed : false,
+      deleteMergedBranch: target.deleteMergedBranch,
     });
     return await settleRemoveResult(
       deps,
@@ -421,6 +425,20 @@ export function createManagedWorktreesDialogStore(
               confirmTarget: {
                 ...state.confirmTarget,
                 forceConfirmed: checked,
+              },
+            }
+          : state,
+      );
+    },
+
+    // Toggles optional safe deletion (`git branch -d`) of the worktree's local branch if already merged.
+    setDeleteMergedBranch: (checked) => {
+      set((state) =>
+        state.confirmTarget
+          ? {
+              confirmTarget: {
+                ...state.confirmTarget,
+                deleteMergedBranch: checked,
               },
             }
           : state,

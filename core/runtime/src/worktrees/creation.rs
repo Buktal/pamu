@@ -129,6 +129,8 @@ impl ActiveCreationRegistry {
             branch_name,
             worktree_path: None,
             execution_path: None,
+            copied_include_files: Vec::new(),
+            setup_command: None,
             output: String::new(),
             failure_code: None,
             error_detail: None,
@@ -193,6 +195,35 @@ impl ActiveCreationRegistry {
             );
             entry.record.updated_at = now_epoch_millis();
             entry.record.clone()
+        };
+        let _ = self
+            .events_tx
+            .send(WorktreeCreationProgressEvent { record: snapshot });
+    }
+
+    /// Transitions an active creation record into `Completed`, attaching copied `.worktreeinclude`
+    /// paths and any discovered `.pamu/worktree-setup.json` command for UI display.
+    pub(crate) fn finish_completed(
+        &self,
+        operation_id: Uuid,
+        copied_include_files: Vec<String>,
+        setup_command: Option<String>,
+    ) {
+        let snapshot = {
+            let mut guard = self.entries.lock().expect("lock poisoned");
+            let Some(entry) = guard.get_mut(&operation_id) else {
+                return;
+            };
+            entry.record.phase = WorktreeCreationPhase::Completed;
+            entry.record.copied_include_files = copied_include_files;
+            entry.record.setup_command = setup_command;
+            entry.record.failure_code = None;
+            entry.record.error_detail = None;
+            entry.record.updated_at = now_epoch_millis();
+            entry.cancel = None;
+            let snapshot = entry.record.clone();
+            prune_settled_entries(&mut guard);
+            snapshot
         };
         let _ = self
             .events_tx

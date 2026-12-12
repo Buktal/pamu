@@ -144,6 +144,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
           status: "removed",
           worktreePath: req.worktreePath,
           branchPreserved: clean.branch,
+          deletedBranch: null,
           failureCode: null,
           blockers: [],
           dirty: null,
@@ -170,11 +171,20 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
 
     store.getState().requestRemove(clean);
     expect(store.getState().confirmTarget?.worktree.path).toBe(clean.path);
+    expect(store.getState().confirmTarget?.deleteMergedBranch).toBe(false);
+    store.getState().setDeleteMergedBranch(true);
+    expect(store.getState().confirmTarget?.deleteMergedBranch).toBe(true);
+    store.getState().setDeleteMergedBranch(false);
 
     const removed = await store.getState().confirmRemove();
     expect(removed).toBe(true);
     expect(removeCalls).toEqual([
-      { workspaceId: "ws-1", worktreePath: clean.path, force: false },
+      {
+        workspaceId: "ws-1",
+        worktreePath: clean.path,
+        force: false,
+        deleteMergedBranch: false,
+      },
     ]);
     expect(store.getState().confirmTarget).toBeNull();
     expect(store.getState().list?.worktrees).toHaveLength(0);
@@ -251,6 +261,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
         status: "removed",
         worktreePath: req.worktreePath,
         branchPreserved: missingLocked.branch,
+        deletedBranch: null,
         failureCode: null,
         blockers: [],
         dirty: null,
@@ -353,6 +364,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
             status: "removed",
             worktreePath: req.worktreePath,
             branchPreserved: activeWt.branch,
+            deletedBranch: null,
             failureCode: null,
             blockers: [],
             dirty: null,
@@ -402,6 +414,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       status: "blocked",
       worktreePath: dirty.path,
       branchPreserved: null,
+      deletedBranch: null,
       failureCode: "worktree_busy",
       blockers: [
         { kind: "active_turn", count: 1, labels: ["Refactor"] },
@@ -438,7 +451,12 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
     store.getState().setForceConfirmed(true);
     expect(await store.getState().confirmRemove()).toBe(false);
     expect(removeCalls).toEqual([
-      { workspaceId: "ws-1", worktreePath: dirty.path, force: true },
+      {
+        workspaceId: "ws-1",
+        worktreePath: dirty.path,
+        force: true,
+        deleteMergedBranch: false,
+      },
     ]);
     expect(store.getState().confirmTarget?.blockers).toHaveLength(2);
     expect(store.getState().rowErrors[dirty.path]).toBeDefined();
@@ -450,6 +468,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       status: "requires_force",
       worktreePath: cleanLooking.path,
       branchPreserved: null,
+      deletedBranch: null,
       failureCode: "worktree_dirty",
       blockers: [],
       dirty: {
@@ -532,6 +551,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       status: "removed",
       worktreePath: target.path,
       branchPreserved: target.branch,
+      deletedBranch: null,
       failureCode: null,
       blockers: [],
       dirty: null,
@@ -700,6 +720,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
           hasSubmodules: false,
           serverRequiresForce: false,
           forceConfirmed: false,
+          deleteMergedBranch: false,
           blockers: [],
           errorMessage: null,
         },
@@ -737,6 +758,7 @@ describe("ManagedWorktreesDialogBody & RemoveWorktreeConfirmDialogBody rendering
           hasSubmodules: false,
           serverRequiresForce: false,
           forceConfirmed: false,
+          deleteMergedBranch: false,
           blockers: [{ kind: "active_terminal", count: 1, labels: ["pwsh"] }],
           errorMessage: null,
         },

@@ -38,6 +38,9 @@ describe("W5.4c cross-file workspace Grep panel", () => {
             executionPath: "/demo",
             rootKey: "ws-1",
             executionRootKey: "ws-1",
+            isWorktree: false,
+            workspaceAvailable: true,
+            available: true,
             isGitRepo: true,
             gitBranch: "main",
           }}

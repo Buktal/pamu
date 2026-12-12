@@ -97,6 +97,20 @@ function AppToastList() {
                   <Toast.Description className="text-ui-sm whitespace-pre-wrap break-words">
                     {resolvedDescription}
                   </Toast.Description>
+                  {toast.data?.action && (
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          toast.data?.action?.onClick();
+                          appToastManager.close(toast.id);
+                        }}
+                        className="inline-flex h-6 items-center rounded-md border border-border bg-surface px-2 text-ui-xs font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        {toast.data.action.label}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </Toast.Content>
               <Toast.Close

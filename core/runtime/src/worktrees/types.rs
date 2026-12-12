@@ -141,6 +141,10 @@ pub struct CreateManagedWorktreeRequest {
 pub struct CreateManagedWorktreeResult {
     pub operation_id: Uuid,
     pub worktree: ManagedWorktreeInfo,
+    #[serde(default)]
+    pub copied_include_files: Vec<String>,
+    #[serde(default)]
+    pub setup_command: Option<String>,
 }
 
 /// Lifecycle phase of one in-memory managed worktree creation operation.
@@ -166,6 +170,10 @@ pub struct WorktreeCreationRecord {
     pub branch_name: Option<String>,
     pub worktree_path: Option<String>,
     pub execution_path: Option<String>,
+    #[serde(default)]
+    pub copied_include_files: Vec<String>,
+    #[serde(default)]
+    pub setup_command: Option<String>,
     pub output: String,
     pub failure_code: Option<CommandFailureCode>,
     pub error_detail: Option<String>,
@@ -215,6 +223,8 @@ pub struct RemoveManagedWorktreeRequest {
     pub worktree_path: String,
     #[serde(default)]
     pub force: bool,
+    #[serde(default)]
+    pub delete_merged_branch: bool,
 }
 
 /// Outcome classification returned by `ManagedWorktreeService::remove`.
@@ -237,6 +247,8 @@ pub struct RemoveManagedWorktreeResult {
     pub status: RemoveManagedWorktreeStatus,
     pub worktree_path: String,
     pub branch_preserved: Option<String>,
+    #[serde(default)]
+    pub deleted_branch: Option<String>,
     pub failure_code: Option<CommandFailureCode>,
     pub blockers: Vec<WorktreeRemovalBlocker>,
     pub dirty: Option<WorktreeDirtySummary>,

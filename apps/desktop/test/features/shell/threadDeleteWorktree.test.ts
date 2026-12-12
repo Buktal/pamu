@@ -316,6 +316,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
               status: "removed",
               worktreePath: thread.worktreePath ?? "",
               branchPreserved: "pamu/a1b2c3d4",
+              deletedBranch: null,
               failureCode: null,
               blockers: [],
               dirty: null,

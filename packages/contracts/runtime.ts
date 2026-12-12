@@ -185,7 +185,7 @@ export type CreateManagedWorktreeRequest = { workspaceId: string, operationId?: 
 /**
  * Outcome returned after a managed worktree has been created, configured, and unlocked.
  */
-export type CreateManagedWorktreeResult = { operationId: string, worktree: ManagedWorktreeInfo, };
+export type CreateManagedWorktreeResult = { operationId: string, worktree: ManagedWorktreeInfo, copiedIncludeFiles: Array<string>, setupCommand: string | null, };
 
 /**
  * Outcome returned by `pr_create`, distinguishing freshly created PRs from reused open PRs.
@@ -694,14 +694,14 @@ export type ReconciledTurn = { threadId: string, turnId: string, previousStatus:
 /**
  * Request payload for removing one managed worktree through the synchronous removal gate.
  */
-export type RemoveManagedWorktreeRequest = { workspaceId: string, worktreePath: string, force: boolean, };
+export type RemoveManagedWorktreeRequest = { workspaceId: string, worktreePath: string, force: boolean, deleteMergedBranch: boolean, };
 
 /**
  * Structured outcome returned after attempting to remove one managed worktree.
  * Refusals due to live blockers (`blocked`) or dirty/locked/submodule state (`requires_force`)
  * carry full structured counts and labels so the UI can explain blockers or prompt for force confirmation.
  */
-export type RemoveManagedWorktreeResult = { status: RemoveManagedWorktreeStatus, worktreePath: string, branchPreserved: string | null, failureCode: CommandFailureCode | null, blockers: Array<WorktreeRemovalBlocker>, dirty: WorktreeDirtySummary | null, locked: boolean, lockReason: string | null, hasSubmodules: boolean, };
+export type RemoveManagedWorktreeResult = { status: RemoveManagedWorktreeStatus, worktreePath: string, branchPreserved: string | null, deletedBranch: string | null, failureCode: CommandFailureCode | null, blockers: Array<WorktreeRemovalBlocker>, dirty: WorktreeDirtySummary | null, locked: boolean, lockReason: string | null, hasSubmodules: boolean, };
 
 /**
  * Outcome classification returned by `ManagedWorktreeService::remove`.
@@ -1102,7 +1102,7 @@ export type WorktreeCreationProgressEvent = { record: WorktreeCreationRecord, };
 /**
  * Live in-memory record describing an active or recently settled managed worktree creation.
  */
-export type WorktreeCreationRecord = { operationId: string, workspaceId: string, phase: WorktreeCreationPhase, startRef: string | null, branchName: string | null, worktreePath: string | null, executionPath: string | null, output: string, failureCode: CommandFailureCode | null, errorDetail: string | null, startedAt: number, updatedAt: number, };
+export type WorktreeCreationRecord = { operationId: string, workspaceId: string, phase: WorktreeCreationPhase, startRef: string | null, branchName: string | null, worktreePath: string | null, executionPath: string | null, copiedIncludeFiles: Array<string>, setupCommand: string | null, output: string, failureCode: CommandFailureCode | null, errorDetail: string | null, startedAt: number, updatedAt: number, };
 
 /**
  * Git status dirty-change counters probed with `-c status.showUntrackedFiles=normal`.

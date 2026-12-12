@@ -24,6 +24,7 @@ export interface RemoveWorktreeConfirmDialogBodyProps {
   target: RemoveWorktreeConfirmState;
   removing: boolean;
   onForceConfirmedChange: (checked: boolean) => void;
+  onDeleteMergedBranchChange?: (checked: boolean) => void;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -32,6 +33,7 @@ export interface RemoveWorktreeConfirmDialogProps {
   target: RemoveWorktreeConfirmState | null;
   removing: boolean;
   onForceConfirmedChange: (checked: boolean) => void;
+  onDeleteMergedBranchChange?: (checked: boolean) => void;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -166,13 +168,16 @@ function RemoveWorktreeConfirmDetails({
   removing,
   needsForce,
   onForceConfirmedChange,
+  onDeleteMergedBranchChange,
 }: {
   target: RemoveWorktreeConfirmState;
   removing: boolean;
   needsForce: boolean;
   onForceConfirmedChange: (checked: boolean) => void;
+  onDeleteMergedBranchChange?: (checked: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const deleteBranchCheckboxId = useId();
   const branch = target.worktree.branch;
 
   return (
@@ -200,6 +205,27 @@ function RemoveWorktreeConfirmDetails({
         </li>
         <li>{t("worktreeManage.confirm.impactThreadsReadOnly")}</li>
       </ul>
+
+      {branch && onDeleteMergedBranchChange && (
+        <div className="flex items-start gap-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-foreground">
+          <Checkbox
+            id={deleteBranchCheckboxId}
+            data-testid="remove-worktree-delete-merged-branch-checkbox"
+            checked={target.deleteMergedBranch}
+            disabled={removing}
+            onCheckedChange={(next) =>
+              onDeleteMergedBranchChange(Boolean(next))
+            }
+            className="mt-0.5"
+          />
+          <label
+            htmlFor={deleteBranchCheckboxId}
+            className="cursor-pointer text-ui-control text-foreground"
+          >
+            {t("worktreeManage.confirm.deleteMergedBranchLabel", { branch })}
+          </label>
+        </div>
+      )}
 
       {needsForce && (
         <ForceConfirmationSection
@@ -270,6 +296,7 @@ export function RemoveWorktreeConfirmDialogBody({
   target,
   removing,
   onForceConfirmedChange,
+  onDeleteMergedBranchChange,
   onCancel,
   onConfirm,
 }: RemoveWorktreeConfirmDialogBodyProps) {
@@ -306,6 +333,7 @@ export function RemoveWorktreeConfirmDialogBody({
         removing={removing}
         needsForce={needsForce}
         onForceConfirmedChange={onForceConfirmedChange}
+        onDeleteMergedBranchChange={onDeleteMergedBranchChange}
       />
     </ConfirmDialogBody>
   );
@@ -316,6 +344,7 @@ export function RemoveWorktreeConfirmDialog({
   target,
   removing,
   onForceConfirmedChange,
+  onDeleteMergedBranchChange,
   onCancel,
   onConfirm,
 }: RemoveWorktreeConfirmDialogProps) {
@@ -365,6 +394,7 @@ export function RemoveWorktreeConfirmDialog({
           removing={removing}
           needsForce={needsForce}
           onForceConfirmedChange={onForceConfirmedChange}
+          onDeleteMergedBranchChange={onDeleteMergedBranchChange}
         />
       )}
     </ConfirmDialog>
