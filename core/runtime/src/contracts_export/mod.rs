@@ -109,8 +109,9 @@ use crate::{
     },
     workspace_files::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
-        WorkspaceFileEntry, WorkspaceFilePreview, WorkspaceFileSearchResponse,
-        WorkspaceReferenceIssue, WorkspaceReferenceValidation,
+        WorkspaceFileEntry, WorkspaceFilePreview, WorkspaceFileSearchResponse, WorkspaceGrepMatch,
+        WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceIssue,
+        WorkspaceReferenceValidation,
     },
     worktrees::{
         ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
@@ -330,6 +331,9 @@ fn export_secondary_runtime_types(cfg: &Config, names: &mut BTreeSet<String>) {
         WorkspaceFileEntry,
         WorkspaceFilePreview,
         WorkspaceFileSearchResponse,
+        WorkspaceGrepMatch,
+        WorkspaceGrepRequest,
+        WorkspaceGrepResponse,
         WorkspaceReferenceIssue,
         WorkspaceReferenceValidation,
         WorktreeCreationPhase,

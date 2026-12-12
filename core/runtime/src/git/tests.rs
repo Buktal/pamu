@@ -386,8 +386,8 @@ mod watcher {
 
     use super::super::watcher::*;
 
-    /// Verifies the metadata event filter drops `objects/`, `logs/`, `*.lock`, and read-only access events
-    /// while admitting `HEAD`, `index`, and `refs/` updates.
+    /// Verifies the metadata event filter drops `worktrees/`, `objects/`, `logs/`, `*.lock`, and
+    /// read-only access events while admitting `HEAD`, `index`, `refs/`, and linked worktree `git_dir` updates.
     #[test]
     fn filters_noisy_git_metadata_paths_and_allows_ref_updates() {
         let root = PathBuf::from("/repo/.git");
@@ -406,6 +406,10 @@ mod watcher {
         assert!(!should_trigger_git_refresh(
             &roots,
             &make_modify(root.join("HEAD.lock"))
+        ));
+        assert!(!should_trigger_git_refresh(
+            &roots,
+            &make_modify(root.join("worktrees").join("wt-1").join("index"))
         ));
         assert!(!should_trigger_git_refresh(
             &roots,
@@ -440,6 +444,90 @@ mod watcher {
                 attrs: Default::default(),
             }
         ));
+
+        // Linked worktree puts its own `git_dir` before `git_common_dir`: own HEAD passes, sibling worktrees stay ignored.
+        let linked_git_dir = root.join("worktrees").join("wt-own");
+        let linked_roots = vec![linked_git_dir.clone(), root.clone()];
+        assert!(should_trigger_git_refresh(
+            &linked_roots,
+            &make_modify(linked_git_dir.join("HEAD"))
+        ));
+        assert!(!should_trigger_git_refresh(
+            &linked_roots,
+            &make_modify(root.join("worktrees").join("wt-other").join("index"))
+        ));
+        assert_eq!(GIT_WATCH_MAX_WAIT, std::time::Duration::from_millis(2_000));
+    }
+
+    /// Verifies continuous writes inside `.git/` cannot starve `GitChangedEvent` beyond `GIT_WATCH_MAX_WAIT` (2s).
+    #[tokio::test]
+    async fn continuous_git_metadata_writes_publish_within_two_second_max_wait() {
+        use std::{
+            fs,
+            process::Command,
+            sync::{Arc, RwLock as StdRwLock},
+            time::Duration,
+        };
+        use tokio::sync::broadcast;
+        use uuid::Uuid;
+
+        use crate::{
+            git::cli::{GitBinaryPolicy, GitCli},
+            workspace::ResolvedExecutionRoot,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        assert!(
+            Command::new("git")
+                .args(["init"])
+                .current_dir(repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        let (events_tx, mut events_rx) = broadcast::channel(16);
+        let watcher = GitMetadataWatcher::new(events_tx, Arc::new(StdRwLock::new(None)));
+        let cli = Arc::new(GitCli::new(GitBinaryPolicy::default()));
+        let workspace_id = Uuid::new_v4();
+        let canonical = dunce::canonicalize(repo).unwrap();
+        watcher
+            .watch(
+                Some(ResolvedExecutionRoot {
+                    workspace_id,
+                    workspace_path: canonical.clone(),
+                    worktree_path: None,
+                    execution_root_key: canonical.to_string_lossy().into_owned(),
+                    execution_path: canonical.clone(),
+                }),
+                cli,
+            )
+            .await
+            .unwrap();
+
+        let ref_marker = canonical
+            .join(".git")
+            .join("refs")
+            .join("heads")
+            .join("churn");
+        let writer = tokio::spawn(async move {
+            for idx in 0..200 {
+                let _ = fs::write(&ref_marker, format!("{idx:040x}\n"));
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+
+        let received = tokio::time::timeout(Duration::from_millis(2_800), events_rx.recv()).await;
+        writer.abort();
+        let _ = writer.await;
+        watcher.stop().await;
+
+        let event = received
+            .expect("continuous Git metadata writes must publish within the 2s max-wait ceiling")
+            .unwrap();
+        assert_eq!(event.workspace_id, workspace_id);
+        assert!(event.revision >= 1);
     }
 }
 

@@ -439,6 +439,118 @@ fn preview_handles_emoji_boundary_and_invalid_utf8_bytes() {
     }
 }
 
+/// Verifies `ignore`-backed search and directory listing honor `.gitignore` (including negation)
+/// while keeping hidden config dotfiles (`.mcp.json`, `.env`) visible via `.hidden(false)`.
+#[test]
+fn gitignore_rules_and_hidden_config_files_apply_across_search_and_directory_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join(".gitignore"), "*.log\n!keep.log\ngenerated/\n").unwrap();
+    fs::write(root.join(".mcp.json"), r#"{"mcpServers":{}}"#).unwrap();
+    fs::write(root.join(".env"), "API_TOKEN=demo\n").unwrap();
+    fs::write(root.join("debug.log"), "noise").unwrap();
+    fs::write(root.join("keep.log"), "important").unwrap();
+    fs::create_dir_all(root.join("generated")).unwrap();
+    fs::write(root.join("generated/out.txt"), "ignored").unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(root.join("src/app.ts"), "export const ok = true;\n").unwrap();
+
+    let mut cache = WorkspaceFileIndexCache::default();
+    let search = cache.search(root, "", false, None).unwrap();
+    let paths: Vec<&str> = search
+        .entries
+        .iter()
+        .map(|entry| entry.relative_path.as_str())
+        .collect();
+    assert!(paths.contains(&".mcp.json"));
+    assert!(paths.contains(&".env"));
+    assert!(paths.contains(&"keep.log"));
+    assert!(paths.contains(&"src/app.ts"));
+    assert!(!paths.contains(&"debug.log"));
+    assert!(!paths.iter().any(|path| path.starts_with("generated")));
+
+    let listing = directory::list_workspace_directory(root, None).unwrap();
+    let by_name = |name: &str| {
+        listing
+            .entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap()
+    };
+    assert!(by_name(".mcp.json").hidden);
+    assert!(!by_name(".mcp.json").ignored);
+    assert!(by_name("debug.log").ignored);
+    assert!(!by_name("keep.log").ignored);
+    assert!(by_name("generated").ignored);
+}
+
+/// Verifies `grep_workspace_files` searches text and dotfiles, skips `.gitignore`d / `.git` / binary files,
+/// supports case sensitivity and regex, and enforces the `max_results` bound cleanly.
+#[test]
+fn grep_workspace_files_honors_gitignore_hidden_configs_binary_skip_and_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join(".git/config"), "needle_token inside git\n").unwrap();
+    fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    fs::write(root.join("ignored.txt"), "needle_token ignored\n").unwrap();
+    fs::write(root.join(".mcp.json"), r#"{"name":"needle_token"}"#).unwrap();
+    fs::write(root.join("bin.dat"), b"needle_token\0binary").unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/a.rs"),
+        "fn first() { let _ = \"NEEDLE_TOKEN\"; }\nfn second() { let _ = \"needle_token\"; }\n",
+    )
+    .unwrap();
+
+    // Case-insensitive fixed-string search finds `.mcp.json` and both lines in `src/a.rs`, skipping `.git`, ignored, and binary.
+    let all = grep_workspace_files(
+        root,
+        &WorkspaceGrepRequest {
+            query: "needle_token".into(),
+            case_sensitive: false,
+            regex: false,
+            max_results: None,
+        },
+    )
+    .unwrap();
+    assert!(!all.truncated);
+    assert_eq!(all.matches.len(), 3);
+    assert!(all.matches.iter().any(|m| m.relative_path == ".mcp.json"));
+    assert!(!all.matches.iter().any(|m| m.relative_path.contains(".git")));
+    assert!(!all.matches.iter().any(|m| m.relative_path == "ignored.txt"));
+    assert!(!all.matches.iter().any(|m| m.relative_path == "bin.dat"));
+
+    // Case-sensitive regex matches only the exact uppercase token line.
+    let regex_res = grep_workspace_files(
+        root,
+        &WorkspaceGrepRequest {
+            query: "NEEDLE_[A-Z]+".into(),
+            case_sensitive: true,
+            regex: true,
+            max_results: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(regex_res.matches.len(), 1);
+    assert_eq!(regex_res.matches[0].relative_path, "src/a.rs");
+    assert_eq!(regex_res.matches[0].line_number, 1);
+
+    // Enforcing `max_results = 2` stops early and sets `truncated = true`.
+    let capped = grep_workspace_files(
+        root,
+        &WorkspaceGrepRequest {
+            query: "needle_token".into(),
+            case_sensitive: false,
+            regex: false,
+            max_results: Some(2),
+        },
+    )
+    .unwrap();
+    assert_eq!(capped.matches.len(), 2);
+    assert!(capped.truncated);
+}
+
 /// Creates OS file/directory symlinks for boundary and cycle tests, returning `false` if OS privileges deny symlink creation.
 #[allow(clippy::too_many_arguments)]
 fn create_test_symlinks(

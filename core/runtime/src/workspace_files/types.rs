@@ -132,3 +132,39 @@ pub struct WorkspaceDirectoriesChangedEvent {
     pub execution_root_key: String,
     pub relative_dirs: Vec<String>,
 }
+
+/// Request payload for bounded cross-file full-text search inside a workspace execution root.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct WorkspaceGrepRequest {
+    pub query: String,
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub regex: bool,
+    #[serde(default)]
+    pub max_results: Option<usize>,
+}
+
+/// One bounded matching line returned by cross-file workspace full-text search.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct WorkspaceGrepMatch {
+    pub relative_path: String,
+    #[ts(type = "number")]
+    pub line_number: u64,
+    pub line_text: String,
+}
+
+/// Bounded response returned by `WorkspaceFilesService::grep_files`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct WorkspaceGrepResponse {
+    pub query: String,
+    pub matches: Vec<WorkspaceGrepMatch>,
+    pub truncated: bool,
+    pub files_scanned: usize,
+}

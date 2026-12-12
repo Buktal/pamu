@@ -1049,6 +1049,21 @@ export type WorkspaceFilePreview = { "kind": "text", relativePath: string, conte
 export type WorkspaceFileSearchResponse = { query: string, entries: Array<WorkspaceFileEntry>, truncated: boolean, rescanned: boolean, };
 
 /**
+ * One bounded matching line returned by cross-file workspace full-text search.
+ */
+export type WorkspaceGrepMatch = { relativePath: string, lineNumber: number, lineText: string, };
+
+/**
+ * Request payload for bounded cross-file full-text search inside a workspace execution root.
+ */
+export type WorkspaceGrepRequest = { query: string, caseSensitive: boolean, regex: boolean, maxResults: number | null, };
+
+/**
+ * Bounded response returned by `WorkspaceFilesService::grep_files`.
+ */
+export type WorkspaceGrepResponse = { query: string, matches: Array<WorkspaceGrepMatch>, truncated: boolean, filesScanned: number, };
+
+/**
  * Read-only risk notice emitted when a workspace holds native provider config files that
  * the underlying protocol cannot block programmatically when untrusted.
  */

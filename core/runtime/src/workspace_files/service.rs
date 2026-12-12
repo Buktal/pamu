@@ -17,10 +17,12 @@ use crate::{
 
 use super::{
     WORKSPACE_DIR_EVENT_CAPACITY, WorkspaceDirectoryWatcher, WorkspaceFileIndexCache,
-    list_workspace_directory, read_workspace_file_preview, resolve_workspace_entry,
+    grep_workspace_files, list_workspace_directory, read_workspace_file_preview,
+    resolve_workspace_entry,
     types::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryListing, WorkspaceFilePreview,
-        WorkspaceFileSearchResponse, WorkspaceReferenceValidation,
+        WorkspaceFileSearchResponse, WorkspaceGrepRequest, WorkspaceGrepResponse,
+        WorkspaceReferenceValidation,
     },
     validate_workspace_references,
 };
@@ -132,6 +134,31 @@ impl WorkspaceFilesService {
             .await?;
         self.validate_references(resolved.execution_path, references)
             .await
+    }
+
+    /// Runs a bounded cross-file full-text search inside a canonical local workspace directory.
+    pub async fn grep_files(
+        &self,
+        workspace_path: PathBuf,
+        request: WorkspaceGrepRequest,
+    ) -> Result<WorkspaceGrepResponse, RuntimeError> {
+        tokio::task::spawn_blocking(move || grep_workspace_files(&workspace_path, &request))
+            .await
+            .map_err(|_| task_failed("workspace file grep task failed"))?
+    }
+
+    /// Runs a bounded cross-file full-text search inside a validated `ExecutionRoot`.
+    pub async fn grep_files_in_root(
+        &self,
+        target: ExecutionRoot,
+        request: WorkspaceGrepRequest,
+    ) -> Result<WorkspaceGrepResponse, RuntimeError> {
+        let resolved = self
+            .inner
+            .workspace_roots
+            .resolve_execution_root(target)
+            .await?;
+        self.grep_files(resolved.execution_path, request).await
     }
 
     /// Lists direct children of one directory inside a validated `ExecutionRoot` under the unified path boundary.

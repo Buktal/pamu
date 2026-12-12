@@ -1,15 +1,11 @@
 //! Single-level lazy directory listing under the unified workspace path boundary.
 //! Returns only direct children of the requested directory (never recursing), excludes `.git`
-//! metadata and out-of-workspace/dangling/cyclic symlinks, marks hidden and ignored entries,
-//! enforces a per-directory cap (`WORKSPACE_DIR_MAX_ENTRIES`), and sorts directories before files.
+//! metadata and out-of-workspace/dangling/cyclic symlinks, evaluates ignore dimming hints via
+//! `ignore::gitignore::Gitignore`, enforces `WORKSPACE_DIR_MAX_ENTRIES`, and sorts dirs before files.
 
-use std::{
-    cmp::Ordering,
-    fs::{self, File},
-    io::Read,
-    path::Path,
-};
+use std::{cmp::Ordering, fs, path::Path};
 
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use pamu_provider_api::{WorkspaceReferenceKind, util::is_within_canonical_root};
 
 use crate::RuntimeError;
@@ -24,27 +20,6 @@ use super::{
 
 /// Maximum number of direct child entries returned for one lazy directory expansion.
 pub const WORKSPACE_DIR_MAX_ENTRIES: usize = 2_000;
-
-/// Maximum bytes read from a workspace root `.gitignore` for lightweight ignore indicator matching.
-const MAX_ROOT_GITIGNORE_BYTES: u64 = 64 * 1024;
-
-/// Lightweight parsed rule from a workspace root `.gitignore` for UI dimming hints.
-enum IgnoreRule {
-    ExactName {
-        name: String,
-        dir_only: bool,
-        root_only: bool,
-    },
-    Suffix {
-        suffix: String,
-        dir_only: bool,
-        root_only: bool,
-    },
-    RelativePrefix {
-        path: String,
-        dir_only: bool,
-    },
-}
 
 /// Lists direct children of `relative_dir` inside `workspace_root` using the default `WORKSPACE_DIR_MAX_ENTRIES` cap.
 pub(crate) fn list_workspace_directory(
@@ -63,7 +38,7 @@ pub(crate) fn list_workspace_directory_with_limit(
     let canonical_root = canonicalize_workspace_root(workspace_root)?;
     let target = resolve_workspace_directory_path(&canonical_root, relative_dir)?;
     let effective_limit = max_entries.max(1);
-    let ignore_rules = load_root_gitignore_rules(&canonical_root);
+    let gitignore = build_ancestor_gitignore(&canonical_root, &target.canonical_path);
 
     let read_dir = fs::read_dir(&target.canonical_path).map_err(|_| {
         RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)
@@ -129,7 +104,11 @@ pub(crate) fn list_workspace_directory_with_limit(
         let is_dir = kind == WorkspaceReferenceKind::Directory;
         let hidden = name.starts_with('.');
         let ignored = is_common_ignored_name(name)
-            || matches_ignore_rules(&ignore_rules, name, &relative_path, is_dir);
+            || gitignore.as_ref().is_some_and(|matcher| {
+                matcher
+                    .matched_path_or_any_parents(&child_path, is_dir)
+                    .is_ignore()
+            });
 
         entries.push(WorkspaceDirectoryEntry {
             relative_path,
@@ -165,88 +144,39 @@ fn compare_directory_entries(
         .then_with(|| left.name.cmp(&right.name))
 }
 
-/// Reads and parses lightweight ignore hint rules from the workspace root `.gitignore`, if present.
-fn load_root_gitignore_rules(canonical_root: &Path) -> Vec<IgnoreRule> {
-    let path = canonical_root.join(".gitignore");
-    let Ok(file) = File::open(&path) else {
-        return Vec::new();
-    };
-    let mut raw = String::new();
-    if file
-        .take(MAX_ROOT_GITIGNORE_BYTES)
-        .read_to_string(&mut raw)
-        .is_err()
-    {
-        return Vec::new();
+/// Loads `.git/info/exclude` and ancestor `.gitignore` files from `canonical_root` down to `target_dir`.
+fn build_ancestor_gitignore(canonical_root: &Path, target_dir: &Path) -> Option<Gitignore> {
+    let mut builder = GitignoreBuilder::new(canonical_root);
+    let mut loaded_any = false;
+
+    let info_exclude = canonical_root.join(".git").join("info").join("exclude");
+    if info_exclude.is_file() {
+        let _ = builder.add(&info_exclude);
+        loaded_any = true;
     }
 
-    let mut rules = Vec::new();
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
-            continue;
+    // Walk ancestor chain from root down to `target_dir` so nested `.gitignore` rules override parent rules.
+    let mut chain = Vec::new();
+    let mut current = Some(target_dir);
+    while let Some(dir) = current {
+        chain.push(dir);
+        if dir == canonical_root {
+            break;
         }
-        let dir_only = trimmed.ends_with('/');
-        let root_only = trimmed.starts_with('/');
-        let pattern = trimmed.trim_start_matches('/').trim_end_matches('/');
-        if pattern.is_empty() {
-            continue;
-        }
-        if let Some(suffix) = pattern.strip_prefix('*')
-            && !suffix.contains('*')
-            && !suffix.contains('/')
-            && !suffix.is_empty()
-        {
-            rules.push(IgnoreRule::Suffix {
-                suffix: suffix.to_lowercase(),
-                dir_only,
-                root_only,
-            });
-        } else if pattern.contains('/') {
-            if !pattern.contains('*') {
-                rules.push(IgnoreRule::RelativePrefix {
-                    path: pattern.to_lowercase(),
-                    dir_only,
-                });
-            }
-        } else if !pattern.contains('*') {
-            rules.push(IgnoreRule::ExactName {
-                name: pattern.to_lowercase(),
-                dir_only,
-                root_only,
-            });
+        current = dir.parent();
+    }
+    chain.reverse();
+
+    for dir in chain {
+        let gitignore_path = dir.join(".gitignore");
+        if gitignore_path.is_file() {
+            let _ = builder.add(&gitignore_path);
+            loaded_any = true;
         }
     }
-    rules
-}
 
-/// Evaluates whether a single entry matches any lightweight root `.gitignore` hint rule.
-fn matches_ignore_rules(
-    rules: &[IgnoreRule],
-    name: &str,
-    relative_path: &str,
-    is_dir: bool,
-) -> bool {
-    if rules.is_empty() {
-        return false;
+    if !loaded_any {
+        return None;
     }
-    let name_lower = name.to_lowercase();
-    let rel_lower = relative_path.to_lowercase();
-    let at_root = !relative_path.contains('/');
-
-    rules.iter().any(|rule| match rule {
-        IgnoreRule::ExactName {
-            name: target,
-            dir_only,
-            root_only,
-        } => (!dir_only || is_dir) && (!root_only || at_root) && name_lower == *target,
-        IgnoreRule::Suffix {
-            suffix,
-            dir_only,
-            root_only,
-        } => (!dir_only || is_dir) && (!root_only || at_root) && name_lower.ends_with(suffix),
-        IgnoreRule::RelativePrefix { path, dir_only } => {
-            (!dir_only || is_dir) && rel_lower == *path
-        }
-    })
+    builder.build().ok()
 }

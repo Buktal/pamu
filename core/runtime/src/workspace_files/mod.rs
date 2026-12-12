@@ -1,6 +1,7 @@
 //! Workspace path validation, bounded file browsing, reference search, and directory notifications.
 
 mod directory;
+mod grep;
 mod preview;
 mod search;
 mod search_cache;
@@ -15,6 +16,10 @@ mod tests;
 use self::search_cache::CachedWorkspaceIndex;
 pub use self::{
     directory::WORKSPACE_DIR_MAX_ENTRIES,
+    grep::{
+        WORKSPACE_GREP_DEFAULT_MAX_RESULTS, WORKSPACE_GREP_MAX_FILES_SCANNED,
+        WORKSPACE_GREP_MAX_LINE_BYTES, WORKSPACE_GREP_MAX_RESULTS,
+    },
     preview::{WORKSPACE_PREVIEW_MAX_BYTES, WORKSPACE_PREVIEW_TRUNCATED_TEXT_BYTES},
     search_cache::{
         WORKSPACE_INDEX_MAX_CACHED_WORKSPACES, WORKSPACE_INDEX_MAX_ENTRIES, WORKSPACE_INDEX_TTL,
@@ -23,13 +28,15 @@ pub use self::{
     service::WorkspaceFilesService,
     types::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
-        WorkspaceFileEntry, WorkspaceFilePreview, WorkspaceFileSearchResponse,
-        WorkspaceReferenceIssue, WorkspaceReferenceValidation,
+        WorkspaceFileEntry, WorkspaceFilePreview, WorkspaceFileSearchResponse, WorkspaceGrepMatch,
+        WorkspaceGrepRequest, WorkspaceGrepResponse, WorkspaceReferenceIssue,
+        WorkspaceReferenceValidation,
     },
     watcher::MAX_WATCHED_DIRS,
 };
 pub(crate) use self::{
     directory::list_workspace_directory,
+    grep::grep_workspace_files,
     preview::read_workspace_file_preview,
     search_cache::WorkspaceFileIndexCache,
     validate::{
