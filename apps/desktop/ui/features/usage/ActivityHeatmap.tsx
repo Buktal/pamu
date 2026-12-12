@@ -4,13 +4,9 @@
 import type { UsageHeatmapDay } from "@pamu/contracts";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import {
-  buildHeatmapGrid,
-  formatCompactTokens,
-  formatUsageUsd,
-  type HeatmapCell,
-} from "./format";
+import { buildHeatmapGrid, type HeatmapCell } from "./format";
 
 export interface ActivityHeatmapProps {
   days: readonly UsageHeatmapDay[];

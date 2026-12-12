@@ -10,14 +10,14 @@ import type {
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { cn } from "@/lib/utils";
-import { ActivityHeatmap } from "./ActivityHeatmap";
 import {
   formatCompactTokens,
   formatPercent,
   formatSavingsUsd,
   formatUsageUsd,
-} from "./format";
+} from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { ActivityHeatmap } from "./ActivityHeatmap";
 import {
   CostConfidenceBadge,
   ModelBreakdownTable,

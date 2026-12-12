@@ -43,6 +43,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
+import { toggleDisabledUserSkillList } from "@/lib/skillUtils";
 import { cn } from "@/lib/utils";
 import {
   appToast,
@@ -50,11 +51,7 @@ import {
   useSettingsStore,
   useWorkspacesQuery,
 } from "@/state";
-import {
-  filterRulesAndSkills,
-  summarizeDiagnostics,
-  toggleDisabledUserSkillList,
-} from "./skillHelpers";
+import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
 import { useWorkspaceExtensions } from "./useWorkspaceExtensions";
 
 export interface RulesAndSkillsSectionBodyProps {

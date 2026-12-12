@@ -1,18 +1,7 @@
 /**
- * Re-exports shared token/cost/rate-limit formatting helpers from `@/lib/format`
- * and builds the 52-week local usage heatmap grid for Settings -> Usage Stats.
+ * Builds the 52-week local usage heatmap grid for Settings -> Usage Stats.
  */
 import type { CostConfidence, UsageHeatmapDay } from "@pamu/contracts";
-
-export {
-  confidenceBadgeClass,
-  formatCompactTokens,
-  formatCountdownMs,
-  formatPercent,
-  formatSavingsUsd,
-  formatUsageUsd,
-  resolveRemainingRateLimitMs,
-} from "@/lib/format";
 
 export interface HeatmapCell {
   date: string;

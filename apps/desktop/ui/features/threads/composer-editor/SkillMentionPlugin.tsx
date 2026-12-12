@@ -21,7 +21,7 @@ import {
   filterEnabledSkills,
   formatInsertedSkillToken,
   rankComposerSkills,
-} from "@/lib/format";
+} from "@/lib/skillUtils";
 import { useSettingsStore } from "@/state";
 import {
   ComposerTokenPopover,

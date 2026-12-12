@@ -10,13 +10,13 @@ import type {
 } from "@pamu/contracts";
 import { USAGE_THREAD_RANKING_LIMIT } from "@pamu/contracts";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
 import {
   confidenceBadgeClass,
   formatCompactTokens,
   formatPercent,
   formatUsageUsd,
-} from "./format";
+} from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 // Renders a compact semantic confidence pill (`Known` / `Estimated` / `Unknown`).
 export function CostConfidenceBadge({

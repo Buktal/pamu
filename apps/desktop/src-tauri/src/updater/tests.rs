@@ -21,7 +21,7 @@ use pamu_agent_runtime::{
 use tauri::Url;
 use tokio_util::sync::CancellationToken;
 
-use super::*;
+use super::service::*;
 
 fn idle_data(packaging: PackagingCapabilities) -> UpdaterData {
     UpdaterData::new("0.1.0".into(), packaging, false, None, None)

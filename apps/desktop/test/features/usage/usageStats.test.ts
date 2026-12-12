@@ -14,17 +14,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { AppUsageBody } from "@/features/usage/AppUsageBody";
+import { buildHeatmapGrid } from "@/features/usage/format";
+import { RuntimeStatusBody } from "@/features/usage/RuntimeStatusBody";
+import { UsageTrendChartSlot } from "@/features/usage/UsageTrendChartSlot";
+import i18n from "@/i18n";
 import {
-  buildHeatmapGrid,
   formatCompactTokens,
   formatCountdownMs,
   formatPercent,
   formatUsageUsd,
   resolveRemainingRateLimitMs,
-} from "@/features/usage/format";
-import { RuntimeStatusBody } from "@/features/usage/RuntimeStatusBody";
-import { UsageTrendChartSlot } from "@/features/usage/UsageTrendChartSlot";
-import i18n from "@/i18n";
+} from "@/lib/format";
 import { useNavigationStore } from "@/state";
 
 function makeCost(overrides: Partial<UsageCostSummary> = {}): UsageCostSummary {

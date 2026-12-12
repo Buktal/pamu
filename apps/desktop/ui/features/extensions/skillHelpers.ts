@@ -1,19 +1,11 @@
 /**
- * Pure filtering and diagnostic summary helpers for Settings -> Extensions -> Rules & Skills,
- * re-exporting shared `$` skill ranking/formatting primitives from `@/lib/format`.
+ * Pure filtering and diagnostic summary helpers for Settings -> Extensions -> Rules & Skills.
  */
 import type {
   ExtensionDiscoveryDiagnostic,
   ProjectRuleEntry,
   SkillEntry,
 } from "@pamu/contracts";
-
-export {
-  filterEnabledSkills,
-  formatInsertedSkillToken,
-  rankComposerSkills,
-  toggleDisabledUserSkillList,
-} from "@/lib/format";
 
 export interface DiagnosticsCounts {
   errors: number;

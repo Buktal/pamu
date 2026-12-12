@@ -3,17 +3,7 @@
  */
 export { ActivityHeatmap, type ActivityHeatmapProps } from "./ActivityHeatmap";
 export { AppUsageBody, type AppUsageBodyProps } from "./AppUsageBody";
-export {
-  buildHeatmapGrid,
-  confidenceBadgeClass,
-  formatCompactTokens,
-  formatCountdownMs,
-  formatPercent,
-  formatSavingsUsd,
-  formatUsageUsd,
-  type HeatmapCell,
-  resolveRemainingRateLimitMs,
-} from "./format";
+export { buildHeatmapGrid, type HeatmapCell } from "./format";
 export { usageLocale } from "./i18n";
 export {
   RuntimeStatusBody,

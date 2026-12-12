@@ -12,9 +12,9 @@ import type {
 import { Check, Copy, RefreshCw, Store } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
-import { formatCountdownMs, resolveRemainingRateLimitMs } from "./format";
 
 export interface RuntimeStatusBodyProps {
   snapshot: RuntimeStatusSnapshot;

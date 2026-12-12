@@ -40,11 +40,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
 import type { ForkAvailability } from "@/features/threads";
-import {
-  formatRelativeTime,
-  validateThreadTitleInput,
-} from "@/features/workspace";
+import { validateThreadTitleInput } from "@/features/workspace";
 import { SidebarWorktreeIndicator } from "@/features/workspace/worktree-creation";
+import { formatRelativeTime } from "@/lib/format";
 import { providerDisplayLabel } from "@/lib/providerLabel";
 import { isImeComposing } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";

@@ -231,36 +231,6 @@ export function canRemoveWorkspace(
   return activeThreadCount === 0 && !hasArchivedThreads;
 }
 
-// Formats a compact relative timestamp (e.g. "刚刚", "5分", "2小时", "3天").
-export function formatRelativeTime(
-  timestampMs: number,
-  locale: string,
-  nowMs: number = Date.now(),
-): string {
-  const isChinese = locale.toLowerCase().startsWith("zh");
-  if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
-    return isChinese ? "刚刚" : "now";
-  }
-  const diffSeconds = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
-  if (diffSeconds < 60) {
-    return isChinese ? "刚刚" : "now";
-  }
-  const minutes = Math.floor(diffSeconds / 60);
-  if (minutes < 60) {
-    return isChinese ? `${minutes}分` : `${minutes}m`;
-  }
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    return isChinese ? `${hours}小时` : `${hours}h`;
-  }
-  const days = Math.floor(hours / 24);
-  if (days < 30) {
-    return isChinese ? `${days}天` : `${days}d`;
-  }
-  const months = Math.floor(days / 30);
-  return isChinese ? `${months}月` : `${months}mo`;
-}
-
 // Shortens long filesystem paths from the middle so drive/root and leaf folder remain visible.
 export function truncatePathMiddle(path: string, maxLength = 42): string {
   if (path.length <= maxLength || maxLength < 10) {

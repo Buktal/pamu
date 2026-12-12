@@ -49,8 +49,6 @@ export {
 export {
   type DiagnosticsCounts,
   filterRulesAndSkills,
-  formatInsertedSkillToken,
-  rankComposerSkills,
   summarizeDiagnostics,
 } from "./skillHelpers";
 export {

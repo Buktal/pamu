@@ -76,7 +76,6 @@ export {
   canRemoveWorkspace,
   collectArchivedWorkspaceIds,
   DEFAULT_VISIBLE_UNPINNED_THREADS,
-  formatRelativeTime,
   type GroupedWorkspaceView,
   groupThreadsByWorkspace,
   SHOW_MORE_THREADS_STEP,

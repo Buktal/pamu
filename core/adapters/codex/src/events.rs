@@ -496,31 +496,6 @@ fn format_codex_window_label(window_duration_mins: Option<u64>, fallback: &str) 
     }
 }
 
-/// Normalizes an epoch timestamp (seconds or milliseconds) or RFC3339 string into epoch milliseconds.
-fn normalize_quota_reset_ms(value: Option<&Value>) -> Option<i64> {
-    let val = value?;
-    if let Some(raw) = val.as_i64() {
-        if raw <= 0 {
-            return None;
-        }
-        return Some(if raw < 100_000_000_000 {
-            raw * 1_000
-        } else {
-            raw
-        });
-    }
-    if let Some(raw) = val.as_f64().filter(|v| v.is_finite() && *v > 0.0) {
-        let int = raw.round() as i64;
-        return Some(if int < 100_000_000_000 {
-            int * 1_000
-        } else {
-            int
-        });
-    }
-    val.as_str()
-        .and_then(pamu_adapter_support::sessions::parse_iso8601_ms)
-}
-
 /// Extracts one `QuotaWindowSlot` from a Codex rate-limit window object (`primary`/`secondary`).
 fn parse_codex_window_slot(
     id: &str,
@@ -534,7 +509,7 @@ fn parse_codex_window_slot(
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite())
         .map(|v| v.clamp(0.0, 100.0));
-    let reset_at_ms = normalize_quota_reset_ms(
+    let reset_at_ms = pamu_adapter_support::sessions::parse_quota_reset_ms(
         obj.get("resetsAt")
             .or_else(|| obj.get("resets_at"))
             .or_else(|| obj.get("resetAt")),

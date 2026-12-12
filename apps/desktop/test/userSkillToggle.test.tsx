@@ -9,7 +9,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { RulesAndSkillsSectionBody } from "@/features/extensions/RulesAndSkillsSection";
 import i18n from "@/i18n";
-import { filterEnabledSkills, toggleDisabledUserSkillList } from "@/lib/format";
+import {
+  filterEnabledSkills,
+  toggleDisabledUserSkillList,
+} from "@/lib/skillUtils";
 
 const USER_SKILL: SkillEntry = {
   id: "user:refactor",

@@ -9,7 +9,7 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { Ban, Check, Copy, FileText, Folder, Pencil } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
 import { Button } from "@/components/Button";
@@ -23,6 +23,7 @@ import {
   TurnCheckpointCard,
 } from "@/features/threads/checkpoints";
 import { TurnAttachmentsList } from "@/features/threads/composer";
+import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
 import { ForkDestinationMenu, type ThreadForkContext } from "../fork";
 import { extractAssistantTurnMarkdown } from "../submission/followupQueue";
@@ -92,25 +93,11 @@ function CopyMarkdownActionButton({
   testId: string;
 }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) clearTimeout(timerRef.current);
-    };
-  }, []);
+  const [copied, copyText] = useCopyFeedback(1500);
 
   const handleCopy = () => {
     if (!text) return;
-    void navigator.clipboard?.writeText(text).then(
-      () => {
-        setCopied(true);
-        if (timerRef.current !== null) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => setCopied(false), 1500);
-      },
-      () => {},
-    );
+    void copyText(text);
   };
 
   return (

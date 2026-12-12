@@ -5,7 +5,7 @@
 import type { UsageDailyPoint } from "@pamu/contracts";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { formatCompactTokens, formatUsageUsd } from "./format";
+import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
 
 export interface UsageTrendChartProps {
   points: readonly UsageDailyPoint[];

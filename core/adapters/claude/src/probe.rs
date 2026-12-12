@@ -317,18 +317,11 @@ pub(crate) fn parse_claude_cached_quota_windows(
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite())
             .map(|v| if v <= 1.0 { v * 100.0 } else { v }.clamp(0.0, 100.0));
-        let reset_at_ms = obj
-            .get("resetsAt")
-            .or_else(|| obj.get("resets_at"))
-            .or_else(|| obj.get("resetAt"))
-            .and_then(|v| {
-                if let Some(n) = v.as_i64().filter(|&n| n > 0) {
-                    Some(if n < 100_000_000_000 { n * 1_000 } else { n })
-                } else {
-                    v.as_str()
-                        .and_then(pamu_adapter_support::sessions::parse_iso8601_ms)
-                }
-            });
+        let reset_at_ms = pamu_adapter_support::sessions::parse_quota_reset_ms(
+            obj.get("resetsAt")
+                .or_else(|| obj.get("resets_at"))
+                .or_else(|| obj.get("resetAt")),
+        );
         if used_percent.is_none() && reset_at_ms.is_none() {
             continue;
         }

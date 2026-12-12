@@ -228,6 +228,18 @@ pub fn parse_iso8601_ms(raw: &str) -> Option<i64> {
     Some(ts.as_millisecond())
 }
 
+/// Normalizes a provider quota reset value (Unix seconds/ms integer or float, or ISO-8601 string) into epoch ms.
+pub fn parse_quota_reset_ms(value: Option<&Value>) -> Option<i64> {
+    let val = value?;
+    if let Some(raw) = val.as_i64() {
+        return (raw > 0).then(|| normalize_epoch_number(raw));
+    }
+    if let Some(raw) = val.as_f64().filter(|v| v.is_finite() && *v > 0.0) {
+        return Some(normalize_epoch_number(raw.round() as i64));
+    }
+    val.as_str().and_then(parse_iso8601_ms)
+}
+
 /// Normalizes a filesystem path string for cross-platform equality comparison.
 pub fn normalize_workspace_key(raw: &str) -> String {
     let path = Path::new(raw.trim());

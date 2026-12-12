@@ -7,7 +7,6 @@ import {
   canRemoveWorkspace,
   collectArchivedWorkspaceIds,
   DEFAULT_VISIBLE_UNPINNED_THREADS,
-  formatRelativeTime,
   groupThreadsByWorkspace,
   selectNextActiveThreadAfterRemoval,
   sliceVisibleWorkspaceThreads,
@@ -15,6 +14,7 @@ import {
   truncatePathMiddle,
   validateThreadTitleInput,
 } from "@/features/workspace/workspaceUtils";
+import { formatRelativeTime } from "@/lib/format";
 
 const WS_PAMU: Workspace = {
   id: "ws-pamu",
