@@ -74,15 +74,16 @@ export function ShellWorkspaceBody({
     };
   }, [isDraggingTerminalResize]);
 
-  if (activeView === "settings") {
-    return <SettingsView />;
-  }
   const showBottomTerminal =
-    showTerminalDrawer || (activeView === "marketplace" && terminalDrawerOpen);
+    activeView === "settings" ? terminalDrawerOpen : showTerminalDrawer;
   const primaryContent =
-    activeView === "marketplace" ? <MarketplacePage /> : stageContent;
+    activeView === "settings" ? (
+      <SettingsView providersSlot={<MarketplacePage />} />
+    ) : (
+      stageContent
+    );
 
-  if (activeView !== "marketplace") {
+  if (activeView !== "settings") {
     if (initialProbing && !onboardingEngaged) {
       return (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 pb-12 text-muted-foreground">

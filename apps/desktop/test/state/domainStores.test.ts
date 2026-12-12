@@ -299,10 +299,11 @@ describe("layoutStore right sibling side-pane state", () => {
 });
 
 describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registration", () => {
-  test("openProviderSettings routes to Agent Marketplace manage view and ignores deleted or unknown instance IDs", () => {
+  test("openProviderSettings routes to Settings -> Providers manage view and ignores deleted or unknown instance IDs", () => {
     useNavigationStore.getState().reset();
     useSettingsStore.getState().openProviderSettings("codex");
-    expect(useNavigationStore.getState().activeView).toBe("marketplace");
+    expect(useNavigationStore.getState().activeView).toBe("settings");
+    expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("manage");
     expect(useNavigationStore.getState().selectedSettingsInstanceId).toBe(
       "codex",
@@ -310,7 +311,8 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
 
     // Passing a deleted or nonexistent instanceId must preserve the previously selected valid instance.
     useSettingsStore.getState().openProviderSettings("deleted-custom-id");
-    expect(useNavigationStore.getState().activeView).toBe("marketplace");
+    expect(useNavigationStore.getState().activeView).toBe("settings");
+    expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("manage");
     expect(useNavigationStore.getState().selectedSettingsInstanceId).toBe(
       "codex",

@@ -12,6 +12,7 @@ import {
   Moon,
   Sun,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -185,10 +186,14 @@ export function GeneralSettingsSection() {
 
 export interface SettingsViewProps {
   section?: SettingsSection;
+  providersSlot?: ReactNode;
 }
 
 // Right-hand settings canvas rendering the currently selected section and dropdown controls.
-export function SettingsView({ section: sectionOverride }: SettingsViewProps) {
+export function SettingsView({
+  section: sectionOverride,
+  providersSlot,
+}: SettingsViewProps) {
   const { t } = useTranslation();
   const storeSection = useNavigationStore((state) => state.settingsSection);
   const section = sectionOverride ?? storeSection;
@@ -198,6 +203,17 @@ export function SettingsView({ section: sectionOverride }: SettingsViewProps) {
   const setDiagnosticBundleOpen = useDialogStore(
     (state) => state.setDiagnosticBundleOpen,
   );
+
+  if (section === "providers") {
+    return (
+      <div
+        data-testid="settings-providers-section"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        {providersSlot}
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-4 pb-12">

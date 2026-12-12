@@ -218,27 +218,25 @@ afterEach(async () => {
   await i18n.changeLanguage("zh-CN");
 });
 
-describe("Sidebar Agent Marketplace entry & Settings migration", () => {
-  test("renders top-level sidebar Agent Marketplace entry in pure Chinese and pure English", async () => {
+describe("ADR 0001 Settings -> Providers convergence", () => {
+  test("removes top-level sidebar Marketplace entry in both locales", async () => {
     await i18n.changeLanguage("zh-CN");
     const zhSidebar = renderMarkup(createElement(Sidebar));
-    expect(zhSidebar).toContain('data-testid="sidebar-marketplace-button"');
-    expect(zhSidebar).toContain("智能体市场");
-    expect(zhSidebar).not.toContain("模型与 Provider");
+    expect(zhSidebar).not.toContain('data-testid="sidebar-marketplace-button"');
 
     await i18n.changeLanguage("en-US");
     const enSidebar = renderMarkup(createElement(Sidebar));
-    expect(enSidebar).toContain('data-testid="sidebar-marketplace-button"');
-    expect(enSidebar).toContain("Agent Marketplace");
+    expect(enSidebar).not.toContain('data-testid="sidebar-marketplace-button"');
   });
 
-  test("removes legacy providers section and keywords completely from SettingsSidebar", async () => {
+  test("converges providers section and discovery keywords into SettingsSidebar", async () => {
     await i18n.changeLanguage("zh-CN");
     const allIds = filterSettingsNavItems("", (key) => i18n.t(key)).map(
       (item) => item.id,
     );
     expect(allIds).toEqual([
       "general",
+      "providers",
       "appearance",
       "shortcuts",
       "extensions-mcp",
@@ -249,29 +247,40 @@ describe("Sidebar Agent Marketplace entry & Settings migration", () => {
       "about",
     ]);
     expect(
-      filterSettingsNavItems("provider", (key) => i18n.t(key)),
-    ).toHaveLength(0);
-    expect(filterSettingsNavItems("claude", (key) => i18n.t(key))).toHaveLength(
-      0,
-    );
+      filterSettingsNavItems("provider", (key) => i18n.t(key)).map(
+        (item) => item.id,
+      ),
+    ).toEqual(["providers"]);
     expect(
-      filterSettingsNavItems("模型与 Provider", (key) => i18n.t(key)),
-    ).toHaveLength(0);
+      filterSettingsNavItems("claude", (key) => i18n.t(key)).map(
+        (item) => item.id,
+      ),
+    ).toEqual(["providers"]);
+    expect(
+      filterSettingsNavItems("模型与 Provider", (key) => i18n.t(key)).map(
+        (item) => item.id,
+      ),
+    ).toEqual(["providers"]);
   });
 
-  test("navigation store switches cleanly across store, detail, and manage views", () => {
+  test("navigation store routes store, detail, and manage sub-views inside Settings -> Providers", () => {
     const nav = useNavigationStore.getState();
     nav.openMarketplace({ view: "store" });
-    expect(useNavigationStore.getState().activeView).toBe("marketplace");
+    expect(useNavigationStore.getState().activeView).toBe("settings");
+    expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("store");
 
     nav.selectMarketplaceAgent("goose");
+    expect(useNavigationStore.getState().activeView).toBe("settings");
+    expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("detail");
     expect(useNavigationStore.getState().selectedMarketplaceAgentId).toBe(
       "goose",
     );
 
     nav.setMarketplaceView("manage");
+    expect(useNavigationStore.getState().activeView).toBe("settings");
+    expect(useNavigationStore.getState().settingsSection).toBe("providers");
     expect(useNavigationStore.getState().marketplaceView).toBe("manage");
 
     const manageHtml = renderMarkup(

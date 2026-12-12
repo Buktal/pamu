@@ -20,7 +20,6 @@ import {
   PlusCircle,
   Search,
   Settings,
-  Store,
   Sun,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
@@ -75,13 +74,11 @@ function ThemeIcon({ theme }: { theme: ThemePreference }) {
 export function Sidebar() {
   const { t, i18n } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
-  const activeView = useNavigationStore((state) => state.activeView);
   const activeWorkspaceId = useNavigationStore(
     (state) => state.activeWorkspaceId,
   );
   const activeThreadId = useNavigationStore((state) => state.activeThreadId);
   const setActiveView = useNavigationStore((state) => state.setActiveView);
-  const openMarketplace = useNavigationStore((state) => state.openMarketplace);
   const selectThread = useNavigationStore((state) => state.selectThread);
   const startNewTask = useNavigationStore((state) => state.startNewTask);
   const searchDialogOpen = useDialogStore((state) => state.searchDialogOpen);
@@ -268,23 +265,6 @@ export function Sidebar() {
             </TooltipContent>
           </Tooltip>
         </div>
-
-        <Button
-          type="button"
-          variant="ghost"
-          data-testid="sidebar-marketplace-button"
-          aria-current={activeView === "marketplace" ? "page" : undefined}
-          onClick={() => openMarketplace({ view: "store" })}
-          className={cn(
-            "h-9 w-full justify-start gap-2.5 rounded-lg px-2.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-            activeView === "marketplace"
-              ? "bg-selected font-medium text-foreground"
-              : "font-normal text-sidebar-foreground",
-          )}
-        >
-          <Store className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{t("sidebar.marketplace")}</span>
-        </Button>
 
         <Button
           type="button"

@@ -79,7 +79,7 @@ export function registerGlobalShellShortcuts(
       "close-view",
       () => {
         const nav = useNavigationStore.getState();
-        if (nav.activeView !== "settings" && nav.activeView !== "marketplace") {
+        if (nav.activeView !== "settings") {
           return false;
         }
         nav.setActiveView("home");
