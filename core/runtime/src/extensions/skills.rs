@@ -214,6 +214,7 @@ pub fn discover_skills(
             workspace_id,
             shadowed_by_workspace: false,
             shadows_user_global: false,
+            disabled_in_workspace: false,
             recognized_by: vec![driver_label.to_string()],
         });
     }
@@ -390,6 +391,7 @@ fn scan_skill_root(
             workspace_id,
             shadowed_by_workspace: false,
             shadows_user_global: false,
+            disabled_in_workspace: false,
             recognized_by: spec
                 .recognized_by
                 .iter()

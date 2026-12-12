@@ -325,22 +325,106 @@ fn resolve_external_editor(preferred: Option<&str>) -> Option<std::path::PathBuf
     None
 }
 
-/// Opens a validated workspace directory or file (optionally at a 1-based line) in the preferred
-/// external IDE/editor, falling back to the OS default handler if no CLI editor is installed.
+const ALLOWLISTED_USER_RULE_FILES: &[&str] = &[
+    ".claude/CLAUDE.md",
+    ".codex/AGENTS.md",
+    ".codex/AGENTS.override.md",
+    ".config/opencode/AGENTS.md",
+    ".pi/agent/AGENTS.md",
+    ".gemini/GEMINI.md",
+];
+
+const ALLOWLISTED_USER_SKILL_ROOTS: &[&str] = &[
+    ".agents/skills",
+    ".claude/skills",
+    ".codex/skills",
+    ".gemini/skills",
+    ".config/opencode/skills",
+    ".pi/agent/skills",
+];
+
+/// Validates and canonicalizes a `~/...` user-global rule or skill file strictly within allowlisted roots.
+pub(super) fn resolve_allowlisted_user_extension_path(
+    home_dir: &std::path::Path,
+    display_path: &str,
+) -> Result<std::path::PathBuf, &'static str> {
+    let trimmed = display_path.trim();
+    let Some(rel) = trimmed.strip_prefix("~/") else {
+        return Err("仅允许打开已白名单授权的用户全局规则或技能文件");
+    };
+    if rel.is_empty()
+        || rel.contains('\0')
+        || rel.contains('\\')
+        || rel
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+    {
+        return Err("无效的用户全局扩展文件路径");
+    }
+
+    let allowed_root = if ALLOWLISTED_USER_RULE_FILES.contains(&rel) {
+        let mut parent = home_dir.to_path_buf();
+        if let Some(dir) = std::path::Path::new(rel).parent() {
+            parent.push(dir);
+        }
+        parent
+    } else if let Some(root_prefix) = ALLOWLISTED_USER_SKILL_ROOTS.iter().find(|prefix| {
+        rel.strip_prefix(**prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+    }) {
+        home_dir.join(root_prefix)
+    } else {
+        return Err("仅允许打开已白名单授权的用户全局规则或技能文件");
+    };
+
+    let canonical_root =
+        dunce::canonicalize(&allowed_root).map_err(|_| "用户全局扩展目录不存在或不可访问")?;
+    let candidate = home_dir.join(rel);
+    let canonical_target =
+        dunce::canonicalize(&candidate).map_err(|_| "目标规则或技能文件不存在或不可访问")?;
+    if !canonical_target.is_file() || !canonical_target.starts_with(&canonical_root) {
+        return Err("已阻止越界或无效的用户全局扩展文件路径");
+    }
+    Ok(canonical_target)
+}
+
+/// Opens a validated workspace directory/file or allowlisted user-global rule/skill file (optionally
+/// at a 1-based line) in the preferred external IDE/editor, falling back to the OS default handler.
 #[tauri::command]
 pub async fn shell_open_in_external_editor(
     main: MainWindow,
     workspace_files: State<'_, WorkspaceFilesService>,
-    workspace_id: Uuid,
+    workspace_id: Option<Uuid>,
     relative_path: Option<String>,
     line: Option<u32>,
     worktree_path: Option<String>,
+    user_extension_path: Option<String>,
 ) -> HostResult<()> {
-    let target_rel = relative_path.unwrap_or_default();
-    let canonical = workspace_files
-        .resolve_entry_path(ExecutionRoot::new(workspace_id, worktree_path), target_rel)
-        .await
-        .map_err(HostCommandError::from)?;
+    let canonical = if let Some(ws_id) = workspace_id {
+        let target_rel = relative_path.unwrap_or_default();
+        workspace_files
+            .resolve_entry_path(ExecutionRoot::new(ws_id, worktree_path), target_rel)
+            .await
+            .map_err(HostCommandError::from)?
+    } else if let Some(ext_path) = user_extension_path {
+        let home_dir =
+            pamu_agent_runtime::extensions::resolve_user_home_dir().ok_or_else(|| {
+                HostCommandError::host(
+                    CommandFailureCode::HostOpenFailed,
+                    stage::HOST,
+                    "无法定位当前用户主目录",
+                )
+            })?;
+        resolve_allowlisted_user_extension_path(&home_dir, &ext_path).map_err(|summary| {
+            HostCommandError::host(CommandFailureCode::InvalidPath, stage::HOST, summary)
+        })?
+    } else {
+        return Err(HostCommandError::host(
+            CommandFailureCode::InvalidPath,
+            stage::HOST,
+            "缺少有效的工作区或用户扩展文件路径",
+        ));
+    };
     let preferred = main
         .app_handle()
         .try_state::<Arc<SettingsStore>>()

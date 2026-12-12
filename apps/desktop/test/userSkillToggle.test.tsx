@@ -27,6 +27,7 @@ const USER_SKILL: SkillEntry = {
   recognizedBy: ["claude"],
   shadowsUserGlobal: false,
   shadowedByWorkspace: false,
+  disabledInWorkspace: false,
 };
 
 const WORKSPACE_SKILL: SkillEntry = {
@@ -42,6 +43,7 @@ const WORKSPACE_SKILL: SkillEntry = {
   recognizedBy: ["claude"],
   shadowsUserGlobal: true,
   shadowedByWorkspace: false,
+  disabledInWorkspace: false,
 };
 
 describe("user skill disable toggle & external editor open", () => {
@@ -52,18 +54,24 @@ describe("user skill disable toggle & external editor open", () => {
     expect(removed).toEqual(["alpha"]);
   });
 
-  test("filters disabled user_global skills while preserving workspace skills", () => {
+  test("filters disabled user_global skills and workspace-disabled skills", () => {
     const filtered = filterEnabledSkills(
       [USER_SKILL, WORKSPACE_SKILL],
       ["refactor"],
     );
     expect(filtered.map((s) => s.id)).toEqual(["ws:refactor"]);
+
+    const workspaceDisabled = filterEnabledSkills(
+      [USER_SKILL, { ...WORKSPACE_SKILL, disabledInWorkspace: true }],
+      [],
+    );
+    expect(workspaceDisabled.map((s) => s.id)).toEqual(["user:refactor"]);
   });
 
-  test("renders toggle switch and disabled badge for user_global skills in RulesAndSkillsSectionBody", () => {
+  test("renders toggles for user_global & workspace skills and external open button for user_global files", () => {
     const snapshot: WorkspaceExtensionsSnapshot = {
-      workspaceId: null,
-      executionRoot: null,
+      workspaceId: "ws-1",
+      executionRoot: "/repo",
       isManagedWorktree: false,
       providerInstanceId: "claude",
       rules: [],
@@ -82,17 +90,20 @@ describe("user skill disable toggle & external editor open", () => {
       <I18nextProvider i18n={i18n}>
         <RulesAndSkillsSectionBody
           workspaces={[]}
-          selectedWorkspaceId={null}
+          selectedWorkspaceId="ws-1"
           onSelectWorkspace={() => {}}
           snapshot={snapshot}
           onRefresh={() => {}}
           onOpenFile={() => {}}
           disabledUserSkills={["refactor"]}
           onToggleUserSkill={() => {}}
+          onToggleWorkspaceSkill={() => {}}
         />
       </I18nextProvider>,
     );
     expect(html).toContain("skill-toggle-refactor");
+    expect(html).toContain("workspace-skill-toggle-refactor");
+    expect(html).toContain("skill-open-user:refactor");
     expect(html).toContain("skill-row-user:refactor");
     expect(html).toContain("skill-row-ws:refactor");
   });

@@ -73,6 +73,7 @@ const BASE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       workspaceId: "ws-1",
       shadowsUserGlobal: true,
       shadowedByWorkspace: false,
+      disabledInWorkspace: false,
     },
     {
       id: "s2",
@@ -87,6 +88,7 @@ const BASE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       workspaceId: null,
       shadowsUserGlobal: false,
       shadowedByWorkspace: true,
+      disabledInWorkspace: false,
     },
   ],
   skillsTruncated: false,

@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { setWorkspaceExtensionOverride } from "@/agent/extensions";
 import { openInExternalEditor } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import {
@@ -54,6 +55,10 @@ import {
 import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
 import { useWorkspaceExtensions } from "./useWorkspaceExtensions";
 
+export type OpenExtensionFileTarget =
+  | { workspaceId: string; relativePath: string }
+  | { userExtensionPath: string };
+
 export interface RulesAndSkillsSectionBodyProps {
   workspaces: readonly Workspace[];
   selectedWorkspaceId: string | null;
@@ -61,9 +66,14 @@ export interface RulesAndSkillsSectionBodyProps {
   snapshot: WorkspaceExtensionsSnapshot;
   isFetching?: boolean;
   onRefresh: () => void;
-  onOpenFile: (params: { workspaceId: string; relativePath: string }) => void;
+  onOpenFile: (params: OpenExtensionFileTarget) => void;
   disabledUserSkills?: readonly string[];
   onToggleUserSkill?: (skillName: string) => void;
+  onToggleWorkspaceSkill?: (params: {
+    workspaceId: string;
+    skillName: string;
+    enabled: boolean;
+  }) => void;
 }
 
 // Opens the original file in the user's preferred external editor (falling back to OS default) without changing navigation.
@@ -161,16 +171,41 @@ function DiagnosticsCollapsibleBanner({
   );
 }
 
+// Resolves an open-in-external-editor target for workspace or allowlisted user-global extension files.
+function resolveExtensionFileTarget(params: {
+  scope: string;
+  workspaceId: string | null;
+  relativePath: string | null;
+  displayPath: string | null;
+}): OpenExtensionFileTarget | null {
+  if (params.workspaceId && params.relativePath) {
+    return {
+      workspaceId: params.workspaceId,
+      relativePath: params.relativePath,
+    };
+  }
+  if (params.scope === "user_global" && params.displayPath?.startsWith("~/")) {
+    return { userExtensionPath: params.displayPath };
+  }
+  return null;
+}
+
 // Renders one read-only project rule row with attribution badges and an optional external-file action.
 function ProjectRuleRow({
   rule,
   onOpenFile,
 }: {
   rule: ProjectRuleEntry;
-  onOpenFile: (params: { workspaceId: string; relativePath: string }) => void;
+  onOpenFile: (params: OpenExtensionFileTarget) => void;
 }) {
   const { t } = useTranslation();
-  const canOpen = Boolean(rule.workspaceId && rule.relativePath);
+  const openTarget = resolveExtensionFileTarget({
+    scope: rule.scope,
+    workspaceId: rule.workspaceId,
+    relativePath: rule.relativePath,
+    displayPath: rule.displayPath,
+  });
+  const canOpen = openTarget !== null;
   const effectivenessTone =
     rule.effectiveness === "active"
       ? "success"
@@ -225,15 +260,13 @@ function ProjectRuleRow({
     </div>
   );
 
-  if (canOpen && rule.workspaceId && rule.relativePath) {
-    const workspaceId = rule.workspaceId;
-    const relativePath = rule.relativePath;
+  if (openTarget) {
     return (
       <button
         type="button"
         data-testid={`rule-row-${rule.id}`}
         aria-label={`${rule.title} - ${t("extensions.openInExternalApp")}`}
-        onClick={() => onOpenFile({ workspaceId, relativePath })}
+        onClick={() => onOpenFile(openTarget)}
         className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
       >
         {content}
@@ -251,21 +284,37 @@ function ProjectRuleRow({
   );
 }
 
-// Renders one skill row with shadowing attribution, optional user-global disable toggle, and external-editor action.
+// Renders one skill row with shadowing attribution, per-skill disable toggle, and external-editor action.
 function SkillRow({
   skill,
   disabled,
   onToggleUserSkill,
+  onToggleWorkspaceSkill,
   onOpenFile,
 }: {
   skill: SkillEntry;
   disabled: boolean;
   onToggleUserSkill?: (skillName: string) => void;
-  onOpenFile: (params: { workspaceId: string; relativePath: string }) => void;
+  onToggleWorkspaceSkill?: (params: {
+    workspaceId: string;
+    skillName: string;
+    enabled: boolean;
+  }) => void;
+  onOpenFile: (params: OpenExtensionFileTarget) => void;
 }) {
   const { t } = useTranslation();
-  const canOpen = Boolean(skill.workspaceId && skill.relativePath);
-  const canToggle = skill.scope === "user_global" && Boolean(onToggleUserSkill);
+  const openTarget = resolveExtensionFileTarget({
+    scope: skill.scope,
+    workspaceId: skill.workspaceId,
+    relativePath: skill.relativePath,
+    displayPath: skill.displayPath,
+  });
+  const canToggleUser =
+    skill.scope === "user_global" && Boolean(onToggleUserSkill);
+  const canToggleWorkspace =
+    skill.scope === "workspace" &&
+    Boolean(skill.workspaceId) &&
+    Boolean(onToggleWorkspaceSkill);
 
   return (
     <div
@@ -319,7 +368,7 @@ function SkillRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        {canToggle && onToggleUserSkill && (
+        {canToggleUser && onToggleUserSkill && (
           <Switch
             data-testid={`skill-toggle-${skill.name}`}
             checked={!disabled}
@@ -329,19 +378,31 @@ function SkillRow({
             })}
           />
         )}
-        {canOpen && skill.workspaceId && skill.relativePath && (
+        {canToggleWorkspace && onToggleWorkspaceSkill && skill.workspaceId && (
+          <Switch
+            data-testid={`workspace-skill-toggle-${skill.name}`}
+            checked={!disabled}
+            onCheckedChange={(checked) =>
+              onToggleWorkspaceSkill({
+                workspaceId: skill.workspaceId as string,
+                skillName: skill.name,
+                enabled: checked,
+              })
+            }
+            aria-label={t("extensions.toggleUserSkillLabel", {
+              name: skill.name,
+            })}
+          />
+        )}
+        {openTarget && (
           <Button
             type="button"
             variant="ghost"
             size="icon-xs"
+            data-testid={`skill-open-${skill.id}`}
             aria-label={`${skill.name} - ${t("extensions.openInExternalApp")}`}
             title={t("extensions.openInExternalApp")}
-            onClick={() =>
-              onOpenFile({
-                workspaceId: skill.workspaceId as string,
-                relativePath: skill.relativePath as string,
-              })
-            }
+            onClick={() => onOpenFile(openTarget)}
             className="text-muted-foreground hover:text-foreground"
           >
             <ExternalLink className="size-3.5" />
@@ -363,6 +424,7 @@ export function RulesAndSkillsSectionBody({
   onOpenFile,
   disabledUserSkills = [],
   onToggleUserSkill,
+  onToggleWorkspaceSkill,
 }: RulesAndSkillsSectionBodyProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
@@ -541,10 +603,13 @@ export function RulesAndSkillsSectionBody({
                 key={skill.id}
                 skill={skill}
                 disabled={
-                  skill.scope === "user_global" &&
-                  disabledUserSkillSet.has(skill.name)
+                  skill.scope === "workspace"
+                    ? skill.disabledInWorkspace
+                    : skill.scope === "user_global" &&
+                      disabledUserSkillSet.has(skill.name)
                 }
                 onToggleUserSkill={onToggleUserSkill}
+                onToggleWorkspaceSkill={onToggleWorkspaceSkill}
                 onOpenFile={onOpenFile}
               />
             ))
@@ -594,6 +659,18 @@ export function RulesAndSkillsSection() {
           toggleDisabledUserSkillList(disabledUserSkills, skillName),
         )
       }
+      onToggleWorkspaceSkill={({ workspaceId, skillName, enabled }) => {
+        void setWorkspaceExtensionOverride({
+          workspaceId,
+          extensionKind: "skill",
+          itemKey: skillName,
+          enabled,
+        })
+          .then(() => refresh())
+          .catch((error) => {
+            appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+          });
+      }}
     />
   );
 }

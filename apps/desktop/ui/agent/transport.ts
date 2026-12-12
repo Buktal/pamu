@@ -558,12 +558,19 @@ export interface ShellTransport {
     relativePath: string;
     worktreePath?: string | null;
   }): Promise<void>;
-  openInExternalEditor(params: {
-    workspaceId: string;
-    relativePath?: string | null;
-    line?: number | null;
-    worktreePath?: string | null;
-  }): Promise<void>;
+  openInExternalEditor(
+    params:
+      | {
+          workspaceId: string;
+          relativePath?: string | null;
+          line?: number | null;
+          worktreePath?: string | null;
+        }
+      | {
+          userExtensionPath: string;
+          line?: number | null;
+        },
+  ): Promise<void>;
   getHostInfo(): Promise<HostInfo>;
   openLocalLogDir(): Promise<void>;
   exportDiagnosticBundle(): Promise<DiagnosticBundleExportResult>;

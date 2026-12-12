@@ -745,7 +745,7 @@ export type SetWorkspaceExtensionOverrideRequest = { workspaceId: string, worktr
 /**
  * Read-only metadata for one discovered skill (`SKILL.md` or provider-native).
  */
-export type SkillEntry = { id: string, name: string, description: string, descriptionTruncated: boolean, scope: SkillScope, sourceLabel: string, displayPath: string | null, relativePath: string | null, workspaceId: string | null, shadowedByWorkspace: boolean, shadowsUserGlobal: boolean, recognizedBy: Array<string>, };
+export type SkillEntry = { id: string, name: string, description: string, descriptionTruncated: boolean, scope: SkillScope, sourceLabel: string, displayPath: string | null, relativePath: string | null, workspaceId: string | null, shadowedByWorkspace: boolean, shadowsUserGlobal: boolean, disabledInWorkspace: boolean, recognizedBy: Array<string>, };
 
 /**
  * Scope origin of a discovered skill entry.
@@ -1013,7 +1013,7 @@ export type WorkspaceDirectoryListing = { relativeDir: string, entries: Array<Wo
 /**
  * Kind of workspace-declared extension tracked in `workspace_extension_trust` and overrides.
  */
-export type WorkspaceExtensionKind = "mcp_server" | "project_hook" | "project_config" | "project_extension";
+export type WorkspaceExtensionKind = "mcp_server" | "project_hook" | "project_config" | "project_extension" | "skill";
 
 /**
  * Persisted workspace-level enable/disable override for an external MCP or extension item.

@@ -185,6 +185,22 @@ impl AgentRuntime {
             .filter(|state| state.status == McpServerStatus::Failed)
             .count();
 
+        let disabled_workspace_skills: BTreeSet<String> = overrides
+            .iter()
+            .filter(|ov| ov.extension_kind == WorkspaceExtensionKind::Skill && !ov.enabled)
+            .map(|ov| ov.item_key.to_ascii_lowercase())
+            .collect();
+        let mut skills = skills_res.skills;
+        if !disabled_workspace_skills.is_empty() {
+            for skill in &mut skills {
+                if skill.scope == crate::extensions::SkillScope::Workspace
+                    && disabled_workspace_skills.contains(&skill.name.to_ascii_lowercase())
+                {
+                    skill.disabled_in_workspace = true;
+                }
+            }
+        }
+
         Ok(WorkspaceExtensionsSnapshot {
             workspace_id: resolved_root.as_ref().map(|r| r.workspace_id),
             execution_root: resolved_root
@@ -196,7 +212,7 @@ impl AgentRuntime {
             provider_instance_id: request.provider_instance_id,
             rules: rules_res.rules,
             rules_truncated: rules_res.truncated,
-            skills: skills_res.skills,
+            skills,
             skills_truncated: skills_res.truncated,
             mcp_servers,
             workspace_mcp_truncated: workspace_mcp.truncated,

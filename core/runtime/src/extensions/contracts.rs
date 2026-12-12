@@ -28,6 +28,7 @@ pub enum WorkspaceExtensionKind {
     ProjectHook,
     ProjectConfig,
     ProjectExtension,
+    Skill,
 }
 
 impl WorkspaceExtensionKind {
@@ -38,6 +39,7 @@ impl WorkspaceExtensionKind {
             Self::ProjectHook => "project_hook",
             Self::ProjectConfig => "project_config",
             Self::ProjectExtension => "project_extension",
+            Self::Skill => "skill",
         }
     }
 
@@ -48,6 +50,7 @@ impl WorkspaceExtensionKind {
             "project_hook" => Some(Self::ProjectHook),
             "project_config" => Some(Self::ProjectConfig),
             "project_extension" => Some(Self::ProjectExtension),
+            "skill" => Some(Self::Skill),
             _ => None,
         }
     }
@@ -159,6 +162,8 @@ pub struct SkillEntry {
     pub workspace_id: Option<Uuid>,
     pub shadowed_by_workspace: bool,
     pub shadows_user_global: bool,
+    #[serde(default)]
+    pub disabled_in_workspace: bool,
     pub recognized_by: Vec<String>,
 }
 

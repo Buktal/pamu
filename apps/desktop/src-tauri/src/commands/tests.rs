@@ -386,6 +386,48 @@ mod shell_tests {
         );
     }
 
+    /// Verifies user-global external editor opening strictly allowlists known rule files and skill roots.
+    #[test]
+    fn allowlists_only_known_user_global_rule_and_skill_paths() {
+        let home = tempfile::tempdir().unwrap();
+        let claude_rule = home.path().join(".claude").join("CLAUDE.md");
+        std::fs::create_dir_all(claude_rule.parent().unwrap()).unwrap();
+        std::fs::write(&claude_rule, "# Global rule\n").unwrap();
+
+        let skill_file = home
+            .path()
+            .join(".claude")
+            .join("skills")
+            .join("refactor")
+            .join("SKILL.md");
+        std::fs::create_dir_all(skill_file.parent().unwrap()).unwrap();
+        std::fs::write(&skill_file, "---\nname: refactor\n---\n").unwrap();
+
+        let ssh_key = home.path().join(".ssh").join("id_rsa");
+        std::fs::create_dir_all(ssh_key.parent().unwrap()).unwrap();
+        std::fs::write(&ssh_key, "SECRET").unwrap();
+
+        assert!(
+            resolve_allowlisted_user_extension_path(home.path(), "~/.claude/CLAUDE.md").is_ok()
+        );
+        assert!(
+            resolve_allowlisted_user_extension_path(
+                home.path(),
+                "~/.claude/skills/refactor/SKILL.md"
+            )
+            .is_ok()
+        );
+        assert!(resolve_allowlisted_user_extension_path(home.path(), "~/.ssh/id_rsa").is_err());
+        assert!(
+            resolve_allowlisted_user_extension_path(
+                home.path(),
+                "~/.claude/skills/../../.ssh/id_rsa"
+            )
+            .is_err()
+        );
+        assert!(resolve_allowlisted_user_extension_path(home.path(), "/etc/passwd").is_err());
+    }
+
     /// Verifies external provider documentation lookup allows only static official URLs.
     #[test]
     fn allowlists_only_known_provider_docs_urls() {

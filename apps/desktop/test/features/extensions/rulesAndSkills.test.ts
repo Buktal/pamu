@@ -93,6 +93,7 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       workspaceId: "ws-1",
       shadowedByWorkspace: false,
       shadowsUserGlobal: true,
+      disabledInWorkspace: false,
       recognizedBy: ["codex", "opencode"],
     },
     {
@@ -107,6 +108,7 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       workspaceId: null,
       shadowedByWorkspace: true,
       shadowsUserGlobal: false,
+      disabledInWorkspace: false,
       recognizedBy: ["codex"],
     },
     {
@@ -121,6 +123,7 @@ const SAMPLE_SNAPSHOT: WorkspaceExtensionsSnapshot = {
       workspaceId: "ws-1",
       shadowedByWorkspace: false,
       shadowsUserGlobal: false,
+      disabledInWorkspace: false,
       recognizedBy: ["claude"],
     },
   ],

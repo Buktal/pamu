@@ -173,11 +173,22 @@ export const revealWorkspacePath = bindCommand(
 export const openInExternalEditor = bindCommand(
   "openInExternalEditor",
   async (params) => {
+    if ("userExtensionPath" in params) {
+      await invokeCommand("shell_open_in_external_editor", {
+        workspaceId: null,
+        relativePath: null,
+        line: params.line ?? null,
+        worktreePath: null,
+        userExtensionPath: params.userExtensionPath,
+      });
+      return;
+    }
     await invokeCommand("shell_open_in_external_editor", {
       workspaceId: params.workspaceId,
       relativePath: params.relativePath ?? null,
       line: params.line ?? null,
       worktreePath: params.worktreePath ?? null,
+      userExtensionPath: null,
     });
   },
 );

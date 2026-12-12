@@ -20,16 +20,24 @@ export function toggleDisabledUserSkillList(
   return Array.from(next).sort();
 }
 
-// Excludes disabled user-global skills while preserving workspace-scoped skills unchanged.
+// Excludes disabled user-global skills and workspace-disabled skills from active composer suggestions.
 export function filterEnabledSkills(
   skills: readonly SkillEntry[],
   disabledUserSkills: readonly string[],
 ): SkillEntry[] {
-  if (disabledUserSkills.length === 0) return [...skills];
-  const disabledSet = new Set(disabledUserSkills);
-  return skills.filter(
-    (skill) => !(skill.scope === "user_global" && disabledSet.has(skill.name)),
-  );
+  const disabledSet =
+    disabledUserSkills.length > 0 ? new Set(disabledUserSkills) : null;
+  return skills.filter((skill) => {
+    if (skill.disabledInWorkspace) return false;
+    if (
+      disabledSet &&
+      skill.scope === "user_global" &&
+      disabledSet.has(skill.name)
+    ) {
+      return false;
+    }
+    return true;
+  });
 }
 
 // Ranks effective (non-shadowed) skills for the composer `$` popover by prefix then substring match.
