@@ -4,7 +4,6 @@
  */
 
 import type { WorkspaceFileEntry } from "@pamu/contracts";
-import { debounce } from "es-toolkit";
 import { Search, X } from "lucide-react";
 import {
   useCallback,
@@ -26,7 +25,7 @@ import { WorkspaceFileIcon } from "@/components/file-icon";
 import { Spinner } from "@/components/ui/spinner";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
+import { cn, debounce } from "@/lib/utils";
 
 const SEARCH_DEBOUNCE_MS = 140;
 const SEARCH_RESULT_LIMIT = 50;

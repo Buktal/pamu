@@ -10,7 +10,6 @@ import type {
   ThreadSearchMatchKind,
   ThreadSearchResponse,
 } from "@pamu/contracts";
-import { debounce } from "es-toolkit";
 import {
   AlertTriangle,
   CornerDownLeft,
@@ -59,7 +58,7 @@ import {
 import { extractErrorMessage } from "@/i18n";
 import { providerDisplayLabel } from "@/lib/providerLabel";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
+import { cn, debounce } from "@/lib/utils";
 import {
   useDialogStore,
   useNavigationStore,

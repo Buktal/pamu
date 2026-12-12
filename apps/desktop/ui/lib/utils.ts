@@ -1,11 +1,12 @@
 /**
- * Shared renderer utilities: single class-name merge exit (`cn`), UTF-8 byte length measurement,
- * and bounded LRU cache helpers.
+ * Shared renderer utilities: single class-name merge exit (`cn`), lightweight `debounce`,
+ * UTF-8 byte length measurement, and bounded LRU cache helpers.
  */
-import { createCn } from "cn/config";
+import { type ClassValue, clsx } from "clsx";
+import { extendTailwindMerge } from "tailwind-merge";
 
 // Registers Pamu's semantic text-ui-* scale under font-size so cn() never strips size utilities beside text-* colors.
-export const cn = createCn({
+const mergeTailwindClasses = extendTailwindMerge({
   extend: {
     classGroups: {
       "font-size": [
@@ -16,6 +17,40 @@ export const cn = createCn({
     },
   },
 });
+
+// Merges conditional class names and resolves conflicting Tailwind utilities with Pamu's text-ui-* scale.
+export function cn(...inputs: ClassValue[]): string {
+  return mergeTailwindClasses(clsx(inputs));
+}
+
+export interface DebouncedFunction<TArgs extends unknown[]> {
+  (...args: TArgs): void;
+  cancel: () => void;
+}
+
+// Delays invoking `fn` until `waitMs` milliseconds have elapsed since the latest call, with explicit cancellation.
+export function debounce<TArgs extends unknown[]>(
+  fn: (...args: TArgs) => void,
+  waitMs: number,
+): DebouncedFunction<TArgs> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const debounced = ((...args: TArgs) => {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    timer = setTimeout(() => {
+      timer = null;
+      fn(...args);
+    }, waitMs);
+  }) as DebouncedFunction<TArgs>;
+  debounced.cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+  return debounced;
+}
 
 /** Shared LRU upper bound for per-thread renderer caches (projections, scroll positions, send errors, submit guards). */
 export const MAX_CACHED_THREADS = 20;
