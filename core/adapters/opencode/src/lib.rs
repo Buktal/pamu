@@ -22,10 +22,9 @@ use std::{path::PathBuf, sync::Arc};
 use pamu_adapter_support::session as support_session;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderDriverConfig,
-    ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus,
-    SessionContext, WorkspaceBinding,
+    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCapabilities,
+    ProviderCatalog, ProviderDescription, ProviderDriverConfig, ProviderEvent, ProviderFuture,
+    ProviderSession, ProviderSettings, ProviderStatus, SessionContext, WorkspaceBinding,
 };
 
 use local_server::LocalServers;
@@ -104,29 +103,33 @@ impl ProviderAdapter for OpenCodeAdapter {
         }
     }
 
-    /// Probes local CLI or remote server availability and rejects OpenCode 1.x with upgrade diagnostics.
+    /// Probes local CLI or remote server availability, auth readiness, and rejects OpenCode 1.x with upgrade diagnostics.
     fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
         Box::pin(async move {
             let result = if let Some(url) = http::effective_server_url(&settings) {
                 match http::Endpoint::external(url, settings.runtime.server_password.as_deref()) {
-                    Ok(endpoint) => endpoint
-                        .probe_v2_version()
-                        .await
-                        .map(|version| (version, None)),
+                    Ok(endpoint) => match endpoint.probe_v2_version().await {
+                        Ok(version) => {
+                            let auth = endpoint.probe_auth_status().await;
+                            Ok((version, None, auth))
+                        }
+                        Err(error) => Err(error),
+                    },
                     Err(error) => Err(http::ProbeError::message(error)),
                 }
             } else {
                 local_server::probe_local_cli(&settings)
                     .await
-                    .map(|(path, version)| (version, Some(path)))
+                    .map(|(path, version)| {
+                        let auth = local_server::inspect_local_auth(&settings);
+                        (version, Some(path), auth)
+                    })
             };
 
             match result {
-                Ok((version, executable_path)) => ProviderStatus::available(
-                    version,
-                    executable_path,
-                    ProviderAuthStatus::Unknown { detail: None },
-                ),
+                Ok((version, executable_path, auth)) => {
+                    ProviderStatus::available(version, executable_path, auth)
+                }
                 Err(error) => ProviderStatus::Unavailable {
                     kind: error.kind,
                     reason: error.message,

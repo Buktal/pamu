@@ -29,13 +29,15 @@ use pamu_adapter_support::{
 };
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderDescription, ProviderDiagnosticItem,
-    ProviderDiagnosticSeverity, ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus,
-    ProviderUnavailableKind, SessionContext,
+    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCapabilities,
+    ProviderCatalog, ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
+    ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, ProviderUnavailableKind,
+    SessionContext,
 };
 
-use self::launch_args::{apply_instance_environment, pi_config, resolve_settings_launch_args};
+use self::launch_args::{
+    apply_instance_environment, inspect_local_auth, pi_config, resolve_settings_launch_args,
+};
 
 /// Embedded approval extension materialized into the temp directory and injected via `--extension`.
 const EXTENSION_SOURCE: &str = include_str!("extension.js");
@@ -92,21 +94,24 @@ impl ProviderAdapter for PiAdapter {
         }
     }
 
-    /// Probes Pi CLI availability and validates custom `launch_args` before launching.
+    /// Probes Pi CLI availability, auth readiness, and validates custom `launch_args` before launching.
     fn probe(&self, settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
         Box::pin(async move {
-            if let Err(reason) = resolve_settings_launch_args(&settings) {
-                return ProviderStatus::Unavailable {
-                    kind: ProviderUnavailableKind::Other,
-                    reason: reason.clone(),
-                    diagnostics: Some(vec![ProviderDiagnosticItem {
-                        code: DIAGNOSTIC_INVALID_LAUNCH_ARGS.into(),
-                        severity: ProviderDiagnosticSeverity::Error,
-                        summary: reason,
-                        detail: None,
-                    }]),
-                };
-            }
+            let launch_args = match resolve_settings_launch_args(&settings) {
+                Ok(args) => args,
+                Err(reason) => {
+                    return ProviderStatus::Unavailable {
+                        kind: ProviderUnavailableKind::Other,
+                        reason: reason.clone(),
+                        diagnostics: Some(vec![ProviderDiagnosticItem {
+                            code: DIAGNOSTIC_INVALID_LAUNCH_ARGS.into(),
+                            severity: ProviderDiagnosticSeverity::Error,
+                            summary: reason,
+                            detail: None,
+                        }]),
+                    };
+                }
+            };
             let result: Result<_, CliProbeError> = async {
                 let path = locate(&settings)?;
                 let mut command = process::cli_command(&path)?;
@@ -116,11 +121,10 @@ impl ProviderAdapter for PiAdapter {
             }
             .await;
             match result {
-                Ok((executable_path, version)) => ProviderStatus::available(
-                    version,
-                    Some(executable_path),
-                    ProviderAuthStatus::Unknown { detail: None },
-                ),
+                Ok((executable_path, version)) => {
+                    let auth = inspect_local_auth(&settings, &launch_args);
+                    ProviderStatus::available(version, Some(executable_path), auth)
+                }
                 Err(error) => ProviderStatus::unavailable_kind(error.kind, error.message),
             }
         })

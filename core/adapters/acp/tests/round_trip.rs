@@ -2,15 +2,20 @@
 //! resume, crash recovery, AND parallel generic ACP multi-instance local commands with honest
 //! dynamic capability negotiation and environment injection.
 
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use pamu_adapter_acp::AcpAdapter;
 use pamu_agent_runtime::{
     AgentRuntime, RuntimeServices,
     attachments::{StageAttachmentInput, StagedAttachment},
     model::{
-        CreateThread, InteractionReply, ThreadChange, TurnAttachmentDelivery, TurnAttachmentMeta,
-        TurnAttachmentSource, TurnInput, TurnItem,
+        CreateThread, Interaction, InteractionReply, QuestionAnswer, ThreadChange,
+        TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnItem,
     },
 };
 use pamu_provider_api::{
@@ -864,12 +869,22 @@ async fn generic_acp_supports_parallel_local_instances_with_dynamic_capabilities
     else {
         unreachable!()
     };
+    let Interaction::Question { questions } = choice.interaction else {
+        panic!("expected user-choice ACP prompt to surface as Interaction::Question");
+    };
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].prompt, "Which fixture?");
     runtime
         .respond(
             beta_thread.id,
             choice.id,
-            InteractionReply::Choose {
-                option_id: "blue".into(),
+            InteractionReply::Answer {
+                answers: BTreeMap::from([(
+                    questions[0].id.clone(),
+                    QuestionAnswer::Choices {
+                        option_ids: vec!["blue".into()],
+                    },
+                )]),
             },
         )
         .await

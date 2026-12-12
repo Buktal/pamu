@@ -48,7 +48,7 @@ const ANTIGRAVITY_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
     tool_progress: true,
     interrupt: true,
     approval: true,
-    question: false,
+    question: true,
     resume: true,
     image_inline: true,
     pdf_inline: false,

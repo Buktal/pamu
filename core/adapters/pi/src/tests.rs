@@ -127,3 +127,49 @@ fn pi_message_usage_extracts_disjoint_buckets_ignores_zero_cost_and_parses_rate_
     );
     assert_eq!(failure.retry_after_ms, Some(30_000));
 }
+
+#[test]
+fn pi_auth_probe_detects_cli_api_key_instance_env_and_agent_auth_json() {
+    use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
+
+    let settings = ProviderSettings::new("pi");
+    assert_eq!(
+        crate::launch_args::inspect_local_auth(
+            &settings,
+            &["--api-key".into(), "sk-cli-override".into()],
+        ),
+        ProviderAuthStatus::Authenticated {
+            label: Some("API Key (--api-key)".into()),
+            account: None,
+        }
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("auth.json"),
+        r#"{"anthropic":{"type":"api_key","key":"sk-ant"}}"#,
+    )
+    .unwrap();
+    let mut with_agent_dir = ProviderSettings::new("pi");
+    with_agent_dir.runtime.environment = vec![(
+        "PI_CODING_AGENT_DIR".into(),
+        dir.path().to_string_lossy().into_owned(),
+    )];
+    assert_eq!(
+        crate::launch_args::inspect_local_auth(&with_agent_dir, &[]),
+        ProviderAuthStatus::Authenticated {
+            label: Some("anthropic".into()),
+            account: None,
+        }
+    );
+
+    let mut with_env_key = ProviderSettings::new("pi");
+    with_env_key.runtime.environment = vec![("OPENAI_API_KEY".into(), "sk-openai".into())];
+    assert_eq!(
+        crate::launch_args::inspect_local_auth(&with_env_key, &[]),
+        ProviderAuthStatus::Authenticated {
+            label: Some("API Key (OPENAI_API_KEY)".into()),
+            account: None,
+        }
+    );
+}

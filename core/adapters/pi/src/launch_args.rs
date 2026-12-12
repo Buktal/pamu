@@ -2,9 +2,14 @@
 //! Prevents user-configured `launch_args` from overriding Pamu-managed RPC transport, approval
 //! extension injection, or session binding while forwarding safe Pi CLI options.
 
+use std::path::PathBuf;
+
 use tokio::process::Command;
 
-use pamu_provider_api::{PiInstanceConfig, ProviderDriverConfig, ProviderSettings};
+use pamu_adapter_support::auth::inspect_local_api_or_auth_json;
+use pamu_provider_api::{
+    PiInstanceConfig, ProviderAuthStatus, ProviderDriverConfig, ProviderSettings,
+};
 
 /// Reserved flags controlled exclusively by Pamu's RPC lifecycle, extension bridge, or session binding.
 const RESERVED_FLAGS: &[&str] = &[
@@ -165,6 +170,53 @@ pub(crate) fn apply_instance_environment(command: &mut Command, settings: &Provi
     for (key, value) in &settings.runtime.environment {
         command.env(key, value);
     }
+}
+
+/// Resolves Pi's agent configuration directory (`PI_CODING_AGENT_DIR` or `~/.pi/agent`).
+pub(crate) fn resolve_pi_agent_dir(settings: &ProviderSettings) -> Option<PathBuf> {
+    if let Some((_, raw)) = settings
+        .runtime
+        .environment
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PI_CODING_AGENT_DIR"))
+    {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    if let Some(raw) = std::env::var_os("PI_CODING_AGENT_DIR")
+        && !raw.is_empty()
+    {
+        return Some(PathBuf::from(raw));
+    }
+    let home = if cfg!(windows) {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    } else {
+        std::env::var_os("HOME")
+    }?;
+    Some(PathBuf::from(home).join(".pi").join("agent"))
+}
+
+/// Inspects Pi authentication readiness from `--api-key` launch args, instance env, `auth.json`, and ambient env.
+pub(crate) fn inspect_local_auth(
+    settings: &ProviderSettings,
+    launch_args: &[String],
+) -> ProviderAuthStatus {
+    let has_cli_api_key = launch_args
+        .windows(2)
+        .any(|pair| pair[0] == "--api-key" && !pair[1].trim().is_empty());
+    if has_cli_api_key {
+        return ProviderAuthStatus::Authenticated {
+            label: Some("API Key (--api-key)".into()),
+            account: None,
+        };
+    }
+    let mut auth_paths = Vec::new();
+    if let Some(agent_dir) = resolve_pi_agent_dir(settings) {
+        auth_paths.push(agent_dir.join("auth.json"));
+    }
+    inspect_local_api_or_auth_json(&settings.runtime.environment, &auth_paths, true)
 }
 
 /// Checks whether `arg` matches any reserved flag directly or via `--flag=value` / `-e=value`.

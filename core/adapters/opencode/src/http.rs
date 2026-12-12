@@ -8,12 +8,13 @@ use reqwest::{Client, Method, Response, StatusCode, Url};
 use serde_json::Value;
 
 use pamu_adapter_support::{
+    auth::format_provider_list,
     http::{shared_loopback_http_client, shared_no_redirect_http_client},
     process,
 };
 use pamu_provider_api::{
-    ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderSettings,
-    ProviderUnavailableKind, util::encode_base64,
+    ProviderAuthStatus, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverConfig,
+    ProviderSettings, ProviderUnavailableKind, util::encode_base64,
 };
 
 use crate::sse::Sse;
@@ -265,6 +266,26 @@ impl Endpoint {
         ))
     }
 
+    /// Probes remote OpenCode 2.x configured provider credentials via `GET /api/provider`.
+    pub(crate) async fn probe_auth_status(&self) -> ProviderAuthStatus {
+        match self
+            .call_raw(
+                Method::GET,
+                &["api", "provider"],
+                &[],
+                None,
+                Duration::from_secs(3),
+            )
+            .await
+        {
+            Ok(payload) => parse_remote_provider_auth(&payload),
+            Err(error) if error.status == Some(401) => ProviderAuthStatus::Unauthenticated {
+                detail: Some(error.message),
+            },
+            Err(_) => ProviderAuthStatus::Unknown { detail: None },
+        }
+    }
+
     /// Probes the legacy `/global/health` signature strictly to detect and reject OpenCode 1.x servers.
     async fn detect_legacy_v1_server(&self) -> Option<String> {
         let response = self
@@ -310,6 +331,75 @@ impl Endpoint {
             return Err("OpenCode 未返回事件流".into());
         }
         Ok(Sse::new(response))
+    }
+}
+
+/// Parses an OpenCode 2.x `GET /api/provider` response into a structured `ProviderAuthStatus`.
+pub(crate) fn parse_remote_provider_auth(payload: &Value) -> ProviderAuthStatus {
+    // OpenCode 2.x may return `{ connected: [...], all: [...] }` or `{ data: [...] }` or `[...]`.
+    if let Some(connected) = payload.get("connected").and_then(Value::as_array) {
+        let names: Vec<String> = connected
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        return if names.is_empty() {
+            ProviderAuthStatus::Unauthenticated { detail: None }
+        } else {
+            ProviderAuthStatus::Authenticated {
+                label: Some(format_provider_list(&names)),
+                account: None,
+            }
+        };
+    }
+
+    let Some(entries) = payload
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| payload.as_array())
+    else {
+        return ProviderAuthStatus::Unknown { detail: None };
+    };
+    if entries.is_empty() {
+        return ProviderAuthStatus::Unauthenticated { detail: None };
+    }
+
+    let has_explicit_flag = entries.iter().any(|entry| {
+        entry.get("connected").is_some()
+            || entry.get("authenticated").is_some()
+            || entry.get("configured").is_some()
+    });
+    let mut names = Vec::new();
+    for entry in entries {
+        let is_active = if has_explicit_flag {
+            entry["connected"].as_bool().unwrap_or(false)
+                || entry["authenticated"].as_bool().unwrap_or(false)
+                || entry["configured"].as_bool().unwrap_or(false)
+        } else {
+            true
+        };
+        if !is_active {
+            continue;
+        }
+        let label = entry["name"]
+            .as_str()
+            .or_else(|| entry["id"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(name) = label {
+            names.push(name.to_string());
+        }
+    }
+
+    if names.is_empty() {
+        ProviderAuthStatus::Unauthenticated { detail: None }
+    } else {
+        ProviderAuthStatus::Authenticated {
+            label: Some(format_provider_list(&names)),
+            account: None,
+        }
     }
 }
 

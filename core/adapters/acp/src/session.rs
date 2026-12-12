@@ -28,8 +28,8 @@ use uuid::Uuid;
 use pamu_adapter_support::{attachments::prepare_prompt_attachments, session, turn::NativeOutcome};
 use pamu_provider_api::{
     CompactionTrigger, Interaction, InteractionOption, InteractionReply, InteractionRequest,
-    PermissionMode, ProviderCapabilities, ProviderCommand, ProviderEvent, SessionContext,
-    TurnInput, TurnStatus,
+    PermissionMode, ProviderCapabilities, ProviderCommand, ProviderEvent, Question, QuestionAnswer,
+    SessionContext, TurnInput, TurnStatus,
 };
 
 use crate::{
@@ -42,7 +42,7 @@ use crate::{
         ACP_MAX_INLINE_IMAGE_BYTES, ACP_MAX_INLINE_TOTAL_BYTES, AcpFlavor,
         negotiate_initialize_capabilities, refine_capabilities_with_slash_commands,
     },
-    policy::{GateDecision, evaluate_permission_request},
+    policy::{GateDecision, evaluate_permission_request, is_user_choice_prompt},
 };
 
 pub(crate) type Peer = agent_client_protocol::Agent;
@@ -323,7 +323,7 @@ impl AcpConversation {
         Ok(true)
     }
 
-    /// Delivers a user interaction reply to a waiting ACP permission responder.
+    /// Delivers a user interaction reply (approval choice or form question answer) to a waiting ACP responder.
     fn handle_respond(
         &mut self,
         request_id: Uuid,
@@ -334,7 +334,19 @@ impl AcpConversation {
                 InteractionReply::Choose { option_id } => {
                     RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option_id))
                 }
-                _ => RequestPermissionOutcome::Cancelled,
+                InteractionReply::Answer { answers } => answers
+                    .into_values()
+                    .find_map(|answer| match answer {
+                        QuestionAnswer::Choices { option_ids } => option_ids.into_iter().next(),
+                        QuestionAnswer::Text { .. } => None,
+                    })
+                    .map(|option_id| {
+                        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
+                            option_id,
+                        ))
+                    })
+                    .unwrap_or(RequestPermissionOutcome::Cancelled),
+                InteractionReply::Dismiss => RequestPermissionOutcome::Cancelled,
             };
             responder.respond(RequestPermissionResponse::new(outcome))?;
         }
@@ -567,33 +579,11 @@ impl AcpConversation {
             }
             GateDecision::PromptUser => {}
         }
-        let fields = &request.tool_call.fields;
-        let title = fields
-            .title
-            .clone()
-            .or_else(|| fields.name.clone())
-            .unwrap_or_else(|| "ACP 工具调用".into());
-        let detail = fields
-            .raw_input
-            .as_ref()
-            .map(|input| serde_json::to_string_pretty(input).unwrap_or_default())
-            .unwrap_or_default();
+        let interaction_payload = build_acp_interaction(&request);
         let interaction = InteractionRequest {
             id: Uuid::new_v4(),
             turn_id: current.driver.id(),
-            interaction: Interaction::Approval {
-                title,
-                detail,
-                options: request
-                    .options
-                    .iter()
-                    .map(|option| InteractionOption {
-                        id: option.option_id.to_string(),
-                        label: option.name.clone(),
-                        description: None,
-                    })
-                    .collect(),
-            },
+            interaction: interaction_payload,
             subagent_origin: None,
         };
         self.pending.insert(interaction.id, responder);
@@ -607,6 +597,79 @@ impl AcpConversation {
         .await
         .map_err(|_| agent_client_protocol::Error::internal_error())
     }
+}
+
+/// Converts an ACP `RequestPermissionRequest` into either a structured `Interaction::Question`
+/// (for Antigravity / ACP user-choice forms) or a standard `Interaction::Approval`.
+pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Interaction {
+    let fields = &request.tool_call.fields;
+    let options: Vec<InteractionOption> = request
+        .options
+        .iter()
+        .map(|option| InteractionOption {
+            id: option.option_id.to_string(),
+            label: option.name.clone(),
+            description: None,
+        })
+        .collect();
+
+    if !options.is_empty()
+        && is_user_choice_prompt(fields.kind, &request.options, fields.raw_input.as_ref())
+    {
+        let prompt = extract_question_prompt(fields.raw_input.as_ref())
+            .or_else(|| fields.title.clone())
+            .or_else(|| fields.name.clone())
+            .unwrap_or_else(|| "请选择".into());
+        return Interaction::Question {
+            questions: vec![Question {
+                id: "choice".into(),
+                prompt,
+                options,
+                multiple: false,
+                allows_text: false,
+                sensitive: false,
+            }],
+        };
+    }
+
+    let title = fields
+        .title
+        .clone()
+        .or_else(|| fields.name.clone())
+        .unwrap_or_else(|| "ACP 工具调用".into());
+    let detail = fields
+        .raw_input
+        .as_ref()
+        .map(|input| serde_json::to_string_pretty(input).unwrap_or_default())
+        .unwrap_or_default();
+    Interaction::Approval {
+        title,
+        detail,
+        options,
+    }
+}
+
+/// Extracts a human-readable question prompt from an ACP user-choice `raw_input` JSON payload.
+fn extract_question_prompt(raw_input: Option<&serde_json::Value>) -> Option<String> {
+    let value = raw_input?;
+    if let Some(direct) = value["question"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(direct.to_string());
+    }
+    value["questions"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|item| {
+            item["question"]
+                .as_str()
+                .or_else(|| item["prompt"].as_str())
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
 }
 
 /// Formats the ACP `/compact` slash prompt, appending trimmed instructions only when advertised.

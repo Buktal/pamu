@@ -300,4 +300,17 @@ mod version_cache {
         invalidate_version_cache(&data_dir, Some(&exe)).unwrap();
         assert_eq!(lookup_cached_version(&data_dir, &exe), None);
     }
+
+    #[test]
+    fn antigravity_declares_and_preserves_question_capability() {
+        use agent_client_protocol::v1::schema::AgentCapabilities;
+        use pamu_adapter_acp::flavor::{AcpFlavor, negotiate_initialize_capabilities};
+
+        let flavor = crate::AntigravityFlavor;
+        let baseline = flavor.baseline_capabilities();
+        assert!(baseline.question);
+
+        let negotiated = negotiate_initialize_capabilities(baseline, &AgentCapabilities::default());
+        assert!(negotiated.question);
+    }
 }

@@ -97,7 +97,7 @@ fn is_workspace_file_mutation_kind(kind: Option<schema::ToolKind>) -> bool {
 }
 
 /// Detects multi-option user choice prompts encoded as `Other` permission requests with no reject option.
-fn is_user_choice_prompt(
+pub(super) fn is_user_choice_prompt(
     kind: Option<schema::ToolKind>,
     options: &[PermissionOption],
     raw_input: Option<&Value>,
@@ -105,7 +105,7 @@ fn is_user_choice_prompt(
     if !matches!(kind, Some(schema::ToolKind::Other) | None) {
         return false;
     }
-    if raw_input.and_then(|v| v.get("question")).is_some() {
+    if raw_input.is_some_and(|v| v.get("question").is_some() || v.get("questions").is_some()) {
         return true;
     }
     let has_reject = options.iter().any(|opt| {

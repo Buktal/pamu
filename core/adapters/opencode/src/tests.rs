@@ -207,3 +207,65 @@ fn opencode_step_usage_preserves_disjoint_reasoning_ignores_zero_cost_and_extrac
     assert_eq!(reset_at, Some(1_760_000_999_000));
     assert_eq!(retry_after, Some(15_000));
 }
+
+#[test]
+fn opencode_auth_probe_detects_remote_providers_and_local_env_or_auth_json() {
+    use pamu_adapter_support::auth::inspect_local_api_or_auth_json;
+    use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
+
+    assert_eq!(
+        crate::http::parse_remote_provider_auth(&json!({ "connected": ["anthropic", "openai"] })),
+        ProviderAuthStatus::Authenticated {
+            label: Some("anthropic, openai".into()),
+            account: None,
+        }
+    );
+    assert_eq!(
+        crate::http::parse_remote_provider_auth(&json!({ "connected": [] })),
+        ProviderAuthStatus::Unauthenticated { detail: None }
+    );
+    assert_eq!(
+        crate::http::parse_remote_provider_auth(&json!({
+            "data": [
+                { "id": "openai", "name": "OpenAI", "connected": false },
+                { "id": "deepseek", "name": "DeepSeek", "connected": true }
+            ]
+        })),
+        ProviderAuthStatus::Authenticated {
+            label: Some("DeepSeek".into()),
+            account: None,
+        }
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let auth_path = dir.path().join("opencode").join("auth.json");
+    std::fs::create_dir_all(auth_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &auth_path,
+        r#"{"openrouter":{"type":"api","key":"sk-or-test"}}"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        inspect_local_api_or_auth_json(&[], std::slice::from_ref(&auth_path), false),
+        ProviderAuthStatus::Authenticated {
+            label: Some("openrouter".into()),
+            account: None,
+        }
+    );
+
+    let mut settings = ProviderSettings::new("opencode");
+    settings.runtime.environment = vec![("DEEPSEEK_API_KEY".into(), "sk-ds".into())];
+    assert_eq!(
+        crate::local_server::inspect_local_auth(&settings),
+        ProviderAuthStatus::Authenticated {
+            label: Some("API Key (DEEPSEEK_API_KEY)".into()),
+            account: None,
+        }
+    );
+
+    assert_eq!(
+        inspect_local_api_or_auth_json(&[], &[dir.path().join("missing.json")], false),
+        ProviderAuthStatus::Unauthenticated { detail: None }
+    );
+}

@@ -18,8 +18,11 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use pamu_adapter_support::process::{self, ManagedChild};
-use pamu_provider_api::ProviderSettings;
+use pamu_adapter_support::{
+    auth::inspect_local_api_or_auth_json,
+    process::{self, ManagedChild},
+};
+use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
 
 use crate::http::{
     Endpoint, LEGACY_V1_DIAGNOSTIC_CODE, ProbeError, effective_binary_path, validate_v2_semver,
@@ -343,4 +346,56 @@ fn opencode_native_bin_dir() -> Option<PathBuf> {
     }?;
     let path = PathBuf::from(home).join(".opencode").join("bin");
     path.is_absolute().then_some(path)
+}
+
+/// Resolves candidate local OpenCode `auth.json` credential paths from XDG/platform data directories.
+pub(crate) fn opencode_auth_json_candidates(settings: &ProviderSettings) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some((_, xdg)) = settings
+        .runtime
+        .environment
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("XDG_DATA_HOME"))
+    {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            paths.push(PathBuf::from(trimmed).join("opencode").join("auth.json"));
+        }
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME")
+        && !xdg.is_empty()
+    {
+        paths.push(PathBuf::from(xdg).join("opencode").join("auth.json"));
+    }
+    let home = if cfg!(windows) {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    } else {
+        std::env::var_os("HOME")
+    };
+    if let Some(home_dir) = home {
+        paths.push(
+            PathBuf::from(home_dir)
+                .join(".local")
+                .join("share")
+                .join("opencode")
+                .join("auth.json"),
+        );
+    }
+    if cfg!(windows)
+        && let Some(local_app_data) = std::env::var_os("LOCALAPPDATA")
+        && !local_app_data.is_empty()
+    {
+        paths.push(
+            PathBuf::from(local_app_data)
+                .join("opencode")
+                .join("auth.json"),
+        );
+    }
+    paths
+}
+
+/// Inspects local OpenCode 2.x authentication readiness from instance env, `auth.json`, and ambient env.
+pub(crate) fn inspect_local_auth(settings: &ProviderSettings) -> ProviderAuthStatus {
+    let candidates = opencode_auth_json_candidates(settings);
+    inspect_local_api_or_auth_json(&settings.runtime.environment, &candidates, true)
 }

@@ -4,6 +4,7 @@
 //! (`failure`).
 
 pub mod attachments;
+pub mod auth;
 pub mod failure;
 pub mod http;
 pub mod process;
