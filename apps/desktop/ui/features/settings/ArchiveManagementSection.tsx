@@ -39,27 +39,23 @@ import {
 } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
+  type BatchDeleteTarget,
+  BatchThreadDeleteDialog,
+  ThreadDeleteDialog,
+} from "@/components/thread-dialogs";
+import {
   DropdownMenu,
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  type BatchDeleteTarget,
-  BatchThreadDeleteDialog,
-  ThreadDeleteDialog,
-} from "@/features/shell/sidebar";
-
+import type { TranslationKey } from "@/i18n";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
-  deleteArchivedWorkspaceThreads,
-  deleteWorkspaceThread,
-  restoreWorkspaceThread,
   useArchivedThreadsQuery,
+  useNavigationStore,
   useWorkspacesQuery,
-} from "@/features/workspaces";
-import type { TranslationKey } from "@/i18n";
-import { useNavigationStore } from "@/state";
+} from "@/state";
 import { ArchiveGroupCard } from "./ArchiveGroupCard";
 import {
   type ArchiveWorkspaceGroup,
@@ -68,9 +64,19 @@ import {
   resolveArchiveWorkspaceFilter,
 } from "./archiveUtils";
 
-interface ArchiveManagementSectionProps {
+export interface ArchiveManagementSectionProps {
   /** Optional slot above the archived sessions header (reserved for the storage quota card). */
   headerSlot?: ReactNode;
+  onRestoreThread?: (threadId: string) => Promise<unknown>;
+  onDeleteThread?: (
+    thread: Thread,
+    options?: DeleteThreadOptions,
+  ) => Promise<boolean>;
+  onDeleteArchivedThreads?: (threadIds: string[]) => Promise<boolean>;
+  renderThreadExtraActions?: (
+    thread: Thread,
+    options: { busy: boolean },
+  ) => ReactNode;
 }
 
 const SORT_OPTIONS: readonly {
@@ -84,6 +90,10 @@ const SORT_OPTIONS: readonly {
 // Renders the Archive Management panel inside SettingsView.
 export function ArchiveManagementSection({
   headerSlot,
+  onRestoreThread,
+  onDeleteThread,
+  onDeleteArchivedThreads,
+  renderThreadExtraActions,
 }: ArchiveManagementSectionProps) {
   const { t, i18n } = useTranslation();
   const sortLabelId = useId();
@@ -157,38 +167,45 @@ export function ArchiveManagementSection({
   );
 
   // Restores one archived thread back into its workspace's active list.
-  const handleRestoreThread = useCallback(async (thread: Thread) => {
-    await restoreWorkspaceThread(thread.id);
-  }, []);
+  const handleRestoreThread = useCallback(
+    async (thread: Thread) => {
+      await onRestoreThread?.(thread.id);
+    },
+    [onRestoreThread],
+  );
 
   // Restores every archived thread belonging to one workspace group.
-  const handleRestoreGroup = useCallback(async (groupThreads: Thread[]) => {
-    setBusyRestoringGroup(true);
-    try {
-      for (const thread of groupThreads) {
-        await restoreWorkspaceThread(thread.id);
+  const handleRestoreGroup = useCallback(
+    async (groupThreads: Thread[]) => {
+      if (!onRestoreThread) return;
+      setBusyRestoringGroup(true);
+      try {
+        for (const thread of groupThreads) {
+          await onRestoreThread(thread.id);
+        }
+      } finally {
+        setBusyRestoringGroup(false);
       }
-    } finally {
-      setBusyRestoringGroup(false);
-    }
-  }, []);
+    },
+    [onRestoreThread],
+  );
 
   // Executes confirmed permanent deletion of one archived thread.
   const handleConfirmSingleDelete = useCallback(
     async (thread: Thread, options?: DeleteThreadOptions): Promise<boolean> => {
-      const result = await deleteWorkspaceThread(thread, { options });
-      return result !== null;
+      if (!onDeleteThread) return false;
+      return onDeleteThread(thread, options);
     },
-    [],
+    [onDeleteThread],
   );
 
   // Executes confirmed permanent batch deletion of archived threads.
   const handleConfirmBatchDelete = useCallback(
     async (threadIds: string[]): Promise<boolean> => {
-      const result = await deleteArchivedWorkspaceThreads(threadIds);
-      return result !== null;
+      if (!onDeleteArchivedThreads) return false;
+      return onDeleteArchivedThreads(threadIds);
     },
-    [],
+    [onDeleteArchivedThreads],
   );
 
   // Opens batch delete confirmation for all currently visible archived threads.
@@ -448,6 +465,7 @@ export function ArchiveManagementSection({
                 onRestoreGroup={handleRestoreGroup}
                 onRequestDeleteThread={setPendingSingleDelete}
                 onRequestDeleteGroup={handleRequestDeleteGroup}
+                renderThreadExtraActions={renderThreadExtraActions}
               />
             ))}
           </div>

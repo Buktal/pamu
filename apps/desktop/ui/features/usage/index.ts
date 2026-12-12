@@ -19,15 +19,6 @@ export {
   RuntimeStatusBody,
   type RuntimeStatusBodyProps,
 } from "./RuntimeStatusBody";
-export {
-  ThreadUsagePopoverSection,
-  type ThreadUsagePopoverSectionProps,
-} from "./ThreadUsagePopoverSection";
-export {
-  findLatestRecoverableTurnFailure,
-  TurnFailureRecoveryBanner,
-  type TurnFailureRecoveryBannerProps,
-} from "./TurnFailureRecoveryBanner";
 export { CostConfidenceBadge } from "./UsageBreakdownTables";
 export { UsageStatsSection } from "./UsageStatsSection";
 export {

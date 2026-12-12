@@ -13,24 +13,20 @@ import {
   listTerminals,
   restartTerminal,
   stopTerminal,
+  writeTerminal,
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { extractErrorMessage } from "@/i18n";
-import {
-  buildExecutionRootKey,
-  type ExecutionRootTarget,
-} from "@/lib/executionRoot";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
+import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
+
+export type { TerminalExecutionRootRef };
 
 export const DEFAULT_TERMINAL_DRAWER_SIZE = 32;
 export const MIN_TERMINAL_DRAWER_SIZE = 18;
 export const MAX_TERMINAL_DRAWER_SIZE = 70;
 
 const TERMINAL_DRAWER_STORAGE_KEY = "pamu.terminalDrawerState.v1";
-
-export type TerminalExecutionRootRef = Pick<
-  ExecutionRootTarget,
-  "workspaceId" | "worktreePath" | "rootKey" | "workspaceName"
->;
 
 export type TerminalNoticeKind =
   | "workspaceLimit"
@@ -598,3 +594,19 @@ export function createTerminalStore(
 }
 
 export const useTerminalStore = createTerminalStore();
+
+useWorkbenchSyncStore.subscribe((state, prev) => {
+  const req = state.pendingTerminalCommand;
+  if (!req || req === prev.pendingTerminalCommand) return;
+  useWorkbenchSyncStore.getState().consumePendingTerminalCommand(req.seq);
+  void (async () => {
+    const store = useTerminalStore.getState();
+    const tab = await store.createTab(req.root);
+    if (!tab) return;
+    store.setDrawerOpen(true);
+    await writeTerminal({
+      terminalId: tab.terminalId,
+      data: `${req.command}\n`,
+    });
+  })();
+});

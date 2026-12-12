@@ -10,7 +10,15 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppToaster } from "@/components/AppToaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { GitBranchSwitcher } from "@/features/git";
+import { ComposerExtensionsButton } from "@/features/extensions";
+import {
+  ComposerGitChangesPill,
+  GitBranchSwitcher,
+  shouldShowComposerGitPill,
+  useGitWorkflowStore,
+  useWorkspaceGitStore,
+  useWriteLeaseBusy,
+} from "@/features/git";
 import { SettingsSidebar } from "@/features/settings";
 import {
   HomeView,
@@ -26,10 +34,17 @@ import { ThreadExportMenu, ThreadView } from "@/features/threads";
 import {
   relocateWorkspaceWithPicker,
   restoreWorkspaceThread,
-  truncatePathMiddle,
 } from "@/features/workspaces";
+import {
+  MissingWorktreeBanner,
+  rebuildMissingThreadWorktree,
+} from "@/features/worktrees/creation";
 import type { SimpleTranslateFn } from "@/i18n";
-import type { ExecutionRootContext } from "@/lib/executionRoot";
+import {
+  buildExecutionRootKey,
+  type ExecutionRootContext,
+  truncatePathMiddle,
+} from "@/lib/executionRoot";
 import { cn } from "@/lib/utils";
 
 // Builds title-bar thread chrome props when an active thread stage is visible.
@@ -103,6 +118,24 @@ function App() {
     null,
   );
   const stage = useAppShellStage();
+  const gitStatus = useWorkspaceGitStore((state) => state.status);
+  const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
+  const activeBranchPullRequest = useGitWorkflowStore(
+    (state) => state.activeBranchPullRequest,
+  );
+  const writeLeaseBusy = useWriteLeaseBusy();
+  const activeRootKey = stage.activeExecutionRoot
+    ? buildExecutionRootKey(
+        stage.activeExecutionRoot.workspaceId,
+        stage.activeExecutionRoot.worktreePath,
+      )
+    : null;
+  const composerGitSlot =
+    activeRootKey !== null &&
+    gitRootKey === activeRootKey &&
+    shouldShowComposerGitPill(gitStatus, activeBranchPullRequest) ? (
+      <ComposerGitChangesPill />
+    ) : null;
 
   const titleBarThreadChrome = buildTitleBarThreadChrome({
     subscribedThreadId: stage.subscribedThreadId,
@@ -123,6 +156,15 @@ function App() {
       onRelocateWorkspace={relocateWorkspaceWithPicker}
       onRestoreThread={restoreWorkspaceThread}
       onRequestDeleteThread={setPendingBannerDelete}
+      writeLeaseBusy={writeLeaseBusy}
+      composerGitSlot={composerGitSlot}
+      renderComposerExtensions={(params) => (
+        <ComposerExtensionsButton {...params} />
+      )}
+      onRebuildWorktree={rebuildMissingThreadWorktree}
+      renderMissingWorktreeBanner={(params) => (
+        <MissingWorktreeBanner {...params} />
+      )}
       archivedBannerExtraActions={
         <ThreadExportMenu
           thread={stage.projectedActiveThread ?? stage.activeThread}

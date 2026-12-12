@@ -9,12 +9,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { DropdownMenu } from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { VersionCopyButton } from "@/components/VersionCopyButton";
 import {
   resolveHelpMenuUpdateAction,
   TitleBarHelpMenuItems,
   TitleBarHelpMenuView,
 } from "@/features/shell/titlebar/TitleBarHelpMenu";
-import { VersionCopyButton } from "@/features/shell/titlebar/VersionCopyButton";
 import i18n from "@/i18n";
 
 // Renders a React element under I18nextProvider and TooltipProvider in the requested locale.

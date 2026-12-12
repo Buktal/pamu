@@ -11,8 +11,7 @@ import type {
   Workspace,
 } from "@pamu/contracts";
 import { useCallback, useMemo, useState } from "react";
-import { useProviderInstances } from "@/features/providers";
-import { useThreadNavigationStore } from "@/state";
+import { useSettingsStore, useThreadNavigationStore } from "@/state";
 import {
   evaluateTurnForkAvailability,
   type ForkAvailability,
@@ -46,12 +45,14 @@ export function useThreadForkContext({
   liveCapabilities,
   hasActiveWork,
 }: UseThreadForkContextParams): ThreadForkContext {
-  const { instances } = useProviderInstances();
+  const providerInstances = useSettingsStore(
+    (state) => state.settings.providerInstances,
+  );
   const [forkingTurnId, setForkingTurnId] = useState<string | null>(null);
 
   const availableInstanceIds = useMemo(
-    () => new Set(instances.map((entry) => entry.instance.id)),
-    [instances],
+    () => new Set(Object.keys(providerInstances)),
+    [providerInstances],
   );
 
   const resolveTurnForkAvailability = useCallback(

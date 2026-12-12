@@ -8,14 +8,18 @@ import type {
   CommandFailureCode,
   ManagedWorktreeInfo,
   PermissionMode,
-  Thread,
   ThreadWorktreeStrategy,
   Workspace,
   WorktreeCreationRecord,
 } from "@pamu/contracts";
-import type { ComposerRichDraftPayload } from "@/features/composer";
-import { normalizeWorktreePath } from "@/lib/executionRoot";
+import {
+  canRebuildMissingWorktree,
+  isThreadWorktreeMissing,
+} from "@/lib/executionRoot";
+import type { ComposerRichDraftPayload } from "@/state";
 import { formatWorktreeLabel } from "../shared";
+
+export { canRebuildMissingWorktree, isThreadWorktreeMissing };
 
 /** Maximum length permitted for user-entered custom Git branch names in the Home selector. */
 export const MAX_WORKTREE_BRANCH_NAME_CHARS = 120;
@@ -219,19 +223,4 @@ export function applyCreationProgressRecord(
     failureCode: record.failureCode ?? current.failureCode,
     cancelling: false,
   };
-}
-
-// Returns whether a thread is bound to a managed worktree whose directory is currently missing on disk.
-export function isThreadWorktreeMissing(thread: Thread | null): boolean {
-  if (!thread) return false;
-  return (
-    normalizeWorktreePath(thread.worktreePath) !== null &&
-    !thread.executionRootAvailable
-  );
-}
-
-// Returns whether a missing-worktree thread still records a local branch eligible for explicit rebuild recovery.
-export function canRebuildMissingWorktree(thread: Thread | null): boolean {
-  if (!isThreadWorktreeMissing(thread)) return false;
-  return Boolean(thread?.worktreeBranch?.trim());
 }

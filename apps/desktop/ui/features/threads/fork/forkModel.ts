@@ -10,8 +10,8 @@ import type {
   Turn,
   Workspace,
 } from "@pamu/contracts";
-import { getDefaultDriverCapabilities } from "@/features/providers";
 import type { TranslationKey } from "@/i18n";
+import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
 
 export interface ForkAvailability {
   allowed: boolean;

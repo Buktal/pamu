@@ -23,7 +23,7 @@ import {
   restoreCheckpoint,
 } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
-import { useDialogStore } from "@/state";
+import { useDialogStore, useWorkbenchSyncStore } from "@/state";
 import {
   canSubmitCheckpointRestore,
   createDefaultRestoreSelection,
@@ -33,7 +33,6 @@ import {
   setSafeFilesSelection,
   toggleRestoreFileSelection,
 } from "./checkpointRestoreModel";
-import { syncWorkbenchAfterCheckpointMutation } from "./checkpointWorkbenchSync";
 
 export interface CheckpointRestoreDialogRequest {
   threadId: string;
@@ -174,7 +173,10 @@ export function createCheckpointRestoreDialogStore(
   const runRestore = deps.restoreCheckpoint ?? restoreCheckpoint;
   const fetchDiff = deps.getCheckpointDiff ?? getCheckpointDiff;
   const syncWorkbench =
-    deps.syncWorkbench ?? syncWorkbenchAfterCheckpointMutation;
+    deps.syncWorkbench ??
+    ((params) => {
+      useWorkbenchSyncStore.getState().notifyCheckpointMutation(params);
+    });
 
   let previewGen = 0;
   let diffGen = 0;

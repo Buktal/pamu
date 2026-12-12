@@ -8,6 +8,13 @@ export {
   type WorkspaceChangesPaneProps,
 } from "./changes";
 export {
+  type CheckpointWorkbenchSyncDeps,
+  collectAffectedParentDirs,
+  resolvePreviewRootKeyForExecutionRoot,
+  type SyncWorkbenchAfterCheckpointParams,
+  syncWorkbenchAfterCheckpointMutation,
+} from "./checkpointWorkbenchSync";
+export {
   createWorkspaceFilePreviewStore,
   getExecutionRootFilePreviewSlice,
   refreshWorkspaceFiles,

@@ -64,13 +64,6 @@ export {
   toggleRestoreFileSelection,
 } from "./checkpointRestoreModel";
 export {
-  type CheckpointWorkbenchSyncDeps,
-  collectAffectedParentDirs,
-  resolvePreviewRootKeyForExecutionRoot,
-  type SyncWorkbenchAfterCheckpointParams,
-  syncWorkbenchAfterCheckpointMutation,
-} from "./checkpointWorkbenchSync";
-export {
   TurnCheckpointCard,
   type TurnCheckpointCardProps,
 } from "./TurnCheckpointCard";

@@ -1,8 +1,8 @@
 /**
- * Shared human-readable formatting helpers for renderer UI surfaces.
- * Centralizes binary byte-size formatting (`B`/`KiB`/`MiB`/`GiB` and `KB`/`MB`/`GB` variants)
- * so storage, updater, attachment, and file-preview formatters share one deterministic engine.
+ * Shared human-readable formatting, token/cost/countdown, and skill-mention helpers for renderer UI.
+ * Pure, host-independent helpers without business-feature or i18n imports.
  */
+import type { CostConfidence, SkillEntry } from "@pamu/contracts";
 
 export type ByteUnitStandard = "iec" | "jedec";
 export type ByteUnitTier = "B" | "K" | "M" | "G";
@@ -86,4 +86,181 @@ export function formatByteSize(
   }
 
   return `${scaled.toFixed(places)} ${label}`;
+}
+
+// Formats a compact relative timestamp (e.g. "刚刚", "5分", "2小时", "3天").
+export function formatRelativeTime(
+  timestampMs: number,
+  locale: string,
+  nowMs: number = Date.now(),
+): string {
+  const isChinese = locale.toLowerCase().startsWith("zh");
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
+    return isChinese ? "刚刚" : "now";
+  }
+  const diffSeconds = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
+  if (diffSeconds < 60) {
+    return isChinese ? "刚刚" : "now";
+  }
+  const minutes = Math.floor(diffSeconds / 60);
+  if (minutes < 60) {
+    return isChinese ? `${minutes}分` : `${minutes}m`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) {
+    return isChinese ? `${hours}小时` : `${hours}h`;
+  }
+  const days = Math.floor(hours / 24);
+  if (days < 30) {
+    return isChinese ? `${days}天` : `${days}d`;
+  }
+  const months = Math.floor(days / 30);
+  return isChinese ? `${months}月` : `${months}mo`;
+}
+
+// Formats an archive list timestamp for display using Intl.DateTimeFormat with safe fallback.
+export function formatArchiveTimestamp(
+  timestampMs: number,
+  locale: string,
+): string {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
+    return "—";
+  }
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(timestampMs));
+}
+
+// Formats a token integer into compact human-readable form (e.g. 1.24M, 48.5K, 920).
+export function formatCompactTokens(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+  if (tokens >= 1_000_000_000) return `${(tokens / 1_000_000_000).toFixed(2)}B`;
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(2)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}K`;
+  return Math.trunc(tokens).toLocaleString();
+}
+
+const NANODOLLARS_PER_USD = 1_000_000_000;
+
+// Formats integer nanodollars strictly respecting three-state cost confidence (never faking $0 for unknown).
+export function formatUsageUsd(
+  nanodollars: number | null | undefined,
+  confidence: CostConfidence,
+  unknownLabel: string,
+): string {
+  if (
+    confidence === "unknown" ||
+    nanodollars === null ||
+    nanodollars === undefined
+  ) {
+    return unknownLabel;
+  }
+  if (!Number.isFinite(nanodollars) || nanodollars < 0) return unknownLabel;
+  if (nanodollars === 0) return "$0.00";
+  const amount = nanodollars / NANODOLLARS_PER_USD;
+  if (amount < 0.01) return `$${amount.toFixed(4)}`;
+  return `$${amount.toFixed(2)}`;
+}
+
+// Formats a positive nanodollar cache-savings amount as USD.
+export function formatSavingsUsd(nanodollars: number): string {
+  if (!Number.isFinite(nanodollars) || nanodollars <= 0) return "$0.00";
+  const amount = nanodollars / NANODOLLARS_PER_USD;
+  if (amount < 0.01) return `$${amount.toFixed(4)}`;
+  return `$${amount.toFixed(2)}`;
+}
+
+// Formats an optional [0..1] ratio into a whole-percentage string.
+export function formatPercent(ratio: number | null | undefined): string {
+  if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
+    return "—";
+  }
+  return `${Math.round(Math.max(0, Math.min(1, ratio)) * 100)}%`;
+}
+
+// Formats a remaining countdown duration in milliseconds into a compact string (e.g. "2m 15s", "1h 10m").
+export function formatCountdownMs(remainingMs: number): string {
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return "0s";
+  const totalSecs = Math.ceil(remainingMs / 1_000);
+  const hours = Math.floor(totalSecs / 3_600);
+  const minutes = Math.floor((totalSecs % 3_600) / 60);
+  const seconds = totalSecs % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0)
+    return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  return `${seconds}s`;
+}
+
+// Computes remaining milliseconds until `resetAtMs`, falling back to `anchorAtMs + retryAfterMs` when unset.
+export function resolveRemainingRateLimitMs(
+  resetAtMs: number | null | undefined,
+  retryAfterMs: number | null | undefined,
+  nowMs: number,
+  anchorAtMs?: number | null,
+): number | null {
+  if (typeof resetAtMs === "number" && Number.isFinite(resetAtMs)) {
+    return Math.max(0, resetAtMs - nowMs);
+  }
+  if (
+    typeof retryAfterMs === "number" &&
+    Number.isFinite(retryAfterMs) &&
+    retryAfterMs > 0
+  ) {
+    if (typeof anchorAtMs === "number" && Number.isFinite(anchorAtMs)) {
+      return Math.max(0, anchorAtMs + retryAfterMs - nowMs);
+    }
+    return retryAfterMs;
+  }
+  return null;
+}
+
+// Returns DESIGN.md semantic badge classes for each three-state CostConfidence level.
+export function confidenceBadgeClass(confidence: CostConfidence): string {
+  switch (confidence) {
+    case "known":
+      return "bg-success-surface text-success-surface-foreground";
+    case "estimated":
+      return "bg-info-surface text-info-surface-foreground";
+    case "unknown":
+      return "bg-warning-surface text-warning-surface-foreground";
+  }
+}
+
+// Ranks effective (non-shadowed) skills for the composer `$` popover by prefix then substring match.
+export function rankComposerSkills(
+  skills: readonly SkillEntry[],
+  rawQuery: string,
+): SkillEntry[] {
+  const effective = skills.filter((skill) => !skill.shadowedByWorkspace);
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) {
+    return effective;
+  }
+  const scored: Array<{ skill: SkillEntry; rank: number }> = [];
+  for (const skill of effective) {
+    const nameLower = skill.name.toLowerCase();
+    const descLower = skill.description.toLowerCase();
+    if (nameLower === query) {
+      scored.push({ skill, rank: 0 });
+    } else if (nameLower.startsWith(query)) {
+      scored.push({ skill, rank: 1 });
+    } else if (nameLower.includes(query)) {
+      scored.push({ skill, rank: 2 });
+    } else if (descLower.includes(query)) {
+      scored.push({ skill, rank: 3 });
+    }
+  }
+  scored.sort(
+    (a, b) => a.rank - b.rank || a.skill.name.localeCompare(b.skill.name),
+  );
+  return scored.map((entry) => entry.skill);
+}
+
+// Formats a selected skill name as the plain prompt token inserted by the `$` composer popover.
+export function formatInsertedSkillToken(skillName: string): string {
+  return `$${skillName.trim()}`;
 }

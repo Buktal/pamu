@@ -9,7 +9,7 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ComposerRichDraftPayload } from "@/features/composer";
+import type { ComposerRichDraftPayload } from "@/state";
 import {
   consumePendingStartInWorktree,
   subscribeStartThreadInWorktree,
@@ -17,6 +17,7 @@ import {
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
+  type FailedWorktreeTurnHandoffParams,
   requestCancelWorktreeCreation,
   type WorktreeThreadLaunchOutcome,
 } from "./worktreeCreationFlow";
@@ -48,6 +49,7 @@ export interface UseHomeWorktreeStateParams {
     promptText: string,
     richDraft: ComposerRichDraftPayload | null,
   ) => void;
+  onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
 }
 
 // Derives initial Home Worktree selection, honoring any buffered "start thread in worktree" handoff.
@@ -149,6 +151,7 @@ export function useHomeWorktreeState({
   activeWorkspaceId,
   onClearSubmittedHomeDraft,
   onRestoreHomeDraft,
+  onHandoffFailedSubmission,
 }: UseHomeWorktreeStateParams) {
   const [worktreeSelection, setWorktreeSelection] =
     useState<HomeWorktreeSelection>(() =>
@@ -218,6 +221,7 @@ export function useHomeWorktreeState({
         onThreadCreatedAndCleared: () => {
           onClearSubmittedHomeDraft(request.attachments.length > 0);
         },
+        onHandoffFailedSubmission,
       });
 
       if (!mountedRef.current) return;
@@ -232,7 +236,7 @@ export function useHomeWorktreeState({
         applyTerminalLaunchOutcome(prev, operationId, outcome),
       );
     },
-    [onClearSubmittedHomeDraft],
+    [onClearSubmittedHomeDraft, onHandoffFailedSubmission],
   );
 
   // Initiates a fresh managed Worktree creation stage from HomeView submission.
@@ -285,6 +289,7 @@ export function useHomeWorktreeState({
           pendingPayloadRef.current.attachments.length > 0,
         );
       },
+      onHandoffFailedSubmission,
     });
     if (!mountedRef.current) return;
     setCreationActionBusy(false);
@@ -305,7 +310,12 @@ export function useHomeWorktreeState({
           }
         : prev,
     );
-  }, [creationActionBusy, onClearSubmittedHomeDraft, pendingCreation]);
+  }, [
+    creationActionBusy,
+    onClearSubmittedHomeDraft,
+    onHandoffFailedSubmission,
+    pendingCreation,
+  ]);
 
   // Discards the failed creation view and restores the user's draft back into HomeView's composer.
   const discardPendingCreationAndRestoreDraft = useCallback(() => {

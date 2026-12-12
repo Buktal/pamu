@@ -2,11 +2,11 @@
 import { afterEach, expect, test } from "bun:test";
 import type { GitStatusSnapshot, WorkspaceFilePreview } from "@pamu/contracts";
 import { CommandFailure } from "@/agent/errors";
+import { createWorkspaceGitStore } from "@/features/git/workspaceGitStore";
 import {
   resolvePreviewRootKeyForExecutionRoot,
   syncWorkbenchAfterCheckpointMutation,
-} from "@/features/checkpoints/checkpointWorkbenchSync";
-import { createWorkspaceGitStore } from "@/features/git/workspaceGitStore";
+} from "@/features/workspace-pane/checkpointWorkbenchSync";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
 import { resetAppStateForTests } from "../../support/resetAppState";

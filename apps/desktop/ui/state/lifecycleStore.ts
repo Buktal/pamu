@@ -1,5 +1,6 @@
 /**
  * Authoritative desktop exit prompt, settlement state, and bounded startup recovery acknowledgements.
+ * Lives in `ui/state/` so shell, threads, and updater share lifecycle state without cross-feature imports.
  */
 import type { ReconciledTurn, RuntimeExitSummary } from "@pamu/contracts";
 import { create } from "zustand";
@@ -10,8 +11,8 @@ import {
   subscribeExitPrompt,
   subscribeExitSettling,
 } from "@/agent/shell";
-import { extractErrorMessage } from "@/i18n";
-import { appToast, useDialogStore } from "@/state";
+import { useDialogStore } from "./dialogStore";
+import { appToast } from "./toast";
 
 export const MAX_DISMISSED_RECOVERY_IDS = 200;
 
@@ -20,7 +21,7 @@ export interface ExitActionOverrides {
   cancelHostExitFn?: () => Promise<void>;
 }
 
-interface LifecycleState {
+interface LifecycleStoreState {
   exitPrompt: RuntimeExitSummary | null;
   exitSettling: boolean;
   reconciledTurns: ReconciledTurn[];
@@ -31,17 +32,12 @@ interface LifecycleState {
   openExitPrompt: (summary: RuntimeExitSummary) => void;
   markExitSettling: () => void;
   clearExitSettling: () => void;
-  cancelExit: (
-    overrides?: Pick<ExitActionOverrides, "cancelHostExitFn">,
-  ) => Promise<void>;
-  confirmExit: (
-    overrides?: Pick<ExitActionOverrides, "confirmHostExitFn">,
-  ) => Promise<void>;
+  cancelExit: (overrides?: ExitActionOverrides) => Promise<void>;
+  confirmExit: (overrides?: ExitActionOverrides) => Promise<void>;
   dismissRecoveryTurn: (turnId: string) => void;
 }
 
-// Creates desktop lifecycle state and delegates shutdown settlement to the native host.
-export const useLifecycleStore = create<LifecycleState>((set, get) => ({
+export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   exitPrompt: null,
   exitSettling: false,
   reconciledTurns: [],
@@ -51,8 +47,7 @@ export const useLifecycleStore = create<LifecycleState>((set, get) => ({
     try {
       set({ reconciledTurns: await getStartupRecovery() });
     } catch (error) {
-      const message = extractErrorMessage(error);
-      if (message) appToast.error(message);
+      appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
     }
   },
   subscribe: async () => {
@@ -92,8 +87,7 @@ export const useLifecycleStore = create<LifecycleState>((set, get) => ({
       await (overrides?.cancelHostExitFn ?? cancelAppExit)();
       set({ exitPrompt: null });
     } catch (error) {
-      const message = extractErrorMessage(error);
-      if (message) appToast.error(message);
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
   },
   confirmExit: async (overrides) => {
@@ -103,8 +97,7 @@ export const useLifecycleStore = create<LifecycleState>((set, get) => ({
       await (overrides?.confirmHostExitFn ?? confirmAppExit)();
     } catch (error) {
       get().clearExitSettling();
-      const message = extractErrorMessage(error);
-      if (message) appToast.error(message);
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     }
   },
   dismissRecoveryTurn: (turnId) =>

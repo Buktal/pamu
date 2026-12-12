@@ -32,9 +32,13 @@ import {
   resolveAccentDotClass,
   useProviderInstances,
 } from "@/features/providers";
-import { useThreadsQuery, useWorkspacesQuery } from "@/features/workspaces";
 import { cn } from "@/lib/utils";
-import { useModalScope, useNavigationStore } from "@/state";
+import {
+  useModalScope,
+  useNavigationStore,
+  useThreadsQuery,
+  useWorkspacesQuery,
+} from "@/state";
 import { NativeSessionCandidateRow } from "./NativeSessionCandidateRow";
 import { NativeSessionImportReportView } from "./NativeSessionImportReportView";
 import { useSessionImportDialogStore } from "./sessionImportDialogStore";

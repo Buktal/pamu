@@ -20,13 +20,17 @@ import {
   resolveProviderSeedExecutionSettings,
   useComposerAttachments,
 } from "@/features/composer";
+import { ComposerExtensionsButton } from "@/features/extensions";
 import {
   buildInstanceProviderSettings,
   readinessBadgeSpec,
   resolveInstanceSwitcherLabel,
   useProviderInstances,
 } from "@/features/providers";
-import { TurnSubmitGuard } from "@/features/threads";
+import {
+  handoffFailedHomeSubmission,
+  TurnSubmitGuard,
+} from "@/features/threads";
 
 import {
   openWorkspaceWithPicker,
@@ -123,6 +127,7 @@ export function HomeView() {
     activeWorkspaceId: activeWorkspace?.id ?? null,
     onClearSubmittedHomeDraft: handleClearSubmittedWorktreeDraft,
     onRestoreHomeDraft: handleRestoreWorktreeDraft,
+    onHandoffFailedSubmission: handoffFailedHomeSubmission,
   });
 
   const selectedExistingWorktreePath =
@@ -341,6 +346,17 @@ export function HomeView() {
             }}
             onOpenProviderSettings={() =>
               openProviderSettings(activeInstanceId)
+            }
+            extensionsControl={
+              <ComposerExtensionsButton
+                workspaceId={activeWorkspace?.id ?? null}
+                worktreePath={selectedExistingWorktreePath}
+                providerInstanceId={
+                  activeProviderSettings.instanceId ??
+                  activeProviderSettings.provider
+                }
+                disabled={busy}
+              />
             }
             trailingExtra={
               <HomeProviderSwitcher

@@ -56,9 +56,12 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useWorkspacesQuery } from "@/features/workspaces";
 import { cn } from "@/lib/utils";
-import { useNavigationStore, useSettingsStore } from "@/state";
+import {
+  useNavigationStore,
+  useSettingsStore,
+  useWorkspacesQuery,
+} from "@/state";
 import { useWorkspaceExtensions } from "../useWorkspaceExtensions";
 import { ExternalMcpFormDialog } from "./ExternalMcpFormDialog";
 import { ExternalMcpRow } from "./ExternalMcpRow";

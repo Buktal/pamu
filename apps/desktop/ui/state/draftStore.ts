@@ -27,6 +27,8 @@ export interface ComposerRichDraft {
   references: WorkspaceReference[];
 }
 
+export type ComposerRichDraftPayload = ComposerRichDraft;
+
 export interface DraftTruncationResult {
   text: string;
   truncated: boolean;

@@ -18,7 +18,8 @@ import { Button } from "@/components/Button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
-import { formatRelativeTime, truncatePathMiddle } from "@/features/workspaces";
+import { truncatePathMiddle } from "@/lib/executionRoot";
+import { formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   formatShortNativeSessionId,

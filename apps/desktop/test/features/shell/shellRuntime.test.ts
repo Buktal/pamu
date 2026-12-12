@@ -6,7 +6,6 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { RuntimeExitSummary } from "@pamu/contracts";
 import { gitWorkflowStore } from "@/features/git/workflow/gitWorkflowStore";
 import { pullRequestStore } from "@/features/pull-requests";
-import { useLifecycleStore } from "@/features/shell/lifecycle/lifecycleStore";
 import {
   registerGlobalShellShortcuts,
   subscribeHostMenuActions,
@@ -20,6 +19,7 @@ import {
   isBlockingModalOpen,
   useDialogStore,
   useLayoutStore,
+  useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";

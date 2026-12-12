@@ -10,7 +10,7 @@ import type {
   ImportNativeSessionsResult,
   NativeSessionImportCandidate,
 } from "@pamu/contracts";
-import type { ProviderInstanceState } from "@/features/providers";
+import type { ProviderInstanceSummary } from "@/lib/providerDrivers";
 
 export type SessionImportScope = "current" | "all";
 export type SessionImportTimeRange = "all" | "24h" | "7d" | "30d";
@@ -31,9 +31,9 @@ const TIME_RANGE_WINDOW_MS: Readonly<
 };
 
 // Filters enabled Provider instances down to those that advertise `listNativeSessions` capability.
-export function filterEligibleImportInstances(
-  instances: readonly ProviderInstanceState[],
-): ProviderInstanceState[] {
+export function filterEligibleImportInstances<
+  T extends ProviderInstanceSummary,
+>(instances: readonly T[]): T[] {
   return instances.filter(
     (entry) => entry.instance.enabled && entry.capabilities.listNativeSessions,
   );

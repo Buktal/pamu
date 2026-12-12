@@ -12,11 +12,11 @@ import {
   ContextUsagePopoverBody,
   deriveContextUsageRingModel,
 } from "@/features/composer";
-import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import {
   findLatestRecoverableTurnFailure,
   TurnFailureRecoveryBanner,
-} from "@/features/usage";
+} from "@/features/threads/TurnFailureRecoveryBanner";
+import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import i18n from "@/i18n";
 
 function makeTurn(overrides: Partial<Turn> = {}): Turn {

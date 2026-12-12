@@ -4,10 +4,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ReconciledTurn, ThreadSnapshot, Turn } from "@pamu/contracts";
 import {
-  MAX_DISMISSED_RECOVERY_IDS,
-  useLifecycleStore,
-} from "@/features/shell/lifecycle/lifecycleStore";
-import {
   findPendingThreadRecovery,
   INTERRUPTED_BY_EXIT_REASON,
   INTERRUPTED_BY_RESTART_REASON,
@@ -16,6 +12,7 @@ import {
   interruptedReasonKey,
   RESTART_CONTINUATION_PROMPT,
 } from "@/features/threads/submission/recoveryModel";
+import { MAX_DISMISSED_RECOVERY_IDS, useLifecycleStore } from "@/state";
 
 // Builds a Turn fixture with baseline defaults for recovery tests.
 function makeTurn(overrides: Partial<Turn> = {}): Turn {

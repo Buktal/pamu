@@ -28,6 +28,7 @@ import { previewThreadDelete } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
 import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
+import { ThreadDeleteDialog } from "@/components/thread-dialogs";
 import {
   Tooltip,
   TooltipContent,
@@ -40,7 +41,6 @@ import {
   executeForkThread,
   useThreadExport,
 } from "@/features/threads";
-
 import {
   archiveWorkspaceThread,
   collectArchivedWorkspaceIds,
@@ -60,7 +60,6 @@ import { openManagedWorktreesDialog } from "@/features/worktrees/manage";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 import { useDialogStore, useNavigationStore, useSettingsStore } from "@/state";
-import { ThreadDeleteDialog } from "./ThreadDeleteDialog";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 
 // Selects the icon representing the currently active theme preference.

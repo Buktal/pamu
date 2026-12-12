@@ -1,77 +1,34 @@
 /**
- * Focused read-only React Query hooks for recent workspaces, active threads, and archived threads.
- * All workspace and thread mutations live in headless `workspaceCommands.ts`.
+ * Re-exports shared workspace/thread React Query hooks from `@/state` and adds
+ * active selection & command-busy selectors for the workspace domain.
  */
 
 import type { Thread, Workspace } from "@pamu/contracts";
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import {
-  listArchivedThreads,
-  listThreads,
-  listWorkspaces,
-} from "@/agent/client";
-import { useNavigationStore } from "@/state";
-import {
   ARCHIVED_THREADS_QUERY_KEY,
+  THREADS_QUERY_KEY,
+  useArchivedThreadsQuery,
+  useNavigationStore,
+  useThreadsQuery,
+  useWorkspacesQuery,
+  WORKSPACES_QUERY_KEY,
+} from "@/state";
+import {
   reconcileActiveWorkspaceSelection,
   selectRelocatedWorkspace,
-  THREADS_QUERY_KEY,
   useWorkspaceCommandStore,
-  WORKSPACES_QUERY_KEY,
 } from "./workspaceCommands";
 
 export {
   ARCHIVED_THREADS_QUERY_KEY,
   selectRelocatedWorkspace,
   THREADS_QUERY_KEY,
+  useArchivedThreadsQuery,
+  useThreadsQuery,
+  useWorkspacesQuery,
   WORKSPACES_QUERY_KEY,
 };
-
-const EMPTY_WORKSPACES: Workspace[] = [];
-const EMPTY_THREADS: Thread[] = [];
-
-// Subscribes to the recent workspaces list via React Query.
-export function useWorkspacesQuery() {
-  const query = useQuery({
-    queryKey: WORKSPACES_QUERY_KEY,
-    queryFn: listWorkspaces,
-    staleTime: 15_000,
-    refetchOnWindowFocus: true,
-  });
-  return {
-    workspaces: query.data ?? EMPTY_WORKSPACES,
-    isLoading: query.isLoading,
-  };
-}
-
-// Subscribes to active (non-archived) threads across workspaces via React Query.
-export function useThreadsQuery() {
-  const query = useQuery({
-    queryKey: THREADS_QUERY_KEY,
-    queryFn: listThreads,
-    staleTime: 15_000,
-    refetchOnWindowFocus: true,
-  });
-  return {
-    threads: query.data ?? EMPTY_THREADS,
-    isLoading: query.isLoading,
-  };
-}
-
-// Subscribes to archived read-only threads across workspaces via React Query.
-export function useArchivedThreadsQuery() {
-  const query = useQuery({
-    queryKey: ARCHIVED_THREADS_QUERY_KEY,
-    queryFn: () => listArchivedThreads(),
-    staleTime: 15_000,
-    refetchOnWindowFocus: true,
-  });
-  return {
-    archivedThreads: query.data ?? EMPTY_THREADS,
-    isLoading: query.isLoading,
-  };
-}
 
 // Resolves the currently selected Workspace object from `workspaces` and `navigationStore`.
 export function useActiveWorkspace(

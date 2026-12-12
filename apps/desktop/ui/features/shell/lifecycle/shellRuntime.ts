@@ -26,10 +26,10 @@ import {
   subscribeSettingsThemeSync,
   useDialogStore,
   useLayoutStore,
+  useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
 } from "@/state";
-import { useLifecycleStore } from "./lifecycleStore";
 
 export interface RegisterGlobalShellShortcutsParams {
   registry?: ShortcutRegistry;

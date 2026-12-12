@@ -13,7 +13,7 @@ import {
   type TurnAttachmentMeta,
   type TurnAttachmentSource,
 } from "@pamu/contracts";
-import { extractPathBasename } from "@/features/workspaces";
+import { extractPathBasename } from "@/lib/executionRoot";
 import { formatByteSize } from "@/lib/format";
 import { utf8ByteLength } from "@/lib/utils";
 

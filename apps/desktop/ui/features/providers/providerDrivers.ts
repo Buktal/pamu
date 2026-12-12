@@ -11,12 +11,20 @@ import {
   type ProviderDriverConfig,
   type ProviderDriverKind,
   type ProviderInstanceConfig,
-  type ProviderSettings,
 } from "@pamu/contracts";
-import { getInstanceExecutablePath } from "@/agent/shell";
 import type { TranslationKey } from "@/i18n";
+import {
+  buildInstanceProviderSettings,
+  PROVIDER_ACCENT_DOT_CLASS,
+  resolveAccentDotClass,
+} from "@/lib/providerDrivers";
 
-export { MAX_PROVIDER_INSTANCES };
+export {
+  buildInstanceProviderSettings,
+  MAX_PROVIDER_INSTANCES,
+  PROVIDER_ACCENT_DOT_CLASS,
+  resolveAccentDotClass,
+};
 
 /** Canonical ordering of the 5 built-in first-class drivers. */
 export const BUILTIN_DRIVER_IDS = [
@@ -50,20 +58,6 @@ export const PROVIDER_ACCENT_COLORS: readonly ProviderAccentColor[] = [
   "orange",
   "slate",
 ] as const;
-
-/** Static Tailwind background utility classes for each ProviderAccentColor preset. */
-export const PROVIDER_ACCENT_DOT_CLASS: Readonly<
-  Record<ProviderAccentColor, string>
-> = {
-  blue: "bg-provider-accent-blue",
-  emerald: "bg-provider-accent-emerald",
-  amber: "bg-provider-accent-amber",
-  rose: "bg-provider-accent-rose",
-  violet: "bg-provider-accent-violet",
-  cyan: "bg-provider-accent-cyan",
-  orange: "bg-provider-accent-orange",
-  slate: "bg-provider-accent-slate",
-};
 
 export interface ProviderCommandHint {
   command: string;
@@ -311,19 +305,6 @@ export function isProviderDriverKind(
   return isBuiltinDriverId(value) || value === "acp";
 }
 
-// Returns the semantic Tailwind background utility class for an instance accent color.
-export function resolveAccentDotClass(
-  accentColor: ProviderAccentColor | null | undefined,
-  driver?: ProviderDriverKind,
-): string {
-  const effective =
-    accentColor ??
-    (driver ? PROVIDER_DRIVER_CATALOG[driver].defaultAccentColor : "slate");
-  return (
-    PROVIDER_ACCENT_DOT_CLASS[effective] ?? PROVIDER_ACCENT_DOT_CLASS.slate
-  );
-}
-
 // Constructs a clean default typed driver configuration block for a newly created instance.
 export function createDefaultDriverConfig(
   driver: ProviderDriverKind,
@@ -381,20 +362,6 @@ export function createDefaultDriverConfig(
         customModels: [],
       };
   }
-}
-
-// Projects one configured ProviderInstanceConfig into secret-free ProviderSettings for runtime IPC.
-export function buildInstanceProviderSettings(
-  instance: ProviderInstanceConfig,
-): ProviderSettings {
-  return {
-    provider: instance.driver,
-    instanceId: instance.id,
-    executablePath: getInstanceExecutablePath(instance),
-    serverUrl:
-      instance.config.driver === "opencode" ? instance.config.serverUrl : null,
-    driverConfig: instance.config,
-  };
 }
 
 // Sorts and partitions configured instances into Built-in (5 drivers + clones) and Generic ACP groups.

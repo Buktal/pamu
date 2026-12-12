@@ -15,8 +15,8 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import { ThreadUsagePopoverSection } from "@/features/usage";
 import { cn } from "@/lib/utils";
+import { ThreadUsagePopoverSection } from "./ThreadUsagePopoverSection";
 
 const RING_RADIUS = 6;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;

@@ -11,7 +11,6 @@ import type {
   ProviderSettings,
 } from "@pamu/contracts";
 import type { ReactNode } from "react";
-import { ComposerExtensionsButton } from "@/features/extensions";
 import { cn } from "@/lib/utils";
 import { ComposerActionMenu } from "./ComposerActionMenu";
 import { ModelPickerPopover } from "./catalog/ModelPickerPopover";
@@ -41,6 +40,7 @@ export interface ComposerToolbarProps {
   onModelPickerOpenChange?: (open: boolean) => void;
   plusTriggerTestId?: string;
   plusExtraItems?: ReactNode;
+  extensionsControl?: ReactNode;
   contextControl?: ReactNode;
   trailingExtra?: ReactNode;
   submitControl: ReactNode;
@@ -64,8 +64,6 @@ export function ComposerToolbar({
   providerLabel,
   providerDotClass,
   workspacePath,
-  workspaceId = null,
-  worktreePath = null,
   workspaceAvailable,
   permissionMode,
   modelId,
@@ -80,6 +78,7 @@ export function ComposerToolbar({
   onModelPickerOpenChange,
   plusTriggerTestId,
   plusExtraItems,
+  extensionsControl,
   contextControl,
   trailingExtra,
   submitControl,
@@ -135,14 +134,7 @@ export function ComposerToolbar({
             shortcutEnabled={shortcutsEnabled}
             onChange={onPermissionModeChange}
           />
-          <ComposerExtensionsButton
-            workspaceId={workspaceId}
-            worktreePath={worktreePath}
-            providerInstanceId={
-              providerSettings.instanceId ?? providerSettings.provider
-            }
-            disabled={plusDisabled}
-          />
+          {extensionsControl}
         </div>
       </div>
 

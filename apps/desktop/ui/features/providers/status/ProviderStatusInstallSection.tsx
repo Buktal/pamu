@@ -19,16 +19,12 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { writeTerminal } from "@/agent/client";
 import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  type TerminalExecutionRootRef,
-  useTerminalStore,
-} from "@/features/terminal";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
+import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 import { readinessBadgeSpec } from "./providerReadiness";
 import type { ProviderInstanceState } from "./useProviderInstances";
 
@@ -63,15 +59,12 @@ export function ProviderStatusInstallSection({
   const errorText = active.readiness.errorReason;
 
   // Opens Pamu's integrated terminal drawer and sends the official CLI command transparently.
-  const handleRunInTerminal = async (command: string) => {
+  const handleRunInTerminal = (command: string) => {
     if (!terminalRoot) return;
-    const store = useTerminalStore.getState();
-    const tab = await store.createTab(terminalRoot);
-    if (!tab) return;
-    store.setDrawerOpen(true);
-    await writeTerminal({
-      terminalId: tab.terminalId,
-      data: `${command}\n`,
+    useWorkbenchSyncStore.getState().requestRunInTerminal({
+      root: terminalRoot,
+      title: active.instance.displayName,
+      command,
     });
     setLaunchedInTerminal(true);
   };

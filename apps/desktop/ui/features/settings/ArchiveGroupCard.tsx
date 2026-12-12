@@ -11,7 +11,7 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
@@ -30,7 +30,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ThreadExportMenu } from "@/features/threads";
 import { providerDisplayLabel } from "@/lib/providerLabel";
 import { cn } from "@/lib/utils";
 import {
@@ -54,6 +53,10 @@ interface ArchiveGroupCardProps {
   onRestoreGroup: (threads: Thread[]) => Promise<void>;
   onRequestDeleteThread: (thread: Thread) => void;
   onRequestDeleteGroup: (group: ArchiveWorkspaceGroup) => void;
+  renderThreadExtraActions?: (
+    thread: Thread,
+    options: { busy: boolean },
+  ) => ReactNode;
 }
 
 // Collapsible workspace archive section listing archived threads with bulk controls.
@@ -69,6 +72,7 @@ export function ArchiveGroupCard({
   onRestoreGroup,
   onRequestDeleteThread,
   onRequestDeleteGroup,
+  renderThreadExtraActions,
 }: ArchiveGroupCardProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(defaultOpen);
@@ -224,12 +228,7 @@ export function ArchiveGroupCard({
                   </button>
 
                   <div className="ml-auto flex shrink-0 items-center gap-2">
-                    <ThreadExportMenu
-                      thread={thread}
-                      variant="icon"
-                      disabled={busy}
-                      testId="archive-row-export"
-                    />
+                    {renderThreadExtraActions?.(thread, { busy })}
                     <Button
                       type="button"
                       data-testid="archive-row-delete"

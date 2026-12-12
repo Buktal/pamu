@@ -36,10 +36,10 @@ import {
   checkpointRestoreDialogStore,
   createCheckpointRestoreDialogStore,
   openCheckpointRestoreDialog,
-  syncWorkbenchAfterCheckpointMutation,
   TurnCheckpointCard,
 } from "@/features/checkpoints";
 import { createWorkspaceGitStore } from "@/features/git/workspaceGitStore";
+import { syncWorkbenchAfterCheckpointMutation } from "@/features/workspace-pane";
 import { createWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";

@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { writeTerminal } from "@/agent/client";
 import { getMarketplaceCommandGuidance } from "@/agent/marketplace";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
@@ -26,13 +25,10 @@ import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  type TerminalExecutionRootRef,
-  useTerminalStore,
-} from "@/features/terminal";
 import { extractErrorMessage } from "@/i18n";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 
 export interface MarketplaceCommandDialogProps {
   open: boolean;
@@ -284,15 +280,12 @@ export function MarketplaceCommandDialog({
 
   if (!entry) return null;
 
-  const handleRunInTerminal = async (command: string) => {
+  const handleRunInTerminal = (command: string) => {
     if (!terminalRoot) return;
-    const store = useTerminalStore.getState();
-    const tab = await store.createTab(terminalRoot);
-    if (!tab) return;
-    store.setDrawerOpen(true);
-    await writeTerminal({
-      terminalId: tab.terminalId,
-      data: `${command}\n`,
+    useWorkbenchSyncStore.getState().requestRunInTerminal({
+      root: terminalRoot,
+      title: entry.name,
+      command,
     });
     setLaunchedInTerminal(true);
   };

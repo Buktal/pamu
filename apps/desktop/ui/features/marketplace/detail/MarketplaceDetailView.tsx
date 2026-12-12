@@ -42,9 +42,9 @@ import {
   ProviderDetailSection,
   type ProviderInstanceState,
 } from "@/features/providers";
-import type { TerminalExecutionRootRef } from "@/features/terminal";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { cn } from "@/lib/utils";
+import type { TerminalExecutionRootRef } from "@/state";
 import {
   resolveConfiguredInstanceIds,
   resolveMarketplaceCardAction,

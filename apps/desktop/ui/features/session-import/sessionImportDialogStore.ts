@@ -15,13 +15,13 @@ import type {
 } from "@pamu/contracts";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import { importNativeSessions, listNativeSessions } from "@/agent/client";
+import i18n, { extractErrorMessage } from "@/i18n";
+import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
   THREADS_QUERY_KEY,
   WORKSPACES_QUERY_KEY,
-} from "@/features/workspaces";
-import i18n, { extractErrorMessage } from "@/i18n";
-import { appQueryClient } from "@/lib/queryClient";
+} from "@/state";
 import {
   buildBatchImportItems,
   hasImportedThreadsInReport,

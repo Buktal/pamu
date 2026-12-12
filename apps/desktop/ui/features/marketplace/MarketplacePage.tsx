@@ -20,10 +20,13 @@ import {
   useProviderInstances,
 } from "@/features/providers";
 import { openNativeSessionImportDialog } from "@/features/session-import";
-import type { TerminalExecutionRootRef } from "@/features/terminal";
-import { useWorkspacesQuery } from "@/features/workspaces";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { type MarketplaceView, useNavigationStore } from "@/state";
+import {
+  type MarketplaceView,
+  type TerminalExecutionRootRef,
+  useNavigationStore,
+  useWorkspacesQuery,
+} from "@/state";
 import { MarketplaceDetailView } from "./detail";
 import { MarketplaceCommandDialog } from "./dialogs";
 import {
@@ -37,13 +40,16 @@ import { useMarketplaceCatalog } from "./useMarketplaceCatalog";
 
 export interface MarketplacePageProps {
   viewOverride?: MarketplaceView;
+  onOpenNativeSessionImport?: () => void;
 }
 
 // Renders the global instance management view (`manage`) reusing ProviderSetupPanel and native session import.
 export function MarketplaceManageView({
   onBackToStore,
+  onOpenNativeSessionImport = openNativeSessionImportDialog,
 }: {
   onBackToStore: () => void;
+  onOpenNativeSessionImport?: () => void;
 }) {
   const { t } = useTranslation();
   const { anyProbing, recheckAll } = useProviderInstances();
@@ -78,18 +84,18 @@ export function MarketplaceManageView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              data-testid="marketplace-import-native-sessions-button"
-              onClick={() =>
-                openNativeSessionImportDialog({ defaultScope: "all" })
-              }
-            >
-              <Download data-icon="inline-start" />
-              {t("sessionImport.entryAction")}
-            </Button>
+            {onOpenNativeSessionImport && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="marketplace-import-native-sessions-button"
+                onClick={onOpenNativeSessionImport}
+              >
+                <Download data-icon="inline-start" />
+                {t("sessionImport.entryAction")}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -126,7 +132,10 @@ export function MarketplaceManageView({
 }
 
 // Three-view Agent Marketplace container mounted inside the main floating shell canvas.
-export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
+export function MarketplacePage({
+  viewOverride,
+  onOpenNativeSessionImport,
+}: MarketplacePageProps) {
   const { t } = useTranslation();
   const storeView = useNavigationStore((state) => state.marketplaceView);
   const activeView = viewOverride ?? storeView;
@@ -334,6 +343,7 @@ export function MarketplacePage({ viewOverride }: MarketplacePageProps) {
       {activeView === "manage" && (
         <MarketplaceManageView
           onBackToStore={() => setMarketplaceView("store")}
+          onOpenNativeSessionImport={onOpenNativeSessionImport}
         />
       )}
 

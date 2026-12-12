@@ -4,9 +4,9 @@
 export {
   type BatchDeleteTarget,
   BatchThreadDeleteDialog,
-} from "./BatchThreadDeleteDialog";
+  ThreadDeleteDialog,
+} from "@/components/thread-dialogs";
 export { Sidebar } from "./Sidebar";
-export { ThreadDeleteDialog } from "./ThreadDeleteDialog";
 export { ThreadSearchDialog } from "./ThreadSearchDialog";
 export {
   buildSearchHighlightSegments,

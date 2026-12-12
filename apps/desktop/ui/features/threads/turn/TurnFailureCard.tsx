@@ -25,12 +25,9 @@ import {
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
-import { openBugReport } from "@/features/shell/diagnostics";
-import {
-  formatCountdownMs,
-  resolveRemainingRateLimitMs,
-} from "@/features/usage";
 import type { TranslationKey } from "@/i18n";
+import { openBugReport } from "@/lib/feedbackLinks";
+import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
 import { useModalScope } from "@/state";

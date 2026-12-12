@@ -12,6 +12,7 @@ export {
   type BoundedDraftState,
   type ClearedThreadSignal,
   type ComposerRichDraft,
+  type ComposerRichDraftPayload,
   clearDraftTruncatedNotice,
   type DraftStoreState,
   type DraftTruncationResult,
@@ -36,6 +37,11 @@ export {
   useLayoutStore,
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "./layoutStore";
+export {
+  type ExitActionOverrides,
+  MAX_DISMISSED_RECOVERY_IDS,
+  useLifecycleStore,
+} from "./lifecycleStore";
 export {
   type MarketplaceView,
   type NavigationStoreState,
@@ -71,3 +77,18 @@ export {
   type ToastSnapshot,
   unmountToastHost,
 } from "./toast";
+export {
+  type CheckpointMutationSignal,
+  type TerminalCommandLaunchRequest,
+  type TerminalExecutionRootRef,
+  useWorkbenchSyncStore,
+  type WorkbenchSyncStoreState,
+} from "./workbenchSyncStore";
+export {
+  ARCHIVED_THREADS_QUERY_KEY,
+  THREADS_QUERY_KEY,
+  useArchivedThreadsQuery,
+  useThreadsQuery,
+  useWorkspacesQuery,
+  WORKSPACES_QUERY_KEY,
+} from "./workspaceQueries";

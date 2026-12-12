@@ -1,10 +1,16 @@
 /**
  * Pure capability matrix model translating Rust-declared and live-negotiated ProviderCapabilities
  * into the 11 honest capability rows rendered in Settings -> Providers and enforced in the composer.
- * Mirrors Rust adapter capability declarations in `core/adapters/{claude,codex,acp,opencode,pi}`.
+ * Re-exports authoritative baseline capability tables from `@/lib/providerDrivers`.
  */
 import type { ProviderCapabilities, ProviderDriverKind } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
+import {
+  DEFAULT_DRIVER_CAPABILITIES,
+  getDefaultDriverCapabilities,
+} from "@/lib/providerDrivers";
+
+export { DEFAULT_DRIVER_CAPABILITIES, getDefaultDriverCapabilities };
 
 export type CapabilitySupportState =
   | "supported"
@@ -29,162 +35,6 @@ export interface CapabilityMatrixItem {
   labelKey: TranslationKey;
   state: CapabilitySupportState;
 }
-
-/** Authoritative fallback capability baselines mirroring the 6 Rust adapters in `core/adapters/`. */
-export const DEFAULT_DRIVER_CAPABILITIES: Readonly<
-  Record<ProviderDriverKind, ProviderCapabilities>
-> = {
-  claude: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    imageInline: true,
-    pdfInline: true,
-    maxInlineAttachmentBytes: 28 * 1024 * 1024,
-    maxInlineTotalBytes: 28 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: true,
-    hotSwitchModel: true,
-    hotSwitchPermission: true,
-    compact: true,
-    compactCustomInstructions: true,
-    forkSession: true,
-    forkAtTurn: true,
-    listNativeSessions: true,
-    subagents: true,
-    subagentCancel: true,
-    contextUsage: true,
-    dynamicCapabilities: false,
-  },
-  codex: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    imageInline: true,
-    pdfInline: false,
-    maxInlineAttachmentBytes: 20 * 1024 * 1024,
-    maxInlineTotalBytes: 50 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: false,
-    hotSwitchModel: true,
-    hotSwitchPermission: true,
-    compact: true,
-    compactCustomInstructions: false,
-    forkSession: true,
-    forkAtTurn: true,
-    listNativeSessions: true,
-    subagents: true,
-    subagentCancel: true,
-    contextUsage: true,
-    dynamicCapabilities: false,
-  },
-  antigravity: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: false,
-    resume: true,
-    imageInline: true,
-    pdfInline: false,
-    maxInlineAttachmentBytes: 20 * 1024 * 1024,
-    maxInlineTotalBytes: 50 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: true,
-    hotSwitchModel: true,
-    hotSwitchPermission: true,
-    compact: false,
-    compactCustomInstructions: false,
-    forkSession: false,
-    forkAtTurn: false,
-    listNativeSessions: false,
-    subagents: false,
-    subagentCancel: false,
-    contextUsage: false,
-    dynamicCapabilities: true,
-  },
-  opencode: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    imageInline: true,
-    pdfInline: false,
-    maxInlineAttachmentBytes: 10 * 1024 * 1024,
-    maxInlineTotalBytes: 20 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: true,
-    hotSwitchModel: true,
-    hotSwitchPermission: true,
-    compact: true,
-    compactCustomInstructions: false,
-    forkSession: true,
-    forkAtTurn: true,
-    listNativeSessions: true,
-    subagents: true,
-    subagentCancel: false,
-    contextUsage: true,
-    dynamicCapabilities: false,
-  },
-  pi: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    imageInline: true,
-    pdfInline: false,
-    maxInlineAttachmentBytes: 10 * 1024 * 1024,
-    maxInlineTotalBytes: 20 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: true,
-    hotSwitchModel: true,
-    hotSwitchPermission: false,
-    compact: true,
-    compactCustomInstructions: true,
-    forkSession: true,
-    forkAtTurn: true,
-    listNativeSessions: true,
-    subagents: true,
-    subagentCancel: false,
-    contextUsage: true,
-    dynamicCapabilities: false,
-  },
-  acp: {
-    textStreaming: true,
-    toolProgress: false,
-    interrupt: true,
-    approval: true,
-    question: false,
-    resume: false,
-    imageInline: false,
-    pdfInline: false,
-    maxInlineAttachmentBytes: null,
-    maxInlineTotalBytes: null,
-    modelCatalog: false,
-    slashCommands: false,
-    hotSwitchModel: false,
-    hotSwitchPermission: false,
-    compact: false,
-    compactCustomInstructions: false,
-    forkSession: false,
-    forkAtTurn: false,
-    listNativeSessions: false,
-    subagents: false,
-    subagentCancel: false,
-    contextUsage: false,
-    dynamicCapabilities: true,
-  },
-};
 
 const CAPABILITY_ROWS: readonly {
   key: CapabilityMatrixItem["key"];
@@ -231,16 +81,6 @@ const CAPABILITY_ROWS: readonly {
     acpDynamic: true,
   },
 ];
-
-// Returns the authoritative default capability baseline for any provider driver ID (falling back conservatively to ACP).
-export function getDefaultDriverCapabilities(
-  providerId: string,
-): ProviderCapabilities {
-  if (providerId in DEFAULT_DRIVER_CAPABILITIES) {
-    return DEFAULT_DRIVER_CAPABILITIES[providerId as ProviderDriverKind];
-  }
-  return DEFAULT_DRIVER_CAPABILITIES.acp;
-}
 
 // Resolves effective capabilities preferring live negotiated capabilities over static driver baselines.
 export function resolveEffectiveCapabilities(params: {

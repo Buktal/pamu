@@ -24,21 +24,28 @@ import {
 } from "@/agent/client";
 import { threadProjectionStore } from "@/agent/projection";
 import { getInstanceExecutablePath } from "@/agent/shell";
-import type { ComposerRichDraftPayload } from "@/features/composer";
-import { buildInstanceProviderSettings } from "@/features/providers";
-import {
-  handoffFailedHomeSubmission,
-  persistTurnExecutionDefaults,
-} from "@/features/threads";
+import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
+import { buildInstanceProviderSettings } from "@/lib/providerDrivers";
+import { appQueryClient } from "@/lib/queryClient";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
+  type ComposerRichDraftPayload,
   THREADS_QUERY_KEY,
+  useDraftStore,
+  useNavigationStore,
+  useSettingsStore,
   WORKSPACES_QUERY_KEY,
-} from "@/features/workspaces";
-import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
-import { appQueryClient } from "@/lib/queryClient";
-import { useDraftStore, useNavigationStore, useSettingsStore } from "@/state";
+} from "@/state";
 import type { PendingCreationExecutionSettings } from "./worktreeCreationModel";
+
+/** Payload handed off when the initial Home turn fails after a managed worktree thread is created. */
+export interface FailedWorktreeTurnHandoffParams {
+  threadId: string;
+  submission: { turnId: string; prompt: string };
+  richDraft: ComposerRichDraftPayload | null;
+  hasAttachments: boolean;
+  errorMessage: string;
+}
 
 /** Parameters for launching a new thread inside a newly created managed worktree. */
 export interface ExecuteNewWorktreeLaunchParams {
@@ -55,6 +62,7 @@ export interface ExecuteNewWorktreeLaunchParams {
   onProgress: (record: WorktreeCreationRecord) => void;
   onPhaseChange: (phase: "starting_session") => void;
   onThreadCreatedAndCleared?: (thread: Thread) => void;
+  onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
   queryClient?: QueryClient;
 }
 
@@ -68,6 +76,7 @@ export interface ContinueInMainWorkspaceParams {
   attachments: TurnAttachmentMeta[];
   references: WorkspaceReference[];
   onThreadCreatedAndCleared?: (thread: Thread) => void;
+  onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
   queryClient?: QueryClient;
 }
 
@@ -129,6 +138,7 @@ async function finishCreatedThreadHandoff(params: {
   attachments: TurnAttachmentMeta[];
   references: WorkspaceReference[];
   onThreadCreatedAndCleared?: (thread: Thread) => void;
+  onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
   queryClient: QueryClient;
 }): Promise<void> {
   const { thread, hasDraft, execution, attachments, references } = params;
@@ -157,11 +167,18 @@ async function finishCreatedThreadHandoff(params: {
         reasoningEffort: execution.reasoningEffort,
       },
     });
-    void persistTurnExecutionDefaults(execution).catch(() => {});
+    void useSettingsStore
+      .getState()
+      .setProviderExecutionDefaults(execution.instanceId, {
+        lastPermissionMode: execution.permissionMode,
+        lastModelId: execution.modelId,
+        lastReasoningEffort: execution.reasoningEffort,
+      })
+      .catch(() => {});
   } catch (error) {
     const errorMessage =
       extractErrorMessage(error) || String(i18n.t("errors.sendTurnFailed"));
-    handoffFailedHomeSubmission({
+    const handoffPayload: FailedWorktreeTurnHandoffParams = {
       threadId: thread.id,
       submission: {
         turnId,
@@ -170,7 +187,14 @@ async function finishCreatedThreadHandoff(params: {
       richDraft: params.richDraft,
       hasAttachments: attachments.length > 0,
       errorMessage,
-    });
+    };
+    if (params.onHandoffFailedSubmission) {
+      params.onHandoffFailedSubmission(handoffPayload);
+    } else {
+      const drafts = useDraftStore.getState();
+      drafts.setThreadDraft(thread.id, params.promptText, params.richDraft);
+      drafts.setThreadSendError(thread.id, errorMessage);
+    }
   }
 }
 
@@ -261,6 +285,7 @@ export async function executeNewWorktreeThreadLaunch(
       attachments: params.attachments,
       references: params.references,
       onThreadCreatedAndCleared: params.onThreadCreatedAndCleared,
+      onHandoffFailedSubmission: params.onHandoffFailedSubmission,
       queryClient,
     });
     return { status: "completed", thread: created.thread };
@@ -296,6 +321,7 @@ export async function continuePendingCreationInMainWorkspace(
     attachments: params.attachments,
     references: params.references,
     onThreadCreatedAndCleared: params.onThreadCreatedAndCleared,
+    onHandoffFailedSubmission: params.onHandoffFailedSubmission,
     queryClient,
   });
   return { status: "completed", thread: created.thread };

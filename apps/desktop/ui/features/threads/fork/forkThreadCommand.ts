@@ -12,9 +12,13 @@ import type {
 } from "@pamu/contracts";
 import type { QueryClient } from "@tanstack/react-query";
 import { forkThread } from "@/agent/client";
-import { THREADS_QUERY_KEY, WORKSPACES_QUERY_KEY } from "@/features/workspaces";
 import { appQueryClient } from "@/lib/queryClient";
-import { appToast, useNavigationStore } from "@/state";
+import {
+  appToast,
+  THREADS_QUERY_KEY,
+  useNavigationStore,
+  WORKSPACES_QUERY_KEY,
+} from "@/state";
 
 export interface ExecuteForkThreadParams {
   sourceThreadId: string;

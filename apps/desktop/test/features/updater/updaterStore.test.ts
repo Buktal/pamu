@@ -4,7 +4,6 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { DesktopUpdateState, RuntimeExitSummary } from "@pamu/contracts";
-import { useLifecycleStore } from "@/features/shell/lifecycle/lifecycleStore";
 import {
   formatDownloadBytes,
   formatDownloadProgressSummary,
@@ -12,6 +11,7 @@ import {
   shouldShowTitleBarUpdatePill,
 } from "@/features/updater/updaterFormat";
 import { useUpdaterStore } from "@/features/updater/updaterStore";
+import { useLifecycleStore } from "@/state";
 import {
   createEventChannel,
   installTestTransports,

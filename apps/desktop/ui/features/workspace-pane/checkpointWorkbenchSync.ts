@@ -5,15 +5,18 @@ import {
   workspaceGitStore,
 } from "@/features/git/workspaceGitStore";
 import {
+  getParentRelativeDir,
+  normalizeExecutionRootPathKey,
+} from "@/lib/executionRoot";
+import { useWorkbenchSyncStore } from "@/state";
+import {
   useWorkspaceFilePreviewStore,
   type WorkspaceFilePreviewStoreState,
-} from "@/features/workspace-pane/file-preview/filePreviewStore";
+} from "./file-preview/filePreviewStore";
 import {
   refreshWorkspaceFiles,
   workspaceFileSyncStore,
-} from "@/features/workspace-pane/file-preview/workspaceFileSync";
-import { getParentRelativeDir } from "@/features/workspace-pane/file-tree/fileTreeModel";
-import { normalizeExecutionRootPathKey } from "@/lib/executionRoot";
+} from "./file-preview/workspaceFileSync";
 
 export interface CheckpointWorkbenchSyncDeps {
   previewStore?: StoreApi<WorkspaceFilePreviewStoreState>;
@@ -113,3 +116,14 @@ export async function syncWorkbenchAfterCheckpointMutation(
   else if (targetRootKey)
     refreshWorkspaceFiles(targetRootKey, relativeDirs, false);
 }
+
+useWorkbenchSyncStore.subscribe((state, prev) => {
+  const signal = state.lastCheckpointMutation;
+  if (signal && signal !== prev.lastCheckpointMutation) {
+    void syncWorkbenchAfterCheckpointMutation({
+      executionRoot: signal.executionRoot,
+      affectedPaths: signal.affectedPaths,
+      refreshFileTree: signal.refreshFileTree,
+    });
+  }
+});

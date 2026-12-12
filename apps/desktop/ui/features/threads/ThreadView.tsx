@@ -39,31 +39,23 @@ import {
   useComposerAttachments,
 } from "@/features/composer";
 import {
-  ComposerGitChangesPill,
-  shouldShowComposerGitPill,
-  useGitWorkflowStore,
-  useWorkspaceGitStore,
-  useWriteLeaseBusy,
-} from "@/features/git";
-import {
   PendingHandoffPreviewDivider,
   useThreadProviderSwitch,
 } from "@/features/provider-switch";
-import { getDefaultDriverCapabilities } from "@/features/providers";
-import { useLifecycleStore } from "@/features/shell/lifecycle";
-import {
-  buildExecutionRootKey,
-  normalizeWorktreePath,
-  resolveThreadExecutionPath,
-} from "@/features/workspaces";
 import {
   canRebuildMissingWorktree,
   isThreadWorktreeMissing,
-  MissingWorktreeBanner,
-  rebuildMissingThreadWorktree,
-} from "@/features/worktrees/creation";
+  normalizeWorktreePath,
+  resolveThreadExecutionPath,
+} from "@/lib/executionRoot";
+import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
 import { providerDisplayLabel } from "@/lib/providerLabel";
-import { useDraftStore, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  useDraftStore,
+  useLifecycleStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
@@ -79,6 +71,20 @@ import { ExecutionPlanCapsule } from "./turn/ExecutionPlanCapsule";
 import { useThreadActions } from "./useThreadActions";
 import { useThreadSearch } from "./useThreadSearch";
 
+export interface MissingWorktreeBannerRenderParams {
+  thread: Thread;
+  rebuilding: boolean;
+  rebuildError: string | null;
+  onRebuild: () => void;
+}
+
+export interface ComposerExtensionsRenderParams {
+  workspaceId: string | null;
+  worktreePath: string | null;
+  providerInstanceId: string;
+  disabled: boolean;
+}
+
 interface ThreadViewProps {
   thread: Thread;
   workspace: Workspace | null;
@@ -87,6 +93,22 @@ interface ThreadViewProps {
   onRequestDeleteThread?: (thread: Thread) => void;
   /** Optional extra action slot rendered in the archived read-only banner (such as thread export controls). */
   archivedBannerExtraActions?: ReactNode;
+  /** Whether an exclusive workspace write lease (such as a Git mutation) currently blocks checkpoint restore. */
+  writeLeaseBusy?: boolean;
+  /** Optional composer-adjacent Git changes pill rendered inside the execution-plan dock. */
+  composerGitSlot?: ReactNode;
+  /** Optional render callback for the extensions popover trigger inside the composer toolbar. */
+  renderComposerExtensions?: (
+    params: ComposerExtensionsRenderParams,
+  ) => ReactNode;
+  /** Optional callback executing managed worktree rebuild recovery from its preserved local branch. */
+  onRebuildWorktree?: (
+    threadId: string,
+  ) => Promise<{ ok: true } | { ok: false; errorMessage: string }>;
+  /** Optional render callback for the missing-worktree recovery banner above the timeline. */
+  renderMissingWorktreeBanner?: (
+    params: MissingWorktreeBannerRenderParams,
+  ) => ReactNode;
 }
 
 // Resolves the provider instance identifier that should receive persisted execution defaults for a thread.
@@ -113,6 +135,11 @@ export function ThreadView({
   onRestoreThread,
   onRequestDeleteThread,
   archivedBannerExtraActions,
+  writeLeaseBusy = false,
+  composerGitSlot = null,
+  renderComposerExtensions,
+  onRebuildWorktree,
+  renderMissingWorktreeBanner,
 }: ThreadViewProps) {
   const { t, i18n } = useTranslation();
   const draft = useDraftStore((state) => state.threadDrafts[thread.id] ?? "");
@@ -202,18 +229,25 @@ export function ThreadView({
 
   // Explicitly rebuilds the thread's missing managed Worktree from its preserved local branch.
   const handleRebuildWorktree = useCallback(async () => {
-    if (isRebuildingWorktree || !canRebuildWorktree) return;
+    if (isRebuildingWorktree || !canRebuildWorktree || !onRebuildWorktree) {
+      return;
+    }
     setIsRebuildingWorktree(true);
     setRebuildWorktreeError(null);
     try {
-      const outcome = await rebuildMissingThreadWorktree(projectedThread.id);
+      const outcome = await onRebuildWorktree(projectedThread.id);
       if (!outcome.ok) {
         setRebuildWorktreeError(outcome.errorMessage);
       }
     } finally {
       setIsRebuildingWorktree(false);
     }
-  }, [canRebuildWorktree, isRebuildingWorktree, projectedThread.id]);
+  }, [
+    canRebuildWorktree,
+    isRebuildingWorktree,
+    onRebuildWorktree,
+    projectedThread.id,
+  ]);
   const pendingInteractionTurnId = pendingRequests[0]?.turnId ?? null;
   const rows = useMemo(
     () => buildTimelineRows(turns, pendingInteractionTurnId),
@@ -234,9 +268,6 @@ export function ThreadView({
   );
   const threadWorkspaceId =
     workspace?.id ?? projectedThread.workspaceId ?? null;
-  const threadRootKey = threadWorkspaceId
-    ? buildExecutionRootKey(threadWorkspaceId, threadWorktreePath)
-    : null;
   const resolvedExecutionPath = resolveThreadExecutionPath(
     projectedThread,
     workspace,
@@ -368,12 +399,6 @@ export function ThreadView({
       ? (projection.error ?? t("thread.streamErrorFallback"))
       : null;
 
-  const gitStatus = useWorkspaceGitStore((state) => state.status);
-  const gitRootKey = useWorkspaceGitStore((state) => state.rootKey);
-  const activeBranchPullRequest = useGitWorkflowStore(
-    (state) => state.activeBranchPullRequest,
-  );
-  const writeLeaseBusy = useWriteLeaseBusy();
   const checkpointRestoreContext = useMemo<CheckpointRestoreContext>(
     () => ({
       isArchived,
@@ -397,9 +422,7 @@ export function ThreadView({
     !workspaceMissing &&
     !worktreeMissing &&
     workspace !== null &&
-    threadRootKey !== null &&
-    gitRootKey === threadRootKey &&
-    shouldShowComposerGitPill(gitStatus, activeBranchPullRequest);
+    composerGitSlot !== null;
   const showExecutionPlanCapsule =
     executionPlan !== null && executionPlan.steps.length > 0;
 
@@ -517,14 +540,13 @@ export function ThreadView({
         </div>
       )}
 
-      {worktreeMissing && (
-        <MissingWorktreeBanner
-          thread={projectedThread}
-          rebuilding={isRebuildingWorktree}
-          rebuildError={rebuildWorktreeError}
-          onRebuild={() => void handleRebuildWorktree()}
-        />
-      )}
+      {worktreeMissing &&
+        renderMissingWorktreeBanner?.({
+          thread: projectedThread,
+          rebuilding: isRebuildingWorktree,
+          rebuildError: rebuildWorktreeError,
+          onRebuild: () => void handleRebuildWorktree(),
+        })}
 
       {streamError !== null && (
         <div className="shrink-0 px-6 pt-3">
@@ -626,7 +648,7 @@ export function ThreadView({
             {showExecutionPlanCapsule && (
               <ExecutionPlanCapsule plan={executionPlan} inline />
             )}
-            {showComposerGitPill && <ComposerGitChangesPill />}
+            {showComposerGitPill && composerGitSlot}
           </div>
         </div>
       )}
@@ -714,6 +736,15 @@ export function ThreadView({
         onOpenFullUsageStats={() =>
           useNavigationStore.getState().openUsageSettings("app-usage")
         }
+        extensionsControl={renderComposerExtensions?.({
+          workspaceId: threadWorkspaceId,
+          worktreePath: threadWorktreePath,
+          providerInstanceId: providerSwitch.draft
+            ? providerSwitch.effectiveInstanceId
+            : (projectedThread.provider.instanceId ??
+              projectedThread.provider.provider),
+          disabled: activity.composerPlusDisabled,
+        })}
       />
     </div>
   );

@@ -3,7 +3,9 @@
  * Kept React-free so workspace grouping, sorting, and option derivation stay directly unit-testable.
  */
 import type { ArchivedThreadSort, Thread, Workspace } from "@pamu/contracts";
-import { extractPathBasename } from "@/features/workspaces";
+import { extractPathBasename } from "@/lib/executionRoot";
+
+export { formatArchiveTimestamp } from "@/lib/format";
 
 export interface ArchiveWorkspaceGroup {
   key: string;
@@ -156,21 +158,4 @@ export function isArchiveGroupExpanded(
   isFiltered: boolean,
 ): boolean {
   return isFiltered || expanded;
-}
-
-// Formats an archive list timestamp for display using Intl.DateTimeFormat with safe fallback.
-export function formatArchiveTimestamp(
-  timestampMs: number,
-  locale: string,
-): string {
-  if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
-    return "—";
-  }
-  return new Intl.DateTimeFormat(locale, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(timestampMs));
 }

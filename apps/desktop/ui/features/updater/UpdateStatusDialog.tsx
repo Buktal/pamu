@@ -34,7 +34,7 @@ import {
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { openBugReport } from "@/features/shell/diagnostics";
+import { openBugReport } from "@/lib/feedbackLinks";
 import { UpdaterErrorBanner } from "./UpdaterErrorBanner";
 import {
   extractUpdateDialogReleaseNotes,

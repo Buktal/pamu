@@ -3,7 +3,12 @@
  * paired with SettingsSidebar on the left.
  */
 
-import type { LanguagePreference, ThemePreference } from "@pamu/contracts";
+import type {
+  DeleteThreadOptions,
+  LanguagePreference,
+  ThemePreference,
+  Thread,
+} from "@pamu/contracts";
 import {
   Check,
   ChevronDown,
@@ -31,12 +36,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  ExternalMcpSection,
-  RulesAndSkillsSection,
-} from "@/features/extensions";
 import { DataStorageSection } from "@/features/storage";
-import { UsageStatsSection } from "@/features/usage";
 import type { TranslationKey } from "@/i18n";
 import { APP_SHORTCUTS, formatShortcutKeys } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
@@ -187,12 +187,32 @@ export function GeneralSettingsSection() {
 export interface SettingsViewProps {
   section?: SettingsSection;
   providersSlot?: ReactNode;
+  extensionsMcpSlot?: ReactNode;
+  extensionsRulesSkillsSlot?: ReactNode;
+  usageSlot?: ReactNode;
+  onRestoreArchivedThread?: (threadId: string) => Promise<unknown>;
+  onDeleteArchivedThread?: (
+    thread: Thread,
+    options?: DeleteThreadOptions,
+  ) => Promise<boolean>;
+  onDeleteArchivedThreads?: (threadIds: string[]) => Promise<boolean>;
+  renderArchivedThreadActions?: (
+    thread: Thread,
+    options: { busy: boolean },
+  ) => ReactNode;
 }
 
 // Right-hand settings canvas rendering the currently selected section and dropdown controls.
 export function SettingsView({
   section: sectionOverride,
   providersSlot,
+  extensionsMcpSlot,
+  extensionsRulesSkillsSlot,
+  usageSlot,
+  onRestoreArchivedThread,
+  onDeleteArchivedThread,
+  onDeleteArchivedThreads,
+  renderArchivedThreadActions,
 }: SettingsViewProps) {
   const { t } = useTranslation();
   const storeSection = useNavigationStore((state) => state.settingsSection);
@@ -290,13 +310,20 @@ export function SettingsView({
           </>
         )}
 
-        {section === "extensions-mcp" && <ExternalMcpSection />}
+        {section === "extensions-mcp" && extensionsMcpSlot}
 
-        {section === "extensions-rules-skills" && <RulesAndSkillsSection />}
+        {section === "extensions-rules-skills" && extensionsRulesSkillsSlot}
 
-        {section === "usage" && <UsageStatsSection />}
+        {section === "usage" && usageSlot}
 
-        {section === "archive" && <ArchiveManagementSection />}
+        {section === "archive" && (
+          <ArchiveManagementSection
+            onRestoreThread={onRestoreArchivedThread}
+            onDeleteThread={onDeleteArchivedThread}
+            onDeleteArchivedThreads={onDeleteArchivedThreads}
+            renderThreadExtraActions={renderArchivedThreadActions}
+          />
+        )}
 
         {section === "data-storage" && <DataStorageSection />}
 

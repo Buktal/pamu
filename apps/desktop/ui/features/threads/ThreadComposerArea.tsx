@@ -18,7 +18,7 @@ import {
   Square,
   X,
 } from "lucide-react";
-import { type RefObject, useMemo, useState } from "react";
+import { type ReactNode, type RefObject, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
@@ -35,13 +35,13 @@ import {
   SwitchStrip,
   type ThreadProviderSwitchBinding,
 } from "@/features/provider-switch";
-import { ThreadExportMenu } from "@/features/threads/ThreadExportMenu";
+import { cn } from "@/lib/utils";
+import type { ThreadActivityState } from "./submission/threadActivityModel";
+import { ThreadExportMenu } from "./ThreadExportMenu";
 import {
   findLatestRecoverableTurnFailure,
   TurnFailureRecoveryBanner,
-} from "@/features/usage";
-import { cn } from "@/lib/utils";
-import type { ThreadActivityState } from "./submission/threadActivityModel";
+} from "./TurnFailureRecoveryBanner";
 
 export interface ThreadComposerAreaProps {
   thread: Thread;
@@ -88,6 +88,7 @@ export interface ThreadComposerAreaProps {
   latestTurn?: Turn | null;
   onRetryTurn?: (turnId: string, prompt: string) => void;
   onOpenFullUsageStats?: () => void;
+  extensionsControl?: ReactNode;
 }
 
 // Renders the active thread's bottom footer in archived, deleted-instance, interactive mode.
@@ -133,6 +134,7 @@ export function ThreadComposerArea({
   latestTurn = null,
   onRetryTurn,
   onOpenFullUsageStats,
+  extensionsControl,
 }: ThreadComposerAreaProps) {
   const { t } = useTranslation();
   const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
@@ -393,6 +395,7 @@ export function ThreadComposerArea({
               onExecutionSettingsChange?.(next)
             }
             onOpenProviderSettings={onOpenProviderSettings}
+            extensionsControl={extensionsControl}
             contextControl={
               onCompact && !pendingSwitchDraft ? (
                 <ContextUsageButton

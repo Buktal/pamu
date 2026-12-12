@@ -34,9 +34,9 @@ import {
   getInstanceExecutablePath,
   pickWorkspaceDirectory,
 } from "@/agent/shell";
-import { buildInstanceProviderSettings } from "@/features/providers";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
+import { buildInstanceProviderSettings } from "@/lib/providerDrivers";
 import { appQueryClient } from "@/lib/queryClient";
 import {
   appToast,

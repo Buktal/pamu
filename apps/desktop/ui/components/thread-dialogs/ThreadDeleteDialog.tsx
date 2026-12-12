@@ -10,6 +10,7 @@ import type {
   ExclusiveWorktreeDeletePreview,
   Thread,
   ThreadDeletePreview,
+  WorktreeRemovalBlocker,
 } from "@pamu/contracts";
 import { AlertTriangle, GitBranch, Info, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
@@ -20,11 +21,22 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
-import { worktreeBlockerTranslationKey } from "@/features/worktrees";
-import { extractErrorMessage } from "@/i18n";
+import { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { providerDisplayLabel } from "@/lib/providerLabel";
 import { cn } from "@/lib/utils";
 import { useModalScope } from "@/state";
+
+const BLOCKER_TRANSLATION_KEYS: Record<
+  WorktreeRemovalBlocker["kind"],
+  TranslationKey
+> = {
+  creating: "worktreeManage.blockers.creating",
+  active_turn: "worktreeManage.blockers.active_turn",
+  queued_turn: "worktreeManage.blockers.queued_turn",
+  pending_interaction: "worktreeManage.blockers.pending_interaction",
+  active_terminal: "worktreeManage.blockers.active_terminal",
+  removing: "worktreeManage.blockers.removing",
+};
 
 export interface ExclusiveWorktreeDeleteState {
   present: boolean;
@@ -199,7 +211,7 @@ function ExclusiveWorktreeNotices({
           <ul className="list-disc space-y-0.5 pl-4">
             {exclusiveWorktree.blockers.map((blocker) => (
               <li key={blocker.kind}>
-                {t(worktreeBlockerTranslationKey(blocker.kind), {
+                {t(BLOCKER_TRANSLATION_KEYS[blocker.kind], {
                   count: blocker.count,
                 })}
               </li>

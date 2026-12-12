@@ -23,7 +23,6 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { writeTerminal } from "@/agent/client";
 import {
   authenticateAcpInstance,
   prepareAcpTerminalAuth,
@@ -33,13 +32,10 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import type { ProviderInstanceState } from "@/features/providers";
-import {
-  type TerminalExecutionRootRef,
-  useTerminalStore,
-} from "@/features/terminal";
 import { extractErrorMessage } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { cn } from "@/lib/utils";
+import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 
 export interface AcpAuthMethodsPanelProps {
   instanceState: ProviderInstanceState;
@@ -152,7 +148,6 @@ function AcpAuthMethodCard({
   onRecheck,
   onAuthenticate,
   onPrepareTerminalAuth,
-  onWriteTerminal,
 }: {
   method: AcpAuthMethodInfo;
   instance: ProviderInstanceConfig;
@@ -163,7 +158,6 @@ function AcpAuthMethodCard({
   onPrepareTerminalAuth: NonNullable<
     AcpAuthMethodsPanelProps["onPrepareTerminalAuth"]
   >;
-  onWriteTerminal: NonNullable<AcpAuthMethodsPanelProps["onWriteTerminal"]>;
 }) {
   const { t } = useTranslation();
   const [copied, copy] = useCopyFeedback();
@@ -204,17 +198,26 @@ function AcpAuthMethodCard({
     setError(null);
     setSuccessMessage(null);
     try {
-      const store = useTerminalStore.getState();
-      const outcome = await runTerminalAuthHandoff({
+      const prepared = await onPrepareTerminalAuth({
         instanceId: instance.id,
         methodId: method.id,
-        terminalRoot,
-        prepareTerminalAuth: onPrepareTerminalAuth,
-        createTerminalTab: (target) => store.createTab(target),
-        openTerminalDrawer: () => store.setDrawerOpen(true),
-        sendTerminalInput: onWriteTerminal,
       });
-      setTerminalState(outcome);
+      if (terminalRoot) {
+        useWorkbenchSyncStore.getState().requestRunInTerminal({
+          root: terminalRoot,
+          title: instance.displayName,
+          command: prepared.displayCommand,
+        });
+        setTerminalState({
+          launched: true,
+          command: prepared,
+        });
+      } else {
+        setTerminalState({
+          launched: false,
+          command: prepared,
+        });
+      }
     } catch (err) {
       setError(
         extractErrorMessage(err) || t("marketplace.acpAuthTerminalFailed"),
@@ -448,7 +451,6 @@ export function AcpAuthMethodsPanel({
   onRecheck,
   onAuthenticate = authenticateAcpInstance,
   onPrepareTerminalAuth = prepareAcpTerminalAuth,
-  onWriteTerminal = writeTerminal,
 }: AcpAuthMethodsPanelProps) {
   const { t } = useTranslation();
   const { instance, readiness } = instanceState;
@@ -538,7 +540,6 @@ export function AcpAuthMethodsPanel({
               onRecheck={onRecheck}
               onAuthenticate={onAuthenticate}
               onPrepareTerminalAuth={onPrepareTerminalAuth}
-              onWriteTerminal={onWriteTerminal}
             />
           ))}
         </div>

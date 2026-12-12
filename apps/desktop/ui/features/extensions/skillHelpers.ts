@@ -1,12 +1,14 @@
 /**
- * Pure filtering, ranking, and diagnostic summary helpers shared by the Settings
- * Rules & Skills view and the composer `$` skill autocomplete popover.
+ * Pure filtering and diagnostic summary helpers for Settings -> Extensions -> Rules & Skills,
+ * re-exporting shared `$` skill ranking/formatting primitives from `@/lib/format`.
  */
 import type {
   ExtensionDiscoveryDiagnostic,
   ProjectRuleEntry,
   SkillEntry,
 } from "@pamu/contracts";
+
+export { formatInsertedSkillToken, rankComposerSkills } from "@/lib/format";
 
 export interface DiagnosticsCounts {
   errors: number;
@@ -54,39 +56,4 @@ export function filterRulesAndSkills(
         skill.sourceLabel.toLowerCase().includes(query),
     ),
   };
-}
-
-// Ranks effective (non-shadowed) skills for the composer `$` popover by prefix then substring match.
-export function rankComposerSkills(
-  skills: readonly SkillEntry[],
-  rawQuery: string,
-): SkillEntry[] {
-  const effective = skills.filter((skill) => !skill.shadowedByWorkspace);
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) {
-    return effective;
-  }
-  const scored: Array<{ skill: SkillEntry; rank: number }> = [];
-  for (const skill of effective) {
-    const nameLower = skill.name.toLowerCase();
-    const descLower = skill.description.toLowerCase();
-    if (nameLower === query) {
-      scored.push({ skill, rank: 0 });
-    } else if (nameLower.startsWith(query)) {
-      scored.push({ skill, rank: 1 });
-    } else if (nameLower.includes(query)) {
-      scored.push({ skill, rank: 2 });
-    } else if (descLower.includes(query)) {
-      scored.push({ skill, rank: 3 });
-    }
-  }
-  scored.sort(
-    (a, b) => a.rank - b.rank || a.skill.name.localeCompare(b.skill.name),
-  );
-  return scored.map((entry) => entry.skill);
-}
-
-// Formats a selected skill name as the plain prompt token inserted by the `$` composer popover.
-export function formatInsertedSkillToken(skillName: string): string {
-  return `$${skillName.trim()}`;
 }

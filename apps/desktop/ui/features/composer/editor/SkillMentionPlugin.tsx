@@ -17,10 +17,7 @@ import { Sparkles } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getWorkspaceExtensions } from "@/agent/extensions";
-import {
-  formatInsertedSkillToken,
-  rankComposerSkills,
-} from "@/features/extensions";
+import { formatInsertedSkillToken, rankComposerSkills } from "@/lib/format";
 import {
   ComposerTokenPopover,
   type ComposerTokenPopoverItem,

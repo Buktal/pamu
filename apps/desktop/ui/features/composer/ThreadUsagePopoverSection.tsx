@@ -2,11 +2,43 @@
  * Thread cumulative usage section and "View full stats" footer embedded inside the
  * Composer context-usage popover.
  */
-import type { ThreadUsageSummary } from "@pamu/contracts";
+import type { CostConfidence, ThreadUsageSummary } from "@pamu/contracts";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { formatCompactTokens, formatPercent, formatUsageUsd } from "./format";
-import { CostConfidenceBadge } from "./UsageBreakdownTables";
+import {
+  confidenceBadgeClass,
+  formatCompactTokens,
+  formatPercent,
+  formatUsageUsd,
+} from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+// Renders the compact three-state cost confidence badge inside the thread usage popover.
+function PopoverCostConfidenceBadge({
+  confidence,
+}: {
+  confidence: CostConfidence;
+}) {
+  const { t } = useTranslation();
+  const label =
+    confidence === "known"
+      ? t("usage.confidenceKnown")
+      : confidence === "estimated"
+        ? t("usage.confidenceEstimated")
+        : t("usage.confidenceUnknown");
+  return (
+    <span
+      data-testid={`cost-confidence-${confidence}`}
+      data-confidence={confidence}
+      className={cn(
+        "inline-flex items-center rounded-md px-1.5 py-0.5 text-ui-xs font-medium",
+        confidenceBadgeClass(confidence),
+      )}
+    >
+      {label}
+    </span>
+  );
+}
 
 export interface ThreadUsagePopoverSectionProps {
   summary: ThreadUsageSummary | null;
@@ -117,7 +149,9 @@ export function ThreadUsagePopoverSection({
               >
                 {costText}
               </span>
-              <CostConfidenceBadge confidence={summary.cost.confidence} />
+              <PopoverCostConfidenceBadge
+                confidence={summary.cost.confidence}
+              />
             </div>
           </div>
         </div>

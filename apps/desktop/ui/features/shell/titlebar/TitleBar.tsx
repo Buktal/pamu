@@ -24,8 +24,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { WindowControls } from "@/components/WindowControls";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
-import { WindowControls } from "@/features/shell/titlebar/WindowControls";
 import { UpdateStatusButton } from "@/features/updater";
 import { TitleBarWorkspaceBadge } from "@/features/worktrees/creation";
 import { normalizeWorktreePath } from "@/lib/executionRoot";

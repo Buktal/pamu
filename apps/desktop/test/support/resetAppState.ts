@@ -20,6 +20,7 @@ import {
   useNavigationStore,
   useSettingsStore,
   useThreadNavigationStore,
+  useWorkbenchSyncStore,
 } from "@/state";
 import { resetTestTransports } from "./transportHarness";
 
@@ -46,6 +47,7 @@ export function resetAppStateForTests(): void {
   useDialogStore.getState().reset();
   useDraftStore.getState().reset();
   useThreadNavigationStore.getState().reset();
+  useWorkbenchSyncStore.getState().reset();
   useFolderTrustStore.getState().reset();
   useExtensionUnreadStore.getState().reset();
 }

@@ -95,6 +95,7 @@ export interface ComposerTrayProps {
   onDismissError?: () => void;
   className?: string;
   toolbarClassName?: string;
+  extensionsControl?: ReactNode;
   contextControl?: ReactNode;
   trailingExtra?: ReactNode;
   submitControl: ReactNode;
@@ -144,6 +145,7 @@ export function ComposerTray({
   onDismissError,
   className,
   toolbarClassName,
+  extensionsControl,
   contextControl,
   trailingExtra,
   submitControl,
@@ -303,6 +305,7 @@ export function ComposerTray({
         onExecutionSettingsChange={onExecutionSettingsChange}
         onOpenProviderSettings={onOpenProviderSettings}
         providerSwitcher={providerSwitcher}
+        extensionsControl={extensionsControl}
         contextControl={contextControl}
         trailingExtra={trailingExtra}
         submitControl={submitControl}

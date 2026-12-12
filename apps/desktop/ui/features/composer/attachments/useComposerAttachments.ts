@@ -6,7 +6,7 @@
 import type { ProviderCapabilities } from "@pamu/contracts";
 import { type RefObject, useCallback, useMemo, useRef, useState } from "react";
 import { pickAttachments } from "@/agent/shell";
-import { getDefaultDriverCapabilities } from "@/features/providers";
+import { getDefaultDriverCapabilities } from "@/lib/providerDrivers";
 import {
   type ComposerDropPayload,
   routeComposerDrop,

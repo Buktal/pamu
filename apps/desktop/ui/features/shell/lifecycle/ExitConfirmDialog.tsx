@@ -7,7 +7,7 @@ import {
   type TaskConfirmationBodyProps,
   TaskConfirmationDialog,
 } from "@/components/task-confirmation";
-import { useLifecycleStore } from "./lifecycleStore";
+import { useLifecycleStore } from "@/state";
 
 export interface ExitConfirmDialogBodyProps {
   exitPrompt: RuntimeExitSummary | null;

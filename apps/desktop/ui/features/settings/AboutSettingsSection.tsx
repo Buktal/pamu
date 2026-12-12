@@ -28,12 +28,7 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  openBugReport,
-  PAMU_PRIVACY_DOC_URL,
-  PAMU_THIRD_PARTY_NOTICES_URL,
-} from "@/features/shell/diagnostics";
-import { VersionCopyButton } from "@/features/shell/titlebar";
+import { VersionCopyButton } from "@/components/VersionCopyButton";
 import {
   type AboutUpdateStatusSummaryModel,
   type AboutUpdateViewModel,
@@ -43,6 +38,11 @@ import {
   UpdaterErrorBanner,
   useUpdaterStore,
 } from "@/features/updater";
+import {
+  openBugReport,
+  PAMU_PRIVACY_DOC_URL,
+  PAMU_THIRD_PARTY_NOTICES_URL,
+} from "@/lib/feedbackLinks";
 import { useSettingsStore } from "@/state";
 
 export interface AboutSettingsSectionViewProps {

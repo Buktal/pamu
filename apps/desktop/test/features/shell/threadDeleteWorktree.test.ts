@@ -21,7 +21,7 @@ import {
   buildDeleteThreadOptions,
   deriveExclusiveWorktreeDeleteState,
   ThreadDeleteDialogBody,
-} from "@/features/shell/sidebar/ThreadDeleteDialog";
+} from "@/components/thread-dialogs/ThreadDeleteDialog";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-preview";
 import { deleteWorkspaceThread } from "@/features/workspaces";
 import i18n from "@/i18n";

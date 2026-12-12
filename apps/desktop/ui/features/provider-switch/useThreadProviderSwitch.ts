@@ -15,7 +15,7 @@ import type {
 import {
   buildInstanceProviderSettings,
   resolveAccentDotClass,
-} from "@/features/providers";
+} from "@/lib/providerDrivers";
 import { useSettingsStore } from "@/state";
 import {
   type PendingProviderSwitchDraft,

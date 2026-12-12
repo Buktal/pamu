@@ -12,20 +12,32 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  ExternalMcpSection,
+  RulesAndSkillsSection,
+} from "@/features/extensions";
 import type { useWorkspaceGitSync } from "@/features/git";
 import { MarketplacePage } from "@/features/marketplace";
 import { OnboardingView } from "@/features/providers";
+import { openNativeSessionImportDialog } from "@/features/session-import";
 import { SettingsView } from "@/features/settings";
 import {
   MAX_TERMINAL_DRAWER_SIZE,
   TerminalDrawer,
   useTerminalStore,
 } from "@/features/terminal";
+import { ThreadExportMenu } from "@/features/threads";
+import { UsageStatsSection } from "@/features/usage";
 import {
   WorkspaceChangesPane,
   WorkspaceFilesPane,
   WorkspaceSidePane,
 } from "@/features/workspace-pane";
+import {
+  deleteArchivedWorkspaceThreads,
+  deleteWorkspaceThread,
+  restoreWorkspaceThread,
+} from "@/features/workspaces";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import {
   type ShellView,
@@ -78,7 +90,31 @@ export function ShellWorkspaceBody({
     activeView === "settings" ? terminalDrawerOpen : showTerminalDrawer;
   const primaryContent =
     activeView === "settings" ? (
-      <SettingsView providersSlot={<MarketplacePage />} />
+      <SettingsView
+        providersSlot={
+          <MarketplacePage
+            onOpenNativeSessionImport={openNativeSessionImportDialog}
+          />
+        }
+        extensionsMcpSlot={<ExternalMcpSection />}
+        extensionsRulesSkillsSlot={<RulesAndSkillsSection />}
+        usageSlot={<UsageStatsSection />}
+        onRestoreArchivedThread={restoreWorkspaceThread}
+        onDeleteArchivedThread={async (thread, options) =>
+          (await deleteWorkspaceThread(thread, { options })) !== null
+        }
+        onDeleteArchivedThreads={async (threadIds) =>
+          (await deleteArchivedWorkspaceThreads(threadIds)) !== null
+        }
+        renderArchivedThreadActions={(thread, { busy }) => (
+          <ThreadExportMenu
+            thread={thread}
+            variant="icon"
+            disabled={busy}
+            testId="archive-row-export"
+          />
+        )}
+      />
     ) : (
       stageContent
     );

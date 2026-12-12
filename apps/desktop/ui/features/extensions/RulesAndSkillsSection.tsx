@@ -42,9 +42,13 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useWorkspacesQuery } from "@/features/workspaces";
 import { cn } from "@/lib/utils";
-import { appToast, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  appToast,
+  useNavigationStore,
+  useSettingsStore,
+  useWorkspacesQuery,
+} from "@/state";
 import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
 import { useWorkspaceExtensions } from "./useWorkspaceExtensions";
 
