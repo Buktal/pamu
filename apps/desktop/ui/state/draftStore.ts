@@ -8,11 +8,61 @@
 import type { WorkspaceReference } from "@pamu/contracts";
 import { create } from "zustand";
 import {
+  deleteComposerDraft,
+  getComposerDraft,
+  upsertComposerDraft,
+} from "@/agent/client";
+import { isDesktopHost } from "@/agent/shell";
+import {
   MAX_CACHED_THREADS,
   upsertLruRecord,
   utf8ByteLength,
 } from "@/lib/utils";
 import { useNavigationStore } from "./navigationStore";
+
+const DRAFT_PERSIST_DEBOUNCE_MS = 400;
+const pendingDraftPersistTimers = new Map<
+  string,
+  ReturnType<typeof setTimeout>
+>();
+const hydratedDraftThreads = new Set<string>();
+
+// Cancels any pending debounced SQLite draft write for `threadId`.
+function cancelPendingDraftPersist(threadId: string): void {
+  const timer = pendingDraftPersistTimers.get(threadId);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    pendingDraftPersistTimers.delete(threadId);
+  }
+}
+
+// Schedules a debounced SQLite upsert or immediate delete for `threadId` when running in the desktop host.
+function scheduleDraftPersistence(
+  threadId: string,
+  text: string,
+  richDraft: ComposerRichDraft | null | undefined,
+): void {
+  if (!isDesktopHost()) return;
+  cancelPendingDraftPersist(threadId);
+  const hasReferences = Boolean(richDraft && richDraft.references.length > 0);
+  if (text.length === 0 && !hasReferences) {
+    void deleteComposerDraft(threadId).catch(() => {});
+    return;
+  }
+  const timer = setTimeout(() => {
+    pendingDraftPersistTimers.delete(threadId);
+    void upsertComposerDraft({
+      threadId,
+      text,
+      richDocJson: richDraft?.editorStateJson ?? null,
+      referencesJson:
+        richDraft && richDraft.references.length > 0
+          ? JSON.stringify(richDraft.references)
+          : null,
+    }).catch(() => {});
+  }, DRAFT_PERSIST_DEBOUNCE_MS);
+  pendingDraftPersistTimers.set(threadId, timer);
+}
 
 export { utf8ByteLength };
 
@@ -67,6 +117,7 @@ export interface DraftStoreState {
     draft: string,
     richDraft?: ComposerRichDraft | null,
   ) => void;
+  hydrateThreadDraft: (threadId: string) => Promise<void>;
   dismissThreadDraftTruncated: (threadId: string) => void;
   setThreadSendError: (threadId: string, error: string | null) => void;
   attachComposerReferenceTarget: () => () => void;
@@ -243,8 +294,11 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
   pendingReferenceInsert: null,
   lastClearedThread: null,
 
-  // Keeps per-thread composer drafts purely in WebView memory (ADR 0003) with 64-thread LRU and 256 KiB cap.
-  setThreadDraft: (threadId, draft, richDraft) =>
+  // Updates in-memory bounded draft (64-thread LRU, 256 KiB cap) and debounces SQLite persistence.
+  setThreadDraft: (threadId, draft, richDraft) => {
+    hydratedDraftThreads.add(threadId);
+    let persistedText = draft;
+    let persistedRich: ComposerRichDraft | null | undefined = richDraft;
     set((state) => {
       const next = upsertBoundedDraft(
         {
@@ -259,13 +313,74 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
         MAX_THREAD_DRAFT_BYTES,
         richDraft,
       );
+      persistedText = next.drafts[threadId] ?? "";
+      persistedRich = next.richDrafts?.[threadId] ?? null;
       return {
         threadDrafts: next.drafts,
         threadRichDrafts: next.richDrafts ?? {},
         threadDraftOrder: next.order,
         threadDraftTruncated: next.truncated,
       };
-    }),
+    });
+    scheduleDraftPersistence(threadId, persistedText, persistedRich);
+  },
+
+  // Hydrates one thread's persisted SQLite draft into memory once if no local edit exists yet.
+  hydrateThreadDraft: async (threadId) => {
+    if (!isDesktopHost() || hydratedDraftThreads.has(threadId)) return;
+    hydratedDraftThreads.add(threadId);
+    const current = useDraftStore.getState();
+    if (
+      threadId in current.threadDrafts ||
+      threadId in current.threadRichDrafts
+    ) {
+      return;
+    }
+    const stored = await getComposerDraft(threadId).catch(() => null);
+    if (!stored) return;
+    const latest = useDraftStore.getState();
+    if (
+      threadId in latest.threadDrafts ||
+      threadId in latest.threadRichDrafts
+    ) {
+      return;
+    }
+    let parsedRefs: WorkspaceReference[] = [];
+    if (stored.referencesJson) {
+      try {
+        const parsed = JSON.parse(stored.referencesJson);
+        if (Array.isArray(parsed)) parsedRefs = parsed as WorkspaceReference[];
+      } catch {
+        parsedRefs = [];
+      }
+    }
+    const richDraft: ComposerRichDraft | null = stored.richDocJson
+      ? { editorStateJson: stored.richDocJson, references: parsedRefs }
+      : null;
+    set((state) => {
+      const next = upsertBoundedDraft(
+        {
+          drafts: state.threadDrafts,
+          richDrafts: state.threadRichDrafts,
+          order: state.threadDraftOrder,
+          truncated: state.threadDraftTruncated,
+        },
+        threadId,
+        stored.text,
+        MAX_THREAD_DRAFTS,
+        MAX_THREAD_DRAFT_BYTES,
+        richDraft,
+      );
+      return {
+        threadDrafts: next.drafts,
+        threadRichDrafts: next.richDrafts ?? {},
+        threadDraftOrder: next.order,
+        threadDraftTruncated: stored.truncated
+          ? { ...next.truncated, [threadId]: true }
+          : next.truncated,
+      };
+    });
+  },
 
   // Dismisses the 256 KiB truncation banner for one thread without modifying its draft text.
   dismissThreadDraftTruncated: (threadId) =>
@@ -346,6 +461,11 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
 
   // Purges ephemeral composer drafts and send errors for one thread and signals subscribed feature stores.
   clearThreadEphemeralState: (threadId) => {
+    cancelPendingDraftPersist(threadId);
+    hydratedDraftThreads.delete(threadId);
+    if (isDesktopHost()) {
+      void deleteComposerDraft(threadId).catch(() => {});
+    }
     set((state) => {
       const nextDraftState = removeBoundedDraft(
         {
@@ -379,7 +499,12 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
   },
 
   // Resets all ephemeral drafts and send errors cleanly (primarily for test isolation).
-  reset: () =>
+  reset: () => {
+    for (const timer of pendingDraftPersistTimers.values()) {
+      clearTimeout(timer);
+    }
+    pendingDraftPersistTimers.clear();
+    hydratedDraftThreads.clear();
     set({
       threadDrafts: {},
       threadRichDrafts: {},
@@ -390,5 +515,6 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
       composerReferenceTargetCount: 0,
       pendingReferenceInsert: null,
       lastClearedThread: null,
-    }),
+    });
+  },
 }));

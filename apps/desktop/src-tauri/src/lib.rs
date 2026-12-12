@@ -171,6 +171,9 @@ pub fn run() {
             commands::runtime::threads::agent_preview_thread_delete,
             commands::runtime::threads::agent_delete_thread,
             commands::runtime::threads::agent_export_thread,
+            commands::runtime::threads::agent_get_composer_draft,
+            commands::runtime::threads::agent_upsert_composer_draft,
+            commands::runtime::threads::agent_delete_composer_draft,
             // Runtime: turns & streaming
             commands::runtime::turns::agent_snapshot,
             commands::runtime::turns::agent_get_thread_history_page,

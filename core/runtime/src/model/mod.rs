@@ -47,6 +47,35 @@ pub use pamu_provider_api::{
 // Contract export file name: UI-facing projection types from this crate export into packages/contracts/runtime.ts.
 pub(crate) const CONTRACTS_FILE: &str = "runtime.ts";
 
+/// Persisted per-thread composer draft snapshot stored in SQLite (`composer_drafts`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct ComposerDraftRecord {
+    pub thread_id: Uuid,
+    pub text: String,
+    pub rich_doc_json: Option<String>,
+    pub references_json: Option<String>,
+    pub truncated: bool,
+    #[ts(type = "number")]
+    pub updated_at: i64,
+}
+
+/// Request payload upserting a per-thread composer draft into SQLite (`composer_drafts`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct UpsertComposerDraftInput {
+    pub thread_id: Uuid,
+    pub text: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub rich_doc_json: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub references_json: Option<String>,
+}
+
 /// Payload sent over `agent_create_thread` to open a new thread in a workspace with optional overrides.
 /// Exported to TypeScript as `CreateThreadInput` to match existing renderer callers.
 #[derive(Clone, Debug, Deserialize, TS)]

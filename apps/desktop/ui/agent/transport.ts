@@ -23,6 +23,7 @@ import type {
   CommitProviderSwitchResult,
   CompactThreadRequest,
   CompactThreadResult,
+  ComposerDraftRecord,
   CreateExternalMcpServerInput,
   CreateManagedWorktreeRequest,
   CreateManagedWorktreeResult,
@@ -123,6 +124,7 @@ import type {
   UiFailure,
   UpdateExternalMcpServerInput,
   UpdateProviderInstanceInput,
+  UpsertComposerDraftInput,
   UsageDashboardQuery,
   UsageDashboardSnapshot,
   UsageResetResult,
@@ -218,6 +220,11 @@ export interface AgentTransport {
   listThreads(): Promise<Thread[]>;
   searchThreads(query: ThreadSearchQuery): Promise<ThreadSearchResponse>;
   createThread(input: CreateThreadInput): Promise<Thread>;
+  getComposerDraft(threadId: string): Promise<ComposerDraftRecord | null>;
+  upsertComposerDraft(
+    input: UpsertComposerDraftInput,
+  ): Promise<ComposerDraftRecord>;
+  deleteComposerDraft(threadId: string): Promise<boolean>;
   renameThread(params: { threadId: string; title: string }): Promise<Thread>;
   setThreadPinned(params: {
     threadId: string;

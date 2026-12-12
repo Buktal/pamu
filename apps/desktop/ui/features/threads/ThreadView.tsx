@@ -158,6 +158,11 @@ export function ThreadView({
     (state) => state.threadSendErrors[thread.id] ?? null,
   );
   const setThreadSendError = useDraftStore((state) => state.setThreadSendError);
+
+  useEffect(() => {
+    void useDraftStore.getState().hydrateThreadDraft(thread.id);
+  }, [thread.id]);
+
   const openProviderSettings = useSettingsStore(
     (state) => state.openProviderSettings,
   );

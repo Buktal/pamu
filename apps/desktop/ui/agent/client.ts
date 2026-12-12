@@ -11,6 +11,7 @@ import type {
   CheckpointRestorePreview,
   CommitProviderSwitchResult,
   CompactThreadResult,
+  ComposerDraftRecord,
   DeleteThreadResult,
   ForkThreadResult,
   HistoryPageDirection,
@@ -89,6 +90,22 @@ export const searchThreads = bindCommand("searchThreads", (query) =>
 
 export const createThread = bindCommand("createThread", (input) =>
   invokeCommand<Thread>("agent_create_thread", { input }),
+);
+
+export const getComposerDraft = bindCommand("getComposerDraft", (threadId) =>
+  invokeCommand<ComposerDraftRecord | null>("agent_get_composer_draft", {
+    threadId,
+  }),
+);
+
+export const upsertComposerDraft = bindCommand("upsertComposerDraft", (input) =>
+  invokeCommand<ComposerDraftRecord>("agent_upsert_composer_draft", { input }),
+);
+
+export const deleteComposerDraft = bindCommand(
+  "deleteComposerDraft",
+  (threadId) =>
+    invokeCommand<boolean>("agent_delete_composer_draft", { threadId }),
 );
 
 export const renameThread = bindCommand("renameThread", (params) =>

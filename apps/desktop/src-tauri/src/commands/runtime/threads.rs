@@ -6,8 +6,9 @@ use pamu_agent_runtime::{
     diagnostics::stage,
     export::{ThreadExportFormat, ThreadExportResult},
     model::{
-        ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview, CreateThread,
-        DeleteThreadResult, PermissionMode, Thread, ThreadDeletePreview,
+        ArchivedThreadsQuery, BatchDeleteThreadsResult, BatchThreadDeletePreview,
+        ComposerDraftRecord, CreateThread, DeleteThreadResult, PermissionMode, Thread,
+        ThreadDeletePreview, UpsertComposerDraftInput,
     },
     worktrees::DeleteThreadOptions,
 };
@@ -25,6 +26,45 @@ pub async fn agent_threads(
     runtime: State<'_, AgentRuntime>,
 ) -> HostResult<Vec<Thread>> {
     runtime.threads().await.map_err(HostCommandError::from)
+}
+
+/// Loads the persisted bounded composer draft for one thread, if present.
+#[tauri::command]
+pub async fn agent_get_composer_draft(
+    _main: MainWindow,
+    runtime: State<'_, AgentRuntime>,
+    thread_id: Uuid,
+) -> HostResult<Option<ComposerDraftRecord>> {
+    runtime
+        .get_composer_draft(thread_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Upserts a bounded composer draft for one thread into SQLite (`composer_drafts`).
+#[tauri::command]
+pub async fn agent_upsert_composer_draft(
+    _main: MainWindow,
+    runtime: State<'_, AgentRuntime>,
+    input: UpsertComposerDraftInput,
+) -> HostResult<ComposerDraftRecord> {
+    runtime
+        .upsert_composer_draft(input)
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Deletes any persisted composer draft for one thread.
+#[tauri::command]
+pub async fn agent_delete_composer_draft(
+    _main: MainWindow,
+    runtime: State<'_, AgentRuntime>,
+    thread_id: Uuid,
+) -> HostResult<bool> {
+    runtime
+        .delete_composer_draft(thread_id)
+        .await
+        .map_err(HostCommandError::from)
 }
 
 /// Searches active (non-archived) threads across titles, prompts, and assistant responses.

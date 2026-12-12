@@ -163,6 +163,11 @@ export type CompactThreadResult = { threadId: string, turnId: string | null, sta
 export type CompactionStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 /**
+ * Persisted per-thread composer draft snapshot stored in SQLite (`composer_drafts`).
+ */
+export type ComposerDraftRecord = { threadId: string, text: string, richDocJson: string | null, referencesJson: string | null, truncated: boolean, updatedAt: number, };
+
+/**
  * Lifecycle status of a cross-provider context handoff snapshot.
  */
 export type ContextHandoffStatus = "pending" | "delivered" | "failed";
@@ -925,6 +930,11 @@ export type TurnKind = "standard" | "compaction" | "imported";
  * Live queue metadata describing a `Queued` turn waiting on a workspace write lease.
  */
 export type TurnQueueSummary = { position: number, holderThreadId: string, holderThreadTitle: string | null, };
+
+/**
+ * Request payload upserting a per-thread composer draft into SQLite (`composer_drafts`).
+ */
+export type UpsertComposerDraftInput = { threadId: string, text: string, richDocJson?: string | null, referencesJson?: string | null, };
 
 /**
  * Three-state cost summary accumulating exact integer nanodollars and keeping known,
