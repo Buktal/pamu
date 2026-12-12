@@ -20,6 +20,9 @@ export type ShortcutLabelKey =
   | "settings.shortcutOpenModelPicker"
   | "settings.shortcutCycleReasoningEffort"
   | "settings.shortcutCyclePermissionMode"
+  | "settings.shortcutZoomIn"
+  | "settings.shortcutZoomOut"
+  | "settings.shortcutZoomReset"
   | "settings.shortcutOpenSettings"
   | "settings.shortcutQuitApp"
   | "settings.shortcutCloseView";
@@ -34,6 +37,9 @@ export type ShortcutId =
   | "open-model-picker"
   | "cycle-reasoning-effort"
   | "cycle-permission-mode"
+  | "zoom-in"
+  | "zoom-out"
+  | "zoom-reset"
   | "open-settings"
   | "quit-app"
   | "close-view";
@@ -166,6 +172,30 @@ export const APP_SHORTCUTS: readonly ShortcutSpec[] = [
     scope: "composer",
   },
   {
+    id: "zoom-in",
+    labelKey: "settings.shortcutZoomIn",
+    key: "=",
+    requiresMod: true,
+    scope: "global",
+    bubbleFromTerminal: true,
+  },
+  {
+    id: "zoom-out",
+    labelKey: "settings.shortcutZoomOut",
+    key: "-",
+    requiresMod: true,
+    scope: "global",
+    bubbleFromTerminal: true,
+  },
+  {
+    id: "zoom-reset",
+    labelKey: "settings.shortcutZoomReset",
+    key: "0",
+    requiresMod: true,
+    scope: "global",
+    bubbleFromTerminal: true,
+  },
+  {
     id: "open-settings",
     labelKey: "settings.shortcutOpenSettings",
     key: ",",
@@ -265,6 +295,13 @@ export function matchAppShortcut(
 
   for (const spec of APP_SHORTCUTS) {
     if (spec.requiresMod !== modPressed) continue;
+    // Allow Shift+`=` (`+`) to match `zoom-in` on layouts where `+` requires Shift.
+    if (
+      spec.id === "zoom-in" &&
+      (normalizedKey === "=" || normalizedKey === "+")
+    ) {
+      return spec.id;
+    }
     if (Boolean(spec.requiresShift) !== event.shiftKey) continue;
     if (normalizedKey === spec.key) return spec.id;
   }

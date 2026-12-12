@@ -4,16 +4,20 @@
  * and Provider instance CRUD actions. Surfaces errors via `appToast`.
  */
 
-import type {
-  CreateProviderInstanceInput,
-  DesktopSettings,
-  DesktopSettingsPatch,
-  HostInfo,
-  LanguagePreference,
-  PermissionMode,
-  ProviderInstanceConfig,
-  ThemePreference,
-  UpdateProviderInstanceInput,
+import {
+  type CreateProviderInstanceInput,
+  DEFAULT_UI_ZOOM_PERCENT,
+  type DesktopSettings,
+  type DesktopSettingsPatch,
+  type HostInfo,
+  type LanguagePreference,
+  MAX_UI_ZOOM_PERCENT,
+  MIN_UI_ZOOM_PERCENT,
+  type OutboundProxySettings,
+  type PermissionMode,
+  type ProviderInstanceConfig,
+  type ThemePreference,
+  type UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { create } from "zustand";
 import {
@@ -45,6 +49,13 @@ export interface SettingsStoreState {
     worktreesDirectory: string | null,
   ) => Promise<boolean>;
   setAutoCheckUpdates: (autoCheckUpdates: boolean) => Promise<boolean>;
+  setCloseToTray: (closeToTray: boolean) => Promise<boolean>;
+  setUiZoomPercent: (uiZoomPercent: number) => Promise<boolean>;
+  adjustUiZoom: (deltaPercent: number) => Promise<boolean>;
+  resetUiZoom: () => Promise<boolean>;
+  setPreferredExternalEditor: (editor: string | null) => Promise<boolean>;
+  setOutboundProxy: (outboundProxy: OutboundProxySettings) => Promise<boolean>;
+  setDisabledUserSkills: (disabledUserSkills: string[]) => Promise<boolean>;
   setProviderExecutablePath: (
     provider: string,
     executablePath: string | null,
@@ -176,6 +187,52 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   // Persists the startup auto-check updates preference with rollback on host failure.
   setAutoCheckUpdates: async (autoCheckUpdates) =>
     commitSettingsPatch(get, set, { autoCheckUpdates }),
+
+  // Persists whether closing the window hides to the system tray on Windows/Linux.
+  setCloseToTray: async (closeToTray) =>
+    commitSettingsPatch(get, set, { closeToTray }),
+
+  // Persists a clamped WebView zoom percentage (80–150) and updates native zoom immediately.
+  setUiZoomPercent: async (uiZoomPercent) => {
+    const clamped = Math.min(
+      MAX_UI_ZOOM_PERCENT,
+      Math.max(MIN_UI_ZOOM_PERCENT, Math.round(uiZoomPercent)),
+    );
+    return commitSettingsPatch(get, set, { uiZoomPercent: clamped });
+  },
+
+  // Steps UI zoom by deltaPercent (e.g. +10 or -10) clamped to [80, 150].
+  adjustUiZoom: async (deltaPercent) => {
+    const next = Math.min(
+      MAX_UI_ZOOM_PERCENT,
+      Math.max(
+        MIN_UI_ZOOM_PERCENT,
+        Math.round(get().settings.uiZoomPercent + deltaPercent),
+      ),
+    );
+    if (next === get().settings.uiZoomPercent) return true;
+    return commitSettingsPatch(get, set, { uiZoomPercent: next });
+  },
+
+  // Resets UI zoom back to 100%.
+  resetUiZoom: async () => {
+    if (get().settings.uiZoomPercent === DEFAULT_UI_ZOOM_PERCENT) return true;
+    return commitSettingsPatch(get, set, {
+      uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
+    });
+  },
+
+  // Persists or clears the preferred external editor command/path.
+  setPreferredExternalEditor: async (preferredExternalEditor) =>
+    commitSettingsPatch(get, set, { preferredExternalEditor }),
+
+  // Persists the global outbound HTTP/HTTPS/SOCKS5 proxy policy.
+  setOutboundProxy: async (outboundProxy) =>
+    commitSettingsPatch(get, set, { outboundProxy }),
+
+  // Persists the sorted list of disabled user-global skill names.
+  setDisabledUserSkills: async (disabledUserSkills) =>
+    commitSettingsPatch(get, set, { disabledUserSkills }),
 
   // Persists or resets a custom CLI executable path override for a single provider.
   setProviderExecutablePath: async (provider, executablePath) =>

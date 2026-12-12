@@ -3,27 +3,35 @@
  * paired with SettingsSidebar on the left.
  */
 
-import type {
-  DeleteThreadOptions,
-  LanguagePreference,
-  ThemePreference,
-  Thread,
+import {
+  DEFAULT_UI_ZOOM_PERCENT,
+  type DeleteThreadOptions,
+  type LanguagePreference,
+  MAX_UI_ZOOM_PERCENT,
+  MIN_UI_ZOOM_PERCENT,
+  type ThemePreference,
+  type Thread,
 } from "@pamu/contracts";
 import {
   Check,
   ChevronDown,
   FileArchive,
+  Minus,
   Monitor,
   Moon,
+  Plus,
+  RotateCcw,
+  Save,
   Sun,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import {
   FieldContent,
   FormField,
   FormFieldDescription,
+  FormFieldLabel,
   FormFieldTitle,
   ShortcutKbd,
 } from "@/components/FormField";
@@ -31,11 +39,13 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { ToggleSwitch } from "@/components/ToggleSwitch";
 import {
   DropdownMenu,
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { DataStorageSection } from "@/features/settings/storage";
 import type { TranslationKey } from "@/i18n";
 import { APP_SHORTCUTS, formatShortcutKeys } from "@/lib/shortcuts";
@@ -48,6 +58,7 @@ import {
 } from "@/state";
 import { AboutSettingsSection } from "./AboutSettingsSection";
 import { ArchiveManagementSection } from "./ArchiveManagementSection";
+import { OutboundProxySettingRow } from "./OutboundProxySettingRow";
 import { TerminalShellSettingRow } from "./TerminalShellSettingRow";
 import { WorktreesDirectorySettingRow } from "./WorktreesDirectorySettingRow";
 
@@ -140,11 +151,100 @@ function SettingsSelectDropdown<T extends string>({
   );
 }
 
-// Renders the General settings section (interface language and default terminal shell).
+// Compact row for configuring the preferred external IDE/editor command or executable path.
+function ExternalEditorSettingRow() {
+  const { t } = useTranslation();
+  const savedEditor = useSettingsStore(
+    (state) => state.settings.preferredExternalEditor,
+  );
+  const setPreferredExternalEditor = useSettingsStore(
+    (state) => state.setPreferredExternalEditor,
+  );
+  const [draft, setDraft] = useState(savedEditor ?? "");
+  const [savedNotice, setSavedNotice] = useState(false);
+  const inputId = useId();
+
+  useEffect(() => {
+    setDraft(savedEditor ?? "");
+  }, [savedEditor]);
+
+  const handleSave = async () => {
+    const ok = await setPreferredExternalEditor(draft.trim() || null);
+    if (ok) setSavedNotice(true);
+  };
+
+  return (
+    <FormField
+      orientation="vertical"
+      data-testid="external-editor-setting-row"
+      className="gap-2.5 px-5 py-4"
+    >
+      <FieldContent>
+        <FormFieldLabel htmlFor={inputId}>
+          {t("settings.general.externalEditor.label")}
+        </FormFieldLabel>
+        <FormFieldDescription>
+          {t("settings.general.externalEditor.description")}
+        </FormFieldDescription>
+      </FieldContent>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          id={inputId}
+          data-testid="external-editor-input"
+          value={draft}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            setSavedNotice(false);
+          }}
+          placeholder={t("settings.general.externalEditor.placeholder")}
+          className="h-8 min-w-0 flex-1 bg-input font-mono text-ui-control"
+        />
+        <Button
+          type="button"
+          size="sm"
+          data-testid="external-editor-save-button"
+          onClick={() => void handleSave()}
+        >
+          <Save data-icon="inline-start" />
+          {t("settings.general.externalEditor.saveAction")}
+        </Button>
+        {savedEditor && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setDraft("");
+              setSavedNotice(false);
+              void setPreferredExternalEditor(null);
+            }}
+          >
+            {t("settings.general.externalEditor.clearAction")}
+          </Button>
+        )}
+      </div>
+
+      {savedNotice && (
+        <p
+          role="status"
+          className="inline-flex items-center gap-1.5 text-ui-xs text-success"
+        >
+          <Check className="size-3.5 shrink-0" />
+          <span>{t("settings.general.externalEditor.savedNotice")}</span>
+        </p>
+      )}
+    </FormField>
+  );
+}
+
+// Renders the General settings section (language, proxy, external editor, tray, terminal shell, worktrees).
 export function GeneralSettingsSection() {
   const { t } = useTranslation();
   const settings = useSettingsStore((state) => state.settings);
+  const hostInfo = useSettingsStore((state) => state.hostInfo);
   const setLanguage = useSettingsStore((state) => state.setLanguage);
+  const setCloseToTray = useSettingsStore((state) => state.setCloseToTray);
 
   return (
     <>
@@ -177,6 +277,32 @@ export function GeneralSettingsSection() {
           />
         </FormField>
 
+        {hostInfo.platform !== "macos" && (
+          <FormField
+            orientation="horizontal"
+            data-testid="close-to-tray-setting-row"
+            className="flex-wrap items-center justify-between gap-4 px-5 py-4 has-[>[data-slot=field-content]]:items-center"
+          >
+            <FieldContent>
+              <FormFieldTitle>
+                {t("settings.general.closeToTray.label")}
+              </FormFieldTitle>
+              <FormFieldDescription>
+                {t("settings.general.closeToTray.description")}
+              </FormFieldDescription>
+            </FieldContent>
+
+            <ToggleSwitch
+              checked={settings.closeToTray}
+              onCheckedChange={(checked) => void setCloseToTray(checked)}
+              ariaLabel={t("settings.general.closeToTray.label")}
+              testId="close-to-tray-toggle"
+            />
+          </FormField>
+        )}
+
+        <OutboundProxySettingRow />
+        <ExternalEditorSettingRow />
         <TerminalShellSettingRow />
         <WorktreesDirectorySettingRow />
       </div>
@@ -220,6 +346,8 @@ export function SettingsView({
   const settings = useSettingsStore((state) => state.settings);
   const hostInfo = useSettingsStore((state) => state.hostInfo);
   const setTheme = useSettingsStore((state) => state.setTheme);
+  const adjustUiZoom = useSettingsStore((state) => state.adjustUiZoom);
+  const resetUiZoom = useSettingsStore((state) => state.resetUiZoom);
   const setDiagnosticBundleOpen = useDialogStore(
     (state) => state.setDiagnosticBundleOpen,
   );
@@ -274,6 +402,62 @@ export function SettingsView({
                   options={THEME_OPTIONS}
                   onSelect={(next) => void setTheme(next)}
                 />
+              </FormField>
+
+              <FormField
+                orientation="horizontal"
+                data-testid="ui-zoom-setting-row"
+                className="flex-wrap items-center justify-between gap-4 px-5 py-4 has-[>[data-slot=field-content]]:items-center"
+              >
+                <FieldContent>
+                  <FormFieldTitle>{t("settings.uiZoomLabel")}</FormFieldTitle>
+                  <FormFieldDescription>
+                    {t("settings.uiZoomHint")}
+                  </FormFieldDescription>
+                </FieldContent>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={t("settings.uiZoomDecreaseAria")}
+                    data-testid="ui-zoom-decrease-button"
+                    disabled={settings.uiZoomPercent <= MIN_UI_ZOOM_PERCENT}
+                    onClick={() => void adjustUiZoom(-10)}
+                  >
+                    <Minus />
+                  </Button>
+                  <span
+                    data-testid="ui-zoom-value"
+                    className="min-w-14 text-center font-mono text-ui-control tabular-nums text-foreground"
+                  >
+                    {settings.uiZoomPercent}%
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={t("settings.uiZoomIncreaseAria")}
+                    data-testid="ui-zoom-increase-button"
+                    disabled={settings.uiZoomPercent >= MAX_UI_ZOOM_PERCENT}
+                    onClick={() => void adjustUiZoom(10)}
+                  >
+                    <Plus />
+                  </Button>
+                  {settings.uiZoomPercent !== DEFAULT_UI_ZOOM_PERCENT && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      data-testid="ui-zoom-reset-button"
+                      onClick={() => void resetUiZoom()}
+                    >
+                      <RotateCcw data-icon="inline-start" />
+                      {t("settings.uiZoomReset")}
+                    </Button>
+                  )}
+                </div>
               </FormField>
             </div>
           </>

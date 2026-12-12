@@ -3,14 +3,14 @@
  * Scans all 5 built-in providers (Claude Code, Codex, Antigravity, OpenCode, Pi),
  * supports one-click in-app installation or Settings configuration, and unlocks the workbench once any is ready.
  */
-import { ArrowRight, Settings } from "lucide-react";
+import { ArrowRight, Globe, Settings } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BrandWatermark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
-import { useSettingsStore } from "@/state";
+import { useNavigationStore, useSettingsStore } from "@/state";
 import { resolveAccentDotClass } from "./providerDrivers";
 import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";
 import { readinessBadgeSpec } from "./status/providerReadiness";
@@ -147,7 +147,22 @@ export function OnboardingView() {
               onOpenDocs={() => void openDocs(selectedEntry.instance.driver)}
             />
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-testid="onboarding-open-proxy-settings-button"
+                onClick={() => {
+                  const nav = useNavigationStore.getState();
+                  nav.setSettingsSection("general");
+                  nav.setActiveView("settings");
+                }}
+              >
+                <Globe data-icon="inline-start" />
+                {t("onboarding.configureProxy")}
+              </Button>
+
               <Button
                 type="button"
                 variant="outline"

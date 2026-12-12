@@ -1,0 +1,118 @@
+/**
+ * Unit tests for W5.1 desktop P0 settings extensions:
+ * outbound proxy URL validation, UI zoom shortcut matching & terminal bubbling,
+ * optimistic settings patching, and Settings SSR smoke rendering.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import {
+  applySettingsPatch,
+  DEFAULT_DESKTOP_SETTINGS,
+} from "@/agent/desktopSettingsModel";
+import { isValidCustomProxyUrl } from "@/features/settings/OutboundProxySettingRow";
+import {
+  GeneralSettingsSection,
+  SettingsView,
+} from "@/features/settings/SettingsView";
+import i18n from "@/i18n";
+import { getTerminalBubbledShortcuts, matchAppShortcut } from "@/lib/shortcuts";
+
+function makeKeyEvent(init: {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  shiftKey?: boolean;
+}): KeyboardEvent {
+  return {
+    key: init.key,
+    ctrlKey: Boolean(init.ctrlKey),
+    metaKey: Boolean(init.metaKey),
+    shiftKey: Boolean(init.shiftKey),
+    altKey: false,
+    isComposing: false,
+    keyCode: 0,
+  } as KeyboardEvent;
+}
+
+describe("W5.1 desktop P0 settings extensions", () => {
+  test("validates custom outbound proxy URL schemes and rejects invalid inputs", () => {
+    expect(isValidCustomProxyUrl("http://127.0.0.1:7890")).toBe(true);
+    expect(isValidCustomProxyUrl("https://proxy.example.com:8443")).toBe(true);
+    expect(isValidCustomProxyUrl("socks5://127.0.0.1:1080")).toBe(true);
+    expect(isValidCustomProxyUrl("socks5h://127.0.0.1:1080")).toBe(true);
+
+    expect(isValidCustomProxyUrl("")).toBe(false);
+    expect(isValidCustomProxyUrl("ftp://127.0.0.1:21")).toBe(false);
+    expect(isValidCustomProxyUrl("http://127.0.0.1:7890\nX-Inject: 1")).toBe(
+      false,
+    );
+    expect(isValidCustomProxyUrl("not-a-url")).toBe(false);
+  });
+
+  test("matches Mod+=, Mod++, Mod+-, and Mod+0 zoom shortcuts and bubbles them from terminal", () => {
+    expect(
+      matchAppShortcut(makeKeyEvent({ key: "=", ctrlKey: true }), "windows"),
+    ).toBe("zoom-in");
+    expect(
+      matchAppShortcut(
+        makeKeyEvent({ key: "+", ctrlKey: true, shiftKey: true }),
+        "windows",
+      ),
+    ).toBe("zoom-in");
+    expect(
+      matchAppShortcut(makeKeyEvent({ key: "-", metaKey: true }), "macos"),
+    ).toBe("zoom-out");
+    expect(
+      matchAppShortcut(makeKeyEvent({ key: "0", metaKey: true }), "macos"),
+    ).toBe("zoom-reset");
+
+    const bubbled = getTerminalBubbledShortcuts();
+    expect(bubbled.has("zoom-in")).toBe(true);
+    expect(bubbled.has("zoom-out")).toBe(true);
+    expect(bubbled.has("zoom-reset")).toBe(true);
+  });
+
+  test("optimistically patches proxy, zoom, tray, editor, and deduplicated disabled skills", () => {
+    const updated = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
+      closeToTray: true,
+      uiZoomPercent: 120,
+      preferredExternalEditor: ' "code" ',
+      outboundProxy: {
+        mode: "custom",
+        customUrl: " http://127.0.0.1:7890 ",
+        noProxy: " localhost,127.0.0.1 ",
+      },
+      disabledUserSkills: ["zeta", " alpha ", "zeta", ""],
+    });
+    expect(updated.closeToTray).toBe(true);
+    expect(updated.uiZoomPercent).toBe(120);
+    expect(updated.preferredExternalEditor).toBe("code");
+    expect(updated.outboundProxy).toEqual({
+      mode: "custom",
+      customUrl: "http://127.0.0.1:7890",
+      noProxy: "localhost,127.0.0.1",
+    });
+    expect(updated.disabledUserSkills).toEqual(["alpha", "zeta"]);
+  });
+
+  test("renders General and Appearance P0 settings controls cleanly", () => {
+    const generalHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <GeneralSettingsSection />
+      </I18nextProvider>,
+    );
+    expect(generalHtml).toContain("outbound-proxy-setting-row");
+    expect(generalHtml).toContain("external-editor-setting-row");
+    expect(generalHtml).toContain("close-to-tray-setting-row");
+
+    const appearanceHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SettingsView section="appearance" />
+      </I18nextProvider>,
+    );
+    expect(appearanceHtml).toContain("ui-zoom-setting-row");
+    expect(appearanceHtml).toContain("100%");
+  });
+});

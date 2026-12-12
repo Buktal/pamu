@@ -67,6 +67,15 @@ export function registerGlobalShellShortcuts(
     registry.register("open-settings", () => {
       useNavigationStore.getState().setActiveView("settings");
     }),
+    registry.register("zoom-in", () => {
+      void useSettingsStore.getState().adjustUiZoom(10);
+    }),
+    registry.register("zoom-out", () => {
+      void useSettingsStore.getState().adjustUiZoom(-10);
+    }),
+    registry.register("zoom-reset", () => {
+      void useSettingsStore.getState().resetUiZoom();
+    }),
     registry.register("quit-app", () => {
       void requestExit();
     }),

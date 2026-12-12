@@ -77,6 +77,36 @@ export const settingsLocale = defineLocaleBundle({
           errorSaveFailed:
             "保存受管 Worktree 目录失败，请确认路径有效且未指向系统根目录后重试。",
         },
+        outboundProxy: {
+          label: "全局网络代理",
+          description:
+            "统一管理宿主 HTTP 请求、自动更新器及所有 Provider / Git 子进程的出站代理策略。",
+          modeSystem: "跟随系统代理",
+          modeDirect: "直连（禁用代理）",
+          modeCustom: "自定义代理",
+          urlLabel: "代理地址",
+          urlPlaceholder: "http://127.0.0.1:7890 或 socks5://127.0.0.1:1080",
+          noProxyLabel: "不走代理的地址（NO_PROXY，可选）",
+          noProxyPlaceholder: "localhost,127.0.0.1,::1",
+          saveAction: "保存代理设置",
+          savedNotice: "已保存并实时生效。",
+          errorInvalidUrl:
+            "自定义代理地址必须以 http://、https://、socks5:// 或 socks5h:// 开头并包含有效主机名。",
+        },
+        externalEditor: {
+          label: "首选外部编辑器",
+          description:
+            "一键在外部 IDE 或编辑器中打开工作区目录或代码文件（例如 code、cursor、zed 或可执行文件完整路径）。留空将自动探测。",
+          placeholder: "例如 code、cursor、zed 或编辑器完整路径",
+          saveAction: "保存",
+          clearAction: "清空",
+          savedNotice: "已保存首选外部编辑器。",
+        },
+        closeToTray: {
+          label: "关闭窗口时最小化到系统托盘",
+          description:
+            "点击主窗口关闭按钮时隐藏至后台托盘继续运行活跃会话；从托盘菜单或 Ctrl+Q 可彻底退出。",
+        },
       },
       languageLabel: "界面语言",
       languageHint: "跟随系统或手动固定为简体中文 / English。",
@@ -85,12 +115,17 @@ export const settingsLocale = defineLocaleBundle({
       languageEn: "English",
       appearanceTitle: "外观",
       appearanceDescription:
-        "切换浅色、深色或跟随系统，重启后在窗口首帧前恢复。",
+        "切换浅色、深色或跟随系统，并调整界面整体缩放比例。",
       themeLabel: "主题模式",
       themeHint: "采用中性舒适灰黑与纯净浅色，适合长时间阅读与编码。",
       themeSystem: "跟随系统",
       themeLight: "浅色",
       themeDark: "深色",
+      uiZoomLabel: "界面缩放",
+      uiZoomHint: "按 80%–150% 缩放整个应用界面，也可随时使用快捷缩放键调整。",
+      uiZoomReset: "重置 100%",
+      uiZoomDecreaseAria: "缩小界面",
+      uiZoomIncreaseAria: "放大界面",
       shortcutsTitle: "键盘快捷键",
       shortcutsDescription:
         "输入法组合态下自动让位给选词，避免误触应用快捷键。",
@@ -103,6 +138,9 @@ export const settingsLocale = defineLocaleBundle({
       shortcutOpenModelPicker: "打开模型与思考强度选择器",
       shortcutCycleReasoningEffort: "循环切换思考强度",
       shortcutCyclePermissionMode: "切换当前会话权限模式",
+      shortcutZoomIn: "放大界面缩放",
+      shortcutZoomOut: "缩小界面缩放",
+      shortcutZoomReset: "重置界面缩放为 100%",
       shortcutOpenSettings: "打开全局设置",
       shortcutQuitApp: "退出 Pamu",
       shortcutCloseView: "返回工作区",
@@ -252,6 +290,36 @@ export const settingsLocale = defineLocaleBundle({
           errorSaveFailed:
             "Failed to save managed worktree directory; check that the path is valid and not a filesystem root.",
         },
+        outboundProxy: {
+          label: "Global outbound proxy",
+          description:
+            "Controls outbound proxy routing for host HTTP requests, the updater, and all Provider / Git subprocesses.",
+          modeSystem: "Follow system proxy",
+          modeDirect: "Direct (disable proxy)",
+          modeCustom: "Custom proxy",
+          urlLabel: "Proxy URL",
+          urlPlaceholder: "http://127.0.0.1:7890 or socks5://127.0.0.1:1080",
+          noProxyLabel: "Bypass list (NO_PROXY, optional)",
+          noProxyPlaceholder: "localhost,127.0.0.1,::1",
+          saveAction: "Save proxy",
+          savedNotice: "Saved and applied immediately.",
+          errorInvalidUrl:
+            "Custom proxy URL must use http://, https://, socks5://, or socks5h:// with a valid host.",
+        },
+        externalEditor: {
+          label: "Preferred external editor",
+          description:
+            "Used when opening a workspace folder or file in an external IDE (e.g. code, cursor, zed, or a full executable path). Leave blank to auto-detect.",
+          placeholder: "e.g. code, cursor, zed, or full path",
+          saveAction: "Save",
+          clearAction: "Clear",
+          savedNotice: "Preferred external editor saved.",
+        },
+        closeToTray: {
+          label: "Minimize to system tray on close",
+          description:
+            "Hide the main window to the system tray when closing so active turns keep running; quit from the tray menu or Ctrl+Q.",
+        },
       },
       languageLabel: "Interface language",
       languageHint: "Follow OS locale or pin Simplified Chinese / English.",
@@ -260,13 +328,19 @@ export const settingsLocale = defineLocaleBundle({
       languageEn: "English",
       appearanceTitle: "Appearance",
       appearanceDescription:
-        "Switch light, dark, or system mode; restored before first paint on launch.",
+        "Switch light, dark, or system mode and adjust overall interface zoom.",
       themeLabel: "Theme mode",
       themeHint:
         "Comfortable matte neutral charcoal and crisp light surfaces for long sessions.",
       themeSystem: "System",
       themeLight: "Light",
       themeDark: "Dark",
+      uiZoomLabel: "Interface zoom",
+      uiZoomHint:
+        "Scale the entire interface between 80% and 150%, or use zoom shortcuts anytime.",
+      uiZoomReset: "Reset 100%",
+      uiZoomDecreaseAria: "Zoom out",
+      uiZoomIncreaseAria: "Zoom in",
       shortcutsTitle: "Keyboard shortcuts",
       shortcutsDescription:
         "Yields to active IME composition so CJK input is never interrupted.",
@@ -279,6 +353,9 @@ export const settingsLocale = defineLocaleBundle({
       shortcutOpenModelPicker: "Open model & reasoning picker",
       shortcutCycleReasoningEffort: "Cycle reasoning effort",
       shortcutCyclePermissionMode: "Cycle session permission mode",
+      shortcutZoomIn: "Zoom in",
+      shortcutZoomOut: "Zoom out",
+      shortcutZoomReset: "Reset zoom to 100%",
       shortcutOpenSettings: "Open settings",
       shortcutQuitApp: "Quit Pamu",
       shortcutCloseView: "Return to workspace",

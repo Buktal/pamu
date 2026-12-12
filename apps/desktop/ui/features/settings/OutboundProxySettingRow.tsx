@@ -1,0 +1,216 @@
+/**
+ * Renders the Global Outbound Proxy setting row inside Settings -> General.
+ * Supports system proxy, direct (no proxy), and custom HTTP/HTTPS/SOCKS5 proxy URL + NO_PROXY list.
+ */
+
+import type { OutboundProxyMode } from "@pamu/contracts";
+import { AlertTriangle, Check, Save } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import {
+  FieldContent,
+  FormField,
+  FormFieldDescription,
+  FormFieldLabel,
+} from "@/components/FormField";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { StatusAlert } from "@/components/StatusAlert";
+import { Input } from "@/components/ui/input";
+import { useSettingsStore } from "@/state";
+
+const ALLOWED_PROXY_SCHEMES = ["http:", "https:", "socks5:", "socks5h:"];
+
+// Validates a custom outbound proxy URL at the UI boundary mirroring Rust OutboundProxySettings.
+export function isValidCustomProxyUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      ALLOWED_PROXY_SCHEMES.includes(parsed.protocol) &&
+      Boolean(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Settings row allowing immediate outbound proxy policy selection and custom proxy URL persistence.
+export function OutboundProxySettingRow() {
+  const { t } = useTranslation();
+  const proxy = useSettingsStore((state) => state.settings.outboundProxy);
+  const setOutboundProxy = useSettingsStore((state) => state.setOutboundProxy);
+
+  const [mode, setMode] = useState<OutboundProxyMode>(proxy.mode);
+  const [customUrl, setCustomUrl] = useState(proxy.customUrl ?? "");
+  const [noProxy, setNoProxy] = useState(proxy.noProxy ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const urlInputId = useId();
+  const noProxyInputId = useId();
+
+  useEffect(() => {
+    setMode(proxy.mode);
+    setCustomUrl(proxy.customUrl ?? "");
+    setNoProxy(proxy.noProxy ?? "");
+  }, [proxy.mode, proxy.customUrl, proxy.noProxy]);
+
+  const handleModeChange = async (nextMode: OutboundProxyMode) => {
+    setMode(nextMode);
+    setError(null);
+    setSavedNotice(false);
+    if (nextMode !== "custom") {
+      setSaving(true);
+      const ok = await setOutboundProxy({
+        mode: nextMode,
+        customUrl: customUrl.trim() || null,
+        noProxy: noProxy.trim() || null,
+      });
+      setSaving(false);
+      if (ok) setSavedNotice(true);
+    }
+  };
+
+  const handleSaveCustom = async () => {
+    setError(null);
+    setSavedNotice(false);
+    if (mode === "custom" && !isValidCustomProxyUrl(customUrl)) {
+      setError(t("settings.general.outboundProxy.errorInvalidUrl"));
+      return;
+    }
+    setSaving(true);
+    const ok = await setOutboundProxy({
+      mode,
+      customUrl: customUrl.trim() || null,
+      noProxy: noProxy.trim() || null,
+    });
+    setSaving(false);
+    if (ok) setSavedNotice(true);
+  };
+
+  const modeOptions = [
+    {
+      value: "system" as const,
+      label: t("settings.general.outboundProxy.modeSystem"),
+    },
+    {
+      value: "direct" as const,
+      label: t("settings.general.outboundProxy.modeDirect"),
+    },
+    {
+      value: "custom" as const,
+      label: t("settings.general.outboundProxy.modeCustom"),
+    },
+  ];
+
+  return (
+    <FormField
+      orientation="vertical"
+      data-testid="outbound-proxy-setting-row"
+      className="gap-3 px-5 py-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <FieldContent>
+          <FormFieldLabel htmlFor={urlInputId}>
+            {t("settings.general.outboundProxy.label")}
+          </FormFieldLabel>
+          <FormFieldDescription>
+            {t("settings.general.outboundProxy.description")}
+          </FormFieldDescription>
+        </FieldContent>
+
+        <SegmentedControl
+          value={mode}
+          onValueChange={(next) => void handleModeChange(next)}
+          options={modeOptions}
+          ariaLabel={t("settings.general.outboundProxy.label")}
+        />
+      </div>
+
+      {mode === "custom" && (
+        <div className="flex flex-col gap-2.5 pt-1">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor={urlInputId}
+                className="text-ui-xs font-medium text-muted-foreground"
+              >
+                {t("settings.general.outboundProxy.urlLabel")}
+              </label>
+              <Input
+                id={urlInputId}
+                data-testid="outbound-proxy-url-input"
+                value={customUrl}
+                onChange={(event) => {
+                  setCustomUrl(event.target.value);
+                  setError(null);
+                  setSavedNotice(false);
+                }}
+                placeholder={t("settings.general.outboundProxy.urlPlaceholder")}
+                className="h-8 bg-input font-mono text-ui-control"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor={noProxyInputId}
+                className="text-ui-xs font-medium text-muted-foreground"
+              >
+                {t("settings.general.outboundProxy.noProxyLabel")}
+              </label>
+              <Input
+                id={noProxyInputId}
+                data-testid="outbound-proxy-noproxy-input"
+                value={noProxy}
+                onChange={(event) => {
+                  setNoProxy(event.target.value);
+                  setSavedNotice(false);
+                }}
+                placeholder={t(
+                  "settings.general.outboundProxy.noProxyPlaceholder",
+                )}
+                className="h-8 bg-input font-mono text-ui-control"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end">
+            <Button
+              type="button"
+              size="sm"
+              data-testid="outbound-proxy-save-button"
+              disabled={saving}
+              onClick={() => void handleSaveCustom()}
+            >
+              <Save data-icon="inline-start" />
+              {t("settings.general.outboundProxy.saveAction")}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {error && (
+        <StatusAlert
+          tone="destructive"
+          data-testid="outbound-proxy-error"
+          icon={<AlertTriangle />}
+          description={error}
+        />
+      )}
+
+      {savedNotice && !error && (
+        <p
+          data-testid="outbound-proxy-saved-notice"
+          role="status"
+          className="inline-flex items-center gap-1.5 text-ui-xs text-success"
+        >
+          <Check className="size-3.5 shrink-0" />
+          <span>{t("settings.general.outboundProxy.savedNotice")}</span>
+        </p>
+      )}
+    </FormField>
+  );
+}
