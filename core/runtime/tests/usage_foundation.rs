@@ -577,6 +577,9 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
     )
     .unwrap();
 
+    // Subscribe before probe so we verify live broadcast delivery too.
+    let mut quota_rx = runtime.subscribe_quota_updates();
+
     // Before probe or events: zero background polling -> empty quota windows.
     let initial = runtime.get_runtime_status().await.unwrap();
     assert!(initial.instances[0].quota_windows.is_empty());
@@ -586,6 +589,12 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
         .probe(ProviderSettings::new("claude"))
         .await
         .unwrap();
+    let pushed = quota_rx
+        .try_recv()
+        .expect("quota update event pushed on probe");
+    assert_eq!(pushed.instance_id, "claude");
+    assert_eq!(pushed.quota_windows.len(), 1);
+    assert_eq!(pushed.quota_windows[0].used_percent, Some(35.0));
     let after_probe = runtime.get_runtime_status().await.unwrap();
     assert_eq!(after_probe.instances[0].quota_windows.len(), 1);
     assert_eq!(
@@ -634,4 +643,28 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
         Some(64.0)
     );
     assert_eq!(after_event.instances[0].quota_windows[1].label, "7d");
+
+    // Verify atomic cache persistence survives runtime restart without background polling.
+    assert!(
+        dir.path()
+            .join("cache")
+            .join("quota-windows.json")
+            .is_file()
+    );
+    drop(sub);
+    drop(runtime);
+
+    let reopened = AgentRuntime::open_with_options(
+        &db,
+        [Arc::new(QuotaStubProvider) as Arc<dyn ProviderAdapter>],
+        RuntimeOptions::default(),
+    )
+    .unwrap();
+    let restored = reopened.get_runtime_status().await.unwrap();
+    assert_eq!(restored.instances[0].quota_windows.len(), 2);
+    assert_eq!(
+        restored.instances[0].quota_windows[0].used_percent,
+        Some(64.0)
+    );
+    assert_eq!(restored.instances[0].quota_windows[1].label, "7d");
 }

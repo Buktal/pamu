@@ -115,6 +115,7 @@ export const EXIT_SETTLING_EVENT = "pamu://exit-settling";
 export const GIT_CHANGED_EVENT = "pamu://git-changed";
 export const MENU_ACTION_EVENT = "pamu://menu-action";
 export const PROVIDER_AUTH_CHANGED_EVENT = "pamu://provider-auth-changed";
+export const RUNTIME_QUOTA_UPDATED_EVENT = "pamu://runtime-quota-updated";
 export const UPDATER_STATE_EVENT = "pamu://updater-state";
 export const WORKSPACE_DIRS_CHANGED_EVENT = "pamu://workspace-dirs-changed";
 export const WORKTREE_CREATION_PROGRESS_EVENT = "pamu://worktree-creation-progress";

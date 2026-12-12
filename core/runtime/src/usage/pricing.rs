@@ -19,10 +19,9 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor},
 };
-use uuid::Uuid;
 
 use crate::{
-    support::{fs_atomic::rename_with_retry, time::now_epoch_millis},
+    support::{fs_atomic::write_bytes_atomic, time::now_epoch_millis},
     usage::{PricingResolver, PricingSyncStatus, ResolvedRecordCost, UsageTokenBuckets},
 };
 
@@ -199,7 +198,7 @@ impl PricingCatalogService {
                     models: parsed_models.clone(),
                 };
                 if let Ok(bytes) = serde_json::to_vec(&file_payload) {
-                    let _ = atomic_write_pricing_cache(&self.cache_path, &bytes);
+                    let _ = write_bytes_atomic(&self.cache_path, &bytes);
                 }
                 let mut guard = self.state.write().expect("lock poisoned");
                 guard.models = parsed_models;
@@ -329,23 +328,6 @@ fn usd_per_million_to_nanodollars_per_million(rate: f64) -> Option<i64> {
         return None;
     }
     Some(scaled as i64)
-}
-
-/// Atomically writes `bytes` to `path` via a unique temporary sibling file and retry-hardened rename.
-fn atomic_write_pricing_cache(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("json.tmp.{}", Uuid::new_v4()));
-    if let Err(err) = fs::write(&tmp, bytes) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    if let Err(err) = rename_with_retry(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    Ok(())
 }
 
 /// Loads a previously persisted atomic pricing cache from disk, returning `None` if absent or corrupt.

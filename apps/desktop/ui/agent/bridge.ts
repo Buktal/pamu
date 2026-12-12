@@ -15,7 +15,9 @@ import {
   type MenuAction,
   PROVIDER_AUTH_CHANGED_EVENT,
   type ProviderAuthChangedEvent,
+  RUNTIME_QUOTA_UPDATED_EVENT,
   type RuntimeExitSummary,
+  type RuntimeQuotaUpdatedEvent,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
@@ -86,6 +88,7 @@ export interface HostEventMap {
   [GIT_CHANGED_EVENT]: GitChangedEvent;
   [MENU_ACTION_EVENT]: MenuAction;
   [PROVIDER_AUTH_CHANGED_EVENT]: ProviderAuthChangedEvent;
+  [RUNTIME_QUOTA_UPDATED_EVENT]: RuntimeQuotaUpdatedEvent;
   [UPDATER_STATE_EVENT]: DesktopUpdateState;
   [WORKSPACE_DIRS_CHANGED_EVENT]: WorkspaceDirectoriesChangedEvent;
   [WORKTREE_CREATION_PROGRESS_EVENT]: WorktreeCreationProgressEvent;

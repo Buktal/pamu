@@ -15,7 +15,8 @@ use pamu_adapters::builtin_adapters;
 use pamu_agent_runtime::diagnostics::stage;
 pub use pamu_agent_runtime::host_contracts::UiFailure;
 use pamu_agent_runtime::host_contracts::{
-    GIT_CHANGED_EVENT, WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
+    GIT_CHANGED_EVENT, RUNTIME_QUOTA_UPDATED_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
+    WORKTREE_CREATION_PROGRESS_EVENT,
 };
 use pamu_agent_runtime::{
     CommandFailureCode, GitService, ManagedWorktreeRootsProvider, ManagedWorktreeService,
@@ -305,6 +306,11 @@ fn create_main_window(
     spawn_workspace_dirs_forwarder(app.clone(), services.workspace_files.clone());
     spawn_git_changed_forwarder(app.clone(), services.git.clone());
     spawn_worktree_creation_progress_forwarder(app.clone(), services.worktrees.clone());
+    spawn_broadcast_forwarder(
+        app,
+        RUNTIME_QUOTA_UPDATED_EVENT,
+        services.runtime.subscribe_quota_updates(),
+    );
     let update_settings = settings.clone();
     app.manage(CodexAuthWatcher::start(
         app.clone(),

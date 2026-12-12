@@ -98,6 +98,7 @@ import type {
   RestoreCheckpointResult,
   RevokeWorkspaceExtensionTrustRequest,
   RuntimeExitSummary,
+  RuntimeQuotaUpdatedEvent,
   RuntimeStatusSnapshot,
   SetWorkspaceExtensionOverrideRequest,
   StageAttachmentInput,
@@ -474,6 +475,9 @@ export interface AgentTransport {
   ): Promise<UsageDashboardSnapshot>;
   getThreadUsageSummary(threadId: string): Promise<ThreadUsageSummary>;
   getRuntimeStatus(): Promise<RuntimeStatusSnapshot>;
+  subscribeRuntimeQuotaUpdated(
+    onUpdate: (event: RuntimeQuotaUpdatedEvent) => void,
+  ): Promise<UnlistenFn>;
   resetUsageStats(): Promise<UsageResetResult>;
   syncModelPricing(): Promise<PricingSyncStatus>;
 }

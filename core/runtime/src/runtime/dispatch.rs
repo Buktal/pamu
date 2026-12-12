@@ -190,11 +190,7 @@ impl State {
                 && let Ok(thread_record) =
                     self.store.with_reader_sync(|store| store.thread(thread_id))
             {
-                let mut quotas = inner.instance_quota_windows.write().expect("lock poisoned");
-                super::commands::usage::merge_instance_quota_windows(
-                    quotas.entry(thread_record.instance_id).or_default(),
-                    windows,
-                );
+                inner.record_instance_quota_windows(&thread_record.instance_id, windows);
             }
             return Ok(());
         }

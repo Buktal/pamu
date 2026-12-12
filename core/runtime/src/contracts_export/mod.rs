@@ -99,10 +99,10 @@ use crate::{
     },
     usage::{
         PricingSyncStatus, ProviderRuntimeStatusItem, RuntimeInstanceFailureSummary,
-        RuntimeStatusSnapshot, ThreadUsageSummary, UsageCostSummary, UsageDailyPoint,
-        UsageDashboardQuery, UsageDashboardSnapshot, UsageDateRange, UsageHeatmapDay,
-        UsageModelBreakdown, UsageProviderBreakdown, UsageResetResult, UsageSummary,
-        UsageThreadBreakdown, UsageTokenBuckets,
+        RuntimeQuotaUpdatedEvent, RuntimeStatusSnapshot, ThreadUsageSummary, UsageCostSummary,
+        UsageDailyPoint, UsageDashboardQuery, UsageDashboardSnapshot, UsageDateRange,
+        UsageHeatmapDay, UsageModelBreakdown, UsageProviderBreakdown, UsageResetResult,
+        UsageSummary, UsageThreadBreakdown, UsageTokenBuckets,
     },
     workspace_files::{
         WorkspaceDirectoriesChangedEvent, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
@@ -421,6 +421,7 @@ fn export_usage_types(cfg: &Config, names: &mut BTreeSet<String>) {
         PricingSyncStatus,
         ProviderRuntimeStatusItem,
         RuntimeInstanceFailureSummary,
+        RuntimeQuotaUpdatedEvent,
         RuntimeStatusSnapshot,
         ThreadUsageSummary,
         UsageCostSummary,

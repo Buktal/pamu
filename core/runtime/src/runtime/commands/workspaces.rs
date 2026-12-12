@@ -99,15 +99,8 @@ impl AgentRuntime {
             if let Some(windows) = refreshed
                 && !windows.is_empty()
             {
-                let mut quotas = self
-                    .inner
-                    .instance_quota_windows
-                    .write()
-                    .expect("lock poisoned");
-                super::usage::merge_instance_quota_windows(
-                    quotas.entry(instance_key.clone()).or_default(),
-                    windows,
-                );
+                self.inner
+                    .record_instance_quota_windows(&instance_key, windows);
             }
         }
         if let ProviderStatus::Unavailable { reason, .. } = &mut status {

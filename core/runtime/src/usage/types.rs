@@ -492,6 +492,15 @@ pub struct RuntimeStatusSnapshot {
     pub pricing_status: PricingSyncStatus,
 }
 
+/// Throttled live event emitted over `pamu://runtime-quota-updated` when an instance's quota windows change.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct RuntimeQuotaUpdatedEvent {
+    pub instance_id: String,
+    pub quota_windows: Vec<QuotaWindowSlot>,
+}
+
 /// Resolved per-record cost calculation produced by `PricingResolver` in integer nanodollars.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedRecordCost {

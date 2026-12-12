@@ -25,6 +25,23 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
+/// Atomically writes `bytes` to `path` via a unique sibling temp file and retry-hardened rename.
+pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
+    if let Err(err) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = rename_with_retry(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// Retries an injectable atomic rename operation over caller-provided backoff delays.
 pub fn rename_with_retry_fn(
     from: &Path,

@@ -61,6 +61,9 @@ pub const MENU_ACTION_EVENT: &str = "pamu://menu-action";
 /// Tauri event channel emitted when an external provider credential file (e.g. Codex `auth.json`) changes.
 pub const PROVIDER_AUTH_CHANGED_EVENT: &str = "pamu://provider-auth-changed";
 
+/// Tauri event channel carrying throttled passive or manually refreshed provider quota windows.
+pub const RUNTIME_QUOTA_UPDATED_EVENT: &str = "pamu://runtime-quota-updated";
+
 /// Tauri event channel emitted when watched expanded workspace directories change on disk.
 pub const WORKSPACE_DIRS_CHANGED_EVENT: &str = "pamu://workspace-dirs-changed";
 

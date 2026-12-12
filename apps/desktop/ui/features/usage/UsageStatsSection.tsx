@@ -4,16 +4,21 @@
  * date range, dual tabs (`app-usage | runtime-status`), pricing sync, external CLI scanning,
  * instance re-probing, and `ConfirmDialog` + `useModalScope`-protected local usage reset.
  */
-import type { PricingSyncStatus, UsageDateRange } from "@pamu/contracts";
+import type {
+  PricingSyncStatus,
+  RuntimeStatusSnapshot,
+  UsageDateRange,
+} from "@pamu/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
 import {
   getRuntimeStatus,
   getUsageDashboard,
   resetUsageStats,
+  subscribeRuntimeQuotaUpdated,
   syncModelPricing,
 } from "@/agent/usage";
 import { Button } from "@/components/Button";
@@ -167,6 +172,38 @@ export function UsageStatsSection() {
     queryKey: ["usage", "runtime-status"],
     queryFn: () => getRuntimeStatus(),
   });
+
+  // Applies throttled passive or refreshed quota-window events into the live Runtime Status cache.
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | null = null;
+    void subscribeRuntimeQuotaUpdated((event) => {
+      if (!active) return;
+      queryClient.setQueryData<RuntimeStatusSnapshot>(
+        ["usage", "runtime-status"],
+        (prev) => {
+          if (!prev) return prev;
+          let matched = false;
+          const instances = prev.instances.map((item) => {
+            if (item.instanceId !== event.instanceId) return item;
+            matched = true;
+            return { ...item, quotaWindows: event.quotaWindows };
+          });
+          return matched ? { ...prev, instances } : prev;
+        },
+      );
+    }).then((fn) => {
+      if (!active) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [queryClient]);
 
   const invalidateAllUsage = async () => {
     await queryClient.invalidateQueries({ queryKey: ["usage"] });

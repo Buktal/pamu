@@ -732,6 +732,11 @@ export type RuntimeExitSummary = { shuttingDown: boolean, activeTurns: Array<Act
 export type RuntimeInstanceFailureSummary = { category: FailureCategory, code: string | null, summary: string, errorId: string, retryable: boolean, resetAtMs: number | null, retryAfterMs: number | null, occurredAtMs: number, threadId: string | null, };
 
 /**
+ * Throttled live event emitted over `pamu://runtime-quota-updated` when an instance's quota windows change.
+ */
+export type RuntimeQuotaUpdatedEvent = { instanceId: string, quotaWindows: Array<QuotaWindowSlot>, };
+
+/**
  * Runtime status view snapshot listing all enabled provider instances, recent failures,
  * and pricing catalog sync status.
  */

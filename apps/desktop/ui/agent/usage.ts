@@ -2,14 +2,15 @@
  * Usage telemetry, dynamic model pricing sync, local reset, and runtime status commands
  * bound directly to the typed Tauri IPC bridge.
  */
-import type {
-  PricingSyncStatus,
-  RuntimeStatusSnapshot,
-  ThreadUsageSummary,
-  UsageDashboardSnapshot,
-  UsageResetResult,
+import {
+  type PricingSyncStatus,
+  RUNTIME_QUOTA_UPDATED_EVENT,
+  type RuntimeStatusSnapshot,
+  type ThreadUsageSummary,
+  type UsageDashboardSnapshot,
+  type UsageResetResult,
 } from "@pamu/contracts";
-import { invokeCommand } from "./bridge";
+import { invokeCommand, listenEvent } from "./bridge";
 import { bindCommand } from "./transport";
 
 export const getUsageDashboard = bindCommand("getUsageDashboard", (query) =>
@@ -28,6 +29,11 @@ export const getThreadUsageSummary = bindCommand(
 
 export const getRuntimeStatus = bindCommand("getRuntimeStatus", () =>
   invokeCommand<RuntimeStatusSnapshot>("agent_get_runtime_status"),
+);
+
+export const subscribeRuntimeQuotaUpdated = bindCommand(
+  "subscribeRuntimeQuotaUpdated",
+  (onUpdate) => listenEvent(RUNTIME_QUOTA_UPDATED_EVENT, onUpdate),
 );
 
 export const resetUsageStats = bindCommand("resetUsageStats", () =>

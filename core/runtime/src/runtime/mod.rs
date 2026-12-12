@@ -189,6 +189,16 @@ impl AgentRuntime {
         let initial_pricing_status = pricing_service.status();
         let initial_pricing_resolver: Arc<dyn crate::usage::PricingResolver> =
             pricing_service.clone();
+        let quota_cache_path = (database_path != Path::new(":memory:")).then(|| {
+            data_dir
+                .join("cache")
+                .join(commands::usage::QUOTA_WINDOWS_CACHE_FILENAME)
+        });
+        let initial_quota_windows = quota_cache_path
+            .as_deref()
+            .map(commands::usage::load_persisted_quota_windows)
+            .unwrap_or_default();
+        let (quota_events_tx, _) = tokio::sync::broadcast::channel(32);
         // Run a non-fatal local rollup & pruning pass on startup to enforce the 90d / 200k-row bound.
         store.with_writer_sync(|store| {
             let _ = store.rollup_and_prune_usage(
@@ -238,7 +248,10 @@ impl AgentRuntime {
             pricing_status: StdRwLock::new(initial_pricing_status),
             instance_probes: StdRwLock::new(HashMap::new()),
             instance_failures: StdRwLock::new(HashMap::new()),
-            instance_quota_windows: StdRwLock::new(HashMap::new()),
+            instance_quota_windows: StdRwLock::new(initial_quota_windows),
+            quota_cache_path,
+            quota_push_last_sent: StdMutex::new(HashMap::new()),
+            quota_events_tx,
             store: store.clone(),
             history_page: options.history_page,
             search: options.search,
@@ -298,6 +311,13 @@ impl AgentRuntime {
             });
         }
         Ok(Self { inner })
+    }
+
+    /// Subscribes to throttled live provider quota-window updates emitted when passive or refreshed quotas change.
+    pub fn subscribe_quota_updates(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<crate::usage::RuntimeQuotaUpdatedEvent> {
+        self.inner.quota_events_tx.subscribe()
     }
 
     /// Returns the number of committed SQLite write transactions executed by this runtime.
