@@ -3,6 +3,13 @@
  */
 
 export {
+  type BugReportActionOptions,
+  type BugReportHostSnapshot,
+  buildCurrentBugReportUrl,
+  type OpenBugReportDeps,
+  openBugReport,
+} from "./bugReport";
+export {
   type DialogStoreState,
   isBlockingModalOpen,
   useDialogStore,

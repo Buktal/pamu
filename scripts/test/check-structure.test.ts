@@ -533,4 +533,73 @@ describe("check-structure.mjs", () => {
       ),
     ).toBe(true);
   });
+
+  test("enforces zero cross-domain sibling feature imports while allowing features/shell composition and intra-domain imports", () => {
+    const passRoot = makeTempDir("pamu-struct-feature-boundary-pass-");
+    writeFixture(
+      passRoot,
+      "apps/desktop/ui/features/shell/Layout.tsx",
+      [
+        'import { ThreadView } from "@/features/threads";',
+        'import { WorkspaceSidePane } from "@/features/workspace/pane";',
+        "export const Layout = () => [ThreadView, WorkspaceSidePane];",
+      ].join("\n"),
+    );
+    writeFixture(
+      passRoot,
+      "apps/desktop/ui/features/threads/ThreadView.tsx",
+      [
+        'import { ComposerTray } from "@/features/threads/composer";',
+        'import { useDraftStore } from "@/state";',
+        "export const ThreadView = () => [ComposerTray, useDraftStore];",
+      ].join("\n"),
+    );
+    const passResult = validateStructure(passRoot);
+    expect(passResult.ok).toBe(true);
+    expect(passResult.violations).toEqual([]);
+
+    const failRoot = makeTempDir("pamu-struct-feature-boundary-fail-");
+    writeFixture(
+      failRoot,
+      "apps/desktop/ui/features/threads/ThreadView.tsx",
+      'import { gitStore } from "@/features/workspace/git";\nexport const x = gitStore;\n',
+    );
+    writeFixture(
+      failRoot,
+      "apps/desktop/ui/features/providers/detail/Panel.tsx",
+      'import { settings } from "../../settings/SettingsView";\nexport const y = settings;\n',
+    );
+    writeFixture(
+      failRoot,
+      "apps/desktop/ui/features/usage/Stats.tsx",
+      'import { Sidebar } from "@/features/shell";\nexport const z = Sidebar;\n',
+    );
+    const failResult = validateStructure(failRoot);
+    expect(failResult.ok).toBe(false);
+    expect(failResult.violations).toHaveLength(3);
+    expect(
+      failResult.violations.some(
+        (v) =>
+          v.includes("[feature-boundary]") &&
+          v.includes('"threads"') &&
+          v.includes('"workspace"'),
+      ),
+    ).toBe(true);
+    expect(
+      failResult.violations.some(
+        (v) =>
+          v.includes("[feature-boundary]") &&
+          v.includes('"providers"') &&
+          v.includes('"settings"'),
+      ),
+    ).toBe(true);
+    expect(
+      failResult.violations.some(
+        (v) =>
+          v.includes("[feature-boundary]") &&
+          v.includes('"usage"') &&
+          v.includes('"shell"'),
+      ),
+    ).toBe(true);
+  });
 });

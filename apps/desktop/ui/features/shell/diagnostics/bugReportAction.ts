@@ -1,5 +1,5 @@
 /**
- * Re-exports shared GitHub Bug Report URL builders and openers from `@/lib/feedbackLinks`.
+ * Re-exports shared GitHub Bug Report URL builders and openers from `@/state`.
  */
 export {
   type BugReportActionOptions,
@@ -7,4 +7,4 @@ export {
   buildCurrentBugReportUrl,
   type OpenBugReportDeps,
   openBugReport,
-} from "@/lib/feedbackLinks";
+} from "@/state";

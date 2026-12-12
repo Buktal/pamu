@@ -1,5 +1,5 @@
 /**
- * Re-exports pure GitHub feedback URL helpers from `@/lib/feedbackLinks`.
+ * Re-exports pure GitHub feedback URL helpers from `ui/lib/feedbackLinks`.
  */
 export {
   BUG_REPORT_AREAS,
@@ -12,4 +12,4 @@ export {
   PAMU_INSTALL_GUIDE_URL,
   PAMU_PRIVACY_DOC_URL,
   PAMU_THIRD_PARTY_NOTICES_URL,
-} from "@/lib/feedbackLinks";
+} from "../../../lib/feedbackLinks";

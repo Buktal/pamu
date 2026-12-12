@@ -674,6 +674,7 @@ mod streaming {
                 input,
                 input_truncated,
                 output,
+                output_spans,
                 output_truncated,
                 has_more_detail,
                 ..
@@ -684,7 +685,11 @@ mod streaming {
                 assert!(input.as_deref().unwrap().len() <= MAX_SNAPSHOT_PREVIEW_BYTES);
                 let out_preview = output.as_deref().unwrap();
                 assert!(out_preview.len() <= MAX_SNAPSHOT_PREVIEW_BYTES);
-                assert!(out_preview.starts_with("\x1b[32m"));
+                assert!(!out_preview.contains('\x1b'));
+                assert_eq!(
+                    output_spans.first().and_then(|s| s.fg.as_deref()),
+                    Some("var(--terminal-ansi-green)")
+                );
             }
             _ => unreachable!(),
         }
@@ -699,6 +704,7 @@ mod streaming {
                 input,
                 input_truncated,
                 output,
+                output_spans,
                 output_truncated,
                 ..
             } => {
@@ -708,7 +714,11 @@ mod streaming {
                 let full_out = output.as_deref().unwrap();
                 assert!(full_out.len() <= MAX_TOOL_OUTPUT_BYTES);
                 assert!(full_out.len() > MAX_SNAPSHOT_PREVIEW_BYTES);
-                assert!(full_out.starts_with("\x1b[32m"));
+                assert!(!full_out.contains('\x1b'));
+                assert_eq!(
+                    output_spans.first().and_then(|s| s.fg.as_deref()),
+                    Some("var(--terminal-ansi-green)")
+                );
             }
             other => panic!("expected tool detail, got {other:?}"),
         }

@@ -411,6 +411,8 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
     let full_reasoning = "r".repeat(MAX_STRUCTURED_ITEM_BYTES);
     let full_output = format!("\x1b[32m{}", "o".repeat(MAX_TOOL_OUTPUT_BYTES - 5));
     let full_input = "i".repeat(MAX_SNAPSHOT_PREVIEW_BYTES + 512);
+    let (normalized_output, full_output_spans, _) =
+        crate::turn::terminal::normalize_terminal_output(&full_output);
     let items = vec![
         (
             0_i64,
@@ -435,8 +437,8 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
                 command: Some("cargo test".into()),
                 input: Some(full_input.clone()),
                 input_truncated: false,
-                output: Some(full_output.clone()),
-                output_spans: Vec::new(),
+                output: Some(normalized_output.clone()),
+                output_spans: full_output_spans.clone(),
                 output_truncated: true,
                 result: None,
                 result_truncated: false,
@@ -505,6 +507,7 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
         TurnItem::ToolCall {
             input,
             output,
+            output_spans,
             output_truncated,
             has_more_detail,
             ..
@@ -512,7 +515,11 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
             assert!(input.as_deref().unwrap().len() <= MAX_SNAPSHOT_PREVIEW_BYTES);
             let out_preview = output.as_deref().unwrap();
             assert!(out_preview.len() <= MAX_SNAPSHOT_PREVIEW_BYTES);
-            assert!(out_preview.starts_with("\x1b[32m"));
+            assert!(!out_preview.contains('\x1b'));
+            assert_eq!(
+                output_spans.first().and_then(|s| s.fg.as_deref()),
+                Some("var(--terminal-ansi-green)")
+            );
             assert!(*output_truncated);
             assert!(*has_more_detail);
         }
@@ -542,8 +549,8 @@ fn projects_lightweight_snapshot_previews_and_loads_full_item_details_and_plan()
             item_id: "tool-1".into(),
             input: Some(full_input),
             input_truncated: false,
-            output: Some(full_output),
-            output_spans: Vec::new(),
+            output: Some(normalized_output),
+            output_spans: full_output_spans,
             output_truncated: true,
             result: None,
             result_truncated: false,

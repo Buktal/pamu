@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { BUG_REPORT_AREAS } from "../../apps/desktop/ui/features/shell/diagnostics/feedbackLinks.ts";
+import { BUG_REPORT_AREAS } from "../../apps/desktop/ui/lib/feedbackLinks.ts";
 import {
   buildReleaseNotes,
   stripPgpSignature,

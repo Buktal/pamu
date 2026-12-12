@@ -39,11 +39,10 @@ import {
   useUpdaterStore,
 } from "@/features/settings/updater";
 import {
-  openBugReport,
   PAMU_PRIVACY_DOC_URL,
   PAMU_THIRD_PARTY_NOTICES_URL,
 } from "@/lib/feedbackLinks";
-import { useSettingsStore } from "@/state";
+import { openBugReport, useSettingsStore } from "@/state";
 
 export interface AboutSettingsSectionViewProps {
   hostInfo: HostInfo;

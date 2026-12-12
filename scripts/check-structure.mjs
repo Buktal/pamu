@@ -250,6 +250,35 @@ function checkUiLayerImports(relPosixFile, content, violations) {
   }
 }
 
+// Extracts the top-level feature domain segment from a UI-relative path (`features/<domain>/...`).
+function extractFeatureDomain(uiRelPath) {
+  if (!uiRelPath.startsWith("features/")) return null;
+  const rest = uiRelPath.slice("features/".length);
+  const slashIndex = rest.indexOf("/");
+  const domain = slashIndex === -1 ? rest : rest.slice(0, slashIndex);
+  return domain.length > 0 ? domain : null;
+}
+
+// Enforces that sibling feature domains never import each other directly (only `features/shell/` composes domains).
+function checkFeatureDomainImports(relPosixFile, content, violations) {
+  if (!relPosixFile.startsWith("apps/desktop/ui/features/")) return;
+  const sourceDomain = extractFeatureDomain(
+    relPosixFile.slice("apps/desktop/ui/".length),
+  );
+  if (!sourceDomain || sourceDomain === "shell") return;
+
+  for (const { specifier, line } of extractTsImports(content)) {
+    const uiTarget = resolveUiRelativeTarget(relPosixFile, specifier);
+    if (!uiTarget) continue;
+    const targetDomain = extractFeatureDomain(uiTarget);
+    if (!targetDomain || targetDomain === sourceDomain) continue;
+
+    violations.push(
+      `${relPosixFile}:${line} [feature-boundary] feature domain "${sourceDomain}" must not import sibling domain "${targetDomain}" ("${specifier}")`,
+    );
+  }
+}
+
 // Returns whether a Cargo crate name is forbidden as a dependency of `core/provider-api`.
 function isForbiddenProviderApiDep(crateName) {
   return (
@@ -335,6 +364,7 @@ function inspectProductionFile(
   }
   if (!isRust) {
     checkUiLayerImports(relPath, content, violations);
+    checkFeatureDomainImports(relPath, content, violations);
     if (!fileName.endsWith(".css")) {
       violations.push(
         ...inspectTsCodeRules(relPath, fileName, content, hasSiblingProdFiles),
