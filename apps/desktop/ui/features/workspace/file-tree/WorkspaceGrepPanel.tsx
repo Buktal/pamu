@@ -1,0 +1,271 @@
+/**
+ * Cross-file full-text search (Grep) panel inside the Workspace Files pane.
+ * Queries `grepWorkspaceFiles` (ripgrep `ignore` + `grep-searcher`), groups matches by file,
+ * opens matched files in the read-only preview pane, and launches external editors at exact lines.
+ */
+
+import type {
+  WorkspaceGrepMatch,
+  WorkspaceGrepResponse,
+} from "@pamu/contracts";
+import { CaseSensitive, ExternalLink, Regex, Search, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { grepWorkspaceFiles } from "@/agent/workspaceClient";
+import { Button } from "@/components/Button";
+import { WorkspaceFileIcon } from "@/components/file-icon";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { extractErrorMessage } from "@/i18n";
+import type { ExecutionRootContext } from "@/lib/executionRoot";
+import { cn } from "@/lib/utils";
+
+export interface GrepFileGroup {
+  relativePath: string;
+  fileName: string;
+  matches: WorkspaceGrepMatch[];
+}
+
+// Groups flat line-level grep matches into deterministic file-ordered buckets.
+export function groupGrepMatchesByFile(
+  matches: readonly WorkspaceGrepMatch[],
+): GrepFileGroup[] {
+  const byFile = new Map<string, GrepFileGroup>();
+  for (const match of matches) {
+    let group = byFile.get(match.relativePath);
+    if (!group) {
+      const fileName =
+        match.relativePath.split("/").pop() ?? match.relativePath;
+      group = { relativePath: match.relativePath, fileName, matches: [] };
+      byFile.set(match.relativePath, group);
+    }
+    group.matches.push(match);
+  }
+  return Array.from(byFile.values());
+}
+
+export interface WorkspaceGrepPanelProps {
+  executionRoot: ExecutionRootContext;
+  onSelectFile: (relativePath: string) => void;
+  onOpenLineExternal: (relativePath: string, line: number) => void;
+}
+
+// Debounced cross-file ripgrep search panel with case/regex toggles and file-grouped results.
+export function WorkspaceGrepPanel({
+  executionRoot,
+  onSelectFile,
+  onOpenLineExternal,
+}: WorkspaceGrepPanelProps) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const [caseSensitive, setCaseSensitive] = useState(false);
+  const [regex, setRegex] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [response, setResponse] = useState<WorkspaceGrepResponse | null>(null);
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setResponse(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    const timer = setTimeout(() => {
+      void grepWorkspaceFiles({
+        workspaceId: executionRoot.workspaceId,
+        worktreePath: executionRoot.worktreePath,
+        request: {
+          query: trimmed,
+          caseSensitive,
+          regex,
+          maxResults: 200,
+        },
+      })
+        .then((res) => {
+          if (cancelled) return;
+          setResponse(res);
+          setLoading(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setResponse(null);
+          setError(extractErrorMessage(err));
+          setLoading(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    caseSensitive,
+    executionRoot.workspaceId,
+    executionRoot.worktreePath,
+    query,
+    regex,
+  ]);
+
+  const groups = useMemo(
+    () => groupGrepMatchesByFile(response?.matches ?? []),
+    [response?.matches],
+  );
+
+  return (
+    <div
+      data-testid="workspace-grep-panel"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
+      <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2.5 py-2">
+        <div className="relative flex min-w-0 flex-1 items-center">
+          <Search className="pointer-events-none absolute left-2 size-3.5 text-subtle-foreground" />
+          <Input
+            data-testid="workspace-grep-input"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t("files.grepPlaceholder")}
+            aria-label={t("files.grepToggleLabel")}
+            className="h-7 bg-input pr-6 pl-7 text-ui-control"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label={t("files.clearSearch")}
+              onClick={() => setQuery("")}
+              className="absolute right-1.5 rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("files.grepCaseSensitive")}
+          aria-pressed={caseSensitive}
+          title={t("files.grepCaseSensitive")}
+          onClick={() => setCaseSensitive((v) => !v)}
+          className={cn(
+            "text-muted-foreground",
+            caseSensitive && "bg-selected text-foreground",
+          )}
+        >
+          <CaseSensitive className="size-3.5" />
+        </Button>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("files.grepRegex")}
+          aria-pressed={regex}
+          title={t("files.grepRegex")}
+          onClick={() => setRegex((v) => !v)}
+          className={cn(
+            "text-muted-foreground",
+            regex && "bg-selected text-foreground",
+          )}
+        >
+          <Regex className="size-3.5" />
+        </Button>
+      </div>
+
+      {response && !loading && (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5 text-ui-xs text-muted-foreground">
+          <span>
+            {t("files.grepSummary", {
+              matches: response.matches.length,
+              files: response.filesScanned,
+            })}
+          </span>
+          {response.truncated && (
+            <span className="rounded-sm bg-warning-surface px-1.5 py-0.5 text-ui-xs text-warning-surface-foreground">
+              {t("files.grepTruncatedBadge")}
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+        {loading ? (
+          <div className="flex items-center justify-center gap-2 py-8 text-ui-sm text-muted-foreground">
+            <Spinner className="size-3.5" />
+            <span>{t("files.grepSearching")}</span>
+          </div>
+        ) : error ? (
+          <p className="px-2 py-4 text-ui-xs text-destructive">{error}</p>
+        ) : !query.trim() ? (
+          <p className="px-2 py-6 text-center text-ui-xs text-muted-foreground">
+            {t("files.grepEmptyPrompt")}
+          </p>
+        ) : groups.length === 0 ? (
+          <p className="px-2 py-6 text-center text-ui-xs text-muted-foreground">
+            {t("files.grepNoMatches")}
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {groups.map((group) => (
+              <div
+                key={group.relativePath}
+                className="flex flex-col gap-0.5 rounded-lg border border-border-subtle bg-panel p-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectFile(group.relativePath)}
+                  title={group.relativePath}
+                  className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-ui-xs font-medium text-foreground hover:bg-surface-hover"
+                >
+                  <WorkspaceFileIcon
+                    kind="file"
+                    name={group.fileName}
+                    className="size-3.5 shrink-0"
+                  />
+                  <span className="truncate">{group.relativePath}</span>
+                  <span className="ml-auto shrink-0 font-mono text-subtle-foreground">
+                    {group.matches.length}
+                  </span>
+                </button>
+                {group.matches.map((match) => (
+                  <div
+                    key={`${group.relativePath}:${match.lineNumber}`}
+                    className="group/match flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-surface-hover"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectFile(group.relativePath)}
+                      className="flex min-w-0 flex-1 items-baseline gap-2 text-left font-mono text-ui-xs"
+                    >
+                      <span className="w-8 shrink-0 text-right tabular-nums text-subtle-foreground">
+                        {match.lineNumber}
+                      </span>
+                      <span className="min-w-0 truncate text-muted-foreground">
+                        {match.lineText.trim()}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("files.grepOpenLineExternal")}
+                      title={t("files.grepOpenLineExternal")}
+                      onClick={() =>
+                        onOpenLineExternal(group.relativePath, match.lineNumber)
+                      }
+                      className="shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/match:opacity-100 focus-visible:opacity-100"
+                    >
+                      <ExternalLink className="size-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -9,7 +9,8 @@ use pamu_agent_runtime::{
     model::WorkspaceReference,
     workspace_files::{
         WorkspaceDirectoryListing, WorkspaceFilePreview, WorkspaceFileSearchResponse,
-        WorkspaceFilesService, WorkspaceReferenceValidation,
+        WorkspaceFilesService, WorkspaceGrepRequest, WorkspaceGrepResponse,
+        WorkspaceReferenceValidation,
     },
 };
 
@@ -33,6 +34,21 @@ pub async fn agent_search_workspace_files(
             force_rescan.unwrap_or(false),
             limit,
         )
+        .await
+        .map_err(HostCommandError::from)
+}
+
+/// Runs a bounded ripgrep cross-file full-text search inside a validated execution root.
+#[tauri::command]
+pub async fn agent_grep_workspace_files(
+    _main: MainWindow,
+    workspace_files: State<'_, WorkspaceFilesService>,
+    workspace_id: Uuid,
+    request: WorkspaceGrepRequest,
+    worktree_path: Option<String>,
+) -> HostResult<WorkspaceGrepResponse> {
+    workspace_files
+        .grep_files_in_root(ExecutionRoot::new(workspace_id, worktree_path), request)
         .await
         .map_err(HostCommandError::from)
 }

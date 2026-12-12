@@ -98,6 +98,7 @@ pub fn run() {
             commands::updater::shell_install_update_and_restart,
             // Workspace files
             commands::workspace_files::agent_search_workspace_files,
+            commands::workspace_files::agent_grep_workspace_files,
             commands::workspace_files::agent_validate_workspace_references,
             commands::workspace_files::agent_list_workspace_directory,
             commands::workspace_files::agent_read_workspace_file_preview,

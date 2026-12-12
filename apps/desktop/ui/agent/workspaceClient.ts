@@ -30,6 +30,7 @@ import {
   type WorkspaceDirectoryListing,
   type WorkspaceFilePreview,
   type WorkspaceFileSearchResponse,
+  type WorkspaceGrepResponse,
   type WorkspaceReferenceValidation,
   type WorktreeCreationRecord,
   type WorktreeStartRefsResult,
@@ -85,6 +86,14 @@ export const searchWorkspaceFiles = bindCommand(
       limit: params.limit ?? null,
       worktreePath: params.worktreePath ?? null,
     }),
+);
+
+export const grepWorkspaceFiles = bindCommand("grepWorkspaceFiles", (params) =>
+  invokeCommand<WorkspaceGrepResponse>("agent_grep_workspace_files", {
+    workspaceId: params.workspaceId,
+    request: params.request,
+    worktreePath: params.worktreePath ?? null,
+  }),
 );
 
 export const validateWorkspaceReferences = bindCommand(

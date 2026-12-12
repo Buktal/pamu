@@ -5,8 +5,8 @@
  */
 
 import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
-import { FolderOpen, RefreshCw } from "lucide-react";
-import { useCallback, useEffect } from "react";
+import { FolderOpen, RefreshCw, Search } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { Button } from "@/components/Button";
@@ -38,6 +38,7 @@ import {
 import { useWorkspaceFileTree } from "../file-tree/useWorkspaceFileTree";
 import { WorkspaceFileSearchBar } from "../file-tree/WorkspaceFileSearchBar";
 import { WorkspaceFileTree } from "../file-tree/WorkspaceFileTree";
+import { WorkspaceGrepPanel } from "../file-tree/WorkspaceGrepPanel";
 import { useWideSplitPane } from "./useWideSplitPane";
 import { useWorkspacePathActions } from "./useWorkspacePathActions";
 
@@ -54,6 +55,7 @@ export function WorkspaceFilesPane({
   gitStatusByPath,
 }: WorkspaceFilesPaneProps) {
   const { t } = useTranslation();
+  const [grepOpen, setGrepOpen] = useState(false);
 
   const fileTreeCollapsed = previewStore((state) => state.fileTreeCollapsed);
   const byRoot = previewStore((state) => state.byRoot);
@@ -188,6 +190,30 @@ export function WorkspaceFilesPane({
                 type="button"
                 variant="ghost"
                 size="icon-sm"
+                data-testid="workspace-files-grep-toggle"
+                aria-label={t("files.grepToggleLabel")}
+                aria-pressed={grepOpen}
+                onClick={() => setGrepOpen((open) => !open)}
+                className={cn(
+                  "shrink-0 text-muted-foreground",
+                  grepOpen && "bg-selected text-foreground",
+                )}
+              />
+            }
+          >
+            <Search />
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            <span className="text-ui-sm">{t("files.grepToggleLabel")}</span>
+          </TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
                 data-testid="workspace-files-refresh"
                 aria-label={t("files.refresh")}
                 disabled={tree.isRefreshing}
@@ -204,28 +230,38 @@ export function WorkspaceFilesPane({
         </Tooltip>
       </div>
 
-      <WorkspaceFileTree
-        workspaceName={executionRoot.workspaceName}
-        nodes={tree.nodes}
-        expandedDirs={tree.state.expandedDirs}
-        selectedPath={previewSlice.activeTabPath ?? tree.state.selectedPath}
-        highlightedPath={tree.state.highlightedPath}
-        revealTarget={tree.revealTarget}
-        rootLoading={tree.rootLoading}
-        rootError={tree.rootError}
-        rootTruncated={tree.rootTruncated}
-        gitStatusByPath={gitStatusByPath}
-        onExpandedDirsChange={tree.setExpandedDirs}
-        onToggleDirectory={tree.toggleDirectory}
-        onSelectFile={handleSelectFile}
-        onSelectPath={tree.selectPath}
-        onCopyRelativePath={handleCopyRelativePath}
-        onCopyAbsolutePath={handleCopyAbsolutePath}
-        onRevealInFileManager={handleRevealInFileManager}
-        onOpenExternal={handleOpenExternal}
-        onInsertMention={handleInsertMention}
-        onRetryRoot={() => void tree.refreshAll()}
-      />
+      {grepOpen ? (
+        <WorkspaceGrepPanel
+          executionRoot={executionRoot}
+          onSelectFile={handleSelectFile}
+          onOpenLineExternal={(relativePath, line) =>
+            pathActions.openPathExternal(relativePath, line)
+          }
+        />
+      ) : (
+        <WorkspaceFileTree
+          workspaceName={executionRoot.workspaceName}
+          nodes={tree.nodes}
+          expandedDirs={tree.state.expandedDirs}
+          selectedPath={previewSlice.activeTabPath ?? tree.state.selectedPath}
+          highlightedPath={tree.state.highlightedPath}
+          revealTarget={tree.revealTarget}
+          rootLoading={tree.rootLoading}
+          rootError={tree.rootError}
+          rootTruncated={tree.rootTruncated}
+          gitStatusByPath={gitStatusByPath}
+          onExpandedDirsChange={tree.setExpandedDirs}
+          onToggleDirectory={tree.toggleDirectory}
+          onSelectFile={handleSelectFile}
+          onSelectPath={tree.selectPath}
+          onCopyRelativePath={handleCopyRelativePath}
+          onCopyAbsolutePath={handleCopyAbsolutePath}
+          onRevealInFileManager={handleRevealInFileManager}
+          onOpenExternal={handleOpenExternal}
+          onInsertMention={handleInsertMention}
+          onRetryRoot={() => void tree.refreshAll()}
+        />
+      )}
     </div>
   );
 

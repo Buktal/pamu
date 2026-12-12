@@ -136,6 +136,8 @@ import type {
   WorkspaceExtensionTrustRecord,
   WorkspaceFilePreview,
   WorkspaceFileSearchResponse,
+  WorkspaceGrepRequest,
+  WorkspaceGrepResponse,
   WorkspaceReference,
   WorkspaceReferenceValidation,
   WorktreeCreationProgressEvent,
@@ -200,6 +202,11 @@ export interface AgentTransport {
     limit?: number;
     worktreePath?: string | null;
   }): Promise<WorkspaceFileSearchResponse>;
+  grepWorkspaceFiles(params: {
+    workspaceId: string;
+    request: WorkspaceGrepRequest;
+    worktreePath?: string | null;
+  }): Promise<WorkspaceGrepResponse>;
   validateWorkspaceReferences(params: {
     workspaceId: string;
     references: WorkspaceReference[];
