@@ -5,7 +5,7 @@
 
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { openWorkspacePath, revealWorkspacePath } from "@/agent/shell";
+import { openInExternalEditor, revealWorkspacePath } from "@/agent/shell";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { sanitizePreviewErrorMessage } from "../file-preview/filePreviewModel";
 import { joinWorkspaceAbsolutePath } from "../file-tree/fileTreeModel";
@@ -23,7 +23,7 @@ export interface WorkspacePathActions {
   copyRelativePath: (relativePath: string) => void;
   copyAbsolutePath: (relativePath: string, baseRootOverride?: string) => void;
   revealPathInFileManager: (relativePath: string | null) => void;
-  openPathExternal: (relativePath: string | null) => void;
+  openPathExternal: (relativePath: string | null, line?: number) => void;
 }
 
 // Provides memoized clipboard and host-boundary OS open/reveal handlers for a bound execution root.
@@ -76,14 +76,15 @@ export function useWorkspacePathActions({
     [executionRoot, onError],
   );
 
-  // Opens a relative path inside the bound execution root with the OS default app through the host boundary.
+  // Opens a relative path (with optional 1-based line) in the configured external IDE or OS default app.
   const openPathExternal = useCallback(
-    (relativePath: string | null) => {
-      if (!executionRoot || !relativePath) return;
-      void openWorkspacePath({
+    (relativePath: string | null, line?: number) => {
+      if (!executionRoot) return;
+      void openInExternalEditor({
         workspaceId: executionRoot.workspaceId,
         worktreePath: executionRoot.worktreePath,
-        relativePath,
+        relativePath: relativePath ?? null,
+        line: line ?? null,
       }).catch((err) => {
         onError?.(
           sanitizePreviewErrorMessage(err, executionRoot.executionPath),

@@ -9,6 +9,7 @@ export const workspacePaneLocale = defineLocaleBundle({
     sidePane: {
       tabFiles: "文件",
       tabChanges: "变更",
+      openInExternalEditor: "在外部编辑器中打开",
       close: "关闭右侧面板",
       resizeHandleLabel: "调整主工作区与右侧面板宽度",
       noWorkspaceTitle: "尚未选择工作区",
@@ -80,6 +81,7 @@ export const workspacePaneLocale = defineLocaleBundle({
     sidePane: {
       tabFiles: "Files",
       tabChanges: "Changes",
+      openInExternalEditor: "Open in external editor",
       close: "Close side pane",
       resizeHandleLabel: "Resize workspace and side pane",
       noWorkspaceTitle: "No workspace selected",

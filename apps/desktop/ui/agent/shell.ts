@@ -170,6 +170,18 @@ export const revealWorkspacePath = bindCommand(
   },
 );
 
+export const openInExternalEditor = bindCommand(
+  "openInExternalEditor",
+  async (params) => {
+    await invokeCommand("shell_open_in_external_editor", {
+      workspaceId: params.workspaceId,
+      relativePath: params.relativePath ?? null,
+      line: params.line ?? null,
+      worktreePath: params.worktreePath ?? null,
+    });
+  },
+);
+
 export const getHostInfo = bindCommand("getHostInfo", () =>
   invokeCommand<HostInfo>("shell_host_info"),
 );

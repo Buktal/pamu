@@ -54,6 +54,7 @@ pub fn run() {
             commands::shell::shell_open_external_url,
             commands::shell::shell_open_workspace_path,
             commands::shell::shell_reveal_workspace_path,
+            commands::shell::shell_open_in_external_editor,
             commands::shell::shell_focus_main_window,
             commands::shell::shell_request_unfocused_attention,
             // Native file/directory pickers

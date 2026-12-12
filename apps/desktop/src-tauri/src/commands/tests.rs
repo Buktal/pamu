@@ -356,6 +356,36 @@ mod shell_tests {
         assert_eq!(cleared.last_reasoning_effort, None);
     }
 
+    /// Verifies editor-specific file/line CLI handoff arguments across VSCode, Zed, JetBrains, and generic editors.
+    #[test]
+    fn builds_external_editor_line_handoff_args() {
+        let path = std::path::Path::new("/repo/src/main.rs");
+        assert_eq!(
+            build_external_editor_args("code", path, Some(42)),
+            vec!["--goto", "/repo/src/main.rs:42"]
+        );
+        assert_eq!(
+            build_external_editor_args(r"C:\Tools\Cursor.exe", path, Some(12)),
+            vec!["--goto", "/repo/src/main.rs:12"]
+        );
+        assert_eq!(
+            build_external_editor_args("zed", path, Some(7)),
+            vec!["/repo/src/main.rs:7"]
+        );
+        assert_eq!(
+            build_external_editor_args("rustrover", path, Some(9)),
+            vec!["--line", "9", "/repo/src/main.rs"]
+        );
+        assert_eq!(
+            build_external_editor_args("code", path, None),
+            vec!["/repo/src/main.rs"]
+        );
+        assert_eq!(
+            build_external_editor_args("notepad", path, Some(5)),
+            vec!["/repo/src/main.rs"]
+        );
+    }
+
     /// Verifies external provider documentation lookup allows only static official URLs.
     #[test]
     fn allowlists_only_known_provider_docs_urls() {

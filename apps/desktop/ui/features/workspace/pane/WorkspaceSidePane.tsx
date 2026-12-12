@@ -5,6 +5,7 @@
  */
 
 import {
+  ExternalLink,
   FolderOpen,
   FolderTree,
   GitBranch,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { openInExternalEditor } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { SegmentedControl } from "@/components/SegmentedControl";
@@ -157,6 +159,35 @@ export function WorkspaceSidePane({
         <div data-tauri-drag-region className="h-full min-w-4 flex-1" />
 
         <div className="flex shrink-0 items-center gap-0.5">
+          {executionRoot && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    data-testid="side-pane-open-external-editor"
+                    aria-label={t("sidePane.openInExternalEditor")}
+                    onClick={() => {
+                      void openInExternalEditor({
+                        workspaceId: executionRoot.workspaceId,
+                        worktreePath: executionRoot.worktreePath,
+                      }).catch(() => {});
+                    }}
+                    className="text-muted-foreground hover:text-foreground"
+                  />
+                }
+              >
+                <ExternalLink />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                <span className="text-ui-sm">
+                  {t("sidePane.openInExternalEditor")}
+                </span>
+              </TooltipContent>
+            </Tooltip>
+          )}
           <Tooltip>
             <TooltipTrigger
               render={

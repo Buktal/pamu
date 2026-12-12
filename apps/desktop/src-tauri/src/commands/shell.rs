@@ -281,6 +281,99 @@ pub async fn shell_reveal_workspace_path(
         })
 }
 
+/// Builds editor-specific CLI arguments for opening `target` with optional 1-based `line` jump.
+pub(super) fn build_external_editor_args(
+    editor_name_or_path: &str,
+    target: &std::path::Path,
+    line: Option<u32>,
+) -> Vec<String> {
+    let target_str = target.to_string_lossy().into_owned();
+    let stem = std::path::Path::new(editor_name_or_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(editor_name_or_path)
+        .to_ascii_lowercase();
+    let Some(line_num) = line.filter(|n| *n > 0) else {
+        return vec![target_str];
+    };
+    match stem.as_str() {
+        "code" | "code-insiders" | "cursor" | "windsurf" | "codium" | "trae" => {
+            vec!["--goto".to_string(), format!("{target_str}:{line_num}")]
+        }
+        "zed" | "subl" | "sublime_text" => {
+            vec![format!("{target_str}:{line_num}")]
+        }
+        "idea" | "webstorm" | "rustrover" | "pycharm" | "goland" | "clion" | "rider" => {
+            vec!["--line".to_string(), line_num.to_string(), target_str]
+        }
+        _ => vec![target_str],
+    }
+}
+
+/// Resolves the user's configured external editor or probes mainstream desktop IDE CLIs on `PATH`.
+fn resolve_external_editor(preferred: Option<&str>) -> Option<std::path::PathBuf> {
+    use pamu_adapter_support::process::{native_entry, resolve_executable};
+    if let Some(configured) = preferred.map(str::trim).filter(|v| !v.is_empty()) {
+        let candidate = std::path::Path::new(configured);
+        if candidate.is_file() {
+            return Some(candidate.to_path_buf());
+        }
+        if let Ok(found) = resolve_executable(configured, None, native_entry) {
+            return Some(found);
+        }
+    }
+    for cli in ["code", "cursor", "zed", "windsurf"] {
+        if let Ok(found) = resolve_executable(cli, None, native_entry) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Opens a validated workspace directory or file (optionally at a 1-based line) in the preferred
+/// external IDE/editor, falling back to the OS default handler if no CLI editor is installed.
+#[tauri::command]
+pub async fn shell_open_in_external_editor(
+    main: MainWindow,
+    workspace_files: State<'_, WorkspaceFilesService>,
+    workspace_id: Uuid,
+    relative_path: Option<String>,
+    line: Option<u32>,
+    worktree_path: Option<String>,
+) -> HostResult<()> {
+    let target_rel = relative_path.unwrap_or_default();
+    let canonical = workspace_files
+        .resolve_entry_path(ExecutionRoot::new(workspace_id, worktree_path), target_rel)
+        .await
+        .map_err(HostCommandError::from)?;
+    let preferred = main
+        .app_handle()
+        .try_state::<Arc<SettingsStore>>()
+        .and_then(|store| store.current().preferred_external_editor);
+    if let Some(editor_path) = resolve_external_editor(preferred.as_deref()) {
+        let editor_label = editor_path.to_string_lossy().into_owned();
+        let args = build_external_editor_args(&editor_label, &canonical, line);
+        let mut cmd = pamu_adapter_support::process::std_command(&editor_path);
+        cmd.args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if cmd.spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    main.app_handle()
+        .opener()
+        .open_path(canonical.to_string_lossy(), None::<&str>)
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::HostOpenFailed,
+                stage::HOST,
+                "无法使用外部编辑器或系统默认应用打开该路径",
+            )
+        })
+}
+
 /// Opens an allowlisted official provider documentation URL in the default system browser.
 #[tauri::command]
 pub fn shell_open_provider_docs(main: MainWindow, provider_id: String) -> HostResult<()> {
