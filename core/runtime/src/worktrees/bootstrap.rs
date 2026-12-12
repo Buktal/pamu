@@ -149,9 +149,22 @@ pub(crate) fn copy_worktree_included_files(
     copied
 }
 
+/// Canonical `item_key` stored under `WorkspaceExtensionKind::ProjectHook` in `workspace_extension_trust`.
+pub(crate) const WORKTREE_SETUP_HOOK_ITEM_KEY: &str = ".pamu/worktree-setup.json";
+
+/// Discovered worktree setup command paired with its canonical SHA-256 declaration digest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DiscoveredWorktreeSetupHook {
+    pub item_key: String,
+    pub command: String,
+    pub declaration_digest: String,
+}
+
 /// Discovers an optional setup command declared in `<source_repo_root>/.pamu/worktree-setup.json`
-/// without ever executing it automatically (returned to the UI for explicit user trust and terminal launch).
-pub(crate) fn discover_worktree_setup_command(source_repo_root: &Path) -> Option<String> {
+/// and computes its canonical SHA-256 digest without ever executing it automatically.
+pub(crate) fn discover_worktree_setup_hook(
+    source_repo_root: &Path,
+) -> Option<DiscoveredWorktreeSetupHook> {
     let config_path = source_repo_root.join(".pamu").join("worktree-setup.json");
     let meta = fs::symlink_metadata(&config_path).ok()?;
     if !meta.file_type().is_file() || meta.len() > MAX_SETUP_CONFIG_BYTES {
@@ -163,5 +176,10 @@ pub(crate) fn discover_worktree_setup_command(source_repo_root: &Path) -> Option
     if command.is_empty() || command.len() > MAX_SETUP_COMMAND_CHARS || command.contains('\0') {
         return None;
     }
-    Some(command)
+    let declaration_digest = crate::extensions::compute_declaration_digest(command.as_bytes());
+    Some(DiscoveredWorktreeSetupHook {
+        item_key: WORKTREE_SETUP_HOOK_ITEM_KEY.to_string(),
+        command,
+        declaration_digest,
+    })
 }

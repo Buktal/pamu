@@ -15,13 +15,14 @@ use uuid::Uuid;
 use crate::{
     AgentRuntime, RuntimeError, TerminalManager,
     error::WorktreeError,
+    extensions::{WorkspaceExtensionKind, WorkspaceExtensionTrustStatus},
     git::{GitBinaryPolicy, cli::GitCli},
     workspace::{normalize_identity_key, verify_linked_git_worktree},
 };
 
 use super::{
     WorktreeExitSummaryProvider, WorktreePolicy,
-    bootstrap::{copy_worktree_included_files, discover_worktree_setup_command},
+    bootstrap::{copy_worktree_included_files, discover_worktree_setup_hook},
     creation::{
         ActiveCreationRegistry, CreationCancelHandle, WorktreeAddSpec, allocate_bucket_dir,
         ensure_active_managed_root, rollback_failed_creation, run_cancellable_worktree_add,
@@ -34,7 +35,7 @@ use super::{
     types::{
         ActiveWorktreeCreationSummary, CreateManagedWorktreeRequest, CreateManagedWorktreeResult,
         ManagedWorktreeHealth, ManagedWorktreeInfo, WorktreeCreationPhase,
-        WorktreeCreationProgressEvent, WorktreeCreationRecord,
+        WorktreeCreationProgressEvent, WorktreeCreationRecord, WorktreeSetupHookInfo,
     },
 };
 
@@ -258,20 +259,27 @@ impl ManagedWorktreeService {
     fn settle_creation_outcome(
         &self,
         operation_id: Uuid,
-        outcome: Result<(ManagedWorktreeInfo, Vec<String>, Option<String>), RuntimeError>,
+        outcome: Result<
+            (
+                ManagedWorktreeInfo,
+                Vec<String>,
+                Option<WorktreeSetupHookInfo>,
+            ),
+            RuntimeError,
+        >,
     ) -> Result<CreateManagedWorktreeResult, RuntimeError> {
         match outcome {
-            Ok((worktree, copied_include_files, setup_command)) => {
+            Ok((worktree, copied_include_files, setup_hook)) => {
                 self.inner.creations.finish_completed(
                     operation_id,
                     copied_include_files.clone(),
-                    setup_command.clone(),
+                    setup_hook.clone(),
                 );
                 Ok(CreateManagedWorktreeResult {
                     operation_id,
                     worktree,
                     copied_include_files,
-                    setup_command,
+                    setup_hook,
                 })
             }
             Err(err) => {
@@ -298,7 +306,14 @@ impl ManagedWorktreeService {
     async fn execute_admitted_creation(
         &self,
         ctx: AdmittedCreationContext<'_>,
-    ) -> Result<(ManagedWorktreeInfo, Vec<String>, Option<String>), RuntimeError> {
+    ) -> Result<
+        (
+            ManagedWorktreeInfo,
+            Vec<String>,
+            Option<WorktreeSetupHookInfo>,
+        ),
+        RuntimeError,
+    > {
         let (bucket_dir, bucket, worktree_path, execution_path) = self
             .allocate_creation_paths(ctx.active_root, ctx.source)
             .await?;
@@ -334,7 +349,7 @@ impl ManagedWorktreeService {
             return Err(err);
         }
 
-        let (verified, dirty, copied_include_files, setup_command) =
+        let (verified, dirty, copied_include_files, setup_hook) =
             match self.finalize_created_worktree(&ctx, &worktree_path).await {
                 Ok(data) => data,
                 Err(err) => {
@@ -375,7 +390,7 @@ impl ManagedWorktreeService {
                 active_operation_id: None,
             },
             copied_include_files,
-            setup_command,
+            setup_hook,
         ))
     }
 
@@ -402,7 +417,8 @@ impl ManagedWorktreeService {
     }
 
     /// Persists `pamu-merge-base`, clears the creation crash-lock, verifies ownership,
-    /// copies `.worktreeinclude` ignored files, discovers optional setup command, and probes dirty state.
+    /// copies `.worktreeinclude` ignored files, discovers optional setup hook with SHA-256 trust
+    /// evaluation, and probes dirty state.
     async fn finalize_created_worktree(
         &self,
         ctx: &AdmittedCreationContext<'_>,
@@ -412,7 +428,7 @@ impl ManagedWorktreeService {
             crate::workspace::VerifiedLinkedWorktree,
             super::types::WorktreeDirtySummary,
             Vec<String>,
-            Option<String>,
+            Option<WorktreeSetupHookInfo>,
         ),
         RuntimeError,
     > {
@@ -423,18 +439,65 @@ impl ManagedWorktreeService {
         let ws_path = ctx.workspace_path.to_path_buf();
         let branch = ctx.branch_name.to_string();
         let base = ctx.merge_base.to_string();
-        self.run_blocking("worktree finalize creation failed", move || {
-            set_merge_base_config(&cli, &common_dir, &branch, &base)?;
-            unlock_worktree_best_effort(&cli, &common_dir, &wt_path);
-            let verified = verify_linked_git_worktree(&ws_path, &wt_path)
-                .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
-            let copied_include_files =
-                copy_worktree_included_files(&source_root, &verified.worktree_toplevel);
-            let setup_command = discover_worktree_setup_command(&source_root);
-            let dirty = probe_dirty_status(&cli, &verified.worktree_toplevel)?;
-            Ok((verified, dirty, copied_include_files, setup_command))
-        })
-        .await
+        let (verified, dirty, copied_include_files, discovered_hook) = self
+            .run_blocking("worktree finalize creation failed", move || {
+                set_merge_base_config(&cli, &common_dir, &branch, &base)?;
+                unlock_worktree_best_effort(&cli, &common_dir, &wt_path);
+                let verified = verify_linked_git_worktree(&ws_path, &wt_path)
+                    .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
+                let copied_include_files =
+                    copy_worktree_included_files(&source_root, &verified.worktree_toplevel);
+                let discovered_hook = discover_worktree_setup_hook(&source_root);
+                let dirty = probe_dirty_status(&cli, &verified.worktree_toplevel)?;
+                Ok((verified, dirty, copied_include_files, discovered_hook))
+            })
+            .await?;
+        let setup_hook = match discovered_hook {
+            Some(hook) => {
+                let trust_status = self
+                    .resolve_setup_hook_trust_status(
+                        ctx.workspace_id,
+                        &hook.item_key,
+                        &hook.declaration_digest,
+                    )
+                    .await;
+                Some(WorktreeSetupHookInfo {
+                    item_key: hook.item_key,
+                    command: hook.command,
+                    declaration_digest: hook.declaration_digest,
+                    trust_status,
+                })
+            }
+            None => None,
+        };
+        Ok((verified, dirty, copied_include_files, setup_hook))
+    }
+
+    /// Evaluates fail-closed SHA-256 trust status for a discovered worktree setup hook.
+    async fn resolve_setup_hook_trust_status(
+        &self,
+        workspace_id: Uuid,
+        item_key: &str,
+        expected_digest: &str,
+    ) -> WorkspaceExtensionTrustStatus {
+        let Ok(records) = self
+            .inner
+            .runtime
+            .list_workspace_extension_trusts(workspace_id, None)
+            .await
+        else {
+            return WorkspaceExtensionTrustStatus::Untrusted;
+        };
+        let Some(record) = records.iter().find(|r| {
+            r.extension_kind == WorkspaceExtensionKind::ProjectHook && r.item_key == item_key
+        }) else {
+            return WorkspaceExtensionTrustStatus::Untrusted;
+        };
+        if record.declaration_digest == expected_digest {
+            WorkspaceExtensionTrustStatus::Trusted
+        } else {
+            WorkspaceExtensionTrustStatus::StaleDigest
+        }
     }
 
     /// Resolves `SourceRepo` metadata for `workspace_path` on Tokio's blocking pool.

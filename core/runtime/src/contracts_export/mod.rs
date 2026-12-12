@@ -118,7 +118,7 @@ use crate::{
         RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus, ThreadWorktreeStrategy,
         WorktreeCreationPhase, WorktreeCreationProgressEvent, WorktreeCreationRecord,
         WorktreeDirtySummary, WorktreeRemovalBlocker, WorktreeRemovalBlockerKind,
-        WorktreeStartHead, WorktreeStartRefsResult,
+        WorktreeSetupHookInfo, WorktreeStartHead, WorktreeStartRefsResult,
     },
 };
 
@@ -341,6 +341,7 @@ fn export_secondary_runtime_types(cfg: &Config, names: &mut BTreeSet<String>) {
         WorktreeDirtySummary,
         WorktreeRemovalBlocker,
         WorktreeRemovalBlockerKind,
+        WorktreeSetupHookInfo,
         WorktreeStartHead,
         WorktreeStartRefsResult,
     ];

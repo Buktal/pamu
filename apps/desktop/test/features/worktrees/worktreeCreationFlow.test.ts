@@ -110,7 +110,7 @@ describe("worktreeCreationFlow", () => {
               worktreePath: "/data/worktrees/a1b2c3d4/pamu",
               executionPath: "/data/worktrees/a1b2c3d4/pamu",
               copiedIncludeFiles: [],
-              setupCommand: null,
+              setupHook: null,
               output: "Preparing worktree (new branch 'feat/my-wt')\n",
               failureCode: null,
               errorDetail: null,

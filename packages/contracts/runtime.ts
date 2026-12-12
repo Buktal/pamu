@@ -185,7 +185,7 @@ export type CreateManagedWorktreeRequest = { workspaceId: string, operationId?: 
 /**
  * Outcome returned after a managed worktree has been created, configured, and unlocked.
  */
-export type CreateManagedWorktreeResult = { operationId: string, worktree: ManagedWorktreeInfo, copiedIncludeFiles: Array<string>, setupCommand: string | null, };
+export type CreateManagedWorktreeResult = { operationId: string, worktree: ManagedWorktreeInfo, copiedIncludeFiles: Array<string>, setupHook: WorktreeSetupHookInfo | null, };
 
 /**
  * Outcome returned by `pr_create`, distinguishing freshly created PRs from reused open PRs.
@@ -1097,7 +1097,7 @@ export type WorktreeCreationProgressEvent = { record: WorktreeCreationRecord, };
 /**
  * Live in-memory record describing an active or recently settled managed worktree creation.
  */
-export type WorktreeCreationRecord = { operationId: string, workspaceId: string, phase: WorktreeCreationPhase, startRef: string | null, branchName: string | null, worktreePath: string | null, executionPath: string | null, copiedIncludeFiles: Array<string>, setupCommand: string | null, output: string, failureCode: CommandFailureCode | null, errorDetail: string | null, startedAt: number, updatedAt: number, };
+export type WorktreeCreationRecord = { operationId: string, workspaceId: string, phase: WorktreeCreationPhase, startRef: string | null, branchName: string | null, worktreePath: string | null, executionPath: string | null, copiedIncludeFiles: Array<string>, setupHook: WorktreeSetupHookInfo | null, output: string, failureCode: CommandFailureCode | null, errorDetail: string | null, startedAt: number, updatedAt: number, };
 
 /**
  * Git status dirty-change counters probed with `-c status.showUntrackedFiles=normal`.
@@ -1113,6 +1113,11 @@ export type WorktreeRemovalBlocker = { kind: WorktreeRemovalBlockerKind, count: 
  * Classification of one active resource blocking managed worktree removal.
  */
 export type WorktreeRemovalBlockerKind = "creating" | "active_turn" | "queued_turn" | "pending_interaction" | "active_terminal" | "removing";
+
+/**
+ * Discovered `.pamu/worktree-setup.json` hook paired with its SHA-256 digest and trust status.
+ */
+export type WorktreeSetupHookInfo = { itemKey: string, command: string, declarationDigest: string, trustStatus: WorkspaceExtensionTrustStatus, };
 
 /**
  * Current HEAD commit and optional local branch reported as the default start reference.

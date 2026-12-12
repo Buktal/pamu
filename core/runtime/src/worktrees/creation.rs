@@ -40,7 +40,7 @@ use super::{
     types::{
         ActiveWorktreeCreationSummary, MAX_RETAINED_WORKTREE_CREATIONS,
         PAMU_CREATE_LOCK_REASON_PREFIX, WORKTREE_CREATION_OUTPUT_MAX_BYTES, WorktreeCreationPhase,
-        WorktreeCreationProgressEvent, WorktreeCreationRecord,
+        WorktreeCreationProgressEvent, WorktreeCreationRecord, WorktreeSetupHookInfo,
     },
 };
 
@@ -130,7 +130,7 @@ impl ActiveCreationRegistry {
             worktree_path: None,
             execution_path: None,
             copied_include_files: Vec::new(),
-            setup_command: None,
+            setup_hook: None,
             output: String::new(),
             failure_code: None,
             error_detail: None,
@@ -202,12 +202,12 @@ impl ActiveCreationRegistry {
     }
 
     /// Transitions an active creation record into `Completed`, attaching copied `.worktreeinclude`
-    /// paths and any discovered `.pamu/worktree-setup.json` command for UI display.
+    /// paths and any discovered `.pamu/worktree-setup.json` hook with SHA-256 trust status.
     pub(crate) fn finish_completed(
         &self,
         operation_id: Uuid,
         copied_include_files: Vec<String>,
-        setup_command: Option<String>,
+        setup_hook: Option<WorktreeSetupHookInfo>,
     ) {
         let snapshot = {
             let mut guard = self.entries.lock().expect("lock poisoned");
@@ -216,7 +216,7 @@ impl ActiveCreationRegistry {
             };
             entry.record.phase = WorktreeCreationPhase::Completed;
             entry.record.copied_include_files = copied_include_files;
-            entry.record.setup_command = setup_command;
+            entry.record.setup_hook = setup_hook;
             entry.record.failure_code = None;
             entry.record.error_detail = None;
             entry.record.updated_at = now_epoch_millis();

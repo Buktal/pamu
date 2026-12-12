@@ -22,6 +22,7 @@ import {
   rebuildThreadWorktree,
   sendTurn,
 } from "@/agent/client";
+import { grantWorkspaceExtensionTrust } from "@/agent/extensions";
 import { threadProjectionStore } from "@/agent/projection";
 import { getInstanceExecutablePath } from "@/agent/shell";
 import i18n, { extractErrorMessage, formatCommandFailureParts } from "@/i18n";
@@ -258,31 +259,68 @@ export function notifyWorktreeBootstrap(
       ),
     );
   }
-  if (record.setupCommand && worktreePath) {
-    const setupCommand = record.setupCommand;
+  if (record.setupHook && worktreePath) {
+    const setupHook = record.setupHook;
+    const isTrusted = setupHook.trustStatus === "trusted";
+    const isStale = setupHook.trustStatus === "stale_digest";
+    const noticeKey = isTrusted
+      ? "worktreeManage.confirm.setupHookReadyNotice"
+      : isStale
+        ? "worktreeManage.confirm.setupHookStaleNotice"
+        : "worktreeManage.confirm.setupHookUntrustedNotice";
+    const actionKey = isTrusted
+      ? "worktreeManage.confirm.setupHookRunAction"
+      : "worktreeManage.confirm.setupHookTrustAndRunAction";
+
+    const runHookInTerminal = () => {
+      useWorkbenchSyncStore.getState().requestRunInTerminal({
+        root: {
+          workspaceId: workspace.id,
+          worktreePath,
+          rootKey: buildExecutionRootKey(workspace.id, worktreePath),
+          workspaceName: workspace.name,
+        },
+        title: String(i18n.t("worktreeManage.confirm.setupHookTerminalTitle")),
+        command: setupHook.command,
+      });
+    };
+
     appToast.info(
       String(
-        i18n.t("worktreeManage.confirm.setupHookReadyNotice", {
-          command: setupCommand,
+        i18n.t(noticeKey, {
+          command: setupHook.command,
         }),
       ),
       {
         timeout: 20_000,
         action: {
-          label: String(i18n.t("worktreeManage.confirm.setupHookRunAction")),
+          label: String(i18n.t(actionKey)),
           onClick: () => {
-            useWorkbenchSyncStore.getState().requestRunInTerminal({
-              root: {
-                workspaceId: workspace.id,
-                worktreePath,
-                rootKey: buildExecutionRootKey(workspace.id, worktreePath),
-                workspaceName: workspace.name,
-              },
-              title: String(
-                i18n.t("worktreeManage.confirm.setupHookTerminalTitle"),
-              ),
-              command: setupCommand,
-            });
+            if (isTrusted) {
+              runHookInTerminal();
+              return;
+            }
+            void grantWorkspaceExtensionTrust({
+              workspaceId: workspace.id,
+              items: [
+                {
+                  extensionKind: "project_hook",
+                  itemKey: setupHook.itemKey,
+                  declarationDigest: setupHook.declarationDigest,
+                },
+              ],
+            })
+              .then(() => {
+                runHookInTerminal();
+              })
+              .catch((error) => {
+                appToast.error(
+                  extractErrorMessage(error) ||
+                    String(
+                      i18n.t("worktreeManage.confirm.setupHookTrustError"),
+                    ),
+                );
+              });
           },
         },
       },

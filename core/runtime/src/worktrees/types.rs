@@ -6,6 +6,7 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
+    extensions::WorkspaceExtensionTrustStatus,
     host_contracts::CommandFailureCode,
     model::{CONTRACTS_FILE, Thread},
 };
@@ -134,6 +135,17 @@ pub struct CreateManagedWorktreeRequest {
     pub branch_name: Option<String>,
 }
 
+/// Discovered `.pamu/worktree-setup.json` hook paired with its SHA-256 digest and trust status.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct WorktreeSetupHookInfo {
+    pub item_key: String,
+    pub command: String,
+    pub declaration_digest: String,
+    pub trust_status: WorkspaceExtensionTrustStatus,
+}
+
 /// Outcome returned after a managed worktree has been created, configured, and unlocked.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -144,7 +156,7 @@ pub struct CreateManagedWorktreeResult {
     #[serde(default)]
     pub copied_include_files: Vec<String>,
     #[serde(default)]
-    pub setup_command: Option<String>,
+    pub setup_hook: Option<WorktreeSetupHookInfo>,
 }
 
 /// Lifecycle phase of one in-memory managed worktree creation operation.
@@ -173,7 +185,7 @@ pub struct WorktreeCreationRecord {
     #[serde(default)]
     pub copied_include_files: Vec<String>,
     #[serde(default)]
-    pub setup_command: Option<String>,
+    pub setup_hook: Option<WorktreeSetupHookInfo>,
     pub output: String,
     pub failure_code: Option<CommandFailureCode>,
     pub error_detail: Option<String>,

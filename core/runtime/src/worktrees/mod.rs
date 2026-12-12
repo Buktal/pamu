@@ -31,8 +31,8 @@ pub use self::types::{
     RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult,
     RemoveManagedWorktreeStatus, ThreadWorktreeStrategy, WORKTREE_CREATION_OUTPUT_MAX_BYTES,
     WorktreeCreationPhase, WorktreeCreationProgressEvent, WorktreeCreationRecord,
-    WorktreeDirtySummary, WorktreeRemovalBlocker, WorktreeRemovalBlockerKind, WorktreeStartHead,
-    WorktreeStartRefsResult,
+    WorktreeDirtySummary, WorktreeRemovalBlocker, WorktreeRemovalBlockerKind,
+    WorktreeSetupHookInfo, WorktreeStartHead, WorktreeStartRefsResult,
 };
 
 /// Configurable capacity and timeout policy injected when opening `ManagedWorktreeService`.

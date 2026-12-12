@@ -1834,9 +1834,79 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
         created_merged.copied_include_files,
         vec![".env".to_string(), "config/local.json".to_string()]
     );
+    let first_hook = created_merged
+        .setup_hook
+        .as_ref()
+        .expect("setup hook must be discovered");
+    assert_eq!(first_hook.command, "bun install --frozen-lockfile");
+    assert_eq!(first_hook.item_key, ".pamu/worktree-setup.json");
+    assert_eq!(first_hook.declaration_digest.len(), 64);
     assert_eq!(
-        created_merged.setup_command.as_deref(),
-        Some("bun install --frozen-lockfile")
+        first_hook.trust_status,
+        pamu_agent_runtime::extensions::WorkspaceExtensionTrustStatus::Untrusted
+    );
+
+    // Grant SHA-256 trust for this exact setup command and verify subsequent creation reports Trusted.
+    services
+        .runtime
+        .grant_workspace_extension_trust(
+            pamu_agent_runtime::extensions::GrantWorkspaceExtensionTrustRequest {
+                workspace_id: ws.id,
+                worktree_path: None,
+                items: vec![
+                    pamu_agent_runtime::extensions::TrustWorkspaceExtensionItem {
+                        extension_kind:
+                            pamu_agent_runtime::extensions::WorkspaceExtensionKind::ProjectHook,
+                        item_key: first_hook.item_key.clone(),
+                        declaration_digest: first_hook.declaration_digest.clone(),
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap();
+    let created_trusted = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/trusted-hook".into()),
+        })
+        .await
+        .unwrap();
+    let trusted_hook = created_trusted.setup_hook.as_ref().unwrap();
+    assert_eq!(
+        trusted_hook.trust_status,
+        pamu_agent_runtime::extensions::WorkspaceExtensionTrustStatus::Trusted
+    );
+    assert_eq!(
+        trusted_hook.declaration_digest,
+        first_hook.declaration_digest
+    );
+
+    // Mutate `.pamu/worktree-setup.json` and verify digest mismatch falls back fail-closed to StaleDigest.
+    fs::write(
+        repo.join(".pamu").join("worktree-setup.json"),
+        r#"{"setupCommand":"bun install --force"}"#,
+    )
+    .unwrap();
+    let created_stale = services
+        .worktrees
+        .create(CreateManagedWorktreeRequest {
+            workspace_id: ws.id,
+            operation_id: None,
+            start_ref: None,
+            branch_name: Some("feat/stale-hook".into()),
+        })
+        .await
+        .unwrap();
+    let stale_hook = created_stale.setup_hook.as_ref().unwrap();
+    assert_eq!(stale_hook.command, "bun install --force");
+    assert_ne!(stale_hook.declaration_digest, first_hook.declaration_digest);
+    assert_eq!(
+        stale_hook.trust_status,
+        pamu_agent_runtime::extensions::WorkspaceExtensionTrustStatus::StaleDigest
     );
     let merged_wt_path = std::path::PathBuf::from(&created_merged.worktree.path);
     assert_eq!(

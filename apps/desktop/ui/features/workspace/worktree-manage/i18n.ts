@@ -57,8 +57,14 @@ export const worktreeManageLocale = defineLocaleBundle({
           "同时安全删除已完全合并的本地分支「{{branch}}」（仅执行 git branch -d）",
         copiedIncludeFilesNotice:
           "已按 .worktreeinclude 复制 {{count}} 个本地文件到新 Worktree。",
-        setupHookReadyNotice: "检测到仓库 Setup 脚本：{{command}}",
+        setupHookReadyNotice: "检测到已信任的仓库 Setup 脚本：{{command}}",
+        setupHookUntrustedNotice:
+          "检测到未信任的仓库 Setup 脚本（需确认信任后才可运行）：{{command}}",
+        setupHookStaleNotice:
+          "仓库 Setup 脚本内容已变更（摘要失效，需重新确认信任）：{{command}}",
         setupHookRunAction: "在内置终端运行",
+        setupHookTrustAndRunAction: "信任并运行",
+        setupHookTrustError: "保存 Setup 脚本信任状态失败，未执行命令。",
         setupHookTerminalTitle: "Worktree Setup",
         impactThreadsReadOnly:
           "原关联会话将保留为只读历史记录，后续可随时从原分支重建 Worktree 恢复。",
@@ -142,8 +148,16 @@ export const worktreeManageLocale = defineLocaleBundle({
           'Also safely delete local branch "{{branch}}" if already merged (git branch -d)',
         copiedIncludeFilesNotice:
           "Copied {{count}} local file(s) from .worktreeinclude into the new worktree.",
-        setupHookReadyNotice: "Worktree setup command detected: {{command}}",
+        setupHookReadyNotice:
+          "Trusted worktree setup command ready: {{command}}",
+        setupHookUntrustedNotice:
+          "Untrusted worktree setup command detected (explicit trust required): {{command}}",
+        setupHookStaleNotice:
+          "Worktree setup command changed since last trust (digest mismatch, re-trust required): {{command}}",
         setupHookRunAction: "Run in Terminal",
+        setupHookTrustAndRunAction: "Trust & Run",
+        setupHookTrustError:
+          "Failed to persist setup hook trust; command was not executed.",
         setupHookTerminalTitle: "Worktree Setup",
         impactThreadsReadOnly:
           "Linked threads remain readable as read-only history and can be rebuilt from the preserved branch anytime.",
