@@ -8,9 +8,10 @@ import type {
   PricingSyncStatus,
   RuntimeStatusSnapshot,
   UsageDateRange,
+  Workspace,
 } from "@pamu/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Check, ChevronDown, Folder, Globe, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
@@ -23,11 +24,21 @@ import {
 } from "@/agent/usage";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import {
+  AppDropdownMenuContent,
+  AppDropdownMenuItem,
+} from "@/components/Overlays";
+import {
+  DropdownMenu,
+  DropdownMenuGroup,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import {
   type UsageSettingsTab,
   useModalScope,
   useNavigationStore,
+  useWorkspacesQuery,
 } from "@/state";
 import { AppUsageBody } from "./AppUsageBody";
 import { RuntimeStatusBody } from "./RuntimeStatusBody";
@@ -93,15 +104,23 @@ function UsageStatsHeader({
   );
 }
 
-// Renders the dual-view tab bar (`App Usage` / `Runtime Status`).
+// Renders the dual-view tab bar (`App Usage` / `Runtime Status`) and optional workspace filter dropdown.
 function UsageTabToolbar({
   activeTab,
   onTabChange,
+  workspaces,
+  selectedWorkspaceId,
+  onSelectWorkspace,
 }: {
   activeTab: UsageSettingsTab;
   onTabChange: (tab: UsageSettingsTab) => void;
+  workspaces: readonly Workspace[];
+  selectedWorkspaceId: string | null;
+  onSelectWorkspace: (workspaceId: string | null) => void;
 }) {
   const { t } = useTranslation();
+  const selectedWorkspace =
+    workspaces.find((ws) => ws.id === selectedWorkspaceId) ?? null;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
@@ -138,6 +157,65 @@ function UsageTabToolbar({
           {t("usage.tabRuntimeStatus")}
         </button>
       </div>
+
+      {activeTab === "app-usage" && workspaces.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="usage-workspace-filter"
+                aria-label={t("usage.workspaceFilterLabel")}
+              />
+            }
+          >
+            {selectedWorkspace ? (
+              <Folder data-icon="inline-start" />
+            ) : (
+              <Globe data-icon="inline-start" />
+            )}
+            <span className="max-w-44 truncate">
+              {selectedWorkspace
+                ? selectedWorkspace.name
+                : t("usage.workspaceAll")}
+            </span>
+            <ChevronDown data-icon="inline-end" />
+          </DropdownMenuTrigger>
+          <AppDropdownMenuContent align="end" className="min-w-48">
+            <DropdownMenuGroup>
+              <AppDropdownMenuItem
+                onClick={() => onSelectWorkspace(null)}
+                className="justify-between gap-2"
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <Globe className="size-3.5 text-muted-foreground" />
+                  {t("usage.workspaceAll")}
+                </span>
+                {selectedWorkspaceId === null && (
+                  <Check className="size-3.5 text-foreground" />
+                )}
+              </AppDropdownMenuItem>
+              {workspaces.map((ws) => (
+                <AppDropdownMenuItem
+                  key={ws.id}
+                  onClick={() => onSelectWorkspace(ws.id)}
+                  className="justify-between gap-2"
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <Folder className="size-3.5 text-muted-foreground" />
+                    <span className="truncate">{ws.name}</span>
+                  </span>
+                  {selectedWorkspaceId === ws.id && (
+                    <Check className="size-3.5 text-foreground" />
+                  )}
+                </AppDropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          </AppDropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }
@@ -153,7 +231,9 @@ export function UsageStatsSection() {
     (s) => s.openProviderSettings,
   );
 
+  const { workspaces } = useWorkspacesQuery();
   const [dateRange, setDateRange] = useState<UsageDateRange>("30d");
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [syncingPricing, setSyncingPricing] = useState(false);
   const [probingInstanceId, setProbingInstanceId] = useState<string | null>(
@@ -165,8 +245,8 @@ export function UsageStatsSection() {
   useModalScope("usage-reset-confirm", resetDialogOpen);
 
   const dashboardQuery = useQuery({
-    queryKey: ["usage", "dashboard", dateRange],
-    queryFn: () => getUsageDashboard({ dateRange }),
+    queryKey: ["usage", "dashboard", dateRange, workspaceId],
+    queryFn: () => getUsageDashboard({ dateRange, workspaceId }),
   });
   const runtimeStatusQuery = useQuery({
     queryKey: ["usage", "runtime-status"],
@@ -270,6 +350,9 @@ export function UsageStatsSection() {
       <UsageTabToolbar
         activeTab={activeTab}
         onTabChange={setUsageSettingsTab}
+        workspaces={workspaces}
+        selectedWorkspaceId={workspaceId}
+        onSelectWorkspace={setWorkspaceId}
       />
 
       {actionError && (

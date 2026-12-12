@@ -364,6 +364,7 @@ async fn search_four_class_boundary_matrix() {
             query: "PartialInterruptBeacon".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -376,6 +377,7 @@ async fn search_four_class_boundary_matrix() {
             query: "半截".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -389,6 +391,7 @@ async fn search_four_class_boundary_matrix() {
             query: "PartialInterruptBeacon".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -410,6 +413,7 @@ async fn search_four_class_boundary_matrix() {
             query: "ExactSnippet240Marker".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -426,6 +430,7 @@ async fn search_four_class_boundary_matrix() {
             query: "OverSnippet241Marker".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -447,6 +452,7 @@ async fn search_four_class_boundary_matrix() {
             query: "exact50cap".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -459,6 +465,7 @@ async fn search_four_class_boundary_matrix() {
             query: "exact50cap".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -482,6 +489,7 @@ async fn search_four_class_boundary_matrix() {
             query: long_query,
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -510,6 +518,7 @@ async fn search_four_class_boundary_matrix() {
             query: "policydoc".into(),
             workspace_id: None,
             limit: Some(50),
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -536,6 +545,7 @@ async fn search_four_class_boundary_matrix() {
             query: "policydoc".into(),
             workspace_id: None,
             limit: Some(50),
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -573,6 +583,7 @@ async fn search_four_class_boundary_matrix() {
             query: "po".into(),
             workspace_id: None,
             limit: Some(50),
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -599,6 +610,7 @@ async fn search_four_class_boundary_matrix() {
             query: "po".into(),
             workspace_id: None,
             limit: Some(50),
+            include_archived: false,
         })
         .await
         .unwrap();

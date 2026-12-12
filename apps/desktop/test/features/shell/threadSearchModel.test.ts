@@ -253,11 +253,13 @@ describe("searchThreads transport seam and response grouping", () => {
       query: "认证",
       workspaceId: "ws-a",
       limit: null,
+      includeArchived: false,
     });
     expect(receivedQueries[0]).toEqual({
       query: "认证",
       workspaceId: "ws-a",
       limit: null,
+      includeArchived: false,
     });
     expect(shortRes.mode).toBe("short_scan");
     expect(shortRes.degradedShortQuery).toBe(true);
@@ -272,6 +274,7 @@ describe("searchThreads transport seam and response grouping", () => {
       query: "capword",
       workspaceId: null,
       limit: SEARCH_MAX_RESULTS,
+      includeArchived: true,
     });
     expect(cappedRes.mode).toBe("fts_trigram");
     expect(cappedRes.hits).toHaveLength(SEARCH_MAX_RESULTS);

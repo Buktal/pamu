@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::model::CONTRACTS_FILE;
 
-/// Request payload for full-text search across active (non-archived) threads.
+/// Request payload for full-text search across active threads (with optional archived inclusion).
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
@@ -14,6 +14,8 @@ pub struct ThreadSearchQuery {
     pub query: String,
     pub workspace_id: Option<Uuid>,
     pub limit: Option<usize>,
+    #[serde(default)]
+    pub include_archived: bool,
 }
 
 /// Identifies which indexed source matched a thread search hit.

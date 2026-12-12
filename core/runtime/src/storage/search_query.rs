@@ -336,6 +336,7 @@ impl Store {
                 &normalized,
                 &tokens,
                 query.workspace_id,
+                query.include_archived,
                 effective_limit,
                 policy,
             )
@@ -344,6 +345,7 @@ impl Store {
                 &normalized,
                 &tokens,
                 query.workspace_id,
+                query.include_archived,
                 effective_limit,
                 policy,
             )
@@ -356,6 +358,7 @@ impl Store {
         normalized: &str,
         tokens: &[&str],
         workspace_id: Option<Uuid>,
+        include_archived: bool,
         limit: usize,
         policy: SearchPolicy,
     ) -> Result<ThreadSearchResponse, RuntimeError> {
@@ -373,7 +376,7 @@ impl Store {
              JOIN threads t ON t.id = d.thread_id
              LEFT JOIN workspaces w ON w.id = t.workspace_id
              WHERE thread_search_fts MATCH ?1
-               AND t.archived_at IS NULL
+               AND (?4 = 1 OR t.archived_at IS NULL)
                AND (?2 IS NULL OR t.workspace_id = ?2)
              ORDER BY f.rowid DESC
              LIMIT ?3"
@@ -381,7 +384,7 @@ impl Store {
         let mut stmt = self.connection.prepare_cached(&sql)?;
         let mut candidates: Vec<CandidateDocRow> = stmt
             .query_map(
-                params![match_expr, workspace_id, fetch_limit],
+                params![match_expr, workspace_id, fetch_limit, i64::from(include_archived)],
                 read_candidate_doc_row,
             )?
             .collect::<Result<_, _>>()?;
@@ -416,10 +419,11 @@ impl Store {
         })
     }
 
-    /// Loads up to `limit` newest active thread titles for short-query scanning and reports truncation.
+    /// Loads up to `limit` newest thread titles for short-query scanning and reports truncation.
     fn load_active_title_rows(
         &self,
         workspace_id: Option<Uuid>,
+        include_archived: bool,
         limit: usize,
     ) -> Result<(Vec<ActiveTitleRow>, bool), RuntimeError> {
         let fetch_limit = limit.saturating_add(1) as i64;
@@ -431,14 +435,16 @@ impl Store {
                     t.updated_at AS thread_updated_at
              FROM threads t
              LEFT JOIN workspaces w ON w.id = t.workspace_id
-             WHERE t.archived_at IS NULL
+             WHERE (?3 = 1 OR t.archived_at IS NULL)
                AND (?1 IS NULL OR t.workspace_id = ?1)
              ORDER BY t.updated_at DESC, t.rowid DESC
              LIMIT ?2"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
         let mut rows: Vec<ActiveTitleRow> = stmt
-            .query_map(params![workspace_id, fetch_limit], |row| {
+            .query_map(
+                params![workspace_id, fetch_limit, i64::from(include_archived)],
+                |row| {
                 Ok(ActiveTitleRow {
                     rowid: row.get("rowid")?,
                     thread_id: row.get("thread_id")?,
@@ -459,10 +465,11 @@ impl Store {
         Ok((rows, capped))
     }
 
-    /// Loads up to `limit` newest active prompt and assistant documents for short-query scanning.
+    /// Loads up to `limit` newest prompt and assistant documents for short-query scanning.
     fn load_short_scan_doc_rows(
         &self,
         workspace_id: Option<Uuid>,
+        include_archived: bool,
         limit: usize,
     ) -> Result<(Vec<CandidateDocRow>, bool), RuntimeError> {
         let fetch_limit = limit.saturating_add(1) as i64;
@@ -477,14 +484,17 @@ impl Store {
              JOIN threads t ON t.id = d.thread_id
              LEFT JOIN workspaces w ON w.id = t.workspace_id
              WHERE d.doc_kind IN ('prompt', 'assistant')
-               AND t.archived_at IS NULL
+               AND (?3 = 1 OR t.archived_at IS NULL)
                AND (?1 IS NULL OR t.workspace_id = ?1)
              ORDER BY d.doc_id DESC
              LIMIT ?2"
         );
         let mut stmt = self.connection.prepare_cached(&sql)?;
         let mut rows: Vec<CandidateDocRow> = stmt
-            .query_map(params![workspace_id, fetch_limit], read_candidate_doc_row)?
+            .query_map(
+                params![workspace_id, fetch_limit, i64::from(include_archived)],
+                read_candidate_doc_row,
+            )?
             .collect::<Result<_, _>>()?;
         drop(stmt);
 
@@ -495,22 +505,23 @@ impl Store {
         Ok((rows, capped))
     }
 
-    /// Scans active thread titles and newest `<= short_scan_limit` message docs for queries with 1-2 char tokens.
+    /// Scans thread titles and newest `<= short_scan_limit` message docs for queries with 1-2 char tokens.
     fn search_via_short_scan(
         &self,
         normalized: &str,
         tokens: &[&str],
         workspace_id: Option<Uuid>,
+        include_archived: bool,
         limit: usize,
         policy: SearchPolicy,
     ) -> Result<ThreadSearchResponse, RuntimeError> {
         let (title_rows, title_scan_capped) =
-            self.load_active_title_rows(workspace_id, policy.candidate_limit)?;
+            self.load_active_title_rows(workspace_id, include_archived, policy.candidate_limit)?;
         let mut title_hits =
             collect_short_title_hits(title_rows, normalized, tokens, policy.snippet_max_chars);
 
         let (doc_rows, short_scan_capped) =
-            self.load_short_scan_doc_rows(workspace_id, policy.short_scan_limit)?;
+            self.load_short_scan_doc_rows(workspace_id, include_archived, policy.short_scan_limit)?;
         let mut turn_hits: HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)> = HashMap::new();
         let mut candidate_capped = title_scan_capped;
         for row in doc_rows {

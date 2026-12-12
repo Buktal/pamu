@@ -312,6 +312,7 @@ async fn soak_long_session_pagination_fts5_search_and_backpressure_resync() {
             query: "needle_earliest_turn".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();

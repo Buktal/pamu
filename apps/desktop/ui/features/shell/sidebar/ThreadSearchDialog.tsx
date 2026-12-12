@@ -136,6 +136,7 @@ export function ThreadSearchDialog() {
   const [scope, setScope] = useState<ThreadSearchScope>(() =>
     resolveDefaultSearchScope(activeWorkspaceId),
   );
+  const [includeArchived, setIncludeArchived] = useState(false);
   const [response, setResponse] = useState<ThreadSearchResponse | null>(null);
   const [fileHits, setFileHits] = useState<WorkspaceFileEntry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -174,6 +175,7 @@ export function ThreadSearchDialog() {
     }
     requestIdRef.current += 1;
     setQuery("");
+    setIncludeArchived(false);
     setResponse(null);
     setFileHits([]);
     setLoading(false);
@@ -187,6 +189,7 @@ export function ThreadSearchDialog() {
         (params: {
           query: string;
           workspaceId: string | null;
+          includeArchived: boolean;
           fileWorkspaceId: string | null;
           worktreePath: string | null;
           requestId: number;
@@ -196,6 +199,7 @@ export function ThreadSearchDialog() {
             query: params.query,
             workspaceId: params.workspaceId,
             limit: null,
+            includeArchived: params.includeArchived,
           });
           const filesPromise = params.fileWorkspaceId
             ? searchWorkspaceFiles({
@@ -260,6 +264,7 @@ export function ThreadSearchDialog() {
     debouncedSearch({
       query: trimmedQuery,
       workspaceId: scopedWorkspaceId,
+      includeArchived,
       fileWorkspaceId: activeWorkspaceId,
       worktreePath: activeWorktreePath,
       requestId,
@@ -269,6 +274,7 @@ export function ThreadSearchDialog() {
     activeWorkspaceId,
     activeWorktreePath,
     debouncedSearch,
+    includeArchived,
     open,
     scopedWorkspaceId,
     shouldSearchThreads,
@@ -613,30 +619,48 @@ export function ThreadSearchDialog() {
 
         {!parsedQuery.commandOnly && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2">
-            <SegmentedControl<ThreadSearchScope>
-              value={effectiveScope}
-              onValueChange={setScope}
-              ariaLabel={t("threadSearch.scopeLabel")}
-              size="xs"
-              className="bg-popover"
-              options={[
-                {
-                  value: "current",
-                  label: activeWorkspace
-                    ? t("threadSearch.scopeCurrentWorkspaceNamed", {
-                        name: activeWorkspace.name,
-                      })
-                    : t("threadSearch.scopeCurrentWorkspace"),
-                  disabled: activeWorkspaceId === null,
-                  testId: "thread-search-scope-current",
-                },
-                {
-                  value: "all",
-                  label: t("threadSearch.scopeAllWorkspaces"),
-                  testId: "thread-search-scope-all",
-                },
-              ]}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <SegmentedControl<ThreadSearchScope>
+                value={effectiveScope}
+                onValueChange={setScope}
+                ariaLabel={t("threadSearch.scopeLabel")}
+                size="xs"
+                className="bg-popover"
+                options={[
+                  {
+                    value: "current",
+                    label: activeWorkspace
+                      ? t("threadSearch.scopeCurrentWorkspaceNamed", {
+                          name: activeWorkspace.name,
+                        })
+                      : t("threadSearch.scopeCurrentWorkspace"),
+                    disabled: activeWorkspaceId === null,
+                    testId: "thread-search-scope-current",
+                  },
+                  {
+                    value: "all",
+                    label: t("threadSearch.scopeAllWorkspaces"),
+                    testId: "thread-search-scope-all",
+                  },
+                ]}
+              />
+
+              <Button
+                type="button"
+                variant={includeArchived ? "secondary" : "ghost"}
+                size="xs"
+                aria-pressed={includeArchived}
+                data-testid="thread-search-include-archived"
+                onClick={() => setIncludeArchived((prev) => !prev)}
+                className={
+                  includeArchived
+                    ? "border border-border text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }
+              >
+                {t("threadSearch.includeArchived")}
+              </Button>
+            </div>
 
             {shouldSearchThreads && response && !loading && (
               <span className="font-mono text-ui-xs tabular-nums text-subtle-foreground">

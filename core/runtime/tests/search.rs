@@ -266,6 +266,7 @@ async fn fts5_trigram_searches_titles_prompts_and_assistant_prose_while_excludin
             query: "认证网关".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -282,6 +283,7 @@ async fn fts5_trigram_searches_titles_prompts_and_assistant_prose_while_excludin
             query: "PIPELINE".into(),
             workspace_id: thread.workspace_id,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -297,6 +299,7 @@ async fn fts5_trigram_searches_titles_prompts_and_assistant_prose_while_excludin
             query: "OAuthRefreshToken".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -323,6 +326,7 @@ async fn fts5_trigram_searches_titles_prompts_and_assistant_prose_while_excludin
                 query: excluded.into(),
                 workspace_id: None,
                 limit: None,
+                include_archived: false,
             })
             .await
             .unwrap();
@@ -345,6 +349,7 @@ async fn fts5_trigram_searches_titles_prompts_and_assistant_prose_while_excludin
                 query: tricky.into(),
                 workspace_id: None,
                 limit: None,
+                include_archived: false,
             })
             .await;
         assert!(res.is_ok(), "tricky FTS5 query {tricky} must not fail");
@@ -367,6 +372,7 @@ async fn short_one_and_two_char_queries_degrade_to_bounded_scan_and_exclude_nois
             query: "认证".into(),
             workspace_id: thread.workspace_id,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -384,6 +390,7 @@ async fn short_one_and_two_char_queries_degrade_to_bounded_scan_and_exclude_nois
             query: "署".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -402,6 +409,7 @@ async fn short_one_and_two_char_queries_degrade_to_bounded_scan_and_exclude_nois
             query: "密钥".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -434,6 +442,7 @@ async fn multi_word_short_chinese_queries_match_non_adjacent_tokens_and_require_
             query: "登录 报错".into(),
             workspace_id: thread.workspace_id,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -450,6 +459,7 @@ async fn multi_word_short_chinese_queries_match_non_adjacent_tokens_and_require_
             query: "oauth 报错".into(),
             workspace_id: thread.workspace_id,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -494,6 +504,7 @@ async fn search_respects_workspace_scope_archive_exclusion_and_rename_delete_ind
             query: "SharedBeacon".into(),
             workspace_id: thread_a.workspace_id,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -507,6 +518,7 @@ async fn search_respects_workspace_scope_archive_exclusion_and_rename_delete_ind
             query: "SharedBeacon".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -519,6 +531,7 @@ async fn search_respects_workspace_scope_archive_exclusion_and_rename_delete_ind
             query: "SharedBeacon".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -530,6 +543,7 @@ async fn search_respects_workspace_scope_archive_exclusion_and_rename_delete_ind
             query: "Be".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -540,12 +554,47 @@ async fn search_respects_workspace_scope_archive_exclusion_and_rename_delete_ind
             .all(|hit| hit.thread_id != thread_b.id)
     );
 
+    // Enabling `include_archived` includes archived threads in both FTS5 and short-scan queries.
+    let fts_including_archived = runtime
+        .search_threads(ThreadSearchQuery {
+            query: "SharedBeacon".into(),
+            workspace_id: None,
+            limit: None,
+            include_archived: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(fts_including_archived.hits.len(), 2);
+    assert!(
+        fts_including_archived
+            .hits
+            .iter()
+            .any(|hit| hit.thread_id == thread_b.id)
+    );
+
+    let short_including_archived = runtime
+        .search_threads(ThreadSearchQuery {
+            query: "Be".into(),
+            workspace_id: None,
+            limit: None,
+            include_archived: true,
+        })
+        .await
+        .unwrap();
+    assert!(
+        short_including_archived
+            .hits
+            .iter()
+            .any(|hit| hit.thread_id == thread_b.id)
+    );
+
     runtime.restore_thread(thread_b.id).await.unwrap();
     let after_restore = runtime
         .search_threads(ThreadSearchQuery {
             query: "SharedBeacon".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -561,6 +610,7 @@ async fn search_respects_workspace_scope_archive_exclusion_and_rename_delete_ind
             query: "AlphaQuotaTitle".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -570,6 +620,7 @@ async fn search_respects_workspace_scope_archive_exclusion_and_rename_delete_ind
             query: "RenamedDeltaTitle".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -583,6 +634,7 @@ async fn search_respects_workspace_scope_archive_exclusion_and_rename_delete_ind
             query: "SharedBeacon".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -611,6 +663,7 @@ async fn search_enforces_snippet_240_char_cap_result_50_cap_and_scan_bounds() {
             query: "TargetNeedle".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -632,6 +685,7 @@ async fn search_enforces_snippet_240_char_cap_result_50_cap_and_scan_bounds() {
             query: "capmarker".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -644,6 +698,7 @@ async fn search_enforces_snippet_240_char_cap_result_50_cap_and_scan_bounds() {
             query: "capmarker".into(),
             workspace_id: None,
             limit: Some(500),
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -673,6 +728,7 @@ async fn search_enforces_snippet_240_char_cap_result_50_cap_and_scan_bounds() {
             query: "capmarker".into(),
             workspace_id: None,
             limit: Some(50),
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -699,6 +755,7 @@ async fn search_enforces_snippet_240_char_cap_result_50_cap_and_scan_bounds() {
             query: "ca".into(),
             workspace_id: None,
             limit: Some(50),
+            include_archived: false,
         })
         .await
         .unwrap();

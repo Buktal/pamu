@@ -202,7 +202,9 @@ export const shellLocale = defineLocaleBundle({
       loading: "正在检索本地历史…",
       emptyRecent: "当前范围内暂无活跃会话。",
       emptyMatches: "未找到与「{{query}}」匹配的活跃会话或正文。",
-      emptyHint: "提示：已归档会话请在「设置 → 归档管理」中查找。",
+      emptyHint:
+        "提示：可开启上方「含已归档」开关或在「设置 → 归档管理」中查找已归档会话。",
+      includeArchived: "含已归档",
       switchToAllWorkspaces: "改为搜索全部工作区",
       shortQueryNotice:
         "短词模式（1–2 字符）：仅扫描最近 20,000 条消息，输入 3 个及以上字符可启用全文索引。",
@@ -510,7 +512,8 @@ export const shellLocale = defineLocaleBundle({
       emptyRecent: "No active sessions in this scope yet.",
       emptyMatches: 'No active sessions or messages matched "{{query}}".',
       emptyHint:
-        "Archived sessions are excluded here — browse them in Settings → Archive.",
+        'Enable "Include archived" above or browse archived sessions in Settings → Archive.',
+      includeArchived: "Include archived",
       switchToAllWorkspaces: "Search all workspaces instead",
       shortQueryNotice:
         "Short-query mode (1–2 chars): scanning up to 20,000 newest messages. Type 3+ characters for full-text index search.",

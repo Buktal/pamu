@@ -261,6 +261,7 @@ async fn renames_thread_with_validation_title_lock_and_fts_sync() {
             query: "核心架构".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -417,6 +418,7 @@ async fn previews_and_hard_deletes_idle_thread_reclaiming_sqlite_pages() {
             query: "待删除大型会话".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();
@@ -426,6 +428,7 @@ async fn previews_and_hard_deletes_idle_thread_reclaiming_sqlite_pages() {
             query: "payload-block".into(),
             workspace_id: None,
             limit: None,
+            include_archived: false,
         })
         .await
         .unwrap();

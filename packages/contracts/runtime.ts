@@ -870,9 +870,9 @@ export type ThreadSearchMatchKind = "title" | "user" | "assistant";
 export type ThreadSearchMode = "empty" | "fts_trigram" | "short_scan";
 
 /**
- * Request payload for full-text search across active (non-archived) threads.
+ * Request payload for full-text search across active threads (with optional archived inclusion).
  */
-export type ThreadSearchQuery = { query: string, workspaceId: string | null, limit: number | null, };
+export type ThreadSearchQuery = { query: string, workspaceId: string | null, limit: number | null, includeArchived: boolean, };
 
 /**
  * Bounded response returned by `AgentRuntime::search_threads`.
