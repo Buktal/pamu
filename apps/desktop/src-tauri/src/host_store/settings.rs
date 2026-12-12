@@ -14,8 +14,9 @@ use std::{
 use pamu_agent_runtime::fs_atomic::rename_with_retry;
 
 pub use pamu_agent_runtime::host_contracts::{
-    CURRENT_SETTINGS_VERSION, DesktopSettings, LanguagePreference, ManagedWorktreeRootsInfo,
-    ThemePreference, WindowState,
+    CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference,
+    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_ZOOM_PERCENT, MIN_UI_ZOOM_PERCENT,
+    ManagedWorktreeRootsInfo, ThemePreference, WindowState,
 };
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
@@ -104,7 +105,7 @@ enum ReadOutcome {
 /// Outcome of validating the current settings version in memory.
 /// Produced without side effects so callers can gate startup before mutating disk.
 enum ParsedSettings {
-    Ready(DesktopSettings),
+    Ready(Box<DesktopSettings>),
     ObsoleteVersion,
     UnsupportedVersion,
     Corrupt,
@@ -113,7 +114,7 @@ enum ParsedSettings {
 /// Deferred action selected during read-only inspection and applied on commit.
 /// Keeps corruption quarantine out of the version-check phase.
 enum PendingAction {
-    Ready(DesktopSettings),
+    Ready(Box<DesktopSettings>),
     QuarantineCorrupt,
 }
 
@@ -135,7 +136,7 @@ impl PendingSettings {
     /// Commits pending corrupt-file quarantine and opens the live settings store.
     pub fn commit(self) -> Result<SettingsStore, SettingsError> {
         let settings = match self.action {
-            PendingAction::Ready(settings) => settings,
+            PendingAction::Ready(settings) => *settings,
             PendingAction::QuarantineCorrupt => {
                 quarantine_corrupt(&self.path)?;
                 DesktopSettings::default()
@@ -238,7 +239,7 @@ impl SettingsStore {
 /// Reads and classifies `settings.json` without writing or renaming any files.
 fn inspect_path(path: &Path) -> Result<PendingAction, SettingsError> {
     let bytes = match read_bounded(path)? {
-        ReadOutcome::Missing => return Ok(PendingAction::Ready(DesktopSettings::default())),
+        ReadOutcome::Missing => return Ok(PendingAction::Ready(Box::default())),
         ReadOutcome::Oversized => return Ok(PendingAction::QuarantineCorrupt),
         ReadOutcome::Bytes(bytes) => bytes,
     };
@@ -295,7 +296,7 @@ fn parse_current_settings(value: Value) -> ParsedSettings {
     if validate_settings(&settings).is_err() {
         return ParsedSettings::Corrupt;
     }
-    ParsedSettings::Ready(settings)
+    ParsedSettings::Ready(Box::new(settings))
 }
 
 /// Validates and applies a custom `worktreesDirectory` update, archiving the previously configured
@@ -385,6 +386,34 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
             .any(|dir| !is_valid_worktrees_directory(dir))
     {
         return Err(SettingsError::InvalidWorktreeDirectory);
+    }
+    if !(MIN_UI_ZOOM_PERCENT..=MAX_UI_ZOOM_PERCENT).contains(&settings.ui_zoom_percent) {
+        return Err(SettingsError::InvalidSettings);
+    }
+    if let Some(editor) = settings.preferred_external_editor.as_deref() {
+        let trimmed = editor.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().count() > MAX_EXTERNAL_EDITOR_CHARS
+            || trimmed.chars().any(char::is_control)
+        {
+            return Err(SettingsError::InvalidSettings);
+        }
+    }
+    if settings
+        .outbound_proxy
+        .clone()
+        .normalize_and_validate()
+        .is_err()
+    {
+        return Err(SettingsError::InvalidSettings);
+    }
+    if settings.disabled_user_skills.len() > MAX_DISABLED_USER_SKILLS
+        || settings.disabled_user_skills.iter().any(|name| {
+            let trimmed = name.trim();
+            trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(char::is_control)
+        })
+    {
+        return Err(SettingsError::InvalidSettings);
     }
 
     let mut seen_secret_refs = HashSet::new();

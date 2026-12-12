@@ -94,6 +94,9 @@ pub(super) fn build_main_window(
         builder = builder.decorations(false).icon(WINDOW_ICON).ok()?;
     }
     let window = builder.build().ok()?;
+    if initial.ui_zoom_percent != crate::host_store::settings::DEFAULT_UI_ZOOM_PERCENT {
+        let _ = window.set_zoom(f64::from(initial.ui_zoom_percent) / 100.0);
+    }
     #[cfg(windows)]
     {
         let host = app.clone();

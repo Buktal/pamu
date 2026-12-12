@@ -123,9 +123,12 @@ mod data_reset_tests {
 mod settings_tests {
     use std::fs;
 
-    use pamu_agent_runtime::model::{
-        AcpInstanceConfig, AcpSourceKind, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES,
-        ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
+    use pamu_agent_runtime::{
+        host_contracts::{OutboundProxyMode, OutboundProxySettings},
+        model::{
+            AcpInstanceConfig, AcpSourceKind, ClaudeInstanceConfig, MAX_PROVIDER_INSTANCES,
+            ProviderAccentColor, ProviderDriverConfig, ProviderDriverKind, ProviderInstanceConfig,
+        },
     };
 
     use super::super::settings::*;
@@ -599,6 +602,79 @@ mod settings_tests {
             before
         );
         assert_eq!(store.current().theme, ThemePreference::Dark);
+    }
+
+    /// Verifies persistence and validation bounds for `uiZoomPercent`, `closeToTray`,
+    /// `preferredExternalEditor`, `outboundProxy`, and `disabledUserSkills`.
+    #[test]
+    fn validates_and_persists_desktop_p0_settings_extensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::load(dir.path()).unwrap();
+
+        let saved = store
+            .update(|settings| {
+                settings.close_to_tray = true;
+                settings.ui_zoom_percent = MAX_UI_ZOOM_PERCENT;
+                settings.preferred_external_editor = Some("code".into());
+                settings.outbound_proxy = OutboundProxySettings {
+                    mode: OutboundProxyMode::Custom,
+                    custom_url: Some("http://127.0.0.1:7890".into()),
+                    no_proxy: Some("localhost,127.0.0.1".into()),
+                };
+                settings.disabled_user_skills = (0..MAX_DISABLED_USER_SKILLS)
+                    .map(|i| format!("skill-{i}"))
+                    .collect();
+            })
+            .unwrap();
+        assert!(saved.close_to_tray);
+        assert_eq!(saved.ui_zoom_percent, MAX_UI_ZOOM_PERCENT);
+        assert_eq!(saved.preferred_external_editor.as_deref(), Some("code"));
+        assert_eq!(saved.outbound_proxy.mode, OutboundProxyMode::Custom);
+        assert_eq!(saved.disabled_user_skills.len(), MAX_DISABLED_USER_SKILLS);
+
+        let reloaded = SettingsStore::load(dir.path()).unwrap();
+        assert_eq!(reloaded.current(), saved);
+
+        // Zoom out of range (below 80 or above 150) is rejected.
+        for bad_zoom in [MIN_UI_ZOOM_PERCENT - 1, MAX_UI_ZOOM_PERCENT + 1] {
+            let err = store
+                .update(|settings| settings.ui_zoom_percent = bad_zoom)
+                .unwrap_err();
+            assert_eq!(err, SettingsError::InvalidSettings);
+        }
+
+        // Custom proxy with missing or non-proxy URL is rejected.
+        for bad_url in [None, Some("ftp://127.0.0.1:7890".into())] {
+            let err = store
+                .update(|settings| {
+                    settings.outbound_proxy = OutboundProxySettings {
+                        mode: OutboundProxyMode::Custom,
+                        custom_url: bad_url,
+                        no_proxy: None,
+                    };
+                })
+                .unwrap_err();
+            assert_eq!(err, SettingsError::InvalidSettings);
+        }
+
+        // Disabled user skills exceeding MAX_DISABLED_USER_SKILLS is rejected.
+        let err = store
+            .update(|settings| {
+                settings.disabled_user_skills = (0..=MAX_DISABLED_USER_SKILLS)
+                    .map(|i| format!("skill-{i}"))
+                    .collect();
+            })
+            .unwrap_err();
+        assert_eq!(err, SettingsError::InvalidSettings);
+
+        // External editor exceeding MAX_EXTERNAL_EDITOR_CHARS is rejected.
+        let err = store
+            .update(|settings| {
+                settings.preferred_external_editor =
+                    Some("e".repeat(MAX_EXTERNAL_EDITOR_CHARS + 1));
+            })
+            .unwrap_err();
+        assert_eq!(err, SettingsError::InvalidSettings);
     }
 }
 

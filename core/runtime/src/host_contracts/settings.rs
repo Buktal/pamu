@@ -14,6 +14,89 @@ use super::{HOST_CONTRACTS_FILE, double_option};
 /// Current settings schema version supported by this desktop build.
 pub const CURRENT_SETTINGS_VERSION: u32 = 5;
 
+/// Default WebView UI zoom percentage (100% = 1.0x).
+pub const DEFAULT_UI_ZOOM_PERCENT: u16 = 100;
+
+/// Minimum allowed WebView UI zoom percentage (80% = 0.8x).
+pub const MIN_UI_ZOOM_PERCENT: u16 = 80;
+
+/// Maximum allowed WebView UI zoom percentage (150% = 1.5x).
+pub const MAX_UI_ZOOM_PERCENT: u16 = 150;
+
+/// Maximum number of globally disabled user-level skill names persisted in `settings.json`.
+pub const MAX_DISABLED_USER_SKILLS: usize = 256;
+
+/// Maximum character length for a persisted external editor identifier or custom command path.
+pub const MAX_EXTERNAL_EDITOR_CHARS: usize = 512;
+
+/// Returns the default UI zoom percentage for `serde(default)` deserialization.
+const fn default_ui_zoom_percent() -> u16 {
+    DEFAULT_UI_ZOOM_PERCENT
+}
+
+/// Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = HOST_CONTRACTS_FILE)]
+pub enum OutboundProxyMode {
+    #[default]
+    System,
+    Direct,
+    Custom,
+}
+
+/// Configured outbound network proxy settings applied to shared HTTP clients and spawned CLI processes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = HOST_CONTRACTS_FILE)]
+pub struct OutboundProxySettings {
+    #[serde(default)]
+    pub mode: OutboundProxyMode,
+    #[serde(default)]
+    pub custom_url: Option<String>,
+    #[serde(default)]
+    pub no_proxy: Option<String>,
+}
+
+impl From<OutboundProxySettings> for pamu_adapter_support::http::OutboundProxyConfig {
+    /// Converts persisted desktop proxy settings into the shared HTTP pool configuration.
+    fn from(value: OutboundProxySettings) -> Self {
+        Self {
+            mode: match value.mode {
+                OutboundProxyMode::System => pamu_adapter_support::http::OutboundProxyMode::System,
+                OutboundProxyMode::Direct => pamu_adapter_support::http::OutboundProxyMode::Direct,
+                OutboundProxyMode::Custom => pamu_adapter_support::http::OutboundProxyMode::Custom,
+            },
+            custom_url: value.custom_url,
+            no_proxy: value.no_proxy,
+        }
+    }
+}
+
+impl OutboundProxySettings {
+    /// Normalizes blank optional fields to `None` and validates proxy URL/scheme invariants.
+    pub fn normalize_and_validate(self) -> Result<Self, String> {
+        let normalized = Self {
+            mode: self.mode,
+            custom_url: self
+                .custom_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string),
+            no_proxy: self
+                .no_proxy
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string),
+        };
+        let config: pamu_adapter_support::http::OutboundProxyConfig = normalized.clone().into();
+        config.validate()?;
+        Ok(normalized)
+    }
+}
+
 /// User-selected theme mode restored before the main window's first paint.
 /// Serialized in kebab-case inside `settings.json`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -69,6 +152,16 @@ pub struct DesktopSettings {
     pub worktrees_directory: Option<String>,
     pub previous_worktrees_directories: Vec<String>,
     pub external_mcp_servers: BTreeMap<String, ExternalMcpServerConfig>,
+    #[serde(default)]
+    pub close_to_tray: bool,
+    #[serde(default = "default_ui_zoom_percent")]
+    pub ui_zoom_percent: u16,
+    #[serde(default)]
+    pub preferred_external_editor: Option<String>,
+    #[serde(default)]
+    pub outbound_proxy: OutboundProxySettings,
+    #[serde(default)]
+    pub disabled_user_skills: Vec<String>,
 }
 
 impl Default for DesktopSettings {
@@ -87,6 +180,11 @@ impl Default for DesktopSettings {
             worktrees_directory: None,
             previous_worktrees_directories: Vec::new(),
             external_mcp_servers: BTreeMap::new(),
+            close_to_tray: false,
+            ui_zoom_percent: DEFAULT_UI_ZOOM_PERCENT,
+            preferred_external_editor: None,
+            outbound_proxy: OutboundProxySettings::default(),
+            disabled_user_skills: Vec::new(),
         }
     }
 }
@@ -169,4 +267,19 @@ pub struct DesktopSettingsPatch {
     #[serde(default, with = "double_option")]
     #[ts(optional, type = "string | null")]
     pub worktrees_directory: Option<Option<String>>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub close_to_tray: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub ui_zoom_percent: Option<u16>,
+    #[serde(default, with = "double_option")]
+    #[ts(optional, type = "string | null")]
+    pub preferred_external_editor: Option<Option<String>>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub outbound_proxy: Option<OutboundProxySettings>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub disabled_user_skills: Option<Vec<String>>,
 }

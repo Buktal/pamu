@@ -284,6 +284,9 @@ pub(super) fn open_storage_at(
             .commit()
             .map_err(|error| classify_settings_open_failure(&error))?,
     );
+    let _ = pamu_adapter_support::http::configure_outbound_proxy(
+        settings.current().outbound_proxy.into(),
+    );
     let _ = settings_slot.set(settings.clone());
     Ok((settings, secrets, resolver, services))
 }

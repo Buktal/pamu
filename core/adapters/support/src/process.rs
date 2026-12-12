@@ -329,11 +329,40 @@ pub fn cli_command(path: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
+/// Applies configured global outbound proxy environment overrides (`Direct` / `Custom`) onto a Tokio command.
+fn apply_outbound_proxy_tokio_env(command: &mut Command) {
+    for (key, value) in crate::http::current_outbound_proxy().child_env_overrides() {
+        match value {
+            Some(val) => {
+                command.env(key, val);
+            }
+            None => {
+                command.env_remove(key);
+            }
+        }
+    }
+}
+
+/// Applies configured global outbound proxy environment overrides (`Direct` / `Custom`) onto a std command.
+fn apply_outbound_proxy_std_env(command: &mut std::process::Command) {
+    for (key, value) in crate::http::current_outbound_proxy().child_env_overrides() {
+        match value {
+            Some(val) => {
+                command.env(key, val);
+            }
+            None => {
+                command.env_remove(key);
+            }
+        }
+    }
+}
+
 /// Constructs the single sanctioned `tokio::process::Command` with Pamu's non-interactive defaults.
 #[allow(clippy::disallowed_methods)]
 pub fn command(path: &Path) -> Command {
     let mut command = Command::new(path);
     command.kill_on_drop(true).env("MISE_OFFLINE", "1");
+    apply_outbound_proxy_tokio_env(&mut command);
     #[cfg(windows)]
     command.creation_flags(util::WINDOWS_CREATE_NO_WINDOW);
     command
@@ -343,6 +372,7 @@ pub fn command(path: &Path) -> Command {
 #[allow(clippy::disallowed_methods)]
 pub fn std_command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(program);
+    apply_outbound_proxy_std_env(&mut command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

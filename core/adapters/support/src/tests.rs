@@ -143,6 +143,39 @@ mod process {
             Some(dir.join("agy.exe"))
         );
     }
+
+    /// Verifies `std_command` applies process-wide custom outbound proxy env variables.
+    #[test]
+    fn std_command_propagates_active_outbound_proxy_env() {
+        use crate::http::{OutboundProxyConfig, OutboundProxyMode, configure_outbound_proxy};
+
+        let _ = configure_outbound_proxy(OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("http://127.0.0.1:7890".into()),
+            no_proxy: Some("localhost".into()),
+        });
+        let cmd = std_command(Path::new("echo"));
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|val| val.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(envs.contains(&(
+            "HTTP_PROXY".to_string(),
+            Some("http://127.0.0.1:7890".to_string())
+        )));
+        assert!(envs.contains(&(
+            "HTTPS_PROXY".to_string(),
+            Some("http://127.0.0.1:7890".to_string())
+        )));
+        assert!(envs.contains(&("NO_PROXY".to_string(), Some("localhost".to_string()))));
+        // Reset global proxy state back to System so other tests in the process stay unaffected.
+        let _ = configure_outbound_proxy(OutboundProxyConfig::default());
+    }
 }
 
 mod process_tree {

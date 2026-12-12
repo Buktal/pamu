@@ -5,6 +5,7 @@
  */
 import {
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
   type DesktopSettingsPatch,
   MAX_PREVIOUS_WORKTREE_DIRS,
@@ -104,6 +105,15 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   worktreesDirectory: null,
   previousWorktreesDirectories: [],
   externalMcpServers: {},
+  closeToTray: false,
+  uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
+  preferredExternalEditor: null,
+  outboundProxy: {
+    mode: "system",
+    customUrl: null,
+    noProxy: null,
+  },
+  disabledUserSkills: [],
 };
 
 // Extracts the configured executable or command path from a typed driver config block.
@@ -258,5 +268,30 @@ export function applySettingsPatch(
     worktreesDirectory,
     previousWorktreesDirectories,
     providerInstances,
+    closeToTray: patch.closeToTray ?? current.closeToTray,
+    uiZoomPercent: patch.uiZoomPercent ?? current.uiZoomPercent,
+    preferredExternalEditor:
+      patch.preferredExternalEditor !== undefined
+        ? patch.preferredExternalEditor !== null
+          ? normalizePathInput(patch.preferredExternalEditor)
+          : null
+        : current.preferredExternalEditor,
+    outboundProxy: patch.outboundProxy
+      ? {
+          mode: patch.outboundProxy.mode,
+          customUrl: patch.outboundProxy.customUrl?.trim() || null,
+          noProxy: patch.outboundProxy.noProxy?.trim() || null,
+        }
+      : current.outboundProxy,
+    disabledUserSkills:
+      patch.disabledUserSkills !== undefined
+        ? Array.from(
+            new Set(
+              patch.disabledUserSkills
+                .map((entry) => entry.trim())
+                .filter((entry) => entry.length > 0),
+            ),
+          ).sort()
+        : current.disabledUserSkills,
   };
 }

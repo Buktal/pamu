@@ -34,7 +34,7 @@ pub fn shell_get_settings(main: MainWindow) -> HostResult<DesktopSettings> {
         .unwrap_or_default())
 }
 
-/// Persists a settings patch atomically and updates the native window theme immediately.
+/// Persists a settings patch atomically and updates native window theme, zoom, and outbound proxy immediately.
 #[tauri::command]
 pub fn shell_update_settings(
     main: MainWindow,
@@ -48,6 +48,11 @@ pub fn shell_update_settings(
     let _ = main
         .webview_window()
         .set_theme(to_tauri_theme(updated.theme));
+    let _ = main
+        .webview_window()
+        .set_zoom(f64::from(updated.ui_zoom_percent) / 100.0);
+    let _ =
+        pamu_adapter_support::http::configure_outbound_proxy(updated.outbound_proxy.clone().into());
     Ok(updated)
 }
 
@@ -84,6 +89,34 @@ pub(super) fn apply_desktop_settings_patch(
     }
     if let Some(worktrees_dir_update) = patch.worktrees_directory {
         apply_worktrees_directory_update(settings, worktrees_dir_update.as_deref())?;
+    }
+    if let Some(close_to_tray) = patch.close_to_tray {
+        settings.close_to_tray = close_to_tray;
+    }
+    if let Some(ui_zoom_percent) = patch.ui_zoom_percent {
+        settings.ui_zoom_percent = ui_zoom_percent;
+    }
+    if let Some(editor_update) = patch.preferred_external_editor {
+        settings.preferred_external_editor = editor_update
+            .as_deref()
+            .map(strip_outer_quotes)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string);
+    }
+    if let Some(proxy_update) = patch.outbound_proxy {
+        settings.outbound_proxy = proxy_update
+            .normalize_and_validate()
+            .map_err(|_| SettingsError::InvalidSettings)?;
+    }
+    if let Some(disabled_skills) = patch.disabled_user_skills {
+        let mut normalized: Vec<String> = disabled_skills
+            .into_iter()
+            .map(|entry| entry.trim().to_string())
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        normalized.sort();
+        normalized.dedup();
+        settings.disabled_user_skills = normalized;
     }
     Ok(())
 }

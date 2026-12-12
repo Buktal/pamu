@@ -530,14 +530,20 @@ impl UpdateManager {
         &self,
         endpoint: &Url,
     ) -> Result<Option<(DiscoveredRelease, Arc<tauri_plugin_updater::Update>)>, String> {
-        let updater = self
+        let mut builder = self
             .app
             .updater_builder()
             .timeout(UPDATE_CHECK_TIMEOUT)
             .endpoints(vec![endpoint.clone()])
-            .map_err(|e| e.to_string())?
-            .build()
             .map_err(|e| e.to_string())?;
+        let proxy_cfg = pamu_adapter_support::http::current_outbound_proxy();
+        if proxy_cfg.mode == pamu_adapter_support::http::OutboundProxyMode::Custom
+            && let Some(raw_url) = proxy_cfg.custom_url.as_deref()
+            && let Ok(parsed_proxy) = Url::parse(raw_url)
+        {
+            builder = builder.proxy(parsed_proxy);
+        }
+        let updater = builder.build().map_err(|e| e.to_string())?;
         let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
             return Ok(None);
         };
