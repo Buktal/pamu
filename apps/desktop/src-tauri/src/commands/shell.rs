@@ -345,6 +345,30 @@ pub fn validate_external_url(raw: &str) -> Result<String, &'static str> {
     Ok(parsed.into())
 }
 
+/// Restores, shows, and brings the primary desktop window to the foreground (e.g. from notification click).
+#[tauri::command]
+pub fn shell_focus_main_window(main: MainWindow) -> HostResult<()> {
+    crate::lifecycle::startup::focus_main_window(main.app_handle());
+    Ok(())
+}
+
+/// Requests OS taskbar/dock attention when the main window is currently unfocused.
+/// Returns `true` if the window was unfocused and attention was requested, `false` when already focused.
+#[tauri::command]
+pub fn shell_request_unfocused_attention(main: MainWindow, critical: bool) -> HostResult<bool> {
+    let window = main.webview_window();
+    if window.is_focused().unwrap_or(false) && window.is_visible().unwrap_or(true) {
+        return Ok(false);
+    }
+    let kind = if critical {
+        tauri::UserAttentionType::Critical
+    } else {
+        tauri::UserAttentionType::Informational
+    };
+    let _ = window.request_user_attention(Some(kind));
+    Ok(true)
+}
+
 /// Returns the static official documentation URL for a supported provider identifier.
 pub(super) fn allowlisted_provider_docs_url(provider_id: &str) -> Option<&'static str> {
     match provider_id {

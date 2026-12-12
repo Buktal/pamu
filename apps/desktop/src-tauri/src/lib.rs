@@ -16,6 +16,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(lifecycle::startup::Startup::default())
         .manage(lifecycle::exit::ExitCoordinator::default())
+        .manage(lifecycle::tray::TrayState::default())
         .manage(providers::antigravity_auth::AntigravityAuthManager::default())
         .manage(providers::marketplace::MarketplaceManager::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -53,6 +54,8 @@ pub fn run() {
             commands::shell::shell_open_external_url,
             commands::shell::shell_open_workspace_path,
             commands::shell::shell_reveal_workspace_path,
+            commands::shell::shell_focus_main_window,
+            commands::shell::shell_request_unfocused_attention,
             // Native file/directory pickers
             commands::dialogs::shell_pick_terminal_shell,
             commands::dialogs::shell_pick_provider_executable,

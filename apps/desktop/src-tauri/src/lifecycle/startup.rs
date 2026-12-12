@@ -316,6 +316,7 @@ fn create_main_window(
         .start_background_checks(update_settings);
     app.manage(secrets);
     app.manage(resolver);
+    super::keep_awake::spawn_keep_awake_monitor(app, services.runtime.clone());
     app.manage(services.runtime);
     app.manage(services.terminals);
     app.manage(services.git);
@@ -328,6 +329,7 @@ fn create_main_window(
     app.manage(TerminalSubscriptions::default());
     #[cfg(target_os = "macos")]
     super::window::install_macos_menu(app);
+    super::tray::install_system_tray(app);
 
     let config = app
         .config()

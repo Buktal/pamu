@@ -57,15 +57,24 @@ pub enum WindowCloseBehavior {
     RequestExit,
 }
 
-/// Classifies main-window close semantics on macOS vs non-macOS platforms.
-pub fn classify_window_close(is_macos: bool, is_fullscreen: bool) -> WindowCloseBehavior {
-    if !is_macos {
-        return WindowCloseBehavior::RequestExit;
+/// Classifies main-window close semantics across macOS Dock hide and Windows/Linux `closeToTray`.
+pub fn classify_window_close(
+    is_macos: bool,
+    is_fullscreen: bool,
+    close_to_tray: bool,
+    tray_available: bool,
+) -> WindowCloseBehavior {
+    if is_macos {
+        return if is_fullscreen {
+            WindowCloseBehavior::LeaveFullScreen
+        } else {
+            WindowCloseBehavior::HideWindow
+        };
     }
-    if is_fullscreen {
-        WindowCloseBehavior::LeaveFullScreen
-    } else {
+    if close_to_tray && tray_available {
         WindowCloseBehavior::HideWindow
+    } else {
+        WindowCloseBehavior::RequestExit
     }
 }
 

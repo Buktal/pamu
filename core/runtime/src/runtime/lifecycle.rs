@@ -18,6 +18,19 @@ use crate::{
 use super::{AgentRuntime, RUNTIME_SHUTDOWN_DEADLINE, ShutdownOutcome};
 
 impl AgentRuntime {
+    /// Returns the number of currently active turns and queued write-lease turns without touching SQLite.
+    pub async fn active_turn_count(&self) -> usize {
+        let state = self.inner.state.lock().await;
+        let running = state
+            .connections
+            .values()
+            .filter(|connection| connection.turn.is_some())
+            .count();
+        let queued = state.write_leases.all_queued().len()
+            + state.compactions.all_queued_post_compaction_turns().len();
+        running + queued
+    }
+
     /// Summarizes all currently active/queued turns and pending interaction requests across live connections.
     pub async fn exit_summary(&self) -> RuntimeExitSummary {
         let workspace_names: std::collections::HashMap<Uuid, String> = self

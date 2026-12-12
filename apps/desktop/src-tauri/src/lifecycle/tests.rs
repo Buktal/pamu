@@ -794,25 +794,61 @@ mod exit_tests {
         assert!(coordinator.is_ready_to_exit());
     }
 
-    // Verifies platform window close classification mirrors macOS Dock hide and Windows/Linux exit barrier semantics.
+    // Verifies platform window close classification across macOS Dock hide and Windows/Linux closeToTray fallback.
     #[test]
     fn classifies_window_close_behavior_by_platform_and_fullscreen() {
         assert_eq!(
-            classify_window_close(true, true),
+            classify_window_close(true, true, false, false),
             WindowCloseBehavior::LeaveFullScreen
         );
         assert_eq!(
-            classify_window_close(true, false),
+            classify_window_close(true, false, false, false),
             WindowCloseBehavior::HideWindow
         );
         assert_eq!(
-            classify_window_close(false, false),
+            classify_window_close(false, false, false, true),
             WindowCloseBehavior::RequestExit
         );
         assert_eq!(
-            classify_window_close(false, true),
+            classify_window_close(false, true, false, true),
             WindowCloseBehavior::RequestExit
         );
+        assert_eq!(
+            classify_window_close(false, false, true, true),
+            WindowCloseBehavior::HideWindow
+        );
+        // Tray-missing fallback: even with close_to_tray enabled, exit cleanly if tray failed to mount.
+        assert_eq!(
+            classify_window_close(false, false, true, false),
+            WindowCloseBehavior::RequestExit
+        );
+    }
+
+    // Verifies KeepAwakeTracker holds while turns are active, preserves the 60s grace window, and releases afterward.
+    #[test]
+    fn keep_awake_tracker_holds_during_active_turns_and_sixty_second_grace() {
+        use std::time::{Duration, Instant};
+
+        use super::super::keep_awake::{KEEP_AWAKE_GRACE_PERIOD, KeepAwakeTracker};
+
+        let mut tracker = KeepAwakeTracker::default();
+        let t0 = Instant::now();
+        assert!(!tracker.evaluate(0, t0));
+        assert!(tracker.evaluate(2, t0 + Duration::from_secs(1)));
+        // Transitions to 0 active turns -> enters 60s grace window.
+        let t_idle = t0 + Duration::from_secs(10);
+        assert!(tracker.evaluate(0, t_idle));
+        assert!(tracker.evaluate(0, t_idle + KEEP_AWAKE_GRACE_PERIOD - Duration::from_secs(1)));
+        // A new active turn resets the grace window cleanly.
+        assert!(tracker.evaluate(1, t_idle + Duration::from_secs(30)));
+        let t_idle_2 = t_idle + Duration::from_secs(40);
+        assert!(tracker.evaluate(0, t_idle_2));
+        // Releases once the 60s grace deadline is reached.
+        assert!(!tracker.evaluate(0, t_idle_2 + KEEP_AWAKE_GRACE_PERIOD));
+        assert!(!tracker.evaluate(
+            0,
+            t_idle_2 + KEEP_AWAKE_GRACE_PERIOD + Duration::from_secs(5)
+        ));
     }
 
     // Verifies ExitCoordinator gates exit with Prompt while only worktree creations are in flight.

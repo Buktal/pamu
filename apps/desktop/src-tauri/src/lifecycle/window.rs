@@ -444,7 +444,18 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             }
             api.prevent_close();
             let is_fullscreen = handle.is_fullscreen().unwrap_or(false);
-            match classify_window_close(cfg!(target_os = "macos"), is_fullscreen) {
+            let close_to_tray = app
+                .try_state::<Arc<SettingsStore>>()
+                .is_some_and(|store| store.current().close_to_tray);
+            let tray_available = app
+                .try_state::<super::tray::TrayState>()
+                .is_some_and(|tray| tray.is_available());
+            match classify_window_close(
+                cfg!(target_os = "macos"),
+                is_fullscreen,
+                close_to_tray,
+                tray_available,
+            ) {
                 WindowCloseBehavior::LeaveFullScreen => {
                     let _ = handle.set_fullscreen(false);
                 }
