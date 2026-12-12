@@ -467,11 +467,18 @@ function applyTurnItemDeltaToTurn(
     change.field === "tool_output" &&
     existingItem.kind === "tool_call"
   ) {
+    const incomingSpans = change.spans;
+    const nextSpans = change.replace
+      ? (incomingSpans ?? [])
+      : incomingSpans && incomingSpans.length > 0
+        ? [...existingItem.outputSpans, ...incomingSpans]
+        : existingItem.outputSpans;
     updatedItem = {
       ...existingItem,
       output: change.replace
         ? change.text
         : (existingItem.output ?? "") + change.text,
+      outputSpans: nextSpans,
       outputTruncated: change.truncated,
     };
   }

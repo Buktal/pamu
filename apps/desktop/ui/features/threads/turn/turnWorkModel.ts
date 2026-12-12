@@ -3,7 +3,7 @@
  * tool summary extraction, elapsed work duration formatting, and ANSI output box scroll-follow behavior.
  */
 
-import type { ToolKind, Turn, TurnItem } from "@pamu/contracts";
+import type { AnsiSpan, ToolKind, Turn, TurnItem } from "@pamu/contracts";
 import type { TurnItemDetailEntry } from "@/agent/projection";
 
 export type WorkTurnItem = Extract<
@@ -103,6 +103,7 @@ export interface ResolvedToolCallFields {
   input: string | null;
   inputTruncated: boolean;
   output: string | null;
+  outputSpans: AnsiSpan[];
   outputTruncated: boolean;
   result: string | null;
   resultTruncated: boolean;
@@ -171,6 +172,7 @@ export function resolveToolCallDetailOverlay(
     input: loaded ? loaded.input : item.input,
     inputTruncated: loaded ? loaded.inputTruncated : item.inputTruncated,
     output: loaded ? loaded.output : item.output,
+    outputSpans: loaded ? loaded.outputSpans : item.outputSpans,
     outputTruncated: loaded ? loaded.outputTruncated : item.outputTruncated,
     result: loaded ? loaded.result : item.result,
     resultTruncated: loaded ? loaded.resultTruncated : item.resultTruncated,

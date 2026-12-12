@@ -1,8 +1,12 @@
-//! Pure terminal output normalizer and UTF-8/ANSI-safe bounded truncation helpers.
-//! Normalizes carriage returns, backspaces, CSI line erasures, and split escape sequences
-//! across streaming chunks while enforcing ADR 0004 size bounds without color bleed.
+//! Single-pass `vte` ANSI parser and UTF-8-safe bounded truncation helpers for tool/command output.
+//! Normalizes carriage returns, backspaces, CSI line erasures, and chunk-split escape sequences
+//! into structured `AnsiSpan` segments enforcing ADR 0004 size bounds without color bleed.
 
-/// Maximum retained bytes for normalized tool/command streaming output (64 KiB tail-kept).
+use vte::{Params, Parser, Perform};
+
+use crate::model::AnsiSpan;
+
+/// Maximum retained plain-text UTF-8 bytes for normalized tool/command streaming output (64 KiB tail-kept).
 pub const MAX_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
 
 /// Maximum retained bytes for structured tool input/result, reasoning text, and failure details (32 KiB head-kept).
@@ -11,15 +15,13 @@ pub const MAX_STRUCTURED_ITEM_BYTES: usize = 32 * 1024;
 /// Maximum preview bytes carried inline inside `ThreadSnapshot` for completed tool/reasoning items (4 KiB).
 pub const MAX_SNAPSHOT_PREVIEW_BYTES: usize = 4 * 1024;
 
-/// Maximum buffered bytes for an incomplete ANSI escape sequence before dropping it as malformed.
-pub(super) const MAX_PENDING_ESCAPE_BYTES: usize = 256;
-
-/// Result returned by `TerminalNormalizer::push` describing how the visible buffer changed.
+/// Result returned by `TerminalNormalizer::push` describing how the visible output changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NormalizeDelta {
     pub changed: bool,
     pub replace: bool,
     pub text: String,
+    pub spans: Vec<AnsiSpan>,
     pub truncated: bool,
 }
 
@@ -31,59 +33,45 @@ enum SgrColor {
     Rgb(u8, u8, u8),
 }
 
-/// Tracks active ANSI SGR styling attributes across lines and truncation boundaries.
+/// Tracks active ANSI SGR styling attributes across streaming chunks and line boundaries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ActiveSgr {
     bold: bool,
     dim: bool,
     italic: bool,
     underline: bool,
-    blink: bool,
     inverse: bool,
-    hidden: bool,
     strikethrough: bool,
     fg: Option<SgrColor>,
     bg: Option<SgrColor>,
 }
 
 impl ActiveSgr {
-    /// Returns true when no styling attributes or colors are currently active.
-    fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
     /// Resets all styling attributes and colors to terminal defaults.
     fn reset(&mut self) {
         *self = Self::default();
     }
 
-    /// Applies one SGR parameter slice (the numeric body of `ESC[...m`) to the active state.
-    fn apply_params(&mut self, params_str: &str) {
-        if params_str.is_empty() {
+    /// Applies one `vte` CSI SGR parameter list to the active style state.
+    fn apply_vte_params(&mut self, params: &Params) {
+        if params.is_empty() {
             self.reset();
             return;
         }
-        let params: Vec<u16> = params_str
-            .split(';')
-            .map(|part| {
-                if part.is_empty() {
-                    0
-                } else {
-                    part.parse::<u16>().unwrap_or(0)
-                }
-            })
-            .collect();
+        let flat: Vec<u16> = params.iter().flat_map(|sub| sub.iter().copied()).collect();
+        if flat.is_empty() {
+            self.reset();
+            return;
+        }
         let mut idx = 0;
-        while idx < params.len() {
-            match params[idx] {
+        while idx < flat.len() {
+            match flat[idx] {
                 0 => self.reset(),
                 1 => self.bold = true,
                 2 => self.dim = true,
                 3 => self.italic = true,
                 4 => self.underline = true,
-                5 | 6 => self.blink = true,
                 7 => self.inverse = true,
-                8 => self.hidden = true,
                 9 => self.strikethrough = true,
                 22 => {
                     self.bold = false;
@@ -91,22 +79,20 @@ impl ActiveSgr {
                 }
                 23 => self.italic = false,
                 24 => self.underline = false,
-                25 => self.blink = false,
                 27 => self.inverse = false,
-                28 => self.hidden = false,
                 29 => self.strikethrough = false,
                 code @ (30..=37 | 90..=97) => self.fg = Some(SgrColor::Standard(code as u8)),
                 39 => self.fg = None,
                 code @ (40..=47 | 100..=107) => self.bg = Some(SgrColor::Standard(code as u8)),
                 49 => self.bg = None,
                 38 => {
-                    if let Some((color, consumed)) = parse_extended_color(&params[idx + 1..]) {
+                    if let Some((color, consumed)) = parse_extended_color(&flat[idx + 1..]) {
                         self.fg = Some(color);
                         idx += consumed;
                     }
                 }
                 48 => {
-                    if let Some((color, consumed)) = parse_extended_color(&params[idx + 1..]) {
+                    if let Some((color, consumed)) = parse_extended_color(&flat[idx + 1..]) {
                         self.bg = Some(color);
                         idx += consumed;
                     }
@@ -117,72 +103,26 @@ impl ActiveSgr {
         }
     }
 
-    /// Encodes the active styling as a minimal standalone SGR sequence, or empty when default.
-    fn to_ansi_prefix(&self) -> String {
-        if self.is_empty() {
-            return String::new();
-        }
-        let mut codes: Vec<String> = Vec::new();
-        if self.bold {
-            codes.push("1".into());
-        }
-        if self.dim {
-            codes.push("2".into());
-        }
-        if self.italic {
-            codes.push("3".into());
-        }
-        if self.underline {
-            codes.push("4".into());
-        }
-        if self.blink {
-            codes.push("5".into());
-        }
+    /// Projects the active SGR state into an `AnsiSpan` carrying `text` and resolved CSS colors.
+    fn to_span(&self, text: String) -> AnsiSpan {
+        let mut fg = self.fg.map(color_to_css);
+        let mut bg = self.bg.map(color_to_css);
         if self.inverse {
-            codes.push("7".into());
+            let next_fg = bg.unwrap_or_else(|| "var(--terminal-background)".into());
+            let next_bg = fg.unwrap_or_else(|| "var(--terminal-foreground)".into());
+            fg = Some(next_fg);
+            bg = Some(next_bg);
         }
-        if self.hidden {
-            codes.push("8".into());
+        AnsiSpan {
+            text,
+            fg,
+            bg,
+            bold: self.bold,
+            dim: self.dim,
+            italic: self.italic,
+            underline: self.underline,
+            strikethrough: self.strikethrough,
         }
-        if self.strikethrough {
-            codes.push("9".into());
-        }
-        if let Some(fg) = self.fg {
-            push_color_codes(&mut codes, fg, false);
-        }
-        if let Some(bg) = self.bg {
-            push_color_codes(&mut codes, bg, true);
-        }
-        format!("\x1b[{}m", codes.join(";"))
-    }
-
-    /// Emits a compact ANSI transition sequence from `previous` styling to `self`.
-    fn transition_from(&self, previous: &Self) -> String {
-        if self == previous {
-            return String::new();
-        }
-        if self.is_empty() {
-            return "\x1b[0m".into();
-        }
-        if previous.is_empty() {
-            return self.to_ansi_prefix();
-        }
-        let mut prefix = self.to_ansi_prefix();
-        // Reset first when any previously enabled attribute/color was turned off so styles never bleed.
-        let needs_reset = (previous.bold && !self.bold)
-            || (previous.dim && !self.dim)
-            || (previous.italic && !self.italic)
-            || (previous.underline && !self.underline)
-            || (previous.blink && !self.blink)
-            || (previous.inverse && !self.inverse)
-            || (previous.hidden && !self.hidden)
-            || (previous.strikethrough && !self.strikethrough)
-            || (previous.fg.is_some() && self.fg.is_none())
-            || (previous.bg.is_some() && self.bg.is_none());
-        if needs_reset {
-            prefix.insert_str(0, "\x1b[0m");
-        }
-        prefix
     }
 }
 
@@ -202,23 +142,98 @@ fn parse_extended_color(rest: &[u16]) -> Option<(SgrColor, usize)> {
     }
 }
 
-/// Appends SGR numeric codes representing a foreground or background color.
-fn push_color_codes(codes: &mut Vec<String>, color: SgrColor, background: bool) {
-    match color {
-        SgrColor::Standard(code) => codes.push(code.to_string()),
-        SgrColor::Indexed(index) => {
-            codes.push(if background { "48" } else { "38" }.into());
-            codes.push("5".into());
-            codes.push(index.to_string());
-        }
-        SgrColor::Rgb(r, g, b) => {
-            codes.push(if background { "48" } else { "38" }.into());
-            codes.push("2".into());
-            codes.push(r.to_string());
-            codes.push(g.to_string());
-            codes.push(b.to_string());
-        }
+/// Maps a standard 16-color index (0..=15) to Pamu's theme-aware `--terminal-ansi-*` CSS variable.
+fn standard_palette_var(index: u8) -> &'static str {
+    match index {
+        0 => "var(--terminal-ansi-black)",
+        1 => "var(--terminal-ansi-red)",
+        2 => "var(--terminal-ansi-green)",
+        3 => "var(--terminal-ansi-yellow)",
+        4 => "var(--terminal-ansi-blue)",
+        5 => "var(--terminal-ansi-magenta)",
+        6 => "var(--terminal-ansi-cyan)",
+        7 => "var(--terminal-ansi-white)",
+        8 => "var(--terminal-ansi-bright-black)",
+        9 => "var(--terminal-ansi-bright-red)",
+        10 => "var(--terminal-ansi-bright-green)",
+        11 => "var(--terminal-ansi-bright-yellow)",
+        12 => "var(--terminal-ansi-bright-blue)",
+        13 => "var(--terminal-ansi-bright-magenta)",
+        14 => "var(--terminal-ansi-bright-cyan)",
+        _ => "var(--terminal-ansi-bright-white)",
     }
+}
+
+/// Converts a parsed SGR color into either a theme CSS variable (16-color) or `#rrggbb` (256/truecolor).
+fn color_to_css(color: SgrColor) -> String {
+    match color {
+        SgrColor::Standard(code) => {
+            let index = match code {
+                30..=37 => code - 30,
+                40..=47 => code - 40,
+                90..=97 => 8 + (code - 90),
+                100..=107 => 8 + (code - 100),
+                _ => 7,
+            };
+            standard_palette_var(index).into()
+        }
+        SgrColor::Indexed(index) if index < 16 => standard_palette_var(index).into(),
+        SgrColor::Indexed(index) if index < 232 => {
+            const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+            let n = index - 16;
+            let r = CUBE[(n / 36) as usize];
+            let g = CUBE[((n % 36) / 6) as usize];
+            let b = CUBE[(n % 6) as usize];
+            format!("#{r:02x}{g:02x}{b:02x}")
+        }
+        SgrColor::Indexed(index) => {
+            let gray = 8 + (index - 232) * 10;
+            format!("#{gray:02x}{gray:02x}{gray:02x}")
+        }
+        SgrColor::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+    }
+}
+
+/// Returns whether two spans share identical styling attributes and can be concatenated.
+fn same_span_style(left: &AnsiSpan, right: &AnsiSpan) -> bool {
+    left.fg == right.fg
+        && left.bg == right.bg
+        && left.bold == right.bold
+        && left.dim == right.dim
+        && left.italic == right.italic
+        && left.underline == right.underline
+        && left.strikethrough == right.strikethrough
+}
+
+/// Appends one span into `target`, coalescing adjacent spans that share identical styling.
+fn push_coalesced_span(target: &mut Vec<AnsiSpan>, span: AnsiSpan) {
+    if span.text.is_empty() {
+        return;
+    }
+    if let Some(last) = target.last_mut()
+        && same_span_style(last, &span)
+    {
+        last.text.push_str(&span.text);
+        return;
+    }
+    target.push(span);
+}
+
+/// Appends a slice of spans into `target`, coalescing adjacent identically styled segments.
+pub fn append_ansi_spans(target: &mut Vec<AnsiSpan>, incoming: &[AnsiSpan]) {
+    for span in incoming {
+        push_coalesced_span(target, span.clone());
+    }
+}
+
+/// Extracts concatenated plain text from a slice of structured `AnsiSpan` segments.
+pub fn spans_plain_text(spans: &[AnsiSpan]) -> String {
+    let total_len: usize = spans.iter().map(|span| span.text.len()).sum();
+    let mut out = String::with_capacity(total_len);
+    for span in spans {
+        out.push_str(&span.text);
+    }
+    out
 }
 
 /// One rendered character cell in the currently active (uncommitted) terminal line.
@@ -228,178 +243,35 @@ struct StyledCell {
     sgr: ActiveSgr,
 }
 
-/// Stateful pure-Rust terminal output normalizer for a single streaming tool call.
-/// Keeps completed lines as an ANSI string and models the active line as styled cells
-/// so `\r`, `\b`, CSI `K`, CSI `G`, and chunk-split escape sequences normalize accurately.
+/// Internal terminal screen state mutated by `vte::Perform` callbacks during one chunk pass.
 #[derive(Clone, Debug)]
-pub struct TerminalNormalizer {
+struct ScreenState {
     max_bytes: usize,
-    committed: String,
-    committed_end_sgr: ActiveSgr,
+    committed_spans: Vec<AnsiSpan>,
+    committed_bytes: usize,
     current_line: Vec<StyledCell>,
     cursor: usize,
     current_sgr: ActiveSgr,
     pending_cr: bool,
-    pending_escape: String,
     truncated: bool,
-    last_rendered: String,
 }
 
-impl Default for TerminalNormalizer {
-    /// Creates a terminal normalizer enforcing the default 64 KiB tail bound.
-    fn default() -> Self {
-        Self::new(MAX_TOOL_OUTPUT_BYTES)
-    }
-}
-
-impl TerminalNormalizer {
-    /// Creates a terminal normalizer with an explicit maximum retained byte length.
-    pub fn new(max_bytes: usize) -> Self {
+impl ScreenState {
+    /// Creates an empty screen state bounded to `max_bytes` plain-text tail bytes.
+    fn new(max_bytes: usize) -> Self {
         Self {
             max_bytes,
-            committed: String::new(),
-            committed_end_sgr: ActiveSgr::default(),
+            committed_spans: Vec::new(),
+            committed_bytes: 0,
             current_line: Vec::new(),
             cursor: 0,
             current_sgr: ActiveSgr::default(),
             pending_cr: false,
-            pending_escape: String::new(),
             truncated: false,
-            last_rendered: String::new(),
         }
     }
 
-    /// Returns the current normalized output, guaranteed to be valid UTF-8 and at most `max_bytes`.
-    pub fn output(&self) -> &str {
-        &self.last_rendered
-    }
-
-    /// Returns whether tail truncation has discarded earlier output bytes.
-    pub fn is_truncated(&self) -> bool {
-        self.truncated
-    }
-
-    /// Feeds a raw streaming chunk, normalizing control sequences and enforcing the tail bound.
-    pub fn push(&mut self, chunk: &str) -> NormalizeDelta {
-        if chunk.is_empty() {
-            return NormalizeDelta {
-                changed: false,
-                replace: false,
-                text: String::new(),
-                truncated: self.truncated,
-            };
-        }
-
-        let mut combined = String::with_capacity(self.pending_escape.len() + chunk.len());
-        combined.push_str(&self.pending_escape);
-        self.pending_escape.clear();
-        combined.push_str(chunk);
-
-        let bytes = combined.as_bytes();
-        let mut idx = 0;
-        let mut mutated_existing = false;
-
-        while idx < bytes.len() {
-            let byte = bytes[idx];
-            if byte == 0x1b {
-                match parse_escape_sequence(&combined[idx..]) {
-                    EscapeParse::Incomplete => {
-                        let tail = &combined[idx..];
-                        if tail.len() <= MAX_PENDING_ESCAPE_BYTES {
-                            self.pending_escape.push_str(tail);
-                        }
-                        break;
-                    }
-                    EscapeParse::Csi {
-                        params,
-                        final_byte,
-                        len,
-                    } => {
-                        self.flush_pending_cr(&mut mutated_existing);
-                        self.apply_csi(params, final_byte, &mut mutated_existing);
-                        idx += len;
-                        continue;
-                    }
-                    EscapeParse::Ignore { len } => {
-                        idx += len;
-                        continue;
-                    }
-                }
-            }
-
-            if byte == b'\r' {
-                if self.pending_cr {
-                    self.cursor = 0;
-                }
-                self.pending_cr = true;
-                idx += 1;
-                continue;
-            }
-
-            if byte == b'\n' {
-                // Consume a preceding `\r` as CRLF rather than a carriage-return overwrite.
-                self.pending_cr = false;
-                self.commit_current_line();
-                idx += 1;
-                continue;
-            }
-
-            if byte == 0x08 {
-                self.flush_pending_cr(&mut mutated_existing);
-                if self.cursor > 0 {
-                    self.cursor -= 1;
-                    mutated_existing = true;
-                }
-                idx += 1;
-                continue;
-            }
-
-            if byte < 0x20 && byte != b'\t' {
-                idx += 1;
-                continue;
-            }
-
-            let ch = combined[idx..].chars().next().unwrap();
-            idx += ch.len_utf8();
-            self.flush_pending_cr(&mut mutated_existing);
-            self.write_char(ch, &mut mutated_existing);
-        }
-
-        let prev_len = self.last_rendered.len();
-        let rendered = self.render_and_enforce_bound();
-        if rendered == self.last_rendered {
-            return NormalizeDelta {
-                changed: false,
-                replace: false,
-                text: String::new(),
-                truncated: self.truncated,
-            };
-        }
-
-        let is_pure_append = !mutated_existing
-            && rendered.len() >= prev_len
-            && rendered.starts_with(&self.last_rendered);
-        let delta = if is_pure_append {
-            let suffix = rendered[prev_len..].to_string();
-            NormalizeDelta {
-                changed: true,
-                replace: false,
-                text: suffix,
-                truncated: self.truncated,
-            }
-        } else {
-            NormalizeDelta {
-                changed: true,
-                replace: true,
-                text: rendered.clone(),
-                truncated: self.truncated,
-            }
-        };
-        self.last_rendered = rendered;
-        delta
-    }
-
-    /// Resolves a deferred standalone `\r` into a cursor-to-column-0 reset when the next token is not `\n`.
+    /// Resolves a deferred standalone `\r` into a column-0 cursor reset when the next token is not `\n`.
     fn flush_pending_cr(&mut self, mutated_existing: &mut bool) {
         if self.pending_cr {
             self.pending_cr = false;
@@ -427,109 +299,45 @@ impl TerminalNormalizer {
         self.cursor += 1;
     }
 
-    /// Applies a parsed CSI sequence (`m` SGR, `K` erase in line, `G` horizontal cursor).
-    fn apply_csi(&mut self, params: &str, final_byte: u8, mutated_existing: &mut bool) {
-        match final_byte {
-            b'm' => {
-                // Ignore private-mode prefixes such as `ESC[?m` while applying standard SGR codes.
-                if !params.starts_with('?') && !params.starts_with('>') {
-                    self.current_sgr.apply_params(params);
-                }
-            }
-            b'K' => {
-                let mode = params.parse::<u16>().unwrap_or(0);
-                match mode {
-                    0 => {
-                        if self.cursor < self.current_line.len() {
-                            self.current_line.truncate(self.cursor);
-                            *mutated_existing = true;
-                        }
-                    }
-                    1 => {
-                        let end = self.cursor.min(self.current_line.len());
-                        for cell in &mut self.current_line[..end] {
-                            *cell = StyledCell {
-                                ch: ' ',
-                                sgr: ActiveSgr::default(),
-                            };
-                        }
-                        if end > 0 {
-                            *mutated_existing = true;
-                        }
-                    }
-                    2 => {
-                        if !self.current_line.is_empty() {
-                            self.current_line.clear();
-                            *mutated_existing = true;
-                        }
-                        self.cursor = 0;
-                    }
-                    _ => {}
-                }
-            }
-            b'G' => {
-                let col = params.parse::<usize>().unwrap_or(1).saturating_sub(1);
-                if col > self.current_line.len() {
-                    self.current_line.resize(
-                        col,
-                        StyledCell {
-                            ch: ' ',
-                            sgr: ActiveSgr::default(),
-                        },
-                    );
-                }
-                if col != self.cursor {
-                    self.cursor = col;
-                    *mutated_existing = true;
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Flushes `current_line` plus a newline into `committed` and resets the active line buffer.
+    /// Commits `current_line` plus a newline into `committed_spans` and enforces `max_bytes`.
     fn commit_current_line(&mut self) {
-        let mut sgr = self.committed_end_sgr.clone();
-        render_cells_into(&mut self.committed, &self.current_line, &mut sgr);
-        // Preserve trailing SGR resets (e.g. `\x1b[0m\n`) so subsequent lines or renderers never inherit stale colors.
-        if self.current_sgr.is_empty() && !sgr.is_empty() {
-            self.committed.push_str("\x1b[0m");
-            sgr.reset();
-        }
-        self.committed.push('\n');
-        self.committed_end_sgr = sgr;
+        append_cells_as_spans(&mut self.committed_spans, &self.current_line);
+        push_coalesced_span(
+            &mut self.committed_spans,
+            AnsiSpan {
+                text: "\n".into(),
+                ..AnsiSpan::default()
+            },
+        );
+        self.committed_bytes += self
+            .current_line
+            .iter()
+            .map(|cell| cell.ch.len_utf8())
+            .sum::<usize>()
+            + 1;
         self.current_line.clear();
         self.cursor = 0;
-        self.trim_committed_buffer();
-    }
 
-    /// Trims `committed` to `max_bytes` so memory stays bounded during long-running commands.
-    fn trim_committed_buffer(&mut self) {
-        if self.committed.len() > self.max_bytes {
-            let (trimmed, did_truncate) = truncate_ansi_tail(&self.committed, self.max_bytes);
-            self.committed = trimmed;
+        if self.committed_bytes > self.max_bytes {
+            let (trimmed, did_truncate) =
+                truncate_spans_tail(&self.committed_spans, self.max_bytes);
+            self.committed_bytes = trimmed.iter().map(|s| s.text.len()).sum();
+            self.committed_spans = trimmed;
             self.truncated |= did_truncate;
         }
     }
 
-    /// Renders `committed + current_line`, enforcing `max_bytes` even on newline-free long lines.
-    fn render_and_enforce_bound(&mut self) -> String {
-        let mut full = String::with_capacity(self.committed.len() + self.current_line.len() + 16);
-        full.push_str(&self.committed);
-        let mut sgr = self.committed_end_sgr.clone();
-        render_cells_into(&mut full, &self.current_line, &mut sgr);
-        if self.current_sgr.is_empty() && !sgr.is_empty() {
-            full.push_str("\x1b[0m");
-            sgr.reset();
-        }
-        if full.len() > self.max_bytes {
-            // If an unbounded single line exceeds max_bytes, compact committed/current_line cleanly.
-            let (trimmed, did_truncate) = truncate_ansi_tail(&full, self.max_bytes);
+    /// Renders `committed_spans + current_line` while enforcing `max_bytes` even on newline-free lines.
+    fn render_and_enforce_bound(&mut self) -> Vec<AnsiSpan> {
+        let mut full = self.committed_spans.clone();
+        append_cells_as_spans(&mut full, &self.current_line);
+        let total_bytes: usize = full.iter().map(|span| span.text.len()).sum();
+        if total_bytes > self.max_bytes {
+            let (trimmed, did_truncate) = truncate_spans_tail(&full, self.max_bytes);
             self.truncated |= did_truncate;
             if self.current_line.len() > self.max_bytes {
-                // Keep committed at the trimmed tail and reset current_line to avoid unbounded cell growth.
-                self.committed = trimmed.clone();
-                self.committed_end_sgr = sgr;
+                self.committed_bytes = trimmed.iter().map(|s| s.text.len()).sum();
+                self.committed_spans = trimmed.clone();
                 self.current_line.clear();
                 self.cursor = 0;
             }
@@ -539,77 +347,274 @@ impl TerminalNormalizer {
     }
 }
 
-/// Renders styled cells into `out`, emitting minimal ANSI SGR transitions relative to `active_sgr`.
-fn render_cells_into(out: &mut String, cells: &[StyledCell], active_sgr: &mut ActiveSgr) {
-    for cell in cells {
-        if cell.sgr != *active_sgr {
-            out.push_str(&cell.sgr.transition_from(active_sgr));
-            *active_sgr = cell.sgr.clone();
+/// Converts styled cells into coalesced `AnsiSpan` segments appended to `out`.
+fn append_cells_as_spans(out: &mut Vec<AnsiSpan>, cells: &[StyledCell]) {
+    let mut idx = 0;
+    while idx < cells.len() {
+        let style = &cells[idx].sgr;
+        let mut run = String::new();
+        while idx < cells.len() && cells[idx].sgr == *style {
+            run.push(cells[idx].ch);
+            idx += 1;
         }
-        out.push(cell.ch);
+        push_coalesced_span(out, style.to_span(run));
     }
 }
 
-/// Outcome of scanning an ANSI escape sequence at the start of a string slice.
-enum EscapeParse<'a> {
-    Incomplete,
-    Csi {
-        params: &'a str,
-        final_byte: u8,
-        len: usize,
-    },
-    Ignore {
-        len: usize,
-    },
+/// Short-lived `vte::Perform` adapter forwarding parsed control codes and printable characters into `ScreenState`.
+struct TerminalPerformer<'a> {
+    screen: &'a mut ScreenState,
+    mutated_existing: bool,
 }
 
-/// Parses one ANSI escape sequence starting at `slice` (which must begin with `0x1b`).
-fn parse_escape_sequence(slice: &str) -> EscapeParse<'_> {
-    let bytes = slice.as_bytes();
-    if bytes.len() < 2 {
-        return EscapeParse::Incomplete;
+impl Perform for TerminalPerformer<'_> {
+    /// Writes one decoded UTF-8 printable character into the active line buffer.
+    fn print(&mut self, c: char) {
+        self.screen.flush_pending_cr(&mut self.mutated_existing);
+        self.screen.write_char(c, &mut self.mutated_existing);
     }
-    match bytes[1] {
-        b'[' => {
-            // CSI: ESC [ <param/intermediate bytes 0x20..=0x3F>* <final byte 0x40..=0x7E>
-            for (offset, &b) in bytes.iter().enumerate().skip(2) {
-                if (0x40..=0x7E).contains(&b) {
-                    return EscapeParse::Csi {
-                        params: &slice[2..offset],
-                        final_byte: b,
-                        len: offset + 1,
-                    };
+
+    /// Handles C0 control characters (`\r`, `\n`, `\t`, `\x08` backspace).
+    fn execute(&mut self, byte: u8) {
+        match byte {
+            b'\r' => {
+                if self.screen.pending_cr {
+                    self.screen.cursor = 0;
                 }
-                if !(0x20..=0x3F).contains(&b) {
-                    // Stop before the unexpected byte so a leading multi-byte UTF-8 character is never split.
-                    return EscapeParse::Ignore { len: offset };
+                self.screen.pending_cr = true;
+            }
+            b'\n' => {
+                self.screen.pending_cr = false;
+                self.screen.commit_current_line();
+            }
+            0x08 => {
+                self.screen.flush_pending_cr(&mut self.mutated_existing);
+                if self.screen.cursor > 0 {
+                    self.screen.cursor -= 1;
+                    self.mutated_existing = true;
                 }
             }
-            EscapeParse::Incomplete
-        }
-        b']' => {
-            // OSC: ESC ] ... (BEL | ESC \)
-            let mut idx = 2;
-            while idx < bytes.len() {
-                if bytes[idx] == 0x07 {
-                    return EscapeParse::Ignore { len: idx + 1 };
-                }
-                if bytes[idx] == 0x1b {
-                    if idx + 1 >= bytes.len() {
-                        return EscapeParse::Incomplete;
-                    }
-                    if bytes[idx + 1] == b'\\' {
-                        return EscapeParse::Ignore { len: idx + 2 };
-                    }
-                }
-                idx += 1;
+            b'\t' => {
+                self.screen.flush_pending_cr(&mut self.mutated_existing);
+                self.screen.write_char('\t', &mut self.mutated_existing);
             }
-            EscapeParse::Incomplete
+            _ => {}
         }
-        // Two-byte escape sequences (e.g. ESC =, ESC >, ESC M).
-        0x20..=0x7E => EscapeParse::Ignore { len: 2 },
-        _ => EscapeParse::Ignore { len: 1 },
     }
+
+    /// Handles CSI sequences (`m` SGR styling, `K` erase in line, `G` horizontal cursor).
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        if ignore {
+            return;
+        }
+        self.screen.flush_pending_cr(&mut self.mutated_existing);
+        match action {
+            'm' if intermediates.is_empty() => {
+                self.screen.current_sgr.apply_vte_params(params);
+            }
+            'K' if intermediates.is_empty() => {
+                let mode = params
+                    .iter()
+                    .next()
+                    .and_then(|sub| sub.first().copied())
+                    .unwrap_or(0);
+                match mode {
+                    0 => {
+                        if self.screen.cursor < self.screen.current_line.len() {
+                            self.screen.current_line.truncate(self.screen.cursor);
+                            self.mutated_existing = true;
+                        }
+                    }
+                    1 => {
+                        let end = self.screen.cursor.min(self.screen.current_line.len());
+                        for cell in &mut self.screen.current_line[..end] {
+                            *cell = StyledCell {
+                                ch: ' ',
+                                sgr: ActiveSgr::default(),
+                            };
+                        }
+                        if end > 0 {
+                            self.mutated_existing = true;
+                        }
+                    }
+                    2 => {
+                        if !self.screen.current_line.is_empty() {
+                            self.screen.current_line.clear();
+                            self.mutated_existing = true;
+                        }
+                        self.screen.cursor = 0;
+                    }
+                    _ => {}
+                }
+            }
+            'G' if intermediates.is_empty() => {
+                let raw_col = params
+                    .iter()
+                    .next()
+                    .and_then(|sub| sub.first().copied())
+                    .unwrap_or(1);
+                let col = usize::from(raw_col).saturating_sub(1);
+                if col > self.screen.current_line.len() {
+                    self.screen.current_line.resize(
+                        col,
+                        StyledCell {
+                            ch: ' ',
+                            sgr: ActiveSgr::default(),
+                        },
+                    );
+                }
+                if col != self.screen.cursor {
+                    self.screen.cursor = col;
+                    self.mutated_existing = true;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Stateful single-pass `vte` terminal output normalizer for one streaming tool call.
+pub struct TerminalNormalizer {
+    parser: Parser,
+    screen: ScreenState,
+    last_rendered_spans: Vec<AnsiSpan>,
+    last_rendered_text: String,
+}
+
+impl std::fmt::Debug for TerminalNormalizer {
+    /// Formats the normalizer without requiring `vte::Parser: Debug`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TerminalNormalizer")
+            .field("screen", &self.screen)
+            .field("last_rendered_spans", &self.last_rendered_spans)
+            .finish()
+    }
+}
+
+impl Default for TerminalNormalizer {
+    /// Creates a terminal normalizer enforcing the default 64 KiB plain-text tail bound.
+    fn default() -> Self {
+        Self::new(MAX_TOOL_OUTPUT_BYTES)
+    }
+}
+
+impl TerminalNormalizer {
+    /// Creates a terminal normalizer with an explicit maximum retained plain-text byte length.
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            parser: Parser::new(),
+            screen: ScreenState::new(max_bytes),
+            last_rendered_spans: Vec::new(),
+            last_rendered_text: String::new(),
+        }
+    }
+
+    /// Returns the current normalized plain-text output (guaranteed valid UTF-8 and `<= max_bytes`).
+    pub fn output(&self) -> &str {
+        &self.last_rendered_text
+    }
+
+    /// Returns the current structured `AnsiSpan` segments matching `output()`.
+    pub fn spans(&self) -> &[AnsiSpan] {
+        &self.last_rendered_spans
+    }
+
+    /// Returns whether tail truncation has discarded earlier output bytes.
+    pub fn is_truncated(&self) -> bool {
+        self.screen.truncated
+    }
+
+    /// Feeds one raw streaming chunk through `vte` and returns a structured append or replace delta.
+    pub fn push(&mut self, chunk: &str) -> NormalizeDelta {
+        if chunk.is_empty() {
+            return NormalizeDelta {
+                changed: false,
+                replace: false,
+                text: String::new(),
+                spans: Vec::new(),
+                truncated: self.screen.truncated,
+            };
+        }
+
+        let mut performer = TerminalPerformer {
+            screen: &mut self.screen,
+            mutated_existing: false,
+        };
+        self.parser.advance(&mut performer, chunk.as_bytes());
+        let mutated_existing = performer.mutated_existing;
+
+        let next_spans = self.screen.render_and_enforce_bound();
+        if next_spans == self.last_rendered_spans {
+            return NormalizeDelta {
+                changed: false,
+                replace: false,
+                text: String::new(),
+                spans: Vec::new(),
+                truncated: self.screen.truncated,
+            };
+        }
+
+        let next_text = spans_plain_text(&next_spans);
+        let prev_len = self.last_rendered_text.len();
+        let append_suffix = if !mutated_existing
+            && next_text.len() >= prev_len
+            && next_text.starts_with(&self.last_rendered_text)
+        {
+            extract_appended_spans(&self.last_rendered_spans, &next_spans)
+        } else {
+            None
+        };
+
+        let delta = if let Some(added_spans) = append_suffix {
+            NormalizeDelta {
+                changed: true,
+                replace: false,
+                text: next_text[prev_len..].to_string(),
+                spans: added_spans,
+                truncated: self.screen.truncated,
+            }
+        } else {
+            NormalizeDelta {
+                changed: true,
+                replace: true,
+                text: next_text.clone(),
+                spans: next_spans.clone(),
+                truncated: self.screen.truncated,
+            }
+        };
+
+        self.last_rendered_spans = next_spans;
+        self.last_rendered_text = next_text;
+        delta
+    }
+}
+
+/// Computes the pure-append span suffix when `next` extends `prev` without modifying prior styled characters.
+fn extract_appended_spans(prev: &[AnsiSpan], next: &[AnsiSpan]) -> Option<Vec<AnsiSpan>> {
+    if prev.is_empty() {
+        return Some(next.to_vec());
+    }
+    if next.len() < prev.len() {
+        return None;
+    }
+    let last_idx = prev.len() - 1;
+    if prev[..last_idx] != next[..last_idx] {
+        return None;
+    }
+    let prev_last = &prev[last_idx];
+    let next_at_last = &next[last_idx];
+    if !same_span_style(prev_last, next_at_last) || !next_at_last.text.starts_with(&prev_last.text)
+    {
+        return None;
+    }
+    let mut suffix = Vec::new();
+    if next_at_last.text.len() > prev_last.text.len() {
+        let mut partial = next_at_last.clone();
+        partial.text = next_at_last.text[prev_last.text.len()..].to_string();
+        suffix.push(partial);
+    }
+    suffix.extend_from_slice(&next[prev.len()..]);
+    Some(suffix)
 }
 
 /// Truncates `text` to at most `max_bytes` from the start on a valid UTF-8 character boundary.
@@ -636,64 +641,49 @@ pub fn truncate_optional_head(value: Option<&str>, max_bytes: usize) -> (Option<
     }
 }
 
-/// Truncates an ANSI string to at most `max_bytes` from the tail on a UTF-8 and escape boundary,
-/// prepending the active SGR style state discarded before the cut point so colors never bleed.
-pub fn truncate_ansi_tail(text: &str, max_bytes: usize) -> (String, bool) {
-    if text.len() <= max_bytes {
-        return (text.to_string(), false);
+/// Truncates structured `AnsiSpan` segments to at most `max_bytes` plain-text UTF-8 bytes from the tail.
+/// Preserves exact styling of every surviving segment without color bleed or escape-sequence splits.
+pub fn truncate_spans_tail(spans: &[AnsiSpan], max_bytes: usize) -> (Vec<AnsiSpan>, bool) {
+    let total_bytes: usize = spans.iter().map(|span| span.text.len()).sum();
+    if total_bytes <= max_bytes {
+        return (spans.to_vec(), false);
     }
     if max_bytes == 0 {
-        return (String::new(), true);
+        return (Vec::new(), true);
     }
 
-    let bytes = text.as_bytes();
-    let mut idx = 0;
-    let mut sgr = ActiveSgr::default();
-
-    while idx < bytes.len() {
-        let prefix = sgr.to_ansi_prefix();
-        let remaining = bytes.len() - idx;
-        if prefix.len() + remaining <= max_bytes {
-            let mut result = String::with_capacity(prefix.len() + remaining);
-            result.push_str(&prefix);
-            result.push_str(&text[idx..]);
-            return (result, true);
+    let mut to_drop = total_bytes - max_bytes;
+    let mut kept = Vec::new();
+    for span in spans {
+        if to_drop == 0 {
+            kept.push(span.clone());
+            continue;
         }
-
-        if bytes[idx] == 0x1b {
-            match parse_escape_sequence(&text[idx..]) {
-                EscapeParse::Csi {
-                    params,
-                    final_byte,
-                    len,
-                } => {
-                    if final_byte == b'm' && !params.starts_with('?') && !params.starts_with('>') {
-                        sgr.apply_params(params);
-                    }
-                    idx += len;
-                    continue;
-                }
-                EscapeParse::Ignore { len } => {
-                    idx += len;
-                    continue;
-                }
-                EscapeParse::Incomplete => {
-                    // Remaining tail is an incomplete escape fragment; drop it cleanly.
-                    return (String::new(), true);
-                }
-            }
+        if span.text.len() <= to_drop {
+            to_drop -= span.text.len();
+            continue;
         }
-
-        let ch = text[idx..].chars().next().unwrap();
-        idx += ch.len_utf8();
+        let mut cut = to_drop;
+        while cut < span.text.len() && !span.text.is_char_boundary(cut) {
+            cut += 1;
+        }
+        to_drop = 0;
+        if cut < span.text.len() {
+            let mut trimmed = span.clone();
+            trimmed.text = span.text[cut..].to_string();
+            kept.push(trimmed);
+        }
     }
-
-    (String::new(), true)
+    (kept, true)
 }
 
 /// Normalizes a complete terminal output string in one shot using the default 64 KiB tail bound.
-pub fn normalize_terminal_output(raw: &str) -> (String, bool) {
+pub fn normalize_terminal_output(raw: &str) -> (String, Vec<AnsiSpan>, bool) {
     let mut normalizer = TerminalNormalizer::default();
     normalizer.push(raw);
-    (normalizer.output().to_string(), normalizer.is_truncated())
+    (
+        normalizer.output().to_string(),
+        normalizer.spans().to_vec(),
+        normalizer.is_truncated(),
+    )
 }

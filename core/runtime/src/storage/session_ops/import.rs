@@ -168,6 +168,7 @@ fn build_imported_turn_items(
             input: None,
             input_truncated: false,
             output: None,
+            output_spans: Vec::new(),
             output_truncated: false,
             result: summary.summary.clone(),
             result_truncated: false,

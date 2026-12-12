@@ -31,6 +31,7 @@ function toolItem(
     input: null,
     inputTruncated: false,
     output: null,
+    outputSpans: [],
     outputTruncated: false,
     result: null,
     resultTruncated: false,

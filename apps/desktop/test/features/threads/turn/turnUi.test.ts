@@ -27,10 +27,29 @@ function renderWithTooltip(node: ReactElement): string {
 }
 
 describe("Tool & ANSI UI", () => {
-  test("renders SGR ANSI color spans and explicit 64 KiB truncation banner in AnsiOutputBox", () => {
+  test("renders Rust-parsed structured AnsiSpan segments and explicit 64 KiB truncation banner in AnsiOutputBox", () => {
     const html = renderToStaticMarkup(
       createElement(AnsiOutputBox, {
-        text: "\u001b[32mPASS\u001b[0m tests/ok.ts",
+        text: "PASS tests/ok.ts",
+        spans: [
+          {
+            text: "PASS",
+            fg: "var(--terminal-ansi-green)",
+            bold: true,
+            dim: false,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+          },
+          {
+            text: " tests/ok.ts",
+            bold: false,
+            dim: false,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+          },
+        ],
         streaming: false,
         truncated: true,
       }),
@@ -39,9 +58,8 @@ describe("Tool & ANSI UI", () => {
     expect(html).toContain('data-testid="ansi-output-truncated"');
     expect(html).toContain("PASS");
     expect(html).toContain("tests/ok.ts");
-    // ansi-to-react emits inline color style spans for SGR green without raw ESC leakage.
-    expect(html).not.toContain("\u001b[32m");
-    expect(html).toContain("style=");
+    expect(html).toContain("color:var(--terminal-ansi-green)");
+    expect(html).toContain("font-semibold");
   });
 
   test("renders running tool rows with shimmer text and zero per-row spinners", () => {
@@ -57,6 +75,7 @@ describe("Tool & ANSI UI", () => {
       input: null,
       inputTruncated: false,
       output: null,
+      outputSpans: [],
       outputTruncated: false,
       result: null,
       resultTruncated: false,
@@ -92,6 +111,7 @@ describe("Tool & ANSI UI", () => {
       input: null,
       inputTruncated: false,
       output: "error[E0308]: mismatched types",
+      outputSpans: [],
       outputTruncated: false,
       result: null,
       resultTruncated: false,
@@ -151,6 +171,7 @@ describe("Tool & ANSI UI", () => {
         input: null,
         inputTruncated: false,
         output: null,
+        outputSpans: [],
         outputTruncated: false,
         result: null,
         resultTruncated: false,

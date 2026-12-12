@@ -1,10 +1,10 @@
 /**
- * Bounded ANSI terminal output box powered by ansi-to-react with bottom-following while streaming.
- * Freezes immediately when the user scrolls upward and automatically resumes following once scrolled back to bottom.
+ * Bounded terminal output box rendering Rust `vte`-parsed structured `AnsiSpan` segments directly
+ * as styled `<span>` elements with bottom-following while streaming and upward-scroll freeze.
  */
-import Ansi from "ansi-to-react";
+import type { AnsiSpan } from "@pamu/contracts";
 import { AlertTriangle } from "lucide-react";
-import { useLayoutEffect, useRef } from "react";
+import { type CSSProperties, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import {
@@ -42,22 +42,47 @@ export function computeAnsiScrollFollow(
   };
 }
 
-// Unwrap CJS default export across both Bun test runtime and Vite 8 browser builds.
-const AnsiRenderer: typeof Ansi =
-  typeof Ansi === "function"
-    ? Ansi
-    : ((Ansi as unknown as { default?: typeof Ansi }).default ?? Ansi);
+// Builds inline CSS color overrides for one Rust-parsed `AnsiSpan`, or undefined when unstyled.
+function spanInlineStyle(span: AnsiSpan): CSSProperties | undefined {
+  if (!span.fg && !span.bg) return undefined;
+  return {
+    ...(span.fg ? { color: span.fg } : {}),
+    ...(span.bg ? { backgroundColor: span.bg } : {}),
+  };
+}
+
+// Builds semantic typography classes for one Rust-parsed `AnsiSpan`.
+function spanDecorationClass(span: AnsiSpan): string | undefined {
+  if (
+    !span.bold &&
+    !span.dim &&
+    !span.italic &&
+    !span.underline &&
+    !span.strikethrough
+  ) {
+    return undefined;
+  }
+  return cn(
+    span.bold && "font-semibold",
+    span.dim && "opacity-70",
+    span.italic && "italic",
+    span.underline && "underline",
+    span.strikethrough && "line-through",
+  );
+}
 
 interface AnsiOutputBoxProps {
   text: string;
+  spans?: readonly AnsiSpan[];
   streaming: boolean;
   truncated: boolean;
   className?: string;
 }
 
-// Renders Rust-normalized SGR terminal output inside a bounded 5lh scroll viewport with upward-scroll freeze.
+// Renders Rust-parsed `AnsiSpan` segments inside a bounded 5lh scroll viewport with upward-scroll freeze.
 export function AnsiOutputBox({
   text,
+  spans,
   streaming,
   truncated,
   className,
@@ -72,6 +97,7 @@ export function AnsiOutputBox({
   // Auto-scrolls to the live tail on incoming output chunks only while bottom-following is active.
   useLayoutEffect(() => {
     void text;
+    void spans;
     const node = scrollRef.current;
     if (!node || !followRef.current.following) return;
     if (!streaming && followRef.current.lastScrollTop > 0) return;
@@ -80,7 +106,7 @@ export function AnsiOutputBox({
       following: true,
       lastScrollTop: node.scrollTop,
     };
-  }, [streaming, text]);
+  }, [spans, streaming, text]);
 
   // Immediately freezes bottom-following on upward wheel gestures so streaming deltas never snap back.
   const handleWheel = (event: React.WheelEvent<HTMLPreElement>) => {
@@ -103,6 +129,24 @@ export function AnsiOutputBox({
       scrollHeight: node.scrollHeight,
     });
   };
+
+  const renderedSpans = (() => {
+    if (!spans || spans.length === 0) return null;
+    let offset = 0;
+    return spans.map((span) => {
+      const start = offset;
+      offset += span.text.length;
+      return (
+        <span
+          key={start}
+          style={spanInlineStyle(span)}
+          className={spanDecorationClass(span)}
+        >
+          {span.text}
+        </span>
+      );
+    });
+  })();
 
   return (
     <div
@@ -128,7 +172,7 @@ export function AnsiOutputBox({
         data-testid="ansi-output-viewport"
         className="pamu-terminal-body m-0 max-h-[5lh] overflow-y-auto px-3 py-2 font-mono whitespace-pre-wrap break-words text-terminal-foreground"
       >
-        <AnsiRenderer linkify={false}>{text}</AnsiRenderer>
+        {renderedSpans ?? text}
       </pre>
     </div>
   );

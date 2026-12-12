@@ -3,13 +3,15 @@
 
 use uuid::Uuid;
 
-use crate::model::{ThreadChange, ToolCallStatus, ToolKind, TurnItem, TurnItemDeltaField};
+use crate::model::{
+    AnsiSpan, ThreadChange, ToolCallStatus, ToolKind, TurnItem, TurnItemDeltaField,
+};
 
 use super::{
     failure::redact_secrets,
     live::LiveTurnState,
     terminal::{
-        MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES, TerminalNormalizer,
+        MAX_STRUCTURED_ITEM_BYTES, MAX_TOOL_OUTPUT_BYTES, TerminalNormalizer, append_ansi_spans,
         normalize_terminal_output, truncate_optional_head, truncate_utf8_head,
     },
 };
@@ -29,6 +31,7 @@ enum PendingDelta {
     ToolOutput {
         item_id: String,
         text: String,
+        spans: Vec<AnsiSpan>,
         replace: bool,
         truncated: bool,
     },
@@ -84,16 +87,20 @@ impl PendingDeltaQueue {
     }
 
     /// Coalesces a tool output delta with any pending delta for the same tool call item.
+    #[allow(clippy::too_many_arguments)]
     pub fn push_tool_output(
         &mut self,
         item_id: String,
         text: String,
+        spans: Vec<AnsiSpan>,
         replace: bool,
         truncated: bool,
         full_output: &str,
+        full_spans: &[AnsiSpan],
     ) {
         if let Some(PendingDelta::ToolOutput {
             text: existing_text,
+            spans: existing_spans,
             replace: existing_replace,
             truncated: existing_trunc,
             ..
@@ -102,8 +109,10 @@ impl PendingDeltaQueue {
         ) {
             if !replace && !*existing_replace {
                 existing_text.push_str(&text);
+                append_ansi_spans(existing_spans, &spans);
             } else {
                 *existing_text = full_output.to_string();
+                *existing_spans = full_spans.to_vec();
                 *existing_replace = true;
             }
             *existing_trunc = truncated;
@@ -112,6 +121,7 @@ impl PendingDeltaQueue {
         self.entries.push(PendingDelta::ToolOutput {
             item_id,
             text,
+            spans,
             replace,
             truncated,
         });
@@ -139,6 +149,7 @@ impl PendingDeltaQueue {
                         item_id,
                         field: TurnItemDeltaField::ReasoningText,
                         text,
+                        spans: None,
                         replace: false,
                         truncated,
                     });
@@ -146,6 +157,7 @@ impl PendingDeltaQueue {
                 PendingDelta::ToolOutput {
                     item_id,
                     text,
+                    spans,
                     replace,
                     truncated,
                 } => {
@@ -154,6 +166,7 @@ impl PendingDeltaQueue {
                         item_id,
                         field: TurnItemDeltaField::ToolOutput,
                         text,
+                        spans: Some(spans),
                         replace,
                         truncated,
                     });
@@ -340,6 +353,7 @@ impl LiveTurnState {
             input: bounded_input,
             input_truncated,
             output: None,
+            output_spans: Vec::new(),
             output_truncated: false,
             result: None,
             result_truncated: false,
@@ -428,15 +442,18 @@ impl LiveTurnState {
             return false;
         }
         let full_output = normalizer.output().to_string();
+        let full_spans = normalizer.spans().to_vec();
         let is_truncated = normalizer.is_truncated();
 
         if let TurnItem::ToolCall {
             output,
+            output_spans,
             output_truncated,
             ..
         } = &mut self.items[index]
         {
             *output = Some(full_output.clone());
+            *output_spans = full_spans.clone();
             *output_truncated = is_truncated;
         }
         self.dirty_item_indices.insert(index);
@@ -445,9 +462,11 @@ impl LiveTurnState {
         self.pending_deltas.push_tool_output(
             item_id,
             delta.text,
+            delta.spans,
             delta.replace,
             is_truncated,
             &full_output,
+            &full_spans,
         );
         true
     }
@@ -469,6 +488,7 @@ impl LiveTurnState {
         let TurnItem::ToolCall {
             status: cur_status,
             output: cur_output,
+            output_spans: cur_output_spans,
             output_truncated: cur_output_trunc,
             result: cur_result,
             result_truncated: cur_result_trunc,
@@ -495,8 +515,9 @@ impl LiveTurnState {
         if cur_output.as_deref().is_none_or(str::is_empty)
             && let Some(raw_output) = output.filter(|text| !text.is_empty())
         {
-            let (normalized, truncated) = normalize_terminal_output(&raw_output);
+            let (normalized, spans, truncated) = normalize_terminal_output(&raw_output);
             *cur_output = Some(normalized);
+            *cur_output_spans = spans;
             *cur_output_trunc = truncated;
         }
         if let Some(raw_result) = result {

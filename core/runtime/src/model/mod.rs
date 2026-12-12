@@ -270,6 +270,30 @@ pub struct BatchDeleteThreadsResult {
     pub reclaimed_pages: u64,
 }
 
+/// One styled text span produced by Rust's single-pass `vte` ANSI parser for tool/command output.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct AnsiSpan {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fg: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bg: Option<String>,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub dim: bool,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default)]
+    pub underline: bool,
+    #[serde(default)]
+    pub strikethrough: bool,
+}
+
 /// Ordered execution item within a turn.
 /// For completed tool and reasoning items inside `ThreadSnapshot`, large text fields are capped
 /// to compact previews (`<= 4 KiB`) and `has_more_detail` signals on-demand IPC loading.
@@ -308,6 +332,8 @@ pub enum TurnItem {
         input: Option<String>,
         input_truncated: bool,
         output: Option<String>,
+        #[serde(default)]
+        output_spans: Vec<AnsiSpan>,
         output_truncated: bool,
         result: Option<String>,
         result_truncated: bool,
@@ -480,6 +506,8 @@ pub enum TurnItemDetail {
         input: Option<String>,
         input_truncated: bool,
         output: Option<String>,
+        #[serde(default)]
+        output_spans: Vec<AnsiSpan>,
         output_truncated: bool,
         result: Option<String>,
         result_truncated: bool,
@@ -613,6 +641,9 @@ pub enum ThreadChange {
         item_id: String,
         field: TurnItemDeltaField,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        spans: Option<Vec<AnsiSpan>>,
         replace: bool,
         truncated: bool,
     },

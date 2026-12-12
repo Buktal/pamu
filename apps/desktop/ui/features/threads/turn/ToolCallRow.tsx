@@ -3,7 +3,7 @@
  * inline tool-level error tooltip/copy, on-demand historical detail loading, and per-kind / ANSI output expansion.
  */
 
-import type { ToolKind } from "@pamu/contracts";
+import type { AnsiSpan, ToolKind } from "@pamu/contracts";
 import {
   AlertTriangle,
   Check,
@@ -131,6 +131,7 @@ export function ToolCallRow({
     input: effectiveInput,
     inputTruncated: effectiveInputTruncated,
     output: effectiveOutput,
+    outputSpans: effectiveOutputSpans,
     outputTruncated: effectiveOutputTruncated,
     result: effectiveResult,
     resultTruncated: effectiveResultTruncated,
@@ -289,6 +290,7 @@ export function ToolCallRow({
           effectiveInput={effectiveInput}
           effectiveInputTruncated={effectiveInputTruncated}
           effectiveOutput={effectiveOutput}
+          effectiveOutputSpans={effectiveOutputSpans}
           effectiveOutputTruncated={effectiveOutputTruncated}
           effectiveResult={effectiveResult}
           effectiveResultTruncated={effectiveResultTruncated}
@@ -307,6 +309,7 @@ interface ToolCallDetailPanelProps {
   effectiveInput: string | null;
   effectiveInputTruncated: boolean;
   effectiveOutput: string | null;
+  effectiveOutputSpans: AnsiSpan[];
   effectiveOutputTruncated: boolean;
   effectiveResult: string | null;
   effectiveResultTruncated: boolean;
@@ -322,6 +325,7 @@ function ToolCallDetailPanel({
   effectiveInput,
   effectiveInputTruncated,
   effectiveOutput,
+  effectiveOutputSpans,
   effectiveOutputTruncated,
   effectiveResult,
   effectiveResultTruncated,
@@ -422,6 +426,7 @@ function ToolCallDetailPanel({
             </span>
             <AnsiOutputBox
               text={effectiveOutput}
+              spans={effectiveOutputSpans}
               streaming={isRunning}
               truncated={effectiveOutputTruncated}
             />

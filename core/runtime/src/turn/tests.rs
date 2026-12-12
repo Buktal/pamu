@@ -40,9 +40,11 @@ mod failure {
 }
 
 mod terminal {
+    use crate::model::AnsiSpan;
+
     use super::super::terminal::*;
 
-    /// Verifies normal multiline output with ANSI colors appends incrementally without replacement.
+    /// Verifies normal multiline output with ANSI colors appends incrementally as structured `AnsiSpan`s.
     #[test]
     fn normal_sample_streams_append_only_with_sgr_colors() {
         let mut norm = TerminalNormalizer::default();
@@ -50,13 +52,36 @@ mod terminal {
         assert!(d1.changed);
         assert!(!d1.replace);
         assert!(!d1.truncated);
-        assert_eq!(d1.text, "\x1b[32mPASS\x1b[0m suite 1\n");
+        assert_eq!(d1.text, "PASS suite 1\n");
+        assert_eq!(
+            d1.spans,
+            vec![
+                AnsiSpan {
+                    text: "PASS".into(),
+                    fg: Some("var(--terminal-ansi-green)".into()),
+                    ..AnsiSpan::default()
+                },
+                AnsiSpan {
+                    text: " suite 1\n".into(),
+                    ..AnsiSpan::default()
+                },
+            ]
+        );
 
         let d2 = norm.push("suite 2 ok\n");
         assert!(d2.changed);
         assert!(!d2.replace);
         assert_eq!(d2.text, "suite 2 ok\n");
-        assert_eq!(norm.output(), "\x1b[32mPASS\x1b[0m suite 1\nsuite 2 ok\n");
+        assert_eq!(
+            d2.spans,
+            vec![AnsiSpan {
+                text: "suite 2 ok\n".into(),
+                ..AnsiSpan::default()
+            }]
+        );
+        assert_eq!(norm.output(), "PASS suite 1\nsuite 2 ok\n");
+        assert_eq!(norm.spans().len(), 2);
+        assert_eq!(norm.spans()[1].text, " suite 1\nsuite 2 ok\n");
     }
 
     /// Verifies carriage returns, backspaces, CSI K erasures, and escape sequences split across chunks.
@@ -83,9 +108,15 @@ mod terminal {
         assert!(!d_part2.changed);
         let d_part3 = norm.push("mERR\x1b[0m");
         assert!(d_part3.changed);
+        assert_eq!(norm.output(), "Downloading 100%\nclean\nERR");
         assert_eq!(
-            norm.output(),
-            "Downloading 100%\nclean\n\x1b[1;31mERR\x1b[0m"
+            norm.spans().last(),
+            Some(&AnsiSpan {
+                text: "ERR".into(),
+                fg: Some("var(--terminal-ansi-red)".into()),
+                bold: true,
+                ..AnsiSpan::default()
+            })
         );
     }
 
@@ -93,42 +124,48 @@ mod terminal {
     #[test]
     fn at_limit_samples_are_preserved_without_truncation() {
         let exact_64k = "a".repeat(MAX_TOOL_OUTPUT_BYTES);
-        let (out_64k, trunc_64k) = normalize_terminal_output(&exact_64k);
+        let (out_64k, spans_64k, trunc_64k) = normalize_terminal_output(&exact_64k);
         assert!(!trunc_64k);
         assert_eq!(out_64k.len(), MAX_TOOL_OUTPUT_BYTES);
+        assert_eq!(spans_plain_text(&spans_64k).len(), MAX_TOOL_OUTPUT_BYTES);
 
         let exact_32k = "b".repeat(MAX_STRUCTURED_ITEM_BYTES);
         let (out_32k, trunc_32k) = truncate_utf8_head(&exact_32k, MAX_STRUCTURED_ITEM_BYTES);
         assert!(!trunc_32k);
         assert_eq!(out_32k.len(), MAX_STRUCTURED_ITEM_BYTES);
 
-        let exact_4k = "c".repeat(MAX_SNAPSHOT_PREVIEW_BYTES);
-        let (out_4k, trunc_4k) = truncate_ansi_tail(&exact_4k, MAX_SNAPSHOT_PREVIEW_BYTES);
+        let exact_4k = [AnsiSpan {
+            text: "c".repeat(MAX_SNAPSHOT_PREVIEW_BYTES),
+            ..AnsiSpan::default()
+        }];
+        let (out_4k, trunc_4k) = truncate_spans_tail(&exact_4k, MAX_SNAPSHOT_PREVIEW_BYTES);
         assert!(!trunc_4k);
-        assert_eq!(out_4k.len(), MAX_SNAPSHOT_PREVIEW_BYTES);
+        assert_eq!(spans_plain_text(&out_4k).len(), MAX_SNAPSHOT_PREVIEW_BYTES);
     }
 
-    /// Verifies over-limit samples preserve UTF-8 boundaries, retain active SGR prefix, and prevent color bleed.
+    /// Verifies over-limit samples preserve UTF-8 boundaries, retain active span style, and prevent color bleed.
     #[test]
     fn over_limit_samples_keep_utf8_boundaries_and_active_sgr_without_bleed() {
         // Active red color across 70 KiB of multibyte CJK characters (3 bytes each).
         let cjk_unit = "中";
         let repeated = cjk_unit.repeat((MAX_TOOL_OUTPUT_BYTES / 3) + 500);
         let raw_active_red = format!("\x1b[31m{repeated}");
-        let (out_red, trunc_red) = normalize_terminal_output(&raw_active_red);
+        let (out_red, spans_red, trunc_red) = normalize_terminal_output(&raw_active_red);
         assert!(trunc_red);
         assert!(out_red.len() <= MAX_TOOL_OUTPUT_BYTES);
-        assert!(out_red.starts_with("\x1b[31m"));
+        assert_eq!(spans_red.len(), 1);
+        assert_eq!(spans_red[0].fg.as_deref(), Some("var(--terminal-ansi-red)"));
         assert!(out_red.ends_with(cjk_unit));
-        assert!(std::str::from_utf8(out_red.as_bytes()).is_ok());
+        assert_eq!(out_red.len() % 3, 0);
 
         // Color reset before the cut point must NOT bleed red into the kept tail.
         let plain_tail = "x".repeat(MAX_TOOL_OUTPUT_BYTES + 2048);
         let raw_reset = format!("\x1b[31mheader\x1b[0m\n{plain_tail}");
-        let (out_plain, trunc_plain) = normalize_terminal_output(&raw_reset);
+        let (out_plain, spans_plain, trunc_plain) = normalize_terminal_output(&raw_reset);
         assert!(trunc_plain);
         assert_eq!(out_plain.len(), MAX_TOOL_OUTPUT_BYTES);
-        assert!(!out_plain.contains("\x1b[31m"));
+        assert_eq!(spans_plain.len(), 1);
+        assert_eq!(spans_plain[0].fg, None);
         assert!(out_plain.chars().all(|ch| ch == 'x'));
 
         // Head truncation on 32 KiB with 3-byte CJK never splits a character.
@@ -138,36 +175,31 @@ mod terminal {
         assert!(head_32k.len() <= MAX_STRUCTURED_ITEM_BYTES);
         assert_eq!(head_32k.len() % 3, 0);
 
-        // Snapshot 4 KiB tail preview preserves SGR and stays <= 4 KiB.
-        let (preview_4k, trunc_preview) = truncate_ansi_tail(&out_red, MAX_SNAPSHOT_PREVIEW_BYTES);
+        // Snapshot 4 KiB tail preview preserves span style and stays <= 4 KiB.
+        let (preview_4k, trunc_preview) =
+            truncate_spans_tail(&spans_red, MAX_SNAPSHOT_PREVIEW_BYTES);
         assert!(trunc_preview);
-        assert!(preview_4k.len() <= MAX_SNAPSHOT_PREVIEW_BYTES);
-        assert!(preview_4k.starts_with("\x1b[31m"));
+        assert!(spans_plain_text(&preview_4k).len() <= MAX_SNAPSHOT_PREVIEW_BYTES);
+        assert_eq!(
+            preview_4k[0].fg.as_deref(),
+            Some("var(--terminal-ansi-red)")
+        );
     }
 
-    /// Verifies malformed CSI sequences before multibyte UTF-8 and pending-escape bounds never panic.
+    /// Verifies 256-color, 24-bit truecolor, inverse video, and malformed UTF-8 CSI handling via `vte`.
     #[test]
-    fn handles_malformed_utf8_csi_and_pending_escape_bounds_safely() {
-        // Malformed CSI immediately followed by a 3-byte UTF-8 character must preserve the character without panicking.
-        let (out, trunc) = normalize_terminal_output("\x1b[中文ok");
+    fn handles_extended_colors_inverse_and_malformed_sequences() {
+        let (out, spans, trunc) =
+            normalize_terminal_output("\x1b[38;2;18;52;86mRGB\x1b[0m\x1b[7mINV\x1b[0m");
         assert!(!trunc);
-        assert_eq!(out, "中文ok");
+        assert_eq!(out, "RGBINV");
+        assert_eq!(spans[0].fg.as_deref(), Some("#123456"));
+        assert_eq!(spans[1].fg.as_deref(), Some("var(--terminal-background)"));
+        assert_eq!(spans[1].bg.as_deref(), Some("var(--terminal-foreground)"));
 
-        // Exact at-limit incomplete escape buffers across chunks; over-limit incomplete escape is dropped cleanly.
-        let mut norm = TerminalNormalizer::default();
-        let at_limit_escape = format!("\x1b[{}", ";".repeat(MAX_PENDING_ESCAPE_BYTES - 2));
-        assert_eq!(at_limit_escape.len(), MAX_PENDING_ESCAPE_BYTES);
-        let d1 = norm.push(&at_limit_escape);
-        assert!(!d1.changed);
-        let d2 = norm.push("mhi");
-        assert!(d2.changed);
-        assert_eq!(norm.output(), "hi");
-
-        let mut norm_over = TerminalNormalizer::default();
-        let over_limit_escape = format!("\x1b[{}", ";".repeat(MAX_PENDING_ESCAPE_BYTES));
-        assert!(over_limit_escape.len() > MAX_PENDING_ESCAPE_BYTES);
-        norm_over.push(&over_limit_escape);
-        norm_over.push("ok");
-        assert_eq!(norm_over.output(), "ok");
+        // Malformed CSI immediately followed by multibyte UTF-8 never panics and drops only the malformed CSI.
+        let (out_utf8, _, trunc_utf8) = normalize_terminal_output("\x1b[?999999999m中文ok");
+        assert!(!trunc_utf8);
+        assert_eq!(out_utf8, "中文ok");
     }
 }
