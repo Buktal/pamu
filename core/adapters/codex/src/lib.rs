@@ -124,19 +124,17 @@ impl ProviderAdapter for CodexAdapter {
         Box::pin(async move {
             let path = locate(&context.settings)?;
             let resolved_home = home::prepare_codex_home(&context.settings);
-            let trust_args =
-                home::build_codex_trust_args(&context.workspace, &context.workspace_trust);
+            let trust_launch =
+                home::build_codex_trust_launch(&context.workspace, &context.workspace_trust);
             let mut command = process::cli_command(&path)?;
             command
                 .args(&resolved_home.extra_args)
-                .args(&trust_args)
+                .args(&trust_launch.args)
                 .arg("app-server")
                 .current_dir(&context.workspace);
             home::apply_codex_env(&mut command, &context.settings, &resolved_home);
-            if let Some(ref endpoint) = context.workspace_trust.injected_mcp_endpoint {
-                command.env("PAMU_MCP_ROUTER_TOKEN", &endpoint.bearer_token);
-            } else {
-                command.env_remove("PAMU_MCP_ROUTER_TOKEN");
+            for (key, value) in &trust_launch.env {
+                command.env(key, value);
             }
             let process = JsonProcess::spawn(command)?;
             let (session, input, output) = support_session::session_channels();

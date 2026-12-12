@@ -10,8 +10,8 @@ use std::{
 
 use pamu_adapter_support::process;
 use pamu_provider_api::{
-    ModelInfo, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverConfig,
-    ProviderSettings, WorkspaceSessionTrustPolicy,
+    HydratedExternalMcpTransport, ModelInfo, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
+    ProviderDriverConfig, ProviderSettings, ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
 };
 
 /// Lightweight metadata fingerprint for a Codex `auth.json` file used to detect login/logout changes.
@@ -225,19 +225,28 @@ pub(crate) fn prepare_codex_home(settings: &ProviderSettings) -> ResolvedCodexHo
     ResolvedCodexHome::default()
 }
 
-/// Builds `-c` CLI overrides enforcing untrusted workspace trust level and disabling
-/// unauthorized `.mcp.json` servers when launching `codex app-server`.
-pub(crate) fn build_codex_trust_args(
+/// CLI `-c` overrides and process-scoped credential env vars for launching `codex app-server`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CodexTrustLaunch {
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// Builds `-c` CLI overrides and env-var credential references enforcing untrusted workspace guards
+/// and natively passing authorized external MCP servers without placing plaintext secrets in argv.
+pub(crate) fn build_codex_trust_launch(
     workspace: &Path,
     policy: &WorkspaceSessionTrustPolicy,
-) -> Vec<String> {
-    let mut args = Vec::new();
+) -> CodexTrustLaunch {
+    let mut launch = CodexTrustLaunch::default();
     if !policy.workspace_extensions_trusted {
         let normalized = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
         let quoted_path =
             serde_json::to_string(&normalized.to_string_lossy().into_owned()).unwrap_or_default();
-        args.push("-c".into());
-        args.push(format!("projects.{quoted_path}.trust_level=\"untrusted\""));
+        launch.args.push("-c".into());
+        launch
+            .args
+            .push(format!("projects.{quoted_path}.trust_level=\"untrusted\""));
     }
     let mut disabled = policy.disabled_workspace_mcp_names.clone();
     disabled.sort();
@@ -248,20 +257,113 @@ pub(crate) fn build_codex_trust_args(
             continue;
         }
         let key = format_toml_key(trimmed);
-        args.push("-c".into());
-        args.push(format!("mcp_servers.{key}.enabled=false"));
+        launch.args.push("-c".into());
+        launch.args.push(format!("mcp_servers.{key}.enabled=false"));
     }
-    if let Some(ref endpoint) = policy.injected_mcp_endpoint {
-        let key = format_toml_key(&endpoint.server_name);
-        let quoted_url = serde_json::to_string(&endpoint.url).unwrap_or_default();
-        args.push("-c".into());
-        args.push(format!("mcp_servers.{key}.url={quoted_url}"));
-        args.push("-c".into());
-        args.push(format!(
-            "mcp_servers.{key}.bearer_token_env_var=\"PAMU_MCP_ROUTER_TOKEN\""
-        ));
+    for (idx, server) in policy.external_mcp_servers.iter().enumerate() {
+        append_codex_mcp_server_args(idx, server, &mut launch);
     }
-    args
+    launch
+}
+
+/// Appends `-c mcp_servers.<key>.*` arguments and env-var secret references for one external MCP server.
+fn append_codex_mcp_server_args(
+    idx: usize,
+    server: &ResolvedExternalMcpServer,
+    launch: &mut CodexTrustLaunch,
+) {
+    let key = format_toml_key(&server.name);
+    launch.args.push("-c".into());
+    launch.args.push(format!("mcp_servers.{key}.enabled=true"));
+    match &server.transport {
+        HydratedExternalMcpTransport::Stdio {
+            command,
+            args,
+            cwd,
+            env,
+        } => {
+            let quoted_cmd = serde_json::to_string(command).unwrap_or_default();
+            launch.args.push("-c".into());
+            launch
+                .args
+                .push(format!("mcp_servers.{key}.command={quoted_cmd}"));
+            if !args.is_empty() {
+                let encoded = serde_json::to_string(args).unwrap_or_else(|_| "[]".into());
+                launch.args.push("-c".into());
+                launch
+                    .args
+                    .push(format!("mcp_servers.{key}.args={encoded}"));
+            }
+            if let Some(dir) = cwd.as_deref().filter(|s| !s.trim().is_empty()) {
+                let quoted_cwd = serde_json::to_string(dir).unwrap_or_default();
+                launch.args.push("-c".into());
+                launch
+                    .args
+                    .push(format!("mcp_servers.{key}.cwd={quoted_cwd}"));
+            }
+            let mut forwarded_env_vars = Vec::new();
+            for (env_name, env_val) in env {
+                let is_secret = server
+                    .secret_values
+                    .iter()
+                    .any(|s| !s.is_empty() && env_val.contains(s.as_str()));
+                if is_secret {
+                    launch.env.push((env_name.clone(), env_val.clone()));
+                    forwarded_env_vars.push(env_name.clone());
+                } else {
+                    let ek = format_toml_key(env_name);
+                    let quoted_val = serde_json::to_string(env_val).unwrap_or_default();
+                    launch.args.push("-c".into());
+                    launch
+                        .args
+                        .push(format!("mcp_servers.{key}.env.{ek}={quoted_val}"));
+                }
+            }
+            if !forwarded_env_vars.is_empty() {
+                let encoded =
+                    serde_json::to_string(&forwarded_env_vars).unwrap_or_else(|_| "[]".into());
+                launch.args.push("-c".into());
+                launch
+                    .args
+                    .push(format!("mcp_servers.{key}.env_vars={encoded}"));
+            }
+        }
+        HydratedExternalMcpTransport::StreamableHttp {
+            url,
+            headers,
+            bearer_token,
+        }
+        | HydratedExternalMcpTransport::Sse {
+            url,
+            headers,
+            bearer_token,
+        } => {
+            let quoted_url = serde_json::to_string(url).unwrap_or_default();
+            launch.args.push("-c".into());
+            launch
+                .args
+                .push(format!("mcp_servers.{key}.url={quoted_url}"));
+            if let Some(token) = bearer_token.as_deref().filter(|t| !t.is_empty()) {
+                let env_var = format!("PAMU_MCP_BEARER_{idx}");
+                launch.env.push((env_var.clone(), token.to_string()));
+                let quoted_var = serde_json::to_string(&env_var).unwrap_or_default();
+                launch.args.push("-c".into());
+                launch.args.push(format!(
+                    "mcp_servers.{key}.bearer_token_env_var={quoted_var}"
+                ));
+            }
+            for (h_idx, (header_name, header_val)) in headers.iter().enumerate() {
+                let header_key = format_toml_key(header_name);
+                let env_var = format!("PAMU_MCP_HEADER_{idx}_{h_idx}");
+                launch.env.push((env_var.clone(), header_val.clone()));
+                let quoted_var = serde_json::to_string(&env_var).unwrap_or_default();
+                launch.args.push("-c".into());
+                launch.args.push(format!(
+                    "mcp_servers.{key}.env_http_headers.{header_key}={quoted_var}"
+                ));
+            }
+        }
+    }
 }
 
 /// Formats one TOML dotted-path key segment, quoting when it contains non-bare characters.

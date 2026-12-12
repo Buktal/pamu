@@ -4,22 +4,24 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use pamu_provider_api::{ExternalMcpServerConfig, InjectedMcpRouterEndpoint};
+use pamu_provider_api::{
+    ExternalMcpServerConfig, ResolvedExternalMcpServer, compute_external_mcp_fingerprint,
+};
 use uuid::Uuid;
 
 use crate::{
     ExecutionRoot, ExtensionsError, RuntimeError,
     extensions::{
-        AuthorizedSessionMcpServer, GetWorkspaceExtensionsRequest,
-        GrantWorkspaceExtensionTrustRequest, McpConflictState, McpProbeResult, McpServerSource,
-        McpServerState, McpServerStatus, ProbeExternalMcpRequest,
+        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest, McpConflictState,
+        McpProbeResult, McpServerSource, McpServerState, McpServerStatus, ProbeExternalMcpRequest,
         RevokeWorkspaceExtensionTrustRequest, SetWorkspaceExtensionOverrideRequest,
         WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord,
         WorkspaceExtensionTrustStatus, WorkspaceExtensionsSnapshot, compute_untrusted_digest,
         discover_native_config_notices, discover_project_rules, discover_provider_native_mcps,
         discover_skills, discover_workspace_mcp_declarations, evaluate_declaration_trust_status,
-        fingerprint_user_mcp_config, fingerprint_workspace_mcp, project_workspace_mcp_states,
-        reconcile_conflict_states, resolve_user_home_dir,
+        fingerprint_user_mcp_config, fingerprint_workspace_mcp,
+        mcp_router::probe::{expand_resolved_server, resolve_server_for_connect},
+        project_workspace_mcp_states, reconcile_conflict_states, resolve_user_home_dir,
     },
     model::Thread,
     support::now_epoch_millis,
@@ -162,7 +164,12 @@ impl AgentRuntime {
             .count();
         let untrusted_digest = compute_untrusted_digest(&workspace_states);
         mcp_servers.extend(workspace_states);
-        let _ = reconcile_conflict_states(&mut mcp_servers, &pamu_fingerprints, &native_mcps);
+        reconcile_conflict_states(
+            &mut mcp_servers,
+            &pamu_fingerprints,
+            &native_mcps,
+            active_driver.as_deref(),
+        );
 
         let root_key = resolved_root
             .as_ref()
@@ -411,14 +418,13 @@ impl AgentRuntime {
             .await)
     }
 
-    /// Resolves authorized & enabled external MCP servers for a thread turn and opens a
-    /// per-session loopback router endpoint plus the list of native provider MCP names to suppress.
-    pub(in crate::runtime) async fn prepare_session_mcp_endpoint(
+    /// Resolves authorized, hydrated, and env-expanded external MCP servers plus their SHA-256
+    /// fingerprint for direct native pass-through into a provider session.
+    pub(in crate::runtime) async fn prepare_session_mcp_servers(
         &self,
         record: &Thread,
-        active_driver: &str,
-    ) -> (Option<InjectedMcpRouterEndpoint>, Vec<String>) {
-        prepare_session_mcp_endpoint_inner(&self.inner, record, active_driver).await
+    ) -> (Vec<ResolvedExternalMcpServer>, String) {
+        prepare_session_mcp_servers_inner(&self.inner, record).await
     }
 
     /// Loads cached rules & skills or runs read-only filesystem discovery off the async executor.
@@ -497,17 +503,19 @@ impl AgentRuntime {
     }
 }
 
-/// Shared async helper resolving authorized/enabled MCP servers and conflict-suppressed native names.
-pub(in crate::runtime) async fn prepare_session_mcp_endpoint_inner(
+/// Resolves authorized & enabled external MCP servers (User Pamu > Trusted+Enabled Workspace
+/// `.mcp.json`), hydrates credentials in memory, expands `${env:VAR}`, and returns the server list
+/// paired with its deterministic SHA-256 fingerprint for session reuse & OpenCode pool isolation.
+pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
     inner: &super::super::state::RuntimeInner,
     record: &Thread,
-    active_driver: &str,
-) -> (Option<InjectedMcpRouterEndpoint>, Vec<String>) {
-    let user_configs = inner
+) -> (Vec<ResolvedExternalMcpServer>, String) {
+    let resolver = inner
         .external_mcp_resolver
         .read()
         .expect("lock poisoned")
-        .list_configs();
+        .clone();
+    let user_configs = resolver.list_configs();
 
     let (trusts, overrides) = match record.workspace_id {
         Some(ws_id) => inner
@@ -527,20 +535,13 @@ pub(in crate::runtime) async fn prepare_session_mcp_endpoint_inner(
     };
 
     let exec_root = record.execution_root().to_path_buf();
-    let driver = active_driver.to_string();
-    let (discovered_ws, native_mcps) = tokio::task::spawn_blocking(move || {
-        let ws = discover_workspace_mcp_declarations(&exec_root);
-        let home = resolve_user_home_dir();
-        let native = discover_provider_native_mcps(home.as_deref(), Some(&driver));
-        (ws, native)
-    })
-    .await
-    .unwrap_or_default();
+    let discovered_ws =
+        tokio::task::spawn_blocking(move || discover_workspace_mcp_declarations(&exec_root))
+            .await
+            .unwrap_or_default();
 
-    let mut allowed = Vec::new();
+    let mut servers = Vec::new();
     let mut user_names = BTreeSet::new();
-    let mut pamu_fps = HashMap::new();
-    let mut states = Vec::new();
 
     for cfg in &user_configs {
         let effective_enabled = overrides
@@ -548,29 +549,17 @@ pub(in crate::runtime) async fn prepare_session_mcp_endpoint_inner(
             .find(|e| e.extension_kind == WorkspaceExtensionKind::McpServer && e.item_key == cfg.id)
             .map_or(cfg.enabled, |e| e.enabled);
         user_names.insert(cfg.name.to_ascii_lowercase());
-        let fp = fingerprint_user_mcp_config(cfg);
-        pamu_fps.insert(cfg.id.clone(), fp.clone());
-        states.push(project_user_mcp_state(cfg, &overrides));
-        if effective_enabled {
-            allowed.push(AuthorizedSessionMcpServer {
-                server_id: cfg.id.clone(),
-                server_name: cfg.name.clone(),
-                source: McpServerSource::UserPamu,
-                config_digest: fp,
-                workspace_declaration: None,
-            });
+        if !effective_enabled {
+            continue;
+        }
+        if let Ok(resolved) = resolve_server_for_connect(&cfg.id, None, resolver.as_ref())
+            && let Ok(expanded) = expand_resolved_server(&resolved)
+        {
+            servers.push(expanded);
         }
     }
 
-    let ws_states = project_workspace_mcp_states(
-        &discovered_ws.declarations,
-        &trusts,
-        &overrides,
-        &user_names,
-    );
     for decl in &discovered_ws.declarations {
-        let server_id = format!("workspace:{}", decl.name);
-        pamu_fps.insert(server_id.clone(), fingerprint_workspace_mcp(decl));
         if user_names.contains(&decl.name.to_ascii_lowercase()) {
             continue;
         }
@@ -586,34 +575,19 @@ pub(in crate::runtime) async fn prepare_session_mcp_endpoint_inner(
                 e.extension_kind == WorkspaceExtensionKind::McpServer && e.item_key == decl.name
             })
             .is_none_or(|e| e.enabled);
-        if trusted && enabled {
-            allowed.push(AuthorizedSessionMcpServer {
-                server_id,
-                server_name: decl.name.clone(),
-                source: McpServerSource::WorkspaceDeclaration,
-                config_digest: decl.declaration_digest.clone(),
-                workspace_declaration: Some(decl.clone()),
-            });
+        if !trusted || !enabled {
+            continue;
+        }
+        let server_id = format!("workspace:{}", decl.name);
+        if let Ok(resolved) = resolve_server_for_connect(&server_id, Some(decl), resolver.as_ref())
+            && let Ok(expanded) = expand_resolved_server(&resolved)
+        {
+            servers.push(expanded);
         }
     }
-    states.extend(ws_states);
-    let suppressed_native = reconcile_conflict_states(&mut states, &pamu_fps, &native_mcps);
 
-    let root_key = record.execution_root().to_string_lossy().into_owned();
-    let endpoint = inner
-        .external_mcp_router
-        .open_session_endpoint(
-            Some(record.id),
-            record.workspace_id,
-            Some(record.execution_root().to_path_buf()),
-            root_key,
-            allowed,
-        )
-        .await
-        .ok()
-        .flatten();
-
-    (endpoint, suppressed_native)
+    let fingerprint = compute_external_mcp_fingerprint(&servers);
+    (servers, fingerprint)
 }
 
 /// Projects one persisted secret-free user external MCP server into a passive `McpServerState`.

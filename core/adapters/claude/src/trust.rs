@@ -11,7 +11,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pamu_provider_api::WorkspaceSessionTrustPolicy;
+use pamu_provider_api::{HydratedExternalMcpTransport, WorkspaceSessionTrustPolicy};
 use serde_json::{Map, Value, json};
 
 static NEXT_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -21,6 +21,80 @@ pub(crate) const CLAUDE_SETTING_SOURCES_ENV: &str = "PAMU_CLAUDE_SETTING_SOURCES
 
 /// Env var pointing the Claude SDK bridge to a temporary restricted `--settings` JSON file.
 pub(crate) const CLAUDE_RESTRICTED_SETTINGS_FILE_ENV: &str = "PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE";
+
+/// Env var passing serialized native Claude SDK `mcpServers` map for authorized external MCPs.
+pub(crate) const CLAUDE_MCP_SERVERS_ENV: &str = "PAMU_CLAUDE_MCP_SERVERS_JSON";
+
+/// Builds the JSON-serialized native Claude Agent SDK `mcpServers` map from authorized servers.
+/// Returns `None` when no external MCP servers are authorized for this session.
+pub(crate) fn build_claude_mcp_servers_json(
+    policy: &WorkspaceSessionTrustPolicy,
+) -> Option<String> {
+    if policy.external_mcp_servers.is_empty() {
+        return None;
+    }
+    let mut map = Map::new();
+    for server in &policy.external_mcp_servers {
+        let entry = match &server.transport {
+            HydratedExternalMcpTransport::Stdio {
+                command, args, env, ..
+            } => {
+                let mut obj = Map::new();
+                obj.insert("type".into(), json!("stdio"));
+                obj.insert("command".into(), json!(command));
+                if !args.is_empty() {
+                    obj.insert("args".into(), json!(args));
+                }
+                if !env.is_empty() {
+                    let env_map: Map<String, Value> = env
+                        .iter()
+                        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+                        .collect();
+                    obj.insert("env".into(), Value::Object(env_map));
+                }
+                Value::Object(obj)
+            }
+            HydratedExternalMcpTransport::StreamableHttp {
+                url,
+                headers,
+                bearer_token,
+            } => build_claude_remote_entry("http", url, headers, bearer_token.as_deref()),
+            HydratedExternalMcpTransport::Sse {
+                url,
+                headers,
+                bearer_token,
+            } => build_claude_remote_entry("sse", url, headers, bearer_token.as_deref()),
+        };
+        map.insert(server.name.clone(), entry);
+    }
+    serde_json::to_string(&Value::Object(map)).ok()
+}
+
+/// Builds one Claude SDK `http` or `sse` MCP server config object with optional Bearer header.
+fn build_claude_remote_entry(
+    kind: &str,
+    url: &str,
+    headers: &[(String, String)],
+    bearer_token: Option<&str>,
+) -> Value {
+    let mut obj = Map::new();
+    obj.insert("type".into(), json!(kind));
+    obj.insert("url".into(), json!(url));
+    let mut header_map: Map<String, Value> = headers
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+        .collect();
+    if let Some(token) = bearer_token.filter(|t| !t.is_empty()) {
+        header_map.insert(
+            "Authorization".into(),
+            Value::String(format!("Bearer {token}")),
+        );
+    }
+    if !header_map.is_empty() {
+        obj.insert("headers".into(), Value::Object(header_map));
+    }
+    Value::Object(obj)
+}
 
 /// RAII handle owning a temporary restricted Claude settings JSON file removed automatically on drop.
 pub(crate) struct ClaudeTrustSettingsGuard {

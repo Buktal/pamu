@@ -142,18 +142,28 @@ pub fn fingerprint_workspace_mcp(decl: &WorkspaceMcpDeclaration) -> String {
     compute_declaration_digest(payload.to_string().as_bytes())
 }
 
-/// Applies the 3-level conflict governance rules across User Pamu, Workspace `.mcp.json`, and
+/// Returns whether `active_driver` natively overrides a provider-native MCP server entry of the
+/// same name when Pamu injects its per-session server definition.
+fn driver_overrides_native_by_name(active_driver: Option<&str>) -> bool {
+    matches!(active_driver, Some("codex" | "opencode"))
+}
+
+/// Applies honest conflict classification across User Pamu, Workspace `.mcp.json`, and
 /// Provider Native MCP server projections:
 /// 1. User Pamu > Workspace `.mcp.json` (workspace duplicate -> `ShadowedByUser`).
-/// 2. Pamu vs Provider Native with identical fingerprint -> Pamu `DedupedIdentical`, native deduped.
-/// 3. Pamu vs Provider Native with same name but differing config -> Pamu `OverridingNative` (no suffix!),
-///    native `ShadowedByPamu` and added to `suppressed_native_names` so providers don't launch duplicates.
+/// 2. Pamu vs Provider Native with identical fingerprint -> `DedupedIdentical`.
+/// 3. Pamu vs Provider Native with same name and differing config:
+///    - On providers supporting per-name override (`codex`, `opencode`): Pamu `OverridingNative`,
+///      native `ShadowedByPamu` (`enabled = false`).
+///    - On all other providers: both sides are honestly marked `CoexistsWithNative` (`enabled = true`)
+///      instead of pretending cross-provider native suppression occurred.
 pub fn reconcile_conflict_states(
     states: &mut Vec<McpServerState>,
     pamu_fingerprints: &HashMap<String, String>,
     native_entries: &[ProviderNativeMcpEntry],
-) -> Vec<String> {
-    let mut suppressed_native_names = Vec::new();
+    active_driver: Option<&str>,
+) {
+    let supports_override = driver_overrides_native_by_name(active_driver);
     let mut native_by_name: HashMap<String, &ProviderNativeMcpEntry> = HashMap::new();
     for native in native_entries {
         native_by_name
@@ -161,7 +171,6 @@ pub fn reconcile_conflict_states(
             .or_insert(native);
     }
 
-    // Track names owned by active Pamu (User or Trusted+Enabled Workspace) servers.
     let mut user_names = BTreeMap::new();
     for state in states.iter() {
         if state.source == McpServerSource::UserPamu {
@@ -187,10 +196,11 @@ pub fn reconcile_conflict_states(
         {
             if !fp.is_empty() && fp == native.fingerprint {
                 state.conflict_state = McpConflictState::DedupedIdentical;
-            } else {
+            } else if supports_override {
                 state.conflict_state = McpConflictState::OverridingNative;
+            } else {
+                state.conflict_state = McpConflictState::CoexistsWithNative;
             }
-            suppressed_native_names.push(native.name.clone());
             pamu_effective_by_name.insert(lower, (fp, true));
         }
     }
@@ -201,9 +211,14 @@ pub fn reconcile_conflict_states(
             Some((pamu_fp, true)) if !pamu_fp.is_empty() && pamu_fp == &native.fingerprint => {
                 McpConflictState::DedupedIdentical
             }
-            Some((_, true)) => McpConflictState::ShadowedByPamu,
+            Some((_, true)) if supports_override => McpConflictState::ShadowedByPamu,
+            Some((_, true)) => McpConflictState::CoexistsWithNative,
             _ => McpConflictState::None,
         };
+        let native_enabled = matches!(
+            conflict_state,
+            McpConflictState::None | McpConflictState::CoexistsWithNative
+        );
         states.push(McpServerState {
             id: format!("native:{}:{}", native.provider, native.name),
             name: native.name.clone(),
@@ -211,7 +226,7 @@ pub fn reconcile_conflict_states(
             source_label: native.source_label.clone(),
             source_path: Some(native.source_path.clone()),
             transport_kind: native.transport_kind,
-            enabled: conflict_state == McpConflictState::None,
+            enabled: native_enabled,
             status: McpServerStatus::Disconnected,
             trust_status: None,
             declaration_digest: None,
@@ -222,10 +237,6 @@ pub fn reconcile_conflict_states(
             last_diagnostic: None,
         });
     }
-
-    suppressed_native_names.sort();
-    suppressed_native_names.dedup();
-    suppressed_native_names
 }
 
 /// Reads a JSON provider config file and extracts entries under `root_key` (`mcpServers` or `mcp`).

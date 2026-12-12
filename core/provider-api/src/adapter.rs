@@ -127,37 +127,15 @@ pub enum WorkspaceBinding {
     Remote,
 }
 
-/// Ephemeral loopback MCP router endpoint injected into a provider session by Pamu.
-/// Carries only authorized & enabled servers; its `bearer_token` is redacted in `Debug`.
-#[derive(Clone, PartialEq, Eq)]
-pub struct InjectedMcpRouterEndpoint {
-    pub server_name: String,
-    pub url: String,
-    pub bearer_token: String,
-    pub stdio_bridge_command: Option<String>,
-    pub stdio_bridge_args: Vec<String>,
-}
-
-impl fmt::Debug for InjectedMcpRouterEndpoint {
-    /// Formats endpoint metadata while unconditionally redacting the ephemeral bearer token.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("InjectedMcpRouterEndpoint")
-            .field("server_name", &self.server_name)
-            .field("url", &self.url)
-            .field("bearer_token", &"[REDACTED]")
-            .field("stdio_bridge_command", &self.stdio_bridge_command)
-            .field("stdio_bridge_args", &self.stdio_bridge_args)
-            .finish()
-    }
-}
-
-/// Workspace untrusted-repo guard policy resolved by the runtime before opening a provider session.
-/// Defaults to untrusted (`workspace_extensions_trusted = false`) so unknown states fail closed.
+/// Workspace untrusted-repo guard policy and authorized external MCP servers resolved by the
+/// runtime before opening a provider session. Defaults to untrusted (`workspace_extensions_trusted
+/// = false`) with no external MCP servers so unknown states fail closed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkspaceSessionTrustPolicy {
     pub workspace_extensions_trusted: bool,
     pub disabled_workspace_mcp_names: Vec<String>,
-    pub injected_mcp_endpoint: Option<InjectedMcpRouterEndpoint>,
+    pub external_mcp_servers: Vec<crate::ResolvedExternalMcpServer>,
+    pub external_mcp_fingerprint: String,
 }
 
 /// Context needed to open a session: workspace, instance settings, optional native session ID,

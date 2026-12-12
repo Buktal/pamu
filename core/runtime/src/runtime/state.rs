@@ -8,9 +8,9 @@ use std::{
 };
 
 use pamu_provider_api::{
-    ExternalMcpResolver, InjectedMcpRouterEndpoint, PermissionMode, ProviderAdapter,
-    ProviderCapabilities, ProviderCommand, ProviderSettings, ProviderUnavailableKind,
-    SessionContext, SubagentStatus, TurnInput, WorkspaceSessionTrustPolicy,
+    ExternalMcpResolver, PermissionMode, ProviderAdapter, ProviderCapabilities, ProviderCommand,
+    ProviderSettings, ProviderUnavailableKind, ResolvedExternalMcpServer, SessionContext,
+    SubagentStatus, TurnInput, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
     sync::{Mutex, broadcast, mpsc, watch},
@@ -465,20 +465,14 @@ impl State {
         runtime_settings: ProviderSettings,
         provider: Arc<dyn ProviderAdapter>,
         mut input: TurnInput,
-        injected_mcp_endpoint: Option<InjectedMcpRouterEndpoint>,
-        suppressed_native_mcp_names: Vec<String>,
+        external_mcp_servers: Vec<ResolvedExternalMcpServer>,
+        external_mcp_fingerprint: String,
     ) -> Result<bool, RuntimeError> {
         self.consume_pending_handoff_for_dispatch(thread_id, turn_id, &mut input);
         let mut workspace_trust =
             self.resolve_workspace_trust_policy(record.workspace_id, record.execution_root());
-        for name in suppressed_native_mcp_names {
-            if !workspace_trust.disabled_workspace_mcp_names.contains(&name) {
-                workspace_trust.disabled_workspace_mcp_names.push(name);
-            }
-        }
-        workspace_trust.disabled_workspace_mcp_names.sort();
-        workspace_trust.disabled_workspace_mcp_names.dedup();
-        workspace_trust.injected_mcp_endpoint = injected_mcp_endpoint;
+        workspace_trust.external_mcp_servers = external_mcp_servers;
+        workspace_trust.external_mcp_fingerprint = external_mcp_fingerprint;
         let should_restart = !self.has_active_subagents(thread_id)
             && self.connections.get(&thread_id).is_some_and(|conn| {
                 let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
@@ -487,15 +481,8 @@ impl State {
                     != workspace_trust.workspace_extensions_trusted
                     || conn.applied_workspace_trust.disabled_workspace_mcp_names
                         != workspace_trust.disabled_workspace_mcp_names
-                    || conn
-                        .applied_workspace_trust
-                        .injected_mcp_endpoint
-                        .as_ref()
-                        .map(|ep| ep.bearer_token.as_str())
-                        != workspace_trust
-                            .injected_mcp_endpoint
-                            .as_ref()
-                            .map(|ep| ep.bearer_token.as_str());
+                    || conn.applied_workspace_trust.external_mcp_fingerprint
+                        != workspace_trust.external_mcp_fingerprint;
                 conn.turn.is_none()
                     && (conn.needs_restart
                         || fingerprint_changed
@@ -523,7 +510,10 @@ impl State {
             let mut cached_settings = runtime_settings.sanitized();
             cached_settings.runtime.config_fingerprint =
                 runtime_settings.runtime.config_fingerprint.clone();
-            let active_secret_values = runtime_settings.runtime.secret_values.clone();
+            let mut active_secret_values = runtime_settings.runtime.secret_values.clone();
+            for server in &workspace_trust.external_mcp_servers {
+                active_secret_values.extend(server.secret_values.iter().cloned());
+            }
             let workspace = record.execution_root().to_path_buf();
             let context = SessionContext {
                 settings: runtime_settings,

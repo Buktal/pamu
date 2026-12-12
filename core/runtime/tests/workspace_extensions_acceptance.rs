@@ -22,7 +22,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pamu_adapter_support::process::is_process_alive;
 use pamu_agent_runtime::{
     AgentRuntime, DIAGNOSTIC_BUNDLE_MAX_BYTES, DiagnosticBundleBuilder, DiagnosticBundleInput,
     DiagnosticSettingsSnapshot, default_worktrees_directory,
@@ -46,7 +45,7 @@ use pamu_provider_api::{
     ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, ResolvedExternalMcpServer,
     SessionContext, TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -569,7 +568,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
     let digest_v1 = ws_mcp.declaration_digest.clone().unwrap();
 
     // 2. Start a turn in untrusted workspace -> provider receives workspace_extensions_trusted = false,
-    //    injected_mcp_endpoint = None, AND zero project rule text injected into the user prompt!
+    //    empty external_mcp_servers, AND zero project rule text injected into the user prompt!
     let thread = runtime
         .create_thread(CreateThread {
             workspace: repo_dir.clone(),
@@ -602,7 +601,8 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         assert!(!prompts[0].contains(rule_sentinel));
         let policies = seen_policies.lock().unwrap();
         assert!(!policies[0].workspace_extensions_trusted);
-        assert!(policies[0].injected_mcp_endpoint.is_none());
+        assert!(policies[0].external_mcp_servers.is_empty());
+        assert!(policies[0].external_mcp_fingerprint.is_empty());
     }
 
     // 3. Grant digest-anchored trust -> probe & invoke real Node.js MCP tool through loopback router!
@@ -636,7 +636,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
     assert_eq!(probe_res.tool_count, 1);
     assert_eq!(probe_res.tools[0].name, "echo_upper");
 
-    // Start a fresh trusted thread so the adapter receives a live loopback MCP router endpoint.
+    // Start a fresh trusted thread so the adapter receives the authorized server natively by name.
     let trusted_thread = runtime
         .create_thread(CreateThread {
             workspace: repo_dir.clone(),
@@ -661,56 +661,27 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         .unwrap();
     tokio::time::sleep(Duration::from_millis(120)).await;
 
-    let endpoint = {
+    {
         let policies = seen_policies.lock().unwrap();
-        policies
-            .last()
-            .and_then(|p| p.injected_mcp_endpoint.clone())
-            .expect("trusted workspace session receives loopback router endpoint")
-    };
-    let http = reqwest::Client::new();
-    let list_resp: Value = http
-        .post(&endpoint.url)
-        .header("Authorization", format!("Bearer {}", endpoint.bearer_token))
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 9,
-            "method": "tools/list",
-            "params": {}
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(
-        list_resp["result"]["tools"][0]["inputSchema"]["properties"]["text"]["type"],
-        Value::String("string".into()),
-        "router must preserve full upstream tool inputSchema"
-    );
-    let call_resp: Value = http
-        .post(&endpoint.url)
-        .header("Authorization", format!("Bearer {}", endpoint.bearer_token))
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 10,
-            "method": "tools/call",
-            "params": {
-                "name": "real-echo__echo_upper",
-                "arguments": { "text": "pamu mcp ext ok" }
+        let trusted_policy = policies.last().expect("trusted policy captured");
+        assert_eq!(trusted_policy.external_mcp_servers.len(), 1);
+        let srv = &trusted_policy.external_mcp_servers[0];
+        assert_eq!(srv.name, "real-echo");
+        assert!(!trusted_policy.external_mcp_fingerprint.is_empty());
+        match &srv.transport {
+            pamu_provider_api::HydratedExternalMcpTransport::Stdio {
+                command, args, env, ..
+            } => {
+                assert_eq!(command, "node");
+                assert_eq!(args, &[real_mcp_script.to_string_lossy().into_owned()]);
+                assert!(
+                    env.iter()
+                        .any(|(k, v)| k == "API_TOKEN" && v == secret_env_val)
+                );
             }
-        }))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(
-        call_resp["result"]["content"][0]["text"],
-        Value::String("PAMU MCP EXT OK".into())
-    );
+            other => panic!("expected native stdio transport, got {other:?}"),
+        }
+    }
 
     // 4. Switch to real Git worktree -> inherits parent workspace trust state without re-reviewing!
     let wt_snap = runtime
@@ -770,16 +741,7 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
     );
     assert_eq!(stale_mcp.status, McpServerStatus::Untrusted);
 
-    // 6. Instant revocation on active session -> immediate 401 rejection + list_changed + PID dead!
-    let root_key = fs::canonicalize(&repo_dir)
-        .unwrap()
-        .to_string_lossy()
-        .into_owned();
-    let live_pid = runtime
-        .external_mcp_router()
-        .live_stdio_pid("workspace:real-echo", &root_key)
-        .await;
-    let mut rx = runtime.external_mcp_router().subscribe_list_changed();
+    // 6. Revocation clears probe cache and blocks new/reconnected sessions from receiving the revoked server.
     runtime
         .revoke_workspace_extension_trust(RevokeWorkspaceExtensionTrustRequest {
             workspace_id: workspace.id,
@@ -789,32 +751,20 @@ async fn extensions_cross_feature_end_to_end_loop_with_real_mcp_and_zero_leakage
         })
         .await
         .unwrap();
-    let notified_tok = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+    runtime
+        .send_turn(
+            trusted_thread.id,
+            Uuid::new_v4(),
+            text_turn_input("after revoke"),
+        )
         .await
-        .expect("list_changed notification sent")
         .unwrap();
-    assert_eq!(notified_tok, endpoint.bearer_token);
-
-    let revoked_status = http
-        .post(&endpoint.url)
-        .header("Authorization", format!("Bearer {}", endpoint.bearer_token))
-        .json(&json!({
-            "jsonrpc": "2.0",
-            "id": 11,
-            "method": "tools/call",
-            "params": { "name": "real-echo__echo_upper", "arguments": { "text": "blocked" } }
-        }))
-        .send()
-        .await
-        .unwrap()
-        .status();
-    assert_eq!(revoked_status.as_u16(), 401);
-    if let Some(pid) = live_pid {
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        assert!(
-            !is_process_alive(pid),
-            "revoked stdio MCP PID {pid} must be reaped"
-        );
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    {
+        let policies = seen_policies.lock().unwrap();
+        let after_revoke = policies.last().expect("policy after revocation");
+        assert!(after_revoke.external_mcp_servers.is_empty());
+        assert!(after_revoke.external_mcp_fingerprint.is_empty());
     }
 
     // 7. Failing MCP diagnostics + offline redacted diagnostic bundle (`external_mcp.redacted.json`) with zero leakage.

@@ -145,13 +145,9 @@ async fn dispatch_promoted_post_compaction_turn(
     let should_capture_before = next.input.permission_mode.requires_write_lease()
         && provider.workspace_binding(&runtime_settings) == WorkspaceBinding::Local
         && record.provider.server_url.is_none();
-    let (mcp_endpoint, suppressed_native) =
-        crate::runtime::commands::extensions::prepare_session_mcp_endpoint_inner(
-            &inner,
-            &record,
-            &runtime_settings.provider,
-        )
-        .await;
+    let (external_mcp_servers, external_mcp_fingerprint) =
+        crate::runtime::commands::extensions::prepare_session_mcp_servers_inner(&inner, &record)
+            .await;
     if should_capture_before && let Some(hook) = checkpoint_hook {
         let workspace_id = record.workspace_id;
         let execution_root = record.execution_root().to_path_buf();
@@ -175,8 +171,8 @@ async fn dispatch_promoted_post_compaction_turn(
             runtime_settings,
             provider,
             next.input,
-            mcp_endpoint,
-            suppressed_native,
+            external_mcp_servers,
+            external_mcp_fingerprint,
         );
         return;
     }
@@ -195,8 +191,8 @@ async fn dispatch_promoted_post_compaction_turn(
             runtime_settings,
             provider,
             next.input,
-            mcp_endpoint,
-            suppressed_native,
+            external_mcp_servers,
+            external_mcp_fingerprint,
         );
     }
 }

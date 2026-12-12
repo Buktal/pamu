@@ -17,8 +17,9 @@ use pamu_adapter_support::{
     turn::{NativeOutcome, TurnDriver},
 };
 use pamu_provider_api::{
-    CompactionTrigger, ContextUsage, InjectedMcpRouterEndpoint, InteractionReply, PermissionMode,
-    ProviderCommand, ProviderEvent, ProviderFailure, SessionContext, TurnInput, TurnStatus,
+    CompactionTrigger, ContextUsage, HydratedExternalMcpTransport, InteractionReply,
+    PermissionMode, ProviderCommand, ProviderEvent, ProviderFailure, ResolvedExternalMcpServer,
+    SessionContext, TurnInput, TurnStatus,
 };
 
 use self::dispatch::apply_session_model;
@@ -32,33 +33,64 @@ use crate::{
     subagents::OpenCodeSubagentTracker,
 };
 
-/// Builds the thread-isolated OpenCode 2.x remote MCP registration payload (`pamu-<short_id>`)
-/// carrying ONLY the ephemeral loopback router URL and per-session Bearer token.
-pub(crate) fn build_opencode_thread_mcp_payload(
-    endpoint: &InjectedMcpRouterEndpoint,
-    session_id: &str,
-) -> serde_json::Value {
-    let suffix: String = session_id
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric())
-        .take(12)
-        .collect();
-    let isolated_name = if suffix.is_empty() {
-        endpoint.server_name.clone()
-    } else {
-        format!("{}-{suffix}", endpoint.server_name)
-    };
-    json!({
-        "name": isolated_name,
-        "config": {
-            "type": "remote",
-            "url": endpoint.url,
-            "enabled": true,
-            "headers": {
-                "Authorization": format!("Bearer {}", endpoint.bearer_token)
+/// Builds a native OpenCode 2.x `POST /api/mcp` registration payload preserving `server.name`.
+pub(crate) fn build_opencode_mcp_payload(server: &ResolvedExternalMcpServer) -> serde_json::Value {
+    match &server.transport {
+        HydratedExternalMcpTransport::Stdio {
+            command, args, env, ..
+        } => {
+            let mut cmd = Vec::with_capacity(1 + args.len());
+            cmd.push(command.clone());
+            cmd.extend(args.iter().cloned());
+            let mut config = serde_json::Map::new();
+            config.insert("type".into(), json!("local"));
+            config.insert("command".into(), json!(cmd));
+            config.insert("enabled".into(), json!(true));
+            if !env.is_empty() {
+                let env_map: serde_json::Map<String, serde_json::Value> = env
+                    .iter()
+                    .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                    .collect();
+                config.insert("environment".into(), serde_json::Value::Object(env_map));
             }
+            json!({
+                "name": server.name,
+                "config": serde_json::Value::Object(config),
+            })
         }
-    })
+        HydratedExternalMcpTransport::StreamableHttp {
+            url,
+            headers,
+            bearer_token,
+        }
+        | HydratedExternalMcpTransport::Sse {
+            url,
+            headers,
+            bearer_token,
+        } => {
+            let mut config = serde_json::Map::new();
+            config.insert("type".into(), json!("remote"));
+            config.insert("url".into(), json!(url));
+            config.insert("enabled".into(), json!(true));
+            let mut header_map: serde_json::Map<String, serde_json::Value> = headers
+                .iter()
+                .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
+                .collect();
+            if let Some(token) = bearer_token.as_deref().filter(|t| !t.is_empty()) {
+                header_map.insert(
+                    "Authorization".into(),
+                    serde_json::Value::String(format!("Bearer {token}")),
+                );
+            }
+            if !header_map.is_empty() {
+                config.insert("headers".into(), serde_json::Value::Object(header_map));
+            }
+            json!({
+                "name": server.name,
+                "config": serde_json::Value::Object(config),
+            })
+        }
+    }
 }
 
 /// Active per-turn state delegating text, bounded reasoning, tool lifecycle, and pending
@@ -155,6 +187,7 @@ pub(crate) async fn open(
             servers,
             &context.settings,
             &context.workspace,
+            &context.workspace_trust.external_mcp_fingerprint,
             context.workspace_trust.workspace_extensions_trusted,
         )
         .await
@@ -214,10 +247,8 @@ pub(crate) async fn open(
         return Err("OpenCode 返回了未绑定的会话".into());
     }
 
-    if let Some(ref endpoint) = context.workspace_trust.injected_mcp_endpoint {
-        // Register a thread-isolated MCP router name (`pamu-<short_id>`) so concurrent threads
-        // sharing a local OpenCode 2.x server never cross-talk or leak tokens across sessions.
-        let payload = build_opencode_thread_mcp_payload(endpoint, id);
+    for mcp_server in &context.workspace_trust.external_mcp_servers {
+        let payload = build_opencode_mcp_payload(mcp_server);
         let _ = api.call(Method::POST, &["api", "mcp"], Some(payload)).await;
     }
 

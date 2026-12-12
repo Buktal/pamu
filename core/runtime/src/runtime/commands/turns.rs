@@ -251,9 +251,8 @@ impl AgentRuntime {
             drop(state);
             hook.capture_before(thread_id, turn_id, workspace_id, execution_root)
                 .await;
-            let (mcp_endpoint, suppressed_native) = self
-                .prepare_session_mcp_endpoint(&record, &runtime_settings.provider)
-                .await;
+            let (external_mcp_servers, external_mcp_fingerprint) =
+                self.prepare_session_mcp_servers(&record).await;
             let mut state = self.inner.state.lock().await;
             let still_starting = !state.shutting_down
                 && !state.deleting_threads.contains(&thread_id)
@@ -272,16 +271,15 @@ impl AgentRuntime {
                 runtime_settings,
                 provider,
                 input,
-                mcp_endpoint,
-                suppressed_native,
+                external_mcp_servers,
+                external_mcp_fingerprint,
             )?;
             return Ok(());
         }
 
         drop(state);
-        let (mcp_endpoint, suppressed_native) = self
-            .prepare_session_mcp_endpoint(&record, &runtime_settings.provider)
-            .await;
+        let (external_mcp_servers, external_mcp_fingerprint) =
+            self.prepare_session_mcp_servers(&record).await;
         let mut state = self.inner.state.lock().await;
         let still_starting = !state.shutting_down
             && !state.deleting_threads.contains(&thread_id)
@@ -298,8 +296,8 @@ impl AgentRuntime {
             runtime_settings,
             provider,
             input,
-            mcp_endpoint,
-            suppressed_native,
+            external_mcp_servers,
+            external_mcp_fingerprint,
         )?;
         Ok(())
     }

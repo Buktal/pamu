@@ -257,16 +257,16 @@ mod policy {
     }
 
     /// Verifies ACP/Antigravity sessions never inject an MCP router endpoint under default untrusted policy,
-    /// and choose HTTP vs thin stdio bridge honestly based on `mcp_capabilities.http`.
+    /// Verifies ACP passes authorized external MCP servers natively by original name and filters
+    /// HTTP/SSE transports strictly according to `mcp_capabilities`.
     #[test]
-    fn untrusted_acp_policy_never_injects_workspace_mcp_endpoint() {
+    fn acp_passes_authorized_external_mcp_servers_natively() {
         use agent_client_protocol::v1::schema::{AgentCapabilities, McpCapabilities, McpServer};
-        use pamu_provider_api::{InjectedMcpRouterEndpoint, WorkspaceSessionTrustPolicy};
+        use pamu_provider_api::{
+            HydratedExternalMcpTransport, ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+        };
 
         let untrusted = WorkspaceSessionTrustPolicy::default();
-        assert!(!crate::session_config::has_authorized_mcp_endpoint(
-            &untrusted
-        ));
         assert!(
             crate::session_config::build_acp_mcp_servers(&untrusted, &AgentCapabilities::default())
                 .is_empty()
@@ -275,24 +275,58 @@ mod policy {
         let authorized = WorkspaceSessionTrustPolicy {
             workspace_extensions_trusted: false,
             disabled_workspace_mcp_names: Vec::new(),
-            injected_mcp_endpoint: Some(InjectedMcpRouterEndpoint {
-                server_name: "pamu".into(),
-                url: "http://127.0.0.1:45555/mcp".into(),
-                bearer_token: "ephemeral-acp-token".into(),
-                stdio_bridge_command: Some("node".into()),
-                stdio_bridge_args: vec!["/tmp/pamu-mcp-stdio-bridge-v1.mjs".into()],
-            }),
+            external_mcp_servers: vec![
+                ResolvedExternalMcpServer {
+                    id: "srv-stdio".into(),
+                    name: "github".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "npx".into(),
+                        args: vec!["-y".into(), "@modelcontextprotocol/server-github".into()],
+                        cwd: None,
+                        env: vec![("GITHUB_TOKEN".into(), "ghp_secret".into())],
+                    },
+                    secret_values: vec!["ghp_secret".into()],
+                },
+                ResolvedExternalMcpServer {
+                    id: "srv-http".into(),
+                    name: "linear".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::StreamableHttp {
+                        url: "https://mcp.linear.app/mcp".into(),
+                        headers: vec![("X-Org".into(), "acme".into())],
+                        bearer_token: Some("lin_tok".into()),
+                    },
+                    secret_values: vec!["lin_tok".into()],
+                },
+                ResolvedExternalMcpServer {
+                    id: "srv-sse".into(),
+                    name: "legacy-sse".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Sse {
+                        url: "https://sse.example.com/events".into(),
+                        headers: Vec::new(),
+                        bearer_token: None,
+                    },
+                    secret_values: Vec::new(),
+                },
+            ],
+            external_mcp_fingerprint: "fp-1".into(),
         };
 
-        let http_caps =
-            AgentCapabilities::default().mcp_capabilities(McpCapabilities::default().http(true));
-        let http_servers = crate::session_config::build_acp_mcp_servers(&authorized, &http_caps);
-        assert!(matches!(http_servers.first(), Some(McpServer::Http(_))));
+        let all_caps = AgentCapabilities::default()
+            .mcp_capabilities(McpCapabilities::default().http(true).sse(true));
+        let all_servers = crate::session_config::build_acp_mcp_servers(&authorized, &all_caps);
+        assert_eq!(all_servers.len(), 3);
+        assert!(matches!(&all_servers[0], McpServer::Stdio(s) if s.name == "github"));
+        assert!(matches!(&all_servers[1], McpServer::Http(h) if h.name == "linear"));
+        assert!(matches!(&all_servers[2], McpServer::Sse(s) if s.name == "legacy-sse"));
 
         let stdio_only_caps = AgentCapabilities::default();
         let stdio_servers =
             crate::session_config::build_acp_mcp_servers(&authorized, &stdio_only_caps);
-        assert!(matches!(stdio_servers.first(), Some(McpServer::Stdio(_))));
+        assert_eq!(stdio_servers.len(), 1);
+        assert!(matches!(&stdio_servers[0], McpServer::Stdio(s) if s.name == "github"));
     }
 
     #[test]

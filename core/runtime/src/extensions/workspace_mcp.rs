@@ -317,7 +317,8 @@ pub fn evaluate_workspace_session_trust_policy(
         return WorkspaceSessionTrustPolicy {
             workspace_extensions_trusted: false,
             disabled_workspace_mcp_names: discovered.all_declared_names,
-            injected_mcp_endpoint: None,
+            external_mcp_servers: Vec::new(),
+            external_mcp_fingerprint: String::new(),
         };
     };
 
@@ -366,7 +367,8 @@ pub fn evaluate_workspace_session_trust_policy(
     WorkspaceSessionTrustPolicy {
         workspace_extensions_trusted,
         disabled_workspace_mcp_names: disabled,
-        injected_mcp_endpoint: None,
+        external_mcp_servers: Vec::new(),
+        external_mcp_fingerprint: String::new(),
     }
 }
 

@@ -331,50 +331,108 @@ mod subagents_tests {
         ));
     }
 
-    /// Verifies Codex passes `trust_level="untrusted"` and per-server `mcp_servers.<name>.enabled=false`
-    /// flags for untrusted workspaces and omits them once trusted.
+    /// Verifies Codex passes `trust_level="untrusted"`, disables unauthorized `.mcp.json` servers,
+    /// and passes authorized external MCP servers natively using env-var references for all secrets.
     #[test]
     fn builds_codex_untrusted_workspace_cli_overrides() {
-        use pamu_provider_api::WorkspaceSessionTrustPolicy;
+        use pamu_provider_api::{
+            HydratedExternalMcpTransport, ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+        };
         let dir = tempfile::tempdir().unwrap();
         let untrusted = WorkspaceSessionTrustPolicy {
             workspace_extensions_trusted: false,
             disabled_workspace_mcp_names: vec!["repo-db".into(), "custom.server".into()],
-            injected_mcp_endpoint: None,
+            ..Default::default()
         };
-        let args = crate::home::build_codex_trust_args(dir.path(), &untrusted);
+        let untrusted_launch = crate::home::build_codex_trust_launch(dir.path(), &untrusted);
         assert!(
-            args.iter()
+            untrusted_launch
+                .args
+                .iter()
                 .any(|arg| arg.contains("trust_level=\"untrusted\"")),
-            "expected untrusted project override in {args:?}"
+            "expected untrusted project override in {:?}",
+            untrusted_launch.args
         );
-        assert!(args.contains(&"mcp_servers.repo-db.enabled=false".to_string()));
-        assert!(args.contains(&"mcp_servers.\"custom.server\".enabled=false".to_string()));
+        assert!(
+            untrusted_launch
+                .args
+                .contains(&"mcp_servers.repo-db.enabled=false".to_string())
+        );
+        assert!(
+            untrusted_launch
+                .args
+                .contains(&"mcp_servers.\"custom.server\".enabled=false".to_string())
+        );
+        assert!(untrusted_launch.env.is_empty());
 
         let trusted = WorkspaceSessionTrustPolicy {
             workspace_extensions_trusted: true,
             disabled_workspace_mcp_names: Vec::new(),
-            injected_mcp_endpoint: Some(pamu_provider_api::InjectedMcpRouterEndpoint {
-                server_name: "pamu".into(),
-                url: "http://127.0.0.1:43210/mcp".into(),
-                bearer_token: "ephemeral-session-token".into(),
-                stdio_bridge_command: None,
-                stdio_bridge_args: Vec::new(),
-            }),
+            external_mcp_servers: vec![
+                ResolvedExternalMcpServer {
+                    id: "srv-http".into(),
+                    name: "linear".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::StreamableHttp {
+                        url: "https://mcp.linear.app/mcp".into(),
+                        headers: vec![("X-Api-Key".into(), "hdr-secret-999".into())],
+                        bearer_token: Some("bearer-secret-123".into()),
+                    },
+                    secret_values: vec!["bearer-secret-123".into(), "hdr-secret-999".into()],
+                },
+                ResolvedExternalMcpServer {
+                    id: "srv-stdio".into(),
+                    name: "github".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "npx".into(),
+                        args: vec!["-y".into(), "mcp-github".into()],
+                        cwd: Some("/repo".into()),
+                        env: vec![
+                            ("GITHUB_TOKEN".into(), "ghp-secret-456".into()),
+                            ("LOG_LEVEL".into(), "info".into()),
+                        ],
+                    },
+                    secret_values: vec!["ghp-secret-456".into()],
+                },
+            ],
+            external_mcp_fingerprint: "fp-codex".into(),
         };
-        let injected_args = crate::home::build_codex_trust_args(dir.path(), &trusted);
+        let launch = crate::home::build_codex_trust_launch(dir.path(), &trusted);
         assert!(
-            injected_args
-                .contains(&"mcp_servers.pamu.url=\"http://127.0.0.1:43210/mcp\"".to_string())
+            launch
+                .args
+                .contains(&"mcp_servers.linear.url=\"https://mcp.linear.app/mcp\"".to_string())
         );
-        assert!(injected_args.contains(
-            &"mcp_servers.pamu.bearer_token_env_var=\"PAMU_MCP_ROUTER_TOKEN\"".to_string()
+        assert!(launch.args.contains(
+            &"mcp_servers.linear.bearer_token_env_var=\"PAMU_MCP_BEARER_0\"".to_string()
+        ));
+        assert!(launch.args.contains(
+            &"mcp_servers.linear.env_http_headers.X-Api-Key=\"PAMU_MCP_HEADER_0_0\"".to_string()
         ));
         assert!(
-            !injected_args
-                .iter()
-                .any(|a| a.contains("ephemeral-session-token"))
+            launch
+                .args
+                .contains(&"mcp_servers.github.command=\"npx\"".to_string())
         );
+        assert!(
+            launch
+                .args
+                .contains(&"mcp_servers.github.env_vars=[\"GITHUB_TOKEN\"]".to_string())
+        );
+        assert!(
+            launch
+                .args
+                .contains(&"mcp_servers.github.env.LOG_LEVEL=\"info\"".to_string())
+        );
+        // Plaintext credentials MUST NEVER appear in CLI argv; they live strictly in `launch.env`.
+        for secret in ["bearer-secret-123", "hdr-secret-999", "ghp-secret-456"] {
+            assert!(
+                !launch.args.iter().any(|arg| arg.contains(secret)),
+                "plaintext secret leaked into codex argv: {secret}"
+            );
+            assert!(launch.env.iter().any(|(_, v)| v == secret));
+        }
     }
 
     #[test]

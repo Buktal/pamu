@@ -421,16 +421,11 @@ pub(super) async fn finish_promoted_turn_dispatch(
     } else {
         false
     };
-    let (mcp_endpoint, suppressed_native) = match resolved.as_ref() {
-        Ok(settings) => {
-            super::commands::extensions::prepare_session_mcp_endpoint_inner(
-                &inner,
-                &record,
-                &settings.provider,
-            )
-            .await
+    let (external_mcp_servers, external_mcp_fingerprint) = match resolved.as_ref() {
+        Ok(_) => {
+            super::commands::extensions::prepare_session_mcp_servers_inner(&inner, &record).await
         }
-        Err(_) => (None, Vec::new()),
+        Err(_) => (Vec::new(), String::new()),
     };
     let mut state = inner.state.lock().await;
     if state.shutting_down
@@ -479,7 +474,7 @@ pub(super) async fn finish_promoted_turn_dispatch(
         runtime_settings,
         provider,
         next.input,
-        mcp_endpoint,
-        suppressed_native,
+        external_mcp_servers,
+        external_mcp_fingerprint,
     );
 }

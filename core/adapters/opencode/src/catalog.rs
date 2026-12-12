@@ -39,7 +39,7 @@ pub(crate) async fn run_list_catalog(
             .map_err(|error| error.message)?;
         (api, None)
     } else {
-        let server = local_server::acquire_local_server(servers, &settings, &workspace, false)
+        let server = local_server::acquire_local_server(servers, &settings, &workspace, "", false)
             .await
             .map_err(|error| error.message)?;
         (server.endpoint.clone(), Some(server))

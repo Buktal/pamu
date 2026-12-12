@@ -157,7 +157,7 @@ pub(crate) async fn acquire_endpoint(
             .map_err(|error| NativeSessionOpError::Protocol(error.message))?;
         Ok((api, None))
     } else {
-        let server = local_server::acquire_local_server(servers, settings, workspace, false)
+        let server = local_server::acquire_local_server(servers, settings, workspace, "", false)
             .await
             .map_err(|error| NativeSessionOpError::Io(error.message))?;
         Ok((server.endpoint.clone(), Some(server)))

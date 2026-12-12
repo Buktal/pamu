@@ -1,6 +1,7 @@
 // SDK session: query lifecycle, message stream consumption, and event translation.
 import { PassThrough } from "node:stream";
 import {
+  type McpServerConfig,
   type Query,
   query,
   type SDKMessage,
@@ -276,28 +277,30 @@ export function resolveBridgeRestrictedSettingsPath(
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
 }
 
-// Reads the optional loopback Pamu MCP router endpoint injected for authorized servers only.
+// Parses the native Claude SDK `mcpServers` map injected by the Rust adapter for authorized servers.
 export function resolveBridgeMcpServers(
-  url: string | undefined = process.env.PAMU_CLAUDE_MCP_URL,
-  token: string | undefined = process.env.PAMU_CLAUDE_MCP_TOKEN,
-  name: string | undefined = process.env.PAMU_CLAUDE_MCP_NAME,
-):
-  | Record<
-      string,
-      { type: "http"; url: string; headers?: Record<string, string> }
-    >
-  | undefined {
-  const trimmedUrl = url?.trim();
-  const trimmedToken = token?.trim();
-  if (!trimmedUrl || !trimmedToken) return undefined;
-  const serverName = name?.trim() || "pamu";
-  return {
-    [serverName]: {
-      type: "http",
-      url: trimmedUrl,
-      headers: { Authorization: `Bearer ${trimmedToken}` },
-    },
-  };
+  raw: string | undefined = process.env.PAMU_CLAUDE_MCP_SERVERS_JSON,
+): Record<string, McpServerConfig> | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return undefined;
+  }
+  const entries = Object.entries(parsed as Record<string, unknown>).filter(
+    ([name, cfg]) =>
+      name.trim().length > 0 &&
+      cfg !== null &&
+      typeof cfg === "object" &&
+      !Array.isArray(cfg),
+  );
+  if (entries.length === 0) return undefined;
+  return Object.fromEntries(entries) as Record<string, McpServerConfig>;
 }
 
 // Opens a resumable SDK query configured with the resolved permission/model policy and registers it in runtime.
@@ -308,6 +311,12 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
   const settingSources = resolveBridgeSettingSources();
   const restrictedSettingsPath = resolveBridgeRestrictedSettingsPath();
   const mcpServers = resolveBridgeMcpServers();
+  const childEnv: Record<string, string | undefined> = {
+    ...process.env,
+    DISABLE_AUTOUPDATER: "1",
+    MISE_OFFLINE: "1",
+  };
+  delete childEnv.PAMU_CLAUDE_MCP_SERVERS_JSON;
   const handle = query({
     prompt: prompts as AsyncIterable<SDKUserMessage>,
     options: {
@@ -334,7 +343,7 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
       persistSession: true,
       canUseTool,
       // Disable auto-update and mise network access so the bridge process environment stays reproducible.
-      env: { ...process.env, DISABLE_AUTOUPDATER: "1", MISE_OFFLINE: "1" },
+      env: childEnv,
     },
   });
   // done is a placeholder reassigned by consume to break the self-reference; the placeholder is never observed.

@@ -60,6 +60,7 @@ function conflictToneClass(conflict: McpConflictState): string {
       return "bg-info-surface text-info-surface-foreground";
     case "deduped_identical":
       return "bg-surface text-muted-foreground";
+    case "coexists_with_native":
     case "shadowed_by_user":
     case "shadowed_by_pamu":
       return "bg-warning-surface text-warning-surface-foreground";

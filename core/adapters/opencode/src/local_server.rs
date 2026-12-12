@@ -35,25 +35,28 @@ const LOCAL_STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) type LocalServers = Mutex<HashMap<ServerKey, Weak<LocalServer>>>;
 
 /// Composite pool key isolating local OpenCode 2.x servers by instance, binary, custom env,
-/// and workspace project-config trust state (`project_trusted`).
+/// authorized external MCP fingerprint (`workspace_mcp_hash`), and workspace trust state.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ServerKey {
     instance_id: String,
     executable: PathBuf,
     env_fingerprint: String,
+    workspace_mcp_hash: String,
     project_trusted: bool,
 }
 
-/// Builds the deterministic local server pool key for `(settings, executable, project_trusted)`.
+/// Builds the deterministic local server pool key isolating different MCP sets and trust states.
 pub(crate) fn build_server_key(
     settings: &ProviderSettings,
     executable: PathBuf,
+    workspace_mcp_hash: &str,
     project_trusted: bool,
 ) -> ServerKey {
     ServerKey {
         instance_id: settings.effective_instance_id().to_string(),
         executable,
         env_fingerprint: compute_env_fingerprint(&settings.runtime.environment),
+        workspace_mcp_hash: workspace_mcp_hash.to_string(),
         project_trusted,
     }
 }
@@ -105,17 +108,18 @@ pub(crate) async fn probe_local_cli(
     Ok((path, validated))
 }
 
-/// Acquires a shared local OpenCode 2.x server for `(settings, project_trusted)`, spawning on
-/// demand when absent or exited. Untrusted workspaces are isolated in a separate server process
-/// spawned with `OPENCODE_DISABLE_PROJECT_CONFIG=1`.
+/// Acquires a shared local OpenCode 2.x server isolated by `(settings, workspace_mcp_hash,
+/// project_trusted)`, spawning on demand when absent or exited. Untrusted workspaces run with
+/// `OPENCODE_DISABLE_PROJECT_CONFIG=1`, and distinct MCP server sets never share server state.
 pub(crate) async fn acquire_local_server(
     servers: &LocalServers,
     settings: &ProviderSettings,
     workspace: &Path,
+    workspace_mcp_hash: &str,
     project_trusted: bool,
 ) -> Result<Arc<LocalServer>, ProbeError> {
     let path = locate(settings).map_err(ProbeError::message)?;
-    let key = build_server_key(settings, path.clone(), project_trusted);
+    let key = build_server_key(settings, path.clone(), workspace_mcp_hash, project_trusted);
 
     // Hold the pool lock across lookup and cold startup so concurrent threads share one process.
     let mut guard = servers.lock().await;

@@ -197,15 +197,6 @@ impl ProviderAdapter for PiAdapter {
             command
                 .env(PERMISSION_MODE_ENV, context.permission_mode.as_str())
                 .env(WORKSPACE_ROOT_ENV, canonical_workspace);
-            if let Some(ref endpoint) = context.workspace_trust.injected_mcp_endpoint {
-                command
-                    .env("PAMU_PI_MCP_URL", &endpoint.url)
-                    .env("PAMU_PI_MCP_TOKEN", &endpoint.bearer_token);
-            } else {
-                command
-                    .env_remove("PAMU_PI_MCP_URL")
-                    .env_remove("PAMU_PI_MCP_TOKEN");
-            }
             let process = JsonProcess::spawn(command)?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(session::run(process, context, input, output));

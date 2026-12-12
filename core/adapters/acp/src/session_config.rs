@@ -7,7 +7,7 @@ use agent_client_protocol::v1::{
     self,
     schema::{
         AgentCapabilities, EnvVariable, HttpHeader, LoadSessionRequest, McpServer, McpServerHttp,
-        McpServerStdio, NewSessionRequest, ResumeSessionRequest, SessionConfigOption,
+        McpServerSse, McpServerStdio, NewSessionRequest, ResumeSessionRequest, SessionConfigOption,
         SessionConfigOptionValue, SessionModeId, SetSessionConfigOptionRequest,
         SetSessionModeRequest,
     },
@@ -15,7 +15,9 @@ use agent_client_protocol::v1::{
 use tokio::time::timeout;
 
 use pamu_adapter_support::session;
-use pamu_provider_api::{ProviderEvent, TurnInput, WorkspaceSessionTrustPolicy};
+use pamu_provider_api::{
+    HydratedExternalMcpTransport, ProviderEvent, TurnInput, WorkspaceSessionTrustPolicy,
+};
 
 use crate::{
     HANDSHAKE,
@@ -311,39 +313,66 @@ impl AcpConversation {
     }
 }
 
-/// Returns whether ACP session bootstrap should inject a Pamu-managed MCP router endpoint.
-/// Strictly returns `false` unless the runtime explicitly provided an authorized router endpoint.
-#[cfg(test)]
-pub(crate) fn has_authorized_mcp_endpoint(policy: &WorkspaceSessionTrustPolicy) -> bool {
-    policy.injected_mcp_endpoint.is_some()
-}
-
-/// Translates Pamu's authorized loopback MCP router endpoint into an ACP `McpServer` entry.
-/// Uses `McpServer::Http` when the agent advertises `mcp_capabilities.http`, otherwise falls
-/// back to the thin local `stdio` bridge carrying ONLY the ephemeral loopback URL and session token.
+/// Translates Pamu's authorized external MCP servers into native ACP `McpServer` entries,
+/// preserving original server names and passing HTTP/SSE servers only when advertised by capabilities.
 pub(crate) fn build_acp_mcp_servers(
     policy: &WorkspaceSessionTrustPolicy,
     capabilities: &AgentCapabilities,
 ) -> Vec<McpServer> {
-    let Some(ref ep) = policy.injected_mcp_endpoint else {
-        return Vec::new();
-    };
-    if capabilities.mcp_capabilities.http {
-        let http_server = McpServerHttp::new(ep.server_name.clone(), ep.url.clone()).headers(vec![
-            HttpHeader::new("Authorization", format!("Bearer {}", ep.bearer_token)),
-        ]);
-        return vec![McpServer::Http(http_server)];
+    let mut out = Vec::new();
+    for server in &policy.external_mcp_servers {
+        match &server.transport {
+            HydratedExternalMcpTransport::Stdio {
+                command, args, env, ..
+            } => {
+                let env_vars: Vec<EnvVariable> = env
+                    .iter()
+                    .map(|(k, v)| EnvVariable::new(k.clone(), v.clone()))
+                    .collect();
+                let stdio = McpServerStdio::new(server.name.clone(), command.clone())
+                    .args(args.clone())
+                    .env(env_vars);
+                out.push(McpServer::Stdio(stdio));
+            }
+            HydratedExternalMcpTransport::StreamableHttp {
+                url,
+                headers,
+                bearer_token,
+            } if capabilities.mcp_capabilities.http => {
+                let http_headers = build_acp_http_headers(headers, bearer_token.as_deref());
+                let http =
+                    McpServerHttp::new(server.name.clone(), url.clone()).headers(http_headers);
+                out.push(McpServer::Http(http));
+            }
+            HydratedExternalMcpTransport::Sse {
+                url,
+                headers,
+                bearer_token,
+            } if capabilities.mcp_capabilities.sse => {
+                let http_headers = build_acp_http_headers(headers, bearer_token.as_deref());
+                let sse = McpServerSse::new(server.name.clone(), url.clone()).headers(http_headers);
+                out.push(McpServer::Sse(sse));
+            }
+            HydratedExternalMcpTransport::StreamableHttp { .. }
+            | HydratedExternalMcpTransport::Sse { .. } => {}
+        }
     }
-    if let Some(ref bridge_cmd) = ep.stdio_bridge_command {
-        let stdio_server = McpServerStdio::new(ep.server_name.clone(), bridge_cmd.clone())
-            .args(ep.stdio_bridge_args.clone())
-            .env(vec![
-                EnvVariable::new("PAMU_MCP_ROUTER_URL", ep.url.clone()),
-                EnvVariable::new("PAMU_MCP_ROUTER_TOKEN", ep.bearer_token.clone()),
-            ]);
-        return vec![McpServer::Stdio(stdio_server)];
+    out
+}
+
+/// Builds ACP `HttpHeader` entries combining custom headers with an optional Bearer token.
+fn build_acp_http_headers(
+    headers: &[(String, String)],
+    bearer_token: Option<&str>,
+) -> Vec<HttpHeader> {
+    let mut out: Vec<HttpHeader> = headers
+        .iter()
+        .map(|(k, v)| HttpHeader::new(k.clone(), v.clone()))
+        .collect();
+    if let Some(token) = bearer_token.filter(|t| !t.is_empty()) {
+        out.push(HttpHeader::new("Authorization", format!("Bearer {token}")));
     }
-    Vec::new()
+    out
 }
 
 /// Trims an optional setting string, returning `None` when absent or blank.

@@ -26,11 +26,12 @@ pub use digest::{
     scrub_text_with_external_mcp_resolver,
 };
 pub use mcp_router::{
-    AuthorizedSessionMcpServer, DiagnosticExternalMcpSnapshot, ExternalMcpRouter,
+    DiagnosticExternalMcpSnapshot, ExternalMcpRouter,
     native_discovery::{
         ProviderNativeMcpEntry, discover_provider_native_mcps, fingerprint_user_mcp_config,
         fingerprint_workspace_mcp, reconcile_conflict_states,
     },
+    probe::is_same_origin,
     stderr_ring::StderrRingBuffer,
 };
 pub use rules::{DiscoveredProjectRules, discover_project_rules, resolve_user_home_dir};

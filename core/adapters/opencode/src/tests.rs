@@ -76,20 +76,30 @@ fn projects_child_parent_id_sse_and_bubbled_interaction_origin() {
 }
 
 /// Verifies local OpenCode 2.x server pool keys isolate untrusted vs trusted workspaces and
-/// untrusted launches enforce `OPENCODE_DISABLE_PROJECT_CONFIG=1`.
+/// distinct `workspace_mcp_hash` sets, enforce `OPENCODE_DISABLE_PROJECT_CONFIG=1`, and build
+/// native local/remote MCP payloads preserving original server names.
 #[test]
-fn isolates_local_opencode_pool_key_by_project_trust_and_sets_disable_env() {
-    use pamu_provider_api::ProviderSettings;
+fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
+    use pamu_provider_api::{
+        HydratedExternalMcpTransport, ProviderSettings, ResolvedExternalMcpServer,
+    };
     use std::path::PathBuf;
 
     let settings = ProviderSettings::new("opencode");
     let exe = PathBuf::from("/usr/local/bin/opencode");
-    let untrusted_key = crate::local_server::build_server_key(&settings, exe.clone(), false);
-    let trusted_key = crate::local_server::build_server_key(&settings, exe, true);
+    let untrusted_key = crate::local_server::build_server_key(&settings, exe.clone(), "", false);
+    let trusted_key = crate::local_server::build_server_key(&settings, exe.clone(), "", true);
+    let mcp_a_key = crate::local_server::build_server_key(&settings, exe.clone(), "hash-a", true);
+    let mcp_b_key = crate::local_server::build_server_key(&settings, exe, "hash-b", true);
     assert_ne!(
         untrusted_key, trusted_key,
         "untrusted and trusted workspaces must never share one local OpenCode process"
     );
+    assert_ne!(
+        mcp_a_key, mcp_b_key,
+        "workspaces with distinct authorized MCP sets must never share one OpenCode server"
+    );
+    assert_ne!(trusted_key, mcp_a_key);
 
     let mut untrusted_cmd = tokio::process::Command::new("opencode");
     crate::local_server::apply_project_trust_env(&mut untrusted_cmd, false);
@@ -108,17 +118,53 @@ fn isolates_local_opencode_pool_key_by_project_trust_and_sets_disable_env() {
         Some("1".to_string())
     )));
 
-    let endpoint = pamu_provider_api::InjectedMcpRouterEndpoint {
-        server_name: "pamu".into(),
-        url: "http://127.0.0.1:44444/mcp".into(),
-        bearer_token: "ephemeral-oc-token".into(),
-        stdio_bridge_command: None,
-        stdio_bridge_args: Vec::new(),
+    let local_srv = ResolvedExternalMcpServer {
+        id: "u1".into(),
+        name: "github".into(),
+        enabled: true,
+        transport: HydratedExternalMcpTransport::Stdio {
+            command: "npx".into(),
+            args: vec!["-y".into(), "mcp-github".into()],
+            cwd: None,
+            env: vec![("GITHUB_TOKEN".into(), "ghp_tok".into())],
+        },
+        secret_values: vec!["ghp_tok".into()],
     };
-    let payload_a = crate::session::build_opencode_thread_mcp_payload(&endpoint, "sess-alpha-111");
-    let payload_b = crate::session::build_opencode_thread_mcp_payload(&endpoint, "sess-beta-222");
-    assert_ne!(payload_a["name"], payload_b["name"]);
-    assert_eq!(payload_a["config"]["url"], "http://127.0.0.1:44444/mcp");
+    let local_payload = crate::session::build_opencode_mcp_payload(&local_srv);
+    assert_eq!(local_payload["name"], "github");
+    assert_eq!(local_payload["config"]["type"], "local");
+    assert_eq!(
+        local_payload["config"]["command"],
+        serde_json::json!(["npx", "-y", "mcp-github"])
+    );
+    assert_eq!(
+        local_payload["config"]["environment"]["GITHUB_TOKEN"],
+        "ghp_tok"
+    );
+
+    let remote_srv = ResolvedExternalMcpServer {
+        id: "u2".into(),
+        name: "linear".into(),
+        enabled: true,
+        transport: HydratedExternalMcpTransport::StreamableHttp {
+            url: "https://mcp.linear.app/mcp".into(),
+            headers: vec![("X-Org".into(), "acme".into())],
+            bearer_token: Some("lin_tok".into()),
+        },
+        secret_values: vec!["lin_tok".into()],
+    };
+    let remote_payload = crate::session::build_opencode_mcp_payload(&remote_srv);
+    assert_eq!(remote_payload["name"], "linear");
+    assert_eq!(remote_payload["config"]["type"], "remote");
+    assert_eq!(
+        remote_payload["config"]["url"],
+        "https://mcp.linear.app/mcp"
+    );
+    assert_eq!(remote_payload["config"]["headers"]["X-Org"], "acme");
+    assert_eq!(
+        remote_payload["config"]["headers"]["Authorization"],
+        "Bearer lin_tok"
+    );
 }
 
 #[test]

@@ -4,6 +4,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::{CONTRACTS_FILE, ProviderEnvVarPatch, SecretFieldPatch};
@@ -204,6 +205,92 @@ impl fmt::Debug for ResolvedExternalMcpServer {
             .field("secret_values_count", &self.secret_values.len())
             .finish()
     }
+}
+
+/// Computes a deterministic SHA-256 hex fingerprint over hydrated external MCP servers (including
+/// credentials) for session-reuse and OpenCode server-pool isolation. Returns empty when `servers`
+/// is empty so untrusted workspaces without user MCP servers share the clean baseline key.
+pub fn compute_external_mcp_fingerprint(servers: &[ResolvedExternalMcpServer]) -> String {
+    if servers.is_empty() {
+        return String::new();
+    }
+    let mut ordered: Vec<&ResolvedExternalMcpServer> = servers.iter().collect();
+    ordered.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    let mut hasher = Sha256::new();
+    let feed = |hasher: &mut Sha256, tag: &[u8], value: &str| {
+        hasher.update(tag);
+        hasher.update((value.len() as u64).to_le_bytes());
+        hasher.update(value.as_bytes());
+    };
+    for server in ordered {
+        feed(&mut hasher, b"id:", &server.id);
+        feed(&mut hasher, b"name:", &server.name);
+        match &server.transport {
+            HydratedExternalMcpTransport::Stdio {
+                command,
+                args,
+                cwd,
+                env,
+            } => {
+                hasher.update(b"stdio");
+                feed(&mut hasher, b"cmd:", command);
+                for arg in args {
+                    feed(&mut hasher, b"arg:", arg);
+                }
+                if let Some(dir) = cwd {
+                    feed(&mut hasher, b"cwd:", dir);
+                }
+                let mut sorted_env = env.clone();
+                sorted_env.sort();
+                for (k, v) in sorted_env {
+                    feed(&mut hasher, b"ek:", &k);
+                    feed(&mut hasher, b"ev:", &v);
+                }
+            }
+            HydratedExternalMcpTransport::StreamableHttp {
+                url,
+                headers,
+                bearer_token,
+            } => {
+                hasher.update(b"http");
+                feed(&mut hasher, b"url:", url);
+                let mut sorted_headers = headers.clone();
+                sorted_headers.sort();
+                for (k, v) in sorted_headers {
+                    feed(&mut hasher, b"hk:", &k);
+                    feed(&mut hasher, b"hv:", &v);
+                }
+                if let Some(tok) = bearer_token {
+                    feed(&mut hasher, b"tok:", tok);
+                }
+            }
+            HydratedExternalMcpTransport::Sse {
+                url,
+                headers,
+                bearer_token,
+            } => {
+                hasher.update(b"sse");
+                feed(&mut hasher, b"url:", url);
+                let mut sorted_headers = headers.clone();
+                sorted_headers.sort();
+                for (k, v) in sorted_headers {
+                    feed(&mut hasher, b"hk:", &k);
+                    feed(&mut hasher, b"hv:", &v);
+                }
+                if let Some(tok) = bearer_token {
+                    feed(&mut hasher, b"tok:", tok);
+                }
+            }
+        }
+    }
+    hasher
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut acc, b| {
+            use std::fmt::Write as _;
+            let _ = write!(acc, "{b:02x}");
+            acc
+        })
 }
 
 /// Host-injected dependency-inversion port supplying user-level external MCP server definitions

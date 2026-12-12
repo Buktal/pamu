@@ -119,7 +119,7 @@ mod trust {
         let policy = WorkspaceSessionTrustPolicy {
             workspace_extensions_trusted: false,
             disabled_workspace_mcp_names: vec!["repo-mcp".into(), "alpha-mcp".into()],
-            injected_mcp_endpoint: None,
+            ..Default::default()
         };
         assert_eq!(setting_sources_env_value(&policy), "user");
 
@@ -157,9 +157,58 @@ mod trust {
         let policy = WorkspaceSessionTrustPolicy {
             workspace_extensions_trusted: true,
             disabled_workspace_mcp_names: Vec::new(),
-            injected_mcp_endpoint: None,
+            ..Default::default()
         };
         assert_eq!(setting_sources_env_value(&policy), "user,project,local");
         assert!(build_restricted_settings_payload(&policy).is_none());
+    }
+
+    /// Verifies native Claude SDK `mcpServers` JSON serializes stdio, http, and sse servers under
+    /// their original names with hydrated credentials.
+    #[test]
+    fn builds_native_claude_mcp_servers_json_preserving_server_names() {
+        use pamu_provider_api::{HydratedExternalMcpTransport, ResolvedExternalMcpServer};
+
+        let policy = WorkspaceSessionTrustPolicy {
+            external_mcp_servers: vec![
+                ResolvedExternalMcpServer {
+                    id: "u1".into(),
+                    name: "github".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "npx".into(),
+                        args: vec!["-y".into(), "mcp-github".into()],
+                        cwd: None,
+                        env: vec![("GITHUB_TOKEN".into(), "ghp_123".into())],
+                    },
+                    secret_values: vec!["ghp_123".into()],
+                },
+                ResolvedExternalMcpServer {
+                    id: "u2".into(),
+                    name: "linear".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::StreamableHttp {
+                        url: "https://mcp.linear.app/mcp".into(),
+                        headers: vec![("X-Team".into(), "core".into())],
+                        bearer_token: Some("lin_tok".into()),
+                    },
+                    secret_values: vec!["lin_tok".into()],
+                },
+            ],
+            ..Default::default()
+        };
+
+        let raw = build_claude_mcp_servers_json(&policy).expect("must serialize mcpServers");
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["github"]["type"], "stdio");
+        assert_eq!(parsed["github"]["command"], "npx");
+        assert_eq!(parsed["github"]["env"]["GITHUB_TOKEN"], "ghp_123");
+        assert_eq!(parsed["linear"]["type"], "http");
+        assert_eq!(parsed["linear"]["url"], "https://mcp.linear.app/mcp");
+        assert_eq!(parsed["linear"]["headers"]["X-Team"], "core");
+        assert_eq!(
+            parsed["linear"]["headers"]["Authorization"],
+            "Bearer lin_tok"
+        );
     }
 }

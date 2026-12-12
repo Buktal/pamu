@@ -173,16 +173,10 @@ impl ProviderAdapter for ClaudeAdapter {
             } else {
                 command.env_remove(trust::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV);
             }
-            if let Some(ref endpoint) = context.workspace_trust.injected_mcp_endpoint {
-                command
-                    .env("PAMU_CLAUDE_MCP_URL", &endpoint.url)
-                    .env("PAMU_CLAUDE_MCP_TOKEN", &endpoint.bearer_token)
-                    .env("PAMU_CLAUDE_MCP_NAME", &endpoint.server_name);
+            if let Some(mcp_json) = trust::build_claude_mcp_servers_json(&context.workspace_trust) {
+                command.env(trust::CLAUDE_MCP_SERVERS_ENV, mcp_json);
             } else {
-                command
-                    .env_remove("PAMU_CLAUDE_MCP_URL")
-                    .env_remove("PAMU_CLAUDE_MCP_TOKEN")
-                    .env_remove("PAMU_CLAUDE_MCP_NAME");
+                command.env_remove(trust::CLAUDE_MCP_SERVERS_ENV);
             }
             if let Some(session) = context.native_session {
                 command.arg(session);

@@ -22,11 +22,11 @@ mod tests;
 pub(crate) const CONTRACTS_FILE: &str = "provider.ts";
 
 pub use adapter::{
-    AcpAuthMethodInfo, AcpAuthMethodKind, InjectedMcpRouterEndpoint, ModelInfo, ProviderAdapter,
-    ProviderAuthStatus, ProviderCapabilities, ProviderCatalog, ProviderCatalogSnapshot,
-    ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderFuture,
-    ProviderSession, ProviderSettings, ProviderStatus, ProviderUnavailableKind, SessionContext,
-    SlashCommandInfo, SlashCommandSource, WorkspaceBinding, WorkspaceSessionTrustPolicy,
+    AcpAuthMethodInfo, AcpAuthMethodKind, ModelInfo, ProviderAdapter, ProviderAuthStatus,
+    ProviderCapabilities, ProviderCatalog, ProviderCatalogSnapshot, ProviderDescription,
+    ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderFuture, ProviderSession,
+    ProviderSettings, ProviderStatus, ProviderUnavailableKind, SessionContext, SlashCommandInfo,
+    SlashCommandSource, WorkspaceBinding, WorkspaceSessionTrustPolicy,
 };
 pub use external_mcp::{
     CreateExternalMcpServerInput, DefaultExternalMcpResolver, EXTERNAL_MCP_PING_TIMEOUT_MS,
@@ -40,8 +40,8 @@ pub use external_mcp::{
     MAX_SKILL_DESCRIPTION_CHARS, MAX_USER_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_EXTENSION_TRUST_RECORDS, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
     MAX_WORKSPACE_PROJECT_RULES, MAX_WORKSPACE_SKILLS, ResolvedExternalMcpServer,
-    UpdateExternalMcpServerInput, is_valid_external_mcp_id, is_valid_header_name,
-    validate_external_mcp_config,
+    UpdateExternalMcpServerInput, compute_external_mcp_fingerprint, is_valid_external_mcp_id,
+    is_valid_header_name, validate_external_mcp_config,
 };
 pub use instances::{
     AcpDistributionKind, AcpInstanceConfig, AcpRegistryLaunchHint, AcpSourceKind,

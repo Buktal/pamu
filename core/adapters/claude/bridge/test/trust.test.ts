@@ -33,24 +33,38 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     ).toBe("/tmp/pamu-restricted.json");
   });
 
-  test("injects loopback Pamu HTTP MCP server only when both URL and ephemeral token exist", () => {
-    expect(
-      resolveBridgeMcpServers(undefined, undefined, undefined),
-    ).toBeUndefined();
-    expect(
-      resolveBridgeMcpServers("http://127.0.0.1:41234/mcp", "", "pamu"),
-    ).toBeUndefined();
+  test("parses native Claude SDK mcpServers JSON preserving server names and transports", () => {
+    expect(resolveBridgeMcpServers(undefined)).toBeUndefined();
+    expect(resolveBridgeMcpServers("   ")).toBeUndefined();
+    expect(resolveBridgeMcpServers("{}")).toBeUndefined();
+    expect(resolveBridgeMcpServers("not-json")).toBeUndefined();
     expect(
       resolveBridgeMcpServers(
-        "http://127.0.0.1:41234/mcp",
-        "ephemeral-tok",
-        "pamu",
+        JSON.stringify({
+          github: {
+            type: "stdio",
+            command: "npx",
+            args: ["-y", "mcp-github"],
+            env: { GITHUB_TOKEN: "ghp_secret" },
+          },
+          linear: {
+            type: "http",
+            url: "https://mcp.linear.app/mcp",
+            headers: { Authorization: "Bearer lin_tok" },
+          },
+        }),
       ),
     ).toEqual({
-      pamu: {
+      github: {
+        type: "stdio",
+        command: "npx",
+        args: ["-y", "mcp-github"],
+        env: { GITHUB_TOKEN: "ghp_secret" },
+      },
+      linear: {
         type: "http",
-        url: "http://127.0.0.1:41234/mcp",
-        headers: { Authorization: "Bearer ephemeral-tok" },
+        url: "https://mcp.linear.app/mcp",
+        headers: { Authorization: "Bearer lin_tok" },
       },
     });
   });

@@ -200,63 +200,9 @@ function areAllTargetsWithinWorkspace(workspaceDir, input) {
   );
 }
 
-// Registers authorized Pamu loopback MCP router tools dynamically inside Pi when injected.
-async function registerPamuMcpTools(pi) {
-  const mcpUrl = (process.env.PAMU_PI_MCP_URL || "").trim();
-  const mcpToken = (process.env.PAMU_PI_MCP_TOKEN || "").trim();
-  if (!mcpUrl || !mcpToken || typeof pi?.registerTool !== "function") {
-    return;
-  }
-  const rpc = async (id, method, params) => {
-    const res = await fetch(mcpUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${mcpToken}`,
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-    });
-    if (!res.ok) throw new Error(`Pamu MCP router returned HTTP ${res.status}`);
-    return await res.json();
-  };
-  try {
-    await rpc(1, "initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "pamu-pi-extension", version: "1.0.0" },
-    });
-    const list = await rpc(2, "tools/list", {});
-    const tools = Array.isArray(list?.result?.tools) ? list.result.tools : [];
-    for (const tool of tools) {
-      if (!tool?.name) continue;
-      pi.registerTool({
-        name: tool.name,
-        description: tool.description || `Pamu external MCP tool ${tool.name}`,
-        parameters: tool.inputSchema || { type: "object", properties: {} },
-        execute: async (params) => {
-          const callRes = await rpc(Date.now(), "tools/call", {
-            name: tool.name,
-            arguments: params ?? {},
-          });
-          if (callRes?.error) {
-            throw new Error(
-              callRes.error.message || "External MCP tool call failed",
-            );
-          }
-          return callRes?.result ?? {};
-        },
-      });
-    }
-  } catch {
-    // Non-fatal: Pi session continues even if optional external MCP tools fail discovery.
-  }
-}
-
 // Registers the Pi `tool_call` hook enforcing Pamu's four permission modes.
 export default function activate(pi) {
   const mode = resolvePermissionMode();
-  void registerPamuMcpTools(pi);
 
   pi.on("tool_call", async (event, context) => {
     const toolName = String(event?.toolName || "")

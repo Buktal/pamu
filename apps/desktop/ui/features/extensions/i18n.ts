@@ -119,6 +119,7 @@ export const extensionsLocale = defineLocaleBundle({
         conflictBadge: {
           deduped_identical: "已与原配去重",
           overriding_native: "已覆盖原配",
+          coexists_with_native: "可能与原配并存",
           shadowed_by_user: "被用户级覆盖",
           shadowed_by_pamu: "被 Pamu 托管覆盖",
         },
@@ -366,6 +367,7 @@ export const extensionsLocale = defineLocaleBundle({
         conflictBadge: {
           deduped_identical: "Deduped with Native",
           overriding_native: "Overrides Native",
+          coexists_with_native: "May Coexist with Native",
           shadowed_by_user: "Shadowed by User",
           shadowed_by_pamu: "Shadowed by Pamu",
         },

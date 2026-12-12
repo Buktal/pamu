@@ -11,4 +11,5 @@ pub use patch::{
     CreateExternalMcpServerInput, DefaultExternalMcpResolver, ExternalMcpAuthPatch,
     ExternalMcpHeaderPatch, ExternalMcpResolver, ExternalMcpTransportInput,
     HydratedExternalMcpTransport, ResolvedExternalMcpServer, UpdateExternalMcpServerInput,
+    compute_external_mcp_fingerprint,
 };

@@ -27,12 +27,12 @@ pub(crate) async fn run_list_catalog(
 ) -> Result<ProviderCatalog, String> {
     let path = locate(&settings)?;
     let resolved_home = home::prepare_codex_home(&settings);
-    let trust_args =
-        home::build_codex_trust_args(&workspace, &WorkspaceSessionTrustPolicy::default());
+    let trust_launch =
+        home::build_codex_trust_launch(&workspace, &WorkspaceSessionTrustPolicy::default());
     let mut command = process::cli_command(&path)?;
     command
         .args(&resolved_home.extra_args)
-        .args(&trust_args)
+        .args(&trust_launch.args)
         .arg("app-server")
         .current_dir(&workspace);
     home::apply_codex_env(&mut command, &settings, &resolved_home);

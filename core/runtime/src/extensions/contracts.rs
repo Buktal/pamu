@@ -237,6 +237,7 @@ pub enum McpConflictState {
     None,
     DedupedIdentical,
     OverridingNative,
+    CoexistsWithNative,
     ShadowedByUser,
     ShadowedByPamu,
 }

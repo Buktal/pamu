@@ -479,7 +479,7 @@ export type ManagedWorktreeThreadRef = { threadId: string, title: string | null,
 /**
  * Conflict-governance outcome for an external MCP server entry.
  */
-export type McpConflictState = "none" | "deduped_identical" | "overriding_native" | "shadowed_by_user" | "shadowed_by_pamu";
+export type McpConflictState = "none" | "deduped_identical" | "overriding_native" | "coexists_with_native" | "shadowed_by_user" | "shadowed_by_pamu";
 
 /**
  * Structured, fully redacted diagnostic detail for a failed external MCP server or probe.
