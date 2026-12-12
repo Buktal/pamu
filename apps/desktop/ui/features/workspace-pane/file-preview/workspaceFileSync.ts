@@ -20,7 +20,7 @@ import {
   type ExecutionRootTarget,
   matchesExecutionRootEvent,
 } from "@/lib/executionRoot";
-import { useNoticeStore } from "@/state";
+import { appToast } from "@/state";
 import {
   computeTabsToRefreshOnWatchEvent,
   getWatchedWorkspaceDirs,
@@ -138,7 +138,8 @@ class DirectoryWatchBinding {
         this.lastKey = key;
       } catch (error) {
         this.lastKey = null;
-        useNoticeStore.getState().setErrorMessage(extractErrorMessage(error));
+        const message = extractErrorMessage(error);
+        if (message) appToast.error(message);
       }
     }
     this.running = false;
@@ -299,11 +300,10 @@ export function useWorkspaceFileExternalSync(
       executionRoot: target,
       previewStore,
     });
-    void binding
-      .start()
-      .catch((error) =>
-        useNoticeStore.getState().setErrorMessage(extractErrorMessage(error)),
-      );
+    void binding.start().catch((error) => {
+      const message = extractErrorMessage(error);
+      if (message) appToast.error(message);
+    });
     return binding.dispose;
   }, [target, previewStore]);
 }

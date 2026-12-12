@@ -1,7 +1,7 @@
 /**
  * Dedicated Zustand store owning persisted desktop settings mirror, host metadata,
  * startup hydration, optimistic settings commits with rollback, live system-theme watching,
- * and Provider instance CRUD actions. Delegates error banners to `noticeStore`.
+ * and Provider instance CRUD actions. Surfaces errors via `appToast`.
  */
 
 import type {
@@ -30,7 +30,7 @@ import {
 } from "@/agent/shell";
 import { applyThemePreference, watchSystemTheme } from "@/lib/theme";
 import { useNavigationStore } from "./navigationStore";
-import { useNoticeStore } from "./noticeStore";
+import { appToast } from "./toast";
 
 export interface SettingsStoreState {
   hydrated: boolean;
@@ -107,7 +107,6 @@ async function commitSettingsPatch(
   const optimistic = applySettingsPatch(previous, patch);
   applyThemePreference(optimistic.theme);
   set({ settings: optimistic });
-  useNoticeStore.getState().dismissError();
 
   try {
     const saved = await updateDesktopSettings(patch);
@@ -117,7 +116,7 @@ async function commitSettingsPatch(
   } catch {
     applyThemePreference(previous.theme);
     set({ settings: previous });
-    useNoticeStore.getState().setErrorKey("errors.saveSettingsFailed");
+    appToast.errorKey("errors.saveSettingsFailed");
     return false;
   }
 }
@@ -141,11 +140,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         settings,
         hostInfo,
       });
-      useNoticeStore.getState().dismissError();
     } catch {
       applyThemePreference(DEFAULT_DESKTOP_SETTINGS.theme);
       set({ hydrated: true });
-      useNoticeStore.getState().setErrorKey("errors.loadSettingsFailed");
+      appToast.errorKey("errors.loadSettingsFailed");
     }
   },
 
@@ -224,7 +222,6 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         defaultProviderInstanceId: normalized,
       },
     });
-    useNoticeStore.getState().dismissError();
 
     try {
       const saved = await setHostDefaultProviderInstance(normalized);
@@ -232,9 +229,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       return true;
     } catch (error) {
       set({ settings: previous });
-      useNoticeStore
-        .getState()
-        .setErrorFromUnknown(error, "errors.saveSettingsFailed");
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
       return false;
     }
   },
@@ -253,12 +248,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         },
       }));
       useNavigationStore.getState().setSelectedSettingsInstanceId(created.id);
-      useNoticeStore.getState().dismissError();
       return created;
     } catch (error) {
-      useNoticeStore
-        .getState()
-        .setErrorFromUnknown(error, "errors.saveSettingsFailed");
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
       return null;
     }
   },
@@ -276,12 +268,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
           },
         },
       }));
-      useNoticeStore.getState().dismissError();
       return updated;
     } catch (error) {
-      useNoticeStore
-        .getState()
-        .setErrorFromUnknown(error, "errors.saveSettingsFailed");
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
       return null;
     }
   },
@@ -310,12 +299,9 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       useNavigationStore
         .getState()
         .reconcileDeletedInstance(instanceId, remainingIds);
-      useNoticeStore.getState().dismissError();
       return true;
     } catch (error) {
-      useNoticeStore
-        .getState()
-        .setErrorFromUnknown(error, "errors.saveSettingsFailed");
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
       return false;
     }
   },
@@ -342,7 +328,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     try {
       await openLocalLogDir();
     } catch {
-      useNoticeStore.getState().setErrorKey("errors.openLogDirFailed");
+      appToast.errorKey("errors.openLogDirFailed");
     }
   },
 }));

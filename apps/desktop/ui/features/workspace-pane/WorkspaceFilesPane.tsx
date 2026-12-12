@@ -25,7 +25,7 @@ import { insertWorkspaceReferenceIntoActiveComposer } from "@/features/composer"
 import type { GitFileStatusKind } from "@/features/workspaces/workspacePath";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { cn } from "@/lib/utils";
-import { useNoticeStore } from "@/state";
+import { appToast } from "@/state";
 import {
   getExecutionRootFilePreviewSlice,
   useWorkspaceFilePreviewStore,
@@ -55,8 +55,6 @@ export function WorkspaceFilesPane({
   gitStatusByPath,
 }: WorkspaceFilesPaneProps) {
   const { t } = useTranslation();
-  const setNoticeMessage = useNoticeStore((state) => state.setNoticeMessage);
-  const setErrorMessage = useNoticeStore((state) => state.setErrorMessage);
 
   const fileTreeCollapsed = previewStore((state) => state.fileTreeCollapsed);
   const byRoot = previewStore((state) => state.byRoot);
@@ -65,8 +63,8 @@ export function WorkspaceFilesPane({
   const { containerRef, isWideLayout } = useWideSplitPane();
   const pathActions = useWorkspacePathActions({
     executionRoot,
-    onNotice: setNoticeMessage,
-    onError: setErrorMessage,
+    onNotice: appToast.info,
+    onError: appToast.error,
   });
 
   const previewSlice = getExecutionRootFilePreviewSlice(
@@ -154,14 +152,14 @@ export function WorkspaceFilesPane({
         kind: entry.kind,
       });
       if (inserted) {
-        setNoticeMessage(
+        appToast.info(
           t("files.insertedMentionNotice", { path: entry.relativePath }),
         );
       } else {
-        setNoticeMessage(t("files.noActiveComposerForMention"));
+        appToast.info(t("files.noActiveComposerForMention"));
       }
     },
-    [setNoticeMessage, t],
+    [t],
   );
 
   if (!executionRoot) {
@@ -236,8 +234,8 @@ export function WorkspaceFilesPane({
     <WorkspaceFilePreviewPane
       executionRoot={executionRoot}
       previewStore={previewStore}
-      onNotice={setNoticeMessage}
-      onError={setErrorMessage}
+      onNotice={appToast.info}
+      onError={appToast.error}
     />
   );
 

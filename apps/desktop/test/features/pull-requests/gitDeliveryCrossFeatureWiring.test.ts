@@ -54,7 +54,12 @@ import { countPendingExitBarrierItems } from "@/features/storage/storageUtils";
 import { WorkspaceChangesToolbar } from "@/features/workspace-pane/changes/WorkspaceChangesToolbar";
 import i18n from "@/i18n";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import { useLayoutStore, useNavigationStore, useNoticeStore } from "@/state";
+import {
+  appToast,
+  getToastSnapshot,
+  useLayoutStore,
+  useNavigationStore,
+} from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
 import { createExitSummary } from "../../support/runtimeFixtures";
@@ -824,9 +829,7 @@ describe("Git remote delivery cross-feature wiring", () => {
 
     pullRequestStore.getState().setCallbacks({
       onPullRequestCreated: (result) => {
-        useNoticeStore
-          .getState()
-          .setNoticeMessage(`Created PR #${result.pullRequest.number}`);
+        appToast.success(`Created PR #${result.pullRequest.number}`);
       },
     });
     pullRequestStore.getState().setDraft(true);
@@ -836,7 +839,7 @@ describe("Git remote delivery cross-feature wiring", () => {
     expect(createPrRequests).toHaveLength(1);
     expect(createPrRequests[0].draft).toBe(true);
     expect(createPrRequests[0].threadId).toBe(THREAD_AUTHOR_ID);
-    expect(useNoticeStore.getState().noticeMessage).toContain("#115");
+    expect(getToastSnapshot().latestNotice).toContain("#115");
 
     // 4. Re-opening `GitPullRequestDialog` when an open PR now exists renders existing PR continuation card.
     await pullRequestStore.getState().openCreatePullRequestDialog();

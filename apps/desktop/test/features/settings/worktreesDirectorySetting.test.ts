@@ -29,7 +29,7 @@ import {
   type WorktreesDirectorySettingState,
 } from "@/features/settings/worktreesDirectorySetting";
 import i18n from "@/i18n";
-import { useNoticeStore, useSettingsStore } from "@/state";
+import { appToast, useSettingsStore } from "@/state";
 import {
   createCommandFailure,
   installTestTransports,
@@ -108,7 +108,7 @@ async function renderInLocale(
 afterEach(() => {
   resetTestTransports();
   useSettingsStore.setState({ settings: DEFAULT_DESKTOP_SETTINGS });
-  useNoticeStore.getState().reset();
+  appToast.dismissAll();
 });
 
 describe("validateWorktreesDirectoryInput", () => {

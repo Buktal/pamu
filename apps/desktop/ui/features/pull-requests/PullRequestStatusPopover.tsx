@@ -28,7 +28,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import { useNavigationStore, useNoticeStore } from "@/state";
+import { appToast, useNavigationStore } from "@/state";
 import { PullRequestChecksList } from "./PullRequestChecksList";
 import {
   navigateToPullRequestLinkedThread,
@@ -372,9 +372,7 @@ export function PullRequestStatusPopover({
   // Opens an external PR or check-details URL through the validated desktop host opener.
   const handleOpenExternalUrl = (url: string) => {
     void openExternalUrl(url).catch(() => {
-      useNoticeStore
-        .getState()
-        .setErrorMessage(t("pullRequests.openExternalUrlFailed"));
+      appToast.error(t("pullRequests.openExternalUrlFailed"));
     });
   };
 

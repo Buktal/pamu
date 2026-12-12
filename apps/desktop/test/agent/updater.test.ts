@@ -22,7 +22,7 @@ import {
   isDesktopUpdateState,
   subscribeUpdateState,
 } from "@/agent/shell";
-import { useNoticeStore, useSettingsStore } from "@/state";
+import { appToast, getToastSnapshot, useSettingsStore } from "@/state";
 import {
   createCommandFailure,
   createEventChannel,
@@ -33,7 +33,7 @@ import {
 afterEach(() => {
   resetTestTransports();
   useSettingsStore.setState({ settings: DEFAULT_DESKTOP_SETTINGS });
-  useNoticeStore.getState().reset();
+  appToast.dismissAll();
 });
 
 describe("updater transport seam and type guards", () => {
@@ -224,8 +224,6 @@ describe("autoCheckUpdates setting persistence and rollback", () => {
     const failed = await useSettingsStore.getState().setAutoCheckUpdates(true);
     expect(failed).toBe(false);
     expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
-    expect(useNoticeStore.getState().errorKey).toBe(
-      "errors.saveSettingsFailed",
-    );
+    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
   });
 });

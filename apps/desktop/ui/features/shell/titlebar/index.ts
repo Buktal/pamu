@@ -2,7 +2,6 @@
  * Narrow facade for window title bar, platform caption controls, notice banners, help menu, and About dialog.
  */
 export { AboutDialog, AboutDialogBody } from "./AboutDialog";
-export { ShellNoticeBanners } from "./ShellNoticeBanners";
 export { TitleBar, type TitleBarThreadChrome } from "./TitleBar";
 export {
   type HelpMenuUpdateAction,

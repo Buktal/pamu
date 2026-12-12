@@ -28,15 +28,11 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useNoticeStore } from "@/state";
+import { appToast } from "@/state";
 
 // Dispatches single-thread Markdown/JSON export via host Save dialog and surfaces controlled feedback.
 export function useThreadExport() {
   const { t } = useTranslation();
-  const setNoticeMessage = useNoticeStore((state) => state.setNoticeMessage);
-  const setErrorFromUnknown = useNoticeStore(
-    (state) => state.setErrorFromUnknown,
-  );
   const [exportingThreadId, setExportingThreadId] = useState<string | null>(
     null,
   );
@@ -52,7 +48,7 @@ export function useThreadExport() {
         const result = await exportThread({ threadId: thread.id, format });
         if (result.saved) {
           const formatLabel = format === "markdown" ? "Markdown" : "JSON";
-          setNoticeMessage(
+          appToast.success(
             t("export.savedSuccess", {
               format: formatLabel,
               turns: result.turnCount,
@@ -61,13 +57,13 @@ export function useThreadExport() {
         }
         return result;
       } catch (error) {
-        setErrorFromUnknown(error, "errors.exportThreadFailed");
+        appToast.errorFromUnknown(error, "errors.exportThreadFailed");
         return null;
       } finally {
         setExportingThreadId(null);
       }
     },
-    [exportingThreadId, setErrorFromUnknown, setNoticeMessage, t],
+    [exportingThreadId, t],
   );
 
   return {

@@ -27,7 +27,7 @@ import {
   validateTerminalShellInput,
 } from "@/features/settings/terminalShellSetting";
 import i18n from "@/i18n";
-import { useNoticeStore, useSettingsStore } from "@/state";
+import { appToast, getToastSnapshot, useSettingsStore } from "@/state";
 import {
   createCommandFailure,
   installTestTransports,
@@ -119,7 +119,7 @@ function installTerminalShellTestHarness(options?: {
 afterEach(() => {
   resetTestTransports();
   useSettingsStore.setState({ settings: DEFAULT_DESKTOP_SETTINGS });
-  useNoticeStore.getState().reset();
+  appToast.dismissAll();
 });
 
 describe("validateTerminalShellInput", () => {
@@ -227,9 +227,7 @@ describe("settingsStore.setTerminalShell optimistic update and rollback", () => 
     expect(useSettingsStore.getState().settings.terminalShell).toBe(
       "C:\\Program Files\\Git\\bin\\bash.exe",
     );
-    expect(useNoticeStore.getState().errorKey).toBe(
-      "errors.saveSettingsFailed",
-    );
+    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
 
     // 3. Clearing back to automatic platform detection persists null
     harness.setUpdateOverride(null);

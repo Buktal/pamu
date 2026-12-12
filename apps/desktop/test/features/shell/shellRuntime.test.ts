@@ -15,15 +15,13 @@ import {
 } from "@/features/shell/lifecycle/shellRuntime";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import { useUpdaterStore } from "@/features/updater/updaterStore";
-import i18n, { extractErrorMessage } from "@/i18n";
+import i18n from "@/i18n";
 import { createShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
-  registerNoticeErrorFormatter,
   useDialogStore,
   useLayoutStore,
   useNavigationStore,
-  useNoticeStore,
   useSettingsStore,
 } from "@/state";
 import { resetPullRequestStoreForTests } from "../../support/resetPullRequestStore";
@@ -314,7 +312,7 @@ describe("useLifecycleStore.subscribe disposal safety", () => {
   });
 });
 
-describe("subscribeSettingsLanguageSync & notice error formatter wiring", () => {
+describe("subscribeSettingsLanguageSync", () => {
   test("syncs i18next locale from useSettingsStore.settings.language and stops after dispose", async () => {
     const previousSettings = useSettingsStore.getState().settings;
     const dispose = subscribeSettingsLanguageSync();
@@ -340,30 +338,6 @@ describe("subscribeSettingsLanguageSync & notice error formatter wiring", () => 
     } finally {
       dispose();
       useSettingsStore.setState({ settings: previousSettings });
-      await i18n.changeLanguage("zh-CN");
-    }
-  });
-
-  test("formats structured CommandFailure errors via registered localized notice formatter", async () => {
-    const { CommandFailure } = await import("@/agent/errors");
-    const dispose = registerNoticeErrorFormatter(extractErrorMessage);
-    try {
-      await i18n.changeLanguage("en-US");
-      useNoticeStore.getState().setErrorFromUnknown(
-        new CommandFailure({
-          code: "disk_full",
-          errorId: "123e4567-e89b-12d3-a456-426614174000",
-          message: "后端中文兜底",
-        }),
-        "errors.saveSettingsFailed",
-      );
-      expect(useNoticeStore.getState().errorMessage).toContain("disk space");
-      expect(useNoticeStore.getState().errorMessage).toContain(
-        "Pamu Error ID: 123e4567-e89b-12d3-a456-426614174000",
-      );
-    } finally {
-      dispose();
-      useNoticeStore.getState().reset();
       await i18n.changeLanguage("zh-CN");
     }
   });

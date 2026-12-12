@@ -19,7 +19,7 @@ import {
   subscribeProviderAuthChanged,
 } from "@/agent/shell";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { useNoticeStore, useSettingsStore } from "@/state";
+import { appToast, useSettingsStore } from "@/state";
 import {
   groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
@@ -99,7 +99,6 @@ export function useProviderInstances() {
   const deleteProviderInstance = useSettingsStore(
     (state) => state.deleteProviderInstance,
   );
-  const setErrorKey = useNoticeStore((state) => state.setErrorKey);
 
   const groupedConfigs = useMemo(
     () => groupProviderInstances(Object.values(providerInstancesRecord)),
@@ -290,30 +289,27 @@ export function useProviderInstances() {
     try {
       return await pickProviderExecutable();
     } catch {
-      setErrorKey("errors.pickExecutableFailed");
+      appToast.errorKey("errors.pickExecutableFailed");
       return null;
     }
-  }, [setErrorKey]);
+  }, []);
 
   const browseDirectory = useCallback(async (): Promise<string | null> => {
     try {
       return await pickWorkspaceDirectory();
     } catch {
-      setErrorKey("errors.pickWorkspaceFailed");
+      appToast.errorKey("errors.pickWorkspaceFailed");
       return null;
     }
-  }, [setErrorKey]);
+  }, []);
 
-  const openDocs = useCallback(
-    async (driverId: string) => {
-      try {
-        await openProviderDocs(driverId);
-      } catch {
-        setErrorKey("errors.openDocsFailed");
-      }
-    },
-    [setErrorKey],
-  );
+  const openDocs = useCallback(async (driverId: string) => {
+    try {
+      await openProviderDocs(driverId);
+    } catch {
+      appToast.errorKey("errors.openDocsFailed");
+    }
+  }, []);
 
   return {
     instances,

@@ -39,10 +39,10 @@ import { useWorkspaceFilePreviewStore } from "@/features/workspace-pane/file-pre
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
 import {
+  appToast,
   type NoticeErrorKey,
   useDraftStore,
   useNavigationStore,
-  useNoticeStore,
   useSettingsStore,
 } from "@/state";
 import { requestFolderTrustConfirmation } from "./folderTrustStore";
@@ -96,7 +96,7 @@ async function runWorkspaceCommand<T>(
   try {
     return await task();
   } catch (error) {
-    useNoticeStore.getState().setErrorFromUnknown(error, fallbackErrorKey);
+    appToast.errorFromUnknown(error, fallbackErrorKey);
     return null;
   } finally {
     store.endCommand();
@@ -196,9 +196,7 @@ export async function openWorkspaceWithPicker(
       useNavigationStore.getState().startNewTask(registered.id);
       return registered;
     } catch (error) {
-      useNoticeStore
-        .getState()
-        .setErrorFromUnknown(error, "errors.registerWorkspaceFailed");
+      appToast.errorFromUnknown(error, "errors.registerWorkspaceFailed");
       return null;
     }
   });

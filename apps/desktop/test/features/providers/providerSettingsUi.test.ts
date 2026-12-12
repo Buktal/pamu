@@ -58,7 +58,7 @@ import { ProviderStatusInstallSection } from "@/features/providers/status/Provid
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
-import { useNoticeStore, useSettingsStore } from "@/state";
+import { getToastSnapshot, useSettingsStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import {
   createCommandFailure,
@@ -445,7 +445,7 @@ describe("Multi-Instance CRUD, Enable/Disable, Delete Confirmation & 64-Instance
     expect(
       Object.keys(useSettingsStore.getState().settings.providerInstances),
     ).toHaveLength(MAX_PROVIDER_INSTANCES);
-    expect(useNoticeStore.getState().errorMessage).toContain("64");
+    expect(getToastSnapshot().latestError).toContain("64");
 
     // Dialog body renders explicit limit warning and disables submit button at 64 instances
     const dialogHtml = renderToStaticMarkup(

@@ -44,7 +44,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useWorkspacesQuery } from "@/features/workspaces";
 import { cn } from "@/lib/utils";
-import { useNavigationStore, useNoticeStore, useSettingsStore } from "@/state";
+import { appToast, useNavigationStore, useSettingsStore } from "@/state";
 import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
 import { useWorkspaceExtensions } from "./useWorkspaceExtensions";
 
@@ -65,9 +65,7 @@ export async function openWorkspaceExtensionFile(
   try {
     await openWorkspacePath(params);
   } catch (error) {
-    useNoticeStore
-      .getState()
-      .setErrorFromUnknown(error, "errors.openDocsFailed");
+    appToast.errorFromUnknown(error, "errors.openDocsFailed");
   }
 }
 

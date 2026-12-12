@@ -23,12 +23,11 @@ import {
   THREADS_QUERY_KEY,
 } from "@/features/workspaces";
 import { useManagedWorktreesDialogStore } from "@/features/worktrees/manage";
-import { applyLanguagePreference, extractErrorMessage } from "@/i18n";
+import { applyLanguagePreference } from "@/i18n";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
   registerModalPredicate,
-  registerNoticeErrorFormatter,
   subscribeSettingsThemeSync,
   useDialogStore,
   useLayoutStore,
@@ -208,8 +207,6 @@ export function useShellRuntime(params: {
 
     const stopThemeSync = subscribeSettingsThemeSync();
     const stopLanguageSync = subscribeSettingsLanguageSync();
-    const stopErrorFormatter =
-      registerNoticeErrorFormatter(extractErrorMessage);
     const stopMenu = subscribeHostMenuActions();
     const stopModalPredicates = registerShellModalPredicates();
     const stopShortcuts = registerGlobalShellShortcuts({
@@ -226,7 +223,6 @@ export function useShellRuntime(params: {
       for (const dispose of asyncDisposers) dispose();
       stopThemeSync();
       stopLanguageSync();
-      stopErrorFormatter();
       stopMenu();
       stopModalPredicates();
       stopShortcuts();

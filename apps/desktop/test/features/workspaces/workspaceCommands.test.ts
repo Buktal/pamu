@@ -24,9 +24,9 @@ import {
   WORKSPACES_QUERY_KEY,
 } from "@/features/workspaces/workspaceCommands";
 import {
+  getToastSnapshot,
   useDraftStore,
   useNavigationStore,
-  useNoticeStore,
   useSettingsStore,
 } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
@@ -224,7 +224,7 @@ describe("workspaceCommands", () => {
     expect(useNavigationStore.getState().activeView).toBe("home");
   });
 
-  test("reports command failures through noticeStore without leaking uncaught exceptions", async () => {
+  test("reports command failures through appToast without leaking uncaught exceptions", async () => {
     const queryClient = new QueryClient();
     installTestTransports({
       agent: {
@@ -237,7 +237,7 @@ describe("workspaceCommands", () => {
     const restored = await restoreWorkspaceThread("t-fail", { queryClient });
     expect(restored).toBeNull();
     expect(useWorkspaceCommandStore.getState().pendingCount).toBe(0);
-    expect(useNoticeStore.getState().errorMessage).toContain("PMU-9999");
+    expect(getToastSnapshot().latestError).toContain("PMU-9999");
   });
 
   test("opens, removes, and reconciles workspaces cleanly", async () => {

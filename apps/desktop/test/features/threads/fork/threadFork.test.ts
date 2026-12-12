@@ -33,8 +33,9 @@ import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { THREADS_QUERY_KEY } from "@/features/workspaces";
 import i18n from "@/i18n";
 import {
+  appToast,
+  getToastSnapshot,
   useNavigationStore,
-  useNoticeStore,
   useThreadNavigationStore,
 } from "@/state";
 
@@ -143,7 +144,7 @@ async function renderInLocale(
 
 afterEach(async () => {
   useNavigationStore.getState().reset();
-  useNoticeStore.getState().reset();
+  appToast.dismissAll();
   useThreadNavigationStore.getState().reset();
   await i18n.changeLanguage("zh-CN");
 });
@@ -373,7 +374,7 @@ describe("executeForkThread command seam", () => {
     expect(nav.activeWorkspaceId).toBe("ws-1");
   });
 
-  test("surfaces failure in noticeStore without mutating active thread selection", async () => {
+  test("surfaces failure via appToast without mutating active thread selection", async () => {
     const queryClient = new QueryClient();
     useNavigationStore.getState().selectThread("th-parent", "ws-1");
 
@@ -392,9 +393,7 @@ describe("executeForkThread command seam", () => {
 
     expect(result).toBeNull();
     expect(useNavigationStore.getState().activeThreadId).toBe("th-parent");
-    expect(useNoticeStore.getState().errorMessage).toContain(
-      "fork failed on backend",
-    );
+    expect(getToastSnapshot().latestError).toContain("fork failed on backend");
   });
 });
 

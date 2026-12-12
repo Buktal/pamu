@@ -11,7 +11,7 @@ import {
   subscribeExitSettling,
 } from "@/agent/shell";
 import { extractErrorMessage } from "@/i18n";
-import { useNoticeStore } from "@/state";
+import { appToast } from "@/state";
 
 export const MAX_DISMISSED_RECOVERY_IDS = 200;
 
@@ -51,7 +51,8 @@ export const useLifecycleStore = create<LifecycleState>((set, get) => ({
     try {
       set({ reconciledTurns: await getStartupRecovery() });
     } catch (error) {
-      useNoticeStore.getState().setErrorMessage(extractErrorMessage(error));
+      const message = extractErrorMessage(error);
+      if (message) appToast.error(message);
     }
   },
   subscribe: async () => {
@@ -91,7 +92,8 @@ export const useLifecycleStore = create<LifecycleState>((set, get) => ({
       await (overrides?.cancelHostExitFn ?? cancelAppExit)();
       set({ exitPrompt: null });
     } catch (error) {
-      useNoticeStore.getState().setErrorMessage(extractErrorMessage(error));
+      const message = extractErrorMessage(error);
+      if (message) appToast.error(message);
     }
   },
   confirmExit: async (overrides) => {
@@ -101,7 +103,8 @@ export const useLifecycleStore = create<LifecycleState>((set, get) => ({
       await (overrides?.confirmHostExitFn ?? confirmAppExit)();
     } catch (error) {
       get().clearExitSettling();
-      useNoticeStore.getState().setErrorMessage(extractErrorMessage(error));
+      const message = extractErrorMessage(error);
+      if (message) appToast.error(message);
     }
   },
   dismissRecoveryTurn: (turnId) =>

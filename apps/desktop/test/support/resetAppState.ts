@@ -1,6 +1,6 @@
 /**
  * Test-only seam resetting module-global application stores (`useSettingsStore`,
- * `useNavigationStore`, `useNoticeStore`, `useDialogStore`, `useDraftStore`, `useThreadNavigationStore`).
+ * `useNavigationStore`, `appToast`, `useDialogStore`, `useDraftStore`, `useThreadNavigationStore`).
  * Imported exclusively by `*.test.ts` suites and never by production code.
  */
 import {
@@ -10,13 +10,14 @@ import {
 import { useExtensionUnreadStore } from "@/features/extensions";
 import { useFolderTrustStore } from "@/features/workspaces/folderTrustStore";
 import {
+  appToast,
   DEFAULT_SIDE_PANE_SIZE,
   INITIAL_HOST_INFO,
+  unmountToastHost,
   useDialogStore,
   useDraftStore,
   useLayoutStore,
   useNavigationStore,
-  useNoticeStore,
   useSettingsStore,
   useThreadNavigationStore,
 } from "@/state";
@@ -40,7 +41,8 @@ export function resetAppStateForTests(): void {
     sidePaneTab: "files",
     sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
   });
-  useNoticeStore.getState().reset();
+  unmountToastHost();
+  appToast.dismissAll();
   useDialogStore.getState().reset();
   useDraftStore.getState().reset();
   useThreadNavigationStore.getState().reset();

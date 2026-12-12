@@ -12,7 +12,7 @@ import {
   type OpenPullRequestDialogDetail,
   useWorkspaceGitStore,
 } from "@/features/git";
-import { useLayoutStore, useNavigationStore, useNoticeStore } from "@/state";
+import { appToast, useLayoutStore, useNavigationStore } from "@/state";
 import { GitPullRequestDialog } from "./GitPullRequestDialog";
 import {
   getExecutionRootPullRequestSlice,
@@ -154,9 +154,7 @@ export function PullRequestHost() {
           result.outcome === "opened_existing"
             ? "pullRequests.openExistingNotice"
             : "pullRequests.createSuccessNotice";
-        useNoticeStore
-          .getState()
-          .setNoticeMessage(t(key, { number: result.pullRequest.number }));
+        appToast.success(t(key, { number: result.pullRequest.number }));
       },
     });
     return () => {

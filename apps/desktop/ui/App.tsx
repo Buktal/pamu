@@ -8,6 +8,7 @@ import "./App.css";
 import type { Thread, Workspace } from "@pamu/contracts";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { AppToaster } from "@/components/AppToaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { GitBranchSwitcher } from "@/features/git";
 import { SettingsSidebar } from "@/features/settings";
@@ -15,7 +16,6 @@ import {
   HomeView,
   ShellDialogsHost,
   ShellHorizontalCanvas,
-  ShellNoticeBanners,
   ShellWorkspaceBody,
   Sidebar,
   TitleBar,
@@ -145,7 +145,6 @@ function App() {
         onToggleTerminal={stage.handleToggleTerminal}
         hideWindowControls={stage.showRightSidePane}
       />
-      <ShellNoticeBanners />
       <ShellWorkspaceBody
         activeView={stage.activeView}
         initialProbing={stage.initialProbing}
@@ -159,31 +158,37 @@ function App() {
   );
 
   return (
-    <TooltipProvider delay={300}>
-      <div className="flex h-screen w-screen overflow-hidden bg-sidebar text-foreground">
-        {stage.sidebarOpen &&
-          (stage.activeView === "settings" ? <SettingsSidebar /> : <Sidebar />)}
+    <AppToaster>
+      <TooltipProvider delay={300}>
+        <div className="flex h-screen w-screen overflow-hidden bg-sidebar text-foreground">
+          {stage.sidebarOpen &&
+            (stage.activeView === "settings" ? (
+              <SettingsSidebar />
+            ) : (
+              <Sidebar />
+            ))}
 
-        <div
-          className={cn(
-            "flex min-h-0 min-w-0 flex-1 p-1.5",
-            stage.sidebarOpen && "pl-0",
-          )}
-        >
-          <ShellHorizontalCanvas
-            showRightSidePane={stage.showRightSidePane}
-            activeExecutionRoot={stage.activeExecutionRoot}
-            gitStatusByPath={stage.gitStatusByPath}
-            mainSheet={mainWorkspaceSheet}
+          <div
+            className={cn(
+              "flex min-h-0 min-w-0 flex-1 p-1.5",
+              stage.sidebarOpen && "pl-0",
+            )}
+          >
+            <ShellHorizontalCanvas
+              showRightSidePane={stage.showRightSidePane}
+              activeExecutionRoot={stage.activeExecutionRoot}
+              gitStatusByPath={stage.gitStatusByPath}
+              mainSheet={mainWorkspaceSheet}
+            />
+          </div>
+
+          <ShellDialogsHost
+            pendingBannerDelete={pendingBannerDelete}
+            onCloseBannerDelete={() => setPendingBannerDelete(null)}
           />
         </div>
-
-        <ShellDialogsHost
-          pendingBannerDelete={pendingBannerDelete}
-          onCloseBannerDelete={() => setPendingBannerDelete(null)}
-        />
-      </div>
-    </TooltipProvider>
+      </TooltipProvider>
+    </AppToaster>
   );
 }
 

@@ -14,7 +14,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { forkThread } from "@/agent/client";
 import { THREADS_QUERY_KEY, WORKSPACES_QUERY_KEY } from "@/features/workspaces";
 import { appQueryClient } from "@/lib/queryClient";
-import { useNavigationStore, useNoticeStore } from "@/state";
+import { appToast, useNavigationStore } from "@/state";
 
 export interface ExecuteForkThreadParams {
   sourceThreadId: string;
@@ -75,9 +75,7 @@ export async function executeForkThread(
 
     return result;
   } catch (error) {
-    useNoticeStore
-      .getState()
-      .setErrorFromUnknown(error, "errors.forkThreadFailed");
+    appToast.errorFromUnknown(error, "errors.forkThreadFailed");
     return null;
   }
 }

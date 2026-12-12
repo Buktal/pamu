@@ -22,7 +22,7 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { gitWorkflowStore } from "@/features/git";
-import { useLayoutStore, useNoticeStore } from "@/state";
+import { appToast, useLayoutStore } from "@/state";
 import {
   GitPullRequestBranchGuards,
   GitPullRequestCreateForm,
@@ -323,9 +323,7 @@ export function GitPullRequestDialog() {
   // Opens an external PR or compare URL through the validated host opener.
   const handleOpenInBrowser = (url: string) => {
     void openExternalUrl(url).catch(() => {
-      useNoticeStore
-        .getState()
-        .setErrorMessage(t("pullRequests.openExternalUrlFailed"));
+      appToast.error(t("pullRequests.openExternalUrlFailed"));
     });
   };
 

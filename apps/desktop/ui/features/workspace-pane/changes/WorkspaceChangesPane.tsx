@@ -25,7 +25,7 @@ import {
   usePullRequestStore,
 } from "@/features/pull-requests";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { useLayoutStore, useNoticeStore } from "@/state";
+import { appToast, useLayoutStore } from "@/state";
 import { fileTreeRevealStore } from "../file-tree/fileTreeRevealStore";
 
 import { useWideSplitPane } from "../useWideSplitPane";
@@ -51,8 +51,6 @@ export function WorkspaceChangesPane({
   executionRoot,
 }: WorkspaceChangesPaneProps) {
   const { t } = useTranslation();
-  const setNoticeMessage = useNoticeStore((state) => state.setNoticeMessage);
-  const setErrorMessage = useNoticeStore((state) => state.setErrorMessage);
 
   const status = useWorkspaceGitStore((state) => state.status);
   const loading = useWorkspaceGitStore((state) => state.loading);
@@ -83,8 +81,8 @@ export function WorkspaceChangesPane({
   const { containerRef, isWideLayout } = useWideSplitPane();
   const pathActions = useWorkspacePathActions({
     executionRoot,
-    onNotice: setNoticeMessage,
-    onError: setErrorMessage,
+    onNotice: appToast.info,
+    onError: appToast.error,
   });
 
   const unstagedEntries = status?.unstaged ?? [];

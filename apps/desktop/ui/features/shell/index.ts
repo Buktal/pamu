@@ -34,7 +34,6 @@ export {
 } from "./sidebar";
 export {
   AboutDialog,
-  ShellNoticeBanners,
   TitleBar,
   type TitleBarThreadChrome,
   VersionCopyButton,

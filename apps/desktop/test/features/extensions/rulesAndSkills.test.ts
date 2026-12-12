@@ -22,7 +22,7 @@ import {
 } from "@/features/extensions";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import i18n from "@/i18n";
-import { useLayoutStore, useNavigationStore, useNoticeStore } from "@/state";
+import { getToastSnapshot, useLayoutStore, useNavigationStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import {
   createCommandFailure,
@@ -275,7 +275,7 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
       workspaceId: "ws-1",
       relativePath: "AGENTS.md",
     });
-    expect(useNoticeStore.getState().errorMessage).toBe(
+    expect(getToastSnapshot().latestError).toBe(
       "Cannot open workspace file\nERR-OPEN",
     );
   });

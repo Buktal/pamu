@@ -36,10 +36,11 @@ import {
 import { AboutDialogBody } from "@/features/shell/titlebar/AboutDialog";
 import i18n from "@/i18n";
 import {
+  appToast,
+  getToastSnapshot,
   type SettingsSection,
   useDialogStore,
   useNavigationStore,
-  useNoticeStore,
   useSettingsStore,
 } from "@/state";
 import {
@@ -131,7 +132,7 @@ afterEach(() => {
   useSettingsStore.setState({ settings: DEFAULT_DESKTOP_SETTINGS });
   useNavigationStore.setState({ settingsSection: "general" });
   useDialogStore.setState({ aboutOpen: false, diagnosticBundleOpen: false });
-  useNoticeStore.getState().reset();
+  appToast.dismissAll();
 });
 
 describe("settingsStore.setAutoCheckUpdates optimistic update and rollback", () => {
@@ -177,9 +178,7 @@ describe("settingsStore.setAutoCheckUpdates optimistic update and rollback", () 
     expect(sawOptimisticValue).toBe(true);
     expect(failedOn).toBe(false);
     expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
-    expect(useNoticeStore.getState().errorKey).toBe(
-      "errors.saveSettingsFailed",
-    );
+    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
   });
 });
 

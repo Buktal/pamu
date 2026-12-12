@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { THREADS_QUERY_KEY, WORKSPACES_QUERY_KEY } from "@/features/workspaces";
-import { useNoticeStore } from "@/state";
+import { appToast } from "@/state";
 import { useWorkspaceGitStore } from "../workspaceGitStore";
 import { GitBranchSwitchAssistDialog } from "./GitBranchSwitchAssistDialog";
 import { GitCommitDialog } from "./GitCommitDialog";
@@ -43,7 +43,7 @@ export function GitWorkflowHost() {
     gitWorkflowStore.getState().setCallbacks({
       onSuccessNotice: (key, params) => {
         const message = params ? t(key, params) : t(key);
-        useNoticeStore.getState().setNoticeMessage(message);
+        appToast.success(message);
       },
       onErrorFeedback: (key, detail, params) => {
         const message = key
@@ -51,7 +51,7 @@ export function GitWorkflowHost() {
             ? t(key, params)
             : t(key)
           : (detail ?? t("git.errorBranchMutationGeneric"));
-        useNoticeStore.getState().setErrorMessage(message);
+        appToast.error(message);
       },
       onMutationSettled: () => {
         void queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
