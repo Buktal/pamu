@@ -1,5 +1,5 @@
 /**
- * Unit tests for W5.6a high-frequency local Git actions (discard, stash push/pop,
+ * Unit tests for high-frequency local Git actions (discard, stash push/pop,
  * fetch, and fast-forward pull) on `createWorkspaceGitStore`.
  */
 
@@ -48,7 +48,7 @@ function makeSnapshot(
   };
 }
 
-describe("W5.6a local Git discard/stash/fetch/pull store actions", () => {
+describe("local Git discard/stash/fetch/pull store actions", () => {
   test("executes discard, stash push/pop, fetch, and pull and updates store snapshot", async () => {
     const calls: string[] = [];
     const transport: WorkspaceGitTransport = {

@@ -1,6 +1,6 @@
 /**
- * Pure bounded follow-up queue, empty-composer prompt history recall stepper,
- * and assistant turn Markdown extraction helpers for W5.3 thread daily-driver workflows.
+ * Bounded per-thread follow-up queue, empty-composer prompt history recall stepper,
+ * and assistant turn Markdown extraction helpers for thread daily-driver workflows.
  */
 
 import type { Turn } from "@pamu/contracts";
@@ -18,9 +18,34 @@ import type { ComposerEditorHandle } from "../composer-editor/ComposerEditor";
 /** Maximum queued follow-up messages buffered per thread while a turn is streaming. */
 export const MAX_QUEUED_FOLLOWUPS = 16;
 
+/** Maximum distinct threads retaining non-empty follow-up queues simultaneously in memory. */
+export const MAX_QUEUED_THREADS = 64;
+
 export interface QueuedFollowupItem {
   id: string;
   text: string;
+}
+
+// Updates one thread's follow-up queue, pruning empty entries and enforcing `MAX_QUEUED_THREADS` FIFO eviction.
+export function setThreadFollowupQueue(
+  current: Readonly<Record<string, QueuedFollowupItem[]>>,
+  threadId: string,
+  nextQueue: QueuedFollowupItem[],
+  maxThreads: number = MAX_QUEUED_THREADS,
+): Record<string, QueuedFollowupItem[]> {
+  const next: Record<string, QueuedFollowupItem[]> = { ...current };
+  delete next[threadId];
+  if (nextQueue.length > 0) {
+    next[threadId] = nextQueue;
+  }
+  const keys = Object.keys(next);
+  while (keys.length > maxThreads) {
+    const oldest = keys.shift();
+    if (oldest !== undefined) {
+      delete next[oldest];
+    }
+  }
+  return next;
 }
 
 let nextQueueItemSeq = 1;
@@ -152,7 +177,9 @@ export function useThreadDailyDriver(params: {
       const current = prev[threadId] ?? [];
       const result = enqueueFollowup(current, raw);
       added = result.added;
-      return result.added ? { ...prev, [threadId]: result.queue } : prev;
+      return result.added
+        ? setThreadFollowupQueue(prev, threadId, result.queue)
+        : prev;
     });
     if (added) {
       setThreadDraft(threadId, "", null);
@@ -165,7 +192,11 @@ export function useThreadDailyDriver(params: {
       setQueuedByThread((prev) => {
         const current = prev[threadId];
         if (!current) return prev;
-        return { ...prev, [threadId]: removeQueuedFollowup(current, id) };
+        return setThreadFollowupQueue(
+          prev,
+          threadId,
+          removeQueuedFollowup(current, id),
+        );
       });
     },
     [threadId],
@@ -196,7 +227,7 @@ export function useThreadDailyDriver(params: {
     if (lastTurn && lastTurn.status !== "completed") return;
     const { next, queue } = dequeueFollowup(queuedFollowups);
     if (!next) return;
-    setQueuedByThread((prev) => ({ ...prev, [threadId]: queue }));
+    setQueuedByThread((prev) => setThreadFollowupQueue(prev, threadId, queue));
     void onSendDirectPrompt(next.text);
   }, [
     activeTurnRunning,

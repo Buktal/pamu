@@ -1,5 +1,5 @@
 /**
- * Unit tests for W5.2b sidebar thread live status dots (running / pending-approval / unread-complete),
+ * Unit tests for sidebar thread live status dots (running / pending-approval / unread-complete),
  * bounded unread tracking, and status transitions.
  */
 
@@ -106,7 +106,7 @@ function makeSnapshot(
   };
 }
 
-describe("W5.2b sidebar thread activity store & status dots", () => {
+describe("sidebar thread activity store & status dots", () => {
   beforeEach(() => {
     useThreadActivityStore.getState().reset();
   });

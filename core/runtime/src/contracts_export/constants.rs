@@ -48,6 +48,7 @@ use crate::{
         WORKSPACE_DIRS_CHANGED_EVENT, WORKTREE_CREATION_PROGRESS_EVENT,
     },
     model::MAX_PROVIDER_INSTANCES,
+    storage::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS},
 };
 
 /// Formats one numeric TypeScript `export const` declaration.
@@ -110,6 +111,8 @@ fn push_core_number_consts(out: &mut String) {
                 "OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES",
                 OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES as u128,
             ),
+            ("COMPOSER_DRAFT_MAX_BYTES", COMPOSER_DRAFT_MAX_BYTES as u128),
+            ("MAX_COMPOSER_DRAFTS", MAX_COMPOSER_DRAFTS as u128),
             (
                 "MAX_STAGING_CONCURRENCY_PER_SCOPE",
                 MAX_STAGING_CONCURRENCY_PER_SCOPE as u128,

@@ -1,7 +1,7 @@
 /**
- * Unit tests for W5.3b composer & conversation daily-driver loop:
+ * Unit tests for composer and conversation daily-driver workflows:
  * Copy Markdown buttons, Edit-and-resend action, ↑/↓ prompt history recall,
- * and bounded 16-item streaming follow-up queue UI/dispatch helpers.
+ * bounded follow-up queue (per-thread and thread-key bounds), and SQLite draft re-hydration.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -14,7 +14,10 @@ import {
   enqueueFollowup,
   extractAssistantTurnMarkdown,
   MAX_QUEUED_FOLLOWUPS,
+  MAX_QUEUED_THREADS,
+  type QueuedFollowupItem,
   removeQueuedFollowup,
+  setThreadFollowupQueue,
   stepPromptHistory,
 } from "@/features/threads/submission";
 import {
@@ -22,6 +25,9 @@ import {
   UserMessageRow,
 } from "@/features/threads/turn/TurnMessageRows";
 import i18n from "@/i18n";
+import { MAX_THREAD_DRAFTS, useDraftStore } from "@/state";
+import { installFakeTauriBridge } from "./support/fakeTauriBridge";
+import { installTestTransports } from "./support/transportHarness";
 
 function makeTurn(
   id: string,
@@ -57,7 +63,7 @@ function makeTurn(
   };
 }
 
-describe("W5.3b daily-driver conversation & composer loop", () => {
+describe("daily-driver conversation & composer loop", () => {
   test("steps ↑/↓ through chronological prompt history and resets at bottom", () => {
     const history = buildThreadPromptHistory([
       makeTurn("1", "First prompt", ["Reply 1"]),
@@ -144,5 +150,81 @@ describe("W5.3b daily-driver conversation & composer loop", () => {
       </I18nextProvider>,
     );
     expect(assistantHtml).toContain("copy-assistant-markdown-button");
+  });
+
+  test("bounds followup queue map at MAX_QUEUED_THREADS and removes empty thread entries", () => {
+    let map: Record<string, QueuedFollowupItem[]> = {};
+    for (let i = 0; i < MAX_QUEUED_THREADS + 2; i += 1) {
+      map = setThreadFollowupQueue(map, `thread-${i}`, [
+        { id: `f-${i}`, text: `msg ${i}` },
+      ]);
+    }
+    expect(Object.keys(map).length).toBe(MAX_QUEUED_THREADS);
+    expect(map["thread-0"]).toBeUndefined();
+    expect(map["thread-1"]).toBeUndefined();
+    expect(map[`thread-${MAX_QUEUED_THREADS + 1}`]).toBeDefined();
+
+    // Clearing a thread's queue drops its key completely.
+    map = setThreadFollowupQueue(map, `thread-${MAX_QUEUED_THREADS + 1}`, []);
+    expect(map[`thread-${MAX_QUEUED_THREADS + 1}`]).toBeUndefined();
+    expect(Object.keys(map).length).toBe(MAX_QUEUED_THREADS - 1);
+  });
+
+  test("allows re-hydrating a draft from SQLite after 64-thread LRU eviction", async () => {
+    let getCalls = 0;
+    const fakeBridge = installFakeTauriBridge();
+    const restore = installTestTransports({
+      agent: {
+        getComposerDraft: async (threadId) => {
+          getCalls += 1;
+          return {
+            threadId,
+            text: `persisted-${threadId}`,
+            richDocJson: null,
+            referencesJson: null,
+            truncated: false,
+            updatedAt: 1_700_000_000_000,
+          };
+        },
+        upsertComposerDraft: async (input) => ({
+          threadId: input.threadId,
+          text: input.text,
+          richDocJson: input.richDocJson ?? null,
+          referencesJson: input.referencesJson ?? null,
+          truncated: false,
+          updatedAt: 1_700_000_000_000,
+        }),
+        deleteComposerDraft: async () => true,
+      },
+    });
+    try {
+      useDraftStore.getState().reset();
+      await useDraftStore.getState().hydrateThreadDraft("thread-evicted");
+      expect(useDraftStore.getState().threadDrafts["thread-evicted"]).toBe(
+        "persisted-thread-evicted",
+      );
+      expect(getCalls).toBe(1);
+
+      // Push MAX_THREAD_DRAFTS newer threads to evict `thread-evicted` from memory.
+      for (let i = 0; i < MAX_THREAD_DRAFTS; i += 1) {
+        useDraftStore
+          .getState()
+          .setThreadDraft(`thread-fill-${i}`, `draft ${i}`);
+      }
+      expect(
+        useDraftStore.getState().threadDrafts["thread-evicted"],
+      ).toBeUndefined();
+
+      // Reopening the evicted thread must re-hydrate from SQLite rather than staying stuck as hydrated.
+      await useDraftStore.getState().hydrateThreadDraft("thread-evicted");
+      expect(getCalls).toBe(2);
+      expect(useDraftStore.getState().threadDrafts["thread-evicted"]).toBe(
+        "persisted-thread-evicted",
+      );
+    } finally {
+      useDraftStore.getState().reset();
+      restore();
+      fakeBridge.restore();
+    }
   });
 });

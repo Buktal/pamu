@@ -1,5 +1,5 @@
 /**
- * Unit tests for W5.4c cross-file full-text Grep grouping and WorkspaceGrepPanel rendering.
+ * Unit tests for cross-file full-text Grep grouping and WorkspaceGrepPanel rendering.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -11,7 +11,7 @@ import {
 } from "@/features/workspace/file-tree/WorkspaceGrepPanel";
 import i18n from "@/i18n";
 
-describe("W5.4c cross-file workspace Grep panel", () => {
+describe("cross-file workspace Grep panel", () => {
   test("groups flat grep line matches by relative path in stable order", () => {
     const groups = groupGrepMatchesByFile([
       { relativePath: "src/a.ts", lineNumber: 3, lineText: "const foo = 1;" },

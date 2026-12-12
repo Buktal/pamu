@@ -1,11 +1,16 @@
 /**
- * Pure in-memory bounded composer draft storage and per-thread ephemeral send-error store
- * (ADR 0003: never written to localStorage or disk).
- * Enforces an explicit 64-thread LRU eviction cap and a 256 KiB UTF-8 per-draft byte limit
- * with Unicode-scalar-safe truncation so surrogate pairs and CJK characters are never corrupted.
+ * Bounded per-thread composer draft store synchronized with SQLite `composer_drafts`
+ * plus per-thread ephemeral send-error state.
+ * Enforces the Rust-exported 64-thread LRU eviction cap (`MAX_COMPOSER_DRAFTS`) and
+ * 256 KiB UTF-8 per-draft byte limit (`COMPOSER_DRAFT_MAX_BYTES`) with Unicode-scalar-safe
+ * truncation so surrogate pairs and CJK characters are never corrupted.
  */
 
-import type { WorkspaceReference } from "@pamu/contracts";
+import {
+  COMPOSER_DRAFT_MAX_BYTES,
+  MAX_COMPOSER_DRAFTS,
+  type WorkspaceReference,
+} from "@pamu/contracts";
 import { create } from "zustand";
 import {
   deleteComposerDraft,
@@ -26,6 +31,30 @@ const pendingDraftPersistTimers = new Map<
   ReturnType<typeof setTimeout>
 >();
 const hydratedDraftThreads = new Set<string>();
+
+// Marks `threadId` as hydrated while keeping `hydratedDraftThreads` bounded to `MAX_THREAD_DRAFTS`.
+function markDraftThreadHydrated(threadId: string): void {
+  hydratedDraftThreads.delete(threadId);
+  hydratedDraftThreads.add(threadId);
+  while (hydratedDraftThreads.size > MAX_THREAD_DRAFTS) {
+    const oldest = hydratedDraftThreads.values().next().value;
+    if (oldest === undefined) break;
+    hydratedDraftThreads.delete(oldest);
+  }
+}
+
+// Removes threads evicted by the in-memory draft LRU so reopening them can re-hydrate from SQLite.
+function pruneEvictedHydrationKeys(
+  previousOrder: readonly string[],
+  nextOrder: readonly string[],
+): void {
+  const retained = new Set(nextOrder);
+  for (const id of previousOrder) {
+    if (!retained.has(id)) {
+      hydratedDraftThreads.delete(id);
+    }
+  }
+}
 
 // Cancels any pending debounced SQLite draft write for `threadId`.
 function cancelPendingDraftPersist(threadId: string): void {
@@ -67,10 +96,10 @@ function scheduleDraftPersistence(
 export { utf8ByteLength };
 
 /** Maximum number of threads whose unsent composer drafts are retained simultaneously in memory. */
-export const MAX_THREAD_DRAFTS = 64;
+export const MAX_THREAD_DRAFTS = MAX_COMPOSER_DRAFTS;
 
-/** Maximum UTF-8 byte length allowed for one thread's in-memory composer draft (256 KiB). */
-export const MAX_THREAD_DRAFT_BYTES = 256 * 1024;
+/** Maximum UTF-8 byte length allowed for one thread's composer draft (256 KiB). */
+export const MAX_THREAD_DRAFT_BYTES = COMPOSER_DRAFT_MAX_BYTES;
 
 export interface ComposerRichDraft {
   editorStateJson: string;
@@ -282,7 +311,7 @@ export function clearDraftTruncatedNotice(
   };
 }
 
-// Zustand store owning pure in-memory per-thread composer drafts and bounded send errors.
+// Zustand store owning bounded per-thread composer drafts synced with SQLite and ephemeral send errors.
 export const useDraftStore = create<DraftStoreState>((set) => ({
   threadDrafts: {},
   threadRichDrafts: {},
@@ -296,7 +325,7 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
 
   // Updates in-memory bounded draft (64-thread LRU, 256 KiB cap) and debounces SQLite persistence.
   setThreadDraft: (threadId, draft, richDraft) => {
-    hydratedDraftThreads.add(threadId);
+    markDraftThreadHydrated(threadId);
     let persistedText = draft;
     let persistedRich: ComposerRichDraft | null | undefined = richDraft;
     set((state) => {
@@ -313,6 +342,7 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
         MAX_THREAD_DRAFT_BYTES,
         richDraft,
       );
+      pruneEvictedHydrationKeys(state.threadDraftOrder, next.order);
       persistedText = next.drafts[threadId] ?? "";
       persistedRich = next.richDrafts?.[threadId] ?? null;
       return {
@@ -328,7 +358,7 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
   // Hydrates one thread's persisted SQLite draft into memory once if no local edit exists yet.
   hydrateThreadDraft: async (threadId) => {
     if (!isDesktopHost() || hydratedDraftThreads.has(threadId)) return;
-    hydratedDraftThreads.add(threadId);
+    markDraftThreadHydrated(threadId);
     const current = useDraftStore.getState();
     if (
       threadId in current.threadDrafts ||
@@ -371,6 +401,7 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
         MAX_THREAD_DRAFT_BYTES,
         richDraft,
       );
+      pruneEvictedHydrationKeys(state.threadDraftOrder, next.order);
       return {
         threadDrafts: next.drafts,
         threadRichDrafts: next.richDrafts ?? {},

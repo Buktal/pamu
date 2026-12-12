@@ -1,5 +1,5 @@
 /**
- * Unit tests for W5.7b first-class API Key / Base URL / endpoint presets
+ * Unit tests for first-class API Key / Base URL / endpoint presets
  * mapped cleanly onto encrypted `EnvVarDraftRow` entries.
  */
 
@@ -18,7 +18,7 @@ import {
 } from "@/features/providers/config/providerPresets";
 import i18n from "@/i18n";
 
-describe("W5.7b first-class provider API Key, Base URL & presets", () => {
+describe("first-class provider API Key, Base URL & presets", () => {
   test("applies curated presets and updates/clears Base URL and sensitive API Key rows", () => {
     const claudeBinding = DRIVER_API_CREDENTIAL_BINDINGS.claude;
     expect(claudeBinding).toBeDefined();

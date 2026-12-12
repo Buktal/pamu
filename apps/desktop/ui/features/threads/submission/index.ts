@@ -8,8 +8,10 @@ export {
   enqueueFollowup,
   extractAssistantTurnMarkdown,
   MAX_QUEUED_FOLLOWUPS,
+  MAX_QUEUED_THREADS,
   type QueuedFollowupItem,
   removeQueuedFollowup,
+  setThreadFollowupQueue,
   stepPromptHistory,
   useThreadDailyDriver,
 } from "./followupQueue";

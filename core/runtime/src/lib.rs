@@ -127,6 +127,7 @@ pub use storage::{
     export_database_snapshot_from_path, prepare_database_restore, prune_backups,
     quarantine_database_files, sweep_orphan_backup_temps, validate_restore_snapshot,
 };
+pub use storage::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
 pub use support::fs_atomic;
 pub use support::time::{format_utc_compact_timestamp, format_utc_iso8601_timestamp};
 pub use terminal::{

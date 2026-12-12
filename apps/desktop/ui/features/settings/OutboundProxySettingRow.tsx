@@ -1,6 +1,7 @@
 /**
  * Renders the Global Outbound Proxy setting row inside Settings -> General.
  * Supports system proxy, direct (no proxy), and custom HTTP/HTTPS/SOCKS5 proxy URL + NO_PROXY list.
+ * Mirrors Rust proxy URL validation rules defined in `core/adapters/support/src/http.rs`.
  */
 
 import type { OutboundProxyMode } from "@pamu/contracts";

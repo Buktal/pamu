@@ -41,7 +41,6 @@ pub use self::backup::{
 };
 #[allow(dead_code, unused_imports)]
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
-#[cfg(test)]
 pub use self::drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
 pub(crate) use self::handle::StoreHandle;
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};

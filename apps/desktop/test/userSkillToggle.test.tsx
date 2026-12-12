@@ -1,5 +1,5 @@
 /**
- * Unit tests for W5.7a per-skill disable (`disabledUserSkills`) filtering,
+ * Unit tests for per-skill disable (`disabledUserSkills`) filtering,
  * toggle helpers, and `RulesAndSkillsSectionBody` rendering.
  */
 
@@ -41,7 +41,7 @@ const WORKSPACE_SKILL: SkillEntry = {
   shadowedByWorkspace: false,
 };
 
-describe("W5.7a user skill disable toggle & external editor open", () => {
+describe("user skill disable toggle & external editor open", () => {
   test("toggles disabled user skill names in sorted deduplicated order", () => {
     const added = toggleDisabledUserSkillList(["beta"], "alpha");
     expect(added).toEqual(["alpha", "beta"]);

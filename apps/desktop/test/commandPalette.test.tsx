@@ -1,5 +1,5 @@
 /**
- * Unit tests for the W5.5 unified Mod+K Command Palette model, multi-token filtering,
+ * Unit tests for the unified Mod+K Command Palette model, multi-token filtering,
  * command-only prefix (`>`), unified row ordering, and row rendering.
  */
 
@@ -74,7 +74,7 @@ const SAMPLE_WORKSPACES: Workspace[] = [
   },
 ];
 
-describe("W5.5 unified Mod+K Command Palette", () => {
+describe("unified Mod+K Command Palette", () => {
   test("parses leading '>' into command-only mode and trims query text", () => {
     expect(parsePaletteQuery("  > zoom in  ")).toEqual({
       commandOnly: true,

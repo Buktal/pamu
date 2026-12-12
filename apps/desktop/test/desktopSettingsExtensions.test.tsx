@@ -1,5 +1,5 @@
 /**
- * Unit tests for W5.1 desktop P0 settings extensions:
+ * Unit tests for desktop settings extensions:
  * outbound proxy URL validation, UI zoom shortcut matching & terminal bubbling,
  * optimistic settings patching, and Settings SSR smoke rendering.
  */
@@ -36,7 +36,7 @@ function makeKeyEvent(init: {
   } as KeyboardEvent;
 }
 
-describe("W5.1 desktop P0 settings extensions", () => {
+describe("desktop settings extensions", () => {
   test("validates custom outbound proxy URL schemes and rejects invalid inputs", () => {
     expect(isValidCustomProxyUrl("http://127.0.0.1:7890")).toBe(true);
     expect(isValidCustomProxyUrl("https://proxy.example.com:8443")).toBe(true);
