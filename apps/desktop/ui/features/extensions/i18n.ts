@@ -32,6 +32,7 @@ export const extensionsLocale = defineLocaleBundle({
       openInExternalApp: "在外部编辑器中打开原文件",
       skillDisabledBadge: "已禁用",
       toggleUserSkillLabel: "启用或禁用用户全局技能 {{name}}",
+      toggleWorkspaceSkillLabel: "启用或禁用工作区技能 {{name}}",
       scopeBadge: {
         user_global: "用户全局",
         repo_root: "仓库根",
@@ -280,6 +281,7 @@ export const extensionsLocale = defineLocaleBundle({
       openInExternalApp: "Open original file in external editor",
       skillDisabledBadge: "Disabled",
       toggleUserSkillLabel: "Enable or disable user-global skill {{name}}",
+      toggleWorkspaceSkillLabel: "Enable or disable workspace skill {{name}}",
       scopeBadge: {
         user_global: "User Global",
         repo_root: "Repo Root",

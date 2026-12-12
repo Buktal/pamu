@@ -190,7 +190,7 @@ impl State {
                 && let Ok(thread_record) =
                     self.store.with_reader_sync(|store| store.thread(thread_id))
             {
-                inner.record_instance_quota_windows(&thread_record.instance_id, windows);
+                inner.record_instance_quota_windows(&thread_record.instance_id, windows, false);
             }
             return Ok(());
         }

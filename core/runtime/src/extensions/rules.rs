@@ -167,6 +167,16 @@ pub fn discover_project_rules(
     out
 }
 
+/// Canonical home-relative paths of allowlisted user-global project rule files.
+pub const USER_GLOBAL_RULE_RELATIVE_PATHS: &[&str] = &[
+    ".claude/CLAUDE.md",
+    ".codex/AGENTS.md",
+    ".codex/AGENTS.override.md",
+    ".config/opencode/AGENTS.md",
+    ".pi/agent/AGENTS.md",
+    ".gemini/GEMINI.md",
+];
+
 /// Scans standard user-global rule files under `home_dir`.
 fn scan_user_global_rules(
     home_dir: &Path,
@@ -174,18 +184,18 @@ fn scan_user_global_rules(
     out: &mut DiscoveredProjectRules,
     seen_paths: &mut HashSet<PathBuf>,
 ) {
-    let global_candidates: [(&[&str], &[&str]); 6] = [
-        (&[".claude", "CLAUDE.md"], &["claude"]),
-        (&[".codex", "AGENTS.md"], &["codex"]),
-        (&[".codex", "AGENTS.override.md"], &["codex"]),
-        (&[".config", "opencode", "AGENTS.md"], &["opencode"]),
-        (&[".pi", "agent", "AGENTS.md"], &["pi"]),
-        (&[".gemini", "GEMINI.md"], &["antigravity", "acp"]),
+    let global_candidates: [(&str, &[&str]); 6] = [
+        (USER_GLOBAL_RULE_RELATIVE_PATHS[0], &["claude"]),
+        (USER_GLOBAL_RULE_RELATIVE_PATHS[1], &["codex"]),
+        (USER_GLOBAL_RULE_RELATIVE_PATHS[2], &["codex"]),
+        (USER_GLOBAL_RULE_RELATIVE_PATHS[3], &["opencode"]),
+        (USER_GLOBAL_RULE_RELATIVE_PATHS[4], &["pi"]),
+        (USER_GLOBAL_RULE_RELATIVE_PATHS[5], &["antigravity", "acp"]),
     ];
 
-    for (segments, recognized_by) in global_candidates {
+    for (rel_path, recognized_by) in global_candidates {
         let mut path = home_dir.to_path_buf();
-        for seg in segments {
+        for seg in rel_path.split('/') {
             path.push(seg);
         }
         if !path_entry_exists(&path) {
@@ -195,11 +205,11 @@ fn scan_user_global_rules(
         if !seen_paths.insert(canonical) {
             continue;
         }
-        let display_path = format!("~/{}", segments.join("/"));
-        let title = segments.last().copied().unwrap_or("RULE.md").to_string();
+        let display_path = format!("~/{rel_path}");
+        let title = rel_path.rsplit('/').next().unwrap_or("RULE.md").to_string();
         let entry = read_rule_entry(
             &path,
-            format!("user:{}", segments.join("/")),
+            format!("user:{rel_path}"),
             title,
             ProjectRuleScope::UserGlobal,
             recognized_by,

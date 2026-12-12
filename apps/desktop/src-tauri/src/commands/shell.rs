@@ -325,25 +325,8 @@ fn resolve_external_editor(preferred: Option<&str>) -> Option<std::path::PathBuf
     None
 }
 
-const ALLOWLISTED_USER_RULE_FILES: &[&str] = &[
-    ".claude/CLAUDE.md",
-    ".codex/AGENTS.md",
-    ".codex/AGENTS.override.md",
-    ".config/opencode/AGENTS.md",
-    ".pi/agent/AGENTS.md",
-    ".gemini/GEMINI.md",
-];
-
-const ALLOWLISTED_USER_SKILL_ROOTS: &[&str] = &[
-    ".agents/skills",
-    ".claude/skills",
-    ".codex/skills",
-    ".gemini/skills",
-    ".config/opencode/skills",
-    ".pi/agent/skills",
-];
-
-/// Validates and canonicalizes a `~/...` user-global rule or skill file strictly within allowlisted roots.
+/// Validates and canonicalizes a `~/...` user-global rule or `SKILL.md` file strictly within
+/// the allowlisted roots exported by `pamu_agent_runtime::extensions`, rejecting symlinks and escapes.
 pub(super) fn resolve_allowlisted_user_extension_path(
     home_dir: &std::path::Path,
     display_path: &str,
@@ -362,27 +345,47 @@ pub(super) fn resolve_allowlisted_user_extension_path(
         return Err("无效的用户全局扩展文件路径");
     }
 
-    let allowed_root = if ALLOWLISTED_USER_RULE_FILES.contains(&rel) {
+    let expected_file_name = std::path::Path::new(rel)
+        .file_name()
+        .ok_or("无效的用户全局扩展文件路径")?;
+    let allowed_root = if pamu_agent_runtime::extensions::USER_GLOBAL_RULE_RELATIVE_PATHS
+        .contains(&rel)
+    {
         let mut parent = home_dir.to_path_buf();
         if let Some(dir) = std::path::Path::new(rel).parent() {
             parent.push(dir);
         }
         parent
-    } else if let Some(root_prefix) = ALLOWLISTED_USER_SKILL_ROOTS.iter().find(|prefix| {
-        rel.strip_prefix(**prefix)
-            .is_some_and(|rest| rest.starts_with('/'))
-    }) {
+    } else if let Some(root_prefix) =
+        pamu_agent_runtime::extensions::USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS
+            .iter()
+            .find(|prefix| {
+                rel.strip_prefix(**prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+    {
+        if expected_file_name != std::ffi::OsStr::new("SKILL.md") {
+            return Err("仅允许打开技能目录下的 SKILL.md 文件");
+        }
         home_dir.join(root_prefix)
     } else {
         return Err("仅允许打开已白名单授权的用户全局规则或技能文件");
     };
 
+    let candidate = home_dir.join(rel);
+    let candidate_meta =
+        std::fs::symlink_metadata(&candidate).map_err(|_| "目标规则或技能文件不存在或不可访问")?;
+    if candidate_meta.file_type().is_symlink() || !candidate_meta.file_type().is_file() {
+        return Err("已阻止符号链接或无效的用户全局扩展文件路径");
+    }
     let canonical_root =
         dunce::canonicalize(&allowed_root).map_err(|_| "用户全局扩展目录不存在或不可访问")?;
-    let candidate = home_dir.join(rel);
     let canonical_target =
         dunce::canonicalize(&candidate).map_err(|_| "目标规则或技能文件不存在或不可访问")?;
-    if !canonical_target.is_file() || !canonical_target.starts_with(&canonical_root) {
+    if !canonical_target.is_file()
+        || !canonical_target.starts_with(&canonical_root)
+        || canonical_target.file_name() != Some(expected_file_name)
+    {
         return Err("已阻止越界或无效的用户全局扩展文件路径");
     }
     Ok(canonical_target)
@@ -391,8 +394,10 @@ pub(super) fn resolve_allowlisted_user_extension_path(
 /// Opens a validated workspace directory/file or allowlisted user-global rule/skill file (optionally
 /// at a 1-based line) in the preferred external IDE/editor, falling back to the OS default handler.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn shell_open_in_external_editor(
     main: MainWindow,
+    settings: State<'_, Arc<SettingsStore>>,
     workspace_files: State<'_, WorkspaceFilesService>,
     workspace_id: Option<Uuid>,
     relative_path: Option<String>,
@@ -425,10 +430,7 @@ pub async fn shell_open_in_external_editor(
             "缺少有效的工作区或用户扩展文件路径",
         ));
     };
-    let preferred = main
-        .app_handle()
-        .try_state::<Arc<SettingsStore>>()
-        .and_then(|store| store.current().preferred_external_editor);
+    let preferred = settings.current().preferred_external_editor;
     if let Some(editor_path) = resolve_external_editor(preferred.as_deref()) {
         let editor_label = editor_path.to_string_lossy().into_owned();
         let args = build_external_editor_args(&editor_label, &canonical, line);
@@ -515,13 +517,6 @@ pub fn validate_external_url(raw: &str) -> Result<String, &'static str> {
         _ => return Err("仅允许打开 http、https 或 mailto 协议链接"),
     }
     Ok(parsed.into())
-}
-
-/// Restores, shows, and brings the primary desktop window to the foreground (e.g. from notification click).
-#[tauri::command]
-pub fn shell_focus_main_window(main: MainWindow) -> HostResult<()> {
-    crate::lifecycle::startup::focus_main_window(main.app_handle());
-    Ok(())
 }
 
 /// Requests OS taskbar/dock attention and dispatches a native OS notification when the main window is unfocused.

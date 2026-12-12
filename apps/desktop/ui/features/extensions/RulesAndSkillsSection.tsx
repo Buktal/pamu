@@ -38,12 +38,12 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { ToggleSwitch } from "@/components/ToggleSwitch";
 import {
   DropdownMenu,
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Switch } from "@/components/ui/switch";
 import { toggleDisabledUserSkillList } from "@/lib/skillUtils";
 import { cn } from "@/lib/utils";
 import {
@@ -369,18 +369,18 @@ function SkillRow({
 
       <div className="flex shrink-0 items-center gap-2">
         {canToggleUser && onToggleUserSkill && (
-          <Switch
-            data-testid={`skill-toggle-${skill.name}`}
+          <ToggleSwitch
+            testId={`skill-toggle-${skill.name}`}
             checked={!disabled}
             onCheckedChange={() => onToggleUserSkill(skill.name)}
-            aria-label={t("extensions.toggleUserSkillLabel", {
+            ariaLabel={t("extensions.toggleUserSkillLabel", {
               name: skill.name,
             })}
           />
         )}
         {canToggleWorkspace && onToggleWorkspaceSkill && skill.workspaceId && (
-          <Switch
-            data-testid={`workspace-skill-toggle-${skill.name}`}
+          <ToggleSwitch
+            testId={`workspace-skill-toggle-${skill.name}`}
             checked={!disabled}
             onCheckedChange={(checked) =>
               onToggleWorkspaceSkill({
@@ -389,7 +389,7 @@ function SkillRow({
                 enabled: checked,
               })
             }
-            aria-label={t("extensions.toggleUserSkillLabel", {
+            ariaLabel={t("extensions.toggleWorkspaceSkillLabel", {
               name: skill.name,
             })}
           />

@@ -444,12 +444,8 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             }
             api.prevent_close();
             let is_fullscreen = handle.is_fullscreen().unwrap_or(false);
-            let close_to_tray = app
-                .try_state::<Arc<SettingsStore>>()
-                .is_some_and(|store| store.current().close_to_tray);
-            let tray_available = app
-                .try_state::<super::tray::TrayState>()
-                .is_some_and(|tray| tray.is_available());
+            let close_to_tray = app.state::<Arc<SettingsStore>>().current().close_to_tray;
+            let tray_available = app.state::<super::tray::TrayState>().is_available();
             match classify_window_close(
                 cfg!(target_os = "macos"),
                 is_fullscreen,
@@ -458,10 +454,21 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             ) {
                 WindowCloseBehavior::LeaveFullScreen => {
                     let _ = handle.set_fullscreen(false);
-                    // Wait briefly for the macOS exit-fullscreen transition before hiding the window.
+                    // Track fullscreen-exit completion via ExitCoordinator instead of an untracked fixed sleep.
+                    let coordinator = app.state::<ExitCoordinator>();
+                    let shutdown = coordinator.shutdown_token();
                     let win = handle.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(600)).await;
+                    coordinator.track_background_task(async move {
+                        for _ in 0..24 {
+                            if !win.is_fullscreen().unwrap_or(false) {
+                                let _ = win.hide();
+                                return;
+                            }
+                            tokio::select! {
+                                _ = shutdown.cancelled() => return,
+                                _ = tokio::time::sleep(Duration::from_millis(50)) => {}
+                            }
+                        }
                         if !win.is_fullscreen().unwrap_or(false) {
                             let _ = win.hide();
                         }
@@ -512,9 +519,7 @@ pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
     let x = (pos.x as f64 / scale).round() as i32;
     let y = (pos.y as f64 / scale).round() as i32;
 
-    let Some(store) = window.app_handle().try_state::<Arc<SettingsStore>>() else {
-        return;
-    };
+    let store = window.app_handle().state::<Arc<SettingsStore>>();
     let _ = store.update(|settings| {
         if maximized {
             // Preserve the last non-maximized size and position so restoring returns cleanly.

@@ -407,6 +407,14 @@ mod shell_tests {
         std::fs::create_dir_all(ssh_key.parent().unwrap()).unwrap();
         std::fs::write(&ssh_key, "SECRET").unwrap();
 
+        let non_skill_file = home
+            .path()
+            .join(".claude")
+            .join("skills")
+            .join("refactor")
+            .join("secret.sh");
+        std::fs::write(&non_skill_file, "#!/bin/sh\necho secret\n").unwrap();
+
         assert!(
             resolve_allowlisted_user_extension_path(home.path(), "~/.claude/CLAUDE.md").is_ok()
         );
@@ -416,6 +424,13 @@ mod shell_tests {
                 "~/.claude/skills/refactor/SKILL.md"
             )
             .is_ok()
+        );
+        assert!(
+            resolve_allowlisted_user_extension_path(
+                home.path(),
+                "~/.claude/skills/refactor/secret.sh"
+            )
+            .is_err()
         );
         assert!(resolve_allowlisted_user_extension_path(home.path(), "~/.ssh/id_rsa").is_err());
         assert!(

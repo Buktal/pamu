@@ -254,10 +254,6 @@ export const closeWindow = bindCommand("closeWindow", async () => {
   await getCurrentWindow().close();
 });
 
-export const focusMainWindow = bindCommand("focusMainWindow", async () => {
-  await invokeCommand("shell_focus_main_window");
-});
-
 export const requestUnfocusedAttention = bindCommand(
   "requestUnfocusedAttention",
   (critical = false, notification?: { title: string; body?: string }) =>

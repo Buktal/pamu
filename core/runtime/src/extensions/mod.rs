@@ -34,8 +34,11 @@ pub use mcp_router::{
     probe::is_same_origin,
     stderr_ring::StderrRingBuffer,
 };
-pub use rules::{DiscoveredProjectRules, discover_project_rules, resolve_user_home_dir};
-pub use skills::{DiscoveredSkills, discover_skills};
+pub use rules::{
+    DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discover_project_rules,
+    resolve_user_home_dir,
+};
+pub use skills::{DiscoveredSkills, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS, discover_skills};
 pub(crate) use workspace_mcp::resolve_store_workspace_trust_policy;
 pub use workspace_mcp::{
     DiscoveredWorkspaceMcp, WorkspaceMcpDeclaration, compute_untrusted_digest,

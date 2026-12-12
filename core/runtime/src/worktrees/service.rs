@@ -488,16 +488,12 @@ impl ManagedWorktreeService {
         else {
             return WorkspaceExtensionTrustStatus::Untrusted;
         };
-        let Some(record) = records.iter().find(|r| {
-            r.extension_kind == WorkspaceExtensionKind::ProjectHook && r.item_key == item_key
-        }) else {
-            return WorkspaceExtensionTrustStatus::Untrusted;
-        };
-        if record.declaration_digest == expected_digest {
-            WorkspaceExtensionTrustStatus::Trusted
-        } else {
-            WorkspaceExtensionTrustStatus::StaleDigest
-        }
+        crate::extensions::evaluate_declaration_trust_status(
+            &records,
+            WorkspaceExtensionKind::ProjectHook,
+            item_key,
+            expected_digest,
+        )
     }
 
     /// Resolves `SourceRepo` metadata for `workspace_path` on Tokio's blocking pool.

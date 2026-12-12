@@ -57,6 +57,16 @@ const WORKSPACE_SKILL_ROOTS: &[SkillRootSpec] = &[
     },
 ];
 
+/// Canonical home-relative directories of allowlisted user-global skill roots.
+pub const USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS: &[&str] = &[
+    ".agents/skills",
+    ".claude/skills",
+    ".codex/skills",
+    ".gemini/skills",
+    ".config/opencode/skills",
+    ".pi/agent/skills",
+];
+
 const USER_SKILL_ROOTS: &[SkillRootSpec] = &[
     SkillRootSpec {
         segments: &[".agents", "skills"],

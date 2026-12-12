@@ -436,11 +436,9 @@ impl super::super::state::State {
 
 /// Filename inside `<data_dir>/cache/` persisting the latest observed per-instance quota windows.
 pub(in crate::runtime) const QUOTA_WINDOWS_CACHE_FILENAME: &str = "quota-windows.json";
-/// Maximum distinct provider instances retained in the persisted quota-windows cache.
-const MAX_PERSISTED_QUOTA_INSTANCES: usize = 64;
 /// Maximum byte length accepted when reading the persisted quota-windows cache file (128 KiB).
 const MAX_QUOTA_CACHE_BYTES: u64 = 128 * 1024;
-/// Minimum per-instance push interval for `pamu://runtime-quota-updated` events.
+/// Minimum per-instance push interval for passive `pamu://runtime-quota-updated` events.
 const QUOTA_PUSH_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Loads previously persisted per-instance quota windows from `cache_path`, failing open to empty on missing/corrupt files.
@@ -462,7 +460,10 @@ pub(in crate::runtime) fn load_persisted_quota_windows(
         return std::collections::HashMap::new();
     };
     let mut sanitized = std::collections::HashMap::new();
-    for (instance_id, slots) in decoded.into_iter().take(MAX_PERSISTED_QUOTA_INSTANCES) {
+    for (instance_id, slots) in decoded
+        .into_iter()
+        .take(crate::model::MAX_PROVIDER_INSTANCES)
+    {
         let trimmed = instance_id.trim();
         if trimmed.is_empty() {
             continue;
@@ -506,12 +507,13 @@ pub(in crate::runtime) fn merge_instance_quota_windows(
 }
 
 impl super::super::state::RuntimeInner {
-    /// Merges observed quota windows for `instance_id`, persists atomically to disk when changed,
-    /// and emits a throttled `RuntimeQuotaUpdatedEvent` to live subscribers.
+    /// Merges observed quota windows for `instance_id`, persists the latest snapshot atomically
+    /// off-thread when changed, and emits a coalesced trailing-edge `RuntimeQuotaUpdatedEvent`.
     pub(in crate::runtime) fn record_instance_quota_windows(
-        &self,
+        self: &std::sync::Arc<Self>,
         instance_id: &str,
         incoming: Vec<crate::usage::QuotaWindowSlot>,
+        immediate_push: bool,
     ) {
         if incoming.is_empty() {
             return;
@@ -520,13 +522,21 @@ impl super::super::state::RuntimeInner {
         if key.is_empty() {
             return;
         }
-        let (updated_slots, snapshot_for_disk) = {
+        let updated_slots = {
             let mut quotas = self.instance_quota_windows.write().expect("lock poisoned");
-            if !quotas.contains_key(key)
-                && quotas.len() >= MAX_PERSISTED_QUOTA_INSTANCES
-                && let Some(evict_key) = quotas.keys().next().cloned()
-            {
-                quotas.remove(&evict_key);
+            if !quotas.contains_key(key) && quotas.len() >= crate::model::MAX_PROVIDER_INSTANCES {
+                let throttle = self.quota_push_throttle.lock().expect("lock poisoned");
+                if let Some(evict_key) = quotas
+                    .keys()
+                    .min_by(|a, b| {
+                        let ta = throttle.get(a.as_str()).map(|s| s.last_sent);
+                        let tb = throttle.get(b.as_str()).map(|s| s.last_sent);
+                        ta.cmp(&tb).then_with(|| a.cmp(b))
+                    })
+                    .cloned()
+                {
+                    quotas.remove(&evict_key);
+                }
             }
             let entry = quotas.entry(key.to_string()).or_default();
             let previous = entry.clone();
@@ -534,41 +544,122 @@ impl super::super::state::RuntimeInner {
             if *entry == previous {
                 return;
             }
-            let updated = entry.clone();
-            let disk_snap = self.quota_cache_path.as_ref().map(|_| quotas.clone());
-            (updated, disk_snap)
+            entry.clone()
         };
 
-        if let (Some(cache_path), Some(snapshot)) = (&self.quota_cache_path, snapshot_for_disk)
-            && let Ok(bytes) = serde_json::to_vec(&snapshot)
-        {
-            let _ = crate::support::fs_atomic::write_bytes_atomic(cache_path, &bytes);
-        }
+        self.schedule_quota_cache_persist();
+        self.dispatch_quota_update_event(key, updated_slots, immediate_push);
+    }
 
-        let should_push = {
-            let mut last_sent = self.quota_push_last_sent.lock().expect("lock poisoned");
-            let now = std::time::Instant::now();
-            match last_sent.get(key) {
-                Some(prev) if now.duration_since(*prev) < QUOTA_PUSH_MIN_INTERVAL => false,
-                _ => {
-                    if !last_sent.contains_key(key)
-                        && last_sent.len() >= MAX_PERSISTED_QUOTA_INSTANCES
-                        && let Some(oldest) = last_sent.keys().next().cloned()
-                    {
-                        last_sent.remove(&oldest);
+    /// Persists the latest in-memory `instance_quota_windows` snapshot atomically without blocking async workers.
+    fn schedule_quota_cache_persist(self: &std::sync::Arc<Self>) {
+        let Some(cache_path) = self.quota_cache_path.clone() else {
+            return;
+        };
+        let inner = std::sync::Arc::clone(self);
+        let write_latest = move || {
+            let _guard = inner.quota_disk_write_lock.lock().expect("lock poisoned");
+            let snapshot = inner
+                .instance_quota_windows
+                .read()
+                .expect("lock poisoned")
+                .clone();
+            if let Ok(bytes) = serde_json::to_vec(&snapshot) {
+                let _ = crate::support::fs_atomic::write_bytes_atomic(&cache_path, &bytes);
+            }
+        };
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn_blocking(write_latest);
+        } else {
+            write_latest();
+        }
+    }
+
+    /// Broadcasts `RuntimeQuotaUpdatedEvent` immediately or schedules one coalesced trailing push
+    /// after `QUOTA_PUSH_MIN_INTERVAL` so rapid passive updates never drop the latest quota state.
+    fn dispatch_quota_update_event(
+        self: &std::sync::Arc<Self>,
+        instance_id: &str,
+        latest_slots: Vec<crate::usage::QuotaWindowSlot>,
+        immediate_push: bool,
+    ) {
+        let now = std::time::Instant::now();
+        let wait_duration = {
+            let mut throttle = self.quota_push_throttle.lock().expect("lock poisoned");
+            if !throttle.contains_key(instance_id)
+                && throttle.len() >= crate::model::MAX_PROVIDER_INSTANCES
+                && let Some(oldest) = throttle
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.last_sent)
+                    .map(|(id, _)| id.clone())
+            {
+                throttle.remove(&oldest);
+            }
+            match throttle.get_mut(instance_id) {
+                Some(entry)
+                    if !immediate_push
+                        && now.duration_since(entry.last_sent) < QUOTA_PUSH_MIN_INTERVAL =>
+                {
+                    if entry.trailing_scheduled {
+                        return;
                     }
-                    last_sent.insert(key.to_string(), now);
-                    true
+                    entry.trailing_scheduled = true;
+                    Some(QUOTA_PUSH_MIN_INTERVAL.saturating_sub(now.duration_since(entry.last_sent)))
+                }
+                _ => {
+                    throttle.insert(
+                        instance_id.to_string(),
+                        super::super::state::QuotaPushThrottle {
+                            last_sent: now,
+                            trailing_scheduled: false,
+                        },
+                    );
+                    None
                 }
             }
         };
-        if should_push {
+
+        let Some(delay) = wait_duration else {
             let _ = self
                 .quota_events_tx
                 .send(crate::usage::RuntimeQuotaUpdatedEvent {
-                    instance_id: key.to_string(),
-                    quota_windows: updated_slots,
+                    instance_id: instance_id.to_string(),
+                    quota_windows: latest_slots,
                 });
-        }
+            return;
+        };
+
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let weak_inner = std::sync::Arc::downgrade(self);
+        let key = instance_id.to_string();
+        handle.spawn(async move {
+            tokio::time::sleep(delay).await;
+            let Some(inner) = weak_inner.upgrade() else {
+                return;
+            };
+            {
+                let mut throttle = inner.quota_push_throttle.lock().expect("lock poisoned");
+                if let Some(entry) = throttle.get_mut(&key) {
+                    entry.last_sent = std::time::Instant::now();
+                    entry.trailing_scheduled = false;
+                }
+            }
+            let latest = inner
+                .instance_quota_windows
+                .read()
+                .expect("lock poisoned")
+                .get(&key)
+                .cloned();
+            if let Some(quota_windows) = latest {
+                let _ = inner
+                    .quota_events_tx
+                    .send(crate::usage::RuntimeQuotaUpdatedEvent {
+                        instance_id: key,
+                        quota_windows,
+                    });
+            }
+        });
     }
 }

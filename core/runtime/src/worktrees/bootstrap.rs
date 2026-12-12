@@ -162,15 +162,29 @@ pub(crate) struct DiscoveredWorktreeSetupHook {
 
 /// Discovers an optional setup command declared in `<source_repo_root>/.pamu/worktree-setup.json`
 /// and computes its canonical SHA-256 digest without ever executing it automatically.
+/// Rejects symlinked `.pamu` directories, symlinked config files, and canonical escapes outside `source_repo_root`.
 pub(crate) fn discover_worktree_setup_hook(
     source_repo_root: &Path,
 ) -> Option<DiscoveredWorktreeSetupHook> {
-    let config_path = source_repo_root.join(".pamu").join("worktree-setup.json");
-    let meta = fs::symlink_metadata(&config_path).ok()?;
-    if !meta.file_type().is_file() || meta.len() > MAX_SETUP_CONFIG_BYTES {
+    let pamu_dir = source_repo_root.join(".pamu");
+    let dir_meta = fs::symlink_metadata(&pamu_dir).ok()?;
+    if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
         return None;
     }
-    let raw = fs::read_to_string(&config_path).ok()?;
+    let config_path = pamu_dir.join("worktree-setup.json");
+    let meta = fs::symlink_metadata(&config_path).ok()?;
+    if meta.file_type().is_symlink()
+        || !meta.file_type().is_file()
+        || meta.len() > MAX_SETUP_CONFIG_BYTES
+    {
+        return None;
+    }
+    let canonical_root = dunce::canonicalize(source_repo_root).ok()?;
+    let canonical_config = dunce::canonicalize(&config_path).ok()?;
+    if !canonical_config.starts_with(&canonical_root) {
+        return None;
+    }
+    let raw = fs::read_to_string(&canonical_config).ok()?;
     let parsed: WorktreeSetupConfig = serde_json::from_str(&raw).ok()?;
     let command = parsed.setup_command?.trim().to_string();
     if command.is_empty() || command.len() > MAX_SETUP_COMMAND_CHARS || command.contains('\0') {

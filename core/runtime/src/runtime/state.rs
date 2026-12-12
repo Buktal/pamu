@@ -93,7 +93,8 @@ pub(super) struct RuntimeInner {
     pub instance_failures: StdRwLock<HashMap<String, RuntimeInstanceFailureSummary>>,
     pub instance_quota_windows: StdRwLock<HashMap<String, Vec<QuotaWindowSlot>>>,
     pub quota_cache_path: Option<std::path::PathBuf>,
-    pub quota_push_last_sent: StdMutex<HashMap<String, std::time::Instant>>,
+    pub quota_disk_write_lock: Arc<StdMutex<()>>,
+    pub quota_push_throttle: StdMutex<HashMap<String, QuotaPushThrottle>>,
     pub quota_events_tx: tokio::sync::broadcast::Sender<crate::usage::RuntimeQuotaUpdatedEvent>,
     pub store: StoreHandle,
     pub history_page: HistoryPagePolicy,
@@ -123,6 +124,13 @@ pub(super) struct State {
     pub subscriptions: HashMap<Uuid, broadcast::Sender<ThreadEvent>>,
     pub deleting_threads: HashSet<Uuid>,
     pub shutting_down: bool,
+}
+
+/// Per-instance throttle state for coalesced trailing-edge quota update pushes.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct QuotaPushThrottle {
+    pub last_sent: std::time::Instant,
+    pub trailing_scheduled: bool,
 }
 
 /// Active provider connection bookkeeping for one thread.

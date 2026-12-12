@@ -1761,9 +1761,9 @@ async fn missing_locked_worktree_requires_force_and_prunes_cleanly_when_forced()
     services.runtime.shutdown().await;
 }
 
-/// Verifies W5.6b worktree bootstrap and cleanup:
+/// Verifies managed worktree bootstrap and cleanup:
 /// 1. `.worktreeinclude` copies gitignored local files into the newly created worktree without overwriting tracked files.
-/// 2. `.pamu/worktree-setup.json` discovers `setupCommand` without auto-executing it.
+/// 2. `.pamu/worktree-setup.json` discovers `setupCommand` with SHA-256 digest trust without auto-executing it.
 /// 3. `delete_merged_branch: true` deletes fully merged branches (`git branch -d`) while preserving unmerged branches.
 #[tokio::test]
 async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {

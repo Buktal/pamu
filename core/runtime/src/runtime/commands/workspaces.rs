@@ -100,7 +100,7 @@ impl AgentRuntime {
                 && !windows.is_empty()
             {
                 self.inner
-                    .record_instance_quota_windows(&instance_key, windows);
+                    .record_instance_quota_windows(&instance_key, windows, true);
             }
         }
         if let ProviderStatus::Unavailable { reason, .. } = &mut status {
