@@ -200,7 +200,6 @@ export function useShellRuntime(params: {
           });
         void notifyUnfocusedThreadEvent({
           kind: notify,
-          threadId,
           title: i18n.t(
             notify === "approval"
               ? "sidebar.notifyApprovalTitle"
@@ -212,9 +211,6 @@ export function useShellRuntime(params: {
               : "sidebar.notifyCompletedBody",
             { title: threadTitle },
           ),
-          onSelectThread: (targetId) => {
-            useNavigationStore.getState().selectThread(targetId);
-          },
         });
       }
     });

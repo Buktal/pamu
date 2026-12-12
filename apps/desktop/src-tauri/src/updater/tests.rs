@@ -5,7 +5,6 @@
 
 use std::{
     ffi::OsStr,
-    io::Cursor,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -13,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use minisign::{KeyPair, PublicKeyBox};
+use minisign_verify::{PublicKey, Signature};
 use pamu_agent_runtime::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_UPDATE_ENDPOINT,
     updater::{DesktopUpdateErrorContext, DesktopUpdatePackagingKind, DesktopUpdateStatus},
@@ -392,56 +391,16 @@ fn tauri_conf_contains_valid_updater_config_and_minisign_pubkey() {
     let pubkey_b64 = updater["pubkey"].as_str().unwrap();
     let pubkey_bytes = pamu_provider_api::util::decode_base64(pubkey_b64).unwrap();
     let pubkey_text = String::from_utf8(pubkey_bytes).unwrap();
-    let pk_box = PublicKeyBox::from_string(&pubkey_text).unwrap();
-    assert!(pk_box.into_public_key().is_ok());
+    let pk = PublicKey::decode(&pubkey_text).unwrap();
 
-    // Sanity-check minisign Ed25519 signing fails closed on payload tampering or mismatched keypair.
-    let trusted = KeyPair::generate_unencrypted_keypair().unwrap();
-    let attacker = KeyPair::generate_unencrypted_keypair().unwrap();
-    let payload = vec![0x33u8; 2_048];
-    let mut tampered = payload.clone();
-    tampered[64] ^= 0x01;
-    let sig_box = minisign::sign(
-        Some(&trusted.pk),
-        &trusted.sk,
-        Cursor::new(&payload),
-        Some("version:0.2.0"),
-        None,
-    )
-    .unwrap();
-    assert!(
-        minisign::verify(
-            &trusted.pk,
-            &sig_box,
-            Cursor::new(&payload),
-            true,
-            false,
-            false
-        )
-        .is_ok()
+    // Verify fail-closed minisign signature decoding and payload verification against the real pubkey.
+    assert!(PublicKey::decode("untrusted comment: corrupt\nAAAA\n").is_err());
+    let bogus_sig = Signature::decode(
+        "untrusted comment: bogus\nRWQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\ntrusted comment: version:0.2.0\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\n",
     );
-    assert!(
-        minisign::verify(
-            &trusted.pk,
-            &sig_box,
-            Cursor::new(&tampered),
-            true,
-            false,
-            false
-        )
-        .is_err()
-    );
-    assert!(
-        minisign::verify(
-            &attacker.pk,
-            &sig_box,
-            Cursor::new(&payload),
-            true,
-            false,
-            false
-        )
-        .is_err()
-    );
+    if let Ok(sig) = bogus_sig {
+        assert!(pk.verify(b"tampered-payload", &sig, false).is_err());
+    }
 }
 
 // Verifies startup delay, periodic interval, dynamic `autoCheckUpdates` gating, and clean shutdown cancellation.

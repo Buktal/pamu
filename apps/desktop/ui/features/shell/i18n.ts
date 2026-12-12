@@ -167,7 +167,8 @@ export const shellLocale = defineLocaleBundle({
       title: "命令面板与会话搜索",
       description:
         "快速执行命令、切换工作区、直达设置页，或按当前/全部工作区检索活跃会话与对话正文。",
-      inputPlaceholder: "搜索会话、命令、工作区或设置…（输入 > 仅筛选命令）",
+      inputPlaceholder:
+        "搜索会话、文件、命令、工作区或设置…（输入 > 仅筛选命令）",
       inputLabel: "搜索会话与命令",
       clearQuery: "清空关键词",
       scopeLabel: "搜索范围",
@@ -177,6 +178,7 @@ export const shellLocale = defineLocaleBundle({
       commandsHeading: "快捷命令",
       workspacesHeading: "工作区",
       settingsHeading: "设置",
+      filesHeading: "文件",
       activeBadge: "当前",
       actionNewTask: "新建任务",
       actionToggleSidebar: "切换侧边栏",
@@ -483,6 +485,7 @@ export const shellLocale = defineLocaleBundle({
       commandsHeading: "Quick commands",
       workspacesHeading: "Workspaces",
       settingsHeading: "Settings",
+      filesHeading: "Files",
       activeBadge: "Active",
       actionNewTask: "New task",
       actionToggleSidebar: "Toggle sidebar",

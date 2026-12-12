@@ -440,10 +440,15 @@ pub fn shell_focus_main_window(main: MainWindow) -> HostResult<()> {
     Ok(())
 }
 
-/// Requests OS taskbar/dock attention when the main window is currently unfocused.
+/// Requests OS taskbar/dock attention and dispatches a native OS notification when the main window is unfocused.
 /// Returns `true` if the window was unfocused and attention was requested, `false` when already focused.
 #[tauri::command]
-pub fn shell_request_unfocused_attention(main: MainWindow, critical: bool) -> HostResult<bool> {
+pub fn shell_request_unfocused_attention(
+    main: MainWindow,
+    critical: bool,
+    title: Option<String>,
+    body: Option<String>,
+) -> HostResult<bool> {
     let window = main.webview_window();
     if window.is_focused().unwrap_or(false) && window.is_visible().unwrap_or(true) {
         return Ok(false);
@@ -454,6 +459,17 @@ pub fn shell_request_unfocused_attention(main: MainWindow, critical: bool) -> Ho
         tauri::UserAttentionType::Informational
     };
     let _ = window.request_user_attention(Some(kind));
+    if let Some(title) = title
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let mut builder = main.app_handle().notification().builder().title(title);
+        if let Some(body) = body.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            builder = builder.body(body);
+        }
+        let _ = builder.show();
+    }
     Ok(true)
 }
 

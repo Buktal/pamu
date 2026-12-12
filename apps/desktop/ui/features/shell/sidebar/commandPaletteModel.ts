@@ -3,7 +3,11 @@
  * ordering for the Mod+K command palette and thread search dialog.
  */
 
-import type { ThreadSearchHit, Workspace } from "@pamu/contracts";
+import type {
+  ThreadSearchHit,
+  Workspace,
+  WorkspaceFileEntry,
+} from "@pamu/contracts";
 import type { SettingsSection } from "@/state";
 
 export type CommandPaletteEntry =
@@ -35,7 +39,8 @@ export type CommandPaletteEntry =
 
 export type UnifiedPaletteRow =
   | { kind: "command"; entry: CommandPaletteEntry }
-  | { kind: "hit"; hit: ThreadSearchHit };
+  | { kind: "hit"; hit: ThreadSearchHit }
+  | { kind: "file"; entry: WorkspaceFileEntry };
 
 export interface ParsedPaletteQuery {
   commandOnly: boolean;
@@ -378,10 +383,11 @@ export function groupCommandPaletteEntries(
   return { actions, workspaces, settings };
 }
 
-// Merges grouped command entries and search hits into one linear keyboard-navigable sequence.
+// Merges grouped command entries, thread search hits, and workspace file hits into one linear sequence.
 export function buildUnifiedPaletteRows(
   groupedEntries: GroupedCommandPaletteEntries,
   hits: readonly ThreadSearchHit[],
+  fileHits: readonly WorkspaceFileEntry[] = [],
 ): UnifiedPaletteRow[] {
   const rows: UnifiedPaletteRow[] = [];
   for (const entry of groupedEntries.actions) {
@@ -395,6 +401,9 @@ export function buildUnifiedPaletteRows(
   }
   for (const hit of hits) {
     rows.push({ kind: "hit", hit });
+  }
+  for (const entry of fileHits) {
+    rows.push({ kind: "file", entry });
   }
   return rows;
 }

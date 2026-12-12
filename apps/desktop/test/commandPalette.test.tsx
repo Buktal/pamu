@@ -4,10 +4,17 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { ThreadSearchHit, Workspace } from "@pamu/contracts";
+import type {
+  ThreadSearchHit,
+  Workspace,
+  WorkspaceFileEntry,
+} from "@pamu/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
-import { CommandPaletteEntryRow } from "@/features/shell/sidebar/CommandPaletteRows";
+import {
+  CommandPaletteEntryRow,
+  CommandPaletteResultsList,
+} from "@/features/shell/sidebar/CommandPaletteRows";
 import {
   buildCommandPaletteEntries,
   buildUnifiedPaletteRows,
@@ -217,5 +224,41 @@ describe("unified Mod+K Command Palette", () => {
     expect(html).toContain("Ctrl+N");
     expect(html).toContain("/projects/alpha");
     expect(html).toContain("command-palette-entry");
+  });
+
+  test("aggregates workspace file search hits into unified rows and renders the files group", () => {
+    const fileHits: WorkspaceFileEntry[] = [
+      {
+        relativePath: "src/app/router.ts",
+        label: "router.ts",
+        kind: "file",
+      },
+    ];
+    const rows = buildUnifiedPaletteRows(
+      { actions: [], workspaces: [], settings: [] },
+      [],
+      fileHits,
+    );
+    expect(rows).toEqual([{ kind: "file", entry: fileHits[0] }]);
+
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <CommandPaletteResultsList
+          listboxId="palette"
+          groupedCommands={{ actions: [], workspaces: [], settings: [] }}
+          groupedHits={{ titleHits: [], messageHits: [], flatHits: [] }}
+          fileHits={fileHits}
+          shouldSearchThreads={true}
+          trimmedQuery="router"
+          activeSelectedIndex={0}
+          onHover={() => {}}
+          onSelectHit={() => {}}
+          onSelectFile={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(html).toContain("command-palette-group-files");
+    expect(html).toContain("command-palette-file-hit");
+    expect(html).toContain("src/app/");
   });
 });

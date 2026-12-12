@@ -249,8 +249,12 @@ export const focusMainWindow = bindCommand("focusMainWindow", async () => {
 
 export const requestUnfocusedAttention = bindCommand(
   "requestUnfocusedAttention",
-  (critical = false) =>
-    invokeCommand<boolean>("shell_request_unfocused_attention", { critical }),
+  (critical = false, notification?: { title: string; body?: string }) =>
+    invokeCommand<boolean>("shell_request_unfocused_attention", {
+      critical,
+      title: notification?.title ?? null,
+      body: notification?.body ?? null,
+    }),
 );
 
 export const subscribeWindowMaximized = bindCommand(

@@ -8,6 +8,7 @@ import type {
   Thread,
   ThreadSearchHit,
   ThreadSearchResponse,
+  WorkspaceFileEntry,
 } from "@pamu/contracts";
 import { AlertTriangle, CornerDownLeft, Info, Search, X } from "lucide-react";
 import {
@@ -21,6 +22,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { searchThreads } from "@/agent/client";
 import { openInExternalEditor } from "@/agent/shell";
+import { searchWorkspaceFiles } from "@/agent/workspaceClient";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import {
@@ -40,10 +42,12 @@ import { Dialog } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useTerminalStore } from "@/features/terminal/terminalStore";
 import {
+  useActiveThread,
   useActiveWorkspace,
   useThreadsQuery,
   useWorkspacesQuery,
 } from "@/features/workspace";
+import { fileTreeRevealStore } from "@/features/workspace/file-tree";
 import { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { providerDisplayLabel } from "@/lib/providerLabel";
@@ -78,6 +82,7 @@ import {
 
 const SEARCH_DEBOUNCE_MS = 140;
 const RECENT_THREAD_LIMIT = 8;
+const PALETTE_FILE_LIMIT = 8;
 
 // Converts a recent active Thread into a title-style row when the search input is blank.
 function recentThreadToHit(
@@ -121,12 +126,18 @@ export function ThreadSearchDialog() {
   const { workspaces } = useWorkspacesQuery();
   const { threads } = useThreadsQuery();
   const activeWorkspace = useActiveWorkspace(workspaces);
+  const activeThread = useActiveThread(threads, []);
+  const activeWorktreePath =
+    activeThread && activeThread.workspaceId === activeWorkspaceId
+      ? (activeThread.worktreePath ?? null)
+      : null;
 
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<ThreadSearchScope>(() =>
     resolveDefaultSearchScope(activeWorkspaceId),
   );
   const [response, setResponse] = useState<ThreadSearchResponse | null>(null);
+  const [fileHits, setFileHits] = useState<WorkspaceFileEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -164,6 +175,7 @@ export function ThreadSearchDialog() {
     requestIdRef.current += 1;
     setQuery("");
     setResponse(null);
+    setFileHits([]);
     setLoading(false);
     setSearchError(null);
     setSelectedIndex(0);
@@ -175,27 +187,45 @@ export function ThreadSearchDialog() {
         (params: {
           query: string;
           workspaceId: string | null;
+          fileWorkspaceId: string | null;
+          worktreePath: string | null;
           requestId: number;
           errorFallback: string;
         }) => {
-          void searchThreads({
+          const threadsPromise = searchThreads({
             query: params.query,
             workspaceId: params.workspaceId,
             limit: null,
-          })
-            .then((result) => {
+          });
+          const filesPromise = params.fileWorkspaceId
+            ? searchWorkspaceFiles({
+                workspaceId: params.fileWorkspaceId,
+                worktreePath: params.worktreePath,
+                query: params.query,
+                limit: PALETTE_FILE_LIMIT,
+              })
+            : Promise.resolve(null);
+
+          void Promise.allSettled([threadsPromise, filesPromise]).then(
+            ([threadsResult, filesResult]) => {
               if (requestIdRef.current !== params.requestId) return;
-              setResponse(result);
+              if (threadsResult.status === "fulfilled") {
+                setResponse(threadsResult.value);
+              } else {
+                setResponse(null);
+                setSearchError(
+                  extractErrorMessage(threadsResult.reason) ||
+                    params.errorFallback,
+                );
+              }
+              if (filesResult.status === "fulfilled" && filesResult.value) {
+                setFileHits(filesResult.value.entries);
+              } else {
+                setFileHits([]);
+              }
               setLoading(false);
-            })
-            .catch((error) => {
-              if (requestIdRef.current !== params.requestId) return;
-              setResponse(null);
-              setSearchError(
-                extractErrorMessage(error) || params.errorFallback,
-              );
-              setLoading(false);
-            });
+            },
+          );
         },
         SEARCH_DEBOUNCE_MS,
       ),
@@ -215,6 +245,7 @@ export function ThreadSearchDialog() {
       debouncedSearch.cancel();
       requestIdRef.current += 1;
       setResponse(null);
+      setFileHits([]);
       setLoading(false);
       setSearchError(null);
       setSelectedIndex(0);
@@ -229,10 +260,14 @@ export function ThreadSearchDialog() {
     debouncedSearch({
       query: trimmedQuery,
       workspaceId: scopedWorkspaceId,
+      fileWorkspaceId: activeWorkspaceId,
+      worktreePath: activeWorktreePath,
       requestId,
       errorFallback: t("threadSearch.errorFallback"),
     });
   }, [
+    activeWorkspaceId,
+    activeWorktreePath,
     debouncedSearch,
     open,
     scopedWorkspaceId,
@@ -415,9 +450,10 @@ export function ThreadSearchDialog() {
     [hasQuery, parsedQuery.commandOnly, recentHits, response?.hits],
   );
   const flatHits = grouped.flatHits;
+  const visibleFileHits = shouldSearchThreads ? fileHits : [];
   const unifiedRows = useMemo(
-    () => buildUnifiedPaletteRows(groupedCommands, flatHits),
-    [flatHits, groupedCommands],
+    () => buildUnifiedPaletteRows(groupedCommands, flatHits, visibleFileHits),
+    [flatHits, groupedCommands, visibleFileHits],
   );
   const activeSelectedIndex =
     unifiedRows.length === 0
@@ -460,6 +496,25 @@ export function ThreadSearchDialog() {
     [openSearchHit, shouldSearchThreads, trimmedQuery],
   );
 
+  // Reveals and previews the selected workspace file in the right Files pane.
+  const handleSelectFile = useCallback(
+    (entry: WorkspaceFileEntry) => {
+      if (!activeWorkspaceId) return;
+      setSearchDialogOpen(false);
+      useNavigationStore.getState().setActiveView("home");
+      fileTreeRevealStore.getState().requestReveal(
+        {
+          workspaceId: activeWorkspaceId,
+          worktreePath: activeWorktreePath,
+          rootKey: buildExecutionRootKey(activeWorkspaceId, activeWorktreePath),
+        },
+        entry.relativePath,
+      );
+      useLayoutStore.getState().openSidePaneTab("files");
+    },
+    [activeWorkspaceId, activeWorktreePath, setSearchDialogOpen],
+  );
+
   // Drives ArrowUp/ArrowDown/Enter/Escape keyboard navigation while yielding to CJK IME composition.
   const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (isImeComposing(event.nativeEvent)) return;
@@ -484,6 +539,8 @@ export function ThreadSearchDialog() {
       if (!target) return;
       if (target.kind === "command") {
         target.entry.execute();
+      } else if (target.kind === "file") {
+        handleSelectFile(target.entry);
       } else {
         handleSelectHit(target.hit);
       }
@@ -667,11 +724,13 @@ export function ThreadSearchDialog() {
               listboxId={listboxId}
               groupedCommands={groupedCommands}
               groupedHits={grouped}
+              fileHits={visibleFileHits}
               shouldSearchThreads={shouldSearchThreads}
               trimmedQuery={trimmedQuery}
               activeSelectedIndex={activeSelectedIndex}
               onHover={setSelectedIndex}
               onSelectHit={handleSelectHit}
+              onSelectFile={handleSelectFile}
             />
           )}
         </div>

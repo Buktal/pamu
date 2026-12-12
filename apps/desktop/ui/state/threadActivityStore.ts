@@ -5,7 +5,7 @@
 
 import type { ThreadSnapshot, TurnStatus } from "@pamu/contracts";
 import { create } from "zustand";
-import { focusMainWindow, requestUnfocusedAttention } from "@/agent/shell";
+import { requestUnfocusedAttention } from "@/agent/shell";
 
 export type ThreadLiveStatus =
   | "pending-approval"
@@ -191,32 +191,14 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
   }),
 );
 
-// Requests OS taskbar attention and dispatches a click-to-focus notification when the main window is unfocused.
+// Requests OS taskbar attention and dispatches a native host OS notification when the main window is unfocused.
 export async function notifyUnfocusedThreadEvent(params: {
   kind: "approval" | "completed";
-  threadId: string;
   title: string;
   body: string;
-  onSelectThread: (threadId: string) => void;
 }): Promise<boolean> {
-  const unfocused = await requestUnfocusedAttention(
-    params.kind === "approval",
-  ).catch(() => false);
-  if (!unfocused) return false;
-
-  if (
-    typeof Notification !== "undefined" &&
-    Notification.permission === "granted"
-  ) {
-    const notification = new Notification(params.title, {
-      body: params.body,
-      tag: `pamu-thread-${params.threadId}`,
-    });
-    notification.onclick = () => {
-      void focusMainWindow().catch(() => {});
-      params.onSelectThread(params.threadId);
-      notification.close();
-    };
-  }
-  return true;
+  return requestUnfocusedAttention(params.kind === "approval", {
+    title: params.title,
+    body: params.body,
+  }).catch(() => false);
 }

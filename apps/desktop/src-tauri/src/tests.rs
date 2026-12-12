@@ -306,7 +306,14 @@ mod security_and_ipc_permissions_tests {
             "capabilities/default.json drifted from least-privilege allowlist"
         );
         for forbidden_prefix in [
-            "shell:", "fs:", "opener:", "dialog:", "process:", "http:", "updater:",
+            "shell:",
+            "fs:",
+            "opener:",
+            "dialog:",
+            "process:",
+            "http:",
+            "updater:",
+            "notification:",
         ] {
             assert!(
                 !permissions.iter().any(|p| p.starts_with(forbidden_prefix)),

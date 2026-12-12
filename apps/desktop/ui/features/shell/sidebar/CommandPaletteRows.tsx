@@ -3,8 +3,14 @@
  * command/workspace/settings action rows, thread search hit rows, and query highlight badges.
  */
 
-import type { ThreadSearchHit, ThreadSearchMatchKind } from "@pamu/contracts";
+import type {
+  ThreadSearchHit,
+  ThreadSearchMatchKind,
+  WorkspaceFileEntry,
+} from "@pamu/contracts";
 import {
+  FileText,
+  Folder,
   FolderGit2,
   MessageSquareText,
   Settings,
@@ -231,30 +237,85 @@ export function ThreadSearchHitRow({
   );
 }
 
-// Renders grouped command palette actions, workspaces, settings sections, and thread hits in linear order.
+// Renders one selectable workspace file/directory search match row.
+export function WorkspaceFileHitRow({
+  entry,
+  listboxId,
+  linearIndex,
+  isSelected,
+  trimmedQuery,
+  onHover,
+  onSelect,
+}: {
+  entry: WorkspaceFileEntry;
+  listboxId: string;
+  linearIndex: number;
+  isSelected: boolean;
+  trimmedQuery: string;
+  onHover: (index: number) => void;
+  onSelect: (entry: WorkspaceFileEntry) => void;
+}) {
+  const Icon = entry.kind === "directory" ? Folder : FileText;
+  return (
+    <button
+      id={`${listboxId}-option-${linearIndex}`}
+      type="button"
+      role="option"
+      aria-selected={isSelected}
+      data-testid="command-palette-file-hit"
+      data-search-index={linearIndex}
+      data-relative-path={entry.relativePath}
+      onMouseEnter={() => onHover(linearIndex)}
+      onClick={() => onSelect(entry)}
+      className={cn(
+        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isSelected
+          ? "bg-selected text-foreground"
+          : "text-foreground hover:bg-surface-hover",
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <Icon className="size-3.5 shrink-0 text-subtle-foreground" />
+        <span className="min-w-0 truncate text-ui-control font-medium text-foreground">
+          <HighlightedSnippet text={entry.label} query={trimmedQuery} />
+        </span>
+      </div>
+      <span className="max-w-56 shrink-0 truncate font-mono text-ui-xs text-subtle-foreground">
+        <HighlightedSnippet text={entry.relativePath} query={trimmedQuery} />
+      </span>
+    </button>
+  );
+}
+
+// Renders grouped command palette actions, workspaces, settings sections, thread hits, and workspace file hits.
 export function CommandPaletteResultsList({
   listboxId,
   groupedCommands,
   groupedHits,
+  fileHits = [],
   shouldSearchThreads,
   trimmedQuery,
   activeSelectedIndex,
   onHover,
   onSelectHit,
+  onSelectFile,
 }: {
   listboxId: string;
   groupedCommands: GroupedCommandPaletteEntries;
   groupedHits: GroupedThreadSearchHits;
+  fileHits?: readonly WorkspaceFileEntry[];
   shouldSearchThreads: boolean;
   trimmedQuery: string;
   activeSelectedIndex: number;
   onHover: (index: number) => void;
   onSelectHit: (hit: ThreadSearchHit) => void;
+  onSelectFile?: (entry: WorkspaceFileEntry) => void;
 }) {
   const { t } = useTranslation();
   const workspacesOffset = groupedCommands.actions.length;
   const settingsOffset = workspacesOffset + groupedCommands.workspaces.length;
   const hitsOffset = settingsOffset + groupedCommands.settings.length;
+  const filesOffset = hitsOffset + groupedHits.flatHits.length;
 
   return (
     <div className="flex flex-col gap-2">
@@ -391,6 +452,29 @@ export function CommandPaletteResultsList({
               trimmedQuery={trimmedQuery}
               onHover={onHover}
               onSelect={onSelectHit}
+            />
+          ))}
+        </div>
+      )}
+
+      {shouldSearchThreads && fileHits.length > 0 && onSelectFile && (
+        <div
+          data-testid="command-palette-group-files"
+          className="flex flex-col gap-0.5"
+        >
+          <div className="px-2.5 py-1 text-ui-xs font-medium text-subtle-foreground">
+            {t("threadSearch.filesHeading")}
+          </div>
+          {fileHits.map((entry, idx) => (
+            <WorkspaceFileHitRow
+              key={entry.relativePath}
+              entry={entry}
+              listboxId={listboxId}
+              linearIndex={filesOffset + idx}
+              isSelected={filesOffset + idx === activeSelectedIndex}
+              trimmedQuery={trimmedQuery}
+              onHover={onHover}
+              onSelect={onSelectFile}
             />
           ))}
         </div>
