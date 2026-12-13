@@ -464,7 +464,7 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
     expect(html).toContain("Agent Marketplace");
   });
 
-  test("renders empty fallback and pure SVG stacked bars in UsageTrendChartSlot", async () => {
+  test("renders empty fallback and lazy loading placeholder in UsageTrendChartSlot", async () => {
     const emptyHtml = await renderInLocale(
       "en-US",
       createElement(UsageTrendChartSlot, { points: [] }),
@@ -479,13 +479,24 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
         points: makeDashboard().dailySeries,
       }),
     );
+    expect(chartHtml).toContain("Loading trend chart");
+  });
+
+  test("renders Recharts legend and canvas container in UsageTrendChart", async () => {
+    const { default: UsageTrendChart } = await import(
+      "@/features/usage/UsageTrendChart"
+    );
+    const chartHtml = await renderInLocale(
+      "en-US",
+      createElement(UsageTrendChart, {
+        points: makeDashboard().dailySeries,
+      }),
+    );
     expect(chartHtml).toContain('data-testid="usage-trend-chart-canvas"');
-    expect(chartHtml).toContain("<svg");
-    expect(chartHtml).toContain('data-testid="usage-trend-bar-2026-12-07"');
-    expect(chartHtml).toContain("12-07");
-    expect(chartHtml).toContain("var(--info)");
-    expect(chartHtml).toContain("var(--success)");
-    expect(chartHtml).toContain("var(--warning)");
+    expect(chartHtml).toContain("recharts-responsive-container");
+    expect(chartHtml).toContain("bg-info");
+    expect(chartHtml).toContain("bg-success");
+    expect(chartHtml).toContain("bg-warning");
   });
 });
 
