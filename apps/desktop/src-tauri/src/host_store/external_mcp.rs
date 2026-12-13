@@ -142,6 +142,7 @@ pub fn create_user_external_mcp_server(
     secrets: &InstanceSecretStore,
     input: CreateExternalMcpServerInput,
 ) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
+    let _mutation_guard = settings.lock_mutation();
     let snapshot = settings.current();
     let name = input.name.trim().to_string();
     let id = resolve_new_server_id(input.id.as_deref(), &name, &snapshot.external_mcp_servers)?;
@@ -208,6 +209,7 @@ pub fn update_user_external_mcp_server(
     secrets: &InstanceSecretStore,
     input: UpdateExternalMcpServerInput,
 ) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
+    let _mutation_guard = settings.lock_mutation();
     let existing = settings
         .current()
         .external_mcp_servers
@@ -288,6 +290,7 @@ pub fn clone_user_external_mcp_server(
     server_id: &str,
     new_name: Option<String>,
 ) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
+    let _mutation_guard = settings.lock_mutation();
     let snapshot = settings.current();
     let source = snapshot
         .external_mcp_servers
@@ -337,6 +340,12 @@ pub fn clone_user_external_mcp_server(
             if current.external_mcp_servers.len() >= MAX_USER_EXTERNAL_MCP_SERVERS {
                 return Err(SettingsError::ExternalMcpLimitReached.into());
             }
+            if current.external_mcp_servers.contains_key(&record.id) {
+                return Err(ExternalMcpStoreError::new(
+                    CommandFailureCode::ExternalMcpInvalidConfig,
+                    format!("外部 MCP 服务 ID 已存在：{}", record.id),
+                ));
+            }
             current
                 .external_mcp_servers
                 .insert(record.id.clone(), record.clone());
@@ -358,6 +367,7 @@ pub fn delete_user_external_mcp_server(
     secrets: &InstanceSecretStore,
     server_id: &str,
 ) -> Result<(), ExternalMcpStoreError> {
+    let _mutation_guard = settings.lock_mutation();
     let (_, owned_refs) = settings.try_update::<Vec<String>, ExternalMcpStoreError>(|current| {
         let Some(existing) = current.external_mcp_servers.remove(server_id) else {
             return Err(ExternalMcpStoreError::new(
@@ -479,7 +489,14 @@ fn hydrate_remote_fields(
             }
             val
         }
-        _ => None,
+        ExternalMcpAuthConfig::None
+        | ExternalMcpAuthConfig::CustomHeaders
+        | ExternalMcpAuthConfig::Bearer {
+            token_secret_ref: None,
+        } => None,
+        ExternalMcpAuthConfig::OAuth2 { .. } => {
+            return Err("当前版本暂不支持外部 MCP OAuth2 认证".into());
+        }
     };
     Ok(HydratedRemoteFields {
         headers: resolved_headers,

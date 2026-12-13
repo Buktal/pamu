@@ -214,8 +214,7 @@ mod trust {
             ..Default::default()
         };
 
-        let raw = build_claude_mcp_servers_json(&policy).expect("must serialize mcpServers");
-        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let parsed = build_claude_mcp_servers_value(&policy).expect("must build mcpServers object");
         assert_eq!(parsed["github"]["type"], "stdio");
         assert_eq!(parsed["github"]["command"], "npx");
         assert_eq!(parsed["github"]["env"]["GITHUB_TOKEN"], "ghp_123");

@@ -147,6 +147,9 @@ async fn execute_pi_fork_rpc(
     if !launch_args.iter().any(|arg| arg == "--offline") {
         command.arg("--offline");
     }
+    if !launch_args.iter().any(|arg| arg == "--no-extensions") {
+        command.arg("--no-extensions");
+    }
     command
         .arg("--extension")
         .arg(extension)

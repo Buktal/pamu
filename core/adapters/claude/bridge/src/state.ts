@@ -1,4 +1,5 @@
 // Process-wide shared state: event emission, interaction request bookkeeping, argv conventions, and session binding.
+import type { McpServerConfig } from "@anthropic-ai/claude-agent-sdk";
 import type {
   InteractionReply,
   PermissionMode,
@@ -28,6 +29,7 @@ export const runtime = {
   plan: new PlanTracker(),
   compaction: new ClaudeCompactionTracker(emit),
   subagents: new ClaudeSubagentTracker(),
+  mcpServers: undefined as Record<string, McpServerConfig> | undefined,
   pdfBudget: { usedBytes: 0, usedPages: 0 } as ClaudePdfSessionBudget,
 };
 

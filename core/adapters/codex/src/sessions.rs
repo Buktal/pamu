@@ -200,9 +200,17 @@ fn spawn_codex_peer(
     let path = locate(settings).map_err(|err| NativeSessionOpError::Io(err.message))?;
     let resolved_home = home::prepare_codex_home(settings);
     let mut command = process::cli_command(&path).map_err(NativeSessionOpError::Io)?;
-    command.args(&resolved_home.extra_args).arg("app-server");
+    command.args(&resolved_home.extra_args);
     if let Some(dir) = workspace.filter(|p| p.is_dir()) {
+        let trust_launch = home::build_codex_trust_launch(
+            dir,
+            &pamu_provider_api::WorkspaceSessionTrustPolicy::default(),
+        );
+        command.args(&trust_launch.args);
+        command.arg("app-server");
         command.current_dir(dir);
+    } else {
+        command.arg("app-server");
     }
     home::apply_codex_env(&mut command, settings, &resolved_home);
     let proc = JsonProcess::spawn(command).map_err(NativeSessionOpError::Io)?;

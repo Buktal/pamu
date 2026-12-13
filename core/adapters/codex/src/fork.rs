@@ -35,9 +35,14 @@ pub(crate) async fn run_fork_native_session(
         .target_workspace
         .as_deref()
         .unwrap_or(&request.workspace);
+    let trust_launch = home::build_codex_trust_launch(
+        target_dir,
+        &pamu_provider_api::WorkspaceSessionTrustPolicy::default(),
+    );
     let mut command = process::cli_command(&path).map_err(NativeSessionOpError::Io)?;
     command
         .args(&resolved_home.extra_args)
+        .args(&trust_launch.args)
         .arg("app-server")
         .current_dir(target_dir);
     home::apply_codex_env(&mut command, &settings, &resolved_home);

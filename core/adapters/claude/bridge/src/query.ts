@@ -282,18 +282,10 @@ export function resolveBridgeRestrictedSettingsPath(
   return trimmed && trimmed.length > 0 ? trimmed : undefined;
 }
 
-// Parses the native Claude SDK `mcpServers` map injected by the Rust adapter for authorized servers.
-export function resolveBridgeMcpServers(
-  raw: string | undefined = process.env.PAMU_CLAUDE_MCP_SERVERS_JSON,
+// Validates and normalizes an unknown `mcpServers` map object into native Claude SDK server configs.
+export function parseBridgeMcpServersObject(
+  parsed: unknown,
 ): Record<string, McpServerConfig> | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return undefined;
-  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return undefined;
   }
@@ -308,6 +300,19 @@ export function resolveBridgeMcpServers(
   return Object.fromEntries(entries) as Record<string, McpServerConfig>;
 }
 
+// Parses the native Claude SDK `mcpServers` JSON env override if present (never set in production host spawns).
+export function resolveBridgeMcpServers(
+  raw: string | undefined = process.env.PAMU_CLAUDE_MCP_SERVERS_JSON,
+): Record<string, McpServerConfig> | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  try {
+    return parseBridgeMcpServersObject(JSON.parse(trimmed));
+  } catch {
+    return undefined;
+  }
+}
+
 // Opens a resumable SDK query configured with the resolved permission/model policy and registers it in runtime.
 export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
   const prompts = new PassThrough({ objectMode: true });
@@ -315,7 +320,7 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
   const resume = session();
   const settingSources = resolveBridgeSettingSources();
   const restrictedSettingsPath = resolveBridgeRestrictedSettingsPath();
-  const mcpServers = resolveBridgeMcpServers();
+  const mcpServers = runtime.mcpServers ?? resolveBridgeMcpServers();
   const childEnv: Record<string, string | undefined> = {
     ...process.env,
     DISABLE_AUTOUPDATER: "1",

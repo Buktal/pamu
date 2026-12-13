@@ -181,15 +181,23 @@ impl ProviderAdapter for ClaudeAdapter {
             } else {
                 command.env_remove(trust::CLAUDE_RESTRICTED_SETTINGS_FILE_ENV);
             }
-            if let Some(mcp_json) = trust::build_claude_mcp_servers_json(&context.workspace_trust) {
-                command.env(trust::CLAUDE_MCP_SERVERS_ENV, mcp_json);
-            } else {
-                command.env_remove(trust::CLAUDE_MCP_SERVERS_ENV);
-            }
+            command.env_remove(trust::CLAUDE_MCP_SERVERS_ENV);
             if let Some(session) = context.native_session {
                 command.arg(session);
             }
-            let bridge = JsonProcess::spawn(command)?;
+            let mut bridge = JsonProcess::spawn(command)?;
+            if let Some(mcp_servers) =
+                trust::build_claude_mcp_servers_value(&context.workspace_trust)
+            {
+                let init_frame = serde_json::json!({
+                    "type": "initMcpServers",
+                    "mcpServers": mcp_servers,
+                });
+                if let Err(err) = bridge.send(&init_frame).await {
+                    bridge.close().await;
+                    return Err(err);
+                }
+            }
             let (session, input, output) = session::session_channels();
             tokio::spawn(run_bridge(bridge, input, output, trust_guard));
             Ok(session)

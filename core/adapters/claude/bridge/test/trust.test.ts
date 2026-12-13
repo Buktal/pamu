@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { handleBridgeCommand } from "../src/commands";
 import {
   resolveBridgeMcpServers,
   resolveBridgeRestrictedSettingsPath,
   resolveBridgeSettingSources,
 } from "../src/query";
+import { runtime } from "../src/state";
 
 describe("Claude bridge untrusted workspace settingSources", () => {
   test("defaults fail-closed to user-only settingSources when env is unset or blank", () => {
@@ -67,5 +69,33 @@ describe("Claude bridge untrusted workspace settingSources", () => {
         headers: { Authorization: "Bearer lin_tok" },
       },
     });
+  });
+
+  test("hydrates mcpServers via initMcpServers command without touching process.env", async () => {
+    const previous = runtime.mcpServers;
+    runtime.mcpServers = undefined;
+    try {
+      await handleBridgeCommand({
+        type: "initMcpServers",
+        mcpServers: {
+          local: {
+            type: "stdio",
+            command: "npx",
+            args: ["demo"],
+            env: { SECRET: "s_123" },
+          },
+        },
+      });
+      expect(runtime.mcpServers).toEqual({
+        local: {
+          type: "stdio",
+          command: "npx",
+          args: ["demo"],
+          env: { SECRET: "s_123" },
+        },
+      });
+    } finally {
+      runtime.mcpServers = previous;
+    }
   });
 });

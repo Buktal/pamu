@@ -357,22 +357,10 @@ fn apply_auth_patch(
             }
             Ok(ExternalMcpAuthConfig::CustomHeaders)
         }
-        ExternalMcpAuthPatch::OAuth2 {
-            client_id,
-            authorization_url,
-            token_url,
-            scopes,
-        } => {
-            if let Some(old_ref) = prev_bearer_ref {
-                obsolete.push(old_ref);
-            }
-            Ok(ExternalMcpAuthConfig::OAuth2 {
-                client_id,
-                authorization_url,
-                token_url,
-                scopes,
-            })
-        }
+        ExternalMcpAuthPatch::OAuth2 { .. } => Err(ExternalMcpStoreError::new(
+            CommandFailureCode::ExternalMcpInvalidConfig,
+            "当前版本暂不支持外部 MCP OAuth2 认证，请改用 Bearer Token 或自定义请求头",
+        )),
     }
 }
 

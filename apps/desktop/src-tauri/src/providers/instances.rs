@@ -290,6 +290,7 @@ pub fn create_instance(
     secrets: &InstanceSecretStore,
     input: CreateProviderInstanceInput,
 ) -> Result<ProviderInstanceConfig, String> {
+    let _mutation_guard = settings.lock_mutation();
     let snapshot = settings.current();
     if snapshot.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
         return Err(SettingsError::InstanceLimitReached.summary().to_string());
@@ -389,6 +390,7 @@ pub fn update_instance(
     secrets: &InstanceSecretStore,
     input: UpdateProviderInstanceInput,
 ) -> Result<ProviderInstanceConfig, String> {
+    let _mutation_guard = settings.lock_mutation();
     let existing = settings
         .current()
         .provider_instances
@@ -445,10 +447,15 @@ pub fn update_instance(
         }
     };
 
+    let mut updated = updated;
     let persist = settings.try_update::<ProviderInstanceConfig, String>(|current| {
-        if !current.provider_instances.contains_key(&updated.id) {
+        let Some(latest) = current.provider_instances.get(&updated.id) else {
             return Err(format!("找不到 Provider 实例：{}", updated.id));
-        }
+        };
+        // Preserve runtime-updated turn defaults that may have committed concurrently outside `lock_mutation`.
+        updated.last_permission_mode = latest.last_permission_mode;
+        updated.last_model_id = latest.last_model_id.clone();
+        updated.last_reasoning_effort = latest.last_reasoning_effort.clone();
         current
             .provider_instances
             .insert(updated.id.clone(), updated.clone());
@@ -474,6 +481,7 @@ pub fn delete_instance(
     secrets: &InstanceSecretStore,
     instance_id: &str,
 ) -> Result<(), String> {
+    let _mutation_guard = settings.lock_mutation();
     let (_, owned_refs) = settings.try_update::<Vec<String>, String>(|current| {
         let Some(existing) = current.provider_instances.get(instance_id) else {
             return Err(format!("找不到 Provider 实例：{instance_id}"));
@@ -582,6 +590,7 @@ pub fn shell_set_default_provider_instance(
     instance_id: Option<String>,
 ) -> HostResult<DesktopSettings> {
     let settings = main.app_handle().state::<Arc<SettingsStore>>();
+    let _mutation_guard = settings.lock_mutation();
     let normalized = instance_id
         .as_deref()
         .map(str::trim)

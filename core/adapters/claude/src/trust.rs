@@ -15,14 +15,14 @@ pub(crate) const CLAUDE_SETTING_SOURCES_ENV: &str = "PAMU_CLAUDE_SETTING_SOURCES
 /// Env var pointing the Claude SDK bridge to a temporary restricted `--settings` JSON file.
 pub(crate) const CLAUDE_RESTRICTED_SETTINGS_FILE_ENV: &str = "PAMU_CLAUDE_RESTRICTED_SETTINGS_FILE";
 
-/// Env var passing serialized native Claude SDK `mcpServers` map for authorized external MCPs.
+/// Env var scrubbed from bridge environment so hydrated external MCP secrets travel only over stdin.
 pub(crate) const CLAUDE_MCP_SERVERS_ENV: &str = "PAMU_CLAUDE_MCP_SERVERS_JSON";
 
-/// Builds the JSON-serialized native Claude Agent SDK `mcpServers` map from authorized servers.
+/// Builds the native Claude Agent SDK `mcpServers` map value from authorized servers.
 /// Returns `None` when no external MCP servers are authorized for this session.
-pub(crate) fn build_claude_mcp_servers_json(
+pub(crate) fn build_claude_mcp_servers_value(
     policy: &WorkspaceSessionTrustPolicy,
-) -> Option<String> {
+) -> Option<Value> {
     if policy.external_mcp_servers.is_empty() {
         return None;
     }
@@ -60,7 +60,7 @@ pub(crate) fn build_claude_mcp_servers_json(
         };
         map.insert(server.name.clone(), entry);
     }
-    serde_json::to_string(&Value::Object(map)).ok()
+    Some(Value::Object(map))
 }
 
 /// Builds one Claude SDK `http` or `sse` MCP server config object with optional Bearer header.

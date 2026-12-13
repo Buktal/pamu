@@ -14,7 +14,11 @@ import {
   runClaudeForkSession,
 } from "./fork";
 import { resolveClaudeQueryPolicy } from "./policy";
-import { closeIdleQuery, openQuery } from "./query";
+import {
+  closeIdleQuery,
+  openQuery,
+  parseBridgeMcpServersObject,
+} from "./query";
 import {
   type ClaudeListSessionsInput,
   type ClaudeReadHistoryInput,
@@ -153,9 +157,16 @@ async function handleStartCommand(
   }
 }
 
+export type BridgeControlCommand =
+  | Command
+  | { type: "initMcpServers"; mcpServers: unknown };
+
 // Dispatches one wire-protocol command to the shared Claude bridge runtime.
-export async function handleBridgeCommand(command: Command) {
+export async function handleBridgeCommand(command: BridgeControlCommand) {
   switch (command.type) {
+    case "initMcpServers":
+      runtime.mcpServers = parseBridgeMcpServersObject(command.mcpServers);
+      break;
     case "start":
       await handleStartCommand(command);
       break;

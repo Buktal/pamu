@@ -4,6 +4,7 @@
 mod contracts;
 mod digest;
 pub mod mcp_router;
+mod project_trust;
 pub mod rules;
 pub mod skills;
 pub mod workspace_mcp;
@@ -34,6 +35,7 @@ pub use mcp_router::{
     probe::is_same_origin,
     stderr_ring::StderrRingBuffer,
 };
+pub use project_trust::{compute_workspace_project_config_digest, discover_native_config_notices};
 pub use rules::{
     DiscoveredProjectRules, USER_GLOBAL_RULE_RELATIVE_PATHS, discover_project_rules,
     resolve_user_home_dir,
@@ -42,7 +44,6 @@ pub use skills::{DiscoveredSkills, USER_GLOBAL_SKILL_ROOT_RELATIVE_PATHS, discov
 pub(crate) use workspace_mcp::resolve_store_workspace_trust_policy;
 pub use workspace_mcp::{
     DiscoveredWorkspaceMcp, WorkspaceMcpDeclaration, compute_untrusted_digest,
-    compute_workspace_project_config_digest, discover_native_config_notices,
     discover_workspace_mcp_declarations, evaluate_declaration_trust_status,
     evaluate_workspace_session_trust_policy, project_workspace_mcp_states,
 };

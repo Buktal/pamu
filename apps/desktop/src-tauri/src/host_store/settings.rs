@@ -145,6 +145,7 @@ impl PendingSettings {
         Ok(SettingsStore {
             path: self.path,
             current: Mutex::new(settings),
+            mutation_lock: Mutex::new(()),
         })
     }
 }
@@ -154,9 +155,16 @@ impl PendingSettings {
 pub struct SettingsStore {
     path: PathBuf,
     current: Mutex<DesktopSettings>,
+    mutation_lock: Mutex<()>,
 }
 
 impl SettingsStore {
+    /// Serializes multi-step config and vault mutations across external MCP and provider instances.
+    /// Callers must respect lock order: `lock_mutation()` -> `InstanceSecretStore` -> `try_update()`.
+    pub fn lock_mutation(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.mutation_lock.lock().expect("lock poisoned")
+    }
+
     /// Inspects and commits `settings.json` in one step for standalone callers and tests.
     #[allow(dead_code)]
     pub fn load(data_directory: &Path) -> Result<Self, SettingsError> {

@@ -19,12 +19,13 @@ use pamu_provider_api::{
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::project_trust::{compute_workspace_project_config_digest, is_within_workspace_boundary};
 use crate::{
     extensions::{
         ExtensionDiscoveryDiagnostic, McpConflictState, McpServerSource, McpServerState,
         McpServerStatus, WorkspaceExtensionKind, WorkspaceExtensionOverride,
-        WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus, WorkspaceNativeConfigNotice,
-        compute_declaration_digest, redact_declaration_url,
+        WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus, compute_declaration_digest,
+        redact_declaration_url,
     },
     storage::Store,
 };
@@ -391,86 +392,6 @@ pub(crate) fn resolve_store_workspace_trust_policy(
     )
 }
 
-/// Computes a deterministic SHA-256 digest over native project config files inside `execution_root`.
-pub fn compute_workspace_project_config_digest(execution_root: &Path) -> String {
-    const CONFIG_PATHS: &[&str] = &[
-        ".claude/settings.json",
-        ".claude/settings.local.json",
-        ".codex/config.toml",
-        "opencode.json",
-        ".opencode/opencode.json",
-        ".pi/settings.json",
-        ".gemini/settings.json",
-    ];
-    let mut payload = String::new();
-    for rel in CONFIG_PATHS {
-        let full = execution_root.join(rel);
-        if let Ok(meta) = fs::symlink_metadata(&full)
-            && is_within_workspace_boundary(execution_root, &full, meta.file_type().is_symlink())
-            && let Ok(bytes) = fs::read(&full)
-        {
-            payload.push_str(rel);
-            payload.push(':');
-            payload.push_str(&compute_declaration_digest(&bytes));
-            payload.push('\n');
-        }
-    }
-    compute_declaration_digest(payload.as_bytes())
-}
-
-/// Discovers honest read-only notices for native workspace configs when a provider protocol cannot
-/// programmatically block them (remote OpenCode, Antigravity, or generic ACP).
-pub fn discover_native_config_notices(
-    execution_root: &Path,
-    active_driver: Option<&str>,
-    is_remote_opencode: bool,
-) -> Vec<WorkspaceNativeConfigNotice> {
-    let mut notices = Vec::new();
-    let driver = active_driver.unwrap_or_default();
-
-    if is_remote_opencode {
-        notices.push(WorkspaceNativeConfigNotice {
-            provider: "opencode".into(),
-            relative_path: "opencode.json".into(),
-            summary: "Remote OpenCode server controls project config loading; Pamu cannot enforce local OPENCODE_DISABLE_PROJECT_CONFIG on remote instances.".into(),
-        });
-    }
-
-    let check_acp_files = driver.is_empty() || matches!(driver, "antigravity" | "acp");
-    if check_acp_files {
-        let candidates: &[(&str, &str, &str)] = &[
-            (
-                "antigravity",
-                ".gemini/settings.json",
-                "Workspace contains .gemini/settings.json; Antigravity ACP has no protocol switch to block native workspace config auto-loading.",
-            ),
-            (
-                if driver == "antigravity" {
-                    "antigravity"
-                } else {
-                    "acp"
-                },
-                ".mcp.json",
-                "Pamu does not inject untrusted .mcp.json servers, but some ACP agents may read workspace .mcp.json directly without a client disable flag.",
-            ),
-        ];
-        for (provider, rel, summary) in candidates {
-            if driver == "acp" && *provider == "antigravity" {
-                continue;
-            }
-            if execution_root.join(rel).is_file() {
-                notices.push(WorkspaceNativeConfigNotice {
-                    provider: (*provider).to_string(),
-                    relative_path: (*rel).to_string(),
-                    summary: (*summary).to_string(),
-                });
-            }
-        }
-    }
-
-    notices
-}
-
 /// Parses and validates one entry inside `.mcp.json`'s `mcpServers` map.
 fn parse_workspace_mcp_entry(name: &str, value: &Value) -> Result<WorkspaceMcpDeclaration, String> {
     let obj = value
@@ -696,15 +617,4 @@ fn parse_string_map(
         out.insert(k.clone(), val_str.to_string());
     }
     Ok(out)
-}
-
-/// Verifies `candidate` does not escape `execution_root` via symlink or junction traversal.
-fn is_within_workspace_boundary(execution_root: &Path, candidate: &Path, is_symlink: bool) -> bool {
-    let Ok(canonical_root) = dunce::canonicalize(execution_root) else {
-        return !is_symlink;
-    };
-    let Ok(canonical_target) = dunce::canonicalize(candidate) else {
-        return false;
-    };
-    canonical_target.starts_with(&canonical_root)
 }

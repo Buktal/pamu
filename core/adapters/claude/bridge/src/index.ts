@@ -1,14 +1,17 @@
 // Entry point: dispatches standalone bridge subcommands or runs the interactive stdin command loop.
 import { createInterface, type Interface } from "node:readline";
-import type { ProviderCommand as Command } from "@pamu/contracts";
-import { handleBridgeCommand, tryRunStandaloneMode } from "./commands";
+import {
+  type BridgeControlCommand,
+  handleBridgeCommand,
+  tryRunStandaloneMode,
+} from "./commands";
 import { dismissRequests, emit, errorText, executable, runtime } from "./state";
 
 // Main loop: startup validation and line-delimited command dispatch.
 async function main(input: Interface) {
   if (!executable) throw new Error("缺少 Claude 可执行文件路径。");
   for await (const line of input) {
-    await handleBridgeCommand(JSON.parse(line) as Command);
+    await handleBridgeCommand(JSON.parse(line) as BridgeControlCommand);
     if (runtime.closing) break;
   }
 }

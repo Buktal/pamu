@@ -1173,5 +1173,28 @@ mod external_mcp_store_tests {
                 ..
             }
         ));
+
+        // Unimplemented OAuth2 MCP auth fails closed on write rather than silently dropping credentials.
+        let oauth_err = create_user_external_mcp_server(
+            &settings,
+            &secrets,
+            CreateExternalMcpServerInput {
+                id: Some("oauth-unsupported".into()),
+                name: "OAuth Unsupported".into(),
+                enabled: true,
+                transport: ExternalMcpTransportInput::StreamableHttp {
+                    url: "https://mcp.example.com/oauth".into(),
+                    headers: vec![],
+                    auth: ExternalMcpAuthPatch::OAuth2 {
+                        client_id: Some("cid".into()),
+                        authorization_url: Some("https://auth.example.com/authorize".into()),
+                        token_url: Some("https://auth.example.com/token".into()),
+                        scopes: vec!["read".into()],
+                    },
+                },
+            },
+        )
+        .unwrap_err();
+        assert_eq!(oauth_err.code, CommandFailureCode::ExternalMcpInvalidConfig);
     }
 }

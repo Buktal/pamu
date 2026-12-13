@@ -28,6 +28,8 @@ mod auth {
             "http://accounts.google.com/o/oauth2/v2/auth",
             "https://accounts.google.com.evil.example/oauth",
             "https://accounts.google.com@evil.example/oauth",
+            r"https://evil.com\.google.com/oauth",
+            "https://evil.com\\.google.com/oauth",
             "javascript:alert(1)",
             "file:///etc/passwd",
             "https://evil.example/google.com",

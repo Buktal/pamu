@@ -7,9 +7,25 @@ use std::{
     env,
 };
 
+use pamu_provider_api::{HydratedExternalMcpTransport, ResolvedExternalMcpServer};
+
 /// Expands `${env:VAR}` placeholders inside `input` using `overlay` first, then process env.
 /// Appends any missing variable names into `missing` (deduplicated, sorted order).
 pub fn expand_env_placeholders<F>(input: &str, lookup: &F, missing: &mut BTreeSet<String>) -> String
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let mut ignored = Vec::new();
+    expand_env_placeholders_with_secrets(input, lookup, missing, &mut ignored)
+}
+
+/// Expands `${env:VAR}` placeholders while recording resolved non-empty secret values for redaction.
+fn expand_env_placeholders_with_secrets<F>(
+    input: &str,
+    lookup: &F,
+    missing: &mut BTreeSet<String>,
+    resolved_secrets: &mut Vec<String>,
+) -> String
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -26,6 +42,9 @@ where
         if var_name.is_empty() {
             out.push_str(&rest[start..start + 6 + end + 1]);
         } else if let Some(value) = lookup(var_name) {
+            if !value.is_empty() && !resolved_secrets.iter().any(|s| s == &value) {
+                resolved_secrets.push(value.clone());
+            }
             out.push_str(&value);
         } else {
             missing.insert(var_name.to_string());
@@ -37,22 +56,25 @@ where
     out
 }
 
-/// Expanded stdio command, argument vector, working directory, and environment entries.
+/// Expanded stdio command, argument vector, working directory, environment entries, and resolved secrets.
 pub struct ExpandedStdioFields {
     pub command: String,
     pub args: Vec<String>,
     pub cwd: Option<String>,
     pub env: Vec<(String, String)>,
+    pub expanded_secrets: Vec<String>,
 }
 
-/// Expanded remote endpoint URL, custom headers, and optional Bearer token.
+/// Expanded remote endpoint URL, custom headers, optional Bearer token, and resolved secrets.
 pub struct ExpandedRemoteFields {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub bearer_token: Option<String>,
+    pub expanded_secrets: Vec<String>,
 }
 
 /// Expands `${env:VAR}` across a stdio server's command, args, cwd, and environment map.
+/// Checks server-level `overlay` before falling back to host process `env::var`.
 /// Returns `Err(missing_vars)` if any required placeholder cannot be resolved.
 pub fn expand_stdio_fields(
     command: &str,
@@ -65,29 +87,42 @@ pub fn expand_stdio_fields(
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
     let lookup = |name: &str| -> Option<String> {
-        // Only fall back to host process env for values referenced in `${env:VAR}` (avoid self-ref loops).
-        if let Ok(val) = env::var(name)
-            && !val.is_empty()
-        {
-            return Some(val);
-        }
-        overlay
+        if let Some(local) = overlay
             .get(name)
             .copied()
             .filter(|v| !v.contains("${env:") && !v.is_empty())
-            .map(str::to_string)
+        {
+            return Some(local.to_string());
+        }
+        env::var(name).ok().filter(|v| !v.is_empty())
     };
 
     let mut missing = BTreeSet::new();
-    let expanded_cmd = expand_env_placeholders(command, &lookup, &mut missing);
+    let mut expanded_secrets = Vec::new();
+    let expanded_cmd =
+        expand_env_placeholders_with_secrets(command, &lookup, &mut missing, &mut expanded_secrets);
     let expanded_args: Vec<String> = args
         .iter()
-        .map(|arg| expand_env_placeholders(arg, &lookup, &mut missing))
+        .map(|arg| {
+            expand_env_placeholders_with_secrets(arg, &lookup, &mut missing, &mut expanded_secrets)
+        })
         .collect();
-    let expanded_cwd = cwd.map(|dir| expand_env_placeholders(dir, &lookup, &mut missing));
+    let expanded_cwd = cwd.map(|dir| {
+        expand_env_placeholders_with_secrets(dir, &lookup, &mut missing, &mut expanded_secrets)
+    });
     let expanded_env: Vec<(String, String)> = env_entries
         .iter()
-        .map(|(k, v)| (k.clone(), expand_env_placeholders(v, &lookup, &mut missing)))
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                expand_env_placeholders_with_secrets(
+                    v,
+                    &lookup,
+                    &mut missing,
+                    &mut expanded_secrets,
+                ),
+            )
+        })
         .collect();
 
     if !missing.is_empty() {
@@ -98,6 +133,7 @@ pub fn expand_stdio_fields(
         args: expanded_args,
         cwd: expanded_cwd,
         env: expanded_env,
+        expanded_secrets,
     })
 }
 
@@ -110,13 +146,26 @@ pub fn expand_remote_fields(
 ) -> Result<ExpandedRemoteFields, Vec<String>> {
     let lookup = |name: &str| -> Option<String> { env::var(name).ok().filter(|v| !v.is_empty()) };
     let mut missing = BTreeSet::new();
-    let expanded_url = expand_env_placeholders(url, &lookup, &mut missing);
+    let mut expanded_secrets = Vec::new();
+    let expanded_url =
+        expand_env_placeholders_with_secrets(url, &lookup, &mut missing, &mut expanded_secrets);
     let expanded_headers: Vec<(String, String)> = headers
         .iter()
-        .map(|(k, v)| (k.clone(), expand_env_placeholders(v, &lookup, &mut missing)))
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                expand_env_placeholders_with_secrets(
+                    v,
+                    &lookup,
+                    &mut missing,
+                    &mut expanded_secrets,
+                ),
+            )
+        })
         .collect();
-    let expanded_token =
-        bearer_token.map(|tok| expand_env_placeholders(tok, &lookup, &mut missing));
+    let expanded_token = bearer_token.map(|tok| {
+        expand_env_placeholders_with_secrets(tok, &lookup, &mut missing, &mut expanded_secrets)
+    });
     if !missing.is_empty() {
         return Err(missing.into_iter().collect());
     }
@@ -124,5 +173,110 @@ pub fn expand_remote_fields(
         url: expanded_url,
         headers: expanded_headers,
         bearer_token: expanded_token,
+        expanded_secrets,
+    })
+}
+
+/// Appends a non-empty secret value to `target` without duplicating an existing entry.
+fn push_unique_secret(target: &mut Vec<String>, candidate: &str) {
+    if !candidate.is_empty() && !target.iter().any(|existing| existing == candidate) {
+        target.push(candidate.to_string());
+    }
+}
+
+/// Expands remote HTTP/SSE `${env:VAR}` fields and registers every resolved secret for redaction.
+fn expand_remote_transport_fields(
+    url: &str,
+    headers: &[(String, String)],
+    bearer_token: Option<&str>,
+    secret_values: &mut Vec<String>,
+) -> Result<ExpandedRemoteFields, Vec<String>> {
+    let expanded = expand_remote_fields(url, headers, bearer_token)?;
+    for resolved in &expanded.expanded_secrets {
+        push_unique_secret(secret_values, resolved);
+    }
+    for ((_, raw_val), (_, exp_val)) in headers.iter().zip(expanded.headers.iter()) {
+        if raw_val.contains("${env:") {
+            push_unique_secret(secret_values, exp_val);
+        }
+    }
+    if let (Some(raw_tok), Some(exp_tok)) = (bearer_token, expanded.bearer_token.as_deref())
+        && raw_tok.contains("${env:")
+    {
+        push_unique_secret(secret_values, exp_tok);
+    }
+    Ok(expanded)
+}
+
+/// Expands `${env:VAR}` placeholders inside an in-memory hydrated MCP server definition and records
+/// every expanded secret value in `secret_values` so downstream CLI adapters never expose them in argv or logs.
+pub fn expand_resolved_server(
+    server: &ResolvedExternalMcpServer,
+) -> Result<ResolvedExternalMcpServer, Vec<String>> {
+    let mut secret_values = server.secret_values.clone();
+    let transport = match &server.transport {
+        HydratedExternalMcpTransport::Stdio {
+            command,
+            args,
+            cwd,
+            env,
+        } => {
+            let expanded = expand_stdio_fields(command, args, cwd.as_deref(), env)?;
+            for resolved in &expanded.expanded_secrets {
+                push_unique_secret(&mut secret_values, resolved);
+            }
+            for ((_, raw_val), (_, exp_val)) in env.iter().zip(expanded.env.iter()) {
+                if raw_val.contains("${env:") {
+                    push_unique_secret(&mut secret_values, exp_val);
+                }
+            }
+            HydratedExternalMcpTransport::Stdio {
+                command: expanded.command,
+                args: expanded.args,
+                cwd: expanded.cwd,
+                env: expanded.env,
+            }
+        }
+        HydratedExternalMcpTransport::StreamableHttp {
+            url,
+            headers,
+            bearer_token,
+        } => {
+            let expanded = expand_remote_transport_fields(
+                url,
+                headers,
+                bearer_token.as_deref(),
+                &mut secret_values,
+            )?;
+            HydratedExternalMcpTransport::StreamableHttp {
+                url: expanded.url,
+                headers: expanded.headers,
+                bearer_token: expanded.bearer_token,
+            }
+        }
+        HydratedExternalMcpTransport::Sse {
+            url,
+            headers,
+            bearer_token,
+        } => {
+            let expanded = expand_remote_transport_fields(
+                url,
+                headers,
+                bearer_token.as_deref(),
+                &mut secret_values,
+            )?;
+            HydratedExternalMcpTransport::Sse {
+                url: expanded.url,
+                headers: expanded.headers,
+                bearer_token: expanded.bearer_token,
+            }
+        }
+    };
+    Ok(ResolvedExternalMcpServer {
+        id: server.id.clone(),
+        name: server.name.clone(),
+        enabled: server.enabled,
+        transport,
+        secret_values,
     })
 }

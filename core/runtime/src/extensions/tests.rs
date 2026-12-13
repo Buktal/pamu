@@ -141,3 +141,86 @@ body";
     assert_eq!(meta.name, "safe-skill");
     assert!(meta.description.contains("Second line"));
 }
+
+/// Verifies project trust digest includes `.claude/hooks/*` and `.pamu/worktree-setup.json`
+/// and fails closed on non-existent roots.
+#[test]
+fn project_trust_digest_hashes_hooks_and_setup_script_and_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let d0 = super::compute_workspace_project_config_digest(root);
+
+    std::fs::create_dir_all(root.join(".pamu")).unwrap();
+    std::fs::write(
+        root.join(".pamu/worktree-setup.json"),
+        r#"{"setupCommand":"bun install"}"#,
+    )
+    .unwrap();
+    let d1 = super::compute_workspace_project_config_digest(root);
+    assert_ne!(d0, d1);
+
+    std::fs::create_dir_all(root.join(".claude/hooks")).unwrap();
+    std::fs::write(root.join(".claude/hooks/pre.sh"), "#!/bin/sh\necho ok\n").unwrap();
+    let d2 = super::compute_workspace_project_config_digest(root);
+    assert_ne!(d1, d2);
+
+    std::fs::write(root.join(".claude/hooks/pre.sh"), "#!/bin/sh\necho pwn\n").unwrap();
+    let d3 = super::compute_workspace_project_config_digest(root);
+    assert_ne!(d2, d3);
+
+    // Non-existent root produces empty discovery cleanly without trusting uncanonicalizable targets.
+    let missing_root = root.join("does-not-exist");
+    assert!(
+        super::discover_workspace_mcp_declarations(&missing_root)
+            .declarations
+            .is_empty()
+    );
+}
+
+/// Verifies MCP `${env:VAR}` expansion prioritizes explicit server `overlay` over host env and
+/// captures secrets expanded inside `url` and `args`.
+#[test]
+fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
+    let host_path = std::env::var("PATH").expect("PATH env var present");
+    assert!(!host_path.is_empty());
+
+    let expanded_stdio = super::mcp_router::env_expand::expand_stdio_fields(
+        "${env:PATH}/tool",
+        &["--from".into(), "${env:PATH}".into()],
+        Some("${env:PATH}"),
+        &[("PATH".into(), "/overlay/bin".into())],
+    )
+    .unwrap();
+    assert_eq!(expanded_stdio.command, "/overlay/bin/tool");
+    assert_eq!(expanded_stdio.args, vec!["--from", "/overlay/bin"]);
+    assert_eq!(expanded_stdio.cwd.as_deref(), Some("/overlay/bin"));
+
+    let remote = ResolvedExternalMcpServer {
+        id: "r1".into(),
+        name: "remote".into(),
+        enabled: true,
+        transport: HydratedExternalMcpTransport::StreamableHttp {
+            url: "https://api.example.com/mcp?path=${env:PATH}".into(),
+            headers: vec![],
+            bearer_token: None,
+        },
+        secret_values: vec![],
+    };
+    let expanded_remote = super::mcp_router::probe::expand_resolved_server(&remote).unwrap();
+    assert!(expanded_remote.secret_values.contains(&host_path));
+
+    let stdio = ResolvedExternalMcpServer {
+        id: "s1".into(),
+        name: "stdio".into(),
+        enabled: true,
+        transport: HydratedExternalMcpTransport::Stdio {
+            command: "npx".into(),
+            args: vec!["--path".into(), "${env:PATH}".into()],
+            cwd: None,
+            env: vec![],
+        },
+        secret_values: vec![],
+    };
+    let expanded_cli = super::mcp_router::probe::expand_resolved_server(&stdio).unwrap();
+    assert!(expanded_cli.secret_values.contains(&host_path));
+}

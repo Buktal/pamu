@@ -189,7 +189,7 @@ fn read_profile_oauth_account(profile_dir: &Path) -> Option<Option<String>> {
 }
 
 /// Extracts and strictly validates an allowlisted HTTPS Google OAuth URL from CLI output text.
-/// Rejects non-HTTPS schemes, userinfo phishing (`@`), and non-Google domains.
+/// Rejects non-HTTPS schemes, backslash authority confusion, userinfo phishing (`@`), and non-Google domains.
 pub fn extract_and_validate_oauth_url(line: &str) -> Option<String> {
     for token in line.split_whitespace() {
         let trimmed = token.trim_matches(|ch: char| {
@@ -198,28 +198,28 @@ pub fn extract_and_validate_oauth_url(line: &str) -> Option<String> {
                 '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';' | '.'
             )
         });
-        let Some(rest) = trimmed.strip_prefix("https://") else {
+        if trimmed.contains('\\') || trimmed.chars().any(char::is_control) {
+            continue;
+        }
+        let Ok(parsed) = url::Url::parse(trimmed) else {
             continue;
         };
-        if trimmed.chars().any(char::is_control) {
+        if parsed.scheme() != "https"
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+        {
             continue;
         }
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        if authority.is_empty() || authority.contains('@') {
+        let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
             continue;
-        }
-        let host = authority
-            .split(':')
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        };
         let allowed_host = host == "accounts.google.com"
             || host == "oauth2.googleapis.com"
             || host == "antigravity.google"
             || host.ends_with(".google.com")
             || host.ends_with(".googleapis.com");
         if allowed_host {
-            return Some(trimmed.to_string());
+            return Some(parsed.into());
         }
     }
     None

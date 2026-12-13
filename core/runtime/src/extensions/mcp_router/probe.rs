@@ -39,10 +39,8 @@ use crate::{
     redaction::redact_secrets_with_values,
 };
 
-use super::{
-    env_expand::{expand_remote_fields, expand_stdio_fields},
-    stderr_ring::StderrRingBuffer,
-};
+pub use super::env_expand::expand_resolved_server;
+use super::stderr_ring::StderrRingBuffer;
 
 /// Scoped redaction context passed through probe helpers to build scrubbed failure diagnostics.
 #[derive(Clone, Copy)]
@@ -126,89 +124,7 @@ pub fn resolve_server_for_connect(
     })
 }
 
-/// Expands `${env:VAR}` placeholders inside an in-memory hydrated MCP server definition and records
-/// every expanded secret value in `secret_values` so downstream CLI adapters never expose them in argv or logs.
-pub fn expand_resolved_server(
-    server: &ResolvedExternalMcpServer,
-) -> Result<ResolvedExternalMcpServer, Vec<String>> {
-    let mut secret_values = server.secret_values.clone();
-    let mut push_secret = |raw: &str, expanded: &str| {
-        if raw.contains("${env:")
-            && !expanded.is_empty()
-            && !secret_values.iter().any(|existing| existing == expanded)
-        {
-            secret_values.push(expanded.to_string());
-        }
-    };
-    let transport = match &server.transport {
-        HydratedExternalMcpTransport::Stdio {
-            command,
-            args,
-            cwd,
-            env,
-        } => {
-            let expanded = expand_stdio_fields(command, args, cwd.as_deref(), env)?;
-            for ((_, raw_val), (_, exp_val)) in env.iter().zip(expanded.env.iter()) {
-                push_secret(raw_val, exp_val);
-            }
-            HydratedExternalMcpTransport::Stdio {
-                command: expanded.command,
-                args: expanded.args,
-                cwd: expanded.cwd,
-                env: expanded.env,
-            }
-        }
-        HydratedExternalMcpTransport::StreamableHttp {
-            url,
-            headers,
-            bearer_token,
-        } => {
-            let expanded = expand_remote_fields(url, headers, bearer_token.as_deref())?;
-            for ((_, raw_val), (_, exp_val)) in headers.iter().zip(expanded.headers.iter()) {
-                push_secret(raw_val, exp_val);
-            }
-            if let (Some(raw_tok), Some(exp_tok)) =
-                (bearer_token.as_deref(), expanded.bearer_token.as_deref())
-            {
-                push_secret(raw_tok, exp_tok);
-            }
-            HydratedExternalMcpTransport::StreamableHttp {
-                url: expanded.url,
-                headers: expanded.headers,
-                bearer_token: expanded.bearer_token,
-            }
-        }
-        HydratedExternalMcpTransport::Sse {
-            url,
-            headers,
-            bearer_token,
-        } => {
-            let expanded = expand_remote_fields(url, headers, bearer_token.as_deref())?;
-            for ((_, raw_val), (_, exp_val)) in headers.iter().zip(expanded.headers.iter()) {
-                push_secret(raw_val, exp_val);
-            }
-            if let (Some(raw_tok), Some(exp_tok)) =
-                (bearer_token.as_deref(), expanded.bearer_token.as_deref())
-            {
-                push_secret(raw_tok, exp_tok);
-            }
-            HydratedExternalMcpTransport::Sse {
-                url: expanded.url,
-                headers: expanded.headers,
-                bearer_token: expanded.bearer_token,
-            }
-        }
-    };
-    Ok(ResolvedExternalMcpServer {
-        id: server.id.clone(),
-        name: server.name.clone(),
-        enabled: server.enabled,
-        transport,
-        secret_values,
-    })
-}
-
-/// Runs one bounded on-demand probe using official `rmcp` transports (`initialize` + `tools/list`)
+/// Probes a local or remote external MCP server using official `rmcp` transports (`initialize` + `tools/list`)
 /// and immediately tears down the session so zero background server processes remain.
 pub(super) async fn probe_server_with_rmcp(
     server: &ResolvedExternalMcpServer,

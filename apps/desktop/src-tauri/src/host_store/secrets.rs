@@ -58,6 +58,16 @@ struct SecretVaultPayload {
     secrets: BTreeMap<String, String>,
 }
 
+impl Drop for SecretVaultPayload {
+    /// Zeroizes decrypted secret values in memory before dropping the payload map.
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        for value in self.secrets.values_mut() {
+            value.zeroize();
+        }
+    }
+}
+
 /// Controlled error type returned by `InstanceSecretStore` without leaking secret values or host paths.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SecretStoreError {
@@ -125,7 +135,15 @@ impl OsKeyringMasterKeyProvider {
             _ => "other",
         };
         let error_id = diagnostics::failure(stage::STORAGE, summary);
-        log::warn!("stage=storage error_id={error_id} keyring_op={operation} keyring_kind={kind}");
+        let error_id_text = error_id.to_string();
+        log::warn!(
+            target: diagnostics::LOG_TARGET,
+            stage = stage::STORAGE,
+            error_id = error_id_text.as_str(),
+            keyring_op = operation,
+            keyring_kind = kind;
+            "{summary}"
+        );
         SecretStoreError::KeyringUnavailable
     }
 
@@ -256,12 +274,12 @@ impl InstanceSecretStore {
     /// Transiently collects all non-empty stored secret values exclusively for diagnostic scrubbing.
     pub fn collect_all_secret_values(&self) -> Vec<String> {
         let _guard = self.lock.lock().expect("secret store lock poisoned");
-        let Ok(Some(vault)) = self.read_existing_vault() else {
+        let Ok(Some(mut vault)) = self.read_existing_vault() else {
             return Vec::new();
         };
         let mut seen = HashSet::new();
         let mut values = Vec::new();
-        for value in vault.secrets.into_values() {
+        for value in std::mem::take(&mut vault.secrets).into_values() {
             if !value.is_empty() && seen.insert(value.clone()) {
                 values.push(value);
             }
