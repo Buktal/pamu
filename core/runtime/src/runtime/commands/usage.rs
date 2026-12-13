@@ -547,7 +547,6 @@ impl super::super::state::RuntimeInner {
             entry.clone()
         };
 
-        self.schedule_quota_cache_persist();
         self.dispatch_quota_update_event(key, updated_slots, immediate_push);
     }
 
@@ -570,8 +569,8 @@ impl super::super::state::RuntimeInner {
         });
     }
 
-    /// Broadcasts `RuntimeQuotaUpdatedEvent` immediately or schedules one coalesced trailing push
-    /// after `QUOTA_PUSH_MIN_INTERVAL` so rapid passive updates never drop the latest quota state.
+    /// Broadcasts `RuntimeQuotaUpdatedEvent` + persists cache immediately, or schedules one coalesced
+    /// trailing flush after `QUOTA_PUSH_MIN_INTERVAL` with generation-based race prevention.
     fn dispatch_quota_update_event(
         self: &std::sync::Arc<Self>,
         instance_id: &str,
@@ -579,7 +578,7 @@ impl super::super::state::RuntimeInner {
         immediate_push: bool,
     ) {
         let now = std::time::Instant::now();
-        let wait_duration = {
+        let scheduled = {
             let mut throttle = self.quota_push_throttle.lock().expect("lock poisoned");
             if !throttle.contains_key(instance_id)
                 && throttle.len() >= crate::model::MAX_PROVIDER_INSTANCES
@@ -599,16 +598,19 @@ impl super::super::state::RuntimeInner {
                         return;
                     }
                     entry.trailing_scheduled = true;
-                    Some(
+                    Some((
                         QUOTA_PUSH_MIN_INTERVAL.saturating_sub(now.duration_since(entry.last_sent)),
-                    )
+                        entry.generation,
+                    ))
                 }
-                _ => {
+                existing => {
+                    let next_gen = existing.map_or(1, |entry| entry.generation.wrapping_add(1));
                     throttle.insert(
                         instance_id.to_string(),
                         super::super::state::QuotaPushThrottle {
                             last_sent: now,
                             trailing_scheduled: false,
+                            generation: next_gen,
                         },
                     );
                     None
@@ -616,7 +618,8 @@ impl super::super::state::RuntimeInner {
             }
         };
 
-        let Some(delay) = wait_duration else {
+        let Some((delay, expected_gen)) = scheduled else {
+            self.schedule_quota_cache_persist();
             let _ = self
                 .quota_events_tx
                 .send(crate::usage::RuntimeQuotaUpdatedEvent {
@@ -635,11 +638,17 @@ impl super::super::state::RuntimeInner {
             };
             {
                 let mut throttle = inner.quota_push_throttle.lock().expect("lock poisoned");
-                if let Some(entry) = throttle.get_mut(&key) {
-                    entry.last_sent = std::time::Instant::now();
-                    entry.trailing_scheduled = false;
+                let Some(entry) = throttle.get_mut(&key) else {
+                    return;
+                };
+                if !entry.trailing_scheduled || entry.generation != expected_gen {
+                    return;
                 }
+                entry.last_sent = std::time::Instant::now();
+                entry.trailing_scheduled = false;
+                entry.generation = entry.generation.wrapping_add(1);
             }
+            inner.schedule_quota_cache_persist();
             let latest = inner
                 .instance_quota_windows
                 .read()

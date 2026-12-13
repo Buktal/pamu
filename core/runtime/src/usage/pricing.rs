@@ -68,6 +68,7 @@ pub struct PricingCatalogService {
     ttl_ms: i64,
     cooldown_ms: i64,
     timeout: Duration,
+    sync_lock: tokio::sync::Mutex<()>,
     state: RwLock<PricingState>,
 }
 
@@ -116,6 +117,7 @@ impl PricingCatalogService {
             ttl_ms,
             cooldown_ms,
             timeout,
+            sync_lock: tokio::sync::Mutex::new(()),
             state: RwLock::new(PricingState { models, status }),
         }
     }
@@ -125,7 +127,7 @@ impl PricingCatalogService {
         self.state.read().expect("lock poisoned").status.clone()
     }
 
-    /// Returns whether `model_id` is absent from the loaded pricing catalog and a cooldown-gated
+    /// Returns whether `model_id` is absent from the loaded pricing catalog and a TTL/cooldown-gated
     /// background refresh is permitted at `now_ms`.
     pub fn should_refresh_for_unpriced_model(
         &self,
@@ -143,7 +145,7 @@ impl PricingCatalogService {
             return false;
         }
         if let Some(synced) = guard.status.synced_at_ms
-            && now_ms.saturating_sub(synced) < self.cooldown_ms
+            && now_ms.saturating_sub(synced) < self.ttl_ms
         {
             return false;
         }
@@ -151,7 +153,7 @@ impl PricingCatalogService {
     }
 
     /// Returns whether a query-path background refresh should run (honoring cooldown and 24h TTL).
-    pub fn should_refresh_for_query(&self, has_unknown_turns: bool, now_ms: i64) -> bool {
+    pub fn should_refresh_for_query(&self, _has_unknown_turns: bool, now_ms: i64) -> bool {
         let guard = self.state.read().expect("lock poisoned");
         if let Some(until) = guard.status.cooldown_until_ms
             && now_ms < until
@@ -159,18 +161,17 @@ impl PricingCatalogService {
             return false;
         }
         if let Some(synced) = guard.status.synced_at_ms {
-            if has_unknown_turns && now_ms.saturating_sub(synced) >= self.cooldown_ms {
-                return true;
-            }
             return now_ms.saturating_sub(synced) >= self.ttl_ms;
         }
         true
     }
 
     /// Synchronizes the remote pricing catalog into memory and `<data_dir>/cache/model-pricing.json`.
+    /// Serializes concurrent callers via `sync_lock` so duplicate in-flight fetches are coalesced.
     /// When `force` is `false`, respects the 24h cache TTL and 60s failure cooldown.
     /// Always preserves the previous valid cache on network, timeout, JSON, or >16 MiB cap errors.
     pub async fn sync(&self, force: bool) -> PricingSyncStatus {
+        let _sync_guard = self.sync_lock.lock().await;
         let now_ms = now_epoch_millis();
         {
             let guard = self.state.read().expect("lock poisoned");
@@ -406,7 +407,7 @@ struct ModelsDevCost {
 }
 
 impl ModelsDevCost {
-    /// Converts valid non-zero USD-per-1M rates into an integer `ModelPricingEntry`.
+    /// Converts valid non-zero USD-per-1M rates into an integer `ModelPricingEntry` (ignoring `$0` sentinels per ADR 0016).
     fn into_pricing_entry(self) -> Option<ModelPricingEntry> {
         let input_rate = self
             .input

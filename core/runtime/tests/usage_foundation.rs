@@ -644,9 +644,9 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
     );
     assert_eq!(after_event.instances[0].quota_windows[1].label, "7d");
 
-    // Verify atomic off-thread cache persistence finishes and survives runtime restart without background polling.
+    // Verify atomic off-thread coalesced cache persistence finishes and survives runtime restart without background polling.
     let cache_file = dir.path().join("cache").join("quota-windows.json");
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(4);
     loop {
         if let Ok(raw) = std::fs::read_to_string(&cache_file)
             && raw.contains("\"7d\"")

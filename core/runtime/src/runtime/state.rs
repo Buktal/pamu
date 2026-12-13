@@ -126,11 +126,12 @@ pub(super) struct State {
     pub shutting_down: bool,
 }
 
-/// Per-instance throttle state for coalesced trailing-edge quota update pushes.
+/// Per-instance throttle state for coalesced trailing-edge quota update pushes and disk flushes.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct QuotaPushThrottle {
     pub last_sent: std::time::Instant,
     pub trailing_scheduled: bool,
+    pub generation: u64,
 }
 
 /// Active provider connection bookkeeping for one thread.
