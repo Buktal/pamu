@@ -455,48 +455,35 @@ pub(crate) fn parse_skill_frontmatter(
         return Err("SKILL.md Frontmatter is missing closing '---' delimiter".into());
     }
 
+    let frontmatter_src = fm_lines.join("\n");
+    let docs = yaml_rust2::YamlLoader::load_from_str(&frontmatter_src)
+        .map_err(|err| format!("Malformed YAML in SKILL.md Frontmatter: {err}"))?;
     let mut name: Option<String> = None;
-    let mut description_lines: Vec<String> = Vec::new();
-    let mut in_multiline_desc = false;
-
-    for raw_line in fm_lines {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let is_indented = raw_line.starts_with(' ') || raw_line.starts_with('\t');
-        if is_indented && in_multiline_desc {
-            description_lines.push(trimmed.to_string());
-            continue;
-        }
-        in_multiline_desc = false;
-
-        let Some((key_raw, val_raw)) = raw_line.split_once(':') else {
-            return Err("Malformed Frontmatter line (expected 'key: value')".into());
+    let mut description = String::new();
+    if let Some(doc) = docs.first() {
+        let Some(map) = doc.as_hash() else {
+            if !doc.is_null() {
+                return Err("SKILL.md Frontmatter must be a YAML mapping".into());
+            }
+            return Ok(ParsedSkillMeta {
+                name: fallback_name.to_string(),
+                description,
+            });
         };
-        let key = key_raw.trim();
-        if key.is_empty() || key.contains(char::is_whitespace) {
-            return Err("Malformed Frontmatter key".into());
+        if let Some(raw_name) = map
+            .get(&yaml_rust2::Yaml::String("name".into()))
+            .and_then(|v| v.as_str())
+        {
+            let trimmed = raw_name.trim();
+            if !trimmed.is_empty() {
+                name = Some(trimmed.to_string());
+            }
         }
-        let val = val_raw.trim();
-        match key {
-            "name" => {
-                let cleaned = unquote_yaml_scalar(val)?;
-                if !cleaned.is_empty() {
-                    name = Some(cleaned);
-                }
-            }
-            "description" => {
-                if matches!(val, ">" | "|" | ">-" | "|-") {
-                    in_multiline_desc = true;
-                } else {
-                    let cleaned = unquote_yaml_scalar(val)?;
-                    if !cleaned.is_empty() {
-                        description_lines.push(cleaned);
-                    }
-                }
-            }
-            _ => {}
+        if let Some(raw_desc) = map
+            .get(&yaml_rust2::Yaml::String("description".into()))
+            .and_then(|v| v.as_str())
+        {
+            description = raw_desc.trim().to_string();
         }
     }
 
@@ -506,25 +493,8 @@ pub(crate) fn parse_skill_frontmatter(
     }
     Ok(ParsedSkillMeta {
         name: resolved_name,
-        description: description_lines.join(" "),
+        description,
     })
-}
-
-/// Unquotes a single-line YAML scalar while rejecting unmatched opening quotes.
-fn unquote_yaml_scalar(raw: &str) -> Result<String, String> {
-    if raw.starts_with('"') {
-        if raw.len() >= 2 && raw.ends_with('"') {
-            return Ok(raw[1..raw.len() - 1].replace("\\\"", "\""));
-        }
-        return Err("Unterminated double-quoted string in SKILL.md Frontmatter".into());
-    }
-    if raw.starts_with('\'') {
-        if raw.len() >= 2 && raw.ends_with('\'') {
-            return Ok(raw[1..raw.len() - 1].replace("''", "'"));
-        }
-        return Err("Unterminated single-quoted string in SKILL.md Frontmatter".into());
-    }
-    Ok(raw.to_string())
 }
 
 /// Truncates a skill description to at most `MAX_SKILL_DESCRIPTION_CHARS` (250) Unicode scalar chars.

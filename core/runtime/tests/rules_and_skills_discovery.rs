@@ -334,7 +334,7 @@ fn skills_discovery_handles_shadowing_native_merge_and_corrupt_frontmatter_isola
     fs::create_dir_all(ws.join(".claude/skills/tdd")).unwrap();
     fs::write(
         ws.join(".claude/skills/tdd/SKILL.md"),
-        "---\nname: tdd\ndescription: Test driven workflow\n---\n",
+        "---\nname: tdd\ndescription: >\n  Test driven\n  workflow\ntags:\n  - testing\n  - quality\nallowed-tools:\n  - Bash\nmetadata:\n  owner: team\n---\n",
     )
     .unwrap();
 

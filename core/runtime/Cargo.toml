@@ -32,6 +32,7 @@ tokio-util = { workspace = true }
 ts-rs = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 vte = { workspace = true }
+yaml-rust2 = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
