@@ -381,8 +381,7 @@ pub(super) fn resolve_allowlisted_user_extension_path(
         dunce::canonicalize(&allowed_root).map_err(|_| "用户全局扩展目录不存在或不可访问")?;
     let canonical_target =
         dunce::canonicalize(&candidate).map_err(|_| "目标规则或技能文件不存在或不可访问")?;
-    if !canonical_target.is_file()
-        || !canonical_target.starts_with(&canonical_root)
+    if !canonical_target.starts_with(&canonical_root)
         || canonical_target.file_name() != Some(expected_file_name)
     {
         return Err("已阻止越界或无效的用户全局扩展文件路径");

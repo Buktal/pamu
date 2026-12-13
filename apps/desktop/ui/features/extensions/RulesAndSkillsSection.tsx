@@ -309,12 +309,7 @@ function SkillRow({
     relativePath: skill.relativePath,
     displayPath: skill.displayPath,
   });
-  const canToggleUser =
-    skill.scope === "user_global" && Boolean(onToggleUserSkill);
-  const canToggleWorkspace =
-    skill.scope === "workspace" &&
-    Boolean(skill.workspaceId) &&
-    Boolean(onToggleWorkspaceSkill);
+  const workspaceId = skill.workspaceId;
 
   return (
     <div
@@ -368,7 +363,7 @@ function SkillRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        {canToggleUser && onToggleUserSkill && (
+        {skill.scope === "user_global" && onToggleUserSkill && (
           <ToggleSwitch
             testId={`skill-toggle-${skill.name}`}
             checked={!disabled}
@@ -378,22 +373,24 @@ function SkillRow({
             })}
           />
         )}
-        {canToggleWorkspace && onToggleWorkspaceSkill && skill.workspaceId && (
-          <ToggleSwitch
-            testId={`workspace-skill-toggle-${skill.name}`}
-            checked={!disabled}
-            onCheckedChange={(checked) =>
-              onToggleWorkspaceSkill({
-                workspaceId: skill.workspaceId as string,
-                skillName: skill.name,
-                enabled: checked,
-              })
-            }
-            ariaLabel={t("extensions.toggleWorkspaceSkillLabel", {
-              name: skill.name,
-            })}
-          />
-        )}
+        {skill.scope === "workspace" &&
+          onToggleWorkspaceSkill &&
+          workspaceId && (
+            <ToggleSwitch
+              testId={`workspace-skill-toggle-${skill.name}`}
+              checked={!disabled}
+              onCheckedChange={(checked) =>
+                onToggleWorkspaceSkill({
+                  workspaceId,
+                  skillName: skill.name,
+                  enabled: checked,
+                })
+              }
+              ariaLabel={t("extensions.toggleWorkspaceSkillLabel", {
+                name: skill.name,
+              })}
+            />
+          )}
         {openTarget && (
           <Button
             type="button"

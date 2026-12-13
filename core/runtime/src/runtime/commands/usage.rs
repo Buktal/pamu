@@ -557,7 +557,7 @@ impl super::super::state::RuntimeInner {
             return;
         };
         let inner = std::sync::Arc::clone(self);
-        let write_latest = move || {
+        tokio::task::spawn_blocking(move || {
             let _guard = inner.quota_disk_write_lock.lock().expect("lock poisoned");
             let snapshot = inner
                 .instance_quota_windows
@@ -567,12 +567,7 @@ impl super::super::state::RuntimeInner {
             if let Ok(bytes) = serde_json::to_vec(&snapshot) {
                 let _ = crate::support::fs_atomic::write_bytes_atomic(&cache_path, &bytes);
             }
-        };
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn_blocking(write_latest);
-        } else {
-            write_latest();
-        }
+        });
     }
 
     /// Broadcasts `RuntimeQuotaUpdatedEvent` immediately or schedules one coalesced trailing push
@@ -631,12 +626,9 @@ impl super::super::state::RuntimeInner {
             return;
         };
 
-        let Ok(handle) = tokio::runtime::Handle::try_current() else {
-            return;
-        };
         let weak_inner = std::sync::Arc::downgrade(self);
         let key = instance_id.to_string();
-        handle.spawn(async move {
+        tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             let Some(inner) = weak_inner.upgrade() else {
                 return;
