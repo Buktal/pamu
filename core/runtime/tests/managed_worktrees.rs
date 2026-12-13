@@ -1797,10 +1797,16 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
     );
     run_git(&repo, &["commit", "-m", "add worktree bootstrap config"]);
 
-    // Write gitignored local secrets/config in the main repo root.
+    // Write gitignored local secrets/config in the main repo root plus a heavy `node_modules/.env` that must be pruned.
     fs::write(repo.join(".env"), "PORT=3000\n").unwrap();
     fs::create_dir_all(repo.join("config")).unwrap();
     fs::write(repo.join("config").join("local.json"), "{\"debug\":true}\n").unwrap();
+    fs::create_dir_all(repo.join("node_modules").join("pkg")).unwrap();
+    fs::write(
+        repo.join("node_modules").join("pkg").join(".env"),
+        "SHOULD_NOT_BE_COPIED=1\n",
+    )
+    .unwrap();
 
     let wt_root = dir.path().join("managed-wt");
     let (adapter, _rx) = GatedWorktreeAdapter::new();
@@ -1891,6 +1897,8 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
         r#"{"setupCommand":"bun install --force"}"#,
     )
     .unwrap();
+    run_git(&repo, &["add", ".pamu/worktree-setup.json"]);
+    run_git(&repo, &["commit", "-m", "update worktree setup command"]);
     let created_stale = services
         .worktrees
         .create(CreateManagedWorktreeRequest {

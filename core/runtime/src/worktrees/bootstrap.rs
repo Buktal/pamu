@@ -66,6 +66,19 @@ fn read_worktree_include_rules(source_repo_root: &Path) -> Option<Vec<String>> {
     (!rules.is_empty()).then_some(rules)
 }
 
+/// Heavy build/dependency directories pruned during `.worktreeinclude` traversal unless explicitly referenced by a rule.
+const PRUNED_HEAVY_DIRS: &[&str] = &[
+    ".git",
+    ".hg",
+    ".svn",
+    "node_modules",
+    "target",
+    ".next",
+    ".turbo",
+    ".venv",
+    "__pycache__",
+];
+
 /// Copies bounded, symlink-free local files matching `.worktreeinclude` from `source_repo_root`
 /// into `worktree_root` without overwriting files already checked out by Git.
 pub(crate) fn copy_worktree_included_files(
@@ -90,11 +103,38 @@ pub(crate) fn copy_worktree_included_files(
         return Vec::new();
     };
 
+    let explicit_pruned: Vec<&'static str> = PRUNED_HEAVY_DIRS
+        .iter()
+        .copied()
+        .filter(|dir| {
+            *dir != ".git"
+                && rules.iter().any(|rule| {
+                    rule.trim_start_matches('!')
+                        .trim_start_matches("./")
+                        .split('/')
+                        .any(|seg| seg == *dir)
+                })
+        })
+        .collect();
+
     let walker = WalkBuilder::new(source_repo_root)
         .standard_filters(false)
         .hidden(false)
         .follow_links(false)
         .overrides(overrides)
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_some_and(|ft| ft.is_dir())
+                && let Some(name) = entry.file_name().to_str()
+                && PRUNED_HEAVY_DIRS.contains(&name)
+                && !explicit_pruned.contains(&name)
+            {
+                return false;
+            }
+            true
+        })
         .build();
 
     let mut copied = Vec::new();

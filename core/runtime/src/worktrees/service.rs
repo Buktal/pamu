@@ -447,7 +447,7 @@ impl ManagedWorktreeService {
                     .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
                 let copied_include_files =
                     copy_worktree_included_files(&source_root, &verified.worktree_toplevel);
-                let discovered_hook = discover_worktree_setup_hook(&source_root);
+                let discovered_hook = discover_worktree_setup_hook(&verified.worktree_toplevel);
                 let dirty = probe_dirty_status(&cli, &verified.worktree_toplevel)?;
                 Ok((verified, dirty, copied_include_files, discovered_hook))
             })
