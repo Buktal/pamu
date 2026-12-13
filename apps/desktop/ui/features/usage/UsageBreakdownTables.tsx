@@ -231,7 +231,7 @@ function ThreadBreakdownRow({
 }) {
   const { t } = useTranslation();
   const title = row.threadTitle || t("usage.threadUntitled");
-  const canJump = Boolean(row.threadId && onOpenThread);
+  const canJump = Boolean(row.threadId && !row.threadDeleted && onOpenThread);
 
   return (
     <tr>

@@ -10,7 +10,11 @@ import type {
   UsageDateRange,
   Workspace,
 } from "@pamu/contracts";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { cn } from "cn";
 import { Check, ChevronDown, Folder, Globe, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -247,6 +251,7 @@ export function UsageStatsSection() {
   const dashboardQuery = useQuery({
     queryKey: ["usage", "dashboard", dateRange, workspaceId],
     queryFn: () => getUsageDashboard({ dateRange, workspaceId }),
+    placeholderData: keepPreviousData,
   });
   const runtimeStatusQuery = useQuery({
     queryKey: ["usage", "runtime-status"],
@@ -333,11 +338,10 @@ export function UsageStatsSection() {
 
   const dashboard = dashboardQuery.data ?? null;
   const runtimeStatus = runtimeStatusQuery.data ?? null;
-  const queryError =
-    dashboardQuery.isError || runtimeStatusQuery.isError
-      ? t("usage.loadError")
-      : null;
-  const loading = dashboardQuery.isLoading || runtimeStatusQuery.isLoading;
+  const activeQuery =
+    activeTab === "app-usage" ? dashboardQuery : runtimeStatusQuery;
+  const queryError = activeQuery.isError ? t("usage.loadError") : null;
+  const loading = activeQuery.isLoading;
 
   return (
     <div className="flex flex-col gap-5">

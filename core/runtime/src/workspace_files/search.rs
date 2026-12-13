@@ -56,11 +56,20 @@ pub(super) fn build_workspace_walker(canonical_root: &Path) -> ignore::Walk {
         .max_depth(Some(MAX_TRAVERSAL_DEPTH))
         .sort_by_file_name(|left, right| left.cmp(right))
         .filter_entry(|entry| {
-            entry.depth() == 0
-                || entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| !should_ignore_name(name))
+            if entry.depth() == 0 {
+                return true;
+            }
+            let Some(name) = entry.file_name().to_str() else {
+                return false;
+            };
+            if is_git_metadata_name(name) || name.eq_ignore_ascii_case(".DS_Store") {
+                return false;
+            }
+            // Only skip heavy build/dependency directories — never skip regular files such as Bazel `BUILD`.
+            if entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                return !is_common_ignored_name(name);
+            }
+            true
         })
         .build()
 }
@@ -152,12 +161,7 @@ pub(super) fn to_posix_relative_path(rel_path: &Path) -> Option<String> {
     }
 }
 
-/// Checks whether a directory or file name matches `.git` metadata or common ignored build/dependency directories.
-pub(super) fn should_ignore_name(name: &str) -> bool {
-    is_git_metadata_name(name) || is_common_ignored_name(name)
-}
-
-/// Checks whether a directory or file name matches common build, dependency, or cache noise entries.
+/// Checks whether a directory name matches common build, dependency, or cache noise entries.
 pub(super) fn is_common_ignored_name(name: &str) -> bool {
     IGNORED_ENTRY_NAMES
         .iter()

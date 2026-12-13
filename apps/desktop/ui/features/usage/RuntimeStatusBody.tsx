@@ -11,6 +11,7 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { Check, Copy, RefreshCw, Store } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
@@ -309,9 +310,20 @@ export function RuntimeStatusBody({
   probingInstanceId,
   onReprobe,
   onOpenMarketplace,
-  nowMs = Date.now(),
+  nowMs,
 }: RuntimeStatusBodyProps) {
   const { t } = useTranslation();
+  const [liveNowMs, setLiveNowMs] = useState(() => nowMs ?? Date.now());
+
+  // Keeps rate-limit and quota reset countdowns live while Runtime Status is mounted.
+  useEffect(() => {
+    if (nowMs !== undefined) return;
+    setLiveNowMs(Date.now());
+    const timer = setInterval(() => setLiveNowMs(Date.now()), 10_000);
+    return () => clearInterval(timer);
+  }, [nowMs]);
+
+  const effectiveNowMs = nowMs ?? liveNowMs;
 
   return (
     <div className="flex flex-col gap-4" data-testid="runtime-status-body">
@@ -337,7 +349,7 @@ export function RuntimeStatusBody({
               probing={probingInstanceId === item.instanceId}
               onReprobe={onReprobe}
               onOpenMarketplace={onOpenMarketplace}
-              nowMs={nowMs}
+              nowMs={effectiveNowMs}
             />
           ))}
         </div>

@@ -196,9 +196,11 @@ impl TerminalManager {
             .map(str::to_string);
 
         // Reserve the execution-root tab and global active PTY slots atomically before spawning OS processes.
-        let session = {
+        let (session, evicted_exited) = {
             let mut sessions = self.inner.sessions.lock().expect("lock poisoned");
             self.ensure_not_shutting_down()?;
+            let evicted_exited =
+                evict_excess_exited_sessions(&mut sessions, workspace_id, &execution_root_key);
             self.check_execution_root_cap(&sessions, workspace_id, &execution_root_key)?;
             self.check_global_active_cap(&sessions)?;
 
@@ -220,9 +222,12 @@ impl TerminalManager {
                 policy: self.inner.policy,
             });
             sessions.insert(terminal_id, Arc::clone(&session));
-            session
+            (session, evicted_exited)
         };
         drop(_removal_guard);
+        for evicted in evicted_exited {
+            evicted.close().await;
+        }
 
         let session_for_spawn = Arc::clone(&session);
         let cwd_for_spawn = canonical_cwd.clone();
@@ -594,6 +599,55 @@ impl TerminalManager {
         }
         Ok(())
     }
+}
+
+/// Maximum retained exited terminal tabs per execution root before evicting the oldest exited tab.
+const MAX_EXITED_TERMINALS_PER_ROOT: usize = 16;
+/// Maximum retained exited terminal tabs globally before evicting the oldest exited tab.
+const MAX_GLOBAL_EXITED_TERMINALS: usize = 64;
+
+/// Evicts the oldest non-active (`Exited`/`Error`) terminal sessions exceeding per-root or global caps
+/// so retained scrollback buffers and exited OS process guards never grow without bound.
+fn evict_excess_exited_sessions(
+    sessions: &mut HashMap<Uuid, Arc<SessionHandle>>,
+    workspace_id: Uuid,
+    execution_root_key: &str,
+) -> Vec<Arc<SessionHandle>> {
+    let mut evicted = Vec::new();
+    let mut root_exited: Vec<(i64, Uuid)> = sessions
+        .iter()
+        .filter(|(_, s)| {
+            !s.is_active_pty()
+                && s.workspace_id() == workspace_id
+                && s.execution_root_key() == execution_root_key
+        })
+        .map(|(&id, s)| (s.info().updated_at, id))
+        .collect();
+    if root_exited.len() > MAX_EXITED_TERMINALS_PER_ROOT {
+        root_exited.sort_unstable();
+        let excess = root_exited.len() - MAX_EXITED_TERMINALS_PER_ROOT;
+        for (_, id) in root_exited.into_iter().take(excess) {
+            if let Some(session) = sessions.remove(&id) {
+                evicted.push(session);
+            }
+        }
+    }
+
+    let mut global_exited: Vec<(i64, Uuid)> = sessions
+        .iter()
+        .filter(|(_, s)| !s.is_active_pty())
+        .map(|(&id, s)| (s.info().updated_at, id))
+        .collect();
+    if global_exited.len() > MAX_GLOBAL_EXITED_TERMINALS {
+        global_exited.sort_unstable();
+        let excess = global_exited.len() - MAX_GLOBAL_EXITED_TERMINALS;
+        for (_, id) in global_exited.into_iter().take(excess) {
+            if let Some(session) = sessions.remove(&id) {
+                evicted.push(session);
+            }
+        }
+    }
+    evicted
 }
 
 /// Validates that `workspace_root` exists on disk as a directory and resolves an optional

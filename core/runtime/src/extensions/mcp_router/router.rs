@@ -34,6 +34,9 @@ struct ProbeCacheKey {
     execution_root_key: String,
 }
 
+/// Maximum number of secret-free probe cache entries retained across workspaces and servers.
+const MAX_MCP_PROBE_CACHE_ENTRIES: usize = 256;
+
 /// Secret-free cached outcome of the most recent explicit probe for one server.
 struct CachedProbeEntry {
     server_id: String,
@@ -42,6 +45,7 @@ struct CachedProbeEntry {
     status: McpServerStatus,
     tools: Vec<McpToolSummary>,
     last_diagnostic: Option<McpFailureDiagnostic>,
+    updated_at: Instant,
 }
 
 /// Secret-free diagnostic snapshot of one external MCP server for `external_mcp.redacted.json`.
@@ -229,7 +233,7 @@ impl ExternalMcpRouter {
         self.cache.lock().await.clear();
     }
 
-    /// Records a successful probe result in the secret-free overlay cache.
+    /// Records a successful probe result in the bounded secret-free overlay cache.
     async fn store_connected(
         &self,
         key: ProbeCacheKey,
@@ -239,6 +243,7 @@ impl ExternalMcpRouter {
         tools: Vec<McpToolSummary>,
     ) {
         let mut cache = self.cache.lock().await;
+        evict_oldest_probe_entry_if_full(&mut cache, &key);
         cache.insert(
             key,
             CachedProbeEntry {
@@ -248,11 +253,12 @@ impl ExternalMcpRouter {
                 status: McpServerStatus::Connected,
                 tools,
                 last_diagnostic: None,
+                updated_at: Instant::now(),
             },
         );
     }
 
-    /// Records a redacted probe failure diagnostic in the overlay cache.
+    /// Records a redacted probe failure diagnostic in the bounded overlay cache.
     async fn store_failure(
         &self,
         key: ProbeCacheKey,
@@ -261,6 +267,7 @@ impl ExternalMcpRouter {
         diagnostic: McpFailureDiagnostic,
     ) {
         let mut cache = self.cache.lock().await;
+        evict_oldest_probe_entry_if_full(&mut cache, &key);
         cache.insert(
             key.clone(),
             CachedProbeEntry {
@@ -270,8 +277,26 @@ impl ExternalMcpRouter {
                 status: McpServerStatus::Failed,
                 tools: Vec::new(),
                 last_diagnostic: Some(diagnostic),
+                updated_at: Instant::now(),
             },
         );
+    }
+}
+
+/// Evicts the least-recently updated probe entry when `cache` is at capacity for a new key.
+fn evict_oldest_probe_entry_if_full(
+    cache: &mut HashMap<ProbeCacheKey, CachedProbeEntry>,
+    incoming: &ProbeCacheKey,
+) {
+    if cache.contains_key(incoming) || cache.len() < MAX_MCP_PROBE_CACHE_ENTRIES {
+        return;
+    }
+    if let Some(oldest) = cache
+        .iter()
+        .min_by_key(|(_, entry)| entry.updated_at)
+        .map(|(k, _)| k.clone())
+    {
+        cache.remove(&oldest);
     }
 }
 

@@ -176,7 +176,6 @@ export function ConversationTimeline({
   });
 
   const virtualizerRef = useRef(virtualizer);
-  virtualizerRef.current = virtualizer;
 
   const controllerRef = useRef<TimelineViewportController | null>(null);
   if (!controllerRef.current) {
@@ -214,19 +213,18 @@ export function ConversationTimeline({
     },
   );
 
-  // Keeps controller callbacks synchronized with the latest render closures.
-  controller.setCallbacks({
-    onPinnedChange: setPinnedToBottom,
-    onClearAnchoredTurn,
-    onLoadOlderHistory,
-    onSyncSearchHighlights: syncHighlightsNow,
-  });
-
   const lastRow = rows[rows.length - 1];
   const tailSignature = `${lastRow?.key ?? ""}:${computeRowContentLength(lastRow)}:${lastRow?.status ?? ""}`;
 
-  // Reconciles thread switch restore, prepend compensation, deferred restore, and streaming follow in one ordered pass.
+  // Synchronizes virtualizer ref, controller callbacks, and viewport layout inside useLayoutEffect.
   useLayoutEffect(() => {
+    virtualizerRef.current = virtualizer;
+    controller.setCallbacks({
+      onPinnedChange: setPinnedToBottom,
+      onClearAnchoredTurn,
+      onLoadOlderHistory,
+      onSyncSearchHighlights: syncHighlightsNow,
+    });
     controller.syncLayout({
       threadId,
       frozenRowKeys,
@@ -237,10 +235,14 @@ export function ConversationTimeline({
   }, [
     controller,
     frozenRowKeys,
+    onClearAnchoredTurn,
+    onLoadOlderHistory,
     rows.length,
+    syncHighlightsNow,
     tailSignature,
     threadId,
     totalSize,
+    virtualizer,
   ]);
 
   // Centers the viewport on an anchor-loaded turn and arms highlight auto-dismissal.

@@ -84,6 +84,14 @@ impl ReaderBackpressure {
         cv.notify_all();
     }
 
+    /// Releases throttling transiently so a naturally exiting PTY drains trailing output without closing the hub.
+    pub(crate) fn release_throttle_for_drain(&self) {
+        let (lock, cv) = &*self.state;
+        let mut guard = lock.lock().expect("lock poisoned");
+        guard.throttled = false;
+        cv.notify_all();
+    }
+
     /// Permanently releases throttling so a closing session drains without delay.
     pub(crate) fn wake_for_shutdown(&self) {
         let (lock, cv) = &*self.state;
@@ -285,6 +293,11 @@ impl SubscriberHub {
             self.high_water_bytes,
             self.low_water_bytes,
         );
+    }
+
+    /// Wakes a throttled PTY reader on natural child exit so final buffered bytes flush before `Exited`.
+    pub(crate) fn wake_reader_for_drain(&self) {
+        self.backpressure.release_throttle_for_drain();
     }
 
     /// Closes all attached subscribers after delivering a final `Closed` frame and releases backpressure.

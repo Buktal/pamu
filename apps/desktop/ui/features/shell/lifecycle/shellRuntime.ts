@@ -26,6 +26,7 @@ import {
   notifyUnfocusedThreadEvent,
   subscribeSettingsThemeSync,
   useDialogStore,
+  useDraftStore,
   useLayoutStore,
   useLifecycleStore,
   useNavigationStore,
@@ -219,6 +220,23 @@ export function useShellRuntime(params: {
         useThreadActivityStore.getState().markThreadViewed(next.activeThreadId);
       }
     });
+    const stopDeletedActivityClear = useDraftStore.subscribe((next, prev) => {
+      if (
+        next.lastClearedThread &&
+        next.lastClearedThread !== prev.lastClearedThread
+      ) {
+        useThreadActivityStore
+          .getState()
+          .clearThreadActivity(next.lastClearedThread.threadId);
+      }
+    });
+    const handleWindowFocus = () => {
+      const nav = useNavigationStore.getState();
+      if (nav.activeView === "home" && nav.activeThreadId) {
+        useThreadActivityStore.getState().markThreadViewed(nav.activeThreadId);
+      }
+    };
+    window.addEventListener("focus", handleWindowFocus);
     const stopShortcuts = registerGlobalShellShortcuts({
       canShowTerminal: () => canShowTerminalRef.current,
       getActiveExecutionRoot: () => activeExecutionRootRef.current,
@@ -236,6 +254,8 @@ export function useShellRuntime(params: {
       stopMenu();
       stopActivitySync();
       stopUnreadClear();
+      stopDeletedActivityClear();
+      window.removeEventListener("focus", handleWindowFocus);
       stopShortcuts();
       stopWindowKeydown();
     };

@@ -170,7 +170,13 @@ function ExternalEditorSettingRow() {
 
   const handleSave = async () => {
     const ok = await setPreferredExternalEditor(draft.trim() || null);
-    if (ok) setSavedNotice(true);
+    if (ok) {
+      setSavedNotice(true);
+    } else {
+      setDraft(
+        useSettingsStore.getState().settings.preferredExternalEditor ?? "",
+      );
+    }
   };
 
   return (

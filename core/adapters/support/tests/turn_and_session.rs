@@ -574,13 +574,23 @@ fn rate_limit_timing_extracts_json_and_text_resets_and_retry_after() {
     assert_eq!(failure.retry_after_ms, Some(135_000));
     assert!(failure.reset_at_ms.is_some());
 
-    // Codex human-readable `Try again at ...` fallback parsing.
+    // Codex human-readable `Try again at ...` fallback parsing resolves naive wall-clock times in local timezone.
+    let expected_local_ms = jiff::tz::TimeZone::system()
+        .to_ambiguous_timestamp(jiff::civil::date(2026, 12, 7).at(15, 45, 0, 0))
+        .compatible()
+        .unwrap()
+        .as_millisecond();
     let (codex_human, _) = extract_rate_limit_timing(
         "You've hit your usage limit. Try again at Dec 7, 2026, 3:45 PM.",
         None,
     );
-    assert_eq!(codex_human, Some(1_796_658_300_000));
+    assert_eq!(codex_human, Some(expected_local_ms));
     let (codex_ymd, _) =
         extract_rate_limit_timing("Rate limit reached. Try again at 2026-12-07 15:45:00", None);
-    assert_eq!(codex_ymd, Some(1_796_658_300_000));
+    assert_eq!(codex_ymd, Some(expected_local_ms));
+    let (explicit_utc, _) = extract_rate_limit_timing(
+        "Rate limit reached. Try again at 2026-12-07T15:45:00Z",
+        None,
+    );
+    assert_eq!(explicit_utc, Some(1_796_658_300_000));
 }

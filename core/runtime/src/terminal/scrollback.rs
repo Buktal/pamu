@@ -79,6 +79,7 @@ impl IncrementalUtf8Decoder {
 struct VteBoundaryTracker {
     in_dcs: bool,
     finished_atom: bool,
+    executed_byte: Option<u8>,
 }
 
 impl Perform for VteBoundaryTracker {
@@ -86,8 +87,8 @@ impl Perform for VteBoundaryTracker {
         self.finished_atom = true;
     }
 
-    fn execute(&mut self, _byte: u8) {
-        self.finished_atom = true;
+    fn execute(&mut self, byte: u8) {
+        self.executed_byte = Some(byte);
     }
 
     fn hook(&mut self, _params: &Params, _intermediates: &[u8], _ignore: bool, _action: char) {
@@ -130,9 +131,15 @@ fn step_vte_boundary(
         return false;
     }
     tracker.finished_atom = false;
+    tracker.executed_byte = None;
     parser.advance(tracker, &[byte]);
+    // Per VT500, C0 controls executed inside an active CSI/OSC sequence do NOT leave the sequence
+    // unless CAN (0x18) or SUB (0x1A) explicitly cancels it back to Ground.
+    let executed_ground = tracker
+        .executed_byte
+        .is_some_and(|b| !in_sequence || matches!(b, 0x18 | 0x1A));
     // ESC (0x1B) always transitions the VT500 state machine into Escape, even when exiting OSC/DCS.
-    byte == 0x1B || tracker.in_dcs || !tracker.finished_atom
+    byte == 0x1B || tracker.in_dcs || (!tracker.finished_atom && !executed_ground)
 }
 
 /// Pure in-memory bounded UTF-8 scrollback buffer enforcing both line and byte ceilings simultaneously.

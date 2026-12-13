@@ -197,11 +197,15 @@ function RemoveWorktreeConfirmDetails({
       <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
         <li>{t("worktreeManage.confirm.impactDirectory")}</li>
         <li className="font-medium text-foreground">
-          {branch
-            ? t("worktreeManage.confirm.impactBranchPreservedNamed", {
+          {branch && target.deleteMergedBranch
+            ? t("worktreeManage.confirm.impactBranchDeleteIfMergedNamed", {
                 branch,
               })
-            : t("worktreeManage.confirm.impactBranchPreservedGeneric")}
+            : branch
+              ? t("worktreeManage.confirm.impactBranchPreservedNamed", {
+                  branch,
+                })
+              : t("worktreeManage.confirm.impactBranchPreservedGeneric")}
         </li>
         <li>{t("worktreeManage.confirm.impactThreadsReadOnly")}</li>
       </ul>

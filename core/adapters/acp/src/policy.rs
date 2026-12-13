@@ -47,14 +47,20 @@ pub(super) fn evaluate_permission_request(
     let fields = &request.tool_call.fields;
     let kind = fields.kind;
 
-    // Interactive choice prompts (e.g. non-mutating user choices without reject options) always prompt the user.
-    if is_user_choice_prompt(kind, &request.options, fields.raw_input.as_ref()) {
-        return GateDecision::PromptUser;
-    }
-
     // Pure read/search/think tool calls never mutate workspace files and are allowed in every mode.
     if is_read_only_acp_kind(kind) {
         return auto_allow_or_prompt(&request.options);
+    }
+
+    // Check `ReadOnly` BEFORE user-choice prompts unless the request is strictly a non-mutating
+    // question/choice prompt (no reject options, no file locations, no command/path payload).
+    if is_user_choice_prompt(kind, &request.options, fields.raw_input.as_ref()) {
+        if mode != PermissionMode::ReadOnly
+            || is_safe_read_only_choice(fields.locations.as_deref(), fields.raw_input.as_ref())
+        {
+            return GateDecision::PromptUser;
+        }
+        return GateDecision::Respond(hard_reject_response(&request.options));
     }
 
     match mode {
@@ -78,6 +84,32 @@ pub(super) fn evaluate_permission_request(
         }
         PermissionMode::FullAccess => auto_allow_or_prompt(&request.options),
     }
+}
+
+/// Returns whether a user-choice prompt carries no file locations or execution/mutation fields
+/// so it is safe to show even in `PermissionMode::ReadOnly`.
+fn is_safe_read_only_choice(
+    locations: Option<&[schema::ToolCallLocation]>,
+    raw_input: Option<&Value>,
+) -> bool {
+    if locations.is_some_and(|locs| !locs.is_empty()) {
+        return false;
+    }
+    let Some(obj) = raw_input.and_then(Value::as_object) else {
+        return true;
+    };
+    const MUTATING_KEYS: &[&str] = &[
+        "command",
+        "cmd",
+        "path",
+        "file_path",
+        "filePath",
+        "content",
+        "patch",
+        "diff",
+        "script",
+    ];
+    !MUTATING_KEYS.iter().any(|key| obj.contains_key(*key))
 }
 
 /// Returns whether an ACP `ToolKind` is strictly read-only (`Read`, `Search`, `Think`).
@@ -105,15 +137,18 @@ pub(super) fn is_user_choice_prompt(
     if !matches!(kind, Some(schema::ToolKind::Other) | None) {
         return false;
     }
-    if raw_input.is_some_and(|v| v.get("question").is_some() || v.get("questions").is_some()) {
-        return true;
-    }
     let has_reject = options.iter().any(|opt| {
         matches!(
             opt.kind,
             PermissionOptionKind::RejectOnce | PermissionOptionKind::RejectAlways
         )
     });
+    if has_reject {
+        return false;
+    }
+    if raw_input.is_some_and(|v| v.get("question").is_some() || v.get("questions").is_some()) {
+        return true;
+    }
     let allow_count = options
         .iter()
         .filter(|opt| {
@@ -123,7 +158,7 @@ pub(super) fn is_user_choice_prompt(
             )
         })
         .count();
-    !has_reject && allow_count > 1
+    allow_count > 1
 }
 
 /// Selects the first allow option (`AllowOnce` preferred over `AllowAlways`), or falls back to prompting.

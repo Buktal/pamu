@@ -31,6 +31,20 @@ const pendingDraftPersistTimers = new Map<
   ReturnType<typeof setTimeout>
 >();
 const hydratedDraftThreads = new Set<string>();
+const inFlightDraftHydrations = new Set<string>();
+const draftMutationEpochs = new Map<string, number>();
+
+// Advances a thread's local mutation epoch so any in-flight SQLite hydration resolves as stale.
+function bumpDraftMutationEpoch(threadId: string): void {
+  const next = (draftMutationEpochs.get(threadId) ?? 0) + 1;
+  draftMutationEpochs.delete(threadId);
+  draftMutationEpochs.set(threadId, next);
+  while (draftMutationEpochs.size > MAX_CACHED_THREADS) {
+    const oldest = draftMutationEpochs.keys().next().value;
+    if (oldest === undefined) break;
+    draftMutationEpochs.delete(oldest);
+  }
+}
 
 // Marks `threadId` as hydrated while keeping `hydratedDraftThreads` bounded to `MAX_THREAD_DRAFTS`.
 function markDraftThreadHydrated(threadId: string): void {
@@ -325,6 +339,7 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
 
   // Updates in-memory bounded draft (64-thread LRU, 256 KiB cap) and debounces SQLite persistence.
   setThreadDraft: (threadId, draft, richDraft) => {
+    bumpDraftMutationEpoch(threadId);
     markDraftThreadHydrated(threadId);
     let persistedText = draft;
     let persistedRich: ComposerRichDraft | null | undefined = richDraft;
@@ -357,16 +372,36 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
 
   // Hydrates one thread's persisted SQLite draft into memory once if no local edit exists yet.
   hydrateThreadDraft: async (threadId) => {
-    if (!isDesktopHost() || hydratedDraftThreads.has(threadId)) return;
-    markDraftThreadHydrated(threadId);
+    if (
+      !isDesktopHost() ||
+      hydratedDraftThreads.has(threadId) ||
+      inFlightDraftHydrations.has(threadId)
+    ) {
+      return;
+    }
     const current = useDraftStore.getState();
     if (
       threadId in current.threadDrafts ||
       threadId in current.threadRichDrafts
     ) {
+      markDraftThreadHydrated(threadId);
       return;
     }
-    const stored = await getComposerDraft(threadId).catch(() => null);
+    const epochBefore = draftMutationEpochs.get(threadId) ?? 0;
+    inFlightDraftHydrations.add(threadId);
+    let stored: Awaited<ReturnType<typeof getComposerDraft>>;
+    try {
+      stored = await getComposerDraft(threadId);
+    } catch {
+      // Transient IPC/SQLite errors must NOT permanently mark the thread hydrated.
+      return;
+    } finally {
+      inFlightDraftHydrations.delete(threadId);
+    }
+    if ((draftMutationEpochs.get(threadId) ?? 0) !== epochBefore) {
+      return;
+    }
+    markDraftThreadHydrated(threadId);
     if (!stored) return;
     const latest = useDraftStore.getState();
     if (
@@ -492,6 +527,7 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
 
   // Purges ephemeral composer drafts and send errors for one thread and signals subscribed feature stores.
   clearThreadEphemeralState: (threadId) => {
+    bumpDraftMutationEpoch(threadId);
     cancelPendingDraftPersist(threadId);
     hydratedDraftThreads.delete(threadId);
     if (isDesktopHost()) {
@@ -536,6 +572,8 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
     }
     pendingDraftPersistTimers.clear();
     hydratedDraftThreads.clear();
+    inFlightDraftHydrations.clear();
+    draftMutationEpochs.clear();
     set({
       threadDrafts: {},
       threadRichDrafts: {},

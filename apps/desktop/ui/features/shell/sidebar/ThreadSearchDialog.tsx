@@ -58,6 +58,7 @@ import {
   isImeComposing,
 } from "@/lib/shortcuts";
 import {
+  appToast,
   type SettingsSection,
   useDialogStore,
   useLayoutStore,
@@ -357,15 +358,23 @@ export function ThreadSearchDialog() {
             if (!activeWorkspace) return;
             void useTerminalStore.getState().toggleDrawerForRoot({
               workspaceId: activeWorkspace.id,
-              worktreePath: null,
-              rootKey: buildExecutionRootKey(activeWorkspace.id, null),
+              worktreePath: activeWorktreePath,
+              rootKey: buildExecutionRootKey(
+                activeWorkspace.id,
+                activeWorktreePath,
+              ),
               workspaceName: activeWorkspace.name,
             });
           }),
         onOpenInExternalEditor: activeWorkspace
           ? () =>
               closeAndRun(() => {
-                void openInExternalEditor({ workspaceId: activeWorkspace.id });
+                void openInExternalEditor({
+                  workspaceId: activeWorkspace.id,
+                  worktreePath: activeWorktreePath,
+                }).catch(() => {
+                  appToast.error(t("errors.openExternalEditorFailed"));
+                });
               })
           : undefined,
         onCycleTheme: () =>
@@ -403,6 +412,7 @@ export function ThreadSearchDialog() {
   }, [
     activeWorkspace,
     activeWorkspaceId,
+    activeWorktreePath,
     formatShortcutHint,
     setSearchDialogOpen,
     t,
@@ -540,6 +550,7 @@ export function ThreadSearchDialog() {
     }
     if (event.key === "Enter") {
       event.preventDefault();
+      if (searchError) return;
       const target =
         activeSelectedIndex >= 0 ? unifiedRows[activeSelectedIndex] : undefined;
       if (!target) return;

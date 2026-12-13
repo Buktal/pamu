@@ -534,19 +534,21 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
     let user_configs = resolver.list_configs();
 
     let (trusts, overrides) = match record.workspace_id {
-        Some(ws_id) => inner
-            .store
-            .read(move |store| {
-                let trusts = store
-                    .list_workspace_extension_trusts(ws_id)
-                    .unwrap_or_default();
-                let overrides = store
-                    .list_workspace_extension_overrides(ws_id)
-                    .unwrap_or_default();
-                Ok((trusts, overrides))
-            })
-            .await
-            .unwrap_or_default(),
+        Some(ws_id) => {
+            // Fail closed on storage read error so disabled/untrusted MCP servers are never silently enabled.
+            match inner
+                .store
+                .read(move |store| {
+                    let trusts = store.list_workspace_extension_trusts(ws_id)?;
+                    let overrides = store.list_workspace_extension_overrides(ws_id)?;
+                    Ok((trusts, overrides))
+                })
+                .await
+            {
+                Ok(pair) => pair,
+                Err(_) => return (Vec::new(), String::new()),
+            }
+        }
         None => (Vec::new(), Vec::new()),
     };
 

@@ -98,6 +98,7 @@ describe("worktreeCreationFlow", () => {
     const restore = installTestTransports({
       agent: {
         onWorktreeCreationProgress: progressChannel.subscribe,
+        listWorktreeCreations: async () => [],
         createThread: async (input) => {
           capturedCreateInputs.push(input);
           progressChannel.emit({
@@ -294,6 +295,7 @@ describe("worktreeCreationFlow", () => {
     const restore = installTestTransports({
       agent: {
         onWorktreeCreationProgress: progressChannel.subscribe,
+        listWorktreeCreations: async () => [],
         createThread: async () => createdThread,
         sendTurn: async () => {
           throw createCommandFailure(

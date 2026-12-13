@@ -87,10 +87,21 @@ fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
 
     let settings = ProviderSettings::new("opencode");
     let exe = PathBuf::from("/usr/local/bin/opencode");
-    let untrusted_key = crate::local_server::build_server_key(&settings, exe.clone(), "", false);
-    let trusted_key = crate::local_server::build_server_key(&settings, exe.clone(), "", true);
-    let mcp_a_key = crate::local_server::build_server_key(&settings, exe.clone(), "hash-a", true);
-    let mcp_b_key = crate::local_server::build_server_key(&settings, exe, "hash-b", true);
+    let ws_a = PathBuf::from("/tmp/ws-a");
+    let ws_b = PathBuf::from("/tmp/ws-b");
+    let untrusted_key =
+        crate::local_server::build_server_key(&settings, exe.clone(), &ws_a, "", false);
+    let trusted_key =
+        crate::local_server::build_server_key(&settings, exe.clone(), &ws_a, "", true);
+    let other_ws_key =
+        crate::local_server::build_server_key(&settings, exe.clone(), &ws_b, "", true);
+    let mcp_a_key =
+        crate::local_server::build_server_key(&settings, exe.clone(), &ws_a, "hash-a", true);
+    let mcp_b_key = crate::local_server::build_server_key(&settings, exe, &ws_a, "hash-b", true);
+    assert_ne!(
+        trusted_key, other_ws_key,
+        "distinct trusted workspaces must never share one local OpenCode process"
+    );
     assert_ne!(
         untrusted_key, trusted_key,
         "untrusted and trusted workspaces must never share one local OpenCode process"

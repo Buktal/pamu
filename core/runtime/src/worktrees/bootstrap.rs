@@ -298,7 +298,10 @@ pub(crate) fn discover_worktree_setup_hook(
     let raw = fs::read_to_string(&canonical_config).ok()?;
     let parsed: WorktreeSetupConfig = serde_json::from_str(&raw).ok()?;
     let command = parsed.setup_command?.trim().to_string();
-    if command.is_empty() || command.len() > MAX_SETUP_COMMAND_CHARS || command.contains('\0') {
+    if command.is_empty()
+        || command.len() > MAX_SETUP_COMMAND_CHARS
+        || command.chars().any(|ch| ch.is_control() && ch != '\t')
+    {
         return None;
     }
     let declaration_digest = crate::extensions::compute_declaration_digest(command.as_bytes());

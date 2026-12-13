@@ -31,6 +31,8 @@ export const errorsLocale = defineLocaleBundle({
       previewDeleteFailed: "无法获取删除影响信息，请重试。",
       deleteThreadFailed: "删除会话失败，请重试。",
       openDocsFailed: "无法在系统浏览器中打开官方文档。",
+      openExternalEditorFailed:
+        "无法启动外部编辑器，请在设置中检查编辑器路径配置。",
       withErrorId: "{{message}}\nPamu 错误编号：{{errorId}}",
       codes: {
         disk_full: "物理磁盘可用空间不足，请释放磁盘空间后重试。",
@@ -294,6 +296,8 @@ export const errorsLocale = defineLocaleBundle({
       deleteThreadFailed: "Could not delete this session. Please try again.",
       openDocsFailed:
         "Could not open the official documentation link in your browser.",
+      openExternalEditorFailed:
+        "Could not launch the external editor; check the editor path in Settings.",
       withErrorId: "{{message}}\nPamu Error ID: {{errorId}}",
       codes: {
         disk_full:

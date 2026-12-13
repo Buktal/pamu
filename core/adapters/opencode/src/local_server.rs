@@ -37,27 +37,32 @@ const LOCAL_STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 /// Pool of shared local OpenCode 2.x servers keyed by instance identity, binary, and env fingerprint.
 pub(crate) type LocalServers = Mutex<HashMap<ServerKey, Weak<LocalServer>>>;
 
-/// Composite pool key isolating local OpenCode 2.x servers by instance, binary, custom env,
-/// authorized external MCP fingerprint (`workspace_mcp_hash`), and workspace trust state.
+/// Composite pool key isolating local OpenCode 2.x servers by instance, binary, canonical workspace
+/// path, custom env, authorized external MCP fingerprint (`workspace_mcp_hash`), and trust state.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ServerKey {
     instance_id: String,
     executable: PathBuf,
+    workspace: PathBuf,
     env_fingerprint: String,
     workspace_mcp_hash: String,
     project_trusted: bool,
 }
 
-/// Builds the deterministic local server pool key isolating different MCP sets and trust states.
+/// Builds the deterministic local server pool key isolating distinct workspaces, MCP sets, and trust states.
 pub(crate) fn build_server_key(
     settings: &ProviderSettings,
     executable: PathBuf,
+    workspace: &Path,
     workspace_mcp_hash: &str,
     project_trusted: bool,
 ) -> ServerKey {
+    let canonical_workspace =
+        dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     ServerKey {
         instance_id: settings.effective_instance_id().to_string(),
         executable,
+        workspace: canonical_workspace,
         env_fingerprint: compute_env_fingerprint(&settings.runtime.environment),
         workspace_mcp_hash: workspace_mcp_hash.to_string(),
         project_trusted,
@@ -122,7 +127,13 @@ pub(crate) async fn acquire_local_server(
     project_trusted: bool,
 ) -> Result<Arc<LocalServer>, ProbeError> {
     let path = locate(settings).map_err(ProbeError::message)?;
-    let key = build_server_key(settings, path.clone(), workspace_mcp_hash, project_trusted);
+    let key = build_server_key(
+        settings,
+        path.clone(),
+        workspace,
+        workspace_mcp_hash,
+        project_trusted,
+    );
 
     // Hold the pool lock across lookup and cold startup so concurrent threads share one process.
     let mut guard = servers.lock().await;

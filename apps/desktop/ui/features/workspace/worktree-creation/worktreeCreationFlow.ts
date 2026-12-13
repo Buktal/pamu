@@ -18,6 +18,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import {
   cancelWorktreeCreation,
   createThread,
+  listWorktreeCreations,
   onWorktreeCreationProgress,
   rebuildThreadWorktree,
   sendTurn,
@@ -368,10 +369,20 @@ export async function executeNewWorktreeThreadLaunch(
       };
     }
 
+    let finalRecord: WorktreeCreationRecord | null = completedRecord;
+    if (!finalRecord) {
+      const records = await listWorktreeCreations(params.workspace.id).catch(
+        () => [] as WorktreeCreationRecord[],
+      );
+      finalRecord =
+        records.find((entry) => entry.operationId === params.operationId) ??
+        null;
+    }
+
     notifyWorktreeBootstrap(
       params.workspace,
       created.thread.worktreePath,
-      completedRecord,
+      finalRecord,
     );
 
     params.onPhaseChange("starting_session");

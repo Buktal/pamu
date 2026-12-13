@@ -171,13 +171,22 @@ async fn git_metadata_and_lock_files_are_ignored_on_watched_root() {
         .unwrap();
 
     fs::write(directory.path().join(".git/index.lock"), "lock").unwrap();
-    fs::write(directory.path().join("temp.lock"), "lock").unwrap();
+    fs::write(directory.path().join(".temp.lock"), "lock").unwrap();
     assert!(
         tokio::time::timeout(Duration::from_millis(500), events.recv())
             .await
             .is_err(),
-        "transient .git and .lock writes must not trigger directory refresh events"
+        "transient .git and hidden .*.lock writes must not trigger directory refresh events"
     );
+
+    // Project lockfiles like `Cargo.lock` must still trigger watched-root refreshes.
+    fs::write(directory.path().join("Cargo.lock"), "version = 4\n").unwrap();
+    let lock_event = tokio::time::timeout(Duration::from_secs(3), events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(lock_event.workspace_id, workspace_id);
+    assert_eq!(lock_event.relative_dirs, vec![""]);
 
     fs::write(directory.path().join("visible.txt"), "ok").unwrap();
     let event = tokio::time::timeout(Duration::from_secs(3), events.recv())

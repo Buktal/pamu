@@ -108,28 +108,39 @@ export function subscribeSettingsThemeSync(): () => void {
   };
 }
 
-// Applies a settings patch optimistically, persists via IPC, and restores prior state on error.
-async function commitSettingsPatch(
+// Serializes concurrent settings patch commits so rapid sequential edits never clobber each other.
+let settingsCommitChain: Promise<void> = Promise.resolve();
+
+// Applies a settings patch optimistically, persists via IPC in FIFO order, and restores prior state on error.
+function commitSettingsPatch(
   get: () => SettingsStoreState,
   set: (partial: Partial<SettingsStoreState>) => void,
   patch: DesktopSettingsPatch,
 ): Promise<boolean> {
-  const previous = get().settings;
-  const optimistic = applySettingsPatch(previous, patch);
-  applyThemePreference(optimistic.theme);
-  set({ settings: optimistic });
+  const run = async (): Promise<boolean> => {
+    const previous = get().settings;
+    const optimistic = applySettingsPatch(previous, patch);
+    applyThemePreference(optimistic.theme);
+    set({ settings: optimistic });
 
-  try {
-    const saved = await updateDesktopSettings(patch);
-    applyThemePreference(saved.theme);
-    set({ settings: saved });
-    return true;
-  } catch {
-    applyThemePreference(previous.theme);
-    set({ settings: previous });
-    appToast.errorKey("errors.saveSettingsFailed");
-    return false;
-  }
+    try {
+      const saved = await updateDesktopSettings(patch);
+      applyThemePreference(saved.theme);
+      set({ settings: saved });
+      return true;
+    } catch {
+      applyThemePreference(previous.theme);
+      set({ settings: previous });
+      appToast.errorKey("errors.saveSettingsFailed");
+      return false;
+    }
+  };
+  const pending = settingsCommitChain.then(run, run);
+  settingsCommitChain = pending.then(
+    () => {},
+    () => {},
+  );
+  return pending;
 }
 
 // Zustand store managing desktop host settings, optimistic persistence, and Provider instance CRUD.

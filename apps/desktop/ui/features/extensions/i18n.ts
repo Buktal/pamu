@@ -31,8 +31,9 @@ export const extensionsLocale = defineLocaleBundle({
       skillsTruncatedHint: "技能条目数量超过上限（128 个），其余条目已省略。",
       openInExternalApp: "在外部编辑器中打开原文件",
       skillDisabledBadge: "已禁用",
-      toggleUserSkillLabel: "启用或禁用用户全局技能 {{name}}",
-      toggleWorkspaceSkillLabel: "启用或禁用工作区技能 {{name}}",
+      toggleUserSkillLabel: "在 Pamu 技能补全中启用或禁用用户全局技能 {{name}}",
+      toggleWorkspaceSkillLabel:
+        "在 Pamu 技能补全中启用或禁用工作区技能 {{name}}",
       scopeBadge: {
         user_global: "用户全局",
         repo_root: "仓库根",
@@ -280,8 +281,10 @@ export const extensionsLocale = defineLocaleBundle({
         "Discovered skills exceeded the 128-item limit; remaining entries were omitted.",
       openInExternalApp: "Open original file in external editor",
       skillDisabledBadge: "Disabled",
-      toggleUserSkillLabel: "Enable or disable user-global skill {{name}}",
-      toggleWorkspaceSkillLabel: "Enable or disable workspace skill {{name}}",
+      toggleUserSkillLabel:
+        "Enable or disable user-global skill {{name}} in Pamu skill completion",
+      toggleWorkspaceSkillLabel:
+        "Enable or disable workspace skill {{name}} in Pamu skill completion",
       scopeBadge: {
         user_global: "User Global",
         repo_root: "Repo Root",

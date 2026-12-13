@@ -12,7 +12,7 @@ export interface HeatmapCell {
   level: 0 | 1 | 2 | 3 | 4;
 }
 
-// Builds a dense 52-week (364-day) local calendar grid ending at `anchorDate` mapped to intensity levels 0..4.
+// Builds a Sunday-aligned 365-day local calendar grid ending at `anchorDate` mapped to intensity levels 0..4.
 export function buildHeatmapGrid(
   days: readonly UsageHeatmapDay[],
   anchorDate: Date = new Date(),
@@ -29,11 +29,14 @@ export function buildHeatmapGrid(
     anchorDate.getMonth(),
     anchorDate.getDate(),
   );
-  const totalDays = 52 * 7;
+  const start = new Date(end);
+  start.setDate(end.getDate() - 364);
+  // Align first column to Sunday so every row represents a consistent weekday across columns.
+  const gridStart = new Date(start);
+  gridStart.setDate(start.getDate() - start.getDay());
+
   const cells: HeatmapCell[] = [];
-  for (let i = totalDays - 1; i >= 0; i -= 1) {
-    const d = new Date(end);
-    d.setDate(end.getDate() - i);
+  for (let d = new Date(gridStart); d <= end; d.setDate(d.getDate() + 1)) {
     const yyyy = d.getFullYear();
     const mm = String(d.getMonth() + 1).padStart(2, "0");
     const dd = String(d.getDate()).padStart(2, "0");
@@ -59,8 +62,8 @@ export function buildHeatmapGrid(
   }
 
   const weeks: HeatmapCell[][] = [];
-  for (let w = 0; w < 52; w += 1) {
-    weeks.push(cells.slice(w * 7, (w + 1) * 7));
+  for (let offset = 0; offset < cells.length; offset += 7) {
+    weeks.push(cells.slice(offset, offset + 7));
   }
   return weeks;
 }

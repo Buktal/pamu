@@ -71,7 +71,14 @@ export function OutboundProxySettingRow() {
         noProxy: noProxy.trim() || null,
       });
       setSaving(false);
-      if (ok) setSavedNotice(true);
+      if (ok) {
+        setSavedNotice(true);
+      } else {
+        const persisted = useSettingsStore.getState().settings.outboundProxy;
+        setMode(persisted.mode);
+        setCustomUrl(persisted.customUrl ?? "");
+        setNoProxy(persisted.noProxy ?? "");
+      }
     }
   };
 
@@ -89,7 +96,14 @@ export function OutboundProxySettingRow() {
       noProxy: noProxy.trim() || null,
     });
     setSaving(false);
-    if (ok) setSavedNotice(true);
+    if (ok) {
+      setSavedNotice(true);
+    } else {
+      const persisted = useSettingsStore.getState().settings.outboundProxy;
+      setMode(persisted.mode);
+      setCustomUrl(persisted.customUrl ?? "");
+      setNoProxy(persisted.noProxy ?? "");
+    }
   };
 
   const modeOptions = [

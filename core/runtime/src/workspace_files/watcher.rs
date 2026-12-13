@@ -264,7 +264,8 @@ fn resolve_watch_paths(
     Ok(paths)
 }
 
-/// Returns whether a native watcher event path targets `.git` metadata or a transient `.lock` file.
+/// Returns whether a native watcher event path targets `.git` metadata or a hidden transient lockfile
+/// (preserving legitimate workspace dependency lockfiles such as `Cargo.lock` or `bun.lock`).
 fn is_ignored_watch_event_path(path: &Path) -> bool {
     if path.components().any(|component| {
         matches!(
@@ -277,7 +278,10 @@ fn is_ignored_watch_event_path(path: &Path) -> bool {
     }
     path.file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".lock"))
+        .is_some_and(|name| {
+            let lower = name.to_ascii_lowercase();
+            lower.starts_with('.') && lower.ends_with(".lock")
+        })
 }
 
 /// Normalizes canonical native paths for lookup without additional filesystem I/O.

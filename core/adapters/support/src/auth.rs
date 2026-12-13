@@ -69,7 +69,8 @@ pub fn read_auth_json_providers(path: &Path) -> Option<Vec<String>> {
         .iter()
         .filter_map(|(provider, entry)| {
             let id = provider.trim();
-            if id.is_empty() {
+            // Skip JSON schema/metadata keys such as `$schema` so empty config files never read as logged in.
+            if id.is_empty() || id.starts_with('$') {
                 return None;
             }
             let has_credential = match entry {

@@ -367,7 +367,7 @@ export function computeComposerExtensionIndicator(
     (rule) => rule.effectiveness === "active",
   ).length;
   const activeSkillsCount = snapshot.skills.filter(
-    (skill) => !skill.shadowedByWorkspace,
+    (skill) => !skill.shadowedByWorkspace && !skill.disabledInWorkspace,
   ).length;
 
   return {

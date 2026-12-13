@@ -13,7 +13,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
@@ -223,6 +223,11 @@ export function WorktreeCreationStage({
     creation.phase === "failed" || creation.phase === "cancelled";
   const [outputExpanded, setOutputExpanded] = useState(isTerminalFailure);
   const hasOutput = creation.output.trim().length > 0;
+  useEffect(() => {
+    if (isTerminalFailure && hasOutput) {
+      setOutputExpanded(true);
+    }
+  }, [hasOutput, isTerminalFailure]);
   const displayBranch = creation.resolvedBranchName ?? creation.branchName;
 
   return (

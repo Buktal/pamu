@@ -75,7 +75,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
                     cell.costConfidence,
                     unknownLabel,
                   );
-                  const title = `${cell.date} · ${cell.turns} · ${formatCompactTokens(cell.totalTokens)} ${t("usage.heatmapTokensUnit")} · ${costLabel}`;
+                  const title = `${cell.date} · ${cell.turns} ${t("usage.colTurns")} · ${formatCompactTokens(cell.totalTokens)} ${t("usage.heatmapTokensUnit")} · ${costLabel}`;
                   return (
                     <span
                       key={cell.date}

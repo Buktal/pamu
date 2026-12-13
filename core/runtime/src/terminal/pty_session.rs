@@ -606,8 +606,9 @@ impl SessionHandle {
                 if let Some(retained_guard) = live.release_guard_after_exit() {
                     session.retain_exited_guard(retained_guard);
                 }
-                // Closing master triggers ConPTY final flush + EOF so all trailing output lands before `Exited`.
+                // Closing master triggers ConPTY final flush + EOF; release reader backpressure so trailing bytes drain cleanly.
                 live.close_pty_handles();
+                session.subscribers.wake_reader_for_drain();
                 live.wait_reader_drained(READER_DRAIN_TIMEOUT);
                 session.finish_generation(live.generation, exit_code, exit_signal);
                 live.mark_exited();

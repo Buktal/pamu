@@ -53,8 +53,10 @@ export const worktreeManageLocale = defineLocaleBundle({
           "保留 Git 本地分支「{{branch}}」，绝不删除本地提交历史。",
         impactBranchPreservedGeneric:
           "保留对应 Git 本地分支，绝不删除本地提交历史。",
+        impactBranchDeleteIfMergedNamed:
+          "移除后将验证并删除已合并回基准分支的本地分支「{{branch}}」（未合并分支仍保留）。",
         deleteMergedBranchLabel:
-          "同时安全删除已完全合并的本地分支「{{branch}}」（仅执行 git branch -d）",
+          "同时安全删除已合并回基准分支的本地分支「{{branch}}」",
         copiedIncludeFilesNotice:
           "已按 .worktreeinclude 复制 {{count}} 个本地文件到新 Worktree。",
         setupHookReadyNotice: "检测到已信任的仓库 Setup 脚本：{{command}}",
@@ -144,8 +146,10 @@ export const worktreeManageLocale = defineLocaleBundle({
           'Preserves the local Git branch "{{branch}}" and never deletes local commits.',
         impactBranchPreservedGeneric:
           "Preserves the local Git branch and never deletes local commits.",
+        impactBranchDeleteIfMergedNamed:
+          'Verifies merge status and deletes local branch "{{branch}}" if merged into its base branch (unmerged branches are kept).',
         deleteMergedBranchLabel:
-          'Also safely delete local branch "{{branch}}" if already merged (git branch -d)',
+          'Also safely delete local branch "{{branch}}" if merged into its base branch',
         copiedIncludeFilesNotice:
           "Copied {{count}} local file(s) from .worktreeinclude into the new worktree.",
         setupHookReadyNotice:

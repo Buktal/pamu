@@ -174,40 +174,59 @@ impl GitMetadataWatcher {
         let batch_roots = watch_roots.clone();
         let batch_pending = Arc::clone(&pending);
         let batch_wake = Arc::clone(&wake);
-        let mut debouncer = new_observed_debouncer(
-            GIT_WATCH_DEBOUNCE,
-            raw_observer,
-            move |result: DebounceEventResult| match result {
-                Ok(events) => {
-                    let relevant = events.iter().any(|debounced| {
-                        should_trigger_git_refresh(&batch_roots, &debounced.event)
-                    });
-                    if relevant
-                        && batch_pending
-                            .lock()
-                            .expect("lock poisoned")
-                            .mark_debounced_ready()
-                    {
-                        batch_wake.notify_one();
+        let roots_for_watch = watch_roots.clone();
+        let debouncer =
+            tokio::task::spawn_blocking(move || -> Result<ObservedDebouncer, RuntimeError> {
+                let mut debouncer = new_observed_debouncer(
+                    GIT_WATCH_DEBOUNCE,
+                    raw_observer,
+                    move |result: DebounceEventResult| match result {
+                        Ok(events) => {
+                            let relevant = events.iter().any(|debounced| {
+                                should_trigger_git_refresh(&batch_roots, &debounced.event)
+                            });
+                            if relevant
+                                && batch_pending
+                                    .lock()
+                                    .expect("lock poisoned")
+                                    .mark_debounced_ready()
+                            {
+                                batch_wake.notify_one();
+                            }
+                        }
+                        Err(_) => {
+                            diagnostics::failure(
+                                diagnostics::stage::RUNTIME,
+                                "Git metadata watcher failed",
+                            );
+                        }
+                    },
+                )
+                .map_err(watch_error)?;
+
+                // Watch each Git metadata root non-recursively plus `refs/` recursively so `.git/objects/`
+                // is never recursively walked or subscribed on the OS watcher backend.
+                for root in &roots_for_watch {
+                    if root.is_dir() {
+                        debouncer
+                            .watch(root, RecursiveMode::NonRecursive)
+                            .map_err(watch_error)?;
+                        let refs_dir = root.join("refs");
+                        if refs_dir.is_dir() {
+                            debouncer
+                                .watch(&refs_dir, RecursiveMode::Recursive)
+                                .map_err(watch_error)?;
+                        }
                     }
                 }
-                Err(_) => {
-                    diagnostics::failure(
-                        diagnostics::stage::RUNTIME,
-                        "Git metadata watcher failed",
-                    );
-                }
-            },
-        )
-        .map_err(watch_error)?;
-
-        for root in &watch_roots {
-            if root.is_dir() {
-                debouncer
-                    .watch(root, RecursiveMode::Recursive)
-                    .map_err(watch_error)?;
-            }
-        }
+                Ok(debouncer)
+            })
+            .await
+            .map_err(|_| {
+                RuntimeError::Storage(crate::error::StorageError::Io(std::io::Error::other(
+                    "git watcher setup task failed",
+                )))
+            })??;
 
         let refresh_target = GitRefreshTarget {
             workspace_id,

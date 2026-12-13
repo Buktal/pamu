@@ -483,12 +483,16 @@ impl Perform for TerminalPerformer<'_> {
                 }
             }
             'G' if intermediates.is_empty() => {
+                // Clamp CSI G column to prevent 8-byte `CSI 65535 G` memory amplification.
+                const MAX_TERMINAL_LINE_COLS: usize = 4_096;
                 let raw_col = params
                     .iter()
                     .next()
                     .and_then(|sub| sub.first().copied())
                     .unwrap_or(1);
-                let col = usize::from(raw_col).saturating_sub(1);
+                let col = usize::from(raw_col)
+                    .saturating_sub(1)
+                    .min(MAX_TERMINAL_LINE_COLS);
                 if col > self.screen.current_line.len() {
                     self.screen.current_line.resize(
                         col,

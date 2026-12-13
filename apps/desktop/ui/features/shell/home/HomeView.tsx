@@ -7,7 +7,7 @@
 import type { PermissionMode, ProviderSettings } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUp } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { updateWorkspaceDefaults } from "@/agent/client";
 import { isDesktopHost } from "@/agent/shell";
@@ -97,6 +97,9 @@ export function HomeView() {
   const [executionOverrides, setExecutionOverrides] = useState<
     Record<string, HomeExecutionOverride>
   >({});
+  const [workspaceInstanceOverrides, setWorkspaceInstanceOverrides] = useState<
+    Record<string, string>
+  >({});
   const submitGuardRef = useRef<TurnSubmitGuard>(new TurnSubmitGuard());
   const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
   const clearAttachmentsRef = useRef<() => void>(() => {});
@@ -140,7 +143,19 @@ export function HomeView() {
       ? worktreeState.worktreeSelection.worktreePath
       : null;
 
-  const activeInstanceId = activeInstance.instance.id;
+  const activeWorkspaceKey = activeWorkspace?.id ?? "";
+  const workspacePreferredInstanceId =
+    workspaceInstanceOverrides[activeWorkspaceKey] ??
+    activeWorkspace?.defaultInstanceId ??
+    null;
+  const resolvedActiveInstance =
+    (workspacePreferredInstanceId
+      ? enabledInstances.find(
+          (entry) => entry.instance.id === workspacePreferredInstanceId,
+        )
+      : undefined) ?? activeInstance;
+  const activeInstanceId = resolvedActiveInstance.instance.id;
+  const overrideScopeKey = `${activeWorkspaceKey}:${activeInstanceId}`;
   const seedDefaults = resolveProviderSeedExecutionSettings(
     settings,
     activeInstanceId,
@@ -149,10 +164,10 @@ export function HomeView() {
     !activeWorkspace?.defaultInstanceId ||
     activeWorkspace.defaultInstanceId === activeInstanceId;
   const selectedPermissionMode =
-    permissionOverrides[activeInstanceId] ??
+    permissionOverrides[overrideScopeKey] ??
     activeWorkspace?.defaultPermissionMode ??
     seedDefaults.permissionMode;
-  const executionOverride = executionOverrides[activeInstanceId];
+  const executionOverride = executionOverrides[overrideScopeKey];
   const selectedModelId =
     executionOverride !== undefined
       ? executionOverride.modelId
@@ -163,28 +178,6 @@ export function HomeView() {
     executionOverride !== undefined
       ? executionOverride.reasoningEffort
       : seedDefaults.reasoningEffort;
-
-  // Auto-applies workspace's persisted default provider instance once when switching workspaces.
-  const appliedWorkspacePresetRef = useRef<string | null>(null);
-  useEffect(() => {
-    const wsId = activeWorkspace?.id ?? null;
-    if (!wsId || appliedWorkspacePresetRef.current === wsId) return;
-    appliedWorkspacePresetRef.current = wsId;
-    const presetInstanceId = activeWorkspace?.defaultInstanceId;
-    if (
-      presetInstanceId &&
-      presetInstanceId !== activeInstanceId &&
-      enabledInstances.some((entry) => entry.instance.id === presetInstanceId)
-    ) {
-      void selectDefaultInstance(presetInstanceId);
-    }
-  }, [
-    activeInstanceId,
-    activeWorkspace?.defaultInstanceId,
-    activeWorkspace?.id,
-    enabledInstances,
-    selectDefaultInstance,
-  ]);
 
   // Persists workspace-scoped default instance/model/permission presets back to SQLite.
   const persistWorkspacePreset = useCallback(
@@ -217,14 +210,14 @@ export function HomeView() {
   );
 
   const activeProviderSettings = useMemo<ProviderSettings>(
-    () => buildInstanceProviderSettings(activeInstance.instance),
-    [activeInstance.instance],
+    () => buildInstanceProviderSettings(resolvedActiveInstance.instance),
+    [resolvedActiveInstance.instance],
   );
 
   const attachments = useComposerAttachments({
     scopeKey: HOME_ATTACHMENT_SCOPE,
-    providerId: activeInstance.instance.driver,
-    capabilities: activeInstance.capabilities,
+    providerId: resolvedActiveInstance.instance.driver,
+    capabilities: resolvedActiveInstance.capabilities,
     workspacePath:
       selectedExistingWorktreePath ?? activeWorkspace?.path ?? null,
     workspaceId: activeWorkspace?.id ?? null,
@@ -240,29 +233,29 @@ export function HomeView() {
     attachments.readyMetas.length > 0;
   const busy = isBusy || isSubmitting;
   const greetingKey = greetingKeyForHour(new Date().getHours());
-  const activeBadge = readinessBadgeSpec(activeInstance.readiness.kind);
+  const activeBadge = readinessBadgeSpec(resolvedActiveInstance.readiness.kind);
   const switcherDisplay = resolveInstanceSwitcherLabel(
-    activeInstance.instance,
+    resolvedActiveInstance.instance,
     enabledInstances.map((entry) => entry.instance),
-    t(activeInstance.meta.shortNameKey),
+    t(resolvedActiveInstance.meta.shortNameKey),
   );
   const activeShortName = switcherDisplay.label;
   const workspaceMissing =
     activeWorkspace !== null && !activeWorkspace.available;
   const needsSetup =
-    !activeInstance.instance.enabled ||
-    activeInstance.readiness.kind === "cli-missing" ||
-    activeInstance.readiness.kind === "path-invalid" ||
-    activeInstance.readiness.kind === "cli-unavailable" ||
-    activeInstance.readiness.kind === "unauthenticated";
+    !resolvedActiveInstance.instance.enabled ||
+    resolvedActiveInstance.readiness.kind === "cli-missing" ||
+    resolvedActiveInstance.readiness.kind === "path-invalid" ||
+    resolvedActiveInstance.readiness.kind === "cli-unavailable" ||
+    resolvedActiveInstance.readiness.kind === "unauthenticated";
 
   const noticeText = workspaceMissing
     ? t("home.workspaceMissingNotice")
     : needsSetup
       ? t("home.providerSetupRequiredNotice", { name: activeShortName })
-      : activeInstance.readiness.kind === "checking"
+      : resolvedActiveInstance.readiness.kind === "checking"
         ? t("home.providerCheckingNotice", { name: activeShortName })
-        : activeInstance.readiness.kind === "auth-unknown"
+        : resolvedActiveInstance.readiness.kind === "auth-unknown"
           ? t("home.providerAuthUnknownNotice", { name: activeShortName })
           : t("home.workspaceNotSelectedNotice", { name: activeShortName });
 
@@ -321,7 +314,7 @@ export function HomeView() {
             activeWorkspace={activeWorkspace}
             workspaceMissing={workspaceMissing}
             hostActionsAvailable={hostActionsAvailable}
-            activeInstance={activeInstance}
+            activeInstance={resolvedActiveInstance}
             activeShortName={activeShortName}
             needsSetup={needsSetup}
             noticeVisible={noticeVisible}
@@ -351,7 +344,7 @@ export function HomeView() {
             worktreePath={selectedExistingWorktreePath}
             workspaceAvailable={Boolean(activeWorkspace?.available)}
             providerSettings={activeProviderSettings}
-            providerCapabilities={activeInstance.capabilities}
+            providerCapabilities={resolvedActiveInstance.capabilities}
             providerLabel={activeShortName}
             providerDotClass={activeBadge.dotClass}
             permissionMode={selectedPermissionMode}
@@ -398,14 +391,14 @@ export function HomeView() {
             onPermissionModeChange={(nextMode) => {
               setPermissionOverrides((prev) => ({
                 ...prev,
-                [activeInstanceId]: nextMode,
+                [overrideScopeKey]: nextMode,
               }));
               persistWorkspacePreset({ permissionMode: nextMode });
             }}
             onExecutionSettingsChange={(next) => {
               setExecutionOverrides((prev) => ({
                 ...prev,
-                [activeInstanceId]: next,
+                [overrideScopeKey]: next,
               }));
               persistWorkspacePreset({ modelId: next.modelId });
             }}
@@ -426,12 +419,19 @@ export function HomeView() {
             trailingExtra={
               <HomeProviderSwitcher
                 instances={enabledInstances}
-                activeInstance={activeInstance}
+                activeInstance={resolvedActiveInstance}
                 activeLabel={activeShortName}
                 showActiveAccentDot={switcherDisplay.showAccentDot}
                 onSelectInstance={(id) => {
-                  void selectDefaultInstance(id);
-                  persistWorkspacePreset({ instanceId: id, modelId: null });
+                  if (activeWorkspace) {
+                    setWorkspaceInstanceOverrides((prev) => ({
+                      ...prev,
+                      [activeWorkspace.id]: id,
+                    }));
+                    persistWorkspacePreset({ instanceId: id, modelId: null });
+                  } else {
+                    void selectDefaultInstance(id);
+                  }
                 }}
                 onManageProviders={openProviderSettings}
               />
