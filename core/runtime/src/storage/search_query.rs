@@ -326,12 +326,13 @@ impl Store {
             .unwrap_or(policy.max_results)
             .clamp(1, policy.max_results.max(1));
         let tokens: Vec<&str> = normalized.split_whitespace().collect();
-        // Route any query containing a 1-2 char token through bounded short-scan so multi-word CJK terms match non-adjacent text.
-        let has_short_token = tokens
+        // Use FTS5 trigram whenever at least one token has >= 3 chars (e.g. `"fix a bug"`),
+        // then verify all remaining short tokens in Rust; only pure 1-2 char queries fall back to bounded short-scan.
+        let has_fts_token = tokens
             .iter()
-            .any(|token| token.chars().count() < SEARCH_FTS_MIN_CHARS);
+            .any(|token| token.chars().count() >= SEARCH_FTS_MIN_CHARS);
 
-        if !has_short_token && char_len >= SEARCH_FTS_MIN_CHARS {
+        if has_fts_token {
             self.search_via_fts_trigram(
                 &normalized,
                 &tokens,

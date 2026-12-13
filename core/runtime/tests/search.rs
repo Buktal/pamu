@@ -453,7 +453,7 @@ async fn multi_word_short_chinese_queries_match_non_adjacent_tokens_and_require_
     assert!(res.hits[0].snippet.contains("登录"));
     assert!(res.hits[0].snippet.contains("报错"));
 
-    // Mixed >= 3 char token + 2-char token must also require all tokens case-insensitively.
+    // Mixed >= 3 char token + 2-char token routes through FTS5 trigram on the long token and verifies all tokens.
     let mixed_res = runtime
         .search_threads(ThreadSearchQuery {
             query: "oauth 报错".into(),
@@ -463,8 +463,8 @@ async fn multi_word_short_chinese_queries_match_non_adjacent_tokens_and_require_
         })
         .await
         .unwrap();
-    assert_eq!(mixed_res.mode, ThreadSearchMode::ShortScan);
-    assert!(mixed_res.degraded_short_query);
+    assert_eq!(mixed_res.mode, ThreadSearchMode::FtsTrigram);
+    assert!(!mixed_res.degraded_short_query);
     assert_eq!(
         mixed_res
             .hits
