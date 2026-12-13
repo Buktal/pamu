@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use pamu_adapter_support::process::{self, CliProbeError};
-use pamu_provider_api::{ProviderDriverConfig, ProviderSettings};
+use pamu_provider_api::{ProviderDriverConfig, ProviderSettings, ProviderUnavailableKind};
 
 use pamu_adapter_acp::flavor::resolve_acp_entry;
 
@@ -73,7 +73,10 @@ pub fn locate_agy(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError>
                 resolve_acp_entry,
             )
         })
-        .map_err(|_| CliProbeError::other("在 PATH 及默认安装目录中找不到 agy"))
+        .map_err(|_| CliProbeError {
+            kind: ProviderUnavailableKind::NotOnPath,
+            message: "在 PATH 及默认安装目录中找不到 agy".into(),
+        })
 }
 
 /// Returns the current user's home directory via the shared adapter support helper.

@@ -45,7 +45,8 @@ pub(crate) async fn run_probe(bridge: &Path, settings: ProviderSettings) -> Prov
                 detail: Some("请安装 Node.js 18.14 或更新版本并确保 `node` 在 PATH 中可用".into()),
             });
             if first_error.is_none() {
-                first_error = Some(error);
+                // Keep missing Node.js classified as `Other` so it never masquerades as missing Claude CLI `NotOnPath`.
+                first_error = Some(CliProbeError::other(error.message));
             }
             None
         }
