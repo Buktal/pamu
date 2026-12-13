@@ -4,12 +4,22 @@
  * Prevents bundling 150+ exotic grammars into the desktop binary while preserving on-demand loading.
  */
 import type { LanguageInput, ThemeInput } from "shiki/core";
-import { type CuratedThemeName, SHIKI_LANGUAGE_ALIASES } from "./shikiCatalog";
+import {
+  type CuratedLanguageId,
+  type CuratedThemeName,
+  SHIKI_LANGUAGE_ALIASES,
+} from "./shikiCatalog";
 
-export { type CuratedThemeName, SHIKI_LANGUAGE_ALIASES };
+export {
+  type CuratedLanguageId,
+  type CuratedThemeName,
+  SHIKI_LANGUAGE_ALIASES,
+};
 
 /** Curated mainstream programming and configuration grammars loaded lazily on demand. */
-export const bundledLanguages: Readonly<Record<string, () => LanguageInput>> = {
+export const bundledLanguages: Readonly<
+  Record<CuratedLanguageId, () => LanguageInput>
+> = {
   astro: () => import("@shikijs/langs/astro"),
   bash: () => import("@shikijs/langs/bash"),
   c: () => import("@shikijs/langs/c"),

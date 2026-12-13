@@ -12,8 +12,8 @@ export const SHARED_CODE_THEMES = {
   dark: "github-dark",
 } as const satisfies Record<"light" | "dark", CuratedThemeName>;
 
-/** Canonical curated mainstream language identifiers supported by Pamu's Shiki workers. */
-export const CURATED_SHIKI_LANGUAGES: ReadonlySet<string> = new Set([
+/** Single source of truth for curated mainstream language IDs enforced at compile time by `shikiSubset.ts`. */
+export const CURATED_SHIKI_LANGUAGE_IDS = [
   "astro",
   "bash",
   "c",
@@ -55,10 +55,26 @@ export const CURATED_SHIKI_LANGUAGES: ReadonlySet<string> = new Set([
   "xml",
   "yaml",
   "zig",
-]);
+] as const;
+
+export type CuratedLanguageId = (typeof CURATED_SHIKI_LANGUAGE_IDS)[number];
+
+/** Canonical curated mainstream language identifiers supported by Pamu's Shiki workers. */
+export const CURATED_SHIKI_LANGUAGES: ReadonlySet<string> = new Set(
+  CURATED_SHIKI_LANGUAGE_IDS,
+);
+
+// Type guard narrowing an arbitrary language token to a compile-time curated Shiki language ID.
+export function isCuratedLanguageId(
+  language: string,
+): language is CuratedLanguageId {
+  return CURATED_SHIKI_LANGUAGES.has(language);
+}
 
 /** Common fence/extension aliases mapped onto canonical IDs in `CURATED_SHIKI_LANGUAGES` or `"text"`. */
-export const SHIKI_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
+export const SHIKI_LANGUAGE_ALIASES: Readonly<
+  Record<string, CuratedLanguageId | "text">
+> = {
   "c#": "csharp",
   "c++": "cpp",
   cc: "cpp",

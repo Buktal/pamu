@@ -6,8 +6,9 @@
  */
 import type { HighlighterCore } from "shiki/core";
 import {
-  CURATED_SHIKI_LANGUAGES,
+  type CuratedLanguageId,
   type CuratedThemeName,
+  isCuratedLanguageId,
   SHARED_CODE_THEMES,
   SHIKI_LANGUAGE_ALIASES,
 } from "@/components/code-view/shikiCatalog";
@@ -166,7 +167,7 @@ function getSharedWorker(): Worker | null {
 function highlightInWorker(
   worker: Worker,
   code: string,
-  language: string,
+  language: CuratedLanguageId,
   theme: CuratedThemeName,
 ): Promise<HighlightedCodeResult | null> {
   const id = nextRequestId;
@@ -212,14 +213,13 @@ function getFallbackHighlighter(): Promise<HighlighterCore> {
 // Loads one curated grammar once on demand in the fallback highlighter.
 async function ensureFallbackLanguage(
   highlighter: HighlighterCore,
-  language: string,
+  language: CuratedLanguageId,
 ): Promise<boolean> {
   if (fallbackLoadedLanguages.has(language)) return true;
   const { bundledLanguages } = await import(
     "@/components/code-view/shikiSubset"
   );
   const loader = bundledLanguages[language];
-  if (!loader) return false;
 
   const inflight = fallbackPendingLoads.get(language);
   if (inflight) return inflight;
@@ -258,7 +258,7 @@ export async function highlightCodeToTokens(
   themeMode: CodeThemeMode,
 ): Promise<HighlightedCodeResult | null> {
   const language = normalizeCodeLanguage(rawLanguage);
-  if (language === "text" || !CURATED_SHIKI_LANGUAGES.has(language)) {
+  if (language === "text" || !isCuratedLanguageId(language)) {
     return null;
   }
 

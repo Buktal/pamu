@@ -5,15 +5,19 @@
 import { createHighlighterCore, type HighlighterCore } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import {
-  bundledLanguages,
+  type CuratedLanguageId,
   type CuratedThemeName,
+  isCuratedLanguageId,
+} from "../code-view/shikiCatalog";
+import {
+  bundledLanguages,
   SHIKI_THEME_LOADERS,
 } from "../code-view/shikiSubset";
 
 export interface ShikiWorkerRequest {
   id: number;
   code: string;
-  language: string;
+  language: CuratedLanguageId;
   theme: CuratedThemeName;
 }
 
@@ -58,8 +62,8 @@ async function ensureWorkerLanguage(
   language: string,
 ): Promise<boolean> {
   if (loadedLanguages.has(language)) return true;
+  if (!isCuratedLanguageId(language)) return false;
   const loader = bundledLanguages[language];
-  if (!loader) return false;
 
   const inflight = pendingLanguages.get(language);
   if (inflight) return inflight;
