@@ -119,7 +119,7 @@ mod instances_tests {
         assert_eq!(owned_refs.len(), 2);
         delete_instance(&settings, &secrets, "opencode-remote").unwrap();
         for secret_ref in &owned_refs {
-            assert!(!secrets.exists(secret_ref));
+            assert_eq!(secrets.get(secret_ref).unwrap(), None);
         }
         assert!(!resolver.exists("opencode-remote"));
     }
@@ -195,7 +195,7 @@ mod instances_tests {
         )
         .unwrap();
         assert!(cleared.owned_secret_refs().is_empty());
-        assert!(!secrets.exists(&first_ref));
+        assert_eq!(secrets.get(&first_ref).unwrap(), None);
     }
 
     /// Four-class desktop host boundary sample:
@@ -298,7 +298,7 @@ mod instances_tests {
         }
         assert_eq!(list_instances(&settings).len(), MAX_PROVIDER_INSTANCES);
 
-        let secret_entries_at_64 = secrets.entry_count().unwrap();
+        let secret_entries_at_64 = secrets.collect_all_secret_values().len();
         assert_eq!(secret_entries_at_64, 3);
         let settings_before_overflow =
             fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap();
@@ -331,7 +331,7 @@ mod instances_tests {
             fs::read_to_string(dir.path().join(SETTINGS_FILE_NAME)).unwrap(),
             settings_before_overflow
         );
-        let secret_entries_after_overflow = secrets.entry_count().unwrap();
+        let secret_entries_after_overflow = secrets.collect_all_secret_values().len();
         assert_eq!(
             secret_entries_after_overflow, secret_entries_at_64,
             "rejected 65th instance must not leave orphaned secret entries"

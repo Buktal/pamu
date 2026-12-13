@@ -57,20 +57,9 @@ pub(crate) async fn export_host_diagnostic_bundle(
         .try_state::<Arc<SettingsStore>>()
         .map(|store| store.current())
         .unwrap_or_default();
-    let owned_refs: Vec<String> = settings_snapshot
-        .provider_instances
-        .values()
-        .flat_map(ProviderInstanceConfig::owned_secret_refs)
-        .chain(
-            settings_snapshot
-                .external_mcp_servers
-                .values()
-                .flat_map(pamu_provider_api::ExternalMcpServerConfig::owned_secret_refs),
-        )
-        .collect();
     let known_secrets = app
         .try_state::<Arc<InstanceSecretStore>>()
-        .map(|store| store.collect_all_secret_values(&owned_refs))
+        .map(|store| store.collect_all_secret_values())
         .unwrap_or_default();
 
     let providers: Vec<DiagnosticProviderSnapshot> = settings_snapshot

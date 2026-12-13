@@ -19,6 +19,7 @@ use chacha20poly1305::{
     aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
 };
 use pamu_agent_runtime::{
+    diagnostics::{self, stage},
     fs_atomic::rename_with_retry,
     model::{SECRET_REF_PREFIX, is_valid_secret_ref},
 };
@@ -94,27 +95,44 @@ impl fmt::Display for SecretStoreError {
 
 impl std::error::Error for SecretStoreError {}
 
-/// Abstraction over OS credential storage for loading, storing, and removing the 32-byte master key.
+/// Abstraction over OS credential storage for loading and storing the 32-byte master key.
 pub trait MasterKeyProvider: Send + Sync {
     /// Loads the persisted 32-byte master key, returning `Ok(None)` when no entry exists.
     fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError>;
 
     /// Persists the 32-byte master key into the credential backend.
     fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError>;
-
-    /// Removes any stored master key from the credential backend, succeeding when absent.
-    #[allow(dead_code)]
-    fn delete_key(&self) -> Result<(), SecretStoreError>;
 }
 
 /// Production master key provider backed by the OS credential store via `keyring`.
 struct OsKeyringMasterKeyProvider;
 
 impl OsKeyringMasterKeyProvider {
+    /// Logs a controlled diagnostic summary for an OS keyring failure without exposing secret material.
+    fn log_keyring_error(
+        operation: &'static str,
+        summary: &'static str,
+        err: &keyring::Error,
+    ) -> SecretStoreError {
+        let kind = match err {
+            keyring::Error::NoStorageAccess(_) => "no_storage_access",
+            keyring::Error::PlatformFailure(_) => "platform_failure",
+            keyring::Error::BadEncoding(_) => "bad_encoding",
+            keyring::Error::TooLong(_, _) => "too_long",
+            keyring::Error::Invalid(_, _) => "invalid",
+            keyring::Error::Ambiguous(_) => "ambiguous",
+            keyring::Error::NoEntry => "no_entry",
+            _ => "other",
+        };
+        let error_id = diagnostics::failure(stage::STORAGE, summary);
+        log::warn!("stage=storage error_id={error_id} keyring_op={operation} keyring_kind={kind}");
+        SecretStoreError::KeyringUnavailable
+    }
+
     /// Opens the OS keyring entry bound to Pamu's vault service and account.
     fn entry() -> Result<keyring::Entry, SecretStoreError> {
         keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-            .map_err(|_| SecretStoreError::KeyringUnavailable)
+            .map_err(|err| Self::log_keyring_error("open", "打开系统凭据库失败", &err))
     }
 }
 
@@ -124,7 +142,13 @@ impl MasterKeyProvider for OsKeyringMasterKeyProvider {
         let raw = match entry.get_password() {
             Ok(secret) => Zeroizing::new(secret),
             Err(keyring::Error::NoEntry) => return Ok(None),
-            Err(_) => return Err(SecretStoreError::KeyringUnavailable),
+            Err(err) => {
+                return Err(Self::log_keyring_error(
+                    "load",
+                    "读取系统凭据库主密钥失败",
+                    &err,
+                ));
+            }
         };
         let key = decode_hex_key(raw.trim())?;
         Ok(Some(*key))
@@ -135,15 +159,7 @@ impl MasterKeyProvider for OsKeyringMasterKeyProvider {
         let encoded = encode_hex_key(key);
         entry
             .set_password(&encoded)
-            .map_err(|_| SecretStoreError::KeyringUnavailable)
-    }
-
-    fn delete_key(&self) -> Result<(), SecretStoreError> {
-        let entry = Self::entry()?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(SecretStoreError::KeyringUnavailable),
-        }
+            .map_err(|err| Self::log_keyring_error("store", "写入系统凭据库主密钥失败", &err))
     }
 }
 
@@ -175,12 +191,6 @@ impl InstanceSecretStore {
             key_provider,
             lock: Mutex::new(()),
         }
-    }
-
-    /// Returns the `<data_dir>/secrets.enc` file path.
-    #[allow(dead_code)]
-    pub fn vault_path(&self) -> &Path {
-        &self.vault_path
     }
 
     /// Allocates a fresh unique `sec_*` reference and writes `value` into `secrets.enc`.
@@ -218,43 +228,6 @@ impl InstanceSecretStore {
         Ok(vault.secrets.get(secret_ref).cloned())
     }
 
-    /// Returns whether `secret_ref` currently exists in the encrypted vault.
-    #[allow(dead_code)]
-    pub fn exists(&self, secret_ref: &str) -> bool {
-        if !is_valid_secret_ref(secret_ref) {
-            return false;
-        }
-        self.get(secret_ref).ok().flatten().is_some()
-    }
-
-    /// Returns the number of entries stored in `secrets.enc`, or `0` if the vault file is absent.
-    #[allow(dead_code)]
-    pub fn entry_count(&self) -> Result<usize, SecretStoreError> {
-        let _guard = self.lock.lock().expect("secret store lock poisoned");
-        let Some(vault) = self.read_existing_vault()? else {
-            return Ok(0);
-        };
-        Ok(vault.secrets.len())
-    }
-
-    /// Removes `secret_ref` from `secrets.enc`, succeeding silently when absent.
-    #[allow(dead_code)]
-    pub fn delete(&self, secret_ref: &str) -> Result<(), SecretStoreError> {
-        if !is_valid_secret_ref(secret_ref) {
-            return Err(SecretStoreError::InvalidRef);
-        }
-        let _guard = self.lock.lock().expect("secret store lock poisoned");
-        if !self.vault_path.is_file() {
-            return Ok(());
-        }
-        let key = self.require_existing_master_key()?;
-        let mut vault = self.decrypt_vault(&key)?;
-        if vault.secrets.remove(secret_ref).is_some() {
-            self.write_vault(&key, &vault)?;
-        }
-        Ok(())
-    }
-
     /// Deletes every secret referenced by `refs`, continuing on absent entries.
     pub fn delete_many(&self, refs: &[String]) -> Result<(), SecretStoreError> {
         for secret_ref in refs {
@@ -281,7 +254,7 @@ impl InstanceSecretStore {
     }
 
     /// Transiently collects all non-empty stored secret values exclusively for diagnostic scrubbing.
-    pub fn collect_all_secret_values(&self, _extra_refs: &[String]) -> Vec<String> {
+    pub fn collect_all_secret_values(&self) -> Vec<String> {
         let _guard = self.lock.lock().expect("secret store lock poisoned");
         let Ok(Some(vault)) = self.read_existing_vault() else {
             return Vec::new();
