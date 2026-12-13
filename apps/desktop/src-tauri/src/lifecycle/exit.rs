@@ -177,18 +177,6 @@ impl ExitCoordinator {
         self.phase.store(PHASE_READY_TO_EXIT, Ordering::Release);
     }
 
-    // Restores IDLE only when an active update install handoff fails, never clobbering an unrelated normal shutdown.
-    pub(crate) fn abort_shutdown_on_install_failure(&self) -> bool {
-        self.phase
-            .compare_exchange(
-                PHASE_INSTALLING_UPDATE,
-                PHASE_IDLE,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
-    }
-
     // Records that host runtime resources, subscriptions, and RunMarker have already been settled.
     pub(crate) fn mark_host_settled(&self) {
         self.host_settled.store(true, Ordering::Release);

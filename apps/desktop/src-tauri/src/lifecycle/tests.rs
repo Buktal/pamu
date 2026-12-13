@@ -770,27 +770,17 @@ mod exit_tests {
         assert!(!coordinator.cancel_prompt());
         assert!(!coordinator.begin_shutdown());
 
-        // Normal shutdown cannot be clobbered by an update install failure rollback.
-        assert!(!coordinator.abort_shutdown_on_install_failure());
-        assert!(coordinator.is_shutting_down());
-
-        // Update handoff enters INSTALLING_UPDATE: still blocks ExitRequested while allowing rollback on failure.
+        // Update handoff enters INSTALLING_UPDATE and never rolls back to IDLE after settlement.
         assert!(coordinator.enter_update_install());
         assert!(coordinator.is_shutting_down());
         assert!(!coordinator.is_ready_to_exit());
         coordinator.mark_host_settled();
         assert!(coordinator.is_host_settled());
+        assert!(!coordinator.begin_shutdown());
+        assert!(!coordinator.cancel_prompt());
 
-        assert!(coordinator.abort_shutdown_on_install_failure());
-        assert!(!coordinator.is_shutting_down());
-        assert!(!coordinator.is_ready_to_exit());
-        assert!(coordinator.is_host_settled());
-
-        // Subsequent retry or normal shutdown succeeds and marks READY_TO_EXIT cleanly.
-        assert!(coordinator.begin_shutdown());
+        // Final exit or restart marks READY_TO_EXIT cleanly.
         coordinator.mark_ready_to_exit();
-        assert!(coordinator.is_ready_to_exit());
-        assert!(!coordinator.abort_shutdown_on_install_failure());
         assert!(coordinator.is_ready_to_exit());
     }
 

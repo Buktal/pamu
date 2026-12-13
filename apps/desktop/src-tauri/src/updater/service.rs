@@ -497,18 +497,32 @@ impl UpdateManager {
                 Err(e) => Some(e.to_string()),
             };
         if let Some(raw) = install_err {
-            let _ = self
-                .app
-                .state::<ExitCoordinator>()
-                .abort_shutdown_on_install_failure();
             let state = self.fail_and_commit("安装更新并重启失败", &raw, |d, base, id| {
                 let msg = if base.is_empty() {
-                    "安装更新失败，后台会话已安全结算，请重试安装或重启 Pamu".into()
+                    "安装更新失败，后台会话已安全结算，确认后将自动重启 Pamu".into()
                 } else {
-                    format!("{base}（后台会话已安全结算，请重试安装或重启 Pamu）")
+                    format!("{base}（后台会话已安全结算，确认后将自动重启 Pamu）")
                 };
                 d.apply_install_failure(msg, id);
             });
+            log::logger().flush();
+            // Host runtime and subscriptions are already settled; never leave a zombie UI on a dead runtime.
+            let dialog_message = match (&state.message, &state.error_id) {
+                (Some(msg), Some(id)) => format!("{msg}\n\n错误编号：{id}"),
+                (Some(msg), None) => msg.clone(),
+                _ => "安装更新失败，后台会话已安全结算，确认后将自动重启 Pamu。".to_string(),
+            };
+            let host = self.app.clone();
+            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+            self.app
+                .dialog()
+                .message(dialog_message)
+                .title("Pamu 更新安装失败")
+                .kind(MessageDialogKind::Error)
+                .show(move |_| {
+                    host.state::<ExitCoordinator>().mark_ready_to_exit();
+                    host.restart();
+                });
             return InstallOutcome::Failed { state };
         }
 
