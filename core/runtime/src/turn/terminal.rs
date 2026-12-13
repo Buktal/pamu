@@ -135,22 +135,19 @@ impl ActiveSgr {
     }
 }
 
+/// Clamps SGR RGB channel components to `0..=255` and constructs `SgrColor::Rgb`.
+fn clamp_rgb(r: u16, g: u16, b: u16) -> SgrColor {
+    SgrColor::Rgb(r.min(255) as u8, g.min(255) as u8, b.min(255) as u8)
+}
+
 /// Parses 256-color (`5;n` / `5:n`) or truecolor (`2;r;g;b` / `2:cs:r:g:b` / `2:r:g:b`) SGR extended colors.
 fn parse_extended_color_groups(current: &[u16], following: &[&[u16]]) -> Option<(SgrColor, usize)> {
     // Colon-subparameter form (ITU T.416): e.g. `38:5:n`, `38:2::r:g:b`, or `38:2:r:g:b`.
     if current.len() > 1 {
         let color = match &current[1..] {
             [5, index, ..] => Some(SgrColor::Indexed((*index).min(255) as u8)),
-            [2, _colorspace, r, g, b, ..] => Some(SgrColor::Rgb(
-                (*r).min(255) as u8,
-                (*g).min(255) as u8,
-                (*b).min(255) as u8,
-            )),
-            [2, r, g, b] => Some(SgrColor::Rgb(
-                (*r).min(255) as u8,
-                (*g).min(255) as u8,
-                (*b).min(255) as u8,
-            )),
+            [2, _colorspace, r, g, b, ..] => Some(clamp_rgb(*r, *g, *b)),
+            [2, r, g, b] => Some(clamp_rgb(*r, *g, *b)),
             _ => None,
         };
         return color.map(|c| (c, 0));
@@ -166,10 +163,7 @@ fn parse_extended_color_groups(current: &[u16], following: &[&[u16]]) -> Option<
             let r = following.get(1)?.first().copied()?;
             let g = following.get(2)?.first().copied()?;
             let b = following.get(3)?.first().copied()?;
-            Some((
-                SgrColor::Rgb(r.min(255) as u8, g.min(255) as u8, b.min(255) as u8),
-                4,
-            ))
+            Some((clamp_rgb(r, g, b), 4))
         }
         _ => None,
     }
@@ -577,7 +571,6 @@ impl TerminalNormalizer {
             };
         }
 
-        let prev_truncated = self.screen.truncated;
         let prev_rendered_bytes = self.last_rendered_text.len();
         let prev_line_len = self.screen.current_line.len();
 
@@ -588,43 +581,12 @@ impl TerminalNormalizer {
         self.parser.advance(&mut performer, chunk.as_bytes());
         let mutated_existing = performer.mutated_existing;
 
-        // O(chunk) fast path for pure appends without overwrites or tail truncation.
-        let current_line_bytes = self.screen.current_line_bytes();
-        let total_bytes = self.screen.committed_bytes + current_line_bytes;
+        // O(chunk) fast path applies only while never truncated and no existing cells were overwritten.
         if !mutated_existing
-            && self.screen.truncated == prev_truncated
-            && total_bytes <= self.screen.max_bytes
+            && !self.screen.truncated
+            && let Some(delta) = self.try_fast_append(prev_rendered_bytes, prev_line_len)
         {
-            if total_bytes == prev_rendered_bytes {
-                return NormalizeDelta {
-                    changed: false,
-                    replace: false,
-                    text: String::new(),
-                    spans: Vec::new(),
-                    truncated: self.screen.truncated,
-                };
-            }
-            let mut added_spans = Vec::new();
-            if self.screen.committed_bytes > prev_rendered_bytes {
-                let tail_committed = self.screen.committed_bytes - prev_rendered_bytes;
-                let (sliced, _) = truncate_spans_tail(&self.screen.committed_spans, tail_committed);
-                added_spans = sliced;
-                append_cells_as_spans(&mut added_spans, &self.screen.current_line);
-            } else {
-                append_cells_as_spans(&mut added_spans, &self.screen.current_line[prev_line_len..]);
-            }
-            let added_text = spans_plain_text(&added_spans);
-            for span in &added_spans {
-                push_coalesced_span(&mut self.last_rendered_spans, span.clone());
-            }
-            self.last_rendered_text.push_str(&added_text);
-            return NormalizeDelta {
-                changed: true,
-                replace: false,
-                text: added_text,
-                spans: added_spans,
-                truncated: self.screen.truncated,
-            };
+            return delta;
         }
 
         let next_spans = self.screen.render_and_enforce_bound();
@@ -670,6 +632,48 @@ impl TerminalNormalizer {
         self.last_rendered_spans = next_spans;
         self.last_rendered_text = next_text;
         delta
+    }
+
+    /// Computes an O(chunk) pure-append delta when the untruncated buffer stays within `max_bytes`.
+    fn try_fast_append(
+        &mut self,
+        prev_rendered_bytes: usize,
+        prev_line_len: usize,
+    ) -> Option<NormalizeDelta> {
+        let total_bytes = self.screen.committed_bytes + self.screen.current_line_bytes();
+        if total_bytes > self.screen.max_bytes {
+            return None;
+        }
+        if total_bytes == prev_rendered_bytes {
+            return Some(NormalizeDelta {
+                changed: false,
+                replace: false,
+                text: String::new(),
+                spans: Vec::new(),
+                truncated: false,
+            });
+        }
+        let mut added_spans = Vec::new();
+        if self.screen.committed_bytes > prev_rendered_bytes {
+            let tail_committed = self.screen.committed_bytes - prev_rendered_bytes;
+            let (sliced, _) = truncate_spans_tail(&self.screen.committed_spans, tail_committed);
+            added_spans = sliced;
+            append_cells_as_spans(&mut added_spans, &self.screen.current_line);
+        } else {
+            append_cells_as_spans(&mut added_spans, &self.screen.current_line[prev_line_len..]);
+        }
+        let added_text = spans_plain_text(&added_spans);
+        for span in &added_spans {
+            push_coalesced_span(&mut self.last_rendered_spans, span.clone());
+        }
+        self.last_rendered_text.push_str(&added_text);
+        Some(NormalizeDelta {
+            changed: true,
+            replace: false,
+            text: added_text,
+            spans: added_spans,
+            truncated: false,
+        })
     }
 }
 

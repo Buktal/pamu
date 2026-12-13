@@ -223,4 +223,30 @@ mod terminal {
         assert!(normalizer.output().len() <= 12);
         assert_eq!(normalizer.output(), "三四五六");
     }
+
+    /// Verifies subsequent chunks after truncation emit replace deltas cleanly without dropping output or panicking.
+    #[test]
+    fn post_truncation_pushes_advance_tail_without_dropping_or_panicking() {
+        // ASCII steady-state at exact cap (10 bytes): second newline push must replace with latest tail.
+        let mut ascii = TerminalNormalizer::new(10);
+        let first = ascii.push("1234567890abcd\n");
+        assert!(first.truncated);
+        assert_eq!(ascii.output(), "67890abcd\n");
+
+        let second = ascii.push("efgh\n");
+        assert!(second.changed);
+        assert!(second.replace);
+        assert!(second.truncated);
+        assert_eq!(ascii.output(), "abcd\nefgh\n");
+
+        // Multibyte UTF-8 truncation followed by a newline push must never panic on shorter current_line.
+        let mut cjk = TerminalNormalizer::new(10);
+        cjk.push("一二三四");
+        assert!(cjk.is_truncated());
+        let next = cjk.push("五\n");
+        assert!(next.changed);
+        assert!(next.replace);
+        assert!(cjk.output().ends_with("五\n"));
+        assert!(cjk.output().len() <= 10);
+    }
 }
