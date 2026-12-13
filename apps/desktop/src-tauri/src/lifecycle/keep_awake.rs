@@ -3,10 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use pamu_agent_runtime::AgentRuntime;
+use pamu_agent_runtime::{AgentRuntime, diagnostics, diagnostics::stage};
 use tauri::{AppHandle, Manager};
 
 use super::exit::ExitCoordinator;
+
+const APP_REVERSE_DOMAIN: &str = "win.buktal.pamu";
 
 /// Grace period kept awake after active turn count transitions from non-zero back to zero.
 pub const KEEP_AWAKE_GRACE_PERIOD: Duration = Duration::from_secs(60);
@@ -51,18 +53,27 @@ struct OsSleepGuard {
 }
 
 impl OsSleepGuard {
-    /// Acquires or releases the OS idle-sleep assertion matching `next`.
-    fn set_active(&mut self, next: bool) {
+    /// Acquires or releases the OS idle-sleep assertion matching `next` off the Tokio worker thread.
+    async fn set_active(&mut self, next: bool) {
         if next && self.handle.is_none() {
-            self.handle = keepawake::Builder::default()
-                .idle(true)
-                .reason("Pamu agent turn in progress")
-                .app_name("Pamu")
-                .app_reverse_domain("dev.pamu.desktop")
-                .create()
-                .ok();
-        } else if !next {
-            self.handle = None;
+            match tokio::task::spawn_blocking(|| {
+                keepawake::Builder::default()
+                    .idle(true)
+                    .reason("Pamu agent turn in progress")
+                    .app_name("Pamu")
+                    .app_reverse_domain(APP_REVERSE_DOMAIN)
+                    .create()
+            })
+            .await
+            {
+                Ok(Ok(handle)) => self.handle = Some(handle),
+                Ok(Err(_)) => {
+                    diagnostics::failure(stage::HOST, "无法获取系统防休眠锁");
+                }
+                Err(_) => {}
+            }
+        } else if !next && let Some(handle) = self.handle.take() {
+            let _ = tokio::task::spawn_blocking(move || drop(handle)).await;
         }
     }
 }
@@ -82,10 +93,10 @@ pub(super) fn spawn_keep_awake_monitor(app: &AppHandle, runtime: AgentRuntime) {
                 _ = interval.tick() => {
                     let active = runtime.active_turn_count().await;
                     let hold = tracker.evaluate(active, Instant::now());
-                    guard.set_active(hold);
+                    guard.set_active(hold).await;
                 }
             }
         }
-        guard.set_active(false);
+        guard.set_active(false).await;
     });
 }
