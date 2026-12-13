@@ -14,6 +14,8 @@ export {
   type ComposerRichDraftPayload,
   insertMentionTriggerInEditor,
   insertSlashTriggerInEditor,
+  readEditorSnapshot,
+  replaceEditorWithPlainText,
 } from "./ComposerEditor";
 export {
   ComposerTokenPopover,

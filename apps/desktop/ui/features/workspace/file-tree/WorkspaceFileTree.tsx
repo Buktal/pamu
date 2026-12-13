@@ -472,7 +472,7 @@ export function WorkspaceFileTree({
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           onContextMenu={(event) => {
             if (
-              !(event.target instanceof HTMLElement) ||
+              !(event.target instanceof Element) ||
               !event.target.closest("[data-tree-row-path]")
             ) {
               setContextEntry(null);

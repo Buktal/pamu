@@ -12,7 +12,7 @@ import { I18nextProvider } from "react-i18next";
 import {
   readEditorSnapshot,
   replaceEditorWithPlainText,
-} from "@/features/threads/composer-editor/ComposerEditor";
+} from "@/features/threads/composer-editor";
 import {
   buildThreadPromptHistory,
   dequeueFollowup,

@@ -313,6 +313,7 @@ fn build_macos_menu(
 #[cfg(target_os = "macos")]
 pub(super) fn install_macos_menu(app: &AppHandle) {
     use pamu_agent_runtime::host_contracts::{MENU_ACTION_EVENT, MenuAction};
+    use tauri::Emitter;
     const ACTION_ABOUT: &str = MenuAction::OpenAbout.as_str();
     const ACTION_SETTINGS: &str = MenuAction::OpenSettings.as_str();
     const ACTION_TOGGLE_SIDEBAR: &str = MenuAction::ToggleSidebar.as_str();

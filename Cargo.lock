@@ -3720,6 +3720,7 @@ dependencies = [
  "uuid",
  "vte",
  "yaml-rust2",
+ "zeroize",
  "zip",
 ]
 

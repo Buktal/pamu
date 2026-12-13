@@ -528,7 +528,6 @@ impl UpdateManager {
         {
             exit::schedule_host_transition(&self.app, false);
         }
-        #[cfg(target_os = "windows")]
         InstallOutcome::Started {
             state: installing_state,
         }

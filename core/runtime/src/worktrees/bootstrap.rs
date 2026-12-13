@@ -10,7 +10,10 @@ use std::{
 use ignore::{WalkBuilder, overrides::OverrideBuilder};
 use serde::Deserialize;
 
-use crate::workspace_files::validate::is_git_metadata_name;
+use crate::{
+    support::fs_atomic::is_symlink_or_reparse_point,
+    workspace_files::validate::is_git_metadata_name,
+};
 
 /// Maximum `.worktreeinclude` file size read from the source repository root (64 KiB).
 const MAX_WORKTREE_INCLUDE_SPEC_BYTES: u64 = 64 * 1024;
@@ -30,22 +33,6 @@ const MAX_SETUP_COMMAND_CHARS: usize = 2048;
 #[serde(rename_all = "camelCase")]
 struct WorktreeSetupConfig {
     setup_command: Option<String>,
-}
-
-/// Returns whether `meta` represents a symlink or Windows NTFS reparse point (junction).
-fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
-    }
-    false
 }
 
 /// Returns whether every existing ancestor along `rel` inside `root` is free of symlinks and junctions.

@@ -10,7 +10,10 @@ use std::{
 
 use uuid::Uuid;
 
-use crate::{RuntimeError, git::cli::GitCli, storage::StoredTurnCheckpoint};
+use crate::{
+    RuntimeError, git::cli::GitCli, storage::StoredTurnCheckpoint,
+    support::fs_atomic::is_symlink_or_reparse_point,
+};
 
 use super::{
     diff_ops::{compute_unbounded_turn_files, resolve_checkpoint_ref},
@@ -19,10 +22,7 @@ use super::{
         CheckpointFileChangeKind, CheckpointFileSummary, CheckpointRestoreFileClassification,
         CheckpointRestoreFileReason,
     },
-    worktree_apply::{
-        hash_symlink_target, hash_worktree_files_batch, is_symlink_or_reparse_point,
-        read_tree_entries_for_paths,
-    },
+    worktree_apply::{hash_symlink_target, hash_worktree_files_batch, read_tree_entries_for_paths},
 };
 
 /// Mode and blob OID for one path inside a Git checkpoint tree.

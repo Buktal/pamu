@@ -391,3 +391,13 @@ fn is_path_end_boundary(input: &str, end: usize) -> bool {
             '/' | '\\' | '"' | '\'' | ',' | ';' | ')' | ']' | '}' | '>' | ':' | '?' | '#'
         )
 }
+
+impl Drop for BundleRedactor {
+    /// Zeroizes transient secrets held for log and payload scrubbing before deallocation.
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        for secret in &mut self.known_secrets {
+            secret.zeroize();
+        }
+    }
+}

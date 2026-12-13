@@ -13,6 +13,7 @@ use crate::{
     RuntimeError,
     error::{CheckpointError, GitError},
     git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli},
+    support::fs_atomic::is_symlink_or_reparse_point,
     workspace::normalize_identity_key,
 };
 
@@ -20,21 +21,6 @@ use super::{
     classify::{TreeEntry, is_safe_repo_relative_path, normalize_rel_path},
     git_capture::{MAX_PATHSPEC_CHARS, batch_literal_paths, run_git_owned_timed, run_git_timed},
 };
-
-/// Returns whether `meta` (from `symlink_metadata`) represents a POSIX symlink or Windows NTFS reparse point.
-pub(super) fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        meta.file_type().is_symlink()
-            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.file_type().is_symlink()
-    }
-}
 
 /// Reads `git ls-tree -r -z` `(mode, blob_oid)` entries for `paths` inside `commit_oid`.
 pub(super) fn read_tree_entries_for_paths(

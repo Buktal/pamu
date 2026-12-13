@@ -20,6 +20,7 @@ import {
 import { isDesktopHost } from "@/agent/shell";
 import {
   MAX_CACHED_THREADS,
+  setBoundedMapEntry,
   upsertLruRecord,
   utf8ByteLength,
 } from "@/lib/utils";
@@ -37,13 +38,7 @@ const draftMutationEpochs = new Map<string, number>();
 // Advances a thread's local mutation epoch so any in-flight SQLite hydration resolves as stale.
 function bumpDraftMutationEpoch(threadId: string): void {
   const next = (draftMutationEpochs.get(threadId) ?? 0) + 1;
-  draftMutationEpochs.delete(threadId);
-  draftMutationEpochs.set(threadId, next);
-  while (draftMutationEpochs.size > MAX_CACHED_THREADS) {
-    const oldest = draftMutationEpochs.keys().next().value;
-    if (oldest === undefined) break;
-    draftMutationEpochs.delete(oldest);
-  }
+  setBoundedMapEntry(draftMutationEpochs, threadId, next, MAX_CACHED_THREADS);
 }
 
 // Marks `threadId` as hydrated while keeping `hydratedDraftThreads` bounded to `MAX_THREAD_DRAFTS`.

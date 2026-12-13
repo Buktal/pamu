@@ -1,7 +1,6 @@
-//! Reconciled usage aggregation queries combining `usage_records` (with dynamic query-time
-//! nanodollar pricing and `jiff`-bounded `[start_ms, end_ms)` B-Tree index scans) and
-//! `usage_daily_rollups` across summary, daily trend, annual heatmap, provider/model breakdowns,
-//! Top-N threads, and single-thread composer popover summaries (ADR 0016).
+//! Pure in-memory usage dashboard accumulator aggregating scanned `usage_records` and
+//! `usage_daily_rollups` rows into summary totals, daily trends, annual heatmap buckets,
+//! provider/model breakdowns, and bounded Top-N thread lists.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

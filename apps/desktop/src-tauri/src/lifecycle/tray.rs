@@ -2,12 +2,9 @@
 //! Provides localized show/focus and quit menu actions, updates labels in place on language change,
 //! and tracks tray availability so `closeToTray` falls back cleanly when no tray host is present.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(not(target_os = "macos"))]
-use std::sync::Mutex;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 #[cfg(not(target_os = "macos"))]
 use pamu_agent_runtime::{diagnostics, diagnostics::stage};

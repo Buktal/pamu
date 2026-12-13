@@ -34,6 +34,7 @@ ts-rs = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 vte = { workspace = true }
 yaml-rust2 = "0.10"
+zeroize = { workspace = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]

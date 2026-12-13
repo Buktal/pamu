@@ -135,6 +135,16 @@ pub struct DiagnosticBundleInput {
     pub max_bytes: u64,
 }
 
+impl Drop for DiagnosticBundleInput {
+    /// Zeroizes any remaining transient secrets held in `known_secrets` before deallocation.
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        for secret in &mut self.known_secrets {
+            secret.zeroize();
+        }
+    }
+}
+
 /// Manifest JSON document embedded at the root of every diagnostic `.zip` as `manifest.json`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

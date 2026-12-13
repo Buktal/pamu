@@ -488,6 +488,7 @@ struct SkillFrontmatterReceiver {
 }
 
 impl SkillFrontmatterReceiver {
+    /// Creates a bounded streaming frontmatter event receiver for one `SKILL.md` file.
     fn new() -> Self {
         Self {
             events: 0,
@@ -504,6 +505,7 @@ impl SkillFrontmatterReceiver {
 }
 
 impl yaml_rust2::parser::EventReceiver for SkillFrontmatterReceiver {
+    /// Validates and extracts `name` and `description` from streamed YAML frontmatter events.
     fn on_event(&mut self, ev: yaml_rust2::parser::Event) {
         use yaml_rust2::parser::Event;
         if self.error.is_some() {

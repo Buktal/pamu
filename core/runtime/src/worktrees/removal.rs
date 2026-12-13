@@ -18,6 +18,7 @@ use crate::{
     error::WorktreeError,
     git::cli::{DEFAULT_GIT_METADATA_MAX_BYTES, GitCli},
     host_contracts::CommandFailureCode,
+    support::fs_atomic::is_symlink_or_reparse_point,
     workspace::{
         extract_managed_worktree_parts, normalize_identity_key, verify_linked_git_worktree,
     },
@@ -242,21 +243,6 @@ pub(crate) fn remove_entry_no_follow(path: &Path) -> io::Result<()> {
         fs::remove_dir(path)
     } else {
         remove_single_file_clearing_readonly(path)
-    }
-}
-
-/// Returns whether `meta` (obtained via `symlink_metadata`) represents a symlink or Windows reparse point (NTFS junction).
-fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        meta.file_type().is_symlink()
-            || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
-    }
-    #[cfg(not(windows))]
-    {
-        meta.file_type().is_symlink()
     }
 }
 

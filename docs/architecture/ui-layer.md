@@ -25,7 +25,7 @@ flowchart TD
 
 - **独立第一方实现与许可边界**：工作台外壳、输入框、审批/问答卡、统一命令面板、模型选择、用量统计与设置界面均基于公共基础控件独立设计与实现，严禁复用任何 AGPL-3.0 或其附加例外条款源码。
 - **核心 UI 与工具栈**：
-  - **控件、样式与图标**：采用 `base-nova` 风格 shadcn/ui + `@base-ui/react`（含 `@base-ui/react/toast` 全局提示队列与无 `cmdk` 的统一 `Mod+K` 命令面板 Dialog）、Tailwind CSS v4（`@tailwindcss/vite`）、`class-variance-authority`（CVA）、`tw-animate-css`、基于 `cn` 包并经 `apps/desktop/ui/lib/utils.ts` 统一导出的 `cn()` 类名合并出口、`lucide-react` 界面图标、`material-icon-theme` 文件树图标、`Fontsource` 本地可变字体（Inter、JetBrains Mono、Source Serif 4）与平台中文字体栈、`motion`（`motion/react`）以及 `i18next` / `react-i18next` + `Intl`。
+  - **控件、样式与图标**：采用 `base-nova` 风格 shadcn/ui + `@base-ui/react`（含 `@base-ui/react/toast` 全局提示队列与无 `cmdk` 的统一 `Mod+K` 命令面板 Dialog）、Tailwind CSS v4（`@tailwindcss/vite`）、`class-variance-authority`（CVA）、`tw-animate-css`、直接从 `"cn"` 包导入的 `cn()`（`apps/desktop/ui/lib/utils.ts` 仅保留重导出以兼容 shadcn CLI 别名）、`lucide-react` 界面图标、`material-icon-theme` 文件树图标、`Fontsource` 本地可变字体（Inter、JetBrains Mono、Source Serif 4）与平台中文字体栈、`motion`（`motion/react`）以及 `i18next` / `react-i18next` + `Intl`。
   - **输入与内容渲染**：消息输入采用 `Lexical` 纯文本与历史扩展及自定义引用/技能节点（含中文 IME 组合态防误触修正，确保全角顿号与斜杠命令不冲突）；只读回复采用 `streamdown` + 显式静态 Markdown 插件配置（关闭单波浪线删除线）+ `@streamdown/cjk` + `@streamdown/math`（`katex`）+ `remark-breaks` + 独立 Web Worker 驱动的 `shiki` 代码高亮（`ui/components/markdown/shikiWorker.ts`）+ 按需懒加载 `@streamdown/mermaid`；Diff 视图与检查点差异采用共享 `@pierre/diffs` Shiki Worker 池（仅保留主流语言包、2–6 Worker、30 秒空闲回收，高行数降级纯文本）及 **200 条** LRU 缓存；工具输出消费 Rust `vte` 结构化 ANSI span 渲染，不再引入前端 ANSI 解析包。
   - **虚拟化、分栏、树、预览、终端与图表**：消息时间线按每轮虚拟行采用 `@tanstack/react-virtual` 卸载式虚拟化（配套交付 `Mod+F` 线程内搜索 `ThreadSearchBar.tsx`）；窗格分栏采用 `react-resizable-panels`（shadcn Resizable）；文件树采用 `@tanstack/react-virtual` + 原生 ARIA `role="tree"`；代码预览统一只读（内置编辑器已退役，编辑操作一键交给 `preferredExternalEditor`）；集成终端采用 `@xterm/xterm` + `@xterm/addon-fit` + `@xterm/addon-web-links`（保持默认渲染器）；用量趋势图采用 `React.lazy` 懒加载的 shadcn 官方图表库 `recharts`。
   - **请求、表单与边界校验**：可重取异步列表使用 `@tanstack/react-query`；Provider 与多实例配置采用 `features/providers/config/driverFieldSchema.ts` 声明式字段 schema + 一等 API Key / Base URL / 端点预设面板（双向映射至加密环境变量行），不引入第三方表单运行时库；外部输入在边界集中校验。
@@ -71,4 +71,4 @@ flowchart TD
 ## 样式与令牌
 
 - `apps/desktop/ui/App.css` 是语义色、绑定 `--ui-font-size` 的 Tailwind v4 原生字阶（`--text-xs`–`--text-xl`）、Provider 语义色标（`--provider-accent-*`）、Git 状态语义色（`--git-added` / `--git-modified` / `--git-deleted`）、集成终端浅/深 16 ANSI 语义令牌（`--terminal-*`，通过 `MutationObserver` 监听根节点 `.dark` 类切换实时刷新 xterm 与 CodeView 主题）及默认字号的唯一来源。
-- 变体定义使用 CVA，条件类名合并一律经 `ui/lib/utils.ts` 重导出的 `cn()`（`cn` 包）；组件禁止引入裸色值或未登记的 Tailwind 调色板类，遵循设计系统规范并由 `scripts/check-design-tokens.mjs`（`bun run check:design`）与 `bun run check:ci` 自动校验。
+- 变体定义使用 CVA，条件类名合并一律直接 `import { cn } from "cn"`（`ui/lib/utils.ts` 仅保留重导出以兼容 shadcn CLI 别名）；组件禁止引入裸色值或未登记的 Tailwind 调色板类，遵循设计系统规范并由 `scripts/check-design-tokens.mjs`（`bun run check:design`）与 `bun run check:ci` 自动校验。

@@ -107,20 +107,12 @@ pub(crate) async fn export_host_diagnostic_bundle(
     };
 
     tokio::task::spawn_blocking(move || {
-        // Collect keyring secrets on the blocking pool and zeroize each copy right after export.
-        let collected: Vec<zeroize::Zeroizing<String>> = secret_store
-            .map(|store| {
-                store
-                    .collect_all_secret_values()
-                    .into_iter()
-                    .map(zeroize::Zeroizing::new)
-                    .collect()
-            })
+        // Collect keyring secrets on the blocking pool; `DiagnosticBundleInput` and
+        // `BundleRedactor` zeroize `known_secrets` on drop after export.
+        input.known_secrets = secret_store
+            .map(|store| store.collect_all_secret_values())
             .unwrap_or_default();
-        input.known_secrets = collected.iter().map(|s| s.as_str().to_string()).collect();
-        let result = DiagnosticBundleBuilder::write_to_file(input, &target_path);
-        drop(collected);
-        result
+        DiagnosticBundleBuilder::write_to_file(input, &target_path)
     })
     .await
     .map_err(|_| {
