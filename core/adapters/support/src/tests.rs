@@ -69,6 +69,42 @@ mod failure {
             Some("HTTP 500 internal server error")
         );
     }
+
+    /// Verifies RFC 3339 parsing via `jiff` handles offsets/fractional ms and rejects invalid calendar dates.
+    #[test]
+    fn parses_rfc3339_timestamps_and_rejects_invalid_dates() {
+        assert_eq!(
+            parse_rfc3339_utc_ms("2026-12-07T15:45:00Z"),
+            Some(1_796_658_300_000)
+        );
+        assert_eq!(
+            parse_rfc3339_utc_ms("2026-12-07T17:45:00.25+02:00"),
+            Some(1_796_658_300_250)
+        );
+        // Invalid calendar date (Feb 30) must return None rather than overflowing or panicking.
+        assert_eq!(parse_rfc3339_utc_ms("2026-02-30T12:00:00Z"), None);
+    }
+
+    /// Verifies human-readable reset times and compound relative durations parse accurately.
+    #[test]
+    fn extracts_rate_limit_timing_for_dates_and_compound_durations() {
+        let (reset_ms, _) =
+            extract_rate_limit_timing("Rate limited. Try again at Dec 7, 2026, 3:45 PM.", None);
+        assert_eq!(reset_ms, Some(1_796_658_300_000));
+
+        let (invalid_reset, _) =
+            extract_rate_limit_timing("Try again at Feb 30, 2026, 3:45 PM.", None);
+        assert_eq!(invalid_reset, None);
+
+        let (_, retry_and) =
+            extract_rate_limit_timing("Too many requests. Try again in 2m and 15s.", None);
+        assert_eq!(retry_and, Some(135_000));
+
+        let (_, retry_after_word) =
+            extract_rate_limit_timing("Try again in 2m, another 30s later.", None);
+        // "another" must not be stripped character-by-character into "other" or corrupt subsequent digits.
+        assert_eq!(retry_after_word, Some(120_000));
+    }
 }
 
 mod process {

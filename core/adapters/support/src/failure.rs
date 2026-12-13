@@ -303,69 +303,28 @@ fn extract_iso_timestamp_from_text(text: &str) -> Option<i64> {
     None
 }
 
-/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) into epoch ms.
+/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.fff](Z|+HH:MM|-HH:MM)`) into epoch ms via `jiff`.
 pub fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
-    let s = raw.trim();
-    if s.len() < 20 {
-        return None;
-    }
-    let year: i64 = s.get(0..4)?.parse().ok()?;
-    let month: u64 = s.get(5..7)?.parse().ok()?;
-    let day: u64 = s.get(8..10)?.parse().ok()?;
-    let hour: i64 = s.get(11..13)?.parse().ok()?;
-    let minute: i64 = s.get(14..16)?.parse().ok()?;
-    let second: i64 = s.get(17..19)?.parse().ok()?;
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || !(0..=23).contains(&hour)
-        || !(0..=59).contains(&minute)
-        || !(0..=60).contains(&second)
-    {
-        return None;
-    }
-    let mut rest = s.get(19..)?;
-    let mut millis: i64 = 0;
-    if let Some(after_dot) = rest.strip_prefix('.') {
-        let digits_len = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
-        let frac = &after_dot[..digits_len];
-        if !frac.is_empty() {
-            let mut padded = frac.chars().take(3).collect::<String>();
-            while padded.len() < 3 {
-                padded.push('0');
-            }
-            millis = padded.parse().ok()?;
-        }
-        rest = &after_dot[digits_len..];
-    }
-    let offset_secs: i64 = if rest.eq_ignore_ascii_case("Z") {
-        0
-    } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() == 6 {
-        let sign = if rest.starts_with('+') { 1 } else { -1 };
-        let oh: i64 = rest.get(1..3)?.parse().ok()?;
-        let om: i64 = rest.get(4..6)?.parse().ok()?;
-        sign * (oh * 3_600 + om * 60)
-    } else {
-        return None;
-    };
-
-    let days = civil_to_days(year, month, day);
-    let total_secs = days * 86_400 + hour * 3_600 + minute * 60 + second - offset_secs;
-    total_secs.checked_mul(1_000)?.checked_add(millis)
+    raw.trim()
+        .parse::<jiff::Timestamp>()
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
 }
 
-/// Converts a UTC civil date `(year, month, day)` to Unix epoch days (Howard Hinnant formula).
-fn civil_to_days(year: i64, month: u64, day: u64) -> i64 {
-    let adj_year = year - i64::from(month <= 2);
-    let era = if adj_year >= 0 {
-        adj_year
-    } else {
-        adj_year - 399
-    } / 400;
-    let yoe = (adj_year - era * 400) as u64;
-    let mp = if month > 2 { month - 3 } else { month + 9 };
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe as i64 - 719_468
+/// Converts a UTC civil date/time into Unix epoch milliseconds via `jiff`.
+fn utc_civil_to_epoch_ms(
+    year: i16,
+    month: i8,
+    day: i8,
+    hour: i8,
+    minute: i8,
+    second: i8,
+) -> Option<i64> {
+    let dt = jiff::civil::DateTime::new(year, month, day, hour, minute, second, 0).ok()?;
+    jiff::tz::TimeZone::UTC
+        .to_timestamp(dt)
+        .ok()
+        .map(jiff::Timestamp::as_millisecond)
 }
 
 /// Maps an English month name or 3-letter abbreviation to `1..=12`.
@@ -403,16 +362,19 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
         && tail.as_bytes()[7] == b'-'
         && tail.as_bytes()[13] == b':'
     {
-        let year: i64 = tail.get(0..4)?.parse().ok()?;
-        let month: u64 = tail.get(5..7)?.parse().ok()?;
-        let day: u64 = tail.get(8..10)?.parse().ok()?;
-        let hour: i64 = tail.get(11..13)?.parse().ok()?;
-        let minute: i64 = tail.get(14..16)?.parse().ok()?;
-        let second: i64 = tail.get(17..19).and_then(|s| s.parse().ok()).unwrap_or(0);
-        if (1..=12).contains(&month) && (1..=31).contains(&day) && hour <= 23 && minute <= 59 {
-            let secs =
-                civil_to_days(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second;
-            return secs.checked_mul(1_000);
+        let year: i16 = tail.get(0..4)?.parse().ok()?;
+        let month: i8 = tail.get(5..7)?.parse().ok()?;
+        let day: i8 = tail.get(8..10)?.parse().ok()?;
+        let hour: i8 = tail.get(11..13)?.parse().ok()?;
+        let minute: i8 = tail.get(14..16)?.parse().ok()?;
+        let second: i8 = tail.get(17..19).and_then(|s| s.parse().ok()).unwrap_or(0);
+        if (1..=12).contains(&month)
+            && (1..=31).contains(&day)
+            && (0..=23).contains(&hour)
+            && (0..=59).contains(&minute)
+            && (0..=59).contains(&second)
+        {
+            return utc_civil_to_epoch_ms(year, month, day, hour, minute, second);
         }
     }
     // Handle `<Mon> <DD>, <YYYY>[,] <H>:<MM> [AM|PM]` (e.g. `Dec 7, 2026, 3:45 PM`).
@@ -423,15 +385,15 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
     if tokens.len() < 4 {
         return None;
     }
-    let month = parse_english_month(tokens[0])?;
-    let day: u64 = tokens[1]
+    let month = i8::try_from(parse_english_month(tokens[0])?).ok()?;
+    let day: i8 = tokens[1]
         .trim_end_matches(|c: char| !c.is_ascii_digit())
         .parse()
         .ok()?;
-    let year: i64 = tokens[2].parse().ok()?;
+    let year: i16 = tokens[2].parse().ok()?;
     let (h_str, m_str) = tokens[3].split_once(':')?;
-    let mut hour: i64 = h_str.parse().ok()?;
-    let minute: i64 = m_str
+    let mut hour: i8 = h_str.parse().ok()?;
+    let minute: i8 = m_str
         .trim_end_matches(|c: char| !c.is_ascii_digit())
         .parse()
         .ok()?;
@@ -446,8 +408,7 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
     if !(1..=31).contains(&day) || !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
         return None;
     }
-    let secs = civil_to_days(year, month, day) * 86_400 + hour * 3_600 + minute * 60;
-    secs.checked_mul(1_000)
+    utc_civil_to_epoch_ms(year, month, day, hour, minute, 0)
 }
 
 /// Scans text for `retry-after`, `try again in`, or `retry in` relative duration expressions.
@@ -501,7 +462,12 @@ fn parse_relative_duration_ms(tail: &str) -> Option<u64> {
         };
         total_ms = total_ms.saturating_add((value * mult_ms).round() as u64);
         matched_any = true;
-        rest = rest[unit_len..].trim_start_matches([' ', ',', 'a', 'n', 'd']);
+        rest = rest[unit_len..].trim_start_matches([' ', ',']);
+        if let Some(after_and) = rest.strip_prefix("and")
+            && after_and.starts_with(|c: char| c.is_whitespace())
+        {
+            rest = after_and.trim_start();
+        }
         if unit.is_empty() {
             break;
         }
