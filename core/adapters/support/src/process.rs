@@ -184,11 +184,20 @@ pub fn resolve_executable_with_fallbacks(
 
     let path = env::var_os("PATH").unwrap_or_default();
     let names = if cfg!(windows) {
-        vec![
-            format!("{name}.exe"),
-            format!("{name}.cmd"),
-            format!("{name}.bat"),
-        ]
+        let has_win_ext = Path::new(name).extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("exe")
+                || ext.eq_ignore_ascii_case("cmd")
+                || ext.eq_ignore_ascii_case("bat")
+        });
+        if has_win_ext {
+            vec![name.to_string()]
+        } else {
+            vec![
+                format!("{name}.exe"),
+                format!("{name}.cmd"),
+                format!("{name}.bat"),
+            ]
+        }
     } else {
         vec![name.into()]
     };

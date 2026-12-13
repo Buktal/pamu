@@ -305,19 +305,21 @@ pub(super) fn build_external_editor_args(
     }
 }
 
+/// Returns whether `path` has a Windows `.cmd` or `.bat` batch shim extension.
+#[cfg(windows)]
+fn is_windows_batch_script(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+}
+
 /// Accepts native executables plus `.cmd`/`.bat` CLI shims on Windows (e.g. VS Code `code.cmd`).
 pub(super) fn external_editor_entry(path: &std::path::Path) -> Option<std::path::PathBuf> {
     if let Some(native) = pamu_adapter_support::process::native_entry(path) {
         return Some(native);
     }
     #[cfg(windows)]
-    {
-        let is_batch = path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
-        if is_batch && path.is_file() {
-            return std::path::absolute(path).ok();
-        }
+    if is_windows_batch_script(path) && path.is_file() {
+        return std::path::absolute(path).ok();
     }
     None
 }
@@ -351,10 +353,7 @@ fn build_external_editor_command(
     args: &[String],
 ) -> std::process::Command {
     #[cfg(windows)]
-    let mut cmd = if editor_path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
-    {
+    let mut cmd = if is_windows_batch_script(editor_path) {
         let mut wrapper = pamu_adapter_support::process::std_command("cmd.exe");
         wrapper.args(["/d", "/c"]).arg(editor_path);
         wrapper
@@ -473,8 +472,13 @@ pub async fn shell_open_in_external_editor(
             "缺少有效的工作区或用户扩展文件路径",
         ));
     };
-    let preferred = settings.current().preferred_external_editor;
-    let configured = preferred.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let preferred = settings
+        .current()
+        .preferred_external_editor
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
     let editor_path = resolve_external_editor(preferred.as_deref()).map_err(|summary| {
         HostCommandError::host(CommandFailureCode::HostOpenFailed, stage::HOST, summary)
     })?;
@@ -484,7 +488,7 @@ pub async fn shell_open_in_external_editor(
         let mut cmd = build_external_editor_command(&editor_path, &args);
         match cmd.spawn() {
             Ok(_) => return Ok(()),
-            Err(_) if configured => {
+            Err(_) if preferred.is_some() => {
                 return Err(HostCommandError::host(
                     CommandFailureCode::HostOpenFailed,
                     stage::HOST,

@@ -132,6 +132,21 @@ mod process {
         let not_on_path = resolve_executable("pamu-no-such-cli-xyz", None, |_| None).unwrap_err();
         assert_eq!(not_on_path.kind, ProviderUnavailableKind::NotOnPath);
         assert!(not_on_path.message.contains("在 PATH 中找不到"));
+
+        // On Windows, bare names that already carry `.cmd`/`.exe` must not get double extensions appended.
+        #[cfg(windows)]
+        {
+            let fake_dir = PathBuf::from(r"C:\FakeTools");
+            let expected = fake_dir.join("demo-editor.cmd");
+            let resolved = resolve_executable_with_fallbacks(
+                "demo-editor.cmd",
+                None,
+                std::slice::from_ref(&fake_dir),
+                |candidate| (candidate == expected).then(|| candidate.to_path_buf()),
+            )
+            .unwrap();
+            assert_eq!(resolved, expected);
+        }
     }
 
     /// Verifies spawn launch failures classify as `LaunchFailed` with the readable message.
