@@ -145,6 +145,43 @@ impl Store {
                 "UPDATE usage_records SET workspace_id = ? WHERE workspace_id = ?",
                 params![existing_id, workspace_id],
             )?;
+            let from_ws = workspace_id.to_string();
+            let to_ws = existing_id.to_string();
+            tx.execute(
+                "INSERT INTO usage_daily_rollups (
+                     date_local, workspace_id, provider, instance_id, model_id,
+                     turn_count, input_tokens, output_tokens, cache_read_tokens,
+                     cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
+                     estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
+                     estimated_cost_turns, unknown_cost_turns, duration_ms_sum
+                 )
+                 SELECT date_local, ?1, provider, instance_id, model_id,
+                        turn_count, input_tokens, output_tokens, cache_read_tokens,
+                        cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
+                        estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
+                        estimated_cost_turns, unknown_cost_turns, duration_ms_sum
+                 FROM usage_daily_rollups
+                 WHERE workspace_id = ?2
+                 ON CONFLICT(date_local, workspace_id, provider, instance_id, model_id) DO UPDATE SET
+                     turn_count = turn_count + excluded.turn_count,
+                     input_tokens = input_tokens + excluded.input_tokens,
+                     output_tokens = output_tokens + excluded.output_tokens,
+                     cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
+                     cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+                     reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens,
+                     known_cost_nanodollars = known_cost_nanodollars + excluded.known_cost_nanodollars,
+                     estimated_cost_nanodollars = estimated_cost_nanodollars + excluded.estimated_cost_nanodollars,
+                     cache_savings_nanodollars = cache_savings_nanodollars + excluded.cache_savings_nanodollars,
+                     known_cost_turns = known_cost_turns + excluded.known_cost_turns,
+                     estimated_cost_turns = estimated_cost_turns + excluded.estimated_cost_turns,
+                     unknown_cost_turns = unknown_cost_turns + excluded.unknown_cost_turns,
+                     duration_ms_sum = duration_ms_sum + excluded.duration_ms_sum",
+                params![to_ws, from_ws],
+            )?;
+            tx.execute(
+                "DELETE FROM usage_daily_rollups WHERE workspace_id = ?",
+                [from_ws],
+            )?;
             tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
             tx.execute(
                 "UPDATE workspaces SET path = ?, name = ?, last_opened_at = ? WHERE id = ?",

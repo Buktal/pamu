@@ -79,6 +79,8 @@ Var PamuShouldCleanData
     Delete "$APPDATA\win.buktal.pamu\agent.sqlite3-shm"
     Delete "$APPDATA\win.buktal.pamu\agent.sqlite3-journal"
     Delete "$APPDATA\win.buktal.pamu\agent.sqlite3.corrupt-*"
+    Delete "$APPDATA\win.buktal.pamu\.pamu-backup-*"
+    Delete "$APPDATA\win.buktal.pamu\*.tmp"
     Delete "$APPDATA\win.buktal.pamu\running"
     Delete "$APPDATA\win.buktal.pamu\settings.json"
     Delete "$APPDATA\win.buktal.pamu\settings.json.corrupt-*"

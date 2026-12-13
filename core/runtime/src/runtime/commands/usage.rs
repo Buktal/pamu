@@ -410,21 +410,50 @@ impl super::super::state::State {
         let inserted = self
             .store
             .with_writer_sync(|store| store.upsert_usage_record(&record))?;
-        if inserted
-            && let Some(inner) = self.weak_inner.upgrade()
-            && let Ok((raw_count, _)) = self
-                .store
-                .with_reader_sync(|store| store.usage_table_counts())
-            && (raw_count as usize) > inner.usage_policy.raw_max_rows
-        {
-            let pricing = inner
-                .pricing_resolver
-                .read()
-                .expect("lock poisoned")
-                .clone();
-            let _ = self.store.with_writer_sync(|store| {
-                store.rollup_and_prune_usage(now_ms, inner.usage_policy, pricing.as_ref())
-            });
+        if inserted && let Some(inner) = self.weak_inner.upgrade() {
+            // Offload table count + rollup/prune completely outside the global State lock.
+            if inner
+                .usage_rollup_in_flight
+                .compare_exchange(
+                    false,
+                    true,
+                    std::sync::atomic::Ordering::AcqRel,
+                    std::sync::atomic::Ordering::Acquire,
+                )
+                .is_ok()
+            {
+                tokio::spawn(async move {
+                    struct RollupFlightGuard(Arc<super::super::state::RuntimeInner>);
+                    impl Drop for RollupFlightGuard {
+                        fn drop(&mut self) {
+                            self.0
+                                .usage_rollup_in_flight
+                                .store(false, std::sync::atomic::Ordering::Release);
+                        }
+                    }
+                    let guard = RollupFlightGuard(inner);
+                    let raw_max_rows = guard.0.usage_policy.raw_max_rows;
+                    if let Ok((raw_count, _)) =
+                        guard.0.store.read(|store| store.usage_table_counts()).await
+                        && (raw_count as usize) > raw_max_rows
+                    {
+                        let pricing = guard
+                            .0
+                            .pricing_resolver
+                            .read()
+                            .expect("lock poisoned")
+                            .clone();
+                        let policy = guard.0.usage_policy;
+                        let _ = guard
+                            .0
+                            .store
+                            .write(move |store| {
+                                store.rollup_and_prune_usage(now_ms, policy, pricing.as_ref())
+                            })
+                            .await;
+                    }
+                });
+            }
         }
         self.trigger_unpriced_live_refresh(&record, now_ms);
         Ok(())
@@ -544,26 +573,96 @@ impl super::super::state::RuntimeInner {
             entry.clone()
         };
 
+        self.quota_cache_dirty
+            .store(true, std::sync::atomic::Ordering::Release);
         self.dispatch_quota_update_event(key, updated_slots, immediate_push);
     }
 
-    /// Persists the latest in-memory `instance_quota_windows` snapshot atomically without blocking async workers.
+    /// Coalesces concurrent quota-cache disk writes onto a single blocking worker loop.
     fn schedule_quota_cache_persist(self: &std::sync::Arc<Self>) {
-        let Some(cache_path) = self.quota_cache_path.clone() else {
+        if self.quota_cache_path.is_none() {
             return;
-        };
+        }
+        self.quota_cache_dirty
+            .store(true, std::sync::atomic::Ordering::Release);
+        if self
+            .quota_persist_scheduled
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return;
+        }
         let inner = std::sync::Arc::clone(self);
         tokio::task::spawn_blocking(move || {
-            let _guard = inner.quota_disk_write_lock.lock().expect("lock poisoned");
-            let snapshot = inner
-                .instance_quota_windows
-                .read()
-                .expect("lock poisoned")
-                .clone();
-            if let Ok(bytes) = serde_json::to_vec(&snapshot) {
-                let _ = crate::support::fs_atomic::write_bytes_atomic(&cache_path, &bytes);
-            }
+            inner.drain_dirty_quota_cache_sync();
         });
+    }
+
+    /// Flushes any throttled or pending quota cache snapshot to disk before runtime shutdown exits.
+    pub(in crate::runtime) async fn flush_quota_cache_on_shutdown(self: &std::sync::Arc<Self>) {
+        if self.quota_cache_path.is_none()
+            || !self
+                .quota_cache_dirty
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
+        let inner = std::sync::Arc::clone(self);
+        let _ = tokio::task::spawn_blocking(move || {
+            inner.write_quota_cache_now_sync();
+        })
+        .await;
+    }
+
+    /// Drains the `quota_cache_dirty` flag in a loop until no newer updates arrived during write.
+    fn drain_dirty_quota_cache_sync(&self) {
+        loop {
+            self.write_quota_cache_now_sync();
+            self.quota_persist_scheduled
+                .store(false, std::sync::atomic::Ordering::Release);
+            if !self
+                .quota_cache_dirty
+                .load(std::sync::atomic::Ordering::Acquire)
+                || self
+                    .quota_persist_scheduled
+                    .compare_exchange(
+                        false,
+                        true,
+                        std::sync::atomic::Ordering::AcqRel,
+                        std::sync::atomic::Ordering::Acquire,
+                    )
+                    .is_err()
+            {
+                break;
+            }
+        }
+    }
+
+    /// Atomically serializes and writes the latest `instance_quota_windows` snapshot if dirty.
+    fn write_quota_cache_now_sync(&self) {
+        let Some(cache_path) = self.quota_cache_path.as_ref() else {
+            return;
+        };
+        let _guard = self.quota_disk_write_lock.lock().expect("lock poisoned");
+        if !self
+            .quota_cache_dirty
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            return;
+        }
+        let snapshot = self
+            .instance_quota_windows
+            .read()
+            .expect("lock poisoned")
+            .clone();
+        if let Ok(bytes) = serde_json::to_vec(&snapshot) {
+            let _ = crate::support::fs_atomic::write_bytes_atomic(cache_path, &bytes);
+        }
     }
 
     /// Broadcasts `RuntimeQuotaUpdatedEvent` + persists cache immediately, or schedules one coalesced

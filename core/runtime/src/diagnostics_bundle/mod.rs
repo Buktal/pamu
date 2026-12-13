@@ -325,65 +325,15 @@ fn stream_log_files<W: Write + Seek>(
             continue;
         }
 
-        if log_file.raw_bytes <= safe_cap {
-            stream_whole_log_file(
-                writer, log_file, redactor, counters, stats, safe_cap, options,
-            )?;
-        } else {
-            stream_tail_log_file(
-                writer, log_file, redactor, counters, stats, safe_cap, options,
-            )?;
-        }
+        // Always use tail-preserving streaming so redaction expansion never drops newer lines or leaves gaps.
+        stream_tail_log_file(
+            writer, log_file, redactor, counters, stats, safe_cap, options,
+        )?;
     }
     Ok(())
 }
 
-/// Streams a log file whose raw size already fits within `safe_cap` directly line-by-line into `writer`.
-fn stream_whole_log_file<W: Write + Seek>(
-    writer: &mut ZipWriter<CountingWriter<W>>,
-    log_file: &WhitelistedLogFile,
-    redactor: &BundleRedactor,
-    counters: &mut RedactionCounters,
-    stats: &mut StreamStats,
-    safe_cap: u64,
-    options: SimpleFileOptions,
-) -> Result<(), DiagnosticBundleError> {
-    let Ok(file) = File::open(&log_file.path) else {
-        return Ok(());
-    };
-    let reader = BufReader::new(file.take(MAX_SINGLE_LOG_READ_BYTES));
-    let mut started = false;
-    let mut written_raw = 0u64;
-
-    for line_result in reader.lines() {
-        let Ok(raw_line) = line_result else {
-            break;
-        };
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let (redacted_line, timestamp_ms) = redact_log_line(trimmed, redactor, counters);
-        let line_bytes = (redacted_line.len() + 1) as u64;
-        if written_raw.saturating_add(line_bytes) > safe_cap {
-            stats.truncated = true;
-            stats.omitted_events = stats.omitted_events.saturating_add(1);
-            continue;
-        }
-        if !started {
-            writer.start_file(&log_file.archive_path, options)?;
-            stats.included_log_files.push(log_file.archive_path.clone());
-            started = true;
-        }
-        writer.write_all(redacted_line.as_bytes())?;
-        writer.write_all(b"\n")?;
-        written_raw = written_raw.saturating_add(line_bytes);
-        stats.record_included(redacted_line.len(), timestamp_ms);
-    }
-    Ok(())
-}
-
-/// Streams only the newest trailing lines of an oversized log file within `safe_cap`, dropping oldest lines first.
+/// Streams only the newest trailing lines of a log file within `safe_cap`, dropping oldest lines first.
 fn stream_tail_log_file<W: Write + Seek>(
     writer: &mut ZipWriter<CountingWriter<W>>,
     log_file: &WhitelistedLogFile,

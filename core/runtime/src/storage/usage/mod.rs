@@ -1,6 +1,7 @@
 //! SQLite persistence for single-source Pamu usage telemetry (`usage_records`) and
 //! midnight-aligned long-term rollups (`usage_daily_rollups`) (ADR 0016).
 
+mod dashboard_accumulator;
 mod queries;
 mod records;
 mod rollup;

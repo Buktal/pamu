@@ -35,6 +35,7 @@ pub fn shell_update_settings(
     main: MainWindow,
     patch: DesktopSettingsPatch,
 ) -> HostResult<DesktopSettings> {
+    let language_changed = patch.language.is_some();
     let (updated, ()) = main
         .app_handle()
         .state::<Arc<SettingsStore>>()
@@ -48,6 +49,11 @@ pub fn shell_update_settings(
         .set_zoom(f64::from(updated.ui_zoom_percent) / 100.0);
     let _ =
         pamu_adapter_support::http::configure_outbound_proxy(updated.outbound_proxy.clone().into());
+    if language_changed {
+        let english = crate::lifecycle::window::resolve_is_english(updated.language);
+        crate::lifecycle::tray::refresh_tray_menu_language(main.app_handle(), english);
+        crate::lifecycle::window::refresh_macos_menu_language(main.app_handle(), english);
+    }
     Ok(updated)
 }
 

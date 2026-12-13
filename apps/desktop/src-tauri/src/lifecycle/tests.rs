@@ -709,6 +709,64 @@ mod window_tests {
             vec![secondary, primary]
         );
     }
+
+    /// Keeps mixed-DPI Windows secondary monitor placements distinct without logical coordinate overlap.
+    #[test]
+    fn resolves_mixed_dpi_physical_monitors_without_overlap() {
+        let monitors = [
+            PhysicalMonitorRect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1040,
+                scale_factor: 1.0,
+            },
+            PhysicalMonitorRect {
+                x: 1920,
+                y: 0,
+                width: 3840,
+                height: 2080,
+                scale_factor: 2.0,
+            },
+        ];
+        let saved = WindowState {
+            width: 1200,
+            height: 800,
+            x: 2200,
+            y: 120,
+            maximized: false,
+        };
+        let placed = resolve_physical_window_placement(Some(saved), &monitors);
+        assert_eq!(placed.position, Some((2200, 120)));
+        assert_eq!(placed.width, 1200);
+        assert_eq!(placed.height, 800);
+    }
+
+    /// Resolves native menu/tray language honestly under `System` locale instead of always defaulting to Chinese.
+    #[test]
+    fn resolves_native_chrome_language_for_system_and_explicit_preferences() {
+        use crate::host_store::settings::LanguagePreference;
+        assert!(resolve_is_english_with_locale(
+            LanguagePreference::EnUs,
+            Some("zh-CN")
+        ));
+        assert!(!resolve_is_english_with_locale(
+            LanguagePreference::ZhCn,
+            Some("en-US")
+        ));
+        assert!(resolve_is_english_with_locale(
+            LanguagePreference::System,
+            Some("en-US")
+        ));
+        assert!(!resolve_is_english_with_locale(
+            LanguagePreference::System,
+            Some("zh-Hans-CN")
+        ));
+        assert!(resolve_is_english_with_locale(
+            LanguagePreference::System,
+            None
+        ));
+    }
 }
 
 mod exit_tests {

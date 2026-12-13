@@ -25,6 +25,8 @@ use pamu_agent_runtime::{
 use tauri::{AppHandle, Emitter, Manager, RunEvent, path::BaseDirectory};
 use uuid::Uuid;
 
+#[cfg(not(windows))]
+use super::window::{available_monitor_rects, resolve_window_placement};
 use super::{
     exit::{self, ExitCoordinator},
     local_logs::{self, LocalLogs},
@@ -34,10 +36,7 @@ use super::{
         show_issue,
     },
     run_marker::RunMarker,
-    window::{
-        MAIN_WINDOW, attach_window_state_listener, available_monitor_rects, build_main_window,
-        resolve_window_placement,
-    },
+    window::{MAIN_WINDOW, attach_window_state_listener, build_main_window},
 };
 use crate::{
     commands::{
@@ -301,8 +300,16 @@ fn create_main_window(
     services: RuntimeServices,
 ) {
     let initial = settings.current();
-    let monitors = available_monitor_rects(app);
-    let placement = resolve_window_placement(initial.window, &monitors);
+    #[cfg(windows)]
+    let placement = {
+        let monitors = super::window::available_physical_monitor_rects(app);
+        super::window::resolve_physical_window_placement(initial.window, &monitors)
+    };
+    #[cfg(not(windows))]
+    let placement = {
+        let monitors = available_monitor_rects(app);
+        resolve_window_placement(initial.window, &monitors)
+    };
     spawn_workspace_dirs_forwarder(app.clone(), services.workspace_files.clone());
     spawn_git_changed_forwarder(app.clone(), services.git.clone());
     spawn_worktree_creation_progress_forwarder(app.clone(), services.worktrees.clone());
@@ -336,6 +343,16 @@ fn create_main_window(
     #[cfg(target_os = "macos")]
     super::window::install_macos_menu(app);
     super::tray::install_system_tray(app);
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let host = app.clone();
+        let _ = app.notification().on_action(move |_| {
+            let focus_host = host.clone();
+            let _ = host.run_on_main_thread(move || {
+                focus_main_window(&focus_host);
+            });
+        });
+    }
 
     let config = app
         .config()

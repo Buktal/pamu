@@ -1,7 +1,11 @@
 //! Prevents OS idle sleep while agent turns are actively executing, plus a 60-second grace window
 //! after the last turn finishes so queued follow-ups or approvals do not lose system responsiveness.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::mpsc::{self, SyncSender},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
 
 use pamu_agent_runtime::{AgentRuntime, diagnostics, diagnostics::stage};
 use tauri::{AppHandle, Manager};
@@ -45,35 +49,115 @@ impl KeepAwakeTracker {
     }
 }
 
-/// Cross-platform RAII sleep-prevention guard backed by `keepawake` (Windows `PowerCreateRequest`,
-/// macOS `IOPMAssertion`, Linux D-Bus inhibit); releases cleanly across threads and on drop.
+/// Control messages sent to the dedicated OS thread owning `keepawake::KeepAwake`.
+enum WorkerCommand {
+    Acquire,
+    Release,
+    Shutdown,
+}
+
+/// Cross-platform sleep-prevention controller pinned to a single dedicated OS thread.
+/// Pinning acquire and drop to one OS thread ensures Windows thread-local `SetThreadExecutionState`
+/// never expires prematurely on worker pool churn or leaks across threads.
 #[derive(Default)]
 struct OsSleepGuard {
-    handle: Option<keepawake::KeepAwake>,
+    active: bool,
+    tx: Option<SyncSender<WorkerCommand>>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl OsSleepGuard {
-    /// Acquires or releases the OS idle-sleep assertion matching `next` off the Tokio worker thread.
-    async fn set_active(&mut self, next: bool) {
-        if next && self.handle.is_none() {
-            match tokio::task::spawn_blocking(|| {
-                keepawake::Builder::default()
-                    .idle(true)
-                    .reason("Pamu agent turn in progress")
-                    .app_name("Pamu")
-                    .app_reverse_domain(APP_IDENTIFIER)
-                    .create()
-            })
-            .await
-            {
-                Ok(Ok(handle)) => self.handle = Some(handle),
-                Ok(Err(_)) => {
-                    diagnostics::failure(stage::HOST, "无法获取系统防休眠锁");
+    /// Spawns the dedicated keep-awake OS thread on first demand.
+    fn ensure_worker(&mut self) -> Option<&SyncSender<WorkerCommand>> {
+        if self.tx.is_none() {
+            let (tx, rx) = mpsc::sync_channel::<WorkerCommand>(4);
+            let handle = thread::Builder::new()
+                .name("pamu-keep-awake".into())
+                .spawn(move || {
+                    let mut held: Option<keepawake::KeepAwake> = None;
+                    let mut logged_failure = false;
+                    while let Ok(cmd) = rx.recv() {
+                        match cmd {
+                            WorkerCommand::Acquire => {
+                                if held.is_none() {
+                                    match keepawake::Builder::default()
+                                        .idle(true)
+                                        .reason("Pamu agent turn in progress")
+                                        .app_name("Pamu")
+                                        .app_reverse_domain(APP_IDENTIFIER)
+                                        .create()
+                                    {
+                                        Ok(handle) => {
+                                            held = Some(handle);
+                                            logged_failure = false;
+                                        }
+                                        Err(_) => {
+                                            if !logged_failure {
+                                                diagnostics::failure(
+                                                    stage::HOST,
+                                                    "无法获取系统防休眠锁",
+                                                );
+                                                logged_failure = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            WorkerCommand::Release => {
+                                held.take();
+                            }
+                            WorkerCommand::Shutdown => {
+                                held.take();
+                                break;
+                            }
+                        }
+                    }
+                    drop(held);
+                });
+            match handle {
+                Ok(join) => {
+                    self.tx = Some(tx);
+                    self.worker = Some(join);
                 }
-                Err(_) => {}
+                Err(_) => {
+                    diagnostics::failure(stage::HOST, "无法启动系统防休眠工作线程");
+                    return None;
+                }
             }
-        } else if !next && let Some(handle) = self.handle.take() {
-            let _ = tokio::task::spawn_blocking(move || drop(handle)).await;
+        }
+        self.tx.as_ref()
+    }
+
+    /// Acquires or releases the OS idle-sleep assertion matching `next`.
+    async fn set_active(&mut self, next: bool) {
+        if next == self.active {
+            return;
+        }
+        if next {
+            if let Some(tx) = self.ensure_worker()
+                && tx.send(WorkerCommand::Acquire).is_ok()
+            {
+                self.active = true;
+            }
+        } else {
+            if let Some(tx) = self.tx.as_ref() {
+                let _ = tx.send(WorkerCommand::Release);
+            }
+            self.active = false;
+        }
+    }
+
+    /// Releases any active assertion and joins the dedicated OS thread off the async runtime.
+    async fn shutdown(mut self) {
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(WorkerCommand::Shutdown);
+        }
+        self.active = false;
+        if let Some(join) = self.worker.take() {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = join.join();
+            })
+            .await;
         }
     }
 }
@@ -97,6 +181,6 @@ pub(super) fn spawn_keep_awake_monitor(app: &AppHandle, runtime: AgentRuntime) {
                 }
             }
         }
-        guard.set_active(false).await;
+        guard.shutdown().await;
     });
 }

@@ -381,6 +381,9 @@ impl InstanceSecretStore {
         frame.extend_from_slice(VAULT_HEADER);
         frame.extend_from_slice(nonce.as_slice());
         frame.extend_from_slice(&ciphertext);
+        if frame.len() as u64 > MAX_SECRETS_FILE_BYTES {
+            return Err(SecretStoreError::ValueTooLarge);
+        }
 
         let temp_path = parent.join(format!(
             ".{SECRETS_FILE_NAME}.{}.tmp",

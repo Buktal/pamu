@@ -57,10 +57,9 @@ pub(crate) async fn export_host_diagnostic_bundle(
         .try_state::<Arc<SettingsStore>>()
         .map(|store| store.current())
         .unwrap_or_default();
-    let known_secrets = app
+    let secret_store = app
         .try_state::<Arc<InstanceSecretStore>>()
-        .map(|store| store.collect_all_secret_values())
-        .unwrap_or_default();
+        .map(|store| store.inner().clone());
 
     let providers: Vec<DiagnosticProviderSnapshot> = settings_snapshot
         .provider_instances
@@ -89,7 +88,7 @@ pub(crate) async fn export_host_diagnostic_bundle(
         None => Vec::new(),
     };
 
-    let input = DiagnosticBundleInput {
+    let mut input = DiagnosticBundleInput {
         app_version,
         run_id,
         os: std::env::consts::OS.to_string(),
@@ -100,24 +99,39 @@ pub(crate) async fn export_host_diagnostic_bundle(
         log_dir,
         log_failure_id,
         workspace_roots,
-        known_secrets,
+        known_secrets: Vec::new(),
         settings: build_settings_snapshot(&settings_snapshot),
         providers,
         external_mcp_servers,
         max_bytes: DIAGNOSTIC_BUNDLE_MAX_BYTES,
     };
 
-    tokio::task::spawn_blocking(move || DiagnosticBundleBuilder::write_to_file(input, &target_path))
-        .await
-        .map_err(|_| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::DiagnosticBundleFailed,
-                stage::DIAGNOSTICS,
-                "诊断包导出任务异常中止",
-                "无法导出诊断包",
-            )
-        })?
-        .map_err(HostCommandError::from)
+    tokio::task::spawn_blocking(move || {
+        // Collect keyring secrets on the blocking pool and zeroize each copy right after export.
+        let collected: Vec<zeroize::Zeroizing<String>> = secret_store
+            .map(|store| {
+                store
+                    .collect_all_secret_values()
+                    .into_iter()
+                    .map(zeroize::Zeroizing::new)
+                    .collect()
+            })
+            .unwrap_or_default();
+        input.known_secrets = collected.iter().map(|s| s.as_str().to_string()).collect();
+        let result = DiagnosticBundleBuilder::write_to_file(input, &target_path);
+        drop(collected);
+        result
+    })
+    .await
+    .map_err(|_| {
+        HostCommandError::host_with_message(
+            CommandFailureCode::DiagnosticBundleFailed,
+            stage::DIAGNOSTICS,
+            "诊断包导出任务异常中止",
+            "无法导出诊断包",
+        )
+    })?
+    .map_err(HostCommandError::from)
 }
 
 /// Maps the shared updater `DesktopUpdatePackagingKind` classifier into the `environment.json` string label.

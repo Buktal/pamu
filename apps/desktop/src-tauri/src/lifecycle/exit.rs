@@ -27,10 +27,14 @@ use crate::{
     providers::{antigravity_auth::AntigravityAuthManager, codex_auth_watcher::CodexAuthWatcher},
 };
 
-/// Total wall-clock budget for explicit desktop exit before the OS failsafe exits the host.
+/// Total wall-clock budget for explicit desktop exit settlement.
 pub const EXIT_TOTAL_BUDGET: Duration = Duration::from_secs(15);
+/// Hard failsafe watchdog deadline strictly after `EXIT_TOTAL_BUDGET` so graceful exit completes first.
+const EXIT_WATCHDOG_BUDGET: Duration = Duration::from_secs(17);
 #[cfg(windows)]
 const SESSION_END_BUDGET: Duration = Duration::from_secs(4);
+#[cfg(windows)]
+const SESSION_END_DATA_ACTION_WAIT: Duration = Duration::from_secs(2);
 
 const PHASE_IDLE: u8 = 0;
 const PHASE_PROMPTING: u8 = 1;
@@ -288,11 +292,12 @@ pub fn execute_shutdown(app: AppHandle) {
 
     let settled = CancellationToken::new();
     let watchdog_settled = settled.clone();
-    // Bounded async failsafe prevents hung threads or WebViews from trapping the desktop process.
+    let watchdog_app = app.clone();
+    // Bounded async failsafe strictly exceeds EXIT_TOTAL_BUDGET so normal settlement finishes first.
     tauri::async_runtime::spawn(async move {
         tokio::select! {
             _ = watchdog_settled.cancelled() => {}
-            _ = tokio::time::sleep(EXIT_TOTAL_BUDGET) => {
+            _ = tokio::time::sleep(EXIT_WATCHDOG_BUDGET) => {
                 let reclaimed = pamu_adapters::reclaim_managed_processes();
                 diagnostics::failure(
                     stage::EXIT,
@@ -302,6 +307,7 @@ pub fn execute_shutdown(app: AppHandle) {
                         "退出总预算到期，强制结束宿主进程"
                     },
                 );
+                tauri_plugin_single_instance::destroy(&watchdog_app);
                 log::logger().flush();
                 std::process::exit(0);
             }
@@ -422,8 +428,15 @@ pub(super) fn settle_system_session_end(app: &AppHandle) {
         persist_current_window_state(&window);
     }
     diagnostics::info(stage::EXIT, "系统会话结束，开始限时结算");
-    tauri::async_runtime::block_on(settle_host_resources_bounded(app, SESSION_END_BUDGET));
+    tauri::async_runtime::block_on(async {
+        // Wait briefly for any in-flight cold restore/reset commit so we never tear down mid-rename.
+        let _data_guard =
+            tokio::time::timeout(SESSION_END_DATA_ACTION_WAIT, coordinator.data_action.lock())
+                .await;
+        settle_host_resources_bounded(app, SESSION_END_BUDGET).await;
+    });
     coordinator.mark_ready_to_exit();
+    tauri_plugin_single_instance::destroy(app);
     log::logger().flush();
     app.exit(0);
 }

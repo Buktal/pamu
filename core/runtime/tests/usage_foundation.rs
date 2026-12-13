@@ -676,3 +676,160 @@ async fn quota_windows_populate_on_manual_probe_and_inband_events_without_pollin
     );
     assert_eq!(restored.instances[0].quota_windows[1].label, "7d");
 }
+
+/// Verifies `EXPLAIN QUERY PLAN` uses B-Tree index `SEARCH` (zero full table `SCAN`) for all
+/// indexed usage dashboard and runtime-status queries (ADR 0016).
+#[test]
+fn usage_queries_hit_btree_indexes_without_full_table_scan() {
+    let dir = tempdir().expect("tempdir");
+    let db = dir.path().join("agent.sqlite3");
+    let _rt = AgentRuntime::open(&db, std::iter::empty()).expect("open runtime");
+    let conn = rusqlite::Connection::open(&db).expect("open sqlite");
+
+    let queries = [
+        (
+            "usage_records workspace + range",
+            "EXPLAIN QUERY PLAN SELECT turn_id FROM usage_records WHERE workspace_id = X'00000000000000000000000000000001' AND completed_at >= 100 AND completed_at < 200",
+            "idx_usage_records_workspace_completed",
+        ),
+        (
+            "usage_records global range",
+            "EXPLAIN QUERY PLAN SELECT turn_id FROM usage_records WHERE completed_at >= 100 AND completed_at < 200",
+            "idx_usage_records_completed_at",
+        ),
+        (
+            "usage_records latest model per instance",
+            "EXPLAIN QUERY PLAN SELECT model_id FROM usage_records WHERE instance_id = 'claude' AND model_id IS NOT NULL AND model_id != '' ORDER BY completed_at DESC LIMIT 1",
+            "idx_usage_records_instance_completed",
+        ),
+        (
+            "usage_daily_rollups workspace + date",
+            "EXPLAIN QUERY PLAN SELECT date_local FROM usage_daily_rollups WHERE workspace_id = 'ws-1' AND date_local >= '2026-01-01'",
+            "idx_usage_daily_rollups_workspace_date",
+        ),
+        (
+            "usage_daily_rollups global date",
+            "EXPLAIN QUERY PLAN SELECT date_local FROM usage_daily_rollups WHERE date_local >= '2026-01-01'",
+            "idx_usage_daily_rollups_date",
+        ),
+    ];
+
+    for (label, sql, expected_index) in queries {
+        let mut stmt = conn.prepare(sql).expect("prepare explain");
+        let details: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(3))
+            .expect("query explain")
+            .collect::<Result<_, _>>()
+            .expect("collect explain");
+        let joined = details.join(" | ");
+        assert!(
+            joined.contains("SEARCH") && joined.contains(expected_index),
+            "{label}: expected SEARCH using {expected_index}, got: {joined}"
+        );
+        assert!(
+            !joined.contains("SCAN "),
+            "{label}: unexpected full table SCAN in plan: {joined}"
+        );
+    }
+}
+
+/// Verifies relocating a workspace onto an existing workspace merges both `usage_records` and
+/// `usage_daily_rollups` into the surviving workspace ID without leaving orphaned rollup rows.
+#[tokio::test]
+async fn relocate_workspace_merges_usage_daily_rollups_into_surviving_workspace() {
+    let dir = tempdir().expect("tempdir");
+    let db = dir.path().join("agent.sqlite3");
+    let ws_a_dir = dir.path().join("ws-a");
+    let ws_b_dir = dir.path().join("ws-b");
+    std::fs::create_dir_all(&ws_a_dir).unwrap();
+    std::fs::create_dir_all(&ws_b_dir).unwrap();
+
+    let runtime = AgentRuntime::open_with_options(
+        &db,
+        std::iter::empty(),
+        RuntimeOptions {
+            usage: UsagePolicy {
+                raw_retention_days: 1,
+                raw_max_rows: 100,
+                ..UsagePolicy::default()
+            },
+            ..RuntimeOptions::default()
+        },
+    )
+    .expect("open runtime");
+    let ws_a = runtime.register_workspace(ws_a_dir).await.unwrap();
+    let ws_b = runtime.register_workspace(ws_b_dir.clone()).await.unwrap();
+
+    let old_ts = 1_700_000_000_000_i64;
+    let now_ms = old_ts + 10 * 86_400_000;
+    for ws_id in [ws_a.id, ws_b.id] {
+        runtime
+            .record_usage(NewUsageRecordInput {
+                turn_id: Uuid::new_v4(),
+                thread_id: None,
+                workspace_id: Some(ws_id),
+                thread_title_snapshot: None,
+                instance_id: Some("claude".into()),
+                provider: "claude".into(),
+                native_session: None,
+                model_id: Some("claude-sonnet-4".into()),
+                started_at: old_ts - 500,
+                completed_at: old_ts,
+                duration_ms: Some(500),
+                input_tokens: 1_000,
+                output_tokens: 200,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+                reported_cost_nanodollars: None,
+            })
+            .await
+            .unwrap();
+    }
+    let rollup = runtime.run_usage_rollup_now(now_ms).await.unwrap();
+    assert_eq!(rollup.rolled_up_records, 2);
+
+    // Relocate ws_a onto ws_b's path -> merges ws_a into ws_b.
+    let merged = runtime.relocate_workspace(ws_a.id, ws_b_dir).await.unwrap();
+    assert_eq!(merged.id, ws_b.id);
+
+    let dash_b = runtime
+        .get_usage_dashboard_at(
+            UsageDashboardQuery {
+                date_range: UsageDateRange::All,
+                workspace_id: Some(ws_b.id),
+                thread_limit: None,
+            },
+            now_ms,
+        )
+        .await
+        .unwrap();
+    assert_eq!(dash_b.summary.total_turns, 2);
+    assert_eq!(dash_b.summary.tokens.input_tokens, 2_000);
+    assert_eq!(dash_b.rollup_row_count, 1);
+}
+
+/// Verifies the streaming `models.dev` parser skips malformed individual providers/models/costs
+/// without failing the entire remote catalog sync.
+#[test]
+fn models_dev_parser_skips_malformed_entries_and_keeps_valid_models() {
+    let payload = br#"{
+        "meta_version": "2026-12-13",
+        "broken_provider": { "models": null },
+        "anthropic": {
+            "models": {
+                "bad-free-model": { "cost": { "input": "free", "output": 0 } },
+                "bad-null-model": null,
+                "claude-sonnet-4": { "cost": { "input": 3.0, "output": 15.0, "cache_read": 0.3 } }
+            }
+        }
+    }"#;
+    let parsed = pamu_agent_runtime::usage::parse_models_dev_pricing_json(payload)
+        .expect("malformed sibling entries must not fail valid catalog sync");
+    let entry = parsed
+        .get("anthropic/claude-sonnet-4")
+        .expect("valid model must still be parsed");
+    assert_eq!(entry.input_nanodollars_per_million, 3_000_000_000);
+    assert_eq!(entry.output_nanodollars_per_million, 15_000_000_000);
+    assert!(!parsed.contains_key("anthropic/bad-free-model"));
+}

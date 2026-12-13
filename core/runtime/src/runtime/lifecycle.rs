@@ -290,6 +290,9 @@ impl AgentRuntime {
         }
         state.abort_all_live_turn_timers();
         state.live_turns.clear();
+        drop(state);
+
+        self.inner.flush_quota_cache_on_shutdown().await;
 
         ShutdownOutcome {
             graceful: graceful && forced_turns == 0,

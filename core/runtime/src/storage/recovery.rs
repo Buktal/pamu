@@ -14,7 +14,7 @@ use crate::{error::StorageError, support::now_epoch_millis};
 
 use super::{
     backup::{
-        BACKUP_TEMP_PREFIX, SQLITE_SIDECAR_SUFFIXES, atomic_publish_file,
+        BACKUP_TEMP_PREFIX, MAX_BACKUP_TOTAL_BYTES, SQLITE_SIDECAR_SUFFIXES, atomic_publish_file,
         create_database_snapshot_from_conn, create_pre_restore_snapshot, remove_file_and_sidecars,
         sidecar_path, verify_connection_integrity,
     },
@@ -94,6 +94,9 @@ pub fn prepare_database_restore(
         ))
     })?;
     fs::create_dir_all(data_dir)?;
+    // Pre-check safety-backup retention feasibility before host shutdown starts so >1 GiB live DBs
+    // reject cleanly without tearing down the active runtime first.
+    precheck_pre_restore_backup_retention(database_path)?;
     let staging_path = data_dir.join(format!(
         "{BACKUP_TEMP_PREFIX}restore-{}.tmp",
         Uuid::new_v4().simple()
@@ -271,7 +274,11 @@ fn try_create_pre_restore_backup(
         Err(error) if StorageError::is_corrupt_sqlite(&error) => return Ok(None),
         Err(error) => return Err(StorageError::Database(error)),
     };
-    let version = read_schema_version(&conn)?;
+    let version = match read_schema_version(&conn) {
+        Ok(version) => version,
+        Err(error) if StorageError::is_corrupt_sqlite(&error) => return Ok(None),
+        Err(error) => return Err(StorageError::Database(error)),
+    };
     if version > CURRENT_SCHEMA_VERSION {
         return Err(StorageError::UnsupportedDatabaseVersion);
     }
@@ -284,6 +291,46 @@ fn try_create_pre_restore_backup(
         Ok(()) => {}
     }
     create_pre_restore_snapshot(&conn, data_dir, &[snapshot_path]).map(Some)
+}
+
+/// Checks before host shutdown whether a readable current database would exceed the 1 GiB
+/// safety-backup retention ceiling, avoiding unnecessary shutdown on doomed restores.
+fn precheck_pre_restore_backup_retention(db_path: &Path) -> Result<(), StorageError> {
+    let Ok(meta) = fs::metadata(db_path) else {
+        return Ok(());
+    };
+    if !meta.is_file() || meta.len() <= MAX_BACKUP_TOTAL_BYTES {
+        return Ok(());
+    }
+    if verify_sqlite_magic_header(db_path).is_err() {
+        return Ok(());
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(conn) = Connection::open_with_flags(db_path, flags) else {
+        return Ok(());
+    };
+    let Ok(version) = read_schema_version(&conn) else {
+        return Ok(());
+    };
+    if version > CURRENT_SCHEMA_VERSION {
+        return Err(StorageError::UnsupportedDatabaseVersion);
+    }
+    if version <= 0 {
+        return Ok(());
+    }
+    let page_size: i64 = conn
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .unwrap_or(0);
+    let page_count: i64 = conn
+        .pragma_query_value(None, "page_count", |row| row.get(0))
+        .unwrap_or(0);
+    if page_size > 0
+        && page_count > 0
+        && (page_size as u64).saturating_mul(page_count as u64) > MAX_BACKUP_TOTAL_BYTES
+    {
+        return Err(StorageError::SnapshotRetentionExceeded);
+    }
+    Ok(())
 }
 
 /// Best-effort restores previously quarantined database files if final publish fails.

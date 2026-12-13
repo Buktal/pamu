@@ -324,7 +324,7 @@ CREATE TABLE usage_records (
 CREATE INDEX idx_usage_records_completed_at ON usage_records(completed_at DESC);
 CREATE INDEX idx_usage_records_workspace_completed ON usage_records(workspace_id, completed_at DESC);
 CREATE INDEX idx_usage_records_thread ON usage_records(thread_id, completed_at DESC);
-CREATE INDEX idx_usage_records_provider_session ON usage_records(provider, native_session);
+CREATE INDEX idx_usage_records_instance_completed ON usage_records(instance_id, completed_at DESC);
 
 CREATE TABLE usage_daily_rollups (
     date_local TEXT NOT NULL,
@@ -349,6 +349,7 @@ CREATE TABLE usage_daily_rollups (
 ) WITHOUT ROWID, STRICT;
 
 CREATE INDEX idx_usage_daily_rollups_date ON usage_daily_rollups(date_local DESC, workspace_id);
+CREATE INDEX idx_usage_daily_rollups_workspace_date ON usage_daily_rollups(workspace_id, date_local DESC);
 ";
 
 /// Reads SQLite's `PRAGMA user_version` without starting a write transaction.

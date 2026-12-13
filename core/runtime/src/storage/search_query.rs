@@ -2,18 +2,16 @@
 //! Enforces active-only scope (`archived_at IS NULL`), FTS5 trigram queries for >= 3 Unicode chars,
 //! bounded newest-doc substring scans for 1-2 char queries, <= 240-char UTF-8 snippets, and hard caps.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Row, params, params_from_iter};
 use uuid::Uuid;
 
-use crate::RuntimeError;
+use crate::{RuntimeError, model::TurnItem};
 
 use super::{
     Store, THREAD_TITLE_SQL,
-    search_index::{
-        DOC_KIND_ASSISTANT, DOC_KIND_PROMPT, DOC_KIND_TITLE, extract_assistant_text_for_turn,
-    },
+    search_index::{DOC_KIND_ASSISTANT, DOC_KIND_PROMPT, DOC_KIND_TITLE},
     search_types::{
         ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery,
         ThreadSearchResponse,
@@ -59,7 +57,7 @@ impl Default for SearchPolicy {
     }
 }
 
-/// Raw joined row read from `thread_search_docs`, `threads`, and `workspaces`.
+/// Raw joined row read from `thread_search_docs`, `threads`, `workspaces`, and `turns`.
 struct CandidateDocRow {
     doc_id: i64,
     thread_id: Uuid,
@@ -70,6 +68,8 @@ struct CandidateDocRow {
     workspace_path: String,
     thread_title: Option<String>,
     thread_updated_at: i64,
+    turn_prompt: Option<String>,
+    turn_started_at: Option<i64>,
 }
 
 /// Active thread title row inspected during short-query (1-2 char) scans.
@@ -210,6 +210,8 @@ fn read_candidate_doc_row(row: &Row<'_>) -> rusqlite::Result<CandidateDocRow> {
         workspace_path: row.get("workspace_path")?,
         thread_title: row.get("thread_title")?,
         thread_updated_at: row.get("thread_updated_at")?,
+        turn_prompt: row.get("turn_prompt")?,
+        turn_started_at: row.get("turn_started_at")?,
     })
 }
 
@@ -371,11 +373,14 @@ impl Store {
                     w.name AS workspace_name,
                     t.workspace AS workspace_path,
                     {THREAD_TITLE_SQL} AS thread_title,
-                    t.updated_at AS thread_updated_at
+                    t.updated_at AS thread_updated_at,
+                    tu.prompt AS turn_prompt,
+                    tu.started_at AS turn_started_at
              FROM thread_search_fts f
              JOIN thread_search_docs d ON d.doc_id = f.rowid
              JOIN threads t ON t.id = d.thread_id
              LEFT JOIN workspaces w ON w.id = t.workspace_id
+             LEFT JOIN turns tu ON tu.thread_id = d.thread_id AND tu.id = d.turn_id
              WHERE thread_search_fts MATCH ?1
                AND (?4 = 1 OR t.archived_at IS NULL)
                AND (?2 IS NULL OR t.workspace_id = ?2)
@@ -401,18 +406,20 @@ impl Store {
             candidates.truncate(policy.candidate_limit);
         }
 
+        let assistant_bodies = self.batch_load_assistant_bodies(&candidates)?;
         let mut title_hits: HashMap<Uuid, (i64, ThreadSearchHit)> = HashMap::new();
         let mut turn_hits: HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)> = HashMap::new();
 
         for row in candidates {
-            self.evaluate_candidate_doc(
+            evaluate_candidate_doc(
                 row,
+                &assistant_bodies,
                 normalized,
                 tokens,
                 policy.snippet_max_chars,
                 &mut title_hits,
                 &mut turn_hits,
-            )?;
+            );
         }
 
         let (hits, hit_capped) = finalize_hits(title_hits, turn_hits, limit);
@@ -486,10 +493,13 @@ impl Store {
                     w.name AS workspace_name,
                     t.workspace AS workspace_path,
                     {THREAD_TITLE_SQL} AS thread_title,
-                    t.updated_at AS thread_updated_at
+                    t.updated_at AS thread_updated_at,
+                    tu.prompt AS turn_prompt,
+                    tu.started_at AS turn_started_at
              FROM thread_search_docs d
              JOIN threads t ON t.id = d.thread_id
              LEFT JOIN workspaces w ON w.id = t.workspace_id
+             LEFT JOIN turns tu ON tu.thread_id = d.thread_id AND tu.id = d.turn_id
              WHERE d.doc_kind IN ('prompt', 'assistant')
                AND (?3 = 1 OR t.archived_at IS NULL)
                AND (?1 IS NULL OR t.workspace_id = ?1)
@@ -529,6 +539,7 @@ impl Store {
 
         let (doc_rows, short_scan_capped) =
             self.load_short_scan_doc_rows(workspace_id, include_archived, policy.short_scan_limit)?;
+        let assistant_bodies = self.batch_load_assistant_bodies(&doc_rows)?;
         let mut turn_hits: HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)> = HashMap::new();
         let mut candidate_capped = title_scan_capped;
         for row in doc_rows {
@@ -536,14 +547,15 @@ impl Store {
                 candidate_capped = true;
                 break;
             }
-            self.evaluate_candidate_doc(
+            evaluate_candidate_doc(
                 row,
+                &assistant_bodies,
                 normalized,
                 tokens,
                 policy.snippet_max_chars,
                 &mut title_hits,
                 &mut turn_hits,
-            )?;
+            );
         }
 
         let (hits, hit_capped) = finalize_hits(title_hits, turn_hits, limit);
@@ -556,113 +568,147 @@ impl Store {
         })
     }
 
-    /// Loads one indexed document's source text, verifies the match, and records a bounded hit.
-    fn evaluate_candidate_doc(
+    /// Batch-loads concatenated `assistant_text` prose for all assistant candidates in 200-ID chunks,
+    /// eliminating per-candidate N+1 SQLite queries.
+    fn batch_load_assistant_bodies(
         &self,
-        row: CandidateDocRow,
-        normalized: &str,
-        tokens: &[&str],
-        snippet_max_chars: usize,
-        title_hits: &mut HashMap<Uuid, (i64, ThreadSearchHit)>,
-        turn_hits: &mut HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)>,
-    ) -> Result<(), RuntimeError> {
-        match row.doc_kind.as_str() {
-            DOC_KIND_TITLE => {
-                let Some(title) = row.thread_title.as_deref() else {
-                    return Ok(());
-                };
-                let Some(snippet) =
-                    match_and_build_snippet(title, normalized, tokens, snippet_max_chars)
-                else {
-                    return Ok(());
-                };
-                title_hits.entry(row.thread_id).or_insert((
-                    row.doc_id,
-                    ThreadSearchHit {
-                        thread_id: row.thread_id,
-                        workspace_id: row.workspace_id,
-                        workspace_name: row.workspace_name,
-                        workspace_path: row.workspace_path,
-                        thread_title: row.thread_title,
-                        turn_id: None,
-                        kind: ThreadSearchMatchKind::Title,
-                        snippet,
-                        matched_at: row.thread_updated_at,
-                        thread_updated_at: row.thread_updated_at,
-                    },
-                ));
+        candidates: &[CandidateDocRow],
+    ) -> Result<HashMap<(Uuid, Uuid), String>, RuntimeError> {
+        const CHUNK_SIZE: usize = 200;
+        let mut needed: HashSet<(Uuid, Uuid)> = HashSet::new();
+        let mut turn_ids: Vec<Uuid> = Vec::new();
+        let mut seen_turn_ids: HashSet<Uuid> = HashSet::new();
+        for row in candidates {
+            if row.doc_kind == DOC_KIND_ASSISTANT
+                && let Some(turn_id) = row.turn_id
+            {
+                needed.insert((row.thread_id, turn_id));
+                if seen_turn_ids.insert(turn_id) {
+                    turn_ids.push(turn_id);
+                }
             }
-            DOC_KIND_PROMPT | DOC_KIND_ASSISTANT => {
-                let Some(turn_id) = row.turn_id else {
-                    return Ok(());
-                };
-                let Some((body, started_at)) =
-                    self.load_indexed_turn_body(row.thread_id, turn_id, &row.doc_kind)?
-                else {
-                    return Ok(());
-                };
-                let Some(snippet) =
-                    match_and_build_snippet(&body, normalized, tokens, snippet_max_chars)
-                else {
-                    return Ok(());
-                };
-                let kind = if row.doc_kind == DOC_KIND_PROMPT {
-                    ThreadSearchMatchKind::User
-                } else {
-                    ThreadSearchMatchKind::Assistant
-                };
-                record_turn_hit(
-                    turn_hits,
-                    row.doc_id,
-                    ThreadSearchHit {
-                        thread_id: row.thread_id,
-                        workspace_id: row.workspace_id,
-                        workspace_name: row.workspace_name,
-                        workspace_path: row.workspace_path,
-                        thread_title: row.thread_title,
-                        turn_id: Some(turn_id),
-                        kind,
-                        snippet,
-                        matched_at: started_at,
-                        thread_updated_at: row.thread_updated_at,
-                    },
-                );
-            }
-            _ => {}
         }
-        Ok(())
+        if turn_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+
+        let mut parts_by_turn: HashMap<(Uuid, Uuid), Vec<String>> = HashMap::new();
+        for chunk in turn_ids.chunks(CHUNK_SIZE) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let sql = format!(
+                "SELECT thread_id, turn_id, payload_json FROM turn_items
+                 WHERE kind = 'assistant_text' AND turn_id IN ({placeholders})
+                 ORDER BY ordinal ASC"
+            );
+            let mut stmt = self.connection.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(chunk.iter()), |row| {
+                Ok((
+                    row.get::<_, Uuid>(0)?,
+                    row.get::<_, Uuid>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for item in rows {
+                let (thread_id, turn_id, payload_json) = item?;
+                if !needed.contains(&(thread_id, turn_id)) {
+                    continue;
+                }
+                if let Ok(TurnItem::AssistantText { text, .. }) =
+                    serde_json::from_str::<TurnItem>(&payload_json)
+                    && !text.trim().is_empty()
+                {
+                    parts_by_turn
+                        .entry((thread_id, turn_id))
+                        .or_default()
+                        .push(text);
+                }
+            }
+        }
+        Ok(parts_by_turn
+            .into_iter()
+            .map(|(k, parts)| (k, parts.join("\n")))
+            .collect())
     }
+}
 
-    /// Loads only user prompt or assistant prose for a turn, excluding tool outputs, reasoning, plans, and failures.
-    fn load_indexed_turn_body(
-        &self,
-        thread_id: Uuid,
-        turn_id: Uuid,
-        doc_kind: &str,
-    ) -> Result<Option<(String, i64)>, RuntimeError> {
-        if doc_kind == DOC_KIND_PROMPT {
-            let mut stmt = self.connection.prepare_cached(
-                "SELECT prompt, started_at FROM turns WHERE thread_id = ? AND id = ?",
-            )?;
-            let found: Option<(String, i64)> = stmt
-                .query_row(params![thread_id, turn_id], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })
-                .optional()?;
-            return Ok(found);
+/// Evaluates one pre-joined candidate document against query tokens without issuing extra SQL queries.
+fn evaluate_candidate_doc(
+    row: CandidateDocRow,
+    assistant_bodies: &HashMap<(Uuid, Uuid), String>,
+    normalized: &str,
+    tokens: &[&str],
+    snippet_max_chars: usize,
+    title_hits: &mut HashMap<Uuid, (i64, ThreadSearchHit)>,
+    turn_hits: &mut HashMap<(Uuid, Uuid), (i64, ThreadSearchHit)>,
+) {
+    match row.doc_kind.as_str() {
+        DOC_KIND_TITLE => {
+            let Some(title) = row.thread_title.as_deref() else {
+                return;
+            };
+            let Some(snippet) =
+                match_and_build_snippet(title, normalized, tokens, snippet_max_chars)
+            else {
+                return;
+            };
+            title_hits.entry(row.thread_id).or_insert((
+                row.doc_id,
+                ThreadSearchHit {
+                    thread_id: row.thread_id,
+                    workspace_id: row.workspace_id,
+                    workspace_name: row.workspace_name,
+                    workspace_path: row.workspace_path,
+                    thread_title: row.thread_title,
+                    turn_id: None,
+                    kind: ThreadSearchMatchKind::Title,
+                    snippet,
+                    matched_at: row.thread_updated_at,
+                    thread_updated_at: row.thread_updated_at,
+                },
+            ));
         }
-
-        let mut stmt = self
-            .connection
-            .prepare_cached("SELECT started_at FROM turns WHERE thread_id = ? AND id = ?")?;
-        let started_at: Option<i64> = stmt
-            .query_row(params![thread_id, turn_id], |row| row.get(0))
-            .optional()?;
-        let Some(started_at) = started_at else {
-            return Ok(None);
-        };
-        let assistant_text =
-            extract_assistant_text_for_turn(&self.connection, thread_id, turn_id, "")?;
-        Ok(Some((assistant_text, started_at)))
+        DOC_KIND_PROMPT | DOC_KIND_ASSISTANT => {
+            let (Some(turn_id), Some(started_at)) = (row.turn_id, row.turn_started_at) else {
+                return;
+            };
+            let body: &str = if row.doc_kind == DOC_KIND_PROMPT {
+                match row.turn_prompt.as_deref() {
+                    Some(prompt) => prompt,
+                    None => return,
+                }
+            } else {
+                match assistant_bodies.get(&(row.thread_id, turn_id)) {
+                    Some(text) => text.as_str(),
+                    None => return,
+                }
+            };
+            let Some(snippet) =
+                match_and_build_snippet(body, normalized, tokens, snippet_max_chars)
+            else {
+                return;
+            };
+            let kind = if row.doc_kind == DOC_KIND_PROMPT {
+                ThreadSearchMatchKind::User
+            } else {
+                ThreadSearchMatchKind::Assistant
+            };
+            record_turn_hit(
+                turn_hits,
+                row.doc_id,
+                ThreadSearchHit {
+                    thread_id: row.thread_id,
+                    workspace_id: row.workspace_id,
+                    workspace_name: row.workspace_name,
+                    workspace_path: row.workspace_path,
+                    thread_title: row.thread_title,
+                    turn_id: Some(turn_id),
+                    kind,
+                    snippet,
+                    matched_at: started_at,
+                    thread_updated_at: row.thread_updated_at,
+                },
+            );
+        }
+        _ => {}
     }
 }

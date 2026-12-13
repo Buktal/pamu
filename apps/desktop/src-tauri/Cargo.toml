@@ -42,6 +42,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls", "system-proxy", "zip"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sys-locale = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
@@ -52,6 +53,9 @@ windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "W
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 
 [dev-dependencies]
 minisign-verify = "0.3"

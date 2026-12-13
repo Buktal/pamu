@@ -20,7 +20,6 @@ pub(super) const MAX_SINGLE_LOG_READ_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) struct WhitelistedLogFile {
     pub archive_path: String,
     pub path: PathBuf,
-    pub raw_bytes: u64,
 }
 
 /// Returns true only for Pamu-owned log filenames (`pamu.log`, `pamu_*.log`, `pamu_*.log.bak`, `crash.log`, `crash.previous.log`).
@@ -54,7 +53,6 @@ pub(super) fn list_whitelisted_log_files_newest_first(log_dir: &Path) -> Vec<Whi
             .as_ref()
             .and_then(|meta| meta.modified().ok())
             .unwrap_or(UNIX_EPOCH);
-        let raw_bytes = metadata.as_ref().map_or(0, fs::Metadata::len);
         let is_active = matches!(name.as_ref(), "pamu.log" | "crash.log");
         let archive_path = normalize_log_archive_path(&name);
         found.push((
@@ -64,7 +62,6 @@ pub(super) fn list_whitelisted_log_files_newest_first(log_dir: &Path) -> Vec<Whi
             WhitelistedLogFile {
                 archive_path,
                 path: entry.path(),
-                raw_bytes,
             },
         ));
     }

@@ -50,6 +50,7 @@ pub const MAX_UPDATE_PAYLOAD_BYTES: u64 = 512 * 1024 * 1024;
 const UPDATE_ENDPOINT_ENV_VAR: &str = "PAMU_UPDATE_ENDPOINT";
 const DISABLE_AUTO_UPDATE_ENV_VAR: &str = "PAMU_DISABLE_AUTO_UPDATE";
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(60);
+const UPDATE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Release metadata announced by a validated HTTPS update manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -498,9 +499,13 @@ impl UpdateManager {
                     format!("{base}（后台会话已安全结算，确认后将自动重启 Pamu）")
                 };
                 d.apply_install_failure(msg, id);
+                d.state.can_retry = false;
             });
             log::logger().flush();
-            // Host runtime and subscriptions are already settled; never leave a zombie UI on a dead runtime.
+            // Hide the main window so the dead WebView is never interactive after host settlement.
+            if let Some(window) = self.app.get_webview_window(MAIN_WINDOW) {
+                let _ = window.hide();
+            }
             let dialog_message = match (&state.message, &state.error_id) {
                 (Some(msg), Some(id)) => format!("{msg}\n\n错误编号：{id}"),
                 (Some(msg), None) => msg.clone(),
@@ -514,16 +519,14 @@ impl UpdateManager {
                 .title("Pamu 更新安装失败")
                 .kind(MessageDialogKind::Error)
                 .show(move |_| {
-                    host.state::<ExitCoordinator>().mark_ready_to_exit();
-                    host.restart();
+                    exit::schedule_host_transition(&host, false);
                 });
             return InstallOutcome::Failed { state };
         }
 
         #[cfg(not(target_os = "windows"))]
         {
-            self.app.state::<ExitCoordinator>().mark_ready_to_exit();
-            self.app.restart();
+            exit::schedule_host_transition(&self.app, false);
         }
         #[cfg(target_os = "windows")]
         InstallOutcome::Started {
@@ -535,19 +538,59 @@ impl UpdateManager {
         &self,
         endpoint: &Url,
     ) -> Result<Option<(DiscoveredRelease, Arc<tauri_plugin_updater::Update>)>, String> {
+        let before_exit_host = self.app.clone();
         let mut builder = self
             .app
             .updater_builder()
             .timeout(UPDATE_CHECK_TIMEOUT)
             .endpoints(vec![endpoint.clone()])
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .on_before_exit(move || {
+                log::logger().flush();
+                tauri_plugin_single_instance::destroy(&before_exit_host);
+                before_exit_host
+                    .state::<ExitCoordinator>()
+                    .mark_ready_to_exit();
+            });
         let proxy_cfg = pamu_adapter_support::http::current_outbound_proxy();
-        if proxy_cfg.mode == pamu_adapter_support::http::OutboundProxyMode::Custom
-            && let Some(raw_url) = proxy_cfg.custom_url.as_deref()
-            && let Ok(parsed_proxy) = Url::parse(raw_url)
-        {
-            builder = builder.proxy(parsed_proxy);
-        }
+        let custom_proxy = match proxy_cfg.mode {
+            pamu_adapter_support::http::OutboundProxyMode::Direct => {
+                builder = builder.no_proxy();
+                None
+            }
+            pamu_adapter_support::http::OutboundProxyMode::Custom => {
+                builder = builder.no_proxy();
+                proxy_cfg
+                    .custom_url
+                    .clone()
+                    .map(|url| (url, proxy_cfg.no_proxy.clone()))
+            }
+            pamu_adapter_support::http::OutboundProxyMode::System => None,
+        };
+        builder = builder.configure_client(move |mut client| {
+            client = client.redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 10 {
+                    attempt.error("too many redirects")
+                } else if attempt.url().scheme() != "https" {
+                    attempt.error("non-https redirect blocked")
+                } else {
+                    attempt.follow()
+                }
+            }));
+            if let Some((ref raw_url, ref no_proxy_raw)) = custom_proxy
+                && let Ok(mut proxy) = reqwest::Proxy::all(raw_url)
+            {
+                if let Some(bypass) = no_proxy_raw
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
+                    proxy = proxy.no_proxy(reqwest::NoProxy::from_string(bypass));
+                }
+                client = client.proxy(proxy);
+            }
+            client
+        });
         let updater = builder.build().map_err(|e| e.to_string())?;
         let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
             return Ok(None);
@@ -608,6 +651,9 @@ impl UpdateManager {
         let bytes = tokio::select! {
             biased;
             _ = abort.notified() => return Err((ErrCtx::Download, "更新包体积超过安全上限".into())),
+            _ = tokio::time::sleep(UPDATE_DOWNLOAD_TIMEOUT) => {
+                return Err((ErrCtx::Download, "更新包下载超时，请检查网络连接后重试".into()));
+            }
             res = download_fut => res.map_err(classify_download_or_verify_error)?,
         };
         if budget.is_exceeded() || bytes.len() as u64 > MAX_UPDATE_PAYLOAD_BYTES {

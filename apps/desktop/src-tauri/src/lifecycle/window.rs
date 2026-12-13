@@ -14,7 +14,28 @@ use tauri::{
 };
 
 use super::exit::{ExitCoordinator, WindowCloseBehavior, classify_window_close, request_exit};
-use crate::host_store::settings::{DesktopSettings, SettingsStore, ThemePreference, WindowState};
+use crate::host_store::settings::{
+    DesktopSettings, LanguagePreference, SettingsStore, ThemePreference, WindowState,
+};
+
+/// Resolves whether native host chrome (tray menu, macOS menu bar) should render in English.
+pub(crate) fn resolve_is_english(preference: LanguagePreference) -> bool {
+    resolve_is_english_with_locale(preference, sys_locale::get_locale().as_deref())
+}
+
+/// Pure locale resolver parameterized for cross-platform unit tests.
+pub(crate) fn resolve_is_english_with_locale(
+    preference: LanguagePreference,
+    system_locale: Option<&str>,
+) -> bool {
+    match preference {
+        LanguagePreference::EnUs => true,
+        LanguagePreference::ZhCn => false,
+        LanguagePreference::System => !system_locale
+            .map(|locale| locale.trim().to_ascii_lowercase().starts_with("zh"))
+            .unwrap_or(false),
+    }
+}
 
 /// Label identifying the desktop host's primary WebView window.
 pub(crate) const MAIN_WINDOW: &str = "main";
@@ -40,12 +61,23 @@ const WINDOW_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/128x12
 
 /// Logical work area rectangle of one connected display monitor.
 /// Used to verify saved window coordinates remain reachable after display changes.
+#[cfg(any(not(windows), test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MonitorRect {
     pub x: i32,
     pub y: i32,
     pub width: u32,
     pub height: u32,
+}
+
+/// Physical work area rectangle paired with its display DPI scale factor for mixed-DPI Windows placement.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PhysicalMonitorRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub scale_factor: f64,
 }
 
 /// Validated window placement applied when constructing the primary desktop window.
@@ -76,7 +108,14 @@ pub(super) fn build_main_window(
             MIN_HEIGHT.min(placement.height) as f64,
         );
     if let Some((x, y)) = placement.position {
-        builder = builder.position(x as f64, y as f64);
+        #[cfg(not(windows))]
+        {
+            builder = builder.position(x as f64, y as f64);
+        }
+        #[cfg(windows)]
+        {
+            let _ = (x, y);
+        }
     } else {
         builder = builder.center();
     }
@@ -94,6 +133,16 @@ pub(super) fn build_main_window(
         builder = builder.decorations(false).icon(WINDOW_ICON).ok()?;
     }
     let window = builder.build().ok()?;
+    #[cfg(windows)]
+    if let Some((phys_x, phys_y)) = placement.position {
+        let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            phys_x, phys_y,
+        )));
+        let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            placement.width as f64,
+            placement.height as f64,
+        )));
+    }
     if initial.ui_zoom_percent != crate::host_store::settings::DEFAULT_UI_ZOOM_PERCENT {
         let _ = window.set_zoom(f64::from(initial.ui_zoom_percent) / 100.0);
     }
@@ -243,34 +292,34 @@ fn build_macos_window_submenu(
     Submenu::with_items(app, window_label, true, &[&minimize, &close_window])
 }
 
+/// Builds the localized native macOS application menu bar.
+#[cfg(target_os = "macos")]
+fn build_macos_menu(
+    app: &AppHandle,
+    english: bool,
+) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::Menu;
+    const ACTION_QUIT: &str = "quit-app";
+
+    let labels = macos_menu_labels(english);
+    let app_menu = build_macos_app_submenu(app, &labels, ACTION_QUIT)?;
+    let edit_menu = build_macos_edit_submenu(app, labels.edit)?;
+    let view_menu = build_macos_view_submenu(app, &labels)?;
+    let window_menu = build_macos_window_submenu(app, labels.window)?;
+    Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu])
+}
+
 /// Installs the native macOS menu bar (including standard Edit shortcuts) and forwards actions to the main window.
 #[cfg(target_os = "macos")]
 pub(super) fn install_macos_menu(app: &AppHandle) {
     use pamu_agent_runtime::host_contracts::{MENU_ACTION_EVENT, MenuAction};
-    use tauri::{Emitter, menu::Menu};
     const ACTION_ABOUT: &str = MenuAction::OpenAbout.as_str();
     const ACTION_SETTINGS: &str = MenuAction::OpenSettings.as_str();
     const ACTION_TOGGLE_SIDEBAR: &str = MenuAction::ToggleSidebar.as_str();
     const ACTION_QUIT: &str = "quit-app";
 
-    let english = matches!(
-        app.state::<Arc<SettingsStore>>().current().language,
-        crate::host_store::settings::LanguagePreference::EnUs
-    );
-    let labels = macos_menu_labels(english);
-    let Ok(app_menu) = build_macos_app_submenu(app, &labels, ACTION_QUIT) else {
-        return;
-    };
-    let Ok(edit_menu) = build_macos_edit_submenu(app, labels.edit) else {
-        return;
-    };
-    let Ok(view_menu) = build_macos_view_submenu(app, &labels) else {
-        return;
-    };
-    let Ok(window_menu) = build_macos_window_submenu(app, labels.window) else {
-        return;
-    };
-    let Ok(menu) = Menu::with_items(app, &[&app_menu, &edit_menu, &view_menu, &window_menu]) else {
+    let english = resolve_is_english(app.state::<Arc<SettingsStore>>().current().language);
+    let Ok(menu) = build_macos_menu(app, english) else {
         return;
     };
     if app.set_menu(menu).is_ok() {
@@ -284,6 +333,18 @@ pub(super) fn install_macos_menu(app: &AppHandle) {
         });
     }
 }
+
+/// Replaces the native macOS menu bar labels in place after a user language preference change.
+#[cfg(target_os = "macos")]
+pub(crate) fn refresh_macos_menu_language(app: &AppHandle, english: bool) {
+    if let Ok(menu) = build_macos_menu(app, english) {
+        let _ = app.set_menu(menu);
+    }
+}
+
+/// No-op on non-macOS hosts that do not install a global top menu bar.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn refresh_macos_menu_language(_app: &AppHandle, _english: bool) {}
 
 /// Permits only same-origin Tauri bundle navigations (plus the configured Vite dev server in debug builds).
 pub(crate) fn is_allowed_webview_navigation(url: &tauri::Url, is_dev: bool) -> bool {
@@ -333,6 +394,7 @@ pub fn first_frame_theme_script(preference: ThemePreference) -> String {
 }
 
 /// Fits the full window inside a connected work area, centering when its saved display is unavailable.
+#[cfg(any(not(windows), test))]
 pub fn resolve_window_placement(
     saved: Option<WindowState>,
     monitors: &[MonitorRect],
@@ -382,7 +444,110 @@ pub fn resolve_window_placement(
     placement
 }
 
+/// Fits the full window inside a mixed-DPI physical work area on Windows without cross-monitor overlap,
+/// returning physical virtual-screen position and logical dimensions clamped to the matched monitor.
+pub fn resolve_physical_window_placement(
+    saved: Option<WindowState>,
+    monitors: &[PhysicalMonitorRect],
+) -> WindowPlacement {
+    let mut placement = match saved {
+        Some(state) => WindowPlacement {
+            width: state.width.max(MIN_WIDTH),
+            height: state.height.max(MIN_HEIGHT),
+            position: Some((state.x, state.y)),
+            maximized: state.maximized,
+        },
+        None => WindowPlacement {
+            width: DEFAULT_WIDTH,
+            height: DEFAULT_HEIGHT,
+            position: None,
+            maximized: false,
+        },
+    };
+    let saved_monitor = placement.position.and_then(|(x, y)| {
+        monitors
+            .iter()
+            .filter(|monitor| monitor.width > 0 && monitor.height > 0)
+            .find(|monitor| is_physical_titlebar_reachable(x, y, monitor))
+    });
+    let Some(monitor) = saved_monitor.or_else(|| {
+        monitors
+            .iter()
+            .find(|monitor| monitor.width > 0 && monitor.height > 0)
+    }) else {
+        placement.position = None;
+        return placement;
+    };
+    let scale = monitor.scale_factor.max(1.0);
+    let phys_width =
+        ((f64::from(placement.width) * scale).round().max(1.0) as u32).min(monitor.width);
+    let phys_height =
+        ((f64::from(placement.height) * scale).round().max(1.0) as u32).min(monitor.height);
+    placement.width = (f64::from(phys_width) / scale).round().max(1.0) as u32;
+    placement.height = (f64::from(phys_height) / scale).round().max(1.0) as u32;
+    let free_width = i32::try_from(monitor.width - phys_width).unwrap_or(i32::MAX);
+    let free_height = i32::try_from(monitor.height - phys_height).unwrap_or(i32::MAX);
+    placement.position = Some(match (saved_monitor, placement.position) {
+        (Some(_), Some((x, y))) => (
+            x.clamp(monitor.x, monitor.x.saturating_add(free_width)),
+            y.clamp(monitor.y, monitor.y.saturating_add(free_height)),
+        ),
+        _ => (
+            monitor.x.saturating_add(free_width / 2),
+            monitor.y.saturating_add(free_height / 2),
+        ),
+    });
+    placement
+}
+
+/// Converts a Tauri `Monitor` into its physical work-area rectangle plus scale factor.
+#[cfg(windows)]
+fn monitor_to_physical_rect(monitor: &tauri::Monitor) -> PhysicalMonitorRect {
+    let area = monitor.work_area();
+    PhysicalMonitorRect {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width.max(1),
+        height: area.size.height.max(1),
+        scale_factor: monitor.scale_factor().max(1.0),
+    }
+}
+
+/// Collects physical work areas for all monitors on Windows, placing the primary monitor first.
+#[cfg(windows)]
+pub fn available_physical_monitor_rects(app: &AppHandle) -> Vec<PhysicalMonitorRect> {
+    let primary = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|monitor| monitor_to_physical_rect(&monitor));
+    let available: Vec<PhysicalMonitorRect> = app
+        .available_monitors()
+        .map(|monitors| monitors.iter().map(monitor_to_physical_rect).collect())
+        .unwrap_or_default();
+    let Some(primary) = primary else {
+        return available;
+    };
+    let mut ordered = Vec::with_capacity(available.len() + 1);
+    ordered.push(primary);
+    let mut skipped_primary = false;
+    for rect in available {
+        if !skipped_primary
+            && rect.x == primary.x
+            && rect.y == primary.y
+            && rect.width == primary.width
+            && rect.height == primary.height
+        {
+            skipped_primary = true;
+            continue;
+        }
+        ordered.push(rect);
+    }
+    ordered
+}
+
 /// Converts a Tauri `Monitor` into its logical work-area rectangle.
+#[cfg(not(windows))]
 fn monitor_to_rect(monitor: &tauri::Monitor) -> MonitorRect {
     let scale = monitor.scale_factor().max(1.0);
     let area = monitor.work_area();
@@ -395,6 +560,7 @@ fn monitor_to_rect(monitor: &tauri::Monitor) -> MonitorRect {
 }
 
 /// Orders connected work areas so the primary monitor leads fallback centering without duplicates.
+#[cfg(any(not(windows), test))]
 pub(super) fn order_monitor_rects(
     primary: Option<MonitorRect>,
     available: Vec<MonitorRect>,
@@ -417,6 +583,7 @@ pub(super) fn order_monitor_rects(
 
 /// Collects logical work areas for all monitors currently reported by the host windowing layer,
 /// placing the primary monitor first so first launch and disconnected-display fallback center on it.
+#[cfg(not(windows))]
 pub fn available_monitor_rects(app: &AppHandle) -> Vec<MonitorRect> {
     let primary = app
         .primary_monitor()
@@ -486,48 +653,73 @@ pub fn attach_window_state_listener(window: &WebviewWindow) {
             let next = generation.fetch_add(1, Ordering::AcqRel) + 1;
             let current_gen = Arc::clone(&generation);
             let win = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(SAVE_DEBOUNCE).await;
+            let coordinator = handle.app_handle().state::<ExitCoordinator>();
+            let shutdown = coordinator.shutdown_token();
+            coordinator.track_background_task(async move {
+                tokio::select! {
+                    _ = shutdown.cancelled() => return,
+                    _ = tokio::time::sleep(SAVE_DEBOUNCE) => {}
+                }
                 if current_gen.load(Ordering::Acquire) != next {
                     return;
                 }
-                persist_current_window_state(&win);
+                if let Some(snapshot) = capture_window_state_snapshot(&win) {
+                    let store = win
+                        .app_handle()
+                        .state::<Arc<SettingsStore>>()
+                        .inner()
+                        .clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        persist_window_state_snapshot(&store, snapshot);
+                    })
+                    .await;
+                }
             });
         }
         _ => {}
     });
 }
 
-/// Snapshots the window's logical bounds and maximized state into `SettingsStore`.
-pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
+/// Captures the live window bounds without blocking on disk I/O.
+fn capture_window_state_snapshot(window: &WebviewWindow) -> Option<WindowState> {
     if window.is_minimized().unwrap_or(false) {
-        return;
+        return None;
     }
     let maximized = window.is_maximized().unwrap_or(false);
     let scale = window.scale_factor().unwrap_or(1.0).max(1.0);
-    let Ok(size) = window.inner_size() else {
-        return;
-    };
-    let Ok(pos) = window.outer_position() else {
-        return;
-    };
+    let size = window.inner_size().ok()?;
+    let pos = window.outer_position().ok()?;
     let width = (size.width as f64 / scale).round() as u32;
     let height = (size.height as f64 / scale).round() as u32;
     if !maximized && (width == 0 || height == 0) {
-        return;
+        return None;
     }
-    let x = (pos.x as f64 / scale).round() as i32;
-    let y = (pos.y as f64 / scale).round() as i32;
+    #[cfg(windows)]
+    let (x, y) = (pos.x, pos.y);
+    #[cfg(not(windows))]
+    let (x, y) = (
+        (pos.x as f64 / scale).round() as i32,
+        (pos.y as f64 / scale).round() as i32,
+    );
+    Some(WindowState {
+        width,
+        height,
+        x,
+        y,
+        maximized,
+    })
+}
 
-    let store = window.app_handle().state::<Arc<SettingsStore>>();
+/// Persists a captured window geometry snapshot into `SettingsStore`.
+fn persist_window_state_snapshot(store: &SettingsStore, snapshot: WindowState) {
     let _ = store.update(|settings| {
-        if maximized {
+        if snapshot.maximized {
             // Preserve the last non-maximized size and position so restoring returns cleanly.
             let previous = settings.window.unwrap_or(WindowState {
                 width: DEFAULT_WIDTH,
                 height: DEFAULT_HEIGHT,
-                x,
-                y,
+                x: snapshot.x,
+                y: snapshot.y,
                 maximized: true,
             });
             settings.window = Some(WindowState {
@@ -535,18 +727,37 @@ pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
                 ..previous
             });
         } else {
-            settings.window = Some(WindowState {
-                width,
-                height,
-                x,
-                y,
-                maximized: false,
-            });
+            settings.window = Some(snapshot);
         }
     });
 }
 
+/// Snapshots the window's bounds and maximized state into `SettingsStore` synchronously during exit.
+pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
+    if let Some(snapshot) = capture_window_state_snapshot(window) {
+        let store = window.app_handle().state::<Arc<SettingsStore>>();
+        persist_window_state_snapshot(&store, snapshot);
+    }
+}
+
+/// Checks whether a scaled draggable strip near the top-left of the saved window sits on a physical monitor.
+fn is_physical_titlebar_reachable(x: i32, y: i32, monitor: &PhysicalMonitorRect) -> bool {
+    let scale = monitor.scale_factor.max(1.0);
+    let probe_w = (f64::from(TITLEBAR_PROBE_WIDTH) * scale).round() as i64;
+    let probe_h = (f64::from(TITLEBAR_PROBE_HEIGHT) * scale).round() as i64;
+    let x = i64::from(x);
+    let y = i64::from(y);
+    let right = x + probe_w;
+    let bottom = y + probe_h;
+    let mon_x = i64::from(monitor.x);
+    let mon_y = i64::from(monitor.y);
+    let mon_right = mon_x + i64::from(monitor.width);
+    let mon_bottom = mon_y + i64::from(monitor.height);
+    x < mon_right && right > mon_x && y < mon_bottom && bottom > mon_y
+}
+
 /// Checks whether a draggable strip near the top-left of the saved window sits on any monitor.
+#[cfg(any(not(windows), test))]
 fn is_titlebar_reachable(x: i32, y: i32, monitor: &MonitorRect) -> bool {
     let x = i64::from(x);
     let y = i64::from(y);

@@ -124,11 +124,17 @@ impl AgentRuntime {
                 }
             }
         };
-        self.inner
-            .instance_probes
-            .write()
-            .expect("lock poisoned")
-            .insert(instance_key, cached_probe);
+        let mut probes = self.inner.instance_probes.write().expect("lock poisoned");
+        if !probes.contains_key(&instance_key)
+            && probes.len() >= crate::model::MAX_PROVIDER_INSTANCES
+            && let Some(oldest_key) = probes
+                .iter()
+                .min_by_key(|(_, entry)| entry.probed_at_ms)
+                .map(|(k, _)| k.clone())
+        {
+            probes.remove(&oldest_key);
+        }
+        probes.insert(instance_key, cached_probe);
         Ok(status)
     }
 

@@ -97,6 +97,9 @@ fn open_data_directory(app: &AppHandle, data_dir: &Path) -> Result<(), tauri_plu
 
 /// Shows a cold data-operation failure with its existing incident number and then exits the host.
 pub(crate) fn show_cold_data_failure(app: &AppHandle, data_dir: &Path, summary: &str, id: Uuid) {
+    if let Some(window) = app.get_webview_window(super::MAIN_WINDOW) {
+        let _ = window.hide();
+    }
     let message = diagnostics::numbered_message(
         format_args!(
             "{summary}\n\n数据操作未完成，Pamu 将退出。请检查原始文件后重新启动。\n\n用户数据目录：\n{}",
@@ -118,8 +121,7 @@ pub(crate) fn show_cold_data_failure(app: &AppHandle, data_dir: &Path, summary: 
             if open && open_data_directory(&host, &directory).is_err() {
                 diagnostics::failure(stage::STORAGE, "无法打开 Pamu 用户数据目录");
             }
-            exit::allow_immediate_exit(&host);
-            host.exit(1);
+            exit::schedule_host_transition(&host, true);
         });
 }
 

@@ -533,6 +533,15 @@ impl State {
         {
             let mut failures = inner.instance_failures.write().expect("lock poisoned");
             if let Some(detail) = &failure_detail {
+                if !failures.contains_key(&thread_record.instance_id)
+                    && failures.len() >= crate::model::MAX_PROVIDER_INSTANCES
+                    && let Some(oldest_key) = failures
+                        .iter()
+                        .min_by_key(|(_, summary)| summary.occurred_at_ms)
+                        .map(|(k, _)| k.clone())
+                {
+                    failures.remove(&oldest_key);
+                }
                 failures.insert(
                     thread_record.instance_id,
                     crate::usage::RuntimeInstanceFailureSummary {

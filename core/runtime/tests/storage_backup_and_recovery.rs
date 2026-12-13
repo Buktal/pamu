@@ -710,3 +710,32 @@ async fn concurrent_wal_reads_succeed_during_active_write_lock_and_release_frees
     fs::remove_file(&db_path).expect("db file removable after releasing pool + writer handles");
     drop(runtime);
 }
+
+/// Verifies a database whose SQLite magic header is intact but bytes 16..100 are corrupt
+/// still restores cleanly from a valid snapshot instead of failing pre-restore backup.
+#[test]
+fn restore_recovers_database_with_corrupt_header_bytes_after_magic() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let snapshot_path = dir.path().join("good-snapshot.sqlite3");
+    seed_current_database(&db_path);
+    seed_current_database(&snapshot_path);
+
+    // Corrupt bytes 16..100 while preserving the 16-byte `SQLite format 3\0` magic header.
+    let mut raw = fs::read(&db_path).unwrap();
+    for byte in &mut raw[16..100] {
+        *byte = 0xFF;
+    }
+    fs::write(&db_path, raw).unwrap();
+
+    let outcome = prepare_database_restore(&db_path, &snapshot_path)
+        .expect("prepare must succeed for valid snapshot")
+        .commit()
+        .expect("commit must tolerate corrupt current DB header bytes 16..100");
+    assert!(outcome.pre_restore_backup.is_none());
+    assert!(outcome.quarantined_original.is_some());
+    assert_eq!(
+        outcome.restored_schema_version,
+        pamu_agent_runtime::CURRENT_SCHEMA_VERSION
+    );
+}

@@ -1,16 +1,46 @@
 //! Native system tray residency for Windows and Linux.
-//! Provides show/focus and quit menu actions and tracks tray availability so `closeToTray`
-//! falls back cleanly to normal exit when the desktop environment lacks a system tray.
+//! Provides localized show/focus and quit menu actions, updates labels in place on language change,
+//! and tracks tray availability so `closeToTray` falls back cleanly when no tray host is present.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_os = "macos"))]
+use std::sync::Mutex;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
+#[cfg(not(target_os = "macos"))]
 use pamu_agent_runtime::{diagnostics, diagnostics::stage};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(not(target_os = "macos"))]
+use tauri::Manager;
+
+#[cfg(not(target_os = "macos"))]
+use crate::host_store::settings::SettingsStore;
+
+/// Localized tray menu labels for Show and Quit actions.
+#[cfg(not(target_os = "macos"))]
+fn tray_menu_labels(english: bool) -> (&'static str, &'static str) {
+    if english {
+        ("Show Pamu", "Quit Pamu")
+    } else {
+        ("显示 Pamu", "退出 Pamu")
+    }
+}
+
+/// Holds live references to localized tray menu items for in-place language updates.
+#[cfg(not(target_os = "macos"))]
+struct TrayMenuItems {
+    show: tauri::menu::MenuItem<tauri::Wry>,
+    quit: tauri::menu::MenuItem<tauri::Wry>,
+}
 
 /// Tracks whether a native system tray icon was successfully installed for this process.
 #[derive(Default)]
 pub struct TrayState {
     available: AtomicBool,
+    #[cfg(not(target_os = "macos"))]
+    menu_items: Mutex<Option<TrayMenuItems>>,
 }
 
 impl TrayState {
@@ -19,9 +49,28 @@ impl TrayState {
         self.available.load(Ordering::Acquire)
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn set_available(&self, value: bool) {
         self.available.store(value, Ordering::Release);
     }
+}
+
+/// Probes the Linux D-Bus session bus to verify a real StatusNotifierWatcher tray host is active.
+#[cfg(target_os = "linux")]
+fn linux_status_notifier_watcher_available() -> bool {
+    let Ok(conn) = zbus::blocking::Connection::session() else {
+        return false;
+    };
+    let Ok(reply) = conn.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "NameHasOwner",
+        &("org.kde.StatusNotifierWatcher",),
+    ) else {
+        return false;
+    };
+    reply.body().deserialize::<bool>().unwrap_or(false)
 }
 
 /// Installs the native system tray icon on Windows/Linux and records availability in `TrayState`.
@@ -37,9 +86,27 @@ pub(super) fn install_system_tray(app: &AppHandle) {
     const ACTION_QUIT: &str = "tray-quit";
     const TRAY_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/32x32.png");
 
-    let build = || -> tauri::Result<()> {
-        let show = MenuItem::with_id(app, ACTION_SHOW, "Show Pamu", true, None::<&str>)?;
-        let quit = MenuItem::with_id(app, ACTION_QUIT, "Quit Pamu", true, None::<&str>)?;
+    let Some(state) = app.try_state::<TrayState>() else {
+        return;
+    };
+
+    #[cfg(target_os = "linux")]
+    if !linux_status_notifier_watcher_available() {
+        state.set_available(false);
+        diagnostics::info(
+            stage::WINDOW,
+            "未检测到 StatusNotifierWatcher 托盘宿主，关闭窗口将按常规退出处理",
+        );
+        return;
+    }
+
+    let english =
+        super::window::resolve_is_english(app.state::<Arc<SettingsStore>>().current().language);
+    let (show_label, quit_label) = tray_menu_labels(english);
+
+    let build = || -> tauri::Result<TrayMenuItems> {
+        let show = MenuItem::with_id(app, ACTION_SHOW, show_label, true, None::<&str>)?;
+        let quit = MenuItem::with_id(app, ACTION_QUIT, quit_label, true, None::<&str>)?;
         let menu = Menu::with_items(app, &[&show, &quit])?;
         TrayIconBuilder::with_id(TRAY_ID)
             .icon(TRAY_ICON)
@@ -62,23 +129,40 @@ pub(super) fn install_system_tray(app: &AppHandle) {
                 }
             })
             .build(app)?;
-        Ok(())
+        Ok(TrayMenuItems { show, quit })
     };
 
-    if let Some(state) = app.try_state::<TrayState>() {
-        match build() {
-            Ok(()) => {
-                state.set_available(true);
-                diagnostics::info(stage::WINDOW, "已挂载系统托盘图标");
-            }
-            Err(_) => {
-                state.set_available(false);
-                diagnostics::info(stage::WINDOW, "系统托盘不可用，关闭窗口将按常规退出处理");
-            }
+    match build() {
+        Ok(items) => {
+            *state.menu_items.lock().expect("tray menu lock poisoned") = Some(items);
+            state.set_available(true);
+            diagnostics::info(stage::WINDOW, "已挂载系统托盘图标");
         }
+        Err(_) => {
+            state.set_available(false);
+            diagnostics::info(stage::WINDOW, "系统托盘不可用，关闭窗口将按常规退出处理");
+        }
+    }
+}
+
+/// Updates mounted tray menu labels in place after a user language preference change.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn refresh_tray_menu_language(app: &AppHandle, english: bool) {
+    let Some(state) = app.try_state::<TrayState>() else {
+        return;
+    };
+    let (show_label, quit_label) = tray_menu_labels(english);
+    let guard = state.menu_items.lock().expect("tray menu lock poisoned");
+    if let Some(items) = guard.as_ref() {
+        let _ = items.show.set_text(show_label);
+        let _ = items.quit.set_text(quit_label);
     }
 }
 
 /// macOS uses Dock residency rather than a separate tray icon.
 #[cfg(target_os = "macos")]
 pub(super) fn install_system_tray(_app: &AppHandle) {}
+
+/// No-op on macOS where native language updates target the top menu bar instead.
+#[cfg(target_os = "macos")]
+pub(crate) fn refresh_tray_menu_language(_app: &AppHandle, _english: bool) {}
