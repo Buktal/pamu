@@ -200,12 +200,13 @@ impl AgentRuntime {
             .unwrap_or_default();
         let (quota_events_tx, _) = tokio::sync::broadcast::channel(32);
         // Run a non-fatal local rollup & pruning pass on startup to enforce the 90d / 200k-row bound.
-        store.with_writer_sync(|store| {
+        let _ = store.with_writer_sync(|store| {
             let _ = store.rollup_and_prune_usage(
                 crate::support::now_epoch_millis(),
                 options.usage,
                 initial_pricing_resolver.as_ref(),
             );
+            Ok(())
         });
         let default_worktree_roots: Arc<dyn crate::workspace::ManagedWorktreeRootsProvider> =
             Arc::new(crate::workspace::StaticManagedWorktreeRoots::new(
@@ -325,8 +326,10 @@ impl AgentRuntime {
     #[cfg(test)]
     pub(crate) async fn store_write_tx_count(&self) -> usize {
         let store = self.inner.store.clone();
-        tokio::task::spawn_blocking(move || store.with_writer_sync(|s| s.write_tx_count()))
+        tokio::task::spawn_blocking(move || store.with_writer_sync(|s| Ok(s.write_tx_count())))
             .await
+            .ok()
+            .and_then(Result::ok)
             .unwrap_or(0)
     }
 

@@ -101,12 +101,7 @@ impl StoreHandle {
         R: Send + 'static,
     {
         let this = self.clone();
-        let handle = tokio::task::spawn_blocking(move || {
-            this.with_writer_sync(|store| {
-                this.ensure_open()?;
-                f(store)
-            })
-        });
+        let handle = tokio::task::spawn_blocking(move || this.with_writer_sync(f));
         await_blocking_task(handle).await
     }
 
@@ -130,9 +125,13 @@ impl StoreHandle {
         f(&writer_guard)
     }
 
-    /// Synchronously acquires the exclusive writer connection for atomic state-and-DB transitions.
-    pub fn with_writer_sync<R>(&self, f: impl FnOnce(&mut Store) -> R) -> R {
+    /// Synchronously acquires the exclusive writer connection after verifying handles have not been released.
+    pub fn with_writer_sync<R>(
+        &self,
+        f: impl FnOnce(&mut Store) -> Result<R, RuntimeError>,
+    ) -> Result<R, RuntimeError> {
         let mut guard = self.writer.lock().expect("lock poisoned");
+        self.ensure_open()?;
         f(&mut guard)
     }
 

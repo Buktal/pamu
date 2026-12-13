@@ -2140,22 +2140,25 @@ async fn store_handle_concurrent_read_succeeds_during_active_writer_and_release_
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let writer_handle = handle.clone();
     let writer_thread = std::thread::spawn(move || {
-        writer_handle.with_writer_sync(|store| {
-            let tx = store.connection.transaction().unwrap();
-            tx.execute(
-                "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?1, ?2, ?3, ?4, 200)",
-                params![
-                    Uuid::new_v4(),
-                    canonical_b.path_str,
-                    canonical_b.identity_key,
-                    "ws-b"
-                ],
-            )
+        writer_handle
+            .with_writer_sync(|store| {
+                let tx = store.connection.transaction().unwrap();
+                tx.execute(
+                    "INSERT INTO workspaces (id, path, identity_key, name, last_opened_at) VALUES (?1, ?2, ?3, ?4, 200)",
+                    params![
+                        Uuid::new_v4(),
+                        canonical_b.path_str,
+                        canonical_b.identity_key,
+                        "ws-b"
+                    ],
+                )
+                .unwrap();
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                tx.commit().unwrap();
+                Ok(())
+            })
             .unwrap();
-            entered_tx.send(()).unwrap();
-            release_rx.recv().unwrap();
-            tx.commit().unwrap();
-        });
     });
 
     entered_rx.recv().unwrap();
