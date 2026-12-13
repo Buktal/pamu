@@ -153,7 +153,7 @@ impl PricingCatalogService {
     }
 
     /// Returns whether a query-path background refresh should run (honoring cooldown and 24h TTL).
-    pub fn should_refresh_for_query(&self, _has_unknown_turns: bool, now_ms: i64) -> bool {
+    pub fn should_refresh_for_query(&self, now_ms: i64) -> bool {
         let guard = self.state.read().expect("lock poisoned");
         if let Some(until) = guard.status.cooldown_until_ms
             && now_ms < until

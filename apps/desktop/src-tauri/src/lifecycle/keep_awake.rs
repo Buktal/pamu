@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 use pamu_agent_runtime::{AgentRuntime, diagnostics, diagnostics::stage};
 use tauri::{AppHandle, Manager};
 
-use super::exit::ExitCoordinator;
+use crate::APP_IDENTIFIER;
 
-const APP_REVERSE_DOMAIN: &str = "win.buktal.pamu";
+use super::exit::ExitCoordinator;
 
 /// Grace period kept awake after active turn count transitions from non-zero back to zero.
 pub const KEEP_AWAKE_GRACE_PERIOD: Duration = Duration::from_secs(60);
@@ -61,7 +61,7 @@ impl OsSleepGuard {
                     .idle(true)
                     .reason("Pamu agent turn in progress")
                     .app_name("Pamu")
-                    .app_reverse_domain(APP_REVERSE_DOMAIN)
+                    .app_reverse_domain(APP_IDENTIFIER)
                     .create()
             })
             .await

@@ -46,7 +46,7 @@ const NONCE_BYTES: usize = 24;
 const MIN_VAULT_BYTES: usize = VAULT_HEADER.len() + NONCE_BYTES + 16;
 
 /// OS keyring service name owning the Pamu secret vault master key.
-const KEYRING_SERVICE: &str = "win.buktal.pamu";
+const KEYRING_SERVICE: &str = crate::APP_IDENTIFIER;
 
 /// OS keyring account label for the 32-byte v1 vault master key.
 const KEYRING_USER: &str = "master-key-v1";

@@ -72,22 +72,19 @@ impl AgentRuntime {
     }
 
     /// Queries the reconciled Settings Usage Stats dashboard across `usage_records` and `usage_daily_rollups`.
-    /// Triggers at most one cooldown-gated background pricing refresh when unpriced turns or stale TTL exist.
+    /// Triggers at most one cooldown- and TTL-gated background pricing refresh when stale or unsynced.
     pub async fn get_usage_dashboard(
         &self,
         query: UsageDashboardQuery,
     ) -> Result<UsageDashboardSnapshot, RuntimeError> {
         let now_ms = now_epoch_millis();
         let snapshot = self.get_usage_dashboard_at(query, now_ms).await?;
-        self.maybe_spawn_query_pricing_refresh(
-            snapshot.summary.cost.unknown_cost_turns > 0,
-            now_ms,
-        );
+        self.maybe_spawn_query_pricing_refresh(now_ms);
         Ok(snapshot)
     }
 
-    /// Spawns a single cooldown-gated background pricing sync when `pricing_auto_refresh` is enabled.
-    fn maybe_spawn_query_pricing_refresh(&self, has_unknown_turns: bool, now_ms: i64) {
+    /// Spawns a single cooldown- and TTL-gated background pricing sync when `pricing_auto_refresh` is enabled.
+    fn maybe_spawn_query_pricing_refresh(&self, now_ms: i64) {
         if !self
             .inner
             .pricing_auto_refresh
@@ -96,7 +93,7 @@ impl AgentRuntime {
             return;
         }
         let service = self.pricing_service();
-        if !service.should_refresh_for_query(has_unknown_turns, now_ms) {
+        if !service.should_refresh_for_query(now_ms) {
             return;
         }
         let weak = Arc::downgrade(&self.inner);
@@ -152,7 +149,7 @@ impl AgentRuntime {
             .read(move |store| store.query_thread_usage_summary(thread_id, pricing.as_ref()))
             .await?;
         if summary.cost.unknown_cost_turns > 0 {
-            self.maybe_spawn_query_pricing_refresh(true, now_epoch_millis());
+            self.maybe_spawn_query_pricing_refresh(now_epoch_millis());
         }
         Ok(summary)
     }

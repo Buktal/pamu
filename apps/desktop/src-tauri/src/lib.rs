@@ -11,6 +11,9 @@ mod updater;
 #[cfg(test)]
 mod tests;
 
+/// Canonical reverse-DNS bundle identifier matching `tauri.conf.json` for OS keyring and power assertions.
+pub(crate) const APP_IDENTIFIER: &str = "win.buktal.pamu";
+
 /// Builds the desktop host with native `tauri::generate_handler![]` and `MainWindow` command extractors.
 pub fn run() {
     let app = tauri::Builder::default()

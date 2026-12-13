@@ -328,7 +328,7 @@ fn utc_civil_to_epoch_ms(
 }
 
 /// Maps an English month name or 3-letter abbreviation to `1..=12`.
-fn parse_english_month(token: &str) -> Option<u64> {
+fn parse_english_month(token: &str) -> Option<i8> {
     let clean = token.trim_matches(|c: char| !c.is_ascii_alphabetic());
     match clean.to_ascii_lowercase().as_str() {
         "jan" | "january" => Some(1),
@@ -368,13 +368,8 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
         let hour: i8 = tail.get(11..13)?.parse().ok()?;
         let minute: i8 = tail.get(14..16)?.parse().ok()?;
         let second: i8 = tail.get(17..19).and_then(|s| s.parse().ok()).unwrap_or(0);
-        if (1..=12).contains(&month)
-            && (1..=31).contains(&day)
-            && (0..=23).contains(&hour)
-            && (0..=59).contains(&minute)
-            && (0..=59).contains(&second)
-        {
-            return utc_civil_to_epoch_ms(year, month, day, hour, minute, second);
+        if let Some(ms) = utc_civil_to_epoch_ms(year, month, day, hour, minute, second) {
+            return Some(ms);
         }
     }
     // Handle `<Mon> <DD>, <YYYY>[,] <H>:<MM> [AM|PM]` (e.g. `Dec 7, 2026, 3:45 PM`).
@@ -385,7 +380,7 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
     if tokens.len() < 4 {
         return None;
     }
-    let month = i8::try_from(parse_english_month(tokens[0])?).ok()?;
+    let month = parse_english_month(tokens[0])?;
     let day: i8 = tokens[1]
         .trim_end_matches(|c: char| !c.is_ascii_digit())
         .parse()
@@ -404,9 +399,6 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
         Some("pm") if hour < 12 => hour += 12,
         Some("am") if hour == 12 => hour = 0,
         _ => {}
-    }
-    if !(1..=31).contains(&day) || !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
-        return None;
     }
     utc_civil_to_epoch_ms(year, month, day, hour, minute, 0)
 }
