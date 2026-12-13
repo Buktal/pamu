@@ -9,6 +9,7 @@ import type {
   InteractionRequest,
 } from "@pamu/contracts";
 import { cva } from "class-variance-authority";
+import { cn } from "cn";
 import {
   ChevronDown,
   ChevronRight,
@@ -33,7 +34,6 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import {
   type ApprovalImpactKind,
   classifyApprovalOptionTone,

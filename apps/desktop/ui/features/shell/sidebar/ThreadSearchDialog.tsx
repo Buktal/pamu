@@ -10,6 +10,7 @@ import type {
   ThreadSearchResponse,
   WorkspaceFileEntry,
 } from "@pamu/contracts";
+import { debounce } from "es-toolkit";
 import { AlertTriangle, CornerDownLeft, Info, Search, X } from "lucide-react";
 import {
   useCallback,
@@ -56,7 +57,6 @@ import {
   getShortcutSpec,
   isImeComposing,
 } from "@/lib/shortcuts";
-import { debounce } from "@/lib/utils";
 import {
   type SettingsSection,
   useDialogStore,

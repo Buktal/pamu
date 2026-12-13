@@ -9,6 +9,7 @@ import type {
   ThreadExportFormat,
   Workspace,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   ChevronDown,
@@ -46,7 +47,6 @@ import {
   SHOW_MORE_THREADS_STEP,
   sliceVisibleWorkspaceThreads,
 } from "@/features/workspace";
-import { cn } from "@/lib/utils";
 import { SidebarThreadRow } from "./SidebarThreadRow";
 
 export interface WorkspaceSidebarGroupProps {

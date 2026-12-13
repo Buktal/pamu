@@ -9,13 +9,13 @@ import type {
   ThreadContextHandoffRecord,
   TurnItem,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { ArrowRightLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadContextHandoff } from "@/agent/client";
 import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage } from "@/i18n";
-import { cn } from "@/lib/utils";
 import type { PendingProviderSwitchDraft } from "./providerSwitchStore";
 
 export type HandoffTurnItem = Extract<TurnItem, { kind: "handoff" }>;

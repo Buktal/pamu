@@ -5,6 +5,7 @@
  */
 
 import type { AntigravityAuthMethod } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   Check,
@@ -26,7 +27,6 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { SecretField, type SecretFieldDraft } from "../config/SecretField";
 import type { AntigravityLoginPhase } from "./useAntigravityAuth";
 import type { ProviderInstanceState } from "./useProviderInstances";

@@ -1,14 +1,15 @@
 /**
  * Shared compact tooltipped copy icon button for Markdown code blocks, tables, and external image cards.
  */
+
+import { cn } from "cn";
 import { Check, Copy } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/Button";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 
 interface MarkdownCopyIconButtonProps {
   copied: boolean;

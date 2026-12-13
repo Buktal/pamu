@@ -1,6 +1,8 @@
 /**
  * Compact breadcrumb header for read-only file preview, display mode, and external path actions.
  */
+
+import { cn } from "cn";
 import {
   Check,
   ChevronRight,
@@ -22,7 +24,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 import { FileTreeToggleButton } from "../file-tree/FileTreeToggleButton";
 import type { PreviewViewMode } from "./filePreviewModel";
 

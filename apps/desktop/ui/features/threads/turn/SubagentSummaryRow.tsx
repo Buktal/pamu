@@ -5,11 +5,11 @@
  */
 
 import type { SubagentStatus, TurnItem } from "@pamu/contracts";
+import { cn } from "cn";
 import { Bot, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TranslationKey } from "@/i18n";
-import { cn } from "@/lib/utils";
 
 export type SubagentSummaryRowItem = Extract<
   TurnItem,

@@ -5,9 +5,9 @@
  */
 
 import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "cn";
 import type * as React from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { cn } from "@/lib/utils";
 
 const statusAlertVariants = cva(
   "flex flex-wrap items-start justify-between gap-2.5 rounded-lg border px-3 py-2 [&>svg]:hidden",

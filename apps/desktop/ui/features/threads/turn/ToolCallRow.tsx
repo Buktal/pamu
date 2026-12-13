@@ -4,6 +4,7 @@
  */
 
 import type { AnsiSpan, ToolKind } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   Check,
@@ -30,7 +31,6 @@ import {
 } from "@/components/ui/tooltip";
 import type { TranslationKey } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { useThreadDisclosure } from "../threadViewMemory";
 import type { SearchTargetHighlight } from "../timeline/timelineModel";
 import { AnsiOutputBox } from "./AnsiOutputBox";

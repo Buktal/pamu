@@ -11,6 +11,7 @@ import type {
   Workspace,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   Check,
@@ -45,7 +46,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toggleDisabledUserSkillList } from "@/lib/skillUtils";
-import { cn } from "@/lib/utils";
 import {
   appToast,
   useNavigationStore,

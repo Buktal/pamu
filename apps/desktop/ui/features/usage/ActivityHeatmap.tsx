@@ -2,10 +2,10 @@
  * Pure semantic-token 52-week annual activity heatmap rendered without chart library overhead.
  */
 import type { UsageHeatmapDay } from "@pamu/contracts";
+import { cn } from "cn";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { buildHeatmapGrid, type HeatmapCell } from "./format";
 
 export interface ActivityHeatmapProps {

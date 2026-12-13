@@ -4,6 +4,7 @@
  */
 import { cjk } from "@streamdown/cjk";
 import { createMathPlugin } from "@streamdown/math";
+import { cn } from "cn";
 import type { ComponentProps, ReactNode } from "react";
 import { Component, createContext, memo, useContext, useMemo } from "react";
 import remarkBreaks from "remark-breaks";
@@ -16,7 +17,6 @@ import {
   useIsCodeFenceIncomplete,
 } from "streamdown";
 import { useResolvedThemeMode } from "@/lib/theme";
-import { cn } from "@/lib/utils";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { MarkdownExternalImageCard } from "./MarkdownExternalImageCard";
 import { MarkdownExternalLink } from "./MarkdownExternalLink";

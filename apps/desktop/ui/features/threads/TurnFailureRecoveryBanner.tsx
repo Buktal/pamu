@@ -5,6 +5,7 @@
  * and Agent Marketplace recovery paths.
  */
 import type { FailureCategory, FailureDetail, Turn } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,7 +20,6 @@ import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
 import { Button } from "@/components/Button";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 const RECOVERABLE_FAILURE_CATEGORIES = new Set<FailureCategory>([
   "rate_limit",

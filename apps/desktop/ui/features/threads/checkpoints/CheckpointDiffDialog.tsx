@@ -7,6 +7,7 @@ import type {
   CheckpointDiffResult,
   CheckpointFileSummary,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { Columns2, Rows2, WrapText } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,7 +23,6 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { extractErrorMessage } from "@/i18n";
-import { cn } from "@/lib/utils";
 import { CheckpointDiffContent } from "./CheckpointDiffContent";
 import {
   classifyCheckpointDiff,

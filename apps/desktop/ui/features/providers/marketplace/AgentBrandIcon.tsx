@@ -3,9 +3,9 @@
  * with automatic fallback to a clean semantic monogram tile when the URL is absent, disallowed, or fails to load.
  */
 import type { MarketplaceOrigin, ProviderDriverKind } from "@pamu/contracts";
+import { cn } from "cn";
 import { useState } from "react";
 import { resolveAccentDotClass } from "@/features/providers";
-import { cn } from "@/lib/utils";
 import {
   buildAgentMonogram,
   isAllowedMarketplaceIconUrl,

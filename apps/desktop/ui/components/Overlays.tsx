@@ -4,6 +4,7 @@
  * so feature overlays do not duplicate surface overrides.
  */
 
+import { cn } from "cn";
 import type * as React from "react";
 import { AlertDialogContent as UiAlertDialogContent } from "@/components/ui/alert-dialog";
 import { ContextMenuContent as UiContextMenuContent } from "@/components/ui/context-menu";
@@ -21,7 +22,6 @@ import {
   DropdownMenuSubTrigger as UiDropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
 
 // Renders a modal DialogContent styled with DESIGN.md dialog radius, border, and popover surface tokens.
 export function AppDialogContent({

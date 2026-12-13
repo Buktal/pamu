@@ -12,6 +12,7 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   Check,
   Copy,
@@ -34,7 +35,6 @@ import { Spinner } from "@/components/ui/spinner";
 import type { ProviderInstanceState } from "@/features/providers";
 import { extractErrorMessage } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 
 export interface AcpAuthMethodsPanelProps {

@@ -4,6 +4,7 @@
  */
 
 import type { DesktopUpdateState } from "@pamu/contracts";
+import { cn } from "cn";
 import { ArrowDownToLine, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -12,7 +13,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 import {
   formatDownloadProgressSummary,
   resolveTargetUpdateVersion,

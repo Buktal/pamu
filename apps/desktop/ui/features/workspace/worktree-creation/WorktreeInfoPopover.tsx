@@ -8,6 +8,7 @@
  */
 
 import type { Thread } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   Check,
@@ -35,7 +36,6 @@ import {
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import {
   dispatchOpenManageWorktrees,
   formatWorktreeLabel,

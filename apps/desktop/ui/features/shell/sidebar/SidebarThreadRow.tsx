@@ -9,6 +9,7 @@ import {
   type Thread,
   type ThreadExportFormat,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   Archive,
   FileCode2,
@@ -45,7 +46,6 @@ import { SidebarWorktreeIndicator } from "@/features/workspace/worktree-creation
 import { formatRelativeTime } from "@/lib/format";
 import { providerDisplayLabel } from "@/lib/providerLabel";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import {
   resolveThreadLiveStatus,
   type ThreadLiveStatus,

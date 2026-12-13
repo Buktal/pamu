@@ -10,6 +10,7 @@ import type {
   PullRequestReviewDecision,
   PullRequestSnapshot,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   CheckCircle2,
   ChevronRight,
@@ -30,7 +31,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 import {
   hasMatchingBranchUpstream,
   isOpenPullRequest,

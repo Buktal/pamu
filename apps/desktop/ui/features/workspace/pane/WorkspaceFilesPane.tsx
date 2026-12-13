@@ -5,6 +5,7 @@
  */
 
 import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
+import { cn } from "cn";
 import { FolderOpen, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,7 +24,6 @@ import {
 } from "@/components/ui/tooltip";
 import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { cn } from "@/lib/utils";
 import { appToast, useDraftStore } from "@/state";
 import {
   getExecutionRootFilePreviewSlice,

@@ -4,9 +4,9 @@
  */
 
 import type { ProviderCapabilities, ProviderDriverKind } from "@pamu/contracts";
+import { cn } from "cn";
 import { Check, HelpCircle, Minus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
 import { buildCapabilityMatrix } from "./providerCapabilitiesModel";
 
 export interface ProviderCapabilityMatrixProps {

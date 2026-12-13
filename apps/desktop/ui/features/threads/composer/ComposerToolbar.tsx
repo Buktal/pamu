@@ -10,8 +10,8 @@ import type {
   ProviderCapabilities,
   ProviderSettings,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import type { ReactNode } from "react";
-import { cn } from "@/lib/utils";
 import { ModelPickerPopover } from "../composer-catalog/ModelPickerPopover";
 import type { ProviderInstanceSwitchControl } from "../composer-catalog/ModelPickerSections";
 import { ComposerActionMenu } from "./ComposerActionMenu";

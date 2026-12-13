@@ -5,6 +5,7 @@
  */
 
 import type { SecretFieldPatch } from "@pamu/contracts";
+import { cn } from "cn";
 import { Eye, EyeOff, Lock, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,7 +20,6 @@ import {
   InputGroupButton,
 } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
-import { cn } from "@/lib/utils";
 
 export interface SecretFieldDraft {
   hasStoredSecret: boolean;

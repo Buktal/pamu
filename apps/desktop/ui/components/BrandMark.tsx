@@ -2,7 +2,7 @@
  * Renders the geometric monochrome Pamu brand badge and ultra-subtle home canvas watermark.
  * Styled exclusively with semantic tokens so both light and dark modes stay crisp.
  */
-import { cn } from "@/lib/utils";
+import { cn } from "cn";
 
 // Compact square brand emblem placed in the top-left corner of the desktop sidebar.
 export function BrandBadge({ className }: { className?: string }) {

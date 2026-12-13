@@ -9,6 +9,7 @@ import type {
   ImportNativeSessionsResult,
   NativeSessionImportCandidate,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { AlertCircle, Download, Info, RefreshCw, Search } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -32,7 +33,6 @@ import {
   resolveAccentDotClass,
   useProviderInstances,
 } from "@/features/providers";
-import { cn } from "@/lib/utils";
 import {
   useModalScope,
   useNavigationStore,

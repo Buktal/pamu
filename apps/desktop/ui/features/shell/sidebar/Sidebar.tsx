@@ -11,6 +11,7 @@ import type {
   ThreadExportFormat,
   Workspace,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   Download,
   FolderOpen,
@@ -58,7 +59,6 @@ import {
 } from "@/features/workspace";
 import { openManagedWorktreesDialog } from "@/features/workspace/worktree-manage";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { useDialogStore, useNavigationStore, useSettingsStore } from "@/state";
 import { WorkspaceSidebarGroup } from "./WorkspaceSidebarGroup";
 

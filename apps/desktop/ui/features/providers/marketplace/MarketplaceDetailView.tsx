@@ -13,6 +13,7 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   ArrowLeft,
   ArrowUpCircle,
@@ -43,7 +44,6 @@ import {
   type ProviderInstanceState,
 } from "@/features/providers";
 import { classifyExternalUrl } from "@/lib/externalUrl";
-import { cn } from "@/lib/utils";
 import type { TerminalExecutionRootRef } from "@/state";
 import { AcpAuthMethodsPanel } from "./AcpAuthMethodsPanel";
 import { AgentBrandIcon } from "./AgentBrandIcon";

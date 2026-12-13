@@ -10,13 +10,13 @@ import type {
   CheckpointRestorePreviewFile,
   CheckpointRestoreScope,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import type * as React from "react";
 import { useTranslation } from "react-i18next";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { cn } from "@/lib/utils";
 import { CheckpointRestoreInlineDiff } from "./CheckpointRestoreInlineDiff";
 import { splitCheckpointPath } from "./checkpointModel";
 import { buildInlineDiffCacheKey } from "./checkpointRestoreDialogStore";

@@ -3,12 +3,12 @@
  * Shared across `@` workspace reference search and `/` slash commands.
  */
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { cn } from "cn";
 import { AlertCircle, FileText, Folder, Terminal } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import type { ComposerTokenTrigger } from "./tokenTriggers";
 
 export interface ComposerTokenPopoverItem {

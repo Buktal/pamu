@@ -5,6 +5,7 @@
  */
 
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { cn } from "cn";
 import { ArrowDown } from "lucide-react";
 import {
   useCallback,
@@ -17,7 +18,6 @@ import {
 import { useTranslation } from "react-i18next";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import type { ThreadForkContext } from "../fork";
 import { threadViewMemory } from "../threadViewMemory";
 import { AssistantMessageRow, UserMessageRow } from "../turn/TurnMessageRows";

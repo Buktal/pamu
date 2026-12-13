@@ -3,6 +3,7 @@
  * over CLI-owned `@/components/ui/field`, `@/components/ui/input-group`, and `@/components/ui/kbd`.
  */
 
+import { cn } from "cn";
 import type * as React from "react";
 import {
   Field,
@@ -21,7 +22,6 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Kbd, KbdGroup } from "@/components/ui/kbd";
-import { cn } from "@/lib/utils";
 
 // Renders a FieldGroup with consistent vertical spacing for forms and settings sections.
 export function FormFieldGroup({

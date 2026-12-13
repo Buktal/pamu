@@ -8,13 +8,13 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import { useNavigationStore } from "@/state";
 import { AddProviderInstanceDialog } from "./dialogs/AddProviderInstanceDialog";
 import { DeleteProviderInstanceDialog } from "./dialogs/DeleteProviderInstanceDialog";

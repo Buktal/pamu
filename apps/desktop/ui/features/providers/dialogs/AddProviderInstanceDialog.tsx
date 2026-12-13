@@ -9,6 +9,7 @@ import type {
   ProviderAccentColor,
   ProviderDriverKind,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { AlertCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,7 +31,6 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { useModalScope } from "@/state";
 import { AcpCommandArgsEditor } from "../config/AcpCommandArgsEditor";
 import {

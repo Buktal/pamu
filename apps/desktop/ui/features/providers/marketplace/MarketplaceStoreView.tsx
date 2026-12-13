@@ -8,6 +8,7 @@ import type {
   MarketplaceCatalogSnapshot,
   ProviderInstanceConfig,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   RefreshCw,
@@ -27,7 +28,6 @@ import {
 } from "@/components/FormField";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
-import { cn } from "@/lib/utils";
 import { MarketplaceCard } from "./MarketplaceCard";
 import {
   computeMarketplaceFilterCounts,

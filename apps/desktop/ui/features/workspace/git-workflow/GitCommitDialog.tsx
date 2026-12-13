@@ -10,6 +10,7 @@ import type {
   GitStatusSnapshot,
   HostPlatform,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -44,7 +45,6 @@ import {
 } from "@/components/ui/tooltip";
 import type { TranslationKey } from "@/i18n";
 import { isModEnterSubmit } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/state";
 import { GitBranchSwitcher } from "../git/GitBranchSwitcher";
 import { useWorkspaceGitStore } from "../git/workspaceGitStore";

@@ -4,13 +4,13 @@
  * `ProviderDriverFields` (edit form) and `AddProviderInstanceDialog` (create modal).
  */
 
+import { cn } from "cn";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { FormFieldDescription, FormFieldLabel } from "@/components/FormField";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 
 // Appends one blank literal argv entry to the end of the argument list.
 export function appendLiteralArg(args: readonly string[]): string[] {

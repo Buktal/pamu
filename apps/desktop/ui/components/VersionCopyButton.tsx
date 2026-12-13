@@ -2,6 +2,8 @@
  * Clickable version control with one-click clipboard copy and visual confirmation.
  * Displays `v{version}` in monospace tabular numerals, copies bare `{version}`, and avoids stage badges.
  */
+
+import { cn } from "cn";
 import { Check, Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -11,7 +13,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 
 export interface VersionCopyButtonProps {
   version: string;

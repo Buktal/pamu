@@ -6,6 +6,7 @@
 
 import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { cn } from "cn";
 import {
   AlertCircle,
   AtSign,
@@ -38,7 +39,6 @@ import {
 } from "@/components/ui/context-menu";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import {
   dispatchTreeRowClick,
   type FlattenedFileTreeRow,

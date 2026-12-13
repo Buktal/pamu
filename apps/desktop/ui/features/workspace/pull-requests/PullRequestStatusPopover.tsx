@@ -9,6 +9,7 @@ import type {
   PullRequestReviewDecision,
   PullRequestSnapshot,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   ArrowRight,
@@ -27,7 +28,6 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { cn } from "@/lib/utils";
 import { appToast, useNavigationStore } from "@/state";
 import { PullRequestChecksList } from "./PullRequestChecksList";
 import {

@@ -7,6 +7,7 @@ import type {
   CheckpointDiffResult,
   CheckpointFileSummary,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { AlertCircle, AlertTriangle, RefreshCw } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,7 +18,6 @@ import { WorkspaceFileIcon } from "@/components/file-icon";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
 import { formatByteSize } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { classifyCheckpointDiff } from "./checkpointModel";
 
 export interface CheckpointDiffContentProps {

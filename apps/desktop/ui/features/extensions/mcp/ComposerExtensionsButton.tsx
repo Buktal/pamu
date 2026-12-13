@@ -8,6 +8,7 @@ import type {
   McpServerState,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   Blocks,
   FileText,
@@ -28,7 +29,6 @@ import { Button } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
 import { useNavigationStore } from "@/state";
 import { EMPTY_EXTENSIONS_SNAPSHOT } from "../useWorkspaceExtensions";
 import {

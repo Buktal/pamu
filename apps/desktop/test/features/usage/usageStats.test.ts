@@ -482,10 +482,34 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
     expect(chartHtml).toContain("Loading trend chart");
   });
 
-  test("renders Recharts legend and canvas container in UsageTrendChart", async () => {
-    const { default: UsageTrendChart } = await import(
+  test("renders shadcn ChartContainer with honest 5-bucket series and dynamic top caps in UsageTrendChart", async () => {
+    const { default: UsageTrendChart, buildUsageTrendChartData } = await import(
       "@/features/usage/UsageTrendChart"
     );
+    const data = buildUsageTrendChartData([
+      ...makeDashboard().dailySeries,
+      {
+        date: "2026-12-08",
+        tokens: {
+          inputTokens: 50_000,
+          outputTokens: 12_000,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 62_000,
+        },
+        cost: makeCost(),
+        turns: 2,
+      },
+    ]);
+    expect(data[0]?.input).toBe(120_000);
+    expect(data[0]?.output).toBe(30_000);
+    expect(data[0]?.cacheRead).toBe(80_000);
+    expect(data[0]?.cacheWrite).toBe(10_000);
+    expect(data[0]?.reasoning).toBe(5_000);
+    expect(data[0]?.topSeriesKey).toBe("reasoning");
+    expect(data[1]?.topSeriesKey).toBe("output");
+
     const chartHtml = await renderInLocale(
       "en-US",
       createElement(UsageTrendChart, {
@@ -493,10 +517,16 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
       }),
     );
     expect(chartHtml).toContain('data-testid="usage-trend-chart-canvas"');
+    expect(chartHtml).toContain('data-slot="chart"');
+    expect(chartHtml).toContain('role="img"');
     expect(chartHtml).toContain("recharts-responsive-container");
-    expect(chartHtml).toContain("bg-info");
-    expect(chartHtml).toContain("bg-success");
-    expect(chartHtml).toContain("bg-warning");
+    expect(chartHtml).toContain("--color-input: var(--chart-1)");
+    expect(chartHtml).toContain("--color-output: var(--chart-2)");
+    expect(chartHtml).toContain("--color-cacheRead: var(--chart-3)");
+    expect(chartHtml).toContain("--color-cacheWrite: var(--chart-4)");
+    expect(chartHtml).toContain("--color-reasoning: var(--chart-5)");
+    expect(chartHtml).not.toContain("bg-info");
+    expect(chartHtml).not.toContain("var(--text-xs)");
   });
 });
 

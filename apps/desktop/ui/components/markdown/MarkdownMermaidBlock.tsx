@@ -6,7 +6,7 @@
 import { Code2, Workflow } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/Button";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import { trimTrailingSingleNewline } from "./markdownSafety";

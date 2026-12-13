@@ -4,9 +4,9 @@
  * so callers pass a plain scalar value and option list with roving keyboard navigation out of the box.
  */
 
+import { cn } from "cn";
 import type * as React from "react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { cn } from "@/lib/utils";
 
 export interface SegmentedControlOption<T extends string> {
   value: T;

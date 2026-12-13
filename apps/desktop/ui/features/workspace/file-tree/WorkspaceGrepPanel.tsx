@@ -8,6 +8,7 @@ import type {
   WorkspaceGrepMatch,
   WorkspaceGrepResponse,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { CaseSensitive, ExternalLink, Regex, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -18,7 +19,6 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { cn } from "@/lib/utils";
 
 export interface GrepFileGroup {
   relativePath: string;

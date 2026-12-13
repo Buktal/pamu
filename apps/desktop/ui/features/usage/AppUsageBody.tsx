@@ -7,6 +7,7 @@ import type {
   UsageDateRange,
   UsageSummary,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -16,7 +17,6 @@ import {
   formatSavingsUsd,
   formatUsageUsd,
 } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { ActivityHeatmap } from "./ActivityHeatmap";
 import {
   CostConfidenceBadge,

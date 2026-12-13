@@ -3,8 +3,8 @@
  * Preserves Pamu's concise `ToggleSwitchProps` interface and stops click propagation when nested inside clickable rows.
  */
 
+import { cn } from "cn";
 import { Switch } from "@/components/ui/switch";
-import { cn } from "@/lib/utils";
 
 export interface ToggleSwitchProps {
   checked: boolean;

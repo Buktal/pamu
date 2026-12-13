@@ -3,6 +3,8 @@
  * by all enabled Provider Instances (5 built-ins + multi-account + generic ACP).
  * Displays clean driver name for a single default instance, or custom displayName + semantic accent dot when multiple share a driver.
  */
+
+import { cn } from "cn";
 import { Check, ChevronDown, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -23,7 +25,6 @@ import {
   resolveAccentDotClass,
   resolveInstanceSwitcherLabel,
 } from "@/features/providers";
-import { cn } from "@/lib/utils";
 
 export interface HomeProviderSwitcherProps {
   instances: readonly ProviderInstanceState[];

@@ -5,6 +5,7 @@
  * and on failure/cancellation offers Retry, Continue in main workspace, and Discard & restore draft.
  */
 
+import { cn } from "cn";
 import {
   AlertTriangle,
   ChevronRight,
@@ -16,7 +17,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import type { PendingWorktreeCreationState } from "./worktreeCreationModel";
 
 export interface WorktreeCreationStageProps {

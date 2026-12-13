@@ -14,6 +14,7 @@ import type {
   WorkspaceReference,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   $createParagraphNode,
   $createTextNode,
@@ -44,7 +45,6 @@ import {
   useState,
 } from "react";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { stepPromptHistory } from "../submission/followupQueue";
 import { ComposerClipboardPlugin } from "./ComposerClipboardPlugin";
 import { buildInvalidReferenceIssueMap } from "./referenceMarkdown";

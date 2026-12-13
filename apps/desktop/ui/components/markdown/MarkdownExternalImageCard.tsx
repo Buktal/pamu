@@ -2,12 +2,13 @@
  * Renders Markdown images safely under strict CSP: external http(s) images become domain-labeled
  * placeholder cards with host-open and copy actions, avoiding any automatic external image fetches.
  */
+
+import { cn } from "cn";
 import { ExternalLink, Image as ImageIcon, ImageOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/Button";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import { classifyMarkdownImageSource } from "./markdownSafety";
 

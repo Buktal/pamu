@@ -9,6 +9,7 @@ import type {
   Thread,
   Turn,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   Archive,
@@ -36,7 +37,6 @@ import {
   SwitchStrip,
   type ThreadProviderSwitchBinding,
 } from "@/features/threads/provider-switch";
-import { cn } from "@/lib/utils";
 import {
   MAX_QUEUED_FOLLOWUPS,
   type QueuedFollowupItem,

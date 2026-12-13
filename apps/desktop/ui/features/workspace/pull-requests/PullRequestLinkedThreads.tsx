@@ -4,6 +4,7 @@
  * worktree branch indicator, and one-click thread navigation via `useNavigationStore`.
  */
 import type { PullRequestLinkedThread } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   Archive,
@@ -16,7 +17,6 @@ import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import { useNavigationStore } from "@/state";
 
 export interface PullRequestLinkedThreadsProps {

@@ -5,6 +5,7 @@
 
 import type { InteractionReply, InteractionRequest } from "@pamu/contracts";
 import { cva } from "class-variance-authority";
+import { cn } from "cn";
 import {
   Check,
   ChevronLeft,
@@ -21,7 +22,6 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import {
   areAllQuestionsAnswered,
   buildQuestionInteractionReply,

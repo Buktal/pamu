@@ -7,6 +7,7 @@
  */
 
 import type { CliCommandGuidance } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -23,7 +24,6 @@ import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
 import { readinessBadgeSpec } from "./providerReadiness";
 import type { ProviderInstanceState } from "./useProviderInstances";

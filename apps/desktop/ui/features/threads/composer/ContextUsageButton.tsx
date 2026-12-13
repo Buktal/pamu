@@ -6,6 +6,7 @@
  */
 
 import type { ContextUsage, ThreadUsageSummary } from "@pamu/contracts";
+import { cn } from "cn";
 import { Minimize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,7 +16,6 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import { ThreadUsagePopoverSection } from "./ThreadUsagePopoverSection";
 
 const RING_RADIUS = 6;

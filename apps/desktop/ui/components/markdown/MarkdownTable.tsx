@@ -2,11 +2,12 @@
  * GFM table card with narrow-viewport horizontal scroll, dynamic left/right edge shadows,
  * and one-click Copy Markdown action.
  */
+
+import { cn } from "cn";
 import type { ComponentProps } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import {
   buildMarkdownTableText,

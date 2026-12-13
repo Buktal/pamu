@@ -14,6 +14,7 @@ import type {
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
 import {
   AlertTriangle,
   Check,
@@ -56,7 +57,6 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
 import {
   useNavigationStore,
   useSettingsStore,

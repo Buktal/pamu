@@ -4,6 +4,7 @@
  * `ProviderEnvVarsEditor`, dirty-state indicator, and Save/Reset controls.
  */
 
+import { cn } from "cn";
 import { FolderSearch, Plus, RotateCcw, Save, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,7 +18,6 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/state";
 import type { ProviderInstanceState } from "../status/useProviderInstances";
 import {

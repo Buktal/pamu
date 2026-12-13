@@ -32,7 +32,8 @@
     "@xterm/xterm": "^6.0.0",
     "@xyflow/react": "^13.0.2",
     "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
+    "cn": "^0.5.2",
+    "es-toolkit": "^1.53.2",
     "i18next": "^27.2.1",
     "katex": "0.16.27",
     "lexical": "^0.53.0",
@@ -47,7 +48,6 @@
     "remark-breaks": "^4.0.0",
     "shiki": "^4.6.0",
     "streamdown": "^2.8.0",
-    "tailwind-merge": "^3.7.2",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

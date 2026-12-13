@@ -5,12 +5,12 @@
  */
 
 import type { ExecutionPlan } from "@pamu/contracts";
+import { cn } from "cn";
 import { ArrowRight, CheckCircle2, Circle, ListTodo } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
 
 export interface ExecutionPlanSummary {
   completedCount: number;

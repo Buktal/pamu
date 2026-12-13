@@ -4,6 +4,7 @@
  */
 
 import type { ModelInfo } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   Check,
@@ -28,7 +29,6 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 
 export interface ProviderInstanceSwitchOption {
   instanceId: string;

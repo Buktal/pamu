@@ -4,6 +4,7 @@
  * honest local vs latest version status, conflict indicator, and independent per-card action button.
  */
 import type { MarketplaceAgentEntry } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   ArrowUpCircle,
   Check,
@@ -15,7 +16,6 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import { PROVIDER_DRIVER_CATALOG } from "@/features/providers";
-import { cn } from "@/lib/utils";
 import { AgentBrandIcon } from "./AgentBrandIcon";
 import {
   type MarketplaceCardPrimaryAction,

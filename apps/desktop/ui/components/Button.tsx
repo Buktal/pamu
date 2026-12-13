@@ -5,9 +5,9 @@
  */
 
 import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "cn";
 import type * as React from "react";
 import { Button as UiButton } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 
 export const appButtonVariants = cva("", {
   variants: {

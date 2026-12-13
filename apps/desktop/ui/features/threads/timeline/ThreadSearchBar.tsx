@@ -2,6 +2,8 @@
  * Compact floating in-thread search bar triggered via Mod+F.
  * Supports CJK IME composition, match counting across virtualized rows, and wrap-around Enter/Shift+Enter navigation.
  */
+
+import { cn } from "cn";
 import { ChevronDown, ChevronUp, History, Search, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,7 +11,6 @@ import { Button } from "@/components/Button";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 
 interface ThreadSearchBarProps {
   query: string;

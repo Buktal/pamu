@@ -4,6 +4,7 @@
  * across panes, dialogs, and empty conversation/workspace views using DESIGN.md native type scale.
  */
 
+import { cn } from "cn";
 import type * as React from "react";
 import {
   Empty,
@@ -13,7 +14,6 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { cn } from "@/lib/utils";
 
 export interface EmptyStateProps
   extends Omit<React.ComponentProps<"div">, "title"> {

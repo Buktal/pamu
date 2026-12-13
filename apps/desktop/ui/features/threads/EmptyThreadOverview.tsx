@@ -3,6 +3,7 @@
  */
 
 import type { Thread } from "@pamu/contracts";
+import { cn } from "cn";
 import { FolderGit2, FolderOpen, Link2, Terminal } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,7 +11,6 @@ import {
   normalizeWorktreePath,
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
-import { cn } from "@/lib/utils";
 
 interface EmptyThreadOverviewProps {
   thread: Thread;

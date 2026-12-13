@@ -13,6 +13,7 @@ import type {
   CheckpointRestorePreviewFile,
   CheckpointRestoreScope,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { AlertCircle, AlertTriangle, RefreshCw, Undo2 } from "lucide-react";
 import { useEffect, useId, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,7 +29,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { cn } from "@/lib/utils";
 import { useModalScope } from "@/state";
 import {
   RestoreFileGroupSection,

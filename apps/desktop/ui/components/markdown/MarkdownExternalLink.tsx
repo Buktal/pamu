@@ -2,6 +2,8 @@
  * Renders allowlisted Markdown links as controlled external triggers (host browser opener + copy link)
  * and downgrades non-allowlisted protocols to inert plain text.
  */
+
+import { cn } from "cn";
 import { Check, Copy } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,7 +14,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { classifyExternalUrl } from "./markdownSafety";
 
 interface MarkdownExternalLinkProps {

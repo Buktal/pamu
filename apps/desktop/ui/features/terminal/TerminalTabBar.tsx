@@ -4,6 +4,7 @@
  */
 
 import type { TerminalSessionInfo } from "@pamu/contracts";
+import { cn } from "cn";
 import { ChevronDown, Eraser, Plus, RotateCw, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -15,7 +16,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 import {
   formatSessionStatusLabel,
   getTerminalStatusTokens,

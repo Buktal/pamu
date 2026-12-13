@@ -3,10 +3,10 @@
  * as styled `<span>` elements with bottom-following while streaming and upward-scroll freeze.
  */
 import type { AnsiSpan } from "@pamu/contracts";
+import { cn } from "cn";
 import { AlertTriangle } from "lucide-react";
 import { type CSSProperties, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/utils";
 import {
   computeNextAnchorOnScroll,
   type ScrollMetrics,

@@ -6,6 +6,7 @@
  * Uses `evaluateCommitSubmitGuard` and `GitCommitPreconditionAlerts` as the single commit guard.
  */
 import type { GitStatusSnapshot, HostPlatform } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -35,7 +36,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import type { TranslationKey } from "@/i18n";
 import { isModEnterSubmit } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/state";
 import { getGitChangeBadgeMeta, splitChangePath } from "../git/gitModel";
 import { useWorkspaceGitStore } from "../git/workspaceGitStore";

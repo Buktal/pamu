@@ -8,6 +8,7 @@ import type {
   TurnAttachmentMeta,
   WorkspaceReference,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { Ban, Check, Copy, FileText, Folder, Pencil } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +25,6 @@ import {
 } from "@/features/threads/checkpoints";
 import { TurnAttachmentsList } from "@/features/threads/composer";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { ForkDestinationMenu, type ThreadForkContext } from "../fork";
 import { extractAssistantTurnMarkdown } from "../submission/followupQueue";
 import { interruptedReasonKey } from "../submission/recoveryModel";

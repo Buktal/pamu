@@ -4,11 +4,11 @@
  * handoff strategy, carry-context toggle, active-subagent warning, and zero-cost Undo action.
  */
 
+import { cn } from "cn";
 import { ArrowRight, RotateCcw, Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import type { PendingProviderSwitchDraft } from "./providerSwitchStore";
 
 export interface SwitchStripProps {

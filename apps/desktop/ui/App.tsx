@@ -6,6 +6,7 @@
  */
 import "./App.css";
 import type { Thread, Workspace } from "@pamu/contracts";
+import { cn } from "cn";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppToaster } from "@/components/AppToaster";
@@ -45,7 +46,6 @@ import {
   type ExecutionRootContext,
   truncatePathMiddle,
 } from "@/lib/executionRoot";
-import { cn } from "@/lib/utils";
 
 // Builds title-bar thread chrome props when an active thread stage is visible.
 function buildTitleBarThreadChrome(params: {

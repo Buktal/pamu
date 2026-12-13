@@ -9,6 +9,7 @@ import type {
   GitDiffResult,
   GitDiffScope,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -31,7 +32,6 @@ import {
   type GitDiffViewStyle,
   splitChangePath,
 } from "@/features/workspace/git";
-import { cn } from "@/lib/utils";
 import { GitDiffViewerHeader } from "./GitDiffViewerHeader";
 
 export interface GitDiffViewerPaneProps {

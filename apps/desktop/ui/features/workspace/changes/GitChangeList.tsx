@@ -7,6 +7,7 @@
 
 import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { cn } from "cn";
 import { Copy, FolderOpen, FolderTree, Minus, Plus, Undo2 } from "lucide-react";
 import { useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,7 +34,6 @@ import {
   splitChangePath,
 } from "@/features/workspace/git";
 import type { TranslationKey } from "@/i18n";
-import { cn } from "@/lib/utils";
 
 const SECTION_ROW_HEIGHT = 26;
 const ENTRY_ROW_HEIGHT = 34;

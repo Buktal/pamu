@@ -3,6 +3,8 @@
  * Hosts thread title and workspace context when viewing a thread, drag region, utility triggers,
  * side-pane toggle, and Win/Linux window buttons (when the main sheet is the rightmost sheet).
  */
+
+import { cn } from "cn";
 import {
   FolderGit2,
   FolderOpen,
@@ -30,7 +32,6 @@ import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
 import { TitleBarWorkspaceBadge } from "@/features/workspace/worktree-creation";
 import { normalizeWorktreePath } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { useLayoutStore, useNavigationStore, useSettingsStore } from "@/state";
 
 const TOGGLE_SIDEBAR_SPEC = getShortcutSpec("toggle-sidebar");

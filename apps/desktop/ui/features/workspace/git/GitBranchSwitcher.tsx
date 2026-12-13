@@ -2,6 +2,8 @@
  * Searchable local branch switcher popover trigger mounted in `TitleBar` and `HomeHeaderControls`.
  * Automatically hides when the active workspace is not an available Git repository or when `git` is unavailable.
  */
+
+import { cn } from "cn";
 import { ChevronDown, GitBranch } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,7 +15,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 import {
   countUniqueChangedFiles,
   isGitWorkflowAvailable,

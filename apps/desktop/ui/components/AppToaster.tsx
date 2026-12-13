@@ -3,11 +3,11 @@
  * Flushes buffered startup notifications on mount and renders non-layout-shifting semantic toasts.
  */
 import { Toast } from "@base-ui/react/toast";
+import { cn } from "cn";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { extractErrorMessage } from "@/i18n";
-import { cn } from "@/lib/utils";
 import {
   type AppToastData,
   appToastManager,

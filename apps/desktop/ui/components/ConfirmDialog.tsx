@@ -5,6 +5,7 @@
  */
 
 import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "cn";
 import { AlertTriangle, Info, ShieldAlert, X } from "lucide-react";
 import type * as React from "react";
 import {
@@ -13,7 +14,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import { Button } from "./Button";
 import { AppAlertDialogContent } from "./Overlays";
 

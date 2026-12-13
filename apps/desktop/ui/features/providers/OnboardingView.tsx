@@ -3,13 +3,14 @@
  * Scans all 5 built-in providers (Claude Code, Codex, Antigravity, OpenCode, Pi),
  * supports one-click in-app installation or Settings configuration, and unlocks the workbench once any is ready.
  */
+
+import { cn } from "cn";
 import { ArrowRight, Globe, Settings } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BrandWatermark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import { useNavigationStore, useSettingsStore } from "@/state";
 import { resolveAccentDotClass } from "./providerDrivers";
 import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";

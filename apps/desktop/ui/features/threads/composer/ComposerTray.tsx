@@ -10,6 +10,7 @@ import type {
   ProviderCapabilities,
   ProviderSettings,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { X } from "lucide-react";
 import {
   type ReactNode,
@@ -20,7 +21,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { TranslationKey } from "@/i18n";
-import { cn } from "@/lib/utils";
 import { useDraftStore } from "@/state";
 import {
   AttachmentStrip,

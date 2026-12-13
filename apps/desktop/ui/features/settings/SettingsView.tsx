@@ -12,6 +12,7 @@ import {
   type ThemePreference,
   type Thread,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   Check,
   ChevronDown,
@@ -49,7 +50,6 @@ import { Input } from "@/components/ui/input";
 import { DataStorageSection } from "@/features/settings/storage";
 import type { TranslationKey } from "@/i18n";
 import { APP_SHORTCUTS, formatShortcutKeys } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import {
   type SettingsSection,
   useDialogStore,

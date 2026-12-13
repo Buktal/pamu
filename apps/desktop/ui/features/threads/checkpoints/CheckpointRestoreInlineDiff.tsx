@@ -8,9 +8,9 @@ import type {
   CheckpointDiffResult,
   CheckpointRestorePreviewFile,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { cn } from "@/lib/utils";
 import { CheckpointDiffContent } from "./CheckpointDiffContent";
 import { splitCheckpointPath } from "./checkpointModel";
 

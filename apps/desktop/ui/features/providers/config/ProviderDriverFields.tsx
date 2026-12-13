@@ -6,6 +6,7 @@
  */
 
 import type { ProviderDriverKind } from "@pamu/contracts";
+import { cn } from "cn";
 import { FolderOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -17,7 +18,6 @@ import {
   FormFieldLabel,
 } from "@/components/FormField";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import { AcpCommandArgsEditor } from "./AcpCommandArgsEditor";
 import {
   type DriverFieldDescriptor,

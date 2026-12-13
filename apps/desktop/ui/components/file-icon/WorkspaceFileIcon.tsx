@@ -4,9 +4,9 @@
  */
 
 import type { WorkspaceReferenceKind } from "@pamu/contracts";
+import { cn } from "cn";
 import { File, Folder, FolderOpen } from "lucide-react";
 import { useResolvedThemeMode } from "@/lib/theme";
-import { cn } from "@/lib/utils";
 import { useMaterialFileIconUrl } from "./materialFileIcons";
 
 export interface WorkspaceFileIconProps {

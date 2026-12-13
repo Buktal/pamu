@@ -5,9 +5,9 @@
  */
 
 import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "cn";
 import type * as React from "react";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
 
 const statusBadgeVariants = cva(
   "h-auto rounded-md border px-1.5 py-0.5 text-xs font-medium leading-none",

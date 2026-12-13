@@ -6,6 +6,7 @@
 
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import type { WorkspaceFileEntry } from "@pamu/contracts";
+import { debounce } from "es-toolkit";
 import {
   $createTextNode,
   $getSelection,
@@ -17,7 +18,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { searchWorkspaceFiles } from "@/agent/client";
 import { extractErrorMessage } from "@/i18n";
-import { debounce } from "@/lib/utils";
 import {
   ComposerTokenPopover,
   type ComposerTokenPopoverItem,

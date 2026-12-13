@@ -1,10 +1,10 @@
 /** Shared rendering for every task category in the native exit barrier. */
 import type { RuntimeExitSummary } from "@pamu/contracts";
+import { cn } from "cn";
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Separator } from "@/components/ui/separator";
-import { cn } from "@/lib/utils";
 import { buildWorkSections, type WorkRow } from "./workRows";
 
 // Renders one consistently styled task row with its localized status.

@@ -8,6 +8,7 @@ import {
   GIT_PUSH_PREVIEW_MAX_COMMITS,
   type GitPushPreview,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -33,7 +34,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
 import {
   formatPushFailureDetails,
   type GitPushFailureState,

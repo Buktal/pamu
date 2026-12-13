@@ -4,6 +4,7 @@
  */
 
 import type { GitDiffScope, PullRequestSnapshot } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   Archive,
@@ -39,7 +40,6 @@ import {
 } from "@/components/ui/tooltip";
 import { hasMatchingBranchUpstream } from "@/features/workspace/git";
 import { PullRequestStatusPopover } from "@/features/workspace/pull-requests";
-import { cn } from "@/lib/utils";
 
 export interface WorkspaceChangesToolbarProps {
   activeSource: GitDiffScope;

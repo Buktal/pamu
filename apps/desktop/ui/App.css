@@ -84,6 +84,13 @@
   --destructive-surface: #fef2f2;
   --destructive-surface-foreground: #b42020;
 
+  /* Semantic chart series tokens (Light) */
+  --chart-1: #2563eb;
+  --chart-2: #059669;
+  --chart-3: #d97706;
+  --chart-4: #7c3aed;
+  --chart-5: #0891b2;
+
   /* Curated semantic provider instance accent presets (Light) */
   --provider-accent-blue: #2563eb;
   --provider-accent-emerald: #059669;
@@ -203,6 +210,13 @@
   --destructive-surface: rgb(239 68 68 / 16%);
   --destructive-surface-foreground: #fca5a5;
 
+  /* Semantic chart series tokens (Dark) */
+  --chart-1: #60a5fa;
+  --chart-2: #34d399;
+  --chart-3: #fbbf24;
+  --chart-4: #a78bfa;
+  --chart-5: #22d3ee;
+
   /* Curated semantic provider instance accent presets (Dark) */
   --provider-accent-blue: #60a5fa;
   --provider-accent-emerald: #34d399;
@@ -298,6 +312,11 @@
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
   --color-warning-surface-foreground: var(--warning-surface-foreground);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
   --color-provider-accent-blue: var(--provider-accent-blue);
   --color-provider-accent-emerald: var(--provider-accent-emerald);
   --color-provider-accent-amber: var(--provider-accent-amber);
@@ -341,7 +360,9 @@
     "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas,
     monospace;
   --font-serif: "Source Serif 4 Variable", Georgia, serif;
+}
 
+@theme static {
   --text-xs: calc(var(--ui-font-size) - 3px);
   --text-xs--line-height: calc(var(--ui-font-size) + 2px);
   --text-sm: calc(var(--ui-font-size) - 1px);

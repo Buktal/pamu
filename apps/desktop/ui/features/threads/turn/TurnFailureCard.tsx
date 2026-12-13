@@ -5,6 +5,7 @@
  */
 
 import type { FailureCategory, FailureDetail } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -28,7 +29,6 @@ import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import type { TranslationKey } from "@/i18n";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { openBugReport, useModalScope } from "@/state";
 import type { SearchTargetHighlight } from "../timeline/timelineModel";
 import { formatFailureDiagnosticsText } from "./turnFailureModel";

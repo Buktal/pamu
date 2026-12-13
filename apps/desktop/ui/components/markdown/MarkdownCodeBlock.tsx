@@ -3,17 +3,18 @@
  * seamless Shiki 4 dual-theme highlighting on completion without clearing active text selection,
  * line-wrap toggle, and single-trailing-newline-trimmed clipboard copy.
  */
+
+import { cn } from "cn";
 import { WrapText } from "lucide-react";
 import { Fragment, type RefObject, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/Button";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import { trimTrailingSingleNewline } from "./markdownSafety";
 import {

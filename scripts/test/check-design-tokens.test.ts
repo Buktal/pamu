@@ -49,7 +49,7 @@ describe("check-design-tokens.mjs", () => {
       "apps/desktop/ui/features/BadView.tsx",
       [
         "export function BadView() {",
-        '  return <div className="text-2xl text-ui-sm text-[13px] bg-red-500 bg-white/10" style={{ color: "#ff00ff" }} />;',
+        '  return <div className="text-2xl text-2xl/tight text-ui-sm text-[13px] text-[15px]/6 bg-red-500 fill-blue-500 stroke-slate-400 from-zinc-900 bg-white/10 shadow-black/20" style={{ color: "#ff00ff" }} />;',
         "}",
       ].join("\n"),
     );
@@ -64,10 +64,16 @@ describe("check-design-tokens.mjs", () => {
     expect(result.stats.scannedFiles).toBe(3);
     expect(result.violations).toEqual([
       "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-2xl",
+      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-2xl/tight",
       "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-ui-sm",
       "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-[13px]",
+      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-[15px]/6",
       "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] bg-red-500",
+      "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] fill-blue-500",
+      "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] stroke-slate-400",
+      "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] from-zinc-900",
       "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] bg-white/10",
+      "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] shadow-black/20",
       "apps/desktop/ui/features/BadView.tsx:2 [no-raw-color] #ff00ff",
       "apps/desktop/ui/features/extra.css:2 [single-token-source] --custom-token",
     ]);

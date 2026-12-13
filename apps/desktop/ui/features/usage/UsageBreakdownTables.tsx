@@ -9,6 +9,7 @@ import type {
   UsageThreadBreakdown,
 } from "@pamu/contracts";
 import { USAGE_THREAD_RANKING_LIMIT } from "@pamu/contracts";
+import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import {
   confidenceBadgeClass,
@@ -16,7 +17,6 @@ import {
   formatPercent,
   formatUsageUsd,
 } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 // Renders a compact semantic confidence pill (`Known` / `Estimated` / `Unknown`).
 export function CostConfidenceBadge({

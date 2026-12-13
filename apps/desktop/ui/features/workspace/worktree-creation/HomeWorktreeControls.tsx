@@ -10,6 +10,7 @@ import type {
   ManagedWorktreeInfo,
   WorktreeStartRefsResult,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { Check, ChevronDown, FolderGit2, GitBranch, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -19,7 +20,6 @@ import { AppPopoverContent } from "@/components/Overlays";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
-import { cn } from "@/lib/utils";
 import { formatWorktreeLabel } from "../worktreeShared";
 import {
   filterReusableWorktrees,

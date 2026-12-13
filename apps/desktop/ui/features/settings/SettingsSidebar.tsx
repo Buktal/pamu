@@ -2,6 +2,8 @@
  * Renders the settings navigation sidebar that replaces the workspace rail in Settings mode.
  * Provides a back-to-workspace pill, live settings search input, and grouped category links.
  */
+
+import { cn } from "cn";
 import {
   Archive,
   ArrowLeft,
@@ -28,7 +30,6 @@ import {
   InputGroupButton,
 } from "@/components/FormField";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
-import { cn } from "@/lib/utils";
 import {
   type SettingsSection,
   useNavigationStore,

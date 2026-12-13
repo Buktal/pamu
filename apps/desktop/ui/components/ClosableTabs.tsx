@@ -4,10 +4,10 @@
  * DESIGN.md `bg-selected` / `bg-surface-hover` tab-chip styling across terminal and file tab bars.
  */
 
+import { cn } from "cn";
 import { X } from "lucide-react";
 import type * as React from "react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
 import { Button } from "./Button";
 
 export interface ClosableTabsProps {

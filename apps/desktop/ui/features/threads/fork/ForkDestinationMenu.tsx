@@ -5,6 +5,7 @@
  */
 
 import type { ForkThreadTarget } from "@pamu/contracts";
+import { cn } from "cn";
 import { FolderGit2, FolderOpen, GitFork } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,7 +24,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 import type { ForkAvailability } from "./forkModel";
 
 export interface ForkDestinationMenuProps {

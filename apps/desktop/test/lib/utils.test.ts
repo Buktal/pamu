@@ -2,14 +2,14 @@
  * Guards shared renderer utilities: cn(), extractErrorMessage(), and bounded LRU Map/Record eviction.
  */
 import { describe, expect, test } from "bun:test";
+import { cn } from "cn";
 import { CommandFailure } from "@/agent/errors";
 import i18n, { extractErrorMessage } from "@/i18n";
 import {
-  cn,
-  debounce,
   MAX_CACHED_THREADS,
   setBoundedMapEntry,
   upsertLruRecord,
+  cn as utilsCn,
 } from "@/lib/utils";
 
 describe("cn", () => {
@@ -27,6 +27,7 @@ describe("cn", () => {
       "text-muted-foreground text-sm",
     );
     expect(cn("text-sm", "text-xl")).toBe("text-xl");
+    expect(utilsCn).toBe(cn);
   });
 });
 
@@ -84,24 +85,5 @@ describe("extractErrorMessage and bounded LRU helpers", () => {
     expect(record["t-1"]).toBe("err-1");
     expect(record["t-2"]).toBeUndefined();
     expect(record[`t-${MAX_CACHED_THREADS + 1}`]).toBe("err-overflow");
-  });
-});
-
-describe("debounce", () => {
-  test("coalesces rapid invocations and supports cancel()", async () => {
-    const seen: string[] = [];
-    const fn = debounce((value: string) => {
-      seen.push(value);
-    }, 25);
-
-    fn("first");
-    fn("second");
-    await new Promise((resolve) => setTimeout(resolve, 45));
-    expect(seen).toEqual(["second"]);
-
-    fn("cancelled");
-    fn.cancel();
-    await new Promise((resolve) => setTimeout(resolve, 45));
-    expect(seen).toEqual(["second"]);
   });
 });

@@ -11,9 +11,9 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const DISALLOWED_TEXT_SIZE =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*text-(?:[2-9]xl|\[[^\]]+\]|ui-[a-z-]+)(?=[\s"'`]|$)/g;
+  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*text-(?:[2-9]xl|\[[^\]]+\]|ui-[a-z-]+)(?:\/[^\s"'`]+)?(?=[\s"'`]|$)/g;
 const RAW_PALETTE_CLASS =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*(?:bg|text|border|ring)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+|white|black)(?:\/\d+)?(?=[\s"'`]|$)/g;
+  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*(?:bg|text|border(?:-[tblrxyse])?|ring(?:-offset)?|outline|divide|fill|stroke|from|via|to|shadow|accent|caret|decoration)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+|white|black)(?:\/\d+)?(?=[\s"'`]|$)/g;
 const RAW_COLOR_LITERAL =
   /#[0-9a-fA-F]{3,8}\b|\b(?:oklch|rgb|rgba|hsl|hsla)\(/g;
 const CSS_TOKEN_DECL = /^\s*(--[a-z0-9-]+)\s*:/gm;

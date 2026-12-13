@@ -8,6 +8,7 @@ import type {
   ThreadSearchMatchKind,
   WorkspaceFileEntry,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   FileText,
   Folder,
@@ -22,7 +23,6 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatRelativeTime } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import type {
   CommandPaletteEntry,
   GroupedCommandPaletteEntries,

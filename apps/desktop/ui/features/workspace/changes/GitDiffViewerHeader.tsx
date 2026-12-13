@@ -5,6 +5,7 @@
  */
 
 import type { GitChangeEntry, GitDiffScope } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   Columns2,
   ExternalLink,
@@ -29,7 +30,6 @@ import {
   getGitChangeBadgeMeta,
   splitChangePath,
 } from "@/features/workspace/git";
-import { cn } from "@/lib/utils";
 
 export interface GitDiffViewerHeaderProps {
   entry: GitChangeEntry;

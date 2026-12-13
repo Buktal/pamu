@@ -3,6 +3,8 @@
  * Filters local branches live (case-insensitive), keeps current branch first, displays detached HEAD
  * orientation and dirty file counts, and provides a footer action to create a new branch.
  */
+
+import { cn } from "cn";
 import {
   ArrowLeft,
   Check,
@@ -28,7 +30,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 import {
   countUniqueChangedFiles,
   filterAndSortLocalBranches,

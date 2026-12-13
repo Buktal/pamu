@@ -9,6 +9,7 @@ import type {
   ManagedWorktreeInfo,
   ManagedWorktreeThreadRef,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   Check,
   ChevronDown,
@@ -37,7 +38,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { cn } from "@/lib/utils";
 import type { WorktreeRowError } from "./managedWorktreesDialogStore";
 import {
   formatManagedWorktreeLabel,

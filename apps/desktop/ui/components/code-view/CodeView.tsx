@@ -14,9 +14,9 @@ import {
   CodeView as PierreCodeView,
   useWorkerPool,
 } from "@pierre/diffs/react";
+import { cn } from "cn";
 import { Component, type ReactNode, type Ref, useMemo } from "react";
 import { useResolvedThemeMode } from "@/lib/theme";
-import { cn } from "@/lib/utils";
 import {
   buildDiffCodeViewItem,
   buildFileCodeViewItem,

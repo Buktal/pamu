@@ -3,6 +3,7 @@
  * Composer context-usage popover.
  */
 import type { CostConfidence, ThreadUsageSummary } from "@pamu/contracts";
+import { cn } from "cn";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -11,7 +12,6 @@ import {
   formatPercent,
   formatUsageUsd,
 } from "@/lib/format";
-import { cn } from "@/lib/utils";
 
 // Renders the compact three-state cost confidence badge inside the thread usage popover.
 function PopoverCostConfidenceBadge({

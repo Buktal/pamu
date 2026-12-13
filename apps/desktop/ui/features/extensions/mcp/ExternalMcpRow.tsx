@@ -9,6 +9,7 @@ import type {
   McpServerState,
   McpServerStatus,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   Copy,
   Pencil,
@@ -20,7 +21,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
-import { cn } from "@/lib/utils";
 import { McpFailureDiagnosticPopover } from "./McpFailureDiagnosticPopover";
 
 export interface ExternalMcpRowProps {

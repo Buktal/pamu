@@ -5,6 +5,7 @@
  */
 
 import { MAX_TERMINAL_SHELL_CHARS } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   Check,
@@ -26,7 +27,6 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { useSettingsStore } from "@/state";
 import {
   createTerminalShellSettingController,

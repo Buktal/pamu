@@ -5,6 +5,7 @@
  */
 
 import type { PermissionMode } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   ChevronDown,
   Eye,
@@ -25,7 +26,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useShortcut } from "@/lib/shortcuts";
-import { cn } from "@/lib/utils";
 import { FullAccessConfirmDialog } from "./FullAccessConfirmDialog";
 import {
   getNextPermissionMode,

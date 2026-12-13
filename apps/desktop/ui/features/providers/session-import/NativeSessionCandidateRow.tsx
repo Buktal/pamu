@@ -5,6 +5,7 @@
  */
 
 import type { NativeSessionImportCandidate } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -20,7 +21,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { truncatePathMiddle } from "@/lib/executionRoot";
 import { formatRelativeTime } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import {
   formatShortNativeSessionId,
   getCandidateExternalLockPid,

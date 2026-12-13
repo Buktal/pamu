@@ -10,13 +10,13 @@ import type {
   ProviderInstanceConfig,
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { Star, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import { ProviderConfigForm } from "./config/ProviderConfigForm";
 import { useProviderInstanceForm } from "./config/useProviderInstanceForm";
 import {

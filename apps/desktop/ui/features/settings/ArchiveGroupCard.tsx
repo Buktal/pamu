@@ -4,6 +4,7 @@
  */
 
 import type { ArchivedThreadSort, Thread } from "@pamu/contracts";
+import { cn } from "cn";
 import {
   ChevronRight,
   Folder,
@@ -31,7 +32,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { providerDisplayLabel } from "@/lib/providerLabel";
-import { cn } from "@/lib/utils";
 import {
   type ArchiveWorkspaceGroup,
   formatArchiveTimestamp,

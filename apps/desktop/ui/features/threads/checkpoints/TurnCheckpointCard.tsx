@@ -9,6 +9,7 @@ import type {
   TurnCheckpointSummary,
   TurnStatus,
 } from "@pamu/contracts";
+import { cn } from "cn";
 import { ChevronRight, Undo2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,7 +26,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { cn } from "@/lib/utils";
 import { CheckpointDiffDialog } from "./CheckpointDiffDialog";
 import {
   type CheckpointRestoreContext,

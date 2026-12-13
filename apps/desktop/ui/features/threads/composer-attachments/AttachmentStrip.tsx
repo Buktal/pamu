@@ -3,6 +3,8 @@
  * Displays 48x48 image thumbnail tiles before generic file cards, staging progress indicators,
  * hover/focus cancel/remove buttons, failed cards with one-click retry, and proactive provider capability warnings.
  */
+
+import { cn } from "cn";
 import {
   AlertCircle,
   AlertTriangle,
@@ -16,7 +18,6 @@ import {
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
-import { cn } from "@/lib/utils";
 import {
   type ComposerAttachmentItem,
   formatAttachmentBytes,
