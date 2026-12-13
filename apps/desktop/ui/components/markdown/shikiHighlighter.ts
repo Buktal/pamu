@@ -1,17 +1,16 @@
 /**
  * Worker-backed lazy Shiki syntax highlighter using Pamu's curated mainstream language subset
  * and dual light/dark themes with a bounded 200-entry LRU token cache.
- * Runs in a dedicated Web Worker in browser/Tauri environments and falls back to `shiki/core`
- * locally in headless test runtimes without `Worker`.
+ * Runs in a dedicated Web Worker in browser/Tauri environments and dynamically imports `shiki/core`
+ * only in headless runtimes without `Worker` so Shiki never enters the main-thread entry bundle.
  */
-import { createHighlighterCore, type HighlighterCore } from "shiki/core";
-import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
+import type { HighlighterCore } from "shiki/core";
 import {
-  bundledLanguages,
+  CURATED_SHIKI_LANGUAGES,
   type CuratedThemeName,
+  SHARED_CODE_THEMES,
   SHIKI_LANGUAGE_ALIASES,
-  SHIKI_THEME_LOADERS,
-} from "@/components/code-view/shikiSubset";
+} from "@/components/code-view/shikiCatalog";
 import { setBoundedMapEntry } from "@/lib/utils";
 import type { ShikiWorkerRequest, ShikiWorkerResponse } from "./shikiWorker";
 
@@ -36,10 +35,8 @@ export interface HighlightedCodeResult {
 export const MAX_SHIKI_CACHE_ENTRIES = 200;
 const WORKER_IDLE_TTL_MS = 30_000;
 
-const SHIKI_THEMES: Record<CodeThemeMode, CuratedThemeName> = {
-  light: "github-light",
-  dark: "github-dark",
-};
+const SHIKI_THEMES: Record<CodeThemeMode, CuratedThemeName> =
+  SHARED_CODE_THEMES;
 
 /**
  * Bounded LRU cache holding tokenized Shiki highlight results so long conversation sessions
@@ -181,20 +178,33 @@ function highlightInWorker(
   });
 }
 
-// Lazily initializes the headless fallback Shiki core instance using Pamu's curated themes.
+// Lazily initializes the headless fallback Shiki core instance via dynamic import so main-thread bundles stay Shiki-free.
 function getFallbackHighlighter(): Promise<HighlighterCore> {
   if (!fallbackHighlighterPromise) {
-    fallbackHighlighterPromise = createHighlighterCore({
-      themes: [
-        SHIKI_THEME_LOADERS["github-light"](),
-        SHIKI_THEME_LOADERS["github-dark"](),
-      ],
-      langs: [],
-      engine: createJavaScriptRegexEngine(),
-    }).catch((error) => {
-      fallbackHighlighterPromise = null;
-      throw error;
-    });
+    fallbackHighlighterPromise = Promise.all([
+      import("shiki/core"),
+      import("shiki/engine/javascript"),
+      import("@/components/code-view/shikiSubset"),
+    ])
+      .then(
+        ([
+          { createHighlighterCore },
+          { createJavaScriptRegexEngine },
+          { SHIKI_THEME_LOADERS },
+        ]) =>
+          createHighlighterCore({
+            themes: [
+              SHIKI_THEME_LOADERS["github-light"](),
+              SHIKI_THEME_LOADERS["github-dark"](),
+            ],
+            langs: [],
+            engine: createJavaScriptRegexEngine(),
+          }),
+      )
+      .catch((error) => {
+        fallbackHighlighterPromise = null;
+        throw error;
+      });
   }
   return fallbackHighlighterPromise;
 }
@@ -205,6 +215,9 @@ async function ensureFallbackLanguage(
   language: string,
 ): Promise<boolean> {
   if (fallbackLoadedLanguages.has(language)) return true;
+  const { bundledLanguages } = await import(
+    "@/components/code-view/shikiSubset"
+  );
   const loader = bundledLanguages[language];
   if (!loader) return false;
 
@@ -245,7 +258,9 @@ export async function highlightCodeToTokens(
   themeMode: CodeThemeMode,
 ): Promise<HighlightedCodeResult | null> {
   const language = normalizeCodeLanguage(rawLanguage);
-  if (language === "text" || !(language in bundledLanguages)) return null;
+  if (language === "text" || !CURATED_SHIKI_LANGUAGES.has(language)) {
+    return null;
+  }
 
   const cacheKey = `${themeMode}:${language}:${hashCodeString(code)}`;
   const cached = highlightCache.get(cacheKey);

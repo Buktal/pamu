@@ -34,8 +34,8 @@ describe("codeViewModel", () => {
   });
 
   test("maps resolved light/dark theme modes to Pierre theme names", () => {
-    expect(resolveCodeViewThemeName("light")).toBe("pierre-light");
-    expect(resolveCodeViewThemeName("dark")).toBe("pierre-dark");
+    expect(resolveCodeViewThemeName("light")).toBe("github-light");
+    expect(resolveCodeViewThemeName("dark")).toBe("github-dark");
   });
 
   test("counts text lines accurately with and without trailing newlines", () => {

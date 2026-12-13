@@ -487,8 +487,8 @@ describe("Four-Category 8 MiB Capacity Boundary — Single-File Git Diff", () =>
     }
 
     // Dual-theme & worker pool invariants used by unified `<CodeView>`.
-    expect(resolveCodeViewThemeName("light")).toBe("pierre-light");
-    expect(resolveCodeViewThemeName("dark")).toBe("pierre-dark");
+    expect(resolveCodeViewThemeName("light")).toBe("github-light");
+    expect(resolveCodeViewThemeName("dark")).toBe("github-dark");
     expect(resolveDiffWorkerPoolSize(2)).toBe(2);
     expect(resolveDiffWorkerPoolSize(32)).toBe(6);
   });

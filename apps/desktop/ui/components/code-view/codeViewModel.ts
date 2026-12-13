@@ -11,6 +11,7 @@ import {
   type SupportedLanguages,
 } from "@pierre/diffs";
 import type { ResolvedThemeMode } from "@/lib/theme";
+import { SHARED_CODE_THEMES } from "./shikiCatalog";
 
 /** Line-count ceiling above which syntax highlighting switches off (`tokenizeMaxLength: 0`) to keep virtualization smooth. */
 export const HIGH_LINE_COUNT_THRESHOLD = 5_000;
@@ -24,11 +25,8 @@ export const DIFF_WORKER_IDLE_TTL_MS = 30_000;
 /** Preferred WASM lexical highlighter validated for fast low-memory code and diff rendering. */
 export const PREFERRED_CODE_HIGHLIGHTER = "highlights" as const;
 
-/** Built-in `@pierre/diffs` theme names paired with Pamu's Light and Dark surfaces. */
-export const CODE_VIEW_THEME_NAMES = {
-  light: "pierre-light",
-  dark: "pierre-dark",
-} as const;
+/** Shared Light/Dark theme names aligned across `@pierre/diffs` CodeView and Markdown code blocks. */
+export const CODE_VIEW_THEME_NAMES = SHARED_CODE_THEMES;
 
 export type CodeViewThemeName =
   (typeof CODE_VIEW_THEME_NAMES)[keyof typeof CODE_VIEW_THEME_NAMES];
