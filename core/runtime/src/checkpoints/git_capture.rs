@@ -149,26 +149,12 @@ pub(super) fn index_isolation_args() -> &'static [&'static str] {
 
 /// Returns Git durability flags flushing newly written checkpoint objects and refs before publication.
 pub(super) fn durable_write_args() -> &'static [&'static str] {
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    {
-        &[
-            "-c",
-            "core.fsync=objects,reference",
-            "-c",
-            "core.fsyncMethod=fsync",
-            "-c",
-            "core.fsyncMethod=batch",
-        ]
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        &[
-            "-c",
-            "core.fsync=objects,reference",
-            "-c",
-            "core.fsyncMethod=fsync",
-        ]
-    }
+    &[
+        "-c",
+        "core.fsync=objects,reference",
+        "-c",
+        "core.fsyncMethod=fsync",
+    ]
 }
 
 /// Returns the fixed author and committer environment pairs stamped on every checkpoint commit.
@@ -392,7 +378,6 @@ fn stage_worktree_with_recovery(
         commit_env,
         sparse_checkout,
         &[],
-        false,
         remaining_budget(deadline)?,
     )?;
     if first.succeeded() {
@@ -414,7 +399,6 @@ fn stage_worktree_with_recovery(
             commit_env,
             sparse_checkout,
             &[],
-            false,
             remaining_budget(deadline)?,
         )?;
         if rebuilt.succeeded() {
@@ -433,10 +417,9 @@ fn stage_worktree_with_recovery(
         commit_env,
         sparse_checkout,
         &exclusions,
-        true,
         remaining_budget(deadline)?,
     )?;
-    if matches!(retry.exit_code, Some(0) | Some(1)) && !retry.truncated {
+    if retry.succeeded() && !retry.truncated {
         return Ok(());
     }
     Err(RuntimeError::Git(GitError::CommandFailed(
@@ -451,7 +434,6 @@ fn run_git_add(
     commit_env: &[(&str, &str)],
     sparse_checkout: bool,
     exclusions: &[String],
-    ignore_errors: bool,
     timeout: Duration,
 ) -> Result<GitOutput, RuntimeError> {
     let mut args: Vec<String> = index_isolation_args()
@@ -460,9 +442,6 @@ fn run_git_add(
         .map(|s| (*s).to_string())
         .collect();
     args.push("add".to_string());
-    if ignore_errors {
-        args.push("--ignore-errors".to_string());
-    }
     if sparse_checkout {
         args.push("--sparse".to_string());
     }
