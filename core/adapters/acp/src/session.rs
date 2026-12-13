@@ -540,9 +540,18 @@ impl AcpConversation {
                     other,
                     SessionUpdate::ToolCall(_) | SessionUpdate::ToolCallUpdate(_)
                 );
-                if observed_tool && !self.negotiated.tool_progress {
+                let observed_usage =
+                    matches!(&other, SessionUpdate::UsageUpdate(upd) if upd.used > 0);
+                if (observed_tool && !self.negotiated.tool_progress)
+                    || (observed_usage && !self.negotiated.context_usage)
+                {
                     let mut next_caps = self.negotiated;
-                    next_caps.tool_progress = true;
+                    if observed_tool {
+                        next_caps.tool_progress = true;
+                    }
+                    if observed_usage {
+                        next_caps.context_usage = true;
+                    }
                     self.update_negotiated_capabilities(next_caps).await?;
                 }
                 let Some(current) = self.turn.as_mut() else {

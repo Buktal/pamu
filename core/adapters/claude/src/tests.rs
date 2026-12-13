@@ -120,6 +120,35 @@ mod probe {
             ProviderAuthStatus::Unknown { detail: None }
         );
     }
+
+    /// Verifies `read_cached_quota_windows` honors configured `home_path` exclusively and does not
+    /// silently fall back to host `$HOME/.claude.json` when configured home lacks cached data.
+    #[test]
+    fn read_cached_quota_windows_honors_configured_home_exclusively() {
+        use pamu_provider_api::{ClaudeInstanceConfig, ProviderDriverConfig, ProviderSettings};
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = ProviderSettings {
+            provider: "claude".into(),
+            driver_config: Some(ProviderDriverConfig::Claude(ClaudeInstanceConfig {
+                home_path: Some(dir.path().to_string_lossy().into_owned()),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+
+        assert!(read_cached_quota_windows(&settings).is_none());
+
+        std::fs::write(
+            dir.path().join(".claude.json"),
+            r#"{"rateLimits":{"five_hour":{"utilization":0.5,"resetsAt":1800000000}}}"#,
+        )
+        .unwrap();
+        let windows =
+            read_cached_quota_windows(&settings).expect("configured home .claude.json should load");
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].window_id, "five_hour");
+    }
 }
 
 mod trust {

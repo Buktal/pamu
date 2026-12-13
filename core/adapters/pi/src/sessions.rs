@@ -6,7 +6,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -31,6 +31,12 @@ const PI_SCAN_TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Maximum subdirectory nesting depth scanned beneath the Pi sessions root.
 const PI_SESSION_WALK_MAX_DEPTH: usize = 4;
+
+/// Maximum byte budget read from a single Pi `.jsonl` transcript file when reconstructing history.
+const MAX_PI_HISTORY_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Maximum line count read from a single Pi `.jsonl` transcript file when reconstructing history.
+pub(crate) const MAX_PI_HISTORY_LINES: usize = 20_000;
 
 /// Resolves the root directory where Pi stores `.jsonl` session files for this instance.
 pub(crate) fn resolve_pi_sessions_dir(settings: &ProviderSettings) -> Option<PathBuf> {
@@ -294,17 +300,17 @@ fn pre_read_pi_session_meta(path: &Path) -> Option<NativeSessionSummary> {
 }
 
 /// Parsed raw Pi JSONL tree file contents before leaf-to-root branch reconstruction.
-struct ParsedPiTreeFile {
+pub(crate) struct ParsedPiTreeFile {
     title: Option<String>,
     workspace_path: Option<String>,
-    records: Vec<Value>,
+    pub(crate) records: Vec<Value>,
     by_id: HashMap<String, usize>,
     explicit_leaf: Option<String>,
     last_id: Option<String>,
 }
 
-/// Streams a Pi `.jsonl` file into raw JSON records and metadata without retaining unrelated state.
-fn read_pi_tree_records(path: &Path) -> Result<ParsedPiTreeFile, NativeSessionOpError> {
+/// Streams a Pi `.jsonl` file into raw JSON records and metadata within explicit byte and line caps.
+pub(crate) fn read_pi_tree_records(path: &Path) -> Result<ParsedPiTreeFile, NativeSessionOpError> {
     let file = File::open(path)
         .map_err(|err| NativeSessionOpError::Io(format!("读取 Pi 会话文件失败：{err}")))?;
     let mut parsed = ParsedPiTreeFile {
@@ -316,7 +322,10 @@ fn read_pi_tree_records(path: &Path) -> Result<ParsedPiTreeFile, NativeSessionOp
         last_id: None,
     };
 
-    for line_res in BufReader::new(file).lines() {
+    for line_res in BufReader::new(file.take(MAX_PI_HISTORY_FILE_BYTES))
+        .lines()
+        .take(MAX_PI_HISTORY_LINES)
+    {
         let Ok(line) = line_res else {
             break;
         };

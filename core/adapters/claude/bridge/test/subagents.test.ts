@@ -121,8 +121,10 @@ describe("ClaudeSubagentTracker", () => {
     const lifecycles = events.filter((ev) => ev.type === "subagentLifecycle");
     const deltas = events.filter((ev) => ev.type === "subagentItemDelta");
     expect(lifecycles.length).toBeGreaterThanOrEqual(4);
+    expect(lifecycles[0]?.update.hasDetailedStream).toBe(false);
     expect(lifecycles.some((ev) => ev.update.status === "waiting")).toBe(true);
     expect(lifecycles.at(-1)?.update.status).toBe("completed");
+    expect(lifecycles.at(-1)?.update.hasDetailedStream).toBe(true);
     expect(lifecycles.at(-1)?.update.nativeSubagentId).toBe("task-42");
     expect(
       deltas.some(

@@ -375,4 +375,67 @@ mod policy {
         );
         assert_eq!(failure.retry_after_ms, Some(25_000));
     }
+
+    #[test]
+    fn derive_acp_auth_status_distinguishes_env_interactive_and_missing_env() {
+        use pamu_provider_api::{AcpAuthMethodInfo, AcpAuthMethodKind, ProviderAuthStatus};
+
+        let env_method = AcpAuthMethodInfo {
+            id: "api-key".into(),
+            name: "API Key".into(),
+            description: None,
+            kind: AcpAuthMethodKind::EnvVar,
+            env_var_name: Some("PAMU_TEST_MISSING_ACP_VAR_999".into()),
+            command_hint: None,
+            terminal_command: None,
+            terminal_args: None,
+        };
+        let terminal_method = AcpAuthMethodInfo {
+            id: "cli-login".into(),
+            name: "CLI Login".into(),
+            description: None,
+            kind: AcpAuthMethodKind::Terminal,
+            env_var_name: None,
+            command_hint: Some("demo login".into()),
+            terminal_command: None,
+            terminal_args: None,
+        };
+
+        assert!(matches!(
+            crate::flavor::derive_acp_auth_status(std::slice::from_ref(&env_method), &[]),
+            ProviderAuthStatus::Unauthenticated { .. }
+        ));
+        assert!(matches!(
+            crate::flavor::derive_acp_auth_status(&[env_method.clone(), terminal_method], &[],),
+            ProviderAuthStatus::Unknown { .. }
+        ));
+        assert_eq!(
+            crate::flavor::derive_acp_auth_status(
+                &[env_method],
+                &[("PAMU_TEST_MISSING_ACP_VAR_999".into(), "sk-1".into())],
+            ),
+            ProviderAuthStatus::Authenticated {
+                label: Some("API Key".into()),
+                account: None,
+            }
+        );
+
+        let ambient_method = AcpAuthMethodInfo {
+            id: "ambient".into(),
+            name: "Ambient".into(),
+            description: None,
+            kind: AcpAuthMethodKind::EnvVar,
+            env_var_name: Some("PATH".into()),
+            command_hint: None,
+            terminal_command: None,
+            terminal_args: None,
+        };
+        assert_eq!(
+            crate::flavor::derive_acp_auth_status(&[ambient_method], &[]),
+            ProviderAuthStatus::Authenticated {
+                label: Some("Ambient".into()),
+                account: None,
+            }
+        );
+    }
 }

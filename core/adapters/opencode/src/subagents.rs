@@ -244,6 +244,10 @@ impl OpenCodeSubagentTracker {
 
 /// Extracts a stable per-message block key for child OpenCode text/reasoning SSE frames.
 fn child_block_key(data: &Value, fallback_prefix: &str) -> String {
+    if let Some(assistant_msg_id) = data["assistantMessageID"].as_str() {
+        let ordinal = data["ordinal"].as_u64().unwrap_or(0);
+        return format!("{assistant_msg_id}:{ordinal}");
+    }
     let message_id = data["messageID"].as_str().unwrap_or("msg");
     let block_id = data["id"]
         .as_str()

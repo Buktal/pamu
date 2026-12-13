@@ -115,6 +115,9 @@ pub fn build_antigravity_env(
             env_remove.push("SSH_CONNECTION".into());
             if let Some(key) = api_key {
                 env_set.push(("GOOGLE_API_KEY".into(), key.to_string()));
+            } else {
+                // Allow Vertex AI / Agent Platform ADC credential lookup when no API key is configured.
+                env_remove.retain(|key| key != "GOOGLE_APPLICATION_CREDENTIALS");
             }
             if let Some(project) = gcp_project {
                 env_set.push(("GOOGLE_CLOUD_PROJECT".into(), project.to_string()));

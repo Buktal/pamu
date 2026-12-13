@@ -110,29 +110,21 @@ pub trait AcpFlavor: Send + Sync {
     }
 }
 
-/// Reads optional ACP `initialize` `_meta` extension capability flags for native subagent updates.
-fn extract_acp_subagent_caps(agent_caps: &AgentCapabilities) -> (bool, bool) {
+/// Reads optional ACP `initialize` `_meta` extension capability for native subagent updates.
+fn extract_acp_subagent_caps(agent_caps: &AgentCapabilities) -> bool {
     let Some(meta) = agent_caps.meta.as_ref() else {
-        return (false, false);
+        return false;
     };
     let entry = meta
         .get("subagents")
         .or_else(|| meta.get("extensions").and_then(|ext| ext.get("subagents")));
     match entry {
-        Some(serde_json::Value::Bool(enabled)) => (*enabled, false),
-        Some(serde_json::Value::Object(obj)) => {
-            let enabled = obj
-                .get("enabled")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(true);
-            let cancel = enabled
-                && obj
-                    .get("cancel")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false);
-            (enabled, cancel)
-        }
-        _ => (false, false),
+        Some(serde_json::Value::Bool(enabled)) => *enabled,
+        Some(serde_json::Value::Object(obj)) => obj
+            .get("enabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+        _ => false,
     }
 }
 
@@ -146,7 +138,7 @@ pub fn negotiate_initialize_capabilities(
     let fork_session = baseline.fork_session || agent_caps.session_capabilities.fork.is_some();
     let list_native_sessions =
         baseline.list_native_sessions || (agent_caps.session_capabilities.list.is_some() && resume);
-    let (ext_subagents, ext_subagent_cancel) = extract_acp_subagent_caps(agent_caps);
+    let ext_subagents = extract_acp_subagent_caps(agent_caps);
     ProviderCapabilities {
         text_streaming: true,
         tool_progress: baseline.tool_progress,
@@ -168,7 +160,7 @@ pub fn negotiate_initialize_capabilities(
         fork_at_turn: baseline.fork_at_turn,
         list_native_sessions,
         subagents: baseline.subagents || ext_subagents,
-        subagent_cancel: baseline.subagent_cancel || ext_subagent_cancel,
+        subagent_cancel: false,
         context_usage: baseline.context_usage,
         dynamic_capabilities: baseline.dynamic_capabilities,
     }
@@ -605,7 +597,7 @@ fn classify_agent_auth_method(
     }
 }
 
-/// Derives decoupled `ProviderAuthStatus` from advertised `auth_methods` and configured instance env vars.
+/// Derives decoupled `ProviderAuthStatus` from advertised `auth_methods` and configured/ambient env vars.
 pub fn derive_acp_auth_status(
     auth_methods: &[AcpAuthMethodInfo],
     env_set: &[(String, String)],
@@ -613,21 +605,37 @@ pub fn derive_acp_auth_status(
     if auth_methods.is_empty() {
         return ProviderAuthStatus::Unknown { detail: None };
     }
+    let mut has_interactive_login = false;
     for method in auth_methods {
-        if method.kind == AcpAuthMethodKind::EnvVar
-            && let Some(ref var_name) = method.env_var_name
-            && env_set
-                .iter()
-                .any(|(k, v)| k == var_name && !v.trim().is_empty())
-        {
-            return ProviderAuthStatus::Authenticated {
-                label: Some(method.name.clone()),
-                account: None,
-            };
+        match method.kind {
+            AcpAuthMethodKind::EnvVar => {
+                if let Some(ref var_name) = method.env_var_name {
+                    let in_instance = env_set
+                        .iter()
+                        .any(|(k, v)| k == var_name && !v.trim().is_empty());
+                    let in_ambient = std::env::var_os(var_name)
+                        .is_some_and(|v| !v.to_string_lossy().trim().is_empty());
+                    if in_instance || in_ambient {
+                        return ProviderAuthStatus::Authenticated {
+                            label: Some(method.name.clone()),
+                            account: None,
+                        };
+                    }
+                }
+            }
+            AcpAuthMethodKind::Terminal | AcpAuthMethodKind::Agent => {
+                has_interactive_login = true;
+            }
         }
     }
-    ProviderAuthStatus::Unauthenticated {
-        detail: Some("CLI 已就绪，请先选择认证方式完成登录或凭据配置".into()),
+    if has_interactive_login {
+        ProviderAuthStatus::Unknown {
+            detail: Some("CLI 已就绪，请确认已完成登录或配置对应凭据".into()),
+        }
+    } else {
+        ProviderAuthStatus::Unauthenticated {
+            detail: Some("CLI 已就绪，请配置所需环境变量凭据".into()),
+        }
     }
 }
 

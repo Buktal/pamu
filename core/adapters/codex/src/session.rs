@@ -85,7 +85,6 @@ pub(crate) struct Session {
     last_native_turn: Option<String>,
     pub(super) last_total_usage: Option<events::CodexTokenBreakdown>,
     subagents: CodexSubagentTracker,
-    pub(super) pending_inline_handoff: Option<String>,
     events: mpsc::Sender<ProviderEvent>,
 }
 
@@ -106,7 +105,6 @@ impl Session {
             last_native_turn: None,
             last_total_usage: None,
             subagents: CodexSubagentTracker::default(),
-            pending_inline_handoff: None,
             events,
         }
     }
@@ -136,14 +134,9 @@ impl Session {
     }
 
     /// Starts one turn on the bound Codex thread, refreshing session approvals when permission mode changes.
-    async fn start(&mut self, turn_id: Uuid, mut input: TurnInput) -> Result<(), String> {
+    async fn start(&mut self, turn_id: Uuid, input: TurnInput) -> Result<(), String> {
         if self.turn.is_some() {
             return Err("Codex 已有正在执行的轮次".into());
-        }
-        if let Some(inline_fallback) = self.pending_inline_handoff.take()
-            && !inline_fallback.trim().is_empty()
-        {
-            input.prompt = format!("{inline_fallback}\n\n{}", input.prompt);
         }
         // Invalidate session-level cached approvals whenever permission mode changes between turns.
         if self
@@ -201,6 +194,7 @@ impl Session {
     }
 
     /// Marks the active turn stopping and dispatches `turn/interrupt` once its native turn ID is known.
+    /// Stops the active Codex turn, sending `turn/interrupt` immediately if native ID is known.
     async fn interrupt(&mut self, id: Uuid) -> Result<(), String> {
         let Some(turn) = self.turn.as_mut().filter(|turn| turn.driver.id() == id) else {
             return Ok(());
@@ -208,22 +202,31 @@ impl Session {
         if !turn.driver.mark_stopping() {
             return Ok(());
         }
-        if let Some(native) = turn
-            .native
+        self.send_turn_interrupt().await
+    }
+
+    /// Sends `turn/interrupt` once for the active turn when its native turn ID is known and not yet interrupted.
+    async fn send_turn_interrupt(&mut self) -> Result<(), String> {
+        let Some(native) = self
+            .turn
             .as_ref()
-            .filter(|_| turn.interrupt_request.is_none())
-        {
-            turn.interrupt_request = Some(
-                self.peer
-                    .send(
-                        "turn/interrupt",
-                        json!({
-                            "threadId": self.native_session,
-                            "turnId": native,
-                        }),
-                    )
-                    .await?,
-            );
+            .filter(|turn| turn.interrupt_request.is_none())
+            .and_then(|turn| turn.native.clone())
+        else {
+            return Ok(());
+        };
+        let request_id = self
+            .peer
+            .send(
+                "turn/interrupt",
+                json!({
+                    "threadId": self.native_session,
+                    "turnId": native,
+                }),
+            )
+            .await?;
+        if let Some(turn) = self.turn.as_mut() {
+            turn.interrupt_request = Some(request_id);
         }
         Ok(())
     }
@@ -270,7 +273,9 @@ impl Session {
             if let Some(id) = frame.get("id") {
                 return self.request(id, method, params).await;
             }
-            if params["threadId"].as_str() == Some(&self.native_session) {
+            if method == "account/rateLimits/updated"
+                || params["threadId"].as_str() == Some(&self.native_session)
+            {
                 self.notification(method, params).await?;
             } else if let Some(child_id) = params["threadId"].as_str()
                 && self.subagents.contains_child_thread(child_id)
@@ -309,7 +314,8 @@ impl Session {
                 }
             }
         } else if request_id.is_some() && request_id == turn.interrupt_request {
-            unpack(frame)?;
+            // Codex may finish the turn concurrently before handling `turn/interrupt`; ignore late RPC errors.
+            let _ = unpack(frame);
         }
         Ok(())
     }
@@ -454,9 +460,12 @@ impl Session {
                     let id = turn
                         .driver
                         .find_request_where(|request| request.native_id == params["requestId"])?;
-                    turn.driver.take_request(id).map(|_| id)
+                    turn.driver.take_request(id).map(|_| (turn.driver.id(), id))
                 });
-                if let Some(request_id) = resolved {
+                if let Some((turn_id, request_id)) = resolved {
+                    if let Some(ev) = self.subagents.end_child_interaction(turn_id, request_id) {
+                        self.emit(ev).await?;
+                    }
                     self.emit(ProviderEvent::InteractionClosed { request_id })
                         .await?;
                 }
@@ -530,12 +539,11 @@ impl Session {
         turn.native = Some(native.into());
         let started = turn.driver.mark_started();
         let stopping = turn.driver.is_stopping();
-        let id = turn.driver.id();
         if let Some(started) = started {
             self.emit(started).await?;
         }
         if stopping {
-            self.interrupt(id).await?;
+            self.send_turn_interrupt().await?;
         }
         Ok(())
     }

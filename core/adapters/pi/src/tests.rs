@@ -173,3 +173,65 @@ fn pi_auth_probe_detects_cli_api_key_instance_env_and_agent_auth_json() {
         }
     );
 }
+
+#[test]
+fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
+    use std::io::Write;
+
+    use pamu_adapter_support::reasoning::normalize_reasoning_effort;
+    use pamu_provider_api::{PiInstanceConfig, ProviderDriverConfig, ProviderSettings};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_bin = dir.path().join("pi-configured.exe");
+    let top_bin = dir.path().join("pi-fallback.exe");
+    std::fs::write(&cfg_bin, "echo configured").unwrap();
+    std::fs::write(&top_bin, "echo fallback").unwrap();
+
+    let settings = ProviderSettings {
+        provider: "pi".into(),
+        executable_path: Some(top_bin),
+        driver_config: Some(ProviderDriverConfig::Pi(PiInstanceConfig {
+            binary_path: Some(cfg_bin.to_string_lossy().into_owned()),
+            ..PiInstanceConfig::default()
+        })),
+        ..ProviderSettings::default()
+    };
+    let resolved = crate::locate(&settings).expect("configured binary_path should resolve");
+    assert_eq!(resolved, cfg_bin);
+
+    assert_eq!(
+        normalize_reasoning_effort(Some("none")).as_deref(),
+        Some("off")
+    );
+    assert_eq!(
+        crate::session::resolve_thinking_reset_target(None, Some("high")).as_deref(),
+        Some("off")
+    );
+    assert_eq!(
+        crate::session::resolve_thinking_reset_target(Some("medium"), Some("high")).as_deref(),
+        Some("medium")
+    );
+    assert_eq!(
+        crate::session::resolve_thinking_reset_target(Some("high"), Some("high")),
+        None
+    );
+
+    let history_path = dir.path().join("oversized.jsonl");
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(&history_path).unwrap());
+    writeln!(writer, r#"{{"type":"session","cwd":"/ws","title":"Big"}}"#).unwrap();
+    let total_message_lines = crate::sessions::MAX_PI_HISTORY_LINES + 50;
+    for i in 0..total_message_lines {
+        writeln!(
+            writer,
+            r#"{{"type":"message","id":"m{i}","message":{{"role":"user","content":"line"}}}}"#
+        )
+        .unwrap();
+    }
+    writer.flush().unwrap();
+
+    let parsed = crate::sessions::read_pi_tree_records(&history_path).unwrap();
+    assert_eq!(
+        parsed.records.len(),
+        crate::sessions::MAX_PI_HISTORY_LINES - 1
+    );
+}

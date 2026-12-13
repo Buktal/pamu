@@ -577,3 +577,28 @@ mod subagents_tests {
         assert!(!launch.args.iter().any(|arg| arg.contains("secret-beta")));
     }
 }
+
+mod events {
+    use serde_json::json;
+
+    use crate::events::parse_codex_token_usage;
+
+    /// Verifies `parse_codex_token_usage` sums non-overlapping `inputTokens` and `outputTokens`
+    /// without double-counting `cachedInputTokens` when `totalTokens` is omitted.
+    #[test]
+    fn parses_codex_token_usage_without_double_counting_cached_tokens() {
+        let usage = parse_codex_token_usage(&json!({
+            "tokenUsage": {
+                "last": {
+                    "inputTokens": 10000,
+                    "cachedInputTokens": 6000,
+                    "outputTokens": 500
+                },
+                "modelContextWindow": 200000
+            }
+        }))
+        .expect("token usage should parse");
+        assert_eq!(usage.used_tokens, 10_500);
+        assert_eq!(usage.max_tokens, Some(200_000));
+    }
+}

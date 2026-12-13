@@ -197,7 +197,20 @@ mod env {
             },
             ..ProviderSettings::default()
         };
-        let (_, set_platform) = build_antigravity_env(&platform, profile, temp);
+        let (rem_platform_key, set_platform) = build_antigravity_env(&platform, profile, temp);
+        assert!(
+            rem_platform_key
+                .iter()
+                .any(|k| k == "GOOGLE_APPLICATION_CREDENTIALS")
+        );
+        let mut platform_adc = platform;
+        platform_adc.runtime.api_key = None;
+        let (rem_platform_adc, _) = build_antigravity_env(&platform_adc, profile, temp);
+        assert!(
+            !rem_platform_adc
+                .iter()
+                .any(|k| k == "GOOGLE_APPLICATION_CREDENTIALS")
+        );
         assert!(
             set_platform
                 .iter()

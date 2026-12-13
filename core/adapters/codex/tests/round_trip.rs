@@ -560,3 +560,119 @@ async fn codex_compact_maps_context_compaction_and_filters_zero_token_noise() {
         "compaction must not leak TextDelta"
     );
 }
+
+/// Verifies `account/rateLimits/updated` without `threadId` emits `QuotaWindowsUpdated`, and
+/// pre-`turn/started` interrupts still dispatch `turn/interrupt` while ignoring late RPC errors.
+#[tokio::test]
+async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_error() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let adapter = CodexAdapter;
+    let mut session = adapter
+        .connect(SessionContext {
+            workspace: folder.path().into(),
+            native_session: None,
+            settings: ProviderSettings {
+                provider: "codex".into(),
+                executable_path: Some(peer),
+                ..ProviderSettings::default()
+            },
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+
+    // 1. Threadless `account/rateLimits/updated` notification must still reach `QuotaWindowsUpdated`.
+    let rate_turn = Uuid::new_v4();
+    session
+        .commands
+        .send(ProviderCommand::Start {
+            turn_id: rate_turn,
+            input: pamu_provider_api::TurnInput {
+                prompt: "rate-limits".into(),
+                permission_mode: PermissionMode::ReadOnly,
+                model_id: None,
+                reasoning_effort: None,
+                attachments: vec![],
+                references: vec![],
+            },
+        })
+        .await
+        .unwrap();
+    let mut saw_quota = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let ev = tokio::time::timeout(remaining, session.events.recv())
+            .await
+            .expect("rate-limits timed out")
+            .expect("codex session closed unexpectedly");
+        if matches!(ev, ProviderEvent::QuotaWindowsUpdated { ref windows } if !windows.is_empty()) {
+            saw_quota = true;
+        }
+        if matches!(ev, ProviderEvent::TurnFinished { turn_id, .. } if turn_id == rate_turn) {
+            break;
+        }
+    }
+    assert!(
+        saw_quota,
+        "expected QuotaWindowsUpdated from threadless notification"
+    );
+
+    // 2. Interrupt sent before `turn/started` arrives must still send `turn/interrupt` and survive a late RPC error.
+    let cancel_turn = Uuid::new_v4();
+    session
+        .commands
+        .send(ProviderCommand::Start {
+            turn_id: cancel_turn,
+            input: pamu_provider_api::TurnInput {
+                prompt: "early-interrupt".into(),
+                permission_mode: PermissionMode::ReadOnly,
+                model_id: None,
+                reasoning_effort: None,
+                attachments: vec![],
+                references: vec![],
+            },
+        })
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    session
+        .commands
+        .send(ProviderCommand::Interrupt {
+            turn_id: cancel_turn,
+        })
+        .await
+        .unwrap();
+
+    let mut events = Vec::new();
+    let cancel_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let remaining = cancel_deadline.saturating_duration_since(tokio::time::Instant::now());
+        let ev = tokio::time::timeout(remaining, session.events.recv())
+            .await
+            .expect("early-interrupt timed out")
+            .expect("codex session disconnected on late interrupt RPC error");
+        let done =
+            matches!(ev, ProviderEvent::TurnFinished { turn_id, .. } if turn_id == cancel_turn);
+        events.push(ev);
+        if done {
+            break;
+        }
+    }
+    let _ = session.commands.send(ProviderCommand::Shutdown).await;
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            ProviderEvent::TurnFinished {
+                turn_id,
+                status: TurnStatus::Interrupted,
+                ..
+            } if *turn_id == cancel_turn
+        )),
+        "expected Cancelled TurnFinished, got {events:?}"
+    );
+}

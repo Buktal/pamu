@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import type { ProviderEvent } from "@pamu/contracts";
 import { buildProviderFailure } from "../src/classify";
 import {
+  handleAssistantMessage,
+  handleStreamEvent,
+  inspectCommandResult,
+} from "../src/structured";
+import {
   type ClaudeModelUsageSnapshot,
+  createTurn,
   extractClaudeQuotaWindows,
   extractClaudeRateLimitTiming,
   extractClaudeTurnUsage,
@@ -124,5 +131,83 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
         resetAtMs: 1_760_000_500_000,
       },
     ]);
+  });
+
+  test("deduplicates >32 KiB streamed reasoning blocks on final assistant message and gates stdout exit code parsing on isError", () => {
+    const turn = createTurn("turn-reasoning");
+    const longReasoning = "R".repeat(36_000);
+    const tailSuffix = "END";
+    const fullReasoning = `${longReasoning}${tailSuffix}`;
+
+    const emitted: ProviderEvent[] = [];
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = ((chunk: string | Uint8Array) => {
+      const text =
+        typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
+      for (const line of text.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed) emitted.push(JSON.parse(trimmed) as ProviderEvent);
+      }
+      return true;
+    }) as typeof process.stdout.write;
+
+    try {
+      handleStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: {
+          type: "message_start",
+          message: { id: "msg-r1" },
+        },
+      } as never);
+      handleStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: {
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        },
+      } as never);
+      handleStreamEvent(turn, {
+        type: "stream_event",
+        parent_tool_use_id: null,
+        event: {
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: longReasoning },
+        },
+      } as never);
+      handleAssistantMessage(turn, {
+        type: "assistant",
+        parent_tool_use_id: null,
+        message: {
+          id: "msg-r1",
+          content: [{ type: "thinking", thinking: fullReasoning }],
+        },
+      } as never);
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+
+    const deltas = emitted.filter(
+      (ev): ev is Extract<ProviderEvent, { type: "reasoningDelta" }> =>
+        ev.type === "reasoningDelta",
+    );
+    expect(deltas.map((d) => d.text)).toEqual([longReasoning, tailSuffix]);
+
+    const okResult = inspectCommandResult(
+      "log line: Process finished with exit code 1",
+      { stdout: "log line: Process finished with exit code 1" },
+      false,
+    );
+    expect(okResult.exitCode).toBe(0);
+
+    const errResult = inspectCommandResult(
+      "Process finished with exit code 2",
+      null,
+      true,
+    );
+    expect(errResult.exitCode).toBe(2);
   });
 });

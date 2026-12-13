@@ -15,6 +15,11 @@ export type Outcome = {
   failure?: ProviderFailure | null;
 };
 
+export type ReasoningBlockTrack = {
+  prefix: string;
+  emittedChars: number;
+};
+
 export type Turn = {
   id: string;
   isCompaction: boolean;
@@ -27,7 +32,7 @@ export type Turn = {
   lastRateLimitResetAtMs?: number;
   lastRateLimitRetryAfterMs?: number;
   blocks: Map<string, string>;
-  reasoningBlocks: Map<string, string>;
+  reasoningBlocks: Map<string, ReasoningBlockTrack>;
   completedReasoning: Set<string>;
   streamBlocks: Map<number, StreamBlockState>;
   toolCalls: Map<string, TrackedToolCall>;

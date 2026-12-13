@@ -10,6 +10,8 @@ import {
   type SessionMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
+import { isToolResultOnlyUserMessage } from "./sessions";
+
 export type ClaudeForkInput = {
   sourceNativeSession: string;
   workspace: string;
@@ -69,7 +71,17 @@ export function resolveClaudeTurnCutoffMessageId(
     ) {
       continue;
     }
+    const messageRecord =
+      entry.message && typeof entry.message === "object"
+        ? (entry.message as Record<string, unknown>)
+        : null;
     if (entry.type === "user") {
+      if (isToolResultOnlyUserMessage(messageRecord?.content)) {
+        if (currentTurn === upToTurnOrdinal && entry.uuid.trim().length > 0) {
+          cutoffUuid = entry.uuid;
+        }
+        continue;
+      }
       currentTurn += 1;
       if (currentTurn > upToTurnOrdinal) {
         break;

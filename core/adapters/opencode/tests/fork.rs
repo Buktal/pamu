@@ -244,3 +244,102 @@ async fn opencode_fork_rolls_back_remote_session_with_delete_when_move_fails() {
         "expected atomic DELETE rollback of ses_forked_1, got: {calls:?}"
     );
 }
+
+#[tokio::test]
+async fn opencode_fork_resolves_up_to_native_ref_to_exclusive_successor_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, recorded) = spawn_recording_opencode_stub(false).await;
+    let settings = ProviderSettings {
+        provider: "opencode".into(),
+        server_url: Some(url.clone()),
+        driver_config: Some(ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig {
+            server_url: Some(url),
+            ..OpenCodeInstanceConfig::default()
+        })),
+        ..ProviderSettings::default()
+    };
+    let adapter = OpenCodeAdapter::default();
+
+    // User message `u1` must advance to successor turn `u2` (exclusive boundary).
+    adapter
+        .fork_native_session(
+            ForkNativeSessionRequest {
+                source_native_session: "ses_src".into(),
+                workspace: dir.path().to_path_buf(),
+                target_workspace: None,
+                up_to_turn_ordinal: None,
+                up_to_native_ref: Some("u1".into()),
+                title: None,
+            },
+            settings.clone(),
+        )
+        .await
+        .expect("fork at u1 should resolve successor u2");
+
+    // Assistant message `a1` must advance to next message `u2`.
+    adapter
+        .fork_native_session(
+            ForkNativeSessionRequest {
+                source_native_session: "ses_src".into(),
+                workspace: dir.path().to_path_buf(),
+                target_workspace: None,
+                up_to_turn_ordinal: None,
+                up_to_native_ref: Some("a1".into()),
+                title: None,
+            },
+            settings.clone(),
+        )
+        .await
+        .expect("fork at a1 should resolve successor u2");
+
+    // Last user message `u2` forks through tail by omitting `messageID`.
+    adapter
+        .fork_native_session(
+            ForkNativeSessionRequest {
+                source_native_session: "ses_src".into(),
+                workspace: dir.path().to_path_buf(),
+                target_workspace: None,
+                up_to_turn_ordinal: None,
+                up_to_native_ref: Some("u2".into()),
+                title: None,
+            },
+            settings.clone(),
+        )
+        .await
+        .expect("fork at tail u2 should omit messageID");
+
+    // Missing reference returns NotFound instead of forwarding an invalid messageID.
+    let err = adapter
+        .fork_native_session(
+            ForkNativeSessionRequest {
+                source_native_session: "ses_src".into(),
+                workspace: dir.path().to_path_buf(),
+                target_workspace: None,
+                up_to_turn_ordinal: None,
+                up_to_native_ref: Some("missing-msg".into()),
+                title: None,
+            },
+            settings,
+        )
+        .await
+        .expect_err("missing native ref must return NotFound");
+    assert!(matches!(err, NativeSessionOpError::NotFound(_)));
+
+    let fork_bodies: Vec<String> = recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(m, p, _)| m == "POST" && p == "/api/session/ses_src/fork")
+        .map(|(_, _, b)| b.clone())
+        .collect();
+    assert_eq!(fork_bodies.len(), 3);
+    assert!(
+        fork_bodies[0].contains("\"messageID\":\"u2\""),
+        "{fork_bodies:?}"
+    );
+    assert!(
+        fork_bodies[1].contains("\"messageID\":\"u2\""),
+        "{fork_bodies:?}"
+    );
+    assert!(!fork_bodies[2].contains("messageID"), "{fork_bodies:?}");
+}

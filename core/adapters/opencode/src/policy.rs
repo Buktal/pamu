@@ -192,27 +192,30 @@ fn is_path_within_canonical_root(canonical_root: &Path, candidate: &Path) -> boo
             }
             PathStep::Normal(part) => {
                 let next = resolved.join(&part);
-                match fs::symlink_metadata(&next) {
-                    Ok(meta) if meta.file_type().is_symlink() => {
-                        symlink_hops += 1;
-                        if symlink_hops > MAX_SYMLINK_HOPS {
-                            return false;
-                        }
-                        let Ok(target) = fs::read_link(&next) else {
-                            return false;
-                        };
-                        let expanded = if target.is_absolute() {
-                            target
-                        } else {
-                            resolved.join(target)
-                        };
-                        let mut replacement: VecDeque<PathStep> = path_to_steps(&expanded).into();
-                        replacement.append(&mut queue);
-                        queue = replacement;
-                        resolved.clear();
+                if let Ok(target) = fs::read_link(&next) {
+                    symlink_hops += 1;
+                    if symlink_hops > MAX_SYMLINK_HOPS {
+                        return false;
                     }
+                    let simplified_target = dunce::simplified(&target);
+                    let expanded = if simplified_target.is_absolute() {
+                        simplified_target.to_path_buf()
+                    } else {
+                        resolved.join(simplified_target)
+                    };
+                    let mut replacement: VecDeque<PathStep> = path_to_steps(&expanded).into();
+                    replacement.append(&mut queue);
+                    queue = replacement;
+                    resolved.clear();
+                    continue;
+                }
+                match fs::symlink_metadata(&next) {
+                    Ok(meta) if meta.file_type().is_symlink() => return false,
                     Ok(_) => {
-                        resolved = dunce::canonicalize(&next).unwrap_or(next);
+                        let Ok(canon) = dunce::canonicalize(&next) else {
+                            return false;
+                        };
+                        resolved = canon;
                     }
                     Err(err) if err.kind() == ErrorKind::NotFound => {
                         resolved = next;
@@ -222,6 +225,10 @@ fn is_path_within_canonical_root(canonical_root: &Path, candidate: &Path) -> boo
             }
         }
     }
-    let final_path = dunce::canonicalize(&resolved).unwrap_or(resolved);
+    let final_path = match dunce::canonicalize(&resolved) {
+        Ok(canon) => canon,
+        Err(err) if err.kind() == ErrorKind::NotFound => dunce::simplified(&resolved).to_path_buf(),
+        Err(_) => return false,
+    };
     is_within_canonical_root(canonical_root, &final_path)
 }

@@ -172,18 +172,15 @@ async fn resolve_cutoff_message_id(
     source_id: &str,
     request: &ForkNativeSessionRequest,
 ) -> Result<Option<String>, NativeSessionOpError> {
-    if let Some(explicit) = request
+    let explicit = request
         .up_to_native_ref
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        return Ok(Some(explicit.to_string()));
-    }
-    let Some(ordinal) = request.up_to_turn_ordinal else {
+        .filter(|value| !value.is_empty());
+    if explicit.is_none() && request.up_to_turn_ordinal.is_none() {
         return Ok(None);
-    };
-    if ordinal == 0 {
+    }
+    if explicit.is_none() && request.up_to_turn_ordinal == Some(0) {
         return Err(NativeSessionOpError::NotFound(
             "OpenCode 分叉轮次序号必须大于等于 1".into(),
         ));
@@ -205,29 +202,50 @@ async fn resolve_cutoff_message_id(
         .as_array()
         .ok_or_else(|| NativeSessionOpError::Protocol("OpenCode 消息列表响应格式无效".into()))?;
 
-    let mut user_message_ids: Vec<String> = Vec::new();
+    let mut entries: Vec<(String, bool)> = Vec::new();
     for entry in list {
         let info = entry.get("info").unwrap_or(entry);
         let role = info.get("role").and_then(Value::as_str).unwrap_or("");
-        if role.eq_ignore_ascii_case("user")
-            && let Some(id) = info
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
+        let is_user = role.eq_ignore_ascii_case("user");
+        if let Some(id) = info
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
         {
-            user_message_ids.push(id.to_string());
+            entries.push((id.to_string(), is_user));
         }
     }
 
-    let ordinal_usize = ordinal as usize;
+    if let Some(explicit_id) = explicit {
+        let Some(pos) = entries.iter().position(|(id, _)| id == explicit_id) else {
+            return Err(NativeSessionOpError::NotFound(format!(
+                "OpenCode 原生会话中未找到消息边界 {explicit_id}"
+            )));
+        };
+        if entries[pos].1 {
+            return Ok(entries[pos + 1..]
+                .iter()
+                .find(|(_, is_user)| *is_user)
+                .map(|(id, _)| id.clone()));
+        }
+        return Ok(entries.get(pos + 1).map(|(id, _)| id.clone()));
+    }
+
+    let ordinal_usize = request.up_to_turn_ordinal.unwrap_or_default() as usize;
+    let user_message_ids: Vec<&str> = entries
+        .iter()
+        .filter_map(|(id, is_user)| is_user.then_some(id.as_str()))
+        .collect();
     if user_message_ids.len() < ordinal_usize {
         return Err(NativeSessionOpError::NotFound(format!(
-            "OpenCode 原生会话中未找到第 {ordinal} 轮对应的消息边界"
+            "OpenCode 原生会话中未找到第 {ordinal_usize} 轮对应的消息边界"
         )));
     }
     // Turn `ordinal` is the last turn: omit `messageID` to fork the entire session through its tail.
-    Ok(user_message_ids.get(ordinal_usize).cloned())
+    Ok(user_message_ids
+        .get(ordinal_usize)
+        .map(|id| (*id).to_string()))
 }
 
 /// Returns whether two workspace paths resolve to the same canonical directory.

@@ -18,3 +18,6 @@ pamu-agent-runtime = { path = "../../runtime" }
 pamu-runtime-testing = { path = "../../testing" }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+junction = { workspace = true }

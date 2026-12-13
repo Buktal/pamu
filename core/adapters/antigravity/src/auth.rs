@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
@@ -30,6 +30,51 @@ use crate::{
         resolve_profile_dir, sweep_stale_run_temp_dirs,
     },
 };
+
+/// Checks whether a Vertex AI Application Default Credentials file is configured and present.
+/// An explicit instance `GOOGLE_APPLICATION_CREDENTIALS` entry disables falling back to host ADC paths.
+fn has_agent_platform_adc_credentials(settings: &ProviderSettings) -> bool {
+    if let Some((_, raw_path)) = settings
+        .runtime
+        .environment
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "GOOGLE_APPLICATION_CREDENTIALS")
+    {
+        let trimmed = raw_path.trim();
+        return !trimmed.is_empty() && Path::new(trimmed).is_file();
+    }
+    if let Some(host_path) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS") {
+        let trimmed = host_path.to_string_lossy();
+        if !trimmed.trim().is_empty() && Path::new(trimmed.trim()).is_file() {
+            return true;
+        }
+    }
+    if let Some(cloudsdk_dir) = std::env::var_os("CLOUDSDK_CONFIG")
+        && PathBuf::from(cloudsdk_dir)
+            .join("application_default_credentials.json")
+            .is_file()
+    {
+        return true;
+    }
+    if let Some(appdata) = std::env::var_os("APPDATA")
+        && PathBuf::from(appdata)
+            .join("gcloud")
+            .join("application_default_credentials.json")
+            .is_file()
+    {
+        return true;
+    }
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .is_some_and(|home| {
+            PathBuf::from(home)
+                .join(".config")
+                .join("gcloud")
+                .join("application_default_credentials.json")
+                .is_file()
+        })
+}
 
 /// Default timeout budgets for in-app Antigravity OAuth login flows.
 #[derive(Clone, Copy, Debug)]
@@ -117,9 +162,15 @@ pub fn inspect_auth_status(settings: &ProviderSettings, profile_dir: &Path) -> P
                     account: None,
                 }
             } else if let (Some(project), Some(location)) = (gcp_project, gcp_location) {
-                ProviderAuthStatus::Authenticated {
-                    label: Some("Vertex AI / Agent Platform".into()),
-                    account: Some(format!("{project} ({location})")),
+                if has_agent_platform_adc_credentials(settings) {
+                    ProviderAuthStatus::Authenticated {
+                        label: Some("Vertex AI / Agent Platform".into()),
+                        account: Some(format!("{project} ({location})")),
+                    }
+                } else {
+                    ProviderAuthStatus::Unknown {
+                        detail: Some("已配置 GCP 项目与区域，请确认本地 ADC 凭据可用".into()),
+                    }
                 }
             } else {
                 ProviderAuthStatus::Unauthenticated {

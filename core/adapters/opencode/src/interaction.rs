@@ -15,6 +15,7 @@ use pamu_provider_api::{
 /// Pending native OpenCode 2.x permission or form request awaiting a user reply.
 pub(crate) struct PendingRequest {
     pub(crate) id: String,
+    pub(crate) target_session_id: String,
     kind: Kind,
 }
 
@@ -24,7 +25,10 @@ enum Kind {
 }
 
 /// Decodes an OpenCode 2.x `permission.asked` event into an approval interaction.
-pub(crate) fn decode_permission(data: &Value) -> Option<(Interaction, PendingRequest)> {
+pub(crate) fn decode_permission(
+    target_session_id: &str,
+    data: &Value,
+) -> Option<(Interaction, PendingRequest)> {
     let id = data["id"].as_str()?.trim();
     if id.is_empty() {
         return None;
@@ -50,13 +54,17 @@ pub(crate) fn decode_permission(data: &Value) -> Option<(Interaction, PendingReq
         interaction,
         PendingRequest {
             id: id.into(),
+            target_session_id: target_session_id.into(),
             kind: Kind::Permission,
         },
     ))
 }
 
 /// Decodes an OpenCode 2.x `form.created` event into a structured question interaction.
-pub(crate) fn decode_form(data: &Value) -> Option<(Interaction, PendingRequest)> {
+pub(crate) fn decode_form(
+    target_session_id: &str,
+    data: &Value,
+) -> Option<(Interaction, PendingRequest)> {
     let form = &data["form"];
     let id = form["id"].as_str()?.trim();
     if id.is_empty() {
@@ -91,6 +99,7 @@ pub(crate) fn decode_form(data: &Value) -> Option<(Interaction, PendingRequest)>
         },
         PendingRequest {
             id: id.into(),
+            target_session_id: target_session_id.into(),
             kind: Kind::Form(questions),
         },
     ))

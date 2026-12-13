@@ -599,8 +599,47 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
     assert!(!saw_bad_url, "phishing OAuth URL must never be emitted");
     assert!(saw_bad_fail, "failing login process must emit Failed");
 
-    // 7. Agent Platform auth method supports API key OR GCP project+location.
-    let vertex_settings = ProviderSettings {
+    // 7. Agent Platform auth checks ADC credentials (Authenticated when valid, Unknown when explicit ADC path is missing).
+    let adc_path = dir.path().join("vertex-adc.json");
+    std::fs::write(&adc_path, r#"{"type":"authorized_user"}"#).unwrap();
+    let vertex_valid_settings = ProviderSettings {
+        provider: "antigravity".into(),
+        instance_id: Some("agy-vertex".into()),
+        driver_config: Some(ProviderDriverConfig::Antigravity(
+            AntigravityInstanceConfig {
+                binary_path: Some(exe.to_string_lossy().into_owned()),
+                auth_method: AntigravityAuthMethod::AgentPlatform,
+                gcp_project: Some("vertex-proj".into()),
+                gcp_location: Some("europe-west4".into()),
+                ..AntigravityInstanceConfig::default()
+            },
+        )),
+        runtime: ResolvedRuntimeContext {
+            data_dir: Some(data_dir.clone()),
+            environment: vec![(
+                "GOOGLE_APPLICATION_CREDENTIALS".into(),
+                adc_path.to_string_lossy().into_owned(),
+            )],
+            ..ResolvedRuntimeContext::default()
+        },
+        ..ProviderSettings::default()
+    };
+    let vertex_status = antigravity::adapter().probe(vertex_valid_settings).await;
+    match vertex_status {
+        ProviderStatus::Available { auth, .. } => {
+            assert_eq!(
+                auth,
+                ProviderAuthStatus::Authenticated {
+                    label: Some("Vertex AI / Agent Platform".into()),
+                    account: Some("vertex-proj (europe-west4)".into()),
+                }
+            );
+        }
+        other => panic!("expected Vertex AI Agent Platform authenticated, got {other:?}"),
+    }
+
+    let missing_adc = dir.path().join("missing-adc.json");
+    let vertex_missing_adc = ProviderSettings {
         provider: "antigravity".into(),
         instance_id: Some("agy-vertex".into()),
         driver_config: Some(ProviderDriverConfig::Antigravity(
@@ -614,22 +653,22 @@ async fn antigravity_auth_controller_handles_login_cancel_timeout_error_and_logo
         )),
         runtime: ResolvedRuntimeContext {
             data_dir: Some(data_dir),
+            environment: vec![(
+                "GOOGLE_APPLICATION_CREDENTIALS".into(),
+                missing_adc.to_string_lossy().into_owned(),
+            )],
             ..ResolvedRuntimeContext::default()
         },
         ..ProviderSettings::default()
     };
-    let vertex_status = antigravity::adapter().probe(vertex_settings).await;
-    match vertex_status {
+    match antigravity::adapter().probe(vertex_missing_adc).await {
         ProviderStatus::Available { auth, .. } => {
-            assert_eq!(
-                auth,
-                ProviderAuthStatus::Authenticated {
-                    label: Some("Vertex AI / Agent Platform".into()),
-                    account: Some("vertex-proj (europe-west4)".into()),
-                }
+            assert!(
+                matches!(auth, ProviderAuthStatus::Unknown { .. }),
+                "expected Unknown when explicit ADC file is missing, got {auth:?}"
             );
         }
-        other => panic!("expected Vertex AI Agent Platform authenticated, got {other:?}"),
+        other => panic!("expected Available + Unknown when ADC is missing, got {other:?}"),
     }
 }
 

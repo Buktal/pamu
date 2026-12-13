@@ -593,4 +593,49 @@ fn rate_limit_timing_extracts_json_and_text_resets_and_retry_after() {
         None,
     );
     assert_eq!(explicit_utc, Some(1_796_658_300_000));
+
+    let (no_space_pm, _) = extract_rate_limit_timing(
+        "You've hit your usage limit. Try again at Dec 7, 2026, 3:45PM UTC.",
+        None,
+    );
+    assert_eq!(no_space_pm, Some(1_796_658_300_000));
+}
+
+#[test]
+fn auth_json_and_failure_status_code_boundaries_ignore_empty_and_substrings() {
+    use pamu_adapter_support::{auth::read_auth_json_providers, failure::build_provider_failure};
+
+    let dir = std::env::temp_dir().join(format!("pamu-auth-test-{}", Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let auth_path = dir.join("auth.json");
+    fs::write(
+        &auth_path,
+        r#"{
+            "$schema": "https://example.com/schema.json",
+            "empty_obj": {},
+            "blank_nested": { "api_key": "   ", "enabled": false, "$note": "ignored" },
+            "valid_nested": { "tokens": { "access": "tok-123" } }
+        }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        read_auth_json_providers(&auth_path),
+        Some(vec!["valid_nested".to_string()])
+    );
+    let _ = fs::remove_dir_all(&dir);
+
+    let false_pos_4290 = build_provider_failure(None, None, "Bind failed on port 4290", None);
+    assert_eq!(false_pos_4290.category, FailureCategory::Provider);
+
+    let false_pos_4012 = build_provider_failure(None, None, "Record id_4012 rejected", None);
+    assert_eq!(false_pos_4012.category, FailureCategory::Provider);
+
+    let real_429 = build_provider_failure(None, None, "HTTP 429 rate limited", None);
+    assert_eq!(real_429.category, FailureCategory::RateLimit);
+
+    let real_401 = build_provider_failure(None, None, "HTTP 401 unauthorized request", None);
+    assert_eq!(real_401.category, FailureCategory::Auth);
+
+    let real_403 = build_provider_failure(None, None, "Error [403] forbidden", None);
+    assert_eq!(real_403.category, FailureCategory::Auth);
 }

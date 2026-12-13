@@ -49,11 +49,16 @@ const MAX_TOOL_INPUT_BUFFER_CHARS = 64 * 1024;
 function addReasoningText(turn: Turn, itemId: string, text: string) {
   if (!text) return;
   markStarted(turn);
-  const existing = turn.reasoningBlocks.get(itemId) ?? "";
-  if (existing.length < MAX_REASONING_BUFFER_CHARS) {
-    const remaining = MAX_REASONING_BUFFER_CHARS - existing.length;
-    turn.reasoningBlocks.set(itemId, existing + text.slice(0, remaining));
+  const prev = turn.reasoningBlocks.get(itemId);
+  let prefix = prev?.prefix ?? "";
+  if (prefix.length < MAX_REASONING_BUFFER_CHARS) {
+    const remaining = MAX_REASONING_BUFFER_CHARS - prefix.length;
+    prefix += text.slice(0, remaining);
   }
+  turn.reasoningBlocks.set(itemId, {
+    prefix,
+    emittedChars: (prev?.emittedChars ?? 0) + text.length,
+  });
   emit({ type: "reasoningDelta", turnId: turn.id, itemId, text });
 }
 
@@ -282,10 +287,15 @@ export function handleAssistantMessage(
       block.type === "thinking" &&
       typeof block.thinking === "string"
     ) {
-      const seen = turn.reasoningBlocks.get(key) ?? "";
-      if (block.thinking.startsWith(seen)) {
-        addReasoningText(turn, key, block.thinking.slice(seen.length));
-      } else if (!seen && block.thinking.length > 0) {
+      const seen = turn.reasoningBlocks.get(key);
+      if (seen) {
+        if (
+          block.thinking.startsWith(seen.prefix) &&
+          block.thinking.length > seen.emittedChars
+        ) {
+          addReasoningText(turn, key, block.thinking.slice(seen.emittedChars));
+        }
+      } else if (block.thinking.length > 0) {
         addReasoningText(turn, key, block.thinking);
       }
       completeReasoning(turn, key);
@@ -388,7 +398,7 @@ function extractToolResultText(content: unknown): string {
 }
 
 // Extracts numeric exit code and optional stdout/stderr details from Claude's structured tool_use_result.
-function inspectCommandResult(
+export function inspectCommandResult(
   resultText: string,
   toolUseResult: unknown,
   isError: boolean,
@@ -404,7 +414,7 @@ function inspectCommandResult(
       }
     }
   }
-  if (exitCode === null) {
+  if (exitCode === null && isError) {
     const match = /(?:^|\b)exit code[:\s]+(-?\d+)/i.exec(resultText);
     if (match) {
       const parsed = Number.parseInt(match[1], 10);

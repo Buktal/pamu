@@ -3624,6 +3624,7 @@ name = "pamu-adapter-opencode"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "junction",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-provider-api",

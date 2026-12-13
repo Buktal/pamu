@@ -105,11 +105,21 @@ impl Session {
             };
             if kind == "permission.asked" {
                 return self
-                    .on_child_permission_asked(turn_id, &child_id, data)
+                    .handle_permission_asked(&child_id, data, Some((turn_id, &child_id)))
                     .await;
             }
             if kind == "form.created" {
-                return self.on_child_form_created(turn_id, &child_id, data).await;
+                if let Some((interaction, pending)) = interaction::decode_form(&child_id, data) {
+                    self.open_interaction(interaction, pending, Some((turn_id, &child_id)))
+                        .await?;
+                }
+                return Ok(());
+            }
+            if matches!(
+                kind,
+                "permission.replied" | "form.replied" | "form.cancelled"
+            ) {
+                return self.close_interaction_by_native_id(data).await;
             }
             let events = self
                 .subagents
@@ -235,21 +245,17 @@ impl Session {
             | "session.tool.progress"
             | "session.tool.success"
             | "session.tool.failed" => self.receive_tool_event(kind, data).await?,
-            "permission.asked" => self.on_permission_asked(data).await?,
-            "form.created" => self.on_form_created(data).await?,
-            "permission.replied" | "form.replied" | "form.cancelled" => {
-                let native_id = data["requestID"]
-                    .as_str()
-                    .or_else(|| data["formID"].as_str())
-                    .or_else(|| data["id"].as_str());
-                if let Some(native_id) = native_id
-                    && let Some(turn) = self.turn.as_mut()
-                    && let Some(request_id) = turn.driver.find_request_where(|r| r.id == native_id)
-                {
-                    turn.driver.take_request(request_id);
-                    self.emit(ProviderEvent::InteractionClosed { request_id })
-                        .await?;
+            "permission.asked" => {
+                let parent_id = self.id.clone();
+                self.handle_permission_asked(&parent_id, data, None).await?;
+            }
+            "form.created" => {
+                if let Some((interaction, pending)) = interaction::decode_form(&self.id, data) {
+                    self.open_interaction(interaction, pending, None).await?;
                 }
+            }
+            "permission.replied" | "form.replied" | "form.cancelled" => {
+                self.close_interaction_by_native_id(data).await?;
             }
             _ => {}
         }
@@ -326,8 +332,14 @@ impl Session {
         Ok(())
     }
 
-    /// Evaluates client-side permission policy on `permission.asked` before auto-replying or prompting.
-    async fn on_permission_asked(&mut self, data: &Value) -> Result<(), String> {
+    /// Evaluates client-side permission policy on parent or child `permission.asked` events
+    /// before auto-replying or opening a user prompt targeting `target_session_id`.
+    async fn handle_permission_asked(
+        &mut self,
+        target_session_id: &str,
+        data: &Value,
+        child_ctx: Option<(Uuid, &str)>,
+    ) -> Result<(), String> {
         let Some(request_id) = data["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
             return Ok(());
         };
@@ -342,15 +354,20 @@ impl Session {
             &resources,
         ) {
             PermissionDecision::AutoAllow => {
-                let _ =
-                    interaction::reply_permission(&self.api, &self.id, request_id, "once", None)
-                        .await;
+                let _ = interaction::reply_permission(
+                    &self.api,
+                    target_session_id,
+                    request_id,
+                    "once",
+                    None,
+                )
+                .await;
                 Ok(())
             }
             PermissionDecision::HardReject(reason) => {
                 let _ = interaction::reply_permission(
                     &self.api,
-                    &self.id,
+                    target_session_id,
                     request_id,
                     "reject",
                     Some(reason),
@@ -359,48 +376,36 @@ impl Session {
                 Ok(())
             }
             PermissionDecision::PromptUser => {
-                if let Some((interaction, pending)) = interaction::decode_permission(data) {
-                    self.open_interaction(interaction, pending, None).await?;
+                if let Some((interaction, pending)) =
+                    interaction::decode_permission(target_session_id, data)
+                {
+                    self.open_interaction(interaction, pending, child_ctx)
+                        .await?;
                 }
                 Ok(())
             }
         }
     }
 
-    /// Opens a structured question interaction from an OpenCode 2.x `form.created` event.
-    async fn on_form_created(&mut self, data: &Value) -> Result<(), String> {
-        if let Some((interaction, pending)) = interaction::decode_form(data) {
-            self.open_interaction(interaction, pending, None).await?;
+    /// Closes a settled OpenCode permission/form request and resumes any waiting child subagent.
+    async fn close_interaction_by_native_id(&mut self, data: &Value) -> Result<(), String> {
+        let native_id = data["requestID"]
+            .as_str()
+            .or_else(|| data["formID"].as_str())
+            .or_else(|| data["id"].as_str());
+        let Some((turn_id, request_id)) = native_id.and_then(|native_id| {
+            let turn = self.turn.as_mut()?;
+            let request_id = turn.driver.find_request_where(|r| r.id == native_id)?;
+            turn.driver.take_request(request_id)?;
+            Some((turn.driver.id(), request_id))
+        }) else {
+            return Ok(());
+        };
+        if let Some(ev) = self.subagents.end_child_interaction(turn_id, request_id) {
+            self.emit(ev).await?;
         }
-        Ok(())
-    }
-
-    /// Bubbles a child-session `permission.asked` request up to the parent turn with `SubagentOrigin`.
-    async fn on_child_permission_asked(
-        &mut self,
-        turn_id: Uuid,
-        child_id: &str,
-        data: &Value,
-    ) -> Result<(), String> {
-        if let Some((interaction, pending)) = interaction::decode_permission(data) {
-            self.open_interaction(interaction, pending, Some((turn_id, child_id)))
-                .await?;
-        }
-        Ok(())
-    }
-
-    /// Bubbles a child-session `form.created` request up to the parent turn with `SubagentOrigin`.
-    async fn on_child_form_created(
-        &mut self,
-        turn_id: Uuid,
-        child_id: &str,
-        data: &Value,
-    ) -> Result<(), String> {
-        if let Some((interaction, pending)) = interaction::decode_form(data) {
-            self.open_interaction(interaction, pending, Some((turn_id, child_id)))
-                .await?;
-        }
-        Ok(())
+        self.emit(ProviderEvent::InteractionClosed { request_id })
+            .await
     }
 
     /// Registers a pending interaction on the active turn and emits `InteractionOpened` once per native ID.
@@ -723,7 +728,7 @@ fn block_key(data: &Value) -> String {
 }
 
 /// Parses positive context window token usage from OpenCode 2.x SSE usage or compaction payloads.
-fn parse_opencode_context_usage(data: &Value) -> Option<ContextUsage> {
+pub(crate) fn parse_opencode_context_usage(data: &Value) -> Option<ContextUsage> {
     let usage = data
         .get("usage")
         .filter(|v| v.is_object())
@@ -736,13 +741,26 @@ fn parse_opencode_context_usage(data: &Value) -> Option<ContextUsage> {
             let input = positive_u64(usage.get("inputTokens"))
                 .or_else(|| positive_u64(usage.get("input")))
                 .unwrap_or(0);
+            let cache_obj = usage.get("cache").filter(|v| v.is_object());
             let cache_read = positive_u64(usage.get("cacheRead"))
                 .or_else(|| positive_u64(usage.get("cacheReadInputTokens")))
+                .or_else(|| cache_obj.and_then(|c| positive_u64(c.get("read"))))
+                .unwrap_or(0);
+            let cache_write = positive_u64(usage.get("cacheWrite"))
+                .or_else(|| positive_u64(usage.get("cacheWriteInputTokens")))
+                .or_else(|| cache_obj.and_then(|c| positive_u64(c.get("write"))))
                 .unwrap_or(0);
             let output = positive_u64(usage.get("outputTokens"))
                 .or_else(|| positive_u64(usage.get("output")))
                 .unwrap_or(0);
-            let sum = input.saturating_add(cache_read).saturating_add(output);
+            let reasoning = positive_u64(usage.get("reasoningTokens"))
+                .or_else(|| positive_u64(usage.get("reasoning")))
+                .unwrap_or(0);
+            let sum = input
+                .saturating_add(cache_read)
+                .saturating_add(cache_write)
+                .saturating_add(output)
+                .saturating_add(reasoning);
             (sum > 0).then_some(sum)
         })?;
     let max_tokens = positive_u64(usage.get("maxTokens"))

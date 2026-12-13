@@ -7,6 +7,7 @@ let turnNumber = 0;
 let turnId;
 let resumed = false;
 let resumeCount = 0;
+let rejectNextInterrupt = false;
 
 function send(message) {
   process.stdout.write(JSON.stringify(message) + "\n");
@@ -335,6 +336,14 @@ if (process.argv.includes("--version")) {
         const prompt = params.input[0].text;
         turnId = "turn-" + ++turnNumber;
         const turn = { id: turnId, status: "inProgress" };
+        if (prompt === "early-interrupt") {
+          rejectNextInterrupt = true;
+          setTimeout(() => {
+            reply(id, { turn });
+            notify("turn/started", { turn });
+          }, 80);
+          break;
+        }
         notify("turn/started", { turn });
         reply(id, { turn });
         if (prompt === "approve") {
@@ -382,6 +391,16 @@ if (process.argv.includes("--version")) {
           complete(`VERBATIM:${prompt}`);
         } else if (prompt === "structured") {
           emitStructuredScenario();
+        } else if (prompt === "rate-limits") {
+          send({
+            method: "account/rateLimits/updated",
+            params: {
+              rateLimits: {
+                primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 1893456000 },
+              },
+            },
+          });
+          complete("rate-limits-ok");
         } else if (prompt === "fail") {
           emitFailureScenario();
         } else if (prompt !== "interrupt") {
@@ -421,7 +440,12 @@ if (process.argv.includes("--version")) {
       }
       case "turn/interrupt":
         if (params.turnId !== turnId) throw new Error("Interrupt must use the native turn ID");
-        reply(id, {});
+        if (rejectNextInterrupt) {
+          rejectNextInterrupt = false;
+          send({ id, error: { code: -32001, message: "Turn already completing" } });
+        } else {
+          reply(id, {});
+        }
         notify("turn/completed", { turn: { id: turnId, status: "interrupted", items: [] } });
         break;
       case undefined:

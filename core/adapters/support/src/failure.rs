@@ -449,24 +449,28 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
         .trim_end_matches(|c: char| !c.is_ascii_digit())
         .parse()
         .ok()?;
-    let meridiem = tokens
-        .get(4)
-        .map(|s| s.trim_matches('.').to_ascii_lowercase());
-    let tz_index = match meridiem.as_deref() {
-        Some("pm") => {
-            if hour < 12 {
-                hour += 12;
-            }
+    let inline_meridiem = m_str
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_matches('.')
+        .to_ascii_lowercase();
+    let (meridiem, tz_index) = if matches!(inline_meridiem.as_str(), "am" | "pm") {
+        (Some(inline_meridiem), 4)
+    } else {
+        let next = tokens
+            .get(4)
+            .map(|s| s.trim_matches('.').to_ascii_lowercase());
+        let tz_index = if matches!(next.as_deref(), Some("am" | "pm")) {
             5
-        }
-        Some("am") => {
-            if hour == 12 {
-                hour = 0;
-            }
-            5
-        }
-        _ => 4,
+        } else {
+            4
+        };
+        (next, tz_index)
     };
+    match meridiem.as_deref() {
+        Some("pm") if hour < 12 => hour += 12,
+        Some("am") if hour == 12 => hour = 0,
+        _ => {}
+    }
     let explicit_utc = is_explicit_utc_token(tokens.get(tz_index).copied());
     civil_to_epoch_ms(year, month, day, hour, minute, 0, explicit_utc)
 }
@@ -535,6 +539,25 @@ fn parse_relative_duration_ms(tail: &str) -> Option<u64> {
     (matched_any && total_ms > 0).then_some(total_ms)
 }
 
+/// Returns whether `haystack` contains HTTP status `code` as a standalone token.
+fn contains_status_code(haystack: &str, code: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = haystack[offset..].find(code) {
+        let start = offset + rel;
+        let end = start + code.len();
+        let before_ok =
+            start == 0 || (!bytes[start - 1].is_ascii_alphanumeric() && bytes[start - 1] != b'_');
+        let after_ok =
+            end == bytes.len() || (!bytes[end].is_ascii_alphanumeric() && bytes[end] != b'_');
+        if before_ok && after_ok {
+            return true;
+        }
+        offset = end;
+    }
+    false
+}
+
 /// Falls back to message keyword heuristics when structured status and code are absent.
 fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
     let trimmed = raw_message.trim();
@@ -542,8 +565,8 @@ fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
         return (FailureCategory::Unknown, true);
     }
     let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("401")
-        || lower.contains("403")
+    if contains_status_code(&lower, "401")
+        || contains_status_code(&lower, "403")
         || lower.contains("unauthorized")
         || lower.contains("unauthenticated")
         || lower.contains("invalid api key")
@@ -554,7 +577,7 @@ fn classify_from_message(raw_message: &str) -> (FailureCategory, bool) {
     {
         return (FailureCategory::Auth, false);
     }
-    if lower.contains("429")
+    if contains_status_code(&lower, "429")
         || lower.contains("rate limit")
         || lower.contains("rate_limit")
         || lower.contains("too many requests")

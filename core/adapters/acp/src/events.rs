@@ -465,10 +465,7 @@ fn emit_acp_subagent_extension_update(
                 .or_else(|| fallback_title.map(compact_title).filter(|t| !t.is_empty())),
             prompt_preview: read_opt("promptPreview").or_else(|| read_opt("prompt")),
             status,
-            can_cancel: sub
-                .get("canCancel")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            can_cancel: false,
             has_detailed_stream: false,
             current_step_summary: read_opt("currentStepSummary").or_else(|| read_opt("summary")),
             error: read_opt("error"),

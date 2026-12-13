@@ -385,23 +385,16 @@ export class ClaudeSubagentTracker {
       const isError = block.is_error === true;
       const outputText = extractNestedToolResultText(block.content);
       const status: ToolCallStatus = isError ? "failed" : "completed";
-      emit({
-        type: "subagentItemDelta",
-        turnId: turn.id,
-        delta: {
-          nativeSubagentId: subagent.nativeSubagentId,
-          itemId: `tool:${callId}`,
-          kind: "tool_call",
-          title: meta?.title ?? null,
-          toolName: meta?.toolName ?? null,
-          toolKind: meta?.kind ?? null,
-          status,
-          textDelta: null,
-          inputPreview: null,
-          outputDelta: !isError && outputText ? outputText : null,
-          error: isError ? outputText || "工具调用失败" : null,
-          completed: true,
-        },
+      this.emitSubagentDelta(turn, subagent, {
+        itemId: `tool:${callId}`,
+        kind: "tool_call",
+        title: meta?.title ?? null,
+        toolName: meta?.toolName ?? null,
+        toolKind: meta?.kind ?? null,
+        status,
+        outputDelta: !isError && outputText ? outputText : null,
+        error: isError ? outputText || "工具调用失败" : null,
+        completed: true,
       });
     }
   }
@@ -644,7 +637,7 @@ export class ClaudeSubagentTracker {
       promptPreview,
       status: "running",
       canCancel: true,
-      hasDetailedStream: true,
+      hasDetailedStream: false,
       currentStepSummary: null,
       error: null,
       textBlocks: new Map(),
@@ -718,6 +711,7 @@ export class ClaudeSubagentTracker {
       completed?: boolean;
     },
   ) {
+    subagent.hasDetailedStream = true;
     emit({
       type: "subagentItemDelta",
       turnId: turn.id,

@@ -49,6 +49,33 @@ describe("Claude bridge native session fork", () => {
     expect(resolveClaudeTurnCutoffMessageId(messages, 0)).toBeNull();
   });
 
+  test("skips tool_result-only user records when resolving turn ordinals", () => {
+    const toolResultMsg: SessionMessage = {
+      type: "user",
+      uuid: "u1-tool-result",
+      session_id: "11111111-1111-4111-8111-111111111111",
+      message: {
+        role: "user",
+        content: [
+          { type: "tool_result", tool_use_id: "call-1", content: "ok" },
+        ],
+      },
+      parent_tool_use_id: null,
+      parent_agent_id: null,
+    };
+    const messages: SessionMessage[] = [
+      msg("user", "u1"),
+      msg("assistant", "a1-tool"),
+      toolResultMsg,
+      msg("assistant", "a1-final"),
+      msg("user", "u2"),
+      msg("assistant", "a2-final"),
+    ];
+
+    expect(resolveClaudeTurnCutoffMessageId(messages, 1)).toBe("a1-final");
+    expect(resolveClaudeTurnCutoffMessageId(messages, 2)).toBe("a2-final");
+  });
+
   test("forks whole session directly without fetching session messages", async () => {
     const calls: Array<{ sessionId: string; options: unknown }> = [];
     let getMessagesCalled = false;

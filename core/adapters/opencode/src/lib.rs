@@ -68,7 +68,7 @@ impl ProviderAdapter for OpenCodeAdapter {
                 fork_at_turn: true,
                 list_native_sessions: true,
                 subagents: true,
-                subagent_cancel: false,
+                subagent_cancel: true,
                 context_usage: true,
                 dynamic_capabilities: false,
             },

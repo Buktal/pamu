@@ -11,8 +11,8 @@ use pamu_adapter_support::{
     turn::{ToolCallCompletion, ToolCallStart},
 };
 use pamu_provider_api::{
-    ProviderEvent, ProviderFailure, SubagentLifecycleUpdate, SubagentStatus, ToolCallStatus,
-    ToolKind, TurnInput,
+    ContextUsage, ProviderEvent, ProviderFailure, SubagentLifecycleUpdate, SubagentStatus,
+    ToolCallStatus, ToolKind, TurnInput,
 };
 
 use crate::{PI_MAX_INLINE_IMAGE_BYTES, PI_MAX_INLINE_TOTAL_BYTES};
@@ -369,4 +369,32 @@ fn extract_exit_code(result: &Value) -> Option<i32> {
         .or_else(|| result["details"]["exitCode"].as_i64())
         .or_else(|| result["details"]["exit_code"].as_i64())
         .and_then(|v| i32::try_from(v).ok())
+}
+
+/// Extracts positive context window token usage from Pi `compaction_end.result` or `message_end.usage`.
+pub(crate) fn parse_pi_context_usage(value: &Value) -> Option<ContextUsage> {
+    if !value.is_object() {
+        return None;
+    }
+    let pos = |key: &str| value.get(key).and_then(Value::as_u64).filter(|&n| n > 0);
+    let used_tokens = pos("tokensAfter")
+        .or_else(|| pos("postTokens"))
+        .or_else(|| pos("usedTokens"))
+        .or_else(|| pos("totalTokens"))
+        .or_else(|| {
+            let input = pos("input").or_else(|| pos("inputTokens")).unwrap_or(0);
+            let cache_read = pos("cacheRead").unwrap_or(0);
+            let cache_write = pos("cacheWrite").unwrap_or(0);
+            let output = pos("output").or_else(|| pos("outputTokens")).unwrap_or(0);
+            let sum = input
+                .saturating_add(cache_read)
+                .saturating_add(cache_write)
+                .saturating_add(output);
+            (sum > 0).then_some(sum)
+        })?;
+    let max_tokens = pos("contextWindow").or_else(|| pos("maxTokens"));
+    Some(ContextUsage {
+        used_tokens,
+        max_tokens,
+    })
 }

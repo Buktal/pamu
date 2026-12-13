@@ -417,9 +417,8 @@ pub(super) fn parse_codex_token_usage(params: &Value) -> Option<ContextUsage> {
         .or_else(|| token_usage.get("total").filter(|value| value.is_object()))?;
     let used_tokens = extract_positive_u64(snapshot.get("totalTokens")).or_else(|| {
         let input = extract_positive_u64(snapshot.get("inputTokens")).unwrap_or(0);
-        let cached = extract_positive_u64(snapshot.get("cachedInputTokens")).unwrap_or(0);
         let output = extract_positive_u64(snapshot.get("outputTokens")).unwrap_or(0);
-        let sum = input.saturating_add(cached).saturating_add(output);
+        let sum = input.saturating_add(output);
         (sum > 0).then_some(sum)
     })?;
     let max_tokens = extract_positive_u64(token_usage.get("modelContextWindow"));

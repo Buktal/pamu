@@ -7,8 +7,8 @@ mod events;
 mod fork;
 mod interaction;
 mod launch_args;
-mod session;
-mod sessions;
+pub(crate) mod session;
+pub(crate) mod sessions;
 mod turn;
 
 #[cfg(test)]
@@ -263,14 +263,13 @@ pub(crate) fn materialize_extension() -> Result<PathBuf, String> {
         .clone()
 }
 
-/// Resolves the Pi CLI executable from `settings.executable_path`, `PiInstanceConfig.binary_path`,
+/// Resolves the Pi CLI executable from `PiInstanceConfig.binary_path`, `settings.executable_path`,
 /// `PATH`, or `~/.local/bin`.
 pub(crate) fn locate(settings: &ProviderSettings) -> Result<PathBuf, CliProbeError> {
-    let configured = settings.executable_path.as_deref().or_else(|| {
-        pi_config(settings)
-            .and_then(|cfg| cfg.binary_path.as_deref())
-            .map(Path::new)
-    });
+    let configured = pi_config(settings)
+        .and_then(|cfg| cfg.binary_path.as_deref())
+        .map(Path::new)
+        .or(settings.executable_path.as_deref());
     let mut fallbacks = Vec::new();
     if let Some(dir) = process::local_bin_dir() {
         fallbacks.push(dir);

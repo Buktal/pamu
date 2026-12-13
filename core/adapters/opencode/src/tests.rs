@@ -280,3 +280,113 @@ fn opencode_auth_probe_detects_remote_providers_and_local_env_or_auth_json() {
         ProviderAuthStatus::Unauthenticated { detail: None }
     );
 }
+
+/// Creates a dangling symlink (Unix) or directory junction (Windows) escaping `workspace`.
+fn create_dangling_escape_link(
+    workspace: &std::path::Path,
+    outside_missing: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let link_path = workspace.join("escape");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(outside_missing, &link_path)
+            .ok()
+            .map(|()| link_path)
+    }
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_file(outside_missing, &link_path).is_ok() {
+            return Some(link_path);
+        }
+        let outside_dir = outside_missing.parent()?.join("dangling-target-dir");
+        std::fs::create_dir_all(&outside_dir).ok()?;
+        junction::create(&outside_dir, &link_path).ok()?;
+        std::fs::remove_dir(&outside_dir).ok()?;
+        Some(link_path)
+    }
+}
+
+/// Verifies `policy::evaluate_permission_asked` in `AutoEdit` blocks escaping or dangling
+/// symlinks/junctions while allowing valid non-existent workspace paths, and parses nested cache usage.
+#[test]
+fn enforces_opencode_policy_symlinks_context_usage_and_child_block_key() {
+    use pamu_provider_api::PermissionMode;
+
+    use crate::{
+        policy::{PermissionDecision, evaluate_permission_asked},
+        session::dispatch::parse_opencode_context_usage,
+    };
+
+    let outer = tempfile::tempdir().unwrap();
+    let workspace = outer.path().join("workspace");
+    let outside = outer.path().join("outside");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+
+    assert_eq!(
+        evaluate_permission_asked(
+            PermissionMode::AutoEdit,
+            &workspace,
+            false,
+            "edit",
+            &["src/new.rs".into()],
+        ),
+        PermissionDecision::AutoAllow
+    );
+
+    let outside_missing = outside.join("secret.txt");
+    let escape_link = create_dangling_escape_link(&workspace, &outside_missing)
+        .expect("expected dangling symlink or junction");
+    assert_eq!(
+        evaluate_permission_asked(
+            PermissionMode::AutoEdit,
+            &workspace,
+            false,
+            "edit",
+            &[
+                escape_link.to_string_lossy().into_owned(),
+                "escape/nested.txt".into()
+            ],
+        ),
+        PermissionDecision::PromptUser
+    );
+
+    let usage = parse_opencode_context_usage(&json!({
+        "tokens": {
+            "input": 400,
+            "cache": { "read": 1_200, "write": 150 },
+            "output": 200,
+            "reasoning": 50
+        },
+        "contextWindow": 128_000
+    }))
+    .expect("nested cache/reasoning context usage should parse");
+    assert_eq!(usage.used_tokens, 2_000);
+    assert_eq!(usage.max_tokens, Some(128_000));
+
+    let mut tracker = OpenCodeSubagentTracker::default();
+    let turn_id = Uuid::new_v4();
+    let child_id = tracker
+        .resolve_child_session(
+            "parent-1",
+            "session.created",
+            &json!({ "id": "child-1", "parentID": "parent-1" }),
+        )
+        .unwrap();
+    let delta_events = tracker.handle_child_event(
+        turn_id,
+        &child_id,
+        "session.text.delta",
+        &json!({
+            "sessionID": "child-1",
+            "assistantMessageID": "msg-asst-9",
+            "ordinal": 2,
+            "delta": "hi"
+        }),
+    );
+    assert!(matches!(
+        delta_events.first(),
+        Some(ProviderEvent::SubagentItemDelta { delta, .. })
+            if delta.item_id == "msg-asst-9:2"
+    ));
+}

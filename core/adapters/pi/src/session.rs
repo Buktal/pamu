@@ -9,12 +9,13 @@ use uuid::Uuid;
 
 use pamu_adapter_support::{
     process::JsonProcess,
+    reasoning::normalize_reasoning_effort,
     session::{self, NdjsonChannel},
     turn::{NativeOutcome, TurnDriver},
 };
 use pamu_provider_api::{
-    CompactionTrigger, ContextUsage, InteractionReply, InteractionRequest, ProviderCommand,
-    ProviderEvent, ProviderFailure, SessionContext, TurnInput, TurnStatus,
+    CompactionTrigger, InteractionReply, InteractionRequest, ProviderCommand, ProviderEvent,
+    ProviderFailure, SessionContext, TurnInput, TurnStatus,
 };
 
 use crate::{
@@ -22,7 +23,7 @@ use crate::{
         ReportedModel, is_valid_thinking_level, parse_available_models, parse_compact_command,
         resolve_model_slug, rpc_request,
     },
-    events::{build_pi_failure, build_prompt_payload},
+    events::{build_pi_failure, build_prompt_payload, parse_pi_context_usage},
     interaction,
     launch_args::pi_config,
     turn::Turn,
@@ -111,12 +112,8 @@ async fn initialize_session(
         let id = m.get("id")?.as_str()?.trim();
         (!provider.is_empty() && !id.is_empty()).then(|| (provider.to_string(), id.to_string()))
     });
-    let baseline_thinking = state
-        .get("thinkingLevel")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let baseline_thinking =
+        normalize_reasoning_effort(state.get("thinkingLevel").and_then(Value::as_str));
 
     let custom_models: Vec<String> = pi_config(&context.settings)
         .map(|cfg| cfg.custom_models.clone())
@@ -256,9 +253,7 @@ impl Session {
         reasoning_effort: Option<&str>,
     ) -> Result<(), String> {
         let requested_model = model_id.map(str::trim).filter(|s| !s.is_empty());
-        let requested_thinking = reasoning_effort
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty());
+        let requested_thinking = normalize_reasoning_effort(reasoning_effort);
 
         match requested_model {
             Some(slug) if self.applied_model.as_deref() != Some(slug) => {
@@ -297,15 +292,16 @@ impl Session {
                     .await?;
                 self.applied_thinking = Some(level);
             }
-            None if self.baseline_thinking.is_some()
+            None if self.applied_thinking.is_some()
                 && self.applied_thinking != self.baseline_thinking =>
             {
-                if let Some(level) = self.baseline_thinking.clone()
-                    && is_valid_thinking_level(&level)
-                {
-                    self.send_set_thinking(&level, "Pi 恢复思考强度超时")
+                if let Some(target) = resolve_thinking_reset_target(
+                    self.baseline_thinking.as_deref(),
+                    self.applied_thinking.as_deref(),
+                ) {
+                    self.send_set_thinking(&target, "Pi 恢复思考强度超时")
                         .await?;
-                    self.applied_thinking = Some(level);
+                    self.applied_thinking = self.baseline_thinking.clone();
                 }
             }
             _ => {}
@@ -754,35 +750,24 @@ impl Session {
     }
 }
 
-/// Extracts positive context window token usage from Pi `compaction_end.result` or `message_end.usage`.
-fn parse_pi_context_usage(value: &Value) -> Option<ContextUsage> {
-    if !value.is_object() {
-        return None;
-    }
-    let pos = |key: &str| value.get(key).and_then(Value::as_u64).filter(|&n| n > 0);
-    let used_tokens = pos("tokensAfter")
-        .or_else(|| pos("postTokens"))
-        .or_else(|| pos("usedTokens"))
-        .or_else(|| pos("totalTokens"))
-        .or_else(|| {
-            let input = pos("input").or_else(|| pos("inputTokens")).unwrap_or(0);
-            let cache_read = pos("cacheRead").unwrap_or(0);
-            let cache_write = pos("cacheWrite").unwrap_or(0);
-            let output = pos("output").or_else(|| pos("outputTokens")).unwrap_or(0);
-            let sum = input
-                .saturating_add(cache_read)
-                .saturating_add(cache_write)
-                .saturating_add(output);
-            (sum > 0).then_some(sum)
-        })?;
-    let max_tokens = pos("contextWindow").or_else(|| pos("maxTokens"));
-    Some(ContextUsage {
-        used_tokens,
-        max_tokens,
-    })
-}
-
 /// Extracts a human-readable error message from a failed Pi RPC response frame.
 fn error_text(event: &Value) -> String {
     event["error"].as_str().unwrap_or("Pi RPC 请求失败").into()
+}
+
+/// Resolves the target thinking level when clearing per-turn `reasoning_effort` overrides.
+pub(crate) fn resolve_thinking_reset_target(
+    baseline_thinking: Option<&str>,
+    applied_thinking: Option<&str>,
+) -> Option<String> {
+    applied_thinking?;
+    if applied_thinking == baseline_thinking {
+        return None;
+    }
+    Some(
+        baseline_thinking
+            .filter(|level| is_valid_thinking_level(level))
+            .unwrap_or("off")
+            .to_string(),
+    )
 }

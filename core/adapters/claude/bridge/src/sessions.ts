@@ -136,7 +136,7 @@ function extractToolSummaries(content: unknown): ClaudeImportedToolSummary[] {
 }
 
 // Returns whether a top-level user message carries only tool results rather than a user prompt turn.
-function isToolResultOnlyUserMessage(content: unknown): boolean {
+export function isToolResultOnlyUserMessage(content: unknown): boolean {
   if (!Array.isArray(content) || content.length === 0) return false;
   return content.every(
     (block) =>

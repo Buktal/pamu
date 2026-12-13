@@ -87,7 +87,8 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
         other => panic!("expected Available with literal arg/env echo, got {other:?}"),
     }
 
-    // 3. Decoupled auth: CLI is Available while Unauthenticated, reporting agent + terminal + env_var.
+    // 3. Decoupled auth: CLI is Available with Unknown auth when interactive Terminal/Agent
+    // methods exist without configured EnvVar credentials.
     settings.driver_config = Some(ProviderDriverConfig::Acp(AcpInstanceConfig {
         source: AcpSourceKind::Registry,
         agent_id: Some("demo-registry".into()),
@@ -101,7 +102,7 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
             auth_methods: Some(methods),
             ..
         } => {
-            assert!(matches!(auth, ProviderAuthStatus::Unauthenticated { .. }));
+            assert!(matches!(auth, ProviderAuthStatus::Unknown { .. }));
             assert_eq!(methods.len(), 3);
             assert_eq!(methods[0].id, "oauth-login");
             assert_eq!(methods[0].kind, AcpAuthMethodKind::Agent);
@@ -118,7 +119,7 @@ async fn registry_acp_resolves_literal_args_env_missing_cli_and_decoupled_3way_a
             assert_eq!(methods[2].kind, AcpAuthMethodKind::EnvVar);
             assert_eq!(methods[2].env_var_name.as_deref(), Some("DEMO_ACP_API_KEY"));
         }
-        other => panic!("expected Available + Unauthenticated + 3 authMethods, got {other:?}"),
+        other => panic!("expected Available + Unknown + 3 authMethods, got {other:?}"),
     }
 
     // 4. Setting the required env_var transitions decoupled auth to Authenticated.

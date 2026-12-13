@@ -55,6 +55,19 @@ pub fn detect_ambient_api_key_env() -> Option<&'static str> {
     })
 }
 
+/// Reports whether an `auth.json` provider entry holds at least one non-empty credential value.
+fn has_non_empty_json_value(value: &Value) -> bool {
+    match value {
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Number(_) | Value::Bool(true) => true,
+        Value::Bool(false) | Value::Null => false,
+        Value::Array(items) => items.iter().any(has_non_empty_json_value),
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, val)| !key.starts_with('$') && has_non_empty_json_value(val)),
+    }
+}
+
 /// Reads configured provider IDs from a bounded JSON object file (such as `auth.json`).
 /// Returns `None` if the file cannot be read or is not a JSON object, or `Some(providers)` when parsed.
 pub fn read_auth_json_providers(path: &Path) -> Option<Vec<String>> {
@@ -73,12 +86,7 @@ pub fn read_auth_json_providers(path: &Path) -> Option<Vec<String>> {
             if id.is_empty() || id.starts_with('$') {
                 return None;
             }
-            let has_credential = match entry {
-                Value::String(text) => !text.trim().is_empty(),
-                Value::Object(map) => !map.is_empty(),
-                _ => false,
-            };
-            has_credential.then(|| id.to_string())
+            has_non_empty_json_value(entry).then(|| id.to_string())
         })
         .collect();
     providers.sort();

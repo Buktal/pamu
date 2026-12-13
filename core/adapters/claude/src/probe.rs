@@ -266,8 +266,8 @@ pub(crate) fn read_cached_quota_windows(
     let mut candidates = Vec::new();
     if let Some(config_dir) = env::configured_home_path(settings) {
         candidates.push(config_dir.join(".claude.json"));
-    }
-    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+    } else if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    {
         candidates.push(PathBuf::from(home).join(".claude.json"));
     }
     for path in candidates {

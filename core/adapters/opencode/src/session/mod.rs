@@ -2,7 +2,7 @@
 //! hot-switching models and 4-tier permission rules, and driving the command/SSE loop.
 //! Turn input dispatch and SSE event translation live in `session/dispatch.rs`.
 
-mod dispatch;
+pub(crate) mod dispatch;
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
@@ -498,7 +498,8 @@ impl Session {
         if let Some(ev) = self.subagents.end_child_interaction(turn_id, request_id) {
             self.emit(ev).await?;
         }
-        interaction::reply(&self.api, &self.id, request, reply).await
+        let target_session = request.target_session_id.clone();
+        interaction::reply(&self.api, &target_session, request, reply).await
     }
 
     /// Emits `TurnStarted` once on the first meaningful event of the active turn.
