@@ -101,16 +101,16 @@ export function MarketplaceCommandDialogBody({
       className="flex flex-col gap-4"
     >
       <div className="flex flex-col gap-1">
-        <h2 className="text-ui-base font-semibold text-foreground">{title}</h2>
+        <h2 className="text-base font-semibold text-foreground">{title}</h2>
         {guidance && (
-          <p className="text-ui-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {guidance.channelLabel}
           </p>
         )}
       </div>
 
       {loading && (
-        <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3.5 py-4 text-ui-sm text-muted-foreground">
+        <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface px-3.5 py-4 text-sm text-muted-foreground">
           <Spinner className="size-4" />
           <span>{t("provider.installerInspecting")}</span>
         </div>
@@ -131,7 +131,7 @@ export function MarketplaceCommandDialogBody({
           {guidance.command && (
             <div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-surface p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-ui-xs font-medium text-muted-foreground">
+                <span className="text-xs font-medium text-muted-foreground">
                   {t("marketplace.detailActionDialogManualCommandLabel")}
                 </span>
                 <Button
@@ -157,14 +157,14 @@ export function MarketplaceCommandDialogBody({
               </div>
               <pre
                 data-testid="marketplace-command-code"
-                className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-ui-xs text-foreground"
+                className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground"
               >
                 {guidance.command}
               </pre>
             </div>
           )}
 
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {launchedInTerminal
               ? t("provider.commandSentToTerminal")
               : guidance.note}

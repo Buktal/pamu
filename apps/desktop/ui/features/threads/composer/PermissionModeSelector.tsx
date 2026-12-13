@@ -122,7 +122,7 @@ export function PermissionModeSelector({
         <span className={cn("font-medium", spec.titleClassName)}>
           {t(spec.titleKey)}
         </span>
-        <span className="text-ui-xs leading-snug text-muted-foreground">
+        <span className="text-xs leading-snug text-muted-foreground">
           {t(spec.descriptionKey)}
         </span>
       </div>
@@ -144,7 +144,7 @@ export function PermissionModeSelector({
               aria-label={`${t("permission.selectorLabel")}: ${t(activeSpec.titleKey)}`}
               title={t(activeSpec.titleKey)}
               className={cn(
-                "group/perm inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-ui-sm font-medium transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
+                "group/perm inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm font-medium transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0",
                 activeSpec.triggerClassName,
               )}
             />

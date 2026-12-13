@@ -136,7 +136,7 @@ export function CommandPaletteEntryRow({
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Icon className="size-3.5 shrink-0 text-subtle-foreground" />
-        <span className="min-w-0 truncate text-ui-control font-medium text-foreground">
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">
           {query ? (
             <HighlightedSnippet text={primaryLabel} query={query} />
           ) : (
@@ -144,7 +144,7 @@ export function CommandPaletteEntryRow({
           )}
         </span>
       </div>
-      <div className="flex shrink-0 items-center gap-2 text-ui-xs text-subtle-foreground">
+      <div className="flex shrink-0 items-center gap-2 text-xs text-subtle-foreground">
         {entry.kind === "workspace" && (
           <>
             <span className="max-w-44 truncate font-mono">{entry.path}</span>
@@ -156,7 +156,7 @@ export function CommandPaletteEntryRow({
           </>
         )}
         {entry.kind === "action" && entry.shortcutHint && (
-          <kbd className="rounded-sm border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-ui-xs text-muted-foreground">
+          <kbd className="rounded-sm border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
             {entry.shortcutHint}
           </kbd>
         )}
@@ -214,7 +214,7 @@ export function ThreadSearchHitRow({
       <div className="flex min-w-0 items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {hasQuery && <MatchKindBadge kind={hit.kind} />}
-          <span className="min-w-0 truncate text-ui-control font-medium text-foreground">
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">
             {hasQuery && hit.kind === "title" ? (
               <HighlightedSnippet text={titleText} query={trimmedQuery} />
             ) : (
@@ -222,14 +222,14 @@ export function ThreadSearchHitRow({
             )}
           </span>
         </div>
-        <div className="flex shrink-0 items-center gap-2 text-ui-xs text-subtle-foreground">
+        <div className="flex shrink-0 items-center gap-2 text-xs text-subtle-foreground">
           <span className="max-w-28 truncate">{workspaceLabel}</span>
           <span className="font-mono tabular-nums">{timestamp}</span>
         </div>
       </div>
 
       {isMessageHit && (
-        <p className="line-clamp-2 pl-0.5 text-ui-sm text-muted-foreground">
+        <p className="line-clamp-2 pl-0.5 text-sm text-muted-foreground">
           <HighlightedSnippet text={hit.snippet} query={trimmedQuery} />
         </p>
       )}
@@ -276,11 +276,11 @@ export function WorkspaceFileHitRow({
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Icon className="size-3.5 shrink-0 text-subtle-foreground" />
-        <span className="min-w-0 truncate text-ui-control font-medium text-foreground">
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">
           <HighlightedSnippet text={entry.label} query={trimmedQuery} />
         </span>
       </div>
-      <span className="max-w-56 shrink-0 truncate font-mono text-ui-xs text-subtle-foreground">
+      <span className="max-w-56 shrink-0 truncate font-mono text-xs text-subtle-foreground">
         <HighlightedSnippet text={entry.relativePath} query={trimmedQuery} />
       </span>
     </button>
@@ -324,7 +324,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-actions"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-ui-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
             {t("threadSearch.commandsHeading")}
           </div>
           {groupedCommands.actions.map((entry, idx) => (
@@ -346,7 +346,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-workspaces"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-ui-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
             {t("threadSearch.workspacesHeading")}
           </div>
           {groupedCommands.workspaces.map((entry, idx) => (
@@ -368,7 +368,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-settings"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-ui-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
             {t("threadSearch.settingsHeading")}
           </div>
           {groupedCommands.settings.map((entry, idx) => (
@@ -387,7 +387,7 @@ export function CommandPaletteResultsList({
 
       {!shouldSearchThreads && groupedHits.flatHits.length > 0 && (
         <div className="flex flex-col gap-0.5">
-          <div className="px-2.5 py-1 text-ui-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
             {t("threadSearch.recentHeading")}
           </div>
           {groupedHits.flatHits.map((hit, idx) => (
@@ -411,7 +411,7 @@ export function CommandPaletteResultsList({
           data-testid="thread-search-group-title"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-ui-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
             {t("threadSearch.titleMatchesHeading")}
           </div>
           {groupedHits.titleHits.map((hit, idx) => (
@@ -435,7 +435,7 @@ export function CommandPaletteResultsList({
           data-testid="thread-search-group-messages"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-ui-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
             {t("threadSearch.messageMatchesHeading")}
           </div>
           {groupedHits.messageHits.map((hit, idx) => (
@@ -462,7 +462,7 @@ export function CommandPaletteResultsList({
           data-testid="command-palette-group-files"
           className="flex flex-col gap-0.5"
         >
-          <div className="px-2.5 py-1 text-ui-xs font-medium text-subtle-foreground">
+          <div className="px-2.5 py-1 text-xs font-medium text-subtle-foreground">
             {t("threadSearch.filesHeading")}
           </div>
           {fileHits.map((entry, idx) => (

@@ -212,10 +212,7 @@ function WorkspaceFileTreeRow({
 
           <span
             title={entry.relativePath}
-            className={cn(
-              "min-w-0 flex-1 truncate text-ui-control",
-              colorClass,
-            )}
+            className={cn("min-w-0 flex-1 truncate text-sm", colorClass)}
           >
             {entry.name}
           </span>
@@ -246,7 +243,7 @@ function WorkspaceFileTreeRow({
           {badgeLetter && (
             <span
               className={cn(
-                "ml-1.5 shrink-0 font-mono text-ui-xs font-medium",
+                "ml-1.5 shrink-0 font-mono text-xs font-medium",
                 colorClass,
               )}
             >
@@ -258,14 +255,14 @@ function WorkspaceFileTreeRow({
         <AppContextMenuContent className="w-52">
           <ContextMenuItem
             onClick={() => onCopyRelativePath(entry)}
-            className="text-ui-control"
+            className="text-sm"
           >
             <Copy className="size-3.5" />
             <span>{t("files.copyRelativePath")}</span>
           </ContextMenuItem>
           <ContextMenuItem
             onClick={() => onCopyAbsolutePath(entry)}
-            className="text-ui-control"
+            className="text-sm"
           >
             <Copy className="size-3.5" />
             <span>{t("files.copyAbsolutePath")}</span>
@@ -273,14 +270,14 @@ function WorkspaceFileTreeRow({
           <ContextMenuSeparator />
           <ContextMenuItem
             onClick={() => onRevealInFileManager(entry)}
-            className="text-ui-control"
+            className="text-sm"
           >
             <FolderOpen className="size-3.5" />
             <span>{t("files.revealInFileManager")}</span>
           </ContextMenuItem>
           <ContextMenuItem
             onClick={() => onOpenExternal(entry)}
-            className="text-ui-control"
+            className="text-sm"
           >
             <ExternalLink className="size-3.5" />
             <span>{t("files.openExternal")}</span>
@@ -288,7 +285,7 @@ function WorkspaceFileTreeRow({
           <ContextMenuSeparator />
           <ContextMenuItem
             onClick={() => onInsertMention(entry)}
-            className="text-ui-control"
+            className="text-sm"
           >
             <AtSign className="size-3.5" />
             <span>{t("files.insertMention")}</span>
@@ -385,7 +382,7 @@ export function WorkspaceFileTree({
     return (
       <div
         data-testid="workspace-file-tree-loading"
-        className="flex min-h-0 flex-1 items-center justify-center gap-2 px-4 py-8 text-ui-sm text-muted-foreground"
+        className="flex min-h-0 flex-1 items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground"
       >
         <Spinner className="size-4" />
         <span>{t("files.loadingDirectory")}</span>

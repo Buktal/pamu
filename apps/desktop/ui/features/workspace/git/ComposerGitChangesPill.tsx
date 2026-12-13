@@ -71,17 +71,17 @@ function ComposerGitPillTriggerContent({
         <span className="font-medium">
           {t("git.composerPillChangedFiles", { count: fileCount })}
         </span>
-        <span className="inline-flex items-center gap-1 font-mono text-ui-xs tabular-nums">
+        <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums">
           <span className="text-git-added">+{totalAdditions}</span>
           <span className="text-git-deleted">-{totalDeletions}</span>
         </span>
         {aheadCount > 0 && (
-          <span className="font-mono text-ui-xs tabular-nums text-muted-foreground">
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {t("git.composerPillAheadBadge", { count: aheadCount })}
           </span>
         )}
         {openPr && (
-          <span className="inline-flex items-center gap-1 font-mono text-ui-xs tabular-nums text-muted-foreground">
+          <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-muted-foreground">
             <span>
               {t("git.composerPillPrBadge", { number: openPr.number })}
             </span>
@@ -100,7 +100,7 @@ function ComposerGitPillTriggerContent({
           {t("git.composerPillCommitsToPush", { count: aheadCount })}
         </span>
         {openPr && (
-          <span className="inline-flex items-center gap-1 font-mono text-ui-xs tabular-nums text-muted-foreground">
+          <span className="inline-flex items-center gap-1 font-mono text-xs tabular-nums text-muted-foreground">
             <span>
               {t("git.composerPillPrBadge", { number: openPr.number })}
             </span>
@@ -116,11 +116,11 @@ function ComposerGitPillTriggerContent({
   return (
     <>
       <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="font-mono text-ui-sm font-medium">
+      <span className="font-mono text-sm font-medium">
         {t("git.composerPillPrBadge", { number: openPr.number })}
       </span>
       <ComposerPrStatusIndicators pullRequest={openPr} />
-      <span className="max-w-32 truncate font-mono text-ui-xs text-muted-foreground">
+      <span className="max-w-32 truncate font-mono text-xs text-muted-foreground">
         {branchDisplay}
       </span>
     </>
@@ -182,7 +182,7 @@ export function ComposerGitChangesPillTrigger({
       type="button"
       data-testid="composer-git-changes-pill"
       aria-label={ariaLabel}
-      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-panel px-2.5 text-ui-control text-foreground transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-panel px-2.5 text-sm text-foreground transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       {...buttonProps}
     >
       <ComposerGitPillTriggerContent

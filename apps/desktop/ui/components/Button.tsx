@@ -1,7 +1,7 @@
 /**
  * Pamu design-system Button composition over CLI-owned `@/components/ui/button`.
- * Single source for DESIGN.md `text-ui-*` typography, icon sizing, and solid/soft destructive CTA variants
- * so feature modules never override typography or icon sizes per call site.
+ * Aligns semantic CTA variants (`primary-hover`, solid/soft destructive) and `--ui-font-size`
+ * responsive sizing over the base primitive without duplicating inherited `xs`/`icon` styles.
  */
 
 import { cva, type VariantProps } from "class-variance-authority";
@@ -25,14 +25,14 @@ export const appButtonVariants = cva("", {
       link: "text-primary underline-offset-4 hover:underline",
     },
     size: {
-      default: "text-ui-control [&_svg:not([class*='size-'])]:size-3.5",
-      xs: "text-ui-xs [&_svg:not([class*='size-'])]:size-3",
-      sm: "text-ui-sm [&_svg:not([class*='size-'])]:size-3.5",
-      lg: "text-ui-base [&_svg:not([class*='size-'])]:size-4",
-      icon: "[&_svg:not([class*='size-'])]:size-4",
-      "icon-xs": "[&_svg:not([class*='size-'])]:size-3",
+      default: "[&_svg:not([class*='size-'])]:size-3.5",
+      xs: "",
+      sm: "text-sm",
+      lg: "text-base",
+      icon: "",
+      "icon-xs": "",
       "icon-sm": "[&_svg:not([class*='size-'])]:size-3.5",
-      "icon-lg": "[&_svg:not([class*='size-'])]:size-4",
+      "icon-lg": "",
     },
   },
   defaultVariants: {

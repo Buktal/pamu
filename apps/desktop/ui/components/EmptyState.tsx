@@ -1,7 +1,7 @@
 /**
  * Shared empty-state composition built on CLI-owned `@/components/ui/empty`.
  * Consolidates the repeated icon-frame, heading, secondary description, and action layout
- * across panes, dialogs, and empty conversation/workspace views using DESIGN.md `text-ui-*` scale.
+ * across panes, dialogs, and empty conversation/workspace views using DESIGN.md native type scale.
  */
 
 import type * as React from "react";
@@ -58,13 +58,13 @@ export function EmptyState({
         <EmptyTitle
           className={cn(
             "font-medium text-foreground",
-            compact ? "text-ui-control" : "text-ui-base",
+            compact ? "text-sm" : "text-base",
           )}
         >
           {title}
         </EmptyTitle>
         {description ? (
-          <EmptyDescription className="text-ui-sm text-muted-foreground">
+          <EmptyDescription className="text-sm text-muted-foreground">
             {description}
           </EmptyDescription>
         ) : null}

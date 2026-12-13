@@ -10,7 +10,7 @@ export function BrandBadge({ className }: { className?: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        "inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-serif text-ui-control font-semibold text-primary-foreground select-none",
+        "inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary font-serif text-sm font-semibold text-primary-foreground select-none",
         className,
       )}
     >

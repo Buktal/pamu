@@ -79,7 +79,7 @@ export function ClosableTabItem({
   return (
     <div
       className={cn(
-        "group flex h-7 shrink-0 items-center rounded-md pr-1 text-ui-sm transition-colors",
+        "group flex h-7 shrink-0 items-center rounded-md pr-1 text-sm transition-colors",
         selected
           ? "bg-selected font-medium text-foreground"
           : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -90,7 +90,7 @@ export function ClosableTabItem({
         value={value}
         title={title}
         data-testid={tabTestId}
-        className="h-full min-w-0 flex-1 cursor-pointer justify-start gap-1.5 rounded-l-md rounded-r-none border-0 bg-transparent px-0 pl-2 pr-1 text-left text-ui-sm font-medium text-inherit shadow-none after:hidden hover:text-inherit focus-visible:ring-1 focus-visible:ring-ring data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+        className="h-full min-w-0 flex-1 cursor-pointer justify-start gap-1.5 rounded-l-md rounded-r-none border-0 bg-transparent px-0 pl-2 pr-1 text-left text-sm font-medium text-inherit shadow-none after:hidden hover:text-inherit focus-visible:ring-1 focus-visible:ring-ring data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
       >
         {children}
       </TabsTrigger>

@@ -31,7 +31,7 @@ export function AppDialogContent({
   return (
     <UiDialogContent
       className={cn(
-        "rounded-2xl border border-border bg-popover p-5 text-ui-base text-popover-foreground ring-0",
+        "rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground ring-0",
         className,
       )}
       {...props}
@@ -46,7 +46,7 @@ export function AppDialogTitle({
 }: React.ComponentProps<typeof UiDialogTitle>) {
   return (
     <UiDialogTitle
-      className={cn("text-ui-xl font-semibold text-foreground", className)}
+      className={cn("text-xl font-semibold text-foreground", className)}
       {...props}
     />
   );
@@ -59,7 +59,7 @@ export function AppDialogDescription({
 }: React.ComponentProps<typeof UiDialogDescription>) {
   return (
     <UiDialogDescription
-      className={cn("text-ui-sm text-muted-foreground", className)}
+      className={cn("text-sm text-muted-foreground", className)}
       {...props}
     />
   );
@@ -73,7 +73,7 @@ export function AppAlertDialogContent({
   return (
     <UiAlertDialogContent
       className={cn(
-        "rounded-2xl border border-border bg-popover p-5 text-ui-base text-popover-foreground ring-0 sm:max-w-lg",
+        "rounded-2xl border border-border bg-popover p-5 text-base text-popover-foreground ring-0 sm:max-w-lg",
         className,
       )}
       {...props}
@@ -89,7 +89,7 @@ export function AppPopoverContent({
   return (
     <UiPopoverContent
       className={cn(
-        "rounded-xl border border-border bg-popover text-ui-control text-popover-foreground ring-0",
+        "rounded-xl border border-border bg-popover text-sm text-popover-foreground ring-0",
         className,
       )}
       {...props}
@@ -105,7 +105,7 @@ export function AppDropdownMenuContent({
   return (
     <UiDropdownMenuContent
       className={cn(
-        "rounded-lg border border-border bg-popover p-1 text-ui-control text-popover-foreground ring-0",
+        "rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground ring-0",
         className,
       )}
       {...props}
@@ -120,7 +120,7 @@ export function AppDropdownMenuLabel({
 }: React.ComponentProps<typeof UiDropdownMenuLabel>) {
   return (
     <UiDropdownMenuLabel
-      className={cn("text-ui-xs font-medium text-muted-foreground", className)}
+      className={cn("text-xs font-medium text-muted-foreground", className)}
       {...props}
     />
   );
@@ -134,7 +134,7 @@ export function AppDropdownMenuItem({
   return (
     <UiDropdownMenuItem
       className={cn(
-        "rounded-md text-ui-control focus:bg-surface-hover focus:text-foreground",
+        "rounded-md text-sm focus:bg-surface-hover focus:text-foreground",
         className,
       )}
       {...props}
@@ -150,7 +150,7 @@ export function AppDropdownMenuRadioItem({
   return (
     <UiDropdownMenuRadioItem
       className={cn(
-        "rounded-md text-ui-control focus:bg-surface-hover focus:text-foreground",
+        "rounded-md text-sm focus:bg-surface-hover focus:text-foreground",
         className,
       )}
       {...props}
@@ -166,7 +166,7 @@ export function AppDropdownMenuSubTrigger({
   return (
     <UiDropdownMenuSubTrigger
       className={cn(
-        "rounded-md text-ui-control focus:bg-surface-hover focus:text-foreground data-open:bg-surface-hover data-open:text-foreground",
+        "rounded-md text-sm focus:bg-surface-hover focus:text-foreground data-open:bg-surface-hover data-open:text-foreground",
         className,
       )}
       {...props}
@@ -182,7 +182,7 @@ export function AppDropdownMenuSubContent({
   return (
     <UiDropdownMenuSubContent
       className={cn(
-        "rounded-lg border border-border bg-popover p-1 text-ui-control text-popover-foreground ring-0",
+        "rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground ring-0",
         className,
       )}
       {...props}
@@ -198,7 +198,7 @@ export function AppContextMenuContent({
   return (
     <UiContextMenuContent
       className={cn(
-        "rounded-lg border border-border bg-popover p-1 text-ui-control text-popover-foreground ring-0",
+        "rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground ring-0",
         className,
       )}
       {...props}

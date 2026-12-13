@@ -168,18 +168,18 @@ function TerminalContextMenuItems({
       <ContextMenuItem
         disabled={!menuHasSelection}
         onClick={onCopy}
-        className="text-ui-control"
+        className="text-sm"
       >
         {t("terminal.contextCopy")}
       </ContextMenuItem>
       <ContextMenuItem
         disabled={!isRunning}
         onClick={onPaste}
-        className="text-ui-control"
+        className="text-sm"
       >
         {t("terminal.contextPaste")}
       </ContextMenuItem>
-      <ContextMenuItem onClick={onClear} className="text-ui-control">
+      <ContextMenuItem onClick={onClear} className="text-sm">
         {t("terminal.contextClear")}
       </ContextMenuItem>
       <ContextMenuSeparator />
@@ -187,12 +187,12 @@ function TerminalContextMenuItems({
         <ContextMenuItem
           variant="destructive"
           onClick={onStop}
-          className="text-ui-control"
+          className="text-sm"
         >
           {t("terminal.contextStop")}
         </ContextMenuItem>
       ) : (
-        <ContextMenuItem onClick={onRestart} className="text-ui-control">
+        <ContextMenuItem onClick={onRestart} className="text-sm">
           {t("terminal.contextRestart")}
         </ContextMenuItem>
       )}

@@ -21,14 +21,12 @@ describe("cn", () => {
     expect(cn("px-2", "px-4")).toBe("px-4");
   });
 
-  test("preserves text-ui-* font sizes alongside text-* color tokens", () => {
-    expect(cn("text-ui-lg", "text-foreground")).toBe(
-      "text-ui-lg text-foreground",
+  test("preserves native text-* font sizes alongside text-* color tokens", () => {
+    expect(cn("text-lg", "text-foreground")).toBe("text-lg text-foreground");
+    expect(cn("text-muted-foreground", "text-sm")).toBe(
+      "text-muted-foreground text-sm",
     );
-    expect(cn("text-muted-foreground", "text-ui-sm")).toBe(
-      "text-muted-foreground text-ui-sm",
-    );
-    expect(cn("text-ui-sm", "text-ui-xl")).toBe("text-ui-xl");
+    expect(cn("text-sm", "text-xl")).toBe("text-xl");
   });
 });
 

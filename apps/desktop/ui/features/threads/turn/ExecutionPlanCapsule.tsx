@@ -97,7 +97,7 @@ export function ExecutionPlanCapsule({
               completed: summary.completedCount,
               total: summary.totalCount,
             })}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-panel px-2.5 text-ui-control text-foreground transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-panel px-2.5 text-sm text-foreground transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
@@ -109,7 +109,7 @@ export function ExecutionPlanCapsule({
         <span className="font-medium @max-[560px]/plan-dock:hidden">
           {statusText}
         </span>
-        <span className="font-mono text-ui-xs tabular-nums text-muted-foreground">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {`${summary.completedCount}/${summary.totalCount}`}
         </span>
       </PopoverTrigger>
@@ -122,16 +122,16 @@ export function ExecutionPlanCapsule({
         className="w-96 max-w-[calc(100vw-2rem)] gap-1.5 p-2.5 shadow-composer-soft"
       >
         <div className="flex items-center justify-between gap-2 px-1.5 pb-1">
-          <span className="text-ui-sm font-medium text-foreground">
+          <span className="text-sm font-medium text-foreground">
             {t("thread.planPopoverTitle")}
           </span>
-          <span className="font-mono text-ui-xs tabular-nums text-muted-foreground">
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {`${summary.completedCount}/${summary.totalCount}`}
           </span>
         </div>
 
         {plan.explanation && (
-          <p className="m-0 px-1.5 pb-1 text-ui-xs text-muted-foreground">
+          <p className="m-0 px-1.5 pb-1 text-xs text-muted-foreground">
             {plan.explanation}
           </p>
         )}
@@ -158,7 +158,7 @@ export function ExecutionPlanCapsule({
                 )}
                 <span
                   className={cn(
-                    "min-w-0 flex-1 text-ui-control break-words",
+                    "min-w-0 flex-1 text-sm break-words",
                     step.status === "completed" &&
                       "text-muted-foreground line-through",
                     step.status === "in_progress" &&

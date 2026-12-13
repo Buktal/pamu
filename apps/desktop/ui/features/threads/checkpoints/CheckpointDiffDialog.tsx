@@ -111,7 +111,7 @@ function CheckpointDiffToolbar({
             value="unified"
             aria-label={t("checkpoints.diffStyleUnified")}
             className={cn(
-              "h-6 gap-1 rounded-md px-2 text-ui-xs font-medium text-muted-foreground hover:text-foreground",
+              "h-6 gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
               diffStyle === "unified" && "bg-selected text-foreground",
             )}
           >
@@ -122,7 +122,7 @@ function CheckpointDiffToolbar({
             value="split"
             aria-label={t("checkpoints.diffStyleSplit")}
             className={cn(
-              "h-6 gap-1 rounded-md px-2 text-ui-xs font-medium text-muted-foreground hover:text-foreground",
+              "h-6 gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
               diffStyle === "split" && "bg-selected text-foreground",
             )}
           >
@@ -186,16 +186,16 @@ function CheckpointDiffHeader({
             kind="file"
             className="size-4 shrink-0"
           />
-          <AppDialogTitle className="truncate text-ui-lg font-semibold">
+          <AppDialogTitle className="truncate text-lg font-semibold">
             {fileName}
           </AppDialogTitle>
           {parentDir && (
-            <span className="min-w-0 truncate font-mono text-ui-xs text-muted-foreground">
+            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
               {parentDir}
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-2 font-mono text-ui-xs tabular-nums">
+        <div className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums">
           <span
             title={t(kindBadge.labelKey)}
             className={cn("font-semibold", kindBadge.colorClass)}

@@ -69,10 +69,10 @@ export function OnboardingView() {
 
       <div className="relative z-10 flex w-full max-w-3xl flex-col gap-6">
         <div className="flex flex-col gap-1.5 text-center">
-          <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             {t("onboarding.title")}
           </h1>
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("onboarding.description")}
           </p>
         </div>
@@ -110,13 +110,13 @@ export function OnboardingView() {
                         ),
                       )}
                     />
-                    <span className="truncate text-ui-control font-medium text-foreground">
+                    <span className="truncate text-sm font-medium text-foreground">
                       {t(entry.meta.shortNameKey)}
                     </span>
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-ui-xs text-muted-foreground">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   {entry.isProbing ? (
                     <Spinner className="size-3 shrink-0" />
                   ) : (

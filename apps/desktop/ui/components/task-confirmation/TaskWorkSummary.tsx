@@ -17,7 +17,7 @@ function TaskRow({ row }: { row: WorkRow }) {
       <div className="flex min-w-0 flex-col gap-0.5">
         <span
           className={cn(
-            "truncate text-ui-control font-medium text-card-foreground",
+            "truncate text-sm font-medium text-card-foreground",
             row.mono && "font-mono",
           )}
         >
@@ -25,7 +25,7 @@ function TaskRow({ row }: { row: WorkRow }) {
         </span>
         <span
           className={cn(
-            "truncate text-ui-xs text-muted-foreground",
+            "truncate text-xs text-muted-foreground",
             row.numericDetail && "font-mono tabular-nums",
           )}
         >
@@ -67,7 +67,7 @@ export function TaskWorkSummary({ summary }: { summary: RuntimeExitSummary }) {
                     )}
                   />
                 )}
-                <span className="text-ui-xs font-medium text-muted-foreground">
+                <span className="text-xs font-medium text-muted-foreground">
                   {t(section.heading, { count: section.rows.length })}
                 </span>
               </div>

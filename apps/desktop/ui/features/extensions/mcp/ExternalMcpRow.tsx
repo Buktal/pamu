@@ -123,17 +123,17 @@ export function ExternalMcpRow({
           />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="truncate text-ui-base font-medium text-foreground">
+              <span className="truncate text-base font-medium text-foreground">
                 {server.name}
               </span>
-              <span className="rounded-md bg-surface px-2 py-0.5 text-ui-xs text-muted-foreground">
+              <span className="rounded-md bg-surface px-2 py-0.5 text-xs text-muted-foreground">
                 {t(`extensions.mcp.transportLabel.${server.transportKind}`)}
               </span>
-              <span className="rounded-md bg-surface px-2 py-0.5 text-ui-xs text-muted-foreground">
+              <span className="rounded-md bg-surface px-2 py-0.5 text-xs text-muted-foreground">
                 {server.sourceLabel}
               </span>
               {isNative && (
-                <span className="rounded-md bg-surface px-2 py-0.5 text-ui-xs font-medium text-subtle-foreground">
+                <span className="rounded-md bg-surface px-2 py-0.5 text-xs font-medium text-subtle-foreground">
                   {t("extensions.mcp.nativeReadonlyBadge")}
                 </span>
               )}
@@ -141,7 +141,7 @@ export function ExternalMcpRow({
                 <span
                   data-testid={`mcp-conflict-badge-${server.id}`}
                   className={cn(
-                    "rounded-md px-2 py-0.5 text-ui-xs font-medium",
+                    "rounded-md px-2 py-0.5 text-xs font-medium",
                     conflictToneClass(server.conflictState),
                   )}
                 >
@@ -151,7 +151,7 @@ export function ExternalMcpRow({
               {isStale && (
                 <span
                   data-testid={`mcp-stale-badge-${server.id}`}
-                  className="rounded-md bg-warning-surface px-2 py-0.5 text-ui-xs font-medium text-warning-surface-foreground"
+                  className="rounded-md bg-warning-surface px-2 py-0.5 text-xs font-medium text-warning-surface-foreground"
                 >
                   {t("extensions.mcp.staleDigestBadge")}
                 </span>
@@ -159,7 +159,7 @@ export function ExternalMcpRow({
               {effectiveStatus === "connected" && server.toolCount !== null && (
                 <span
                   data-testid={`mcp-tool-count-${server.id}`}
-                  className="rounded-md bg-success-surface px-2 py-0.5 text-ui-xs font-medium text-success-surface-foreground"
+                  className="rounded-md bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground"
                 >
                   {t("extensions.mcp.toolCount", { count: server.toolCount })}
                 </span>
@@ -169,12 +169,12 @@ export function ExternalMcpRow({
             {isUntrustedWorkspace ? (
               <p
                 data-testid={`mcp-untrusted-summary-${server.id}`}
-                className="text-ui-xs text-warning-surface-foreground"
+                className="text-xs text-warning-surface-foreground"
               >
                 {t("extensions.mcp.untrustedHiddenSummary")}
               </p>
             ) : (
-              <div className="flex flex-wrap items-center gap-2 text-ui-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span>
                   {t(`extensions.mcp.statusLabel.${effectiveStatus}`)}
                 </span>

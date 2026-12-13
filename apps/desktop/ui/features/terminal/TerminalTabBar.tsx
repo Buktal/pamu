@@ -113,7 +113,7 @@ function ActiveSessionControls({
       <span
         title={session.shell}
         data-testid="terminal-shell-name"
-        className="hidden max-w-28 truncate font-mono text-ui-xs text-muted-foreground sm:inline"
+        className="hidden max-w-28 truncate font-mono text-xs text-muted-foreground sm:inline"
       >
         {formatShellDisplayName(session.shell)}
       </span>
@@ -145,7 +145,7 @@ function ActiveSessionControls({
             <span>{t("terminal.stop")}</span>
           </TooltipTrigger>
           <TooltipContent side="top">
-            <span className="text-ui-sm">{t("terminal.stop")}</span>
+            <span className="text-sm">{t("terminal.stop")}</span>
           </TooltipContent>
         </Tooltip>
       ) : (
@@ -179,7 +179,7 @@ function ActiveSessionControls({
           <Eraser className="size-3.5" />
         </TooltipTrigger>
         <TooltipContent side="top">
-          <span className="text-ui-sm">{t("terminal.clear")}</span>
+          <span className="text-sm">{t("terminal.clear")}</span>
         </TooltipContent>
       </Tooltip>
     </>
@@ -247,7 +247,7 @@ export function TerminalTabBar({
               )}
             </TooltipTrigger>
             <TooltipContent side="top">
-              <span className="text-ui-sm">{t("terminal.newTab")}</span>
+              <span className="text-sm">{t("terminal.newTab")}</span>
             </TooltipContent>
           </Tooltip>
         )}
@@ -281,7 +281,7 @@ export function TerminalTabBar({
             <ChevronDown className="size-3.5" />
           </TooltipTrigger>
           <TooltipContent side="top">
-            <span className="text-ui-sm">{t("terminal.collapseDrawer")}</span>
+            <span className="text-sm">{t("terminal.collapseDrawer")}</span>
           </TooltipContent>
         </Tooltip>
       </div>

@@ -121,7 +121,7 @@ export function ThreadExportMenu({
           {busy ? <Spinner /> : <Download />}
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          <span className="text-ui-sm">{triggerLabel}</span>
+          <span className="text-sm">{triggerLabel}</span>
         </TooltipContent>
       </Tooltip>
     ) : (

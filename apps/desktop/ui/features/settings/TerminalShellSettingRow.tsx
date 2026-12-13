@@ -63,7 +63,7 @@ function TerminalShellStatusFeedback({
           icon={<AlertTriangle />}
           title={t("settings.general.terminalShell.envOverrideTitle")}
         >
-          <span className="break-all font-mono text-ui-xs">
+          <span className="break-all font-mono text-xs">
             {t("settings.general.terminalShell.envOverrideDescription", {
               shell:
                 state.shellInfo.envOverride ?? state.shellInfo.effectiveShell,
@@ -75,7 +75,7 @@ function TerminalShellStatusFeedback({
       {state.shellInfo && state.shellInfo.source !== "envOverride" && (
         <p
           data-testid="terminal-shell-effective-status"
-          className="break-all font-mono text-ui-xs text-muted-foreground"
+          className="break-all font-mono text-xs text-muted-foreground"
         >
           {state.shellInfo.source === "settings"
             ? t("settings.general.terminalShell.configuredStatus", {
@@ -102,7 +102,7 @@ function TerminalShellStatusFeedback({
         <p
           data-testid="terminal-shell-saved-notice"
           role="status"
-          className="inline-flex items-center gap-1.5 text-ui-xs text-success"
+          className="inline-flex items-center gap-1.5 text-xs text-success"
         >
           <Check className="size-3.5 shrink-0" />
           <span>{t("settings.general.terminalShell.savedNotice")}</span>
@@ -149,7 +149,7 @@ export function TerminalShellSettingRowView({
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <FieldContent className="min-w-0">
-          <FormFieldLabel htmlFor={inputId} className="text-ui-base">
+          <FormFieldLabel htmlFor={inputId} className="text-base">
             {t("settings.general.terminalShell.label")}
           </FormFieldLabel>
           <FormFieldDescription id={helperId}>
@@ -209,7 +209,7 @@ export function TerminalShellSettingRowView({
             }
           }}
           className={cn(
-            "h-9 min-w-0 flex-1 rounded-lg border-input-border bg-input font-mono text-ui-control text-foreground placeholder:text-subtle-foreground",
+            "h-9 min-w-0 flex-1 rounded-lg border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground",
             errorMessage && "border-destructive",
           )}
         />

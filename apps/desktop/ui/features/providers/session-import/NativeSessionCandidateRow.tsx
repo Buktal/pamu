@@ -59,7 +59,7 @@ function CandidateExternalLockBanner({
   return (
     <div
       data-testid={`native-session-lock-warning-${candidate.nativeSession}`}
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning bg-warning-surface px-3 py-2 text-ui-xs text-warning-surface-foreground"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning bg-warning-surface px-3 py-2 text-xs text-warning-surface-foreground"
     >
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <AlertTriangle className="size-3.5 shrink-0" />
@@ -142,12 +142,12 @@ export function NativeSessionCandidateRow({
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-ui-base font-medium text-foreground">
+              <span className="truncate text-base font-medium text-foreground">
                 {title}
               </span>
               <span
                 title={candidate.nativeSession}
-                className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-ui-xs text-subtle-foreground"
+                className="shrink-0 rounded-md bg-surface px-1.5 py-0.5 font-mono text-xs text-subtle-foreground"
               >
                 {shortId}
               </span>
@@ -175,7 +175,7 @@ export function NativeSessionCandidateRow({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {candidate.workspacePath && (
               <span
                 title={candidate.workspacePath}

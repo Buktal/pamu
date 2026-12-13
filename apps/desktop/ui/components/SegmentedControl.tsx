@@ -66,8 +66,8 @@ export function SegmentedControl<T extends string>({
           className={cn(
             "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md font-medium text-muted-foreground transition-colors hover:text-foreground data-pressed:bg-selected data-pressed:text-foreground data-pressed:shadow-xs",
             size === "xs"
-              ? "h-6 px-2 text-ui-xs [&_svg:not([class*='size-'])]:size-3"
-              : "h-7 px-2.5 text-ui-sm [&_svg:not([class*='size-'])]:size-3.5",
+              ? "h-6 px-2 text-xs [&_svg:not([class*='size-'])]:size-3"
+              : "h-7 px-2.5 text-sm [&_svg:not([class*='size-'])]:size-3.5",
             fullWidth && "min-w-0 flex-1",
           )}
         >

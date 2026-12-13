@@ -129,7 +129,7 @@ export function GitBranchListPanel({
           >
             <ArrowLeft />
           </Button>
-          <span className="text-ui-sm font-medium text-foreground">
+          <span className="text-sm font-medium text-foreground">
             {t("git.branchSwitcherHeading")}
           </span>
         </div>
@@ -169,7 +169,7 @@ export function GitBranchListPanel({
 
       {/* Detached HEAD notice */}
       {headInfo.isDetached && (
-        <div className="border-b border-border-subtle bg-surface px-3 py-1.5 text-ui-xs text-muted-foreground">
+        <div className="border-b border-border-subtle bg-surface px-3 py-1.5 text-xs text-muted-foreground">
           {t("git.detachedHeadHint", {
             shortOid: headInfo.shortOid ?? "",
           })}
@@ -179,13 +179,13 @@ export function GitBranchListPanel({
       {/* Branch list */}
       <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto p-1">
         {loadingBranches && !branchesResult ? (
-          <div className="flex items-center justify-center gap-2 py-6 text-ui-sm text-muted-foreground">
+          <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
             <Spinner className="size-3.5" />
             <span>{t("git.loadingBranches")}</span>
           </div>
         ) : branchesError && !branchesResult ? (
           <div className="flex flex-col items-center gap-2 px-3 py-5 text-center">
-            <p className="m-0 text-ui-sm text-destructive">{branchesError}</p>
+            <p className="m-0 text-sm text-destructive">{branchesError}</p>
             <Button
               type="button"
               variant="outline"
@@ -199,7 +199,7 @@ export function GitBranchListPanel({
             </Button>
           </div>
         ) : filteredBranches.length === 0 ? (
-          <div className="px-3 py-5 text-center text-ui-sm text-muted-foreground">
+          <div className="px-3 py-5 text-center text-sm text-muted-foreground">
             {query.trim().length > 0
               ? t("git.branchSearchEmpty", { query: query.trim() })
               : t("git.branchListEmpty")}
@@ -214,7 +214,7 @@ export function GitBranchListPanel({
               disabled={actionsDisabled}
               onClick={() => handleSelectBranch(branch.name)}
               className={cn(
-                "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+                "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
                 branch.isCurrent
                   ? "bg-selected font-medium text-foreground"
                   : "text-foreground hover:bg-surface-hover",
@@ -223,11 +223,11 @@ export function GitBranchListPanel({
               <div className="flex min-w-0 flex-1 items-start gap-2">
                 <GitBranch className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate font-mono text-ui-control">
+                  <span className="truncate font-mono text-sm">
                     {branch.name}
                   </span>
                   {branch.isCurrent && dirtyFileCount > 0 && (
-                    <span className="text-ui-xs text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {t("git.branchDirtyCount", { count: dirtyFileCount })}
                     </span>
                   )}
@@ -256,7 +256,7 @@ export function GitBranchListPanel({
                     size="sm"
                     disabled
                     data-testid="git-branch-create-trigger"
-                    className="w-full justify-start gap-2 rounded-lg px-2.5 text-ui-control text-muted-foreground"
+                    className="w-full justify-start gap-2 rounded-lg px-2.5 text-sm text-muted-foreground"
                   >
                     <Plus />
                     <span>{t("git.createBranchAction")}</span>
@@ -265,7 +265,7 @@ export function GitBranchListPanel({
               }
             />
             <TooltipContent side="top">
-              <span className="text-ui-sm">
+              <span className="text-sm">
                 {t("git.writeLeaseBlockedTooltip")}
               </span>
             </TooltipContent>
@@ -278,7 +278,7 @@ export function GitBranchListPanel({
             disabled={mutationPending}
             data-testid="git-branch-create-trigger"
             onClick={handleOpenCreateBranch}
-            className="w-full justify-start gap-2 rounded-lg px-2.5 text-ui-control text-foreground"
+            className="w-full justify-start gap-2 rounded-lg px-2.5 text-sm text-foreground"
           >
             <Plus className="text-muted-foreground" />
             <span>{t("git.createBranchAction")}</span>

@@ -48,7 +48,7 @@ export default function UsageTrendChart({ points }: UsageTrendChartProps) {
       className="flex w-full flex-col gap-2"
       data-testid="usage-trend-chart-canvas"
     >
-      <div className="flex flex-wrap items-center justify-end gap-4 text-ui-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-end gap-4 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <span className="size-2 rounded-full bg-info" />
           {t("usage.bucketInput")}
@@ -77,7 +77,7 @@ export default function UsageTrendChart({ points }: UsageTrendChartProps) {
             <XAxis
               dataKey="label"
               tick={{
-                fontSize: "var(--text-ui-xs)",
+                fontSize: "var(--text-xs)",
                 fill: "var(--muted-foreground)",
               }}
               axisLine={{ stroke: "var(--border-subtle)" }}
@@ -86,7 +86,7 @@ export default function UsageTrendChart({ points }: UsageTrendChartProps) {
             <YAxis
               tickFormatter={(v) => formatCompactTokens(Number(v))}
               tick={{
-                fontSize: "var(--text-ui-xs)",
+                fontSize: "var(--text-xs)",
                 fill: "var(--muted-foreground)",
               }}
               axisLine={false}
@@ -100,7 +100,7 @@ export default function UsageTrendChart({ points }: UsageTrendChartProps) {
                 borderColor: "var(--border)",
                 borderRadius: "8px",
                 color: "var(--popover-foreground)",
-                fontSize: "var(--text-ui-sm)",
+                fontSize: "var(--text-sm)",
               }}
               labelFormatter={(_label, payload) => {
                 const datum = payload?.[0]?.payload as ChartDatum | undefined;

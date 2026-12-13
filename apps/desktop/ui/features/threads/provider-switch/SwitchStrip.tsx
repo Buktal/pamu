@@ -51,10 +51,10 @@ export function SwitchStrip({
   return (
     <div
       data-testid="provider-switch-strip"
-      className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-ui-xs"
+      className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5 text-ui-sm font-medium text-foreground">
+        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
           <Sparkles className="size-3.5 shrink-0 text-info" />
           <span className="truncate text-muted-foreground">{sourceLabel}</span>
           <ArrowRight className="size-3 shrink-0 text-subtle-foreground" />
@@ -62,7 +62,7 @@ export function SwitchStrip({
             {draft.targetDisplayName}
           </span>
           {draft.targetModelId && (
-            <span className="truncate rounded-md bg-panel px-1.5 py-0.5 font-mono text-ui-xs font-normal text-muted-foreground">
+            <span className="truncate rounded-md bg-panel px-1.5 py-0.5 font-mono text-xs font-normal text-muted-foreground">
               {draft.targetModelId}
             </span>
           )}
@@ -80,7 +80,7 @@ export function SwitchStrip({
               disabled={draft.committing}
               onClick={() => onToggleCarryContext(!draft.carryContext)}
               className={cn(
-                "text-ui-xs",
+                "text-xs",
                 draft.carryContext
                   ? "text-foreground"
                   : "text-muted-foreground",
@@ -99,7 +99,7 @@ export function SwitchStrip({
               data-testid="switch-strip-undo"
               disabled={draft.committing}
               onClick={onUndo}
-              className="gap-1 text-ui-xs text-muted-foreground hover:text-foreground"
+              className="gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               <RotateCcw className="size-3" />
               <span>{t("providerSwitch.stripUndo")}</span>
@@ -110,7 +110,7 @@ export function SwitchStrip({
 
       <p
         data-testid="switch-strip-hint"
-        className="text-ui-xs text-muted-foreground"
+        className="text-xs text-muted-foreground"
       >
         {strategyHint}
       </p>
@@ -118,7 +118,7 @@ export function SwitchStrip({
       {(draft.previewError || draft.commitError) && (
         <div
           data-testid="switch-strip-error"
-          className="text-ui-xs text-destructive"
+          className="text-xs text-destructive"
         >
           {draft.commitError ?? draft.previewError}
         </div>

@@ -90,8 +90,8 @@ export function ConfirmDialogBody({
   withinAlertDialog = false,
   className,
 }: ConfirmDialogBodyProps) {
-  const titleClass = "text-ui-xl font-semibold text-foreground";
-  const descriptionClass = "text-ui-sm text-muted-foreground";
+  const titleClass = "text-xl font-semibold text-foreground";
+  const descriptionClass = "text-sm text-muted-foreground";
 
   return (
     <div className={cn("flex flex-col gap-4", className)}>

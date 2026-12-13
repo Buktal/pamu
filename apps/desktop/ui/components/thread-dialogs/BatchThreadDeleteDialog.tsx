@@ -146,19 +146,19 @@ export function BatchThreadDeleteDialog({
       {target && (
         <div className="flex flex-col gap-3 py-1">
           <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5">
-            <span className="text-ui-control font-medium text-card-foreground">
+            <span className="text-sm font-medium text-card-foreground">
               {target.title}
             </span>
 
             {loadingPreview ? (
-              <div className="flex items-center gap-2 text-ui-sm text-muted-foreground">
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Spinner className="size-3.5" />
                 <span>{t("deleteThreadDialog.loading")}</span>
               </div>
             ) : previewError ? (
-              <p className="text-ui-sm text-destructive">{previewError}</p>
+              <p className="text-sm text-destructive">{previewError}</p>
             ) : preview ? (
-              <div className="flex flex-col gap-0.5 text-ui-sm text-muted-foreground">
+              <div className="flex flex-col gap-0.5 text-sm text-muted-foreground">
                 <span>
                   {t("batchDeleteDialog.summaryCounts", {
                     threads: sessionCount,

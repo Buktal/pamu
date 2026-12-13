@@ -162,7 +162,7 @@ export function ProviderDriverFields({
                 {t(field.labelKey)}
               </FormFieldLabel>
               {field.hintKey && (
-                <FormFieldDescription className="text-ui-xs">
+                <FormFieldDescription className="text-xs">
                   {t(field.hintKey)}
                 </FormFieldDescription>
               )}
@@ -181,7 +181,7 @@ export function ProviderDriverFields({
                   placeholder={
                     field.placeholderKey ? t(field.placeholderKey) : undefined
                   }
-                  className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+                  className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
                 />
                 {hostActionsAvailable && (
                   <Button
@@ -223,14 +223,14 @@ export function ProviderDriverFields({
                 field.placeholderKey ? t(field.placeholderKey) : undefined
               }
               className={cn(
-                "h-8 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground",
+                "h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground",
                 isUrlError && "border-destructive",
               )}
             />
             {isUrlError && field.errorKey ? (
               <FormFieldError>{t(field.errorKey)}</FormFieldError>
             ) : field.hintKey ? (
-              <FormFieldDescription className="text-ui-xs">
+              <FormFieldDescription className="text-xs">
                 {t(field.hintKey)}
               </FormFieldDescription>
             ) : null}

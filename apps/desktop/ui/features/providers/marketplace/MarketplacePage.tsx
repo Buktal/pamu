@@ -78,10 +78,10 @@ export function MarketplaceManageView({
 
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div className="flex flex-col gap-1">
-            <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">
               {t("marketplace.manageTitle")}
             </h1>
-            <p className="text-ui-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {t("marketplace.manageDescription")}
             </p>
           </div>

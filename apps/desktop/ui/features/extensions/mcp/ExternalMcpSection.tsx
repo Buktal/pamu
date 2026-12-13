@@ -147,10 +147,10 @@ export function ExternalMcpSectionBody({
     <div data-testid="external-mcp-section" className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1.5">
-          <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             {t("extensions.mcp.title")}
           </h1>
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("extensions.mcp.description")}
           </p>
         </div>
@@ -263,7 +263,7 @@ export function ExternalMcpSectionBody({
       {snapshot.isManagedWorktree && (
         <div
           data-testid="mcp-worktree-shared-banner"
-          className="flex items-start gap-2 rounded-xl border border-border-subtle bg-info-surface px-4 py-2.5 text-ui-xs text-info-surface-foreground"
+          className="flex items-start gap-2 rounded-xl border border-border-subtle bg-info-surface px-4 py-2.5 text-xs text-info-surface-foreground"
         >
           <GitBranch className="mt-0.5 size-3.5 shrink-0" />
           <span>{t("extensions.mcp.worktreeSharedTrustBanner")}</span>
@@ -278,13 +278,13 @@ export function ExternalMcpSectionBody({
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
             <ShieldAlert className="mt-0.5 size-4 shrink-0" />
             <div className="flex flex-col gap-0.5">
-              <span className="text-ui-sm font-medium">
+              <span className="text-sm font-medium">
                 {t("extensions.mcp.untrustedBannerTitle", {
                   count: untrustedWorkspaceServers.length,
                 })}
               </span>
               {hasStaleWorkspaceServers && (
-                <span className="text-ui-xs">
+                <span className="text-xs">
                   {t("extensions.mcp.untrustedBannerStaleHint")}
                 </span>
               )}
@@ -305,7 +305,7 @@ export function ExternalMcpSectionBody({
       {snapshot.nativeConfigNotices.length > 0 && (
         <div
           data-testid="mcp-native-config-notices"
-          className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-warning-surface px-4 py-3 text-ui-xs text-warning-surface-foreground"
+          className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-warning-surface px-4 py-3 text-xs text-warning-surface-foreground"
         >
           <div className="flex items-center gap-1.5 font-medium">
             <AlertTriangle className="size-3.5 shrink-0" />
@@ -331,10 +331,10 @@ export function ExternalMcpSectionBody({
       {/* Section 1: Pamu User External MCP */}
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-ui-sm font-semibold text-foreground">
+          <h2 className="text-sm font-semibold text-foreground">
             {t("extensions.mcp.sectionUserTitle")}
           </h2>
-          <span className="text-ui-xs text-subtle-foreground">
+          <span className="text-xs text-subtle-foreground">
             {grouped.userPamu.length}
           </span>
         </div>
@@ -343,7 +343,7 @@ export function ExternalMcpSectionBody({
           className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel"
         >
           {grouped.userPamu.length === 0 ? (
-            <p className="px-4 py-5 text-ui-sm text-muted-foreground">
+            <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionUserEmpty")}
             </p>
           ) : (
@@ -368,10 +368,10 @@ export function ExternalMcpSectionBody({
       <section className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h2 className="text-ui-sm font-semibold text-foreground">
+            <h2 className="text-sm font-semibold text-foreground">
               {t("extensions.mcp.sectionWorkspaceTitle")}
             </h2>
-            <span className="text-ui-xs text-subtle-foreground">
+            <span className="text-xs text-subtle-foreground">
               {grouped.workspaceDeclaration.length}
             </span>
           </div>
@@ -391,7 +391,7 @@ export function ExternalMcpSectionBody({
           )}
         </div>
         {snapshot.workspaceMcpTruncated && (
-          <p className="rounded-lg bg-warning-surface px-3 py-1.5 text-ui-xs text-warning-surface-foreground">
+          <p className="rounded-lg bg-warning-surface px-3 py-1.5 text-xs text-warning-surface-foreground">
             {t("extensions.mcp.workspaceTruncatedHint")}
           </p>
         )}
@@ -400,11 +400,11 @@ export function ExternalMcpSectionBody({
           className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel"
         >
           {!selectedWorkspaceId ? (
-            <p className="px-4 py-5 text-ui-sm text-muted-foreground">
+            <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionWorkspaceGlobalHint")}
             </p>
           ) : grouped.workspaceDeclaration.length === 0 ? (
-            <p className="px-4 py-5 text-ui-sm text-muted-foreground">
+            <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionWorkspaceEmpty")}
             </p>
           ) : (
@@ -427,10 +427,10 @@ export function ExternalMcpSectionBody({
       {/* Section 3: Provider Native MCP (Read-only) */}
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-ui-sm font-semibold text-foreground">
+          <h2 className="text-sm font-semibold text-foreground">
             {t("extensions.mcp.sectionNativeTitle")}
           </h2>
-          <span className="text-ui-xs text-subtle-foreground">
+          <span className="text-xs text-subtle-foreground">
             {grouped.providerNative.length}
           </span>
         </div>
@@ -439,7 +439,7 @@ export function ExternalMcpSectionBody({
           className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel"
         >
           {grouped.providerNative.length === 0 ? (
-            <p className="px-4 py-5 text-ui-sm text-muted-foreground">
+            <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionNativeEmpty")}
             </p>
           ) : (

@@ -229,7 +229,7 @@ export function ComposerTray({
         <div
           data-testid={errorTestId}
           className={cn(
-            "flex items-start justify-between gap-2 border-b border-border-subtle text-ui-xs text-destructive",
+            "flex items-start justify-between gap-2 border-b border-border-subtle text-xs text-destructive",
             errorPaddingClassName,
           )}
         >

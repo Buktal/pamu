@@ -97,7 +97,7 @@ function RestoreDialogHeader({
   return (
     <DialogHeader className="shrink-0 gap-2 border-b border-border-subtle px-5 py-4 pr-12">
       <div className="flex flex-col gap-1">
-        <AppDialogTitle className="text-ui-lg font-semibold">
+        <AppDialogTitle className="text-lg font-semibold">
           {t("checkpoints.restoreDialogTitle")}
         </AppDialogTitle>
         <AppDialogDescription>
@@ -107,7 +107,7 @@ function RestoreDialogHeader({
       {showScopeToggle && (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="flex items-center gap-2">
-            <span className="text-ui-xs font-medium text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground">
               {t("checkpoints.restoreScopeLabel")}
             </span>
             <ToggleGroup
@@ -126,7 +126,7 @@ function RestoreDialogHeader({
                 value="turn"
                 disabled={submitting}
                 className={cn(
-                  "h-6 rounded-md px-2.5 text-ui-xs font-medium text-muted-foreground hover:text-foreground",
+                  "h-6 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground",
                   scope === "turn" && "bg-selected text-foreground",
                 )}
               >
@@ -136,7 +136,7 @@ function RestoreDialogHeader({
                 value="cumulative"
                 disabled={submitting}
                 className={cn(
-                  "h-6 rounded-md px-2.5 text-ui-xs font-medium text-muted-foreground hover:text-foreground",
+                  "h-6 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground",
                   scope === "cumulative" && "bg-selected text-foreground",
                 )}
               >
@@ -145,7 +145,7 @@ function RestoreDialogHeader({
             </ToggleGroup>
           </div>
           {scope === "cumulative" && includedTurnCount > 1 && (
-            <span className="text-ui-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {t("checkpoints.restoreScopeCumulativeHint", {
                 count: includedTurnCount,
               })}
@@ -177,7 +177,7 @@ function RestoreOverwriteConfirmGate({
     <label
       htmlFor={checkboxId}
       data-testid="checkpoint-restore-overwrite-gate"
-      className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-warning bg-warning-surface px-3 py-2.5 text-ui-sm text-warning-surface-foreground"
+      className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-warning bg-warning-surface px-3 py-2.5 text-sm text-warning-surface-foreground"
     >
       <Checkbox
         id={checkboxId}
@@ -242,7 +242,7 @@ function RestoreDialogFooter({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-ui-xs text-muted-foreground tabular-nums">
+        <span className="text-xs text-muted-foreground tabular-nums">
           {preview
             ? t("checkpoints.restoreSelectionSummary", {
                 selected: selectedPaths.size,
@@ -438,7 +438,7 @@ function RestoreDialogPreviewContent(props: {
     return (
       <div
         data-testid="checkpoint-restore-loading"
-        className="flex min-h-40 flex-1 items-center justify-center gap-2 text-ui-sm text-muted-foreground"
+        className="flex min-h-40 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
       >
         <Spinner className="size-4" />
         <span>{t("checkpoints.restoreLoadingPreview")}</span>
@@ -488,7 +488,7 @@ function RestoreDialogPreviewContent(props: {
     );
   }
   return (
-    <p className="py-8 text-center text-ui-sm text-muted-foreground">
+    <p className="py-8 text-center text-sm text-muted-foreground">
       {t("checkpoints.restoreEmptyPreview")}
     </p>
   );

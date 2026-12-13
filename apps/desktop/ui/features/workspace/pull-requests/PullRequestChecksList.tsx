@@ -75,19 +75,19 @@ function PullRequestCheckRow({
     : check.name;
 
   return (
-    <li className="flex min-w-0 items-center justify-between gap-2 rounded-lg px-2 py-1 text-ui-sm transition-colors hover:bg-surface-hover">
+    <li className="flex min-w-0 items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm transition-colors hover:bg-surface-hover">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <PullRequestCheckIcon status={check.status} />
         <Tooltip>
           <TooltipTrigger
             render={
-              <span className="min-w-0 truncate text-ui-control text-foreground">
+              <span className="min-w-0 truncate text-sm text-foreground">
                 {check.name}
               </span>
             }
           />
           <TooltipContent side="top">
-            <span className="text-ui-sm">{tooltipText}</span>
+            <span className="text-sm">{tooltipText}</span>
           </TooltipContent>
         </Tooltip>
         {check.isRequired && (
@@ -98,7 +98,7 @@ function PullRequestCheckRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        <span className="whitespace-nowrap text-ui-xs text-muted-foreground">
+        <span className="whitespace-nowrap text-xs text-muted-foreground">
           {t(statusMeta.labelKey)}
         </span>
         {check.detailsUrl && (
@@ -106,7 +106,7 @@ function PullRequestCheckRow({
             type="button"
             data-testid={`pr-check-details-${check.name}`}
             onClick={() => onOpenExternalUrl(check.detailsUrl as string)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-ui-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span>{t("pullRequests.checksDetailsAction")}</span>
             <ExternalLink className="size-3" />
@@ -132,7 +132,7 @@ function PullRequestChecksGroupSection({
   if (checks.length === 0) return null;
   return (
     <div data-testid={testId} className="flex flex-col gap-1">
-      <span className="px-2 text-ui-xs font-medium text-muted-foreground">
+      <span className="px-2 text-xs font-medium text-muted-foreground">
         {heading}
       </span>
       <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
@@ -162,7 +162,7 @@ export function PullRequestChecksList({
     return (
       <p
         data-testid="pr-checks-empty"
-        className="m-0 px-2 py-1.5 text-ui-xs text-muted-foreground"
+        className="m-0 px-2 py-1.5 text-xs text-muted-foreground"
       >
         {t("pullRequests.checksEmpty")}
       </p>

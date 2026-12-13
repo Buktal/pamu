@@ -159,10 +159,10 @@ export function TurnFailureRecoveryBanner({
             <AlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
           )}
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-ui-control font-semibold">{title}</span>
-            <span className="text-ui-xs">{subtitle}</span>
+            <span className="text-sm font-semibold">{title}</span>
+            <span className="text-xs">{subtitle}</span>
             {!isRateLimit && (
-              <span className="font-mono text-ui-xs tabular-nums">
+              <span className="font-mono text-xs tabular-nums">
                 {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
               </span>
             )}
@@ -182,7 +182,7 @@ export function TurnFailureRecoveryBanner({
       {probeFeedback && (
         <p
           data-testid="recovery-banner-probe-feedback"
-          className="m-0 rounded-lg bg-panel px-2.5 py-1.5 text-ui-xs text-foreground"
+          className="m-0 rounded-lg bg-panel px-2.5 py-1.5 text-xs text-foreground"
         >
           {probeFeedback.message}
         </p>

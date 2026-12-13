@@ -70,10 +70,10 @@ export function GitPullRequestExistingCard({
       <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-card p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="shrink-0 font-mono text-ui-sm font-medium text-muted-foreground">
+            <span className="shrink-0 font-mono text-sm font-medium text-muted-foreground">
               #{pullRequest.number}
             </span>
-            <span className="min-w-0 truncate text-ui-base font-medium text-card-foreground">
+            <span className="min-w-0 truncate text-base font-medium text-card-foreground">
               {pullRequest.title}
             </span>
           </div>
@@ -82,7 +82,7 @@ export function GitPullRequestExistingCard({
           </StatusBadge>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-ui-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
             <span className="truncate">{pullRequest.headBranch}</span>
             <ArrowRight className="size-3 shrink-0 text-subtle-foreground" />
@@ -164,7 +164,7 @@ export function GitPullRequestUnavailableSection({
           <div className="flex flex-col gap-1">
             <span>{t(guidance.descriptionKey)}</span>
             {prepare.message && (
-              <span className="font-mono text-ui-xs opacity-90">
+              <span className="font-mono text-xs opacity-90">
                 {prepare.message}
               </span>
             )}
@@ -175,11 +175,11 @@ export function GitPullRequestUnavailableSection({
 
       {guidance.commandHint && (
         <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-3">
-          <span className="inline-flex items-center gap-1.5 text-ui-xs font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
             <Terminal className="size-3.5" />
             <span>{t("pullRequests.commandHintLabel")}</span>
           </span>
-          <code className="block rounded-lg border border-border-subtle bg-card px-2.5 py-2 font-mono text-ui-xs text-card-foreground select-all">
+          <code className="block rounded-lg border border-border-subtle bg-card px-2.5 py-2 font-mono text-xs text-card-foreground select-all">
             {guidance.commandHint}
           </code>
         </div>
@@ -351,17 +351,17 @@ function GitPullRequestBranchRangeFields({
   return (
     <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-border-subtle bg-panel p-3 sm:grid-cols-2">
       <div className="flex min-w-0 flex-col gap-1">
-        <Label className="text-ui-xs text-muted-foreground">
+        <Label className="text-xs text-muted-foreground">
           {t("pullRequests.headBranchLabel")}
         </Label>
-        <div className="flex h-8 items-center rounded-lg border border-border-subtle bg-card px-2.5 font-mono text-ui-sm text-card-foreground">
+        <div className="flex h-8 items-center rounded-lg border border-border-subtle bg-card px-2.5 font-mono text-sm text-card-foreground">
           <span className="truncate">{headBranch ?? "—"}</span>
         </div>
       </div>
       <div className="flex min-w-0 flex-col gap-1">
         <Label
           htmlFor="pr-base-branch-input"
-          className="text-ui-xs text-muted-foreground"
+          className="text-xs text-muted-foreground"
         >
           {t("pullRequests.baseBranchLabel")}
         </Label>
@@ -372,10 +372,10 @@ function GitPullRequestBranchRangeFields({
           disabled={disabled}
           placeholder={t("pullRequests.baseBranchPlaceholder")}
           onChange={(event) => onBaseBranchChange(event.target.value)}
-          className="h-8 rounded-lg border-input-border bg-input font-mono text-ui-sm text-foreground"
+          className="h-8 rounded-lg border-input-border bg-input font-mono text-sm text-foreground"
         />
       </div>
-      <p className="col-span-full m-0 text-ui-xs text-muted-foreground">
+      <p className="col-span-full m-0 text-xs text-muted-foreground">
         {t("pullRequests.baseBranchHelper")}
       </p>
     </div>
@@ -459,7 +459,7 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
       />
 
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="pr-title-input" className="text-ui-sm font-medium">
+        <Label htmlFor="pr-title-input" className="text-sm font-medium">
           {t("pullRequests.titleLabel")}
         </Label>
         <Input
@@ -469,12 +469,12 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
           disabled={props.disabled}
           placeholder={t("pullRequests.titlePlaceholder")}
           onChange={(event) => props.onTitleChange(event.target.value)}
-          className="rounded-lg border-input-border bg-input text-ui-control text-foreground"
+          className="rounded-lg border-input-border bg-input text-sm text-foreground"
         />
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="pr-body-input" className="text-ui-sm font-medium">
+        <Label htmlFor="pr-body-input" className="text-sm font-medium">
           {t("pullRequests.bodyLabel")}
         </Label>
         <Textarea
@@ -484,7 +484,7 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
           disabled={props.disabled}
           placeholder={t("pullRequests.bodyPlaceholder")}
           onChange={(event) => props.onBodyChange(event.target.value)}
-          className="field-sizing-fixed min-h-24 max-h-44 rounded-lg border-input-border bg-input text-ui-control text-foreground"
+          className="field-sizing-fixed min-h-24 max-h-44 rounded-lg border-input-border bg-input text-sm text-foreground"
         />
       </div>
 
@@ -492,11 +492,11 @@ export function GitPullRequestCreateForm(props: GitPullRequestCreateFormProps) {
         <div className="flex min-w-0 flex-col gap-0.5">
           <Label
             htmlFor="pr-draft-switch"
-            className="cursor-pointer text-ui-sm font-medium text-foreground"
+            className="cursor-pointer text-sm font-medium text-foreground"
           >
             {t("pullRequests.draftLabel")}
           </Label>
-          <span className="text-ui-xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {t("pullRequests.draftDescription")}
           </span>
         </div>
@@ -552,14 +552,14 @@ export function GitPullRequestSuccessCard({
       />
       <div className="flex flex-col gap-1 rounded-lg border border-border-subtle bg-card px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <span className="font-mono text-ui-sm font-medium text-muted-foreground">
+          <span className="font-mono text-sm font-medium text-muted-foreground">
             #{pr.number}
           </span>
-          <span className="truncate text-ui-base font-medium text-card-foreground">
+          <span className="truncate text-base font-medium text-card-foreground">
             {pr.title}
           </span>
         </div>
-        <span className="font-mono text-ui-xs text-muted-foreground">
+        <span className="font-mono text-xs text-muted-foreground">
           {pr.headBranch} → {pr.baseBranch}
         </span>
       </div>

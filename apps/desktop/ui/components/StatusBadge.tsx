@@ -1,7 +1,7 @@
 /**
  * Semantic status pill composition built on CLI-owned `@/components/ui/badge`.
  * Maps runtime/domain states directly onto DESIGN.md `*-surface` and `*-surface-foreground` tokens
- * with consistent `text-ui-xs` sizing.
+ * with consistent `text-xs` sizing.
  */
 
 import { cva, type VariantProps } from "class-variance-authority";
@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 const statusBadgeVariants = cva(
-  "h-auto rounded-md border px-1.5 py-0.5 text-ui-xs font-medium leading-none",
+  "h-auto rounded-md border px-1.5 py-0.5 text-xs font-medium leading-none",
   {
     variants: {
       tone: {

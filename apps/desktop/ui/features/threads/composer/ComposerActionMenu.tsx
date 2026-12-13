@@ -68,7 +68,7 @@ export function ComposerActionMenuBody({
         data-testid={testId}
         disabled={disabled}
         onClick={onClick}
-        className="w-full justify-start gap-2 rounded-md px-2.5 text-ui-control font-normal text-popover-foreground"
+        className="w-full justify-start gap-2 rounded-md px-2.5 text-sm font-normal text-popover-foreground"
       >
         {icon}
         <span className="truncate">{label}</span>
@@ -115,7 +115,7 @@ export function ComposerActionMenuBody({
       )}
       <div
         data-testid="composer-plus-shortcut-hints"
-        className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5 text-ui-xs text-muted-foreground"
+        className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5 text-xs text-muted-foreground"
       >
         <span className="inline-flex shrink-0 items-center gap-1.5">
           <ShortcutKbd className="size-4 p-0 text-foreground">@</ShortcutKbd>

@@ -175,7 +175,7 @@ function TurnFailureDetailModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <AppDialogContent data-testid="turn-failure-modal" className="max-w-2xl">
         <DialogHeader className="gap-1.5">
-          <AppDialogTitle className="text-ui-lg">
+          <AppDialogTitle className="text-lg">
             {t("thread.failureModalTitle")}
           </AppDialogTitle>
           <AppDialogDescription>
@@ -183,7 +183,7 @@ function TurnFailureDetailModal({
           </AppDialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-ui-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs text-muted-foreground">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-foreground">{categoryName}</span>
             <span>{t("thread.failureErrorIdLabel")}</span>
@@ -250,14 +250,14 @@ function TurnFailureHeader({
             {categoryName}
           </StatusBadge>
           {detail.code && (
-            <span className="font-mono text-ui-xs text-muted-foreground">
+            <span className="font-mono text-xs text-muted-foreground">
               {detail.code}
             </span>
           )}
           {remainingResetMs !== null && remainingResetMs > 0 && (
             <span
               data-testid="turn-failure-reset-hint"
-              className="rounded-full bg-warning-surface px-2 py-0.5 font-mono text-ui-xs tabular-nums text-warning-surface-foreground"
+              className="rounded-full bg-warning-surface px-2 py-0.5 font-mono text-xs tabular-nums text-warning-surface-foreground"
             >
               {t("usage.runtimeResetIn", {
                 countdown: formatCountdownMs(remainingResetMs),
@@ -265,14 +265,14 @@ function TurnFailureHeader({
             </span>
           )}
         </div>
-        <p className="m-0 text-ui-control whitespace-pre-wrap break-words text-foreground">
+        <p className="m-0 text-sm whitespace-pre-wrap break-words text-foreground">
           {summaryText}
         </p>
-        <div className="flex flex-wrap items-center gap-1.5 text-ui-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <span>{t("thread.failureErrorIdLabel")}</span>
           <code
             data-testid="turn-failure-error-id"
-            className="rounded-sm bg-markdown-inline-code px-1.5 py-0.5 font-mono text-ui-xs tabular-nums text-foreground"
+            className="rounded-sm bg-markdown-inline-code px-1.5 py-0.5 font-mono text-xs tabular-nums text-foreground"
           >
             {detail.errorId}
           </code>

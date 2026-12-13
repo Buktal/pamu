@@ -50,7 +50,7 @@ export function VersionCopyButton({
             aria-label={t("about.copyVersionAria", { version: bareVersion })}
             onClick={() => void copyText(bareVersion)}
             className={cn(
-              "gap-1.5 px-1.5 font-mono text-ui-sm font-normal tabular-nums text-foreground",
+              "gap-1.5 px-1.5 font-mono text-sm font-normal tabular-nums text-foreground",
               className,
             )}
           />
@@ -64,7 +64,7 @@ export function VersionCopyButton({
         )}
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        <span className="text-ui-sm">{tooltipLabel}</span>
+        <span className="text-sm">{tooltipLabel}</span>
       </TooltipContent>
     </Tooltip>
   );

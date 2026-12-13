@@ -204,7 +204,7 @@ export function WorkspaceFilesPane({
             <Search />
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            <span className="text-ui-sm">{t("files.grepToggleLabel")}</span>
+            <span className="text-sm">{t("files.grepToggleLabel")}</span>
           </TooltipContent>
         </Tooltip>
         <Tooltip>
@@ -225,7 +225,7 @@ export function WorkspaceFilesPane({
             <RefreshCw className={cn(tree.isRefreshing && "animate-spin")} />
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            <span className="text-ui-sm">{t("files.refresh")}</span>
+            <span className="text-sm">{t("files.refresh")}</span>
           </TooltipContent>
         </Tooltip>
       </div>

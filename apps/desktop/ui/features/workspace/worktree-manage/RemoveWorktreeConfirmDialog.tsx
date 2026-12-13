@@ -60,12 +60,12 @@ function ForceConfirmationSection({
     >
       <div className="flex items-start gap-2">
         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
-        <div className="flex min-w-0 flex-1 flex-col gap-1 text-ui-sm">
+        <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
           <span className="font-medium text-foreground">
             {t("worktreeManage.confirm.dirtyWarningTitle")}
           </span>
           {isDirty && dirty && (
-            <p className="text-ui-xs">
+            <p className="text-xs">
               {t("worktreeManage.confirm.dirtyWarningCounts", {
                 total: dirty.totalCount,
                 staged: dirty.stagedCount,
@@ -75,12 +75,12 @@ function ForceConfirmationSection({
             </p>
           )}
           {target.worktree.health === "crash_leftover" && (
-            <p className="text-ui-xs">
+            <p className="text-xs">
               {t("worktreeManage.confirm.crashLeftoverNotice")}
             </p>
           )}
           {target.locked && target.worktree.health !== "crash_leftover" && (
-            <p className="text-ui-xs">
+            <p className="text-xs">
               {target.lockReason
                 ? t("worktreeManage.confirm.lockedNotice", {
                     reason: target.lockReason,
@@ -89,7 +89,7 @@ function ForceConfirmationSection({
             </p>
           )}
           {target.hasSubmodules && (
-            <p className="text-ui-xs">
+            <p className="text-xs">
               {t("worktreeManage.confirm.submodulesNotice")}
             </p>
           )}
@@ -107,7 +107,7 @@ function ForceConfirmationSection({
         />
         <label
           htmlFor={checkboxId}
-          className="cursor-pointer text-ui-control font-medium text-foreground"
+          className="cursor-pointer text-sm font-medium text-foreground"
         >
           {isDirty
             ? t("worktreeManage.confirm.forceCheckboxDirty")
@@ -141,7 +141,7 @@ function RemovalBlockersAlert({
       className="rounded-xl"
     >
       {target.blockers.length > 0 && (
-        <ul className="list-disc space-y-1 pl-4 text-ui-xs">
+        <ul className="list-disc space-y-1 pl-4 text-xs">
           {target.blockers.map((blocker) => (
             <li key={blocker.kind}>
               <span>
@@ -184,17 +184,17 @@ function RemoveWorktreeConfirmDetails({
     <div className="flex flex-col gap-3 py-1">
       <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5">
         {branch && (
-          <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui-xs text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground">
             <GitBranch className="size-3.5 shrink-0" />
             <span className="truncate">{branch}</span>
           </div>
         )}
-        <p className="break-all font-mono text-ui-xs text-subtle-foreground">
+        <p className="break-all font-mono text-xs text-subtle-foreground">
           {target.worktree.path}
         </p>
       </div>
 
-      <ul className="list-disc space-y-1.5 pl-5 text-ui-sm text-muted-foreground">
+      <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
         <li>{t("worktreeManage.confirm.impactDirectory")}</li>
         <li className="font-medium text-foreground">
           {branch
@@ -220,7 +220,7 @@ function RemoveWorktreeConfirmDetails({
           />
           <label
             htmlFor={deleteBranchCheckboxId}
-            className="cursor-pointer text-ui-control text-foreground"
+            className="cursor-pointer text-sm text-foreground"
           >
             {t("worktreeManage.confirm.deleteMergedBranchLabel", { branch })}
           </label>

@@ -70,5 +70,5 @@ flowchart TD
 
 ## 样式与令牌
 
-- `apps/desktop/ui/App.css` 是语义色、界面字阶（`text-ui-*`）、Provider 语义色标（`--provider-accent-*`）、Git 状态语义色（`--git-added` / `--git-modified` / `--git-deleted`）、集成终端浅/深 16 ANSI 语义令牌（`--terminal-*`，通过 `MutationObserver` 监听根节点 `.dark` 类切换实时刷新 xterm 与 CodeView 主题）及默认字号的唯一来源。
+- `apps/desktop/ui/App.css` 是语义色、绑定 `--ui-font-size` 的 Tailwind v4 原生字阶（`--text-xs`–`--text-xl`）、Provider 语义色标（`--provider-accent-*`）、Git 状态语义色（`--git-added` / `--git-modified` / `--git-deleted`）、集成终端浅/深 16 ANSI 语义令牌（`--terminal-*`，通过 `MutationObserver` 监听根节点 `.dark` 类切换实时刷新 xterm 与 CodeView 主题）及默认字号的唯一来源。
 - 变体定义使用 CVA，条件类名合并一律经 `ui/lib/utils.ts` 导出的 `cn()`；组件禁止引入裸色值或未登记的 Tailwind 调色板类，遵循设计系统规范并由 `scripts/check-design-tokens.mjs`（`bun run check:design`）与 `bun run check:ci` 自动校验。

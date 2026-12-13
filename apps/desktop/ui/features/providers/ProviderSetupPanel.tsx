@@ -87,10 +87,10 @@ export function ProviderSetupPanelView({
         {/* Group 1: Built-in 5 + multi-account clones */}
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between px-2 py-1">
-            <span className="text-ui-xs font-medium text-subtle-foreground">
+            <span className="text-xs font-medium text-subtle-foreground">
               {t("provider.groupBuiltin")}
             </span>
-            <span className="font-mono text-ui-xs tabular-nums text-subtle-foreground">
+            <span className="font-mono text-xs tabular-nums text-subtle-foreground">
               {grouped.builtin.length}
             </span>
           </div>
@@ -110,16 +110,16 @@ export function ProviderSetupPanelView({
         {/* Group 2: Custom Generic ACP instances */}
         <div className="flex flex-col gap-1 border-t border-border-subtle pt-3">
           <div className="flex items-center justify-between px-2 py-1">
-            <span className="text-ui-xs font-medium text-subtle-foreground">
+            <span className="text-xs font-medium text-subtle-foreground">
               {t("provider.groupCustomAcp")}
             </span>
-            <span className="font-mono text-ui-xs tabular-nums text-subtle-foreground">
+            <span className="font-mono text-xs tabular-nums text-subtle-foreground">
               {grouped.acp.length}
             </span>
           </div>
           {grouped.acp.length === 0 ? (
             <div className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-card px-3 py-2.5">
-              <p className="text-ui-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {t("provider.groupCustomAcpEmpty")}
               </p>
               <Button
@@ -150,7 +150,7 @@ export function ProviderSetupPanelView({
         </div>
 
         {/* Instance counter footer */}
-        <div className="mt-auto flex items-center justify-between border-t border-border-subtle px-2 pt-2.5 text-ui-xs text-subtle-foreground">
+        <div className="mt-auto flex items-center justify-between border-t border-border-subtle px-2 pt-2.5 text-xs text-subtle-foreground">
           <span>{t("provider.instanceQuotaLabel")}</span>
           <span className="font-mono tabular-nums">
             {instanceCount} / {MAX_PROVIDER_INSTANCES}
@@ -223,7 +223,7 @@ function ProviderInstanceRailRow({
           <div className="flex items-center gap-1.5">
             <span
               className={cn(
-                "truncate text-ui-control font-medium",
+                "truncate text-sm font-medium",
                 entry.instance.enabled
                   ? "text-foreground"
                   : "text-subtle-foreground",
@@ -232,12 +232,12 @@ function ProviderInstanceRailRow({
               {entry.instance.displayName}
             </span>
             {entry.isDefault && (
-              <span className="shrink-0 rounded-sm bg-surface px-1 py-0.5 text-ui-xs text-muted-foreground">
+              <span className="shrink-0 rounded-sm bg-surface px-1 py-0.5 text-xs text-muted-foreground">
                 {t("provider.defaultBadge")}
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1.5 text-ui-xs text-muted-foreground">
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             {entry.instance.enabled ? (
               entry.isProbing ? (
                 <Spinner className="size-2.5 shrink-0" />

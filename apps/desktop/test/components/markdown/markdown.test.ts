@@ -330,9 +330,9 @@ describe("MarkdownContent end-to-end rendering and security", () => {
 
     const html = renderMarkdown(sample, false);
     expect(html).toContain("<h2");
-    expect(html).toContain("text-ui-lg");
-    expect(html).toContain("text-ui-reading");
-    expect(html).toContain("text-ui-sm");
+    expect(html).toContain("text-lg");
+    expect(html).toContain("text-base");
+    expect(html).toContain("text-sm");
     expect(html).toContain("<strong");
     expect(html).toContain("中文混排</strong>");
     expect(html).toContain("<code");

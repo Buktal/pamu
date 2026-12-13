@@ -88,7 +88,7 @@ export function ModelPickerHeader({
           <span
             className={cn("size-2 shrink-0 rounded-full", providerDotClass)}
           />
-          <span className="truncate text-ui-base font-medium text-foreground">
+          <span className="truncate text-base font-medium text-foreground">
             {providerLabel}
           </span>
           <ChevronRight className="ml-auto size-3.5 shrink-0 text-subtle-foreground" />
@@ -98,7 +98,7 @@ export function ModelPickerHeader({
           <span
             className={cn("size-2 shrink-0 rounded-full", providerDotClass)}
           />
-          <span className="truncate text-ui-base font-medium text-foreground">
+          <span className="truncate text-base font-medium text-foreground">
             {providerLabel}
           </span>
         </div>
@@ -157,7 +157,7 @@ export function ModelPickerInstanceList({
           type="button"
           data-testid="model-picker-instance-back"
           onClick={onBack}
-          className="inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-ui-sm font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronLeft className="size-3.5 shrink-0" />
           <span className="truncate">
@@ -170,7 +170,7 @@ export function ModelPickerInstanceList({
             variant="ghost"
             size="xs"
             onClick={onOpenProviderSettings}
-            className="shrink-0 text-ui-xs text-muted-foreground hover:text-foreground"
+            className="shrink-0 text-xs text-muted-foreground hover:text-foreground"
           >
             {t("composer.modelPickerManageProvider")}
           </Button>
@@ -206,10 +206,10 @@ export function ModelPickerInstanceList({
                   )}
                 />
                 <div className="flex min-w-0 flex-col">
-                  <span className="truncate text-ui-control font-medium text-foreground">
+                  <span className="truncate text-sm font-medium text-foreground">
                     {option.displayName}
                   </span>
-                  <span className="truncate text-ui-xs text-muted-foreground">
+                  <span className="truncate text-xs text-muted-foreground">
                     {option.provider}
                   </span>
                 </div>
@@ -240,7 +240,7 @@ export function ModelPickerSearchBar({
   const { t } = useTranslation();
   return (
     <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5">
-      <span className="shrink-0 text-ui-sm font-normal text-muted-foreground">
+      <span className="shrink-0 text-sm font-normal text-muted-foreground">
         {t("composer.modelPickerHeading")}
       </span>
       <AppInputGroup className="h-7 min-w-0 flex-1 rounded-lg border-transparent bg-surface focus-within:border-input-border focus-within:bg-input">
@@ -270,7 +270,7 @@ export function ModelPickerSearchBar({
                 ?.focus();
             }
           }}
-          className="h-7 text-ui-sm"
+          className="h-7 text-sm"
         />
         {searchQuery && (
           <InputGroupAddon align="inline-end">
@@ -373,10 +373,10 @@ export function ModelOptionList({
           )}
         >
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate text-ui-control font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-foreground">
               {defaultTitle}
             </span>
-            <span className="truncate text-ui-xs text-muted-foreground">
+            <span className="truncate text-xs text-muted-foreground">
               {t("composer.modelPickerDefaultDescription")}
             </span>
           </div>
@@ -406,7 +406,7 @@ export function ModelOptionList({
           >
             <div className="flex min-w-0 flex-col gap-0.5">
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate text-ui-control font-medium text-foreground">
+                <span className="truncate text-sm font-medium text-foreground">
                   {model.displayName}
                 </span>
                 {model.supportsVision && (
@@ -421,7 +421,7 @@ export function ModelOptionList({
                 )}
               </div>
               {model.description && (
-                <span className="truncate text-ui-xs text-muted-foreground">
+                <span className="truncate text-xs text-muted-foreground">
                   {model.description}
                 </span>
               )}
@@ -436,7 +436,7 @@ export function ModelOptionList({
       {isLoading && totalModelCount === 0 && (
         <div
           data-testid="model-picker-loading"
-          className="flex items-center gap-2 px-2.5 py-2 text-ui-sm text-muted-foreground"
+          className="flex items-center gap-2 px-2.5 py-2 text-sm text-muted-foreground"
         >
           <Spinner className="size-3.5" />
           <span>{t("composer.modelPickerLoading")}</span>
@@ -446,7 +446,7 @@ export function ModelOptionList({
       {!showDefaultOption && filteredModels.length === 0 && !isLoading && (
         <div
           data-testid="model-picker-empty"
-          className="px-2.5 py-3 text-ui-sm text-subtle-foreground"
+          className="px-2.5 py-3 text-sm text-subtle-foreground"
         >
           {t("composer.modelPickerEmptySearch")}
         </div>
@@ -482,7 +482,7 @@ export function ReasoningEffortSlider({
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span id={headingId} className="text-ui-sm text-muted-foreground">
+          <span id={headingId} className="text-sm text-muted-foreground">
             {t("composer.effortHeading")}
           </span>
           <StatusBadge

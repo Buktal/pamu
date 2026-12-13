@@ -80,7 +80,7 @@ function GitPullRequestPrepareBanners({
       {preparing && !prepareResult && (
         <div
           data-testid="pr-preparing-loading"
-          className="flex items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel py-8 text-ui-sm text-muted-foreground"
+          className="flex items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel py-8 text-sm text-muted-foreground"
         >
           <Spinner className="size-4" />
           <span>{t("pullRequests.preparingMessage")}</span>
@@ -272,7 +272,7 @@ export function GitPullRequestDialogBody(props: GitPullRequestDialogBodyProps) {
   return (
     <>
       <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
-        <AppDialogTitle className="flex items-center gap-2 text-ui-lg font-medium">
+        <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
           <GitPullRequest className="size-4 text-muted-foreground" />
           <span>{t("pullRequests.dialogTitle")}</span>
         </AppDialogTitle>

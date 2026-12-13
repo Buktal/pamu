@@ -122,7 +122,7 @@ export function TerminalEmptyBody({
     return (
       <div
         data-testid="terminal-creating-state"
-        className="flex min-h-0 flex-1 items-center justify-center gap-2 text-ui-control text-muted-foreground"
+        className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
       >
         <Spinner className="size-4" />
         <span>{t("terminal.creatingSession")}</span>

@@ -36,7 +36,7 @@ export function ThreadHistoryTopBar({
       data-testid="timeline-history-top-bar"
       className="mx-auto mb-4 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3 py-2"
     >
-      <div className="flex min-w-0 items-center gap-2 text-ui-sm text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
         <History className="size-3.5 shrink-0 text-subtle-foreground" />
         <span className="min-w-0 truncate">
           {t("thread.historyLoadedSummary", {
@@ -48,7 +48,7 @@ export function ThreadHistoryTopBar({
 
       <div className="flex items-center gap-2">
         {historyError && (
-          <span className="text-ui-xs text-destructive">
+          <span className="text-xs text-destructive">
             {historyError || t("thread.historyLoadError")}
           </span>
         )}
@@ -108,7 +108,7 @@ export function ThreadHistoryBottomBar({
       data-testid="timeline-history-bottom-bar"
       className="mx-auto mt-2 mb-4 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3 py-2"
     >
-      <span className="text-ui-sm text-muted-foreground">
+      <span className="text-sm text-muted-foreground">
         {t("thread.historyAnchoredNotice")}
       </span>
       <div className="flex items-center gap-2">

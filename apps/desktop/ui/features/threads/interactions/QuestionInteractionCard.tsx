@@ -36,7 +36,7 @@ import { SubagentOriginBadge } from "./SubagentOriginBadge";
 type QuestionRequest = Extract<InteractionRequest, { kind: "question" }>;
 
 const stepPillVariants = cva(
-  "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-ui-xs transition-colors",
+  "inline-flex h-6 items-center gap-1 rounded-md border px-2 text-xs transition-colors",
   {
     variants: {
       state: {
@@ -181,7 +181,7 @@ export function QuestionInteractionCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <HelpCircle className="size-4 shrink-0 text-info" />
-          <span className="text-ui-control font-semibold text-foreground">
+          <span className="text-sm font-semibold text-foreground">
             {t("thread.questionCardTitle")}
           </span>
           {request.subagentOrigin && (
@@ -246,7 +246,7 @@ export function QuestionInteractionCard({
 
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-ui-base font-medium leading-snug text-foreground">
+          <p className="text-base font-medium leading-snug text-foreground">
             {currentQuestion.prompt}
           </p>
           <StatusBadge tone="neutral" className="font-normal">
@@ -287,11 +287,9 @@ export function QuestionInteractionCard({
                     {selected && <Check className="size-3" />}
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-ui-control font-medium">
-                      {option.label}
-                    </span>
+                    <span className="text-sm font-medium">{option.label}</span>
                     {option.description && (
-                      <span className="text-ui-xs text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         {option.description}
                       </span>
                     )}
@@ -305,7 +303,7 @@ export function QuestionInteractionCard({
         {currentQuestion.allowsText && (
           <div className="flex flex-col gap-1">
             {currentQuestion.options.length > 0 && (
-              <span className="text-ui-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t("thread.questionCustomInputLabel")}
               </span>
             )}
@@ -326,7 +324,7 @@ export function QuestionInteractionCard({
                   onKeyDown={handleInputKeyDown}
                   placeholder={t("thread.questionSensitivePlaceholder")}
                   aria-label={currentQuestion.prompt}
-                  className="min-w-0 flex-1 bg-transparent text-ui-control text-foreground placeholder:text-subtle-foreground focus:outline-none"
+                  className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-subtle-foreground focus:outline-none"
                 />
                 <Button
                   type="button"
@@ -363,7 +361,7 @@ export function QuestionInteractionCard({
                 placeholder={t("thread.questionCustomInputPlaceholder")}
                 aria-label={currentQuestion.prompt}
                 className={cn(
-                  "w-full resize-none rounded-xl border bg-surface px-3 py-2 text-ui-control text-foreground placeholder:text-subtle-foreground focus:border-border-hover focus:outline-none",
+                  "w-full resize-none rounded-xl border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus:border-border-hover focus:outline-none",
                   isTextModeActive && customText.trim().length > 0
                     ? "border-foreground"
                     : "border-border-subtle",
@@ -383,7 +381,7 @@ export function QuestionInteractionCard({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        <span className="text-ui-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {submitting ? (
             <span className="inline-flex items-center gap-1.5 text-foreground">
               <Spinner className="size-3" />

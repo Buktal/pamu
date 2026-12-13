@@ -85,7 +85,7 @@ export function HomeProviderSwitcher({
           {activeLabel}
         </span>
         {activeInstance.readiness.kind !== "ready" && (
-          <span className="whitespace-nowrap text-ui-xs text-muted-foreground group-data-[composer-compact=true]/provider:hidden">
+          <span className="whitespace-nowrap text-xs text-muted-foreground group-data-[composer-compact=true]/provider:hidden">
             · {t(activeBadge.labelKey)}
           </span>
         )}
@@ -137,12 +137,12 @@ export function HomeProviderSwitcher({
                         {display.label}
                       </span>
                       {display.showDriverTag && (
-                        <span className="shrink-0 rounded-sm bg-surface px-1 py-0.5 text-ui-xs text-muted-foreground">
+                        <span className="shrink-0 rounded-sm bg-surface px-1 py-0.5 text-xs text-muted-foreground">
                           {driverShortName}
                         </span>
                       )}
                     </div>
-                    <span className="truncate text-ui-xs text-muted-foreground">
+                    <span className="truncate text-xs text-muted-foreground">
                       {t(entryBadge.labelKey)}
                     </span>
                   </div>
@@ -160,7 +160,7 @@ export function HomeProviderSwitcher({
         <DropdownMenuGroup>
           <AppDropdownMenuItem
             onClick={() => onManageProviders(activeInstance.instance.id)}
-            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-ui-sm text-muted-foreground"
+            className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-muted-foreground"
           >
             <Settings className="size-3.5" />
             <span>{t("home.manageProviders")}</span>

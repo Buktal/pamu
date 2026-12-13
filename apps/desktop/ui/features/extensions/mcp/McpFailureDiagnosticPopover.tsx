@@ -36,7 +36,7 @@ export function McpFailureDiagnosticBody({
   return (
     <div
       data-testid="mcp-failure-diagnostic-body"
-      className="flex flex-col gap-3 p-3.5 text-ui-xs"
+      className="flex flex-col gap-3 p-3.5 text-xs"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
         <span className="font-medium text-foreground">
@@ -44,13 +44,13 @@ export function McpFailureDiagnosticBody({
         </span>
         <span
           data-testid="mcp-diagnostic-error-id"
-          className="rounded-md bg-destructive-surface px-2 py-0.5 font-mono text-ui-xs font-medium text-destructive-surface-foreground"
+          className="rounded-md bg-destructive-surface px-2 py-0.5 font-mono text-xs font-medium text-destructive-surface-foreground"
         >
           {diagnostic.errorId}
         </span>
       </div>
 
-      <p className="break-words text-ui-sm text-foreground">
+      <p className="break-words text-sm text-foreground">
         {diagnostic.summary}
       </p>
 
@@ -95,7 +95,7 @@ export function McpFailureDiagnosticBody({
             {diagnostic.missingEnvVars.map((envName) => (
               <span
                 key={envName}
-                className="rounded-md bg-warning-surface px-1.5 py-0.5 font-mono text-ui-xs text-warning-surface-foreground"
+                className="rounded-md bg-warning-surface px-1.5 py-0.5 font-mono text-xs text-warning-surface-foreground"
               >
                 {envName}
               </span>
@@ -117,7 +117,7 @@ export function McpFailureDiagnosticBody({
                 size="xs"
                 data-testid="mcp-diagnostic-copy-stderr"
                 onClick={onCopyStderr}
-                className="h-6 gap-1 px-2 text-ui-xs"
+                className="h-6 gap-1 px-2 text-xs"
               >
                 {copied ? (
                   <Check className="size-3 text-success" />
@@ -134,7 +134,7 @@ export function McpFailureDiagnosticBody({
           </div>
           <pre
             data-testid="mcp-diagnostic-stderr"
-            className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-surface p-2.5 font-mono text-ui-xs text-foreground"
+            className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-surface p-2.5 font-mono text-xs text-foreground"
           >
             {diagnostic.stderrTail}
           </pre>
@@ -172,7 +172,7 @@ export function McpFailureDiagnosticPopover({
   return (
     <div
       data-testid="mcp-inline-failure-row"
-      className="flex items-center gap-1.5 text-ui-xs text-destructive"
+      className="flex items-center gap-1.5 text-xs text-destructive"
     >
       <span className="truncate">{diagnostic.summary}</span>
       <Popover>

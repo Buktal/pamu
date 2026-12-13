@@ -39,7 +39,7 @@ export function QueuedTurnBanner({
           <Clock className="mt-0.5 size-4 shrink-0 text-warning" />
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-ui-control font-semibold">
+              <span className="text-sm font-semibold">
                 {queue
                   ? t("writeLease.queuedTitle")
                   : t("writeLease.queuedWaitingCompactionTitle")}
@@ -56,7 +56,7 @@ export function QueuedTurnBanner({
                 </StatusBadge>
               )}
             </div>
-            <span className="text-ui-sm leading-snug">
+            <span className="text-sm leading-snug">
               {!queue
                 ? t("writeLease.queuedWaitingCompactionDescription")
                 : holderTitle

@@ -118,7 +118,7 @@ export function TurnAttachmentsList({
             data-testid={`turn-attachment-${attachment.id}`}
             data-attachment-kind="file"
             title={`${attachment.fileName} (${formatAttachmentBytes(attachment.sizeBytes)})`}
-            className="inline-flex h-8 max-w-52 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 text-ui-xs text-foreground"
+            className="inline-flex h-8 max-w-52 items-center gap-1.5 rounded-lg border border-border-subtle bg-card px-2.5 text-xs text-foreground"
           >
             {attachment.mimeType === "text/plain" ||
             attachment.mimeType === "text/markdown" ||

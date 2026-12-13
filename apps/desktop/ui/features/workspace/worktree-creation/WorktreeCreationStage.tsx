@@ -71,9 +71,7 @@ function WorktreeCreationHeader({
         ) : (
           <Spinner className="size-4 shrink-0 text-muted-foreground" />
         )}
-        <span className="text-ui-base font-medium text-foreground">
-          {title}
-        </span>
+        <span className="text-base font-medium text-foreground">{title}</span>
       </div>
 
       {creation.phase === "creating" && (
@@ -119,7 +117,7 @@ function WorktreeCreationOutputSection({
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
-        className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-md text-ui-xs text-muted-foreground transition-colors hover:text-foreground"
+        className="inline-flex w-fit cursor-pointer items-center gap-1 rounded-md text-xs text-muted-foreground transition-colors hover:text-foreground"
       >
         <ChevronRight
           className={cn(
@@ -134,7 +132,7 @@ function WorktreeCreationOutputSection({
         </span>
       </button>
       {expanded && (
-        <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-ui-xs whitespace-pre-wrap break-all text-foreground">
+        <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-foreground">
           {output}
         </pre>
       )}
@@ -160,10 +158,10 @@ function WorktreeCreationRecoveryFooter({
   return (
     <div className="flex flex-col gap-3 border-t border-border-subtle pt-3">
       {creation.errorMessage && (
-        <div className="flex flex-col gap-1 rounded-lg border border-destructive bg-destructive-surface px-3 py-2 text-ui-sm text-destructive-surface-foreground">
+        <div className="flex flex-col gap-1 rounded-lg border border-destructive bg-destructive-surface px-3 py-2 text-sm text-destructive-surface-foreground">
           <span>{creation.errorMessage}</span>
           {creation.errorId && (
-            <span className="font-mono text-ui-xs">
+            <span className="font-mono text-xs">
               {t("worktreeFlow.creationErrorIdLabel", {
                 errorId: creation.errorId,
               })}
@@ -236,7 +234,7 @@ export function WorktreeCreationStage({
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-8">
         {creation.promptText.trim().length > 0 && (
           <div className="flex justify-end">
-            <div className="max-w-xl rounded-2xl bg-message-user px-4 py-2.5 text-ui-reading whitespace-pre-wrap break-words text-message-user-foreground">
+            <div className="max-w-xl rounded-2xl bg-message-user px-4 py-2.5 text-base whitespace-pre-wrap break-words text-message-user-foreground">
               {creation.promptText}
             </div>
           </div>
@@ -249,7 +247,7 @@ export function WorktreeCreationStage({
             onCancel={onCancel}
           />
 
-          <div className="flex flex-wrap items-center gap-2 text-ui-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span className="rounded-md border border-border-subtle bg-surface px-2 py-0.5 font-mono">
               {creation.workspace.name}
             </span>

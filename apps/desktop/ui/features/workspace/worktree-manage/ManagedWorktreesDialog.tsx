@@ -164,7 +164,7 @@ export function ManagedWorktreesDialogBody({
           <div
             role="status"
             data-testid="managed-worktrees-loading"
-            className="flex items-center justify-center gap-2 py-8 text-ui-control text-muted-foreground"
+            className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground"
           >
             <Spinner className="size-4" />
             <span>{t("worktreeManage.loading")}</span>

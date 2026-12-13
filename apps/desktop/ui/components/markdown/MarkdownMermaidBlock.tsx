@@ -87,7 +87,7 @@ export function MarkdownMermaidBlock({
       className="my-3 overflow-hidden rounded-xl border border-border-subtle bg-panel"
     >
       <div className="flex h-8 items-center justify-between gap-2 border-b border-border-subtle px-3">
-        <span className="font-mono text-ui-xs text-subtle-foreground">
+        <span className="font-mono text-xs text-subtle-foreground">
           mermaid
         </span>
         <div className="flex items-center gap-1">
@@ -133,7 +133,7 @@ export function MarkdownMermaidBlock({
       ) : (
         <div className="bg-background">
           {renderError && !showSource && (
-            <div className="border-b border-border-subtle bg-warning-surface px-3 py-1.5 text-ui-xs text-warning-surface-foreground">
+            <div className="border-b border-border-subtle bg-warning-surface px-3 py-1.5 text-xs text-warning-surface-foreground">
               {renderError}
             </div>
           )}

@@ -32,7 +32,7 @@ describe("components/ composition layer", () => {
     const primary = renderToStaticMarkup(
       createElement(Button, { type: "button" }, "Save"),
     );
-    expect(primary).toContain("text-ui-control");
+    expect(primary).toContain("text-sm");
     expect(primary).toContain("bg-primary");
 
     const destructiveOutline = renderToStaticMarkup(
@@ -42,7 +42,7 @@ describe("components/ composition layer", () => {
         "Discard",
       ),
     );
-    expect(destructiveOutline).toContain("text-ui-sm");
+    expect(destructiveOutline).toContain("text-sm");
     expect(destructiveOutline).toContain("bg-destructive-surface");
   });
 

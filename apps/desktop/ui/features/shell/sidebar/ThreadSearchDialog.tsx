@@ -593,7 +593,7 @@ export function ThreadSearchDialog() {
             placeholder={t("threadSearch.inputPlaceholder")}
             aria-label={t("threadSearch.inputLabel")}
             data-testid="thread-search-input"
-            className="text-ui-base"
+            className="text-base"
           />
           {(loading || hasAnyQueryText) && (
             <InputGroupAddon align="inline-end" className="pr-0">
@@ -663,7 +663,7 @@ export function ThreadSearchDialog() {
             </div>
 
             {shouldSearchThreads && response && !loading && (
-              <span className="font-mono text-ui-xs tabular-nums text-subtle-foreground">
+              <span className="font-mono text-xs tabular-nums text-subtle-foreground">
                 {response.truncated
                   ? t("threadSearch.resultCountTruncated", {
                       count: response.hits.length,
@@ -713,7 +713,7 @@ export function ThreadSearchDialog() {
               className="m-2"
             />
           ) : loading && unifiedRows.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 px-4 py-10 text-ui-control text-muted-foreground">
+            <div className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-muted-foreground">
               <Spinner className="size-4" />
               <span>{t("threadSearch.loading")}</span>
             </div>
@@ -759,7 +759,7 @@ export function ThreadSearchDialog() {
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface px-4 py-2 text-ui-xs text-subtle-foreground">
+        <div className="flex items-center justify-between gap-2 border-t border-border-subtle bg-surface px-4 py-2 text-xs text-subtle-foreground">
           <span className="inline-flex items-center gap-1.5">
             <CornerDownLeft className="size-3" />
             <span>{t("threadSearch.keyboardHint")}</span>

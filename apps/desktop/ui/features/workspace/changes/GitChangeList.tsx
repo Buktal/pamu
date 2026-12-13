@@ -146,7 +146,7 @@ function GitChangeRow({
         >
           <span
             className={cn(
-              "shrink-0 truncate text-ui-control font-medium",
+              "shrink-0 truncate text-sm font-medium",
               entry.kind === "deleted"
                 ? "text-muted-foreground line-through"
                 : "text-foreground",
@@ -155,13 +155,13 @@ function GitChangeRow({
             {fileName}
           </span>
           {parentDir && (
-            <span className="min-w-0 truncate text-ui-xs text-muted-foreground">
+            <span className="min-w-0 truncate text-xs text-muted-foreground">
               {parentDir}
             </span>
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 font-mono text-ui-xs tabular-nums">
+        <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
           {entry.isBinary ? (
             <span className="text-subtle-foreground">
               {t("git.binaryShort")}
@@ -212,7 +212,7 @@ function GitChangeRow({
               <Undo2 />
             </TooltipTrigger>
             <TooltipContent side="left">
-              <span className="text-ui-sm">
+              <span className="text-sm">
                 {writeLeaseBusy
                   ? t("git.writeLeaseBlockedTooltip")
                   : t("git.discardFileTooltip")}
@@ -247,7 +247,7 @@ function GitChangeRow({
             {isStagedScope ? <Minus /> : <Plus />}
           </TooltipTrigger>
           <TooltipContent side="left">
-            <span className="text-ui-sm">{stageTooltip}</span>
+            <span className="text-sm">{stageTooltip}</span>
           </TooltipContent>
         </Tooltip>
       </ContextMenuTrigger>
@@ -256,7 +256,7 @@ function GitChangeRow({
         <ContextMenuItem
           disabled={stageDisabled}
           onClick={() => onToggleStageEntry(entry)}
-          className="text-ui-control"
+          className="text-sm"
         >
           {isStagedScope ? (
             <Minus className="size-3.5" />
@@ -269,7 +269,7 @@ function GitChangeRow({
           <ContextMenuItem
             disabled={stageDisabled}
             onClick={() => onDiscardEntry(entry)}
-            className="text-ui-control text-destructive focus:text-destructive"
+            className="text-sm text-destructive focus:text-destructive"
           >
             <Undo2 className="size-3.5" />
             <span>{t("git.discardFile")}</span>
@@ -279,7 +279,7 @@ function GitChangeRow({
         <ContextMenuItem
           disabled={!canRevealInWorkspace}
           onClick={() => onRevealInTree(entry)}
-          className="text-ui-control"
+          className="text-sm"
         >
           <FolderTree className="size-3.5" />
           <span>{t("git.revealInFileTree")}</span>
@@ -287,7 +287,7 @@ function GitChangeRow({
         <ContextMenuItem
           disabled={!canRevealInWorkspace}
           onClick={() => onRevealInFileManager(entry)}
-          className="text-ui-control"
+          className="text-sm"
         >
           <FolderOpen className="size-3.5" />
           <span>{t("files.revealInFileManager")}</span>
@@ -295,14 +295,14 @@ function GitChangeRow({
         <ContextMenuSeparator />
         <ContextMenuItem
           onClick={() => onCopyRelativePath(entry)}
-          className="text-ui-control"
+          className="text-sm"
         >
           <Copy className="size-3.5" />
           <span>{t("files.copyRelativePath")}</span>
         </ContextMenuItem>
         <ContextMenuItem
           onClick={() => onCopyAbsolutePath(entry)}
-          className="text-ui-control"
+          className="text-sm"
         >
           <Copy className="size-3.5" />
           <span>{t("files.copyAbsolutePath")}</span>
@@ -373,7 +373,7 @@ export function GitChangeList({
               {row.kind === "section" ? (
                 <div
                   data-testid={`git-change-section-${row.section}`}
-                  className="flex h-full items-center justify-between px-2 text-ui-xs font-medium text-muted-foreground select-none"
+                  className="flex h-full items-center justify-between px-2 text-xs font-medium text-muted-foreground select-none"
                 >
                   <span
                     className={cn(

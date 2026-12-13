@@ -133,7 +133,7 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
         type="button"
         aria-expanded={expanded}
         onClick={toggleExpanded}
-        className="group/reasoning flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-ui-control transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/reasoning flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Brain className="size-3.5 shrink-0 text-subtle-foreground transition-colors group-hover/reasoning:text-foreground" />
         <span
@@ -169,12 +169,12 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
       {expanded && (
         <div className="ml-5 flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2">
           {detailEntry?.status === "loading" && (
-            <span className="text-ui-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {t("thread.toolDetailLoading")}
             </span>
           )}
           {detailEntry?.status === "error" && (
-            <div className="flex items-center justify-between gap-2 text-ui-xs text-destructive">
+            <div className="flex items-center justify-between gap-2 text-xs text-destructive">
               <span>
                 {detailEntry.error || t("thread.toolDetailLoadFailed")}
               </span>
@@ -191,12 +191,12 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
             </div>
           )}
           {effectiveTruncated && (
-            <div className="flex items-center gap-1.5 rounded-md bg-warning-surface px-2 py-1 text-ui-xs text-warning-surface-foreground">
+            <div className="flex items-center gap-1.5 rounded-md bg-warning-surface px-2 py-1 text-xs text-warning-surface-foreground">
               <AlertTriangle className="size-3 shrink-0 text-warning" />
               <span>{t("thread.toolStructuredTruncatedNotice")}</span>
             </div>
           )}
-          <div className="max-h-56 overflow-y-auto text-ui-sm whitespace-pre-wrap break-words text-muted-foreground">
+          <div className="max-h-56 overflow-y-auto text-sm whitespace-pre-wrap break-words text-muted-foreground">
             {effectiveText || t("thread.toolEmptyDetail")}
           </div>
         </div>
@@ -212,13 +212,13 @@ function PlanUpdateWorkRow({ item }: { item: PlanUpdateTurnItem }) {
   return (
     <div
       data-testid="plan-update-work-row"
-      className="flex min-w-0 items-center gap-2 px-1 py-0.5 text-ui-control text-subtle-foreground"
+      className="flex min-w-0 items-center gap-2 px-1 py-0.5 text-sm text-subtle-foreground"
     >
       <ListTodo className="size-3.5 shrink-0" />
       <span className="shrink-0 text-muted-foreground">
         {t("thread.planUpdateRowLabel")}
       </span>
-      <span className="min-w-0 truncate font-mono text-ui-xs tabular-nums">
+      <span className="min-w-0 truncate font-mono text-xs tabular-nums">
         {t("thread.planUpdateRowSummary", {
           completed,
           total: item.steps.length,
@@ -310,7 +310,7 @@ function ActivityGroupRow({
           count: segment.items.length,
         })}
         onClick={toggleExpanded}
-        className="group/activity flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-ui-control transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/activity flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left text-sm transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {leadingIcon}
         <span
@@ -508,7 +508,7 @@ export function CompletedWorkFoldRow({
         aria-expanded={expanded}
         aria-label={t("thread.workFoldToggle", { count: fold.workItemCount })}
         onClick={toggleExpanded}
-        className="group/work-fold inline-flex w-fit cursor-pointer items-center gap-1 rounded-md py-0.5 text-ui-control text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/work-fold inline-flex w-fit cursor-pointer items-center gap-1 rounded-md py-0.5 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span>{durationLabel}</span>
         <ChevronRight

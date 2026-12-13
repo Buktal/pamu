@@ -108,7 +108,7 @@ function ExtensionBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md px-2 py-0.5 text-ui-xs font-medium",
+        "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium",
         toneClass,
       )}
     >
@@ -137,7 +137,7 @@ function DiagnosticsCollapsibleBanner({
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
-        className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-ui-sm font-medium"
+        className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm font-medium"
       >
         {expanded ? (
           <ChevronDown className="size-3.5 shrink-0" />
@@ -153,7 +153,7 @@ function DiagnosticsCollapsibleBanner({
         </span>
       </button>
       {expanded && (
-        <ul className="flex flex-col gap-1.5 border-t border-border-subtle px-4 py-3 text-ui-xs">
+        <ul className="flex flex-col gap-1.5 border-t border-border-subtle px-4 py-3 text-xs">
           {diagnostics.map((item, index) => (
             <li
               key={`${item.code}-${item.path ?? index}`}
@@ -220,7 +220,7 @@ function ProjectRuleRow({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-ui-base font-medium text-foreground">
+          <span className="truncate text-base font-medium text-foreground">
             {rule.title}
           </span>
           <ExtensionBadge tone="neutral">
@@ -235,7 +235,7 @@ function ProjectRuleRow({
             </ExtensionBadge>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 text-ui-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="truncate font-mono">{rule.displayPath}</span>
           {rule.recognizedBy.length > 0 && (
             <span>
@@ -246,13 +246,13 @@ function ProjectRuleRow({
           )}
         </div>
         {rule.diagnostic && (
-          <p className="text-ui-xs text-destructive">{rule.diagnostic}</p>
+          <p className="text-xs text-destructive">{rule.diagnostic}</p>
         )}
       </div>
       {canOpen && (
         <span
           aria-hidden="true"
-          className="inline-flex shrink-0 items-center gap-1 self-center text-ui-xs text-subtle-foreground"
+          className="inline-flex shrink-0 items-center gap-1 self-center text-xs text-subtle-foreground"
         >
           <ExternalLink className="size-3.5" />
         </span>
@@ -324,7 +324,7 @@ function SkillRow({
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={cn(
-                "truncate text-ui-base font-medium",
+                "truncate text-base font-medium",
                 skill.shadowedByWorkspace || disabled
                   ? "text-muted-foreground line-through"
                   : "text-foreground",
@@ -352,11 +352,11 @@ function SkillRow({
             )}
           </div>
           {skill.description && (
-            <p className="line-clamp-2 text-ui-sm text-muted-foreground">
+            <p className="line-clamp-2 text-sm text-muted-foreground">
               {skill.description}
             </p>
           )}
-          <span className="truncate font-mono text-ui-xs text-subtle-foreground">
+          <span className="truncate font-mono text-xs text-subtle-foreground">
             {skill.displayPath ?? skill.sourceLabel}
           </span>
         </div>
@@ -439,10 +439,10 @@ export function RulesAndSkillsSectionBody({
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
-        <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
           {t("extensions.rulesAndSkillsTitle")}
         </h1>
-        <p className="text-ui-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {t("extensions.rulesAndSkillsDescription")}
         </p>
       </div>
@@ -512,7 +512,7 @@ export function RulesAndSkillsSectionBody({
             </AppDropdownMenuContent>
           </DropdownMenu>
 
-          <span className="text-ui-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {t("extensions.summaryCounts", {
               rules: snapshot.rules.length,
               skills: snapshot.skills.length,
@@ -552,18 +552,18 @@ export function RulesAndSkillsSectionBody({
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-ui-base font-medium text-foreground">
+          <h2 className="text-base font-medium text-foreground">
             {t("extensions.rulesSectionTitle")} ({filtered.rules.length})
           </h2>
           {snapshot.rulesTruncated && (
-            <span className="text-ui-xs text-warning-surface-foreground">
+            <span className="text-xs text-warning-surface-foreground">
               {t("extensions.rulesTruncatedHint")}
             </span>
           )}
         </div>
         <div className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
           {filtered.rules.length === 0 ? (
-            <p className="px-4 py-5 text-ui-sm text-muted-foreground">
+            <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.rulesEmpty")}
             </p>
           ) : (
@@ -580,18 +580,18 @@ export function RulesAndSkillsSectionBody({
 
       <section className="flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <h2 className="text-ui-base font-medium text-foreground">
+          <h2 className="text-base font-medium text-foreground">
             {t("extensions.skillsSectionTitle")} ({filtered.skills.length})
           </h2>
           {snapshot.skillsTruncated && (
-            <span className="text-ui-xs text-warning-surface-foreground">
+            <span className="text-xs text-warning-surface-foreground">
               {t("extensions.skillsTruncatedHint")}
             </span>
           )}
         </div>
         <div className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
           {filtered.skills.length === 0 ? (
-            <p className="px-4 py-5 text-ui-sm text-muted-foreground">
+            <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.skillsEmpty")}
             </p>
           ) : (

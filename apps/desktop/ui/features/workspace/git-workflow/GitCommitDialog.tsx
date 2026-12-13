@@ -179,12 +179,12 @@ function GitCommitScopeCard({
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5">
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="text-ui-sm font-medium text-foreground">
+        <span className="text-sm font-medium text-foreground">
           {includeUnstaged
             ? t("git.commitScopeAllLabel")
             : t("git.commitScopeStagedOnlyLabel")}
         </span>
-        <span className="text-ui-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {t("git.commitScopeCountsBreakdown", {
             staged: scope.stagedCount,
             unstaged: scope.unstagedCount,
@@ -193,7 +193,7 @@ function GitCommitScopeCard({
       </div>
       <div
         data-testid="git-commit-scope-stats"
-        className="flex shrink-0 items-center gap-2 font-mono text-ui-xs tabular-nums"
+        className="flex shrink-0 items-center gap-2 font-mono text-xs tabular-nums"
       >
         <span className="text-muted-foreground">
           {t("git.fileCountLabel", { count: scope.fileCount })}
@@ -253,7 +253,7 @@ function GitCommitPartialPushPanel(props: GitCommitPartialPushPanelProps) {
         <Textarea
           readOnly
           value={details}
-          className="field-sizing-fixed max-h-32 min-h-20 w-full rounded-lg border-input-border bg-input font-mono text-ui-xs whitespace-pre-wrap break-words text-foreground"
+          className="field-sizing-fixed max-h-32 min-h-20 w-full rounded-lg border-input-border bg-input font-mono text-xs whitespace-pre-wrap break-words text-foreground"
         />
       )}
 
@@ -348,7 +348,7 @@ function GitCommitFooterActions({
 
   return (
     <DialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-between gap-2 border-0 bg-transparent p-0 pt-2">
-      <span className="font-mono text-ui-xs text-subtle-foreground">
+      <span className="font-mono text-xs text-subtle-foreground">
         {t("git.commitShortcutHint", { shortcut: shortcutHint })}
       </span>
       <div className="flex items-center gap-2">
@@ -375,7 +375,7 @@ function GitCommitFooterActions({
               }
             />
             <TooltipContent side="top">
-              <span className="text-ui-sm">{pushDisabledTooltip}</span>
+              <span className="text-sm">{pushDisabledTooltip}</span>
             </TooltipContent>
           </Tooltip>
         ) : (
@@ -419,10 +419,7 @@ function GitCommitFormInputs({
   return (
     <>
       <FormField>
-        <FormFieldLabel
-          htmlFor="git-local-commit-message"
-          className="text-ui-sm"
-        >
+        <FormFieldLabel htmlFor="git-local-commit-message" className="text-sm">
           {t("git.commitMessageLabel")}
         </FormFieldLabel>
         <Textarea
@@ -434,14 +431,14 @@ function GitCommitFormInputs({
           placeholder={t("git.commitMessagePlaceholder")}
           onKeyDown={onTextareaKeyDown}
           onChange={(event) => onMessageChange(event.target.value)}
-          className="field-sizing-fixed min-h-28 rounded-lg border-input-border bg-input text-ui-control text-foreground placeholder:text-subtle-foreground"
+          className="field-sizing-fixed min-h-28 rounded-lg border-input-border bg-input text-sm text-foreground placeholder:text-subtle-foreground"
         />
       </FormField>
 
       <label
         htmlFor="git-commit-include-unstaged"
         className={cn(
-          "flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-ui-control transition-colors",
+          "flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-sm transition-colors",
           busy || !scope.hasUnstaged
             ? "cursor-default text-muted-foreground"
             : "cursor-pointer text-foreground hover:bg-surface-hover",
@@ -461,13 +458,13 @@ function GitCommitFormInputs({
             {t("git.commitIncludeUnstaged")}
           </span>
         </span>
-        <span className="shrink-0 font-mono text-ui-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
           {t("git.commitUnstagedBadge", { count: scope.unstagedCount })}
         </span>
       </label>
 
       {scope.fileCount === 0 && (
-        <p className="m-0 text-ui-xs text-muted-foreground">
+        <p className="m-0 text-xs text-muted-foreground">
           {t("git.commitNoChangesInScope")}
         </p>
       )}
@@ -603,7 +600,7 @@ export function GitCommitDialogBody(props: GitCommitDialogBodyProps) {
     <>
       <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
-          <AppDialogTitle className="flex items-center gap-2 text-ui-lg font-medium">
+          <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
             <GitCommitHorizontal className="size-4 text-muted-foreground" />
             <span>{t("git.commitDialogTitle")}</span>
           </AppDialogTitle>

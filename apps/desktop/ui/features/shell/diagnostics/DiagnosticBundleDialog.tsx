@@ -90,7 +90,7 @@ function DiagnosticBundleSavedCard({
         }
         className="rounded-xl px-3.5 py-2.5"
       >
-        <span className="break-all font-mono text-ui-xs">
+        <span className="break-all font-mono text-xs">
           {result.filePath
             ? t("diagnostics.exportSavedDetail", {
                 path: result.filePath,
@@ -100,7 +100,7 @@ function DiagnosticBundleSavedCard({
                 size: formatStorageBytes(result.bytesWritten),
               })}
         </span>
-        <span className="pt-0.5 text-ui-sm">
+        <span className="pt-0.5 text-sm">
           {t("diagnostics.exportSavedAttachHint")}
         </span>
       </StatusAlert>
@@ -189,7 +189,7 @@ export function DiagnosticBundleDialogBody({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-foreground">
             <ShieldCheck className="size-4 shrink-0 text-success" />
-            <h2 className="text-ui-control font-semibold">
+            <h2 className="text-sm font-semibold">
               {t("diagnostics.privacyTitle")}
             </h2>
           </div>
@@ -198,7 +198,7 @@ export function DiagnosticBundleDialogBody({
           </StatusBadge>
         </div>
 
-        <ul className="flex flex-col gap-1 text-ui-sm text-muted-foreground">
+        <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
           <li>{t("diagnostics.guaranteeSecrets")}</li>
           <li>{t("diagnostics.guaranteePaths")}</li>
           <li>
@@ -211,7 +211,7 @@ export function DiagnosticBundleDialogBody({
 
       <section className="flex flex-col overflow-hidden rounded-xl border border-border-subtle bg-panel">
         <div className="border-b border-border-subtle px-4 py-2.5">
-          <span className="text-ui-control font-medium text-foreground">
+          <span className="text-sm font-medium text-foreground">
             {t("diagnostics.includedListTitle")}
           </span>
         </div>
@@ -220,14 +220,14 @@ export function DiagnosticBundleDialogBody({
             <li key={file}>
               <StatusBadge
                 tone="neutral"
-                className="font-mono text-ui-xs text-foreground"
+                className="font-mono text-xs text-foreground"
               >
                 {file}
               </StatusBadge>
             </li>
           ))}
         </ul>
-        <div className="border-t border-border-subtle px-4 py-2.5 text-ui-xs text-muted-foreground">
+        <div className="border-t border-border-subtle px-4 py-2.5 text-xs text-muted-foreground">
           {t("diagnostics.guaranteeExcludedStores", {
             stores: DIAGNOSTIC_EXCLUDED_STORES.join(", "),
           })}

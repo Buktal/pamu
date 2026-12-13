@@ -198,7 +198,7 @@ function ExternalEditorSettingRow() {
             setSavedNotice(false);
           }}
           placeholder={t("settings.general.externalEditor.placeholder")}
-          className="h-8 min-w-0 flex-1 bg-input font-mono text-ui-control"
+          className="h-8 min-w-0 flex-1 bg-input font-mono text-sm"
         />
         <Button
           type="button"
@@ -228,7 +228,7 @@ function ExternalEditorSettingRow() {
       {savedNotice && (
         <p
           role="status"
-          className="inline-flex items-center gap-1.5 text-ui-xs text-success"
+          className="inline-flex items-center gap-1.5 text-xs text-success"
         >
           <Check className="size-3.5 shrink-0" />
           <span>{t("settings.general.externalEditor.savedNotice")}</span>
@@ -249,10 +249,10 @@ export function GeneralSettingsSection() {
   return (
     <>
       <div className="flex flex-col gap-1.5">
-        <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
           {t("settings.generalTitle")}
         </h1>
-        <p className="text-ui-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {t("settings.generalDescription")}
         </p>
       </div>
@@ -376,10 +376,10 @@ export function SettingsView({
         {section === "appearance" && (
           <>
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+              <h1 className="text-xl font-semibold tracking-tight text-foreground">
                 {t("settings.appearanceTitle")}
               </h1>
-              <p className="text-ui-sm text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 {t("settings.appearanceDescription")}
               </p>
             </div>
@@ -430,7 +430,7 @@ export function SettingsView({
                   </Button>
                   <span
                     data-testid="ui-zoom-value"
-                    className="min-w-14 text-center font-mono text-ui-control tabular-nums text-foreground"
+                    className="min-w-14 text-center font-mono text-sm tabular-nums text-foreground"
                   >
                     {settings.uiZoomPercent}%
                   </span>
@@ -466,10 +466,10 @@ export function SettingsView({
         {section === "shortcuts" && (
           <>
             <div className="flex flex-col gap-1.5">
-              <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+              <h1 className="text-xl font-semibold tracking-tight text-foreground">
                 {t("settings.shortcutsTitle")}
               </h1>
-              <p className="text-ui-sm text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 {t("settings.shortcutsDescription")}
               </p>
             </div>
@@ -480,7 +480,7 @@ export function SettingsView({
                   key={spec.id}
                   className="flex items-center justify-between gap-4 px-5 py-3.5"
                 >
-                  <span className="text-ui-base text-foreground">
+                  <span className="text-base text-foreground">
                     {t(spec.labelKey)}
                   </span>
                   <div className="flex items-center gap-1">

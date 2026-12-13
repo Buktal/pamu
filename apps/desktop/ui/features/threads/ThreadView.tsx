@@ -490,7 +490,7 @@ export function ThreadView({
       {projectedThread.importedFromNative && (
         <div
           data-testid="imported-thread-origin-banner"
-          className="shrink-0 border-b border-border-subtle bg-surface px-6 py-2 text-ui-xs text-muted-foreground"
+          className="shrink-0 border-b border-border-subtle bg-surface px-6 py-2 text-xs text-muted-foreground"
         >
           <div className="mx-auto flex max-w-3xl items-center gap-2">
             <Download className="size-3.5 shrink-0 text-subtle-foreground" />
@@ -601,9 +601,7 @@ export function ThreadView({
       {streamConnecting ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-8 text-muted-foreground">
           <Spinner className="size-4" />
-          <span className="text-ui-control">
-            {t("thread.connectingStream")}
-          </span>
+          <span className="text-sm">{t("thread.connectingStream")}</span>
         </div>
       ) : rows.length > 0 ? (
         <ConversationTimeline

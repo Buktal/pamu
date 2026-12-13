@@ -78,7 +78,7 @@ function PreviewAction({
         {children}
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        <span className="text-ui-sm">{label}</span>
+        <span className="text-sm">{label}</span>
       </TooltipContent>
     </Tooltip>
   );
@@ -112,7 +112,7 @@ export function WorkspaceFilePreviewHeader(
               )}
               <span
                 className={cn(
-                  "font-mono text-ui-sm",
+                  "font-mono text-sm",
                   index === props.segments.length - 1
                     ? "font-medium text-foreground"
                     : "text-muted-foreground",

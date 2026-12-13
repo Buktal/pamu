@@ -64,7 +64,7 @@ export function PendingHandoffPreviewDivider({
   return (
     <div
       data-testid="handoff-pending-preview"
-      className="mx-auto my-2 flex w-full max-w-3xl items-center gap-3 px-6 text-ui-xs text-muted-foreground"
+      className="mx-auto my-2 flex w-full max-w-3xl items-center gap-3 px-6 text-xs text-muted-foreground"
     >
       <div className="h-px flex-1 bg-border-subtle" />
       <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-dashed border-border px-2.5 py-0.5">
@@ -117,7 +117,7 @@ export function HandoffDividerBody({
               : t("providerSwitch.dividerExpandLabel")
           }
           onClick={onToggleExpand}
-          className="group/handoff inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-ui-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="group/handoff inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowRightLeft className="size-3 shrink-0 text-subtle-foreground transition-colors group-hover/handoff:text-foreground" />
           <span className="truncate font-medium text-foreground">
@@ -160,7 +160,7 @@ export function HandoffDividerBody({
       {expanded && (
         <div
           data-testid="handoff-verbatim-panel"
-          className="mx-auto w-full max-w-2xl rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-ui-xs"
+          className="mx-auto w-full max-w-2xl rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs"
         >
           {loading && (
             <div className="flex items-center gap-2 text-muted-foreground">
@@ -174,7 +174,7 @@ export function HandoffDividerBody({
             </div>
           )}
           {!loading && !error && (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-ui-xs text-muted-foreground">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
               {record?.carriedText?.trim()
                 ? record.carriedText
                 : t("providerSwitch.dividerEmptyText")}

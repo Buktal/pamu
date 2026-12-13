@@ -97,8 +97,8 @@ export function GitBranchSwitcher({
       className={cn(
         "inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
         variant === "home"
-          ? "h-7 max-w-48 px-2 text-ui-control text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-          : "h-6 max-w-44 border border-border-subtle bg-surface px-2 text-ui-xs text-muted-foreground hover:border-border-hover hover:bg-surface-hover hover:text-foreground",
+          ? "h-7 max-w-48 px-2 text-sm text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+          : "h-6 max-w-44 border border-border-subtle bg-surface px-2 text-xs text-muted-foreground hover:border-border-hover hover:bg-surface-hover hover:text-foreground",
         className,
       )}
     />
@@ -122,9 +122,7 @@ export function GitBranchSwitcher({
             }
           />
           <TooltipContent side="bottom">
-            <span className="text-ui-sm">
-              {t("git.writeLeaseBlockedTooltip")}
-            </span>
+            <span className="text-sm">{t("git.writeLeaseBlockedTooltip")}</span>
           </TooltipContent>
         </Tooltip>
       ) : (
@@ -134,7 +132,7 @@ export function GitBranchSwitcher({
           {variant !== "dialog" && dirtyCount > 0 && (
             <span
               data-testid={`git-branch-dirty-count-${variant}`}
-              className="inline-flex shrink-0 items-center gap-1 font-mono text-ui-xs tabular-nums text-git-modified"
+              className="inline-flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums text-git-modified"
             >
               <span className="size-1.5 rounded-full bg-git-modified" />
               <span>{dirtyCount}</span>

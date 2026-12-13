@@ -108,7 +108,7 @@ function ProviderInstanceRail({
       data-testid="native-session-provider-rail"
       className="flex w-full shrink-0 flex-col gap-1 border-b border-border-subtle pb-3 md:w-52 md:border-r md:border-b-0 md:pr-3 md:pb-0"
     >
-      <span className="px-2 py-1 text-ui-xs font-medium text-subtle-foreground">
+      <span className="px-2 py-1 text-xs font-medium text-subtle-foreground">
         {t("sessionImport.providerRailLabel")}
       </span>
       <div className="flex flex-row gap-1 overflow-x-auto md:flex-col md:overflow-y-auto">
@@ -123,7 +123,7 @@ function ProviderInstanceRail({
               data-testid={`import-provider-item-${entry.instance.id}`}
               onClick={() => onSelectInstance(entry.instance.id)}
               className={cn(
-                "flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-ui-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
+                "flex shrink-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
                 isSelected
                   ? "border-border-hover bg-selected font-medium text-foreground"
                   : "border-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -261,7 +261,7 @@ function ImportFilterToolbar({
           aria-label={t("sessionImport.searchAriaLabel")}
           placeholder={t("sessionImport.searchPlaceholder")}
           onChange={(event) => onChangeKeyword(event.target.value)}
-          className="h-8 pl-8 text-ui-control"
+          className="h-8 pl-8 text-sm"
         />
       </div>
     </div>
@@ -306,9 +306,7 @@ function ImportCandidatesList({
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 py-10 text-muted-foreground">
         <Spinner className="size-4" />
-        <span className="text-ui-control">
-          {t("sessionImport.loadingSessions")}
-        </span>
+        <span className="text-sm">{t("sessionImport.loadingSessions")}</span>
       </div>
     );
   }
@@ -406,7 +404,7 @@ function ImportSelectionFooter({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
-      <div className="flex items-center gap-2 text-ui-xs text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span>
           {t("sessionImport.selectedCountSummary", {
             selected: selectedCount,

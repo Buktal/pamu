@@ -38,8 +38,8 @@ const statusAlertVariants = cva(
 const statusAlertBodyVariants = cva("flex min-w-0 flex-1 items-start gap-2", {
   variants: {
     density: {
-      default: "text-ui-sm",
-      compact: "text-ui-xs",
+      default: "text-sm",
+      compact: "text-xs",
     },
   },
   defaultVariants: {

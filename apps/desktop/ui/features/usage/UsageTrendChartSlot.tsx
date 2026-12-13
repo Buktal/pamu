@@ -47,7 +47,7 @@ class ChartErrorBoundary extends Component<
       return (
         <div
           data-testid="usage-trend-chart-error"
-          className="flex h-56 items-center justify-center rounded-lg border border-border-subtle bg-surface px-4 text-ui-sm text-muted-foreground"
+          className="flex h-56 items-center justify-center rounded-lg border border-border-subtle bg-surface px-4 text-sm text-muted-foreground"
         >
           {this.props.fallbackText}
         </div>
@@ -67,7 +67,7 @@ export function UsageTrendChartSlot({ points }: UsageTrendChartSlotProps) {
 
   if (points.length === 0) {
     return (
-      <div className="flex h-40 items-center justify-center rounded-lg border border-border-subtle bg-surface px-4 text-ui-sm text-muted-foreground">
+      <div className="flex h-40 items-center justify-center rounded-lg border border-border-subtle bg-surface px-4 text-sm text-muted-foreground">
         {t("usage.trendEmpty")}
       </div>
     );
@@ -76,7 +76,7 @@ export function UsageTrendChartSlot({ points }: UsageTrendChartSlotProps) {
   // Defer Recharts ResponsiveContainer mount to client environments with a live viewport.
   if (typeof window === "undefined") {
     return (
-      <div className="flex h-56 items-center justify-center rounded-lg border border-border-subtle bg-surface px-4 text-ui-sm text-muted-foreground">
+      <div className="flex h-56 items-center justify-center rounded-lg border border-border-subtle bg-surface px-4 text-sm text-muted-foreground">
         {t("usage.trendLoading")}
       </div>
     );
@@ -86,7 +86,7 @@ export function UsageTrendChartSlot({ points }: UsageTrendChartSlotProps) {
     <ChartErrorBoundary fallbackText={t("usage.trendError")}>
       <Suspense
         fallback={
-          <div className="flex h-56 items-center justify-center rounded-lg border border-border-subtle bg-surface px-4 text-ui-sm text-muted-foreground">
+          <div className="flex h-56 items-center justify-center rounded-lg border border-border-subtle bg-surface px-4 text-sm text-muted-foreground">
             {t("usage.trendLoading")}
           </div>
         }

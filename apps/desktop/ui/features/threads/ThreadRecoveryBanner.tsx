@@ -35,7 +35,7 @@ export function ThreadRecoveryBanner({
             <History className="mt-0.5 size-4 shrink-0 text-warning" />
             <div className="flex min-w-0 flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-ui-control font-semibold text-warning-surface-foreground">
+                <span className="text-sm font-semibold text-warning-surface-foreground">
                   {t("recovery.bannerTitle")}
                 </span>
                 <StatusBadge
@@ -47,7 +47,7 @@ export function ThreadRecoveryBanner({
                     : t("recovery.nativeSessionPending")}
                 </StatusBadge>
               </div>
-              <p className="text-ui-sm text-warning-surface-foreground">
+              <p className="text-sm text-warning-surface-foreground">
                 {recovery.wasNeverStarted
                   ? t("recovery.neverStartedDescription")
                   : t("recovery.interruptedDescription")}

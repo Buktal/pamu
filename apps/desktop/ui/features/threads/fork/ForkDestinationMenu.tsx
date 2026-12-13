@@ -53,7 +53,7 @@ export function ForkDestinationMenu({
       : t("thread.forkFromTurnAction");
 
   const triggerButtonClass = cn(
-    "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-ui-xs text-muted-foreground transition-colors",
+    "inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors",
     disabled
       ? "cursor-not-allowed opacity-50"
       : "cursor-pointer hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -100,7 +100,7 @@ export function ForkDestinationMenu({
           }
         />
         <TooltipContent side="top">
-          <span className="text-ui-sm">{tooltipText}</span>
+          <span className="text-sm">{tooltipText}</span>
         </TooltipContent>
       </Tooltip>
     );
@@ -127,7 +127,7 @@ export function ForkDestinationMenu({
           }
         />
         <TooltipContent side="top">
-          <span className="text-ui-sm">{tooltipText}</span>
+          <span className="text-sm">{tooltipText}</span>
         </TooltipContent>
       </Tooltip>
 
@@ -149,10 +149,10 @@ export function ForkDestinationMenu({
           >
             <FolderOpen className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-ui-control font-medium text-foreground">
+              <span className="text-sm font-medium text-foreground">
                 {t("thread.forkTargetCurrentRoot")}
               </span>
-              <span className="text-ui-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t("thread.forkTargetCurrentRootHint")}
               </span>
             </div>
@@ -168,10 +168,10 @@ export function ForkDestinationMenu({
           >
             <FolderGit2 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-ui-control font-medium text-foreground">
+              <span className="text-sm font-medium text-foreground">
                 {t("thread.forkTargetNewWorktree")}
               </span>
-              <span className="text-ui-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t("thread.forkTargetNewWorktreeHint")}
               </span>
             </div>

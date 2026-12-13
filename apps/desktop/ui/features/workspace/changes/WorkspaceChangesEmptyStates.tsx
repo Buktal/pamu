@@ -37,7 +37,7 @@ export function ChangesLoadingState() {
   return (
     <div
       data-testid="workspace-changes-loading"
-      className="flex min-h-0 flex-1 items-center justify-center gap-2 text-ui-sm text-muted-foreground"
+      className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
     >
       <Spinner className="size-4" />
       <span>{t("git.loadingStatus")}</span>
@@ -141,7 +141,7 @@ export function ChangesCleanTreeState({
       }
       action={
         currentBranch ? (
-          <div className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 py-1 font-mono text-ui-xs text-muted-foreground">
+          <div className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 py-1 font-mono text-xs text-muted-foreground">
             <GitBranch className="size-3 shrink-0" />
             <span>{currentBranch}</span>
           </div>

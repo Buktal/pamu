@@ -22,10 +22,10 @@ export function ComposerDropOverlay({ visible }: ComposerDropOverlayProps) {
       <div className="flex size-9 items-center justify-center rounded-full bg-info-surface text-info-surface-foreground">
         <Upload className="size-4" />
       </div>
-      <span className="text-ui-control font-medium text-foreground">
+      <span className="text-sm font-medium text-foreground">
         {t("attachments.dropOverlayTitle")}
       </span>
-      <span className="text-ui-xs text-muted-foreground">
+      <span className="text-xs text-muted-foreground">
         {t("attachments.dropOverlayHint")}
       </span>
     </div>

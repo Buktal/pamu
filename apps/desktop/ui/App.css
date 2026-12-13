@@ -342,20 +342,16 @@
     monospace;
   --font-serif: "Source Serif 4 Variable", Georgia, serif;
 
-  --text-ui-xs: calc(var(--ui-font-size) - 3px);
-  --text-ui-xs--line-height: calc(var(--ui-font-size) + 2px);
-  --text-ui-sm: calc(var(--ui-font-size) - 2px);
-  --text-ui-sm--line-height: calc(var(--ui-font-size) + 4px);
-  --text-ui-control: calc(var(--ui-font-size) - 1px);
-  --text-ui-control--line-height: calc(var(--ui-font-size) + 6px);
-  --text-ui-base: var(--ui-font-size);
-  --text-ui-base--line-height: calc(var(--ui-font-size) + 8px);
-  --text-ui-reading: calc(var(--ui-font-size) + 1px);
-  --text-ui-reading--line-height: calc(var(--ui-font-size) + 10px);
-  --text-ui-lg: calc(var(--ui-font-size) + 2px);
-  --text-ui-lg--line-height: calc(var(--ui-font-size) + 10px);
-  --text-ui-xl: calc(var(--ui-font-size) + 8px);
-  --text-ui-xl--line-height: calc(var(--ui-font-size) + 16px);
+  --text-xs: calc(var(--ui-font-size) - 3px);
+  --text-xs--line-height: calc(var(--ui-font-size) + 2px);
+  --text-sm: calc(var(--ui-font-size) - 1px);
+  --text-sm--line-height: calc(var(--ui-font-size) + 5px);
+  --text-base: var(--ui-font-size);
+  --text-base--line-height: calc(var(--ui-font-size) + 8px);
+  --text-lg: calc(var(--ui-font-size) + 2px);
+  --text-lg--line-height: calc(var(--ui-font-size) + 10px);
+  --text-xl: calc(var(--ui-font-size) + 8px);
+  --text-xl--line-height: calc(var(--ui-font-size) + 16px);
 }
 
 * {

@@ -26,8 +26,8 @@ function DataActionRow({
   return (
     <div className="flex flex-wrap items-center justify-between gap-4 p-5">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h2 className="text-ui-base font-medium text-foreground">{title}</h2>
-        <p className="text-ui-sm text-muted-foreground">{description}</p>
+        <h2 className="text-base font-medium text-foreground">{title}</h2>
+        <p className="text-sm text-muted-foreground">{description}</p>
       </div>
       {children}
     </div>
@@ -100,10 +100,10 @@ export function DataStorageSection() {
   return (
     <div data-testid="data-storage-section" className="flex flex-col gap-6">
       <div className="flex flex-col gap-1.5">
-        <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
           {t("dataStorage.pageTitle")}
         </h1>
-        <p className="text-ui-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {t("dataStorage.pageDescription")}
         </p>
       </div>
@@ -152,7 +152,7 @@ export function DataStorageSection() {
           <StatusAlert tone="destructive" role="alert" title={errorText} />
         )}
         {state.pending?.kind === "restore" && (
-          <p className="break-all font-mono text-ui-xs text-muted-foreground">
+          <p className="break-all font-mono text-xs text-muted-foreground">
             {state.pending.snapshotPath}
           </p>
         )}

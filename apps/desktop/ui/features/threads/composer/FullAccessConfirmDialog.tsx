@@ -88,7 +88,7 @@ export function FullAccessConfirmDialog({
     >
       <div className="flex flex-col gap-3">
         <StatusAlert tone="destructive" className="rounded-xl px-3.5 py-3">
-          <ul className="flex flex-col gap-1.5 text-ui-sm">
+          <ul className="flex flex-col gap-1.5 text-sm">
             <li>• {t("permission.fullAccessRiskWrites")}</li>
             <li>• {t("permission.fullAccessRiskCommands")}</li>
             <li>• {t("permission.fullAccessRiskScope")}</li>
@@ -97,7 +97,7 @@ export function FullAccessConfirmDialog({
 
         <label
           htmlFor={checkboxId}
-          className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-ui-sm text-foreground select-none hover:bg-surface-hover"
+          className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 text-sm text-foreground select-none hover:bg-surface-hover"
         >
           <Checkbox
             id={checkboxId}

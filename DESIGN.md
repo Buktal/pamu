@@ -6,10 +6,10 @@ Single source of truth for frontend visual conventions, semantic tokens, compone
 
 First three rules are statically enforced by `bun run check:design`:
 
-- **Semantic tokens only.** Style surfaces, text, borders, and states exclusively via tokens from [App.css](apps/desktop/ui/App.css) (in TSX use `@theme inline` Tailwind utilities like `bg-panel` / `text-muted-foreground`; use `var(--*)` only in CSS or inline style objects). For translucent fills, use `--surface`, `--surface-hover`, `--selected`, `--muted`, or `--*-surface` — never raw color literals (`#...`, `rgb(...)`, `oklch(...)`), Tailwind palette classes (`bg-blue-500`), or ad-hoc `/opacity` modifiers (`bg-primary/20`).
-- **`text-ui-*` scale only.** Size application UI text exclusively with `text-ui-{xl,lg,reading,base,control,sm,xs}` — never built-in Tailwind `text-xs`–`text-9xl` or arbitrary `text-[...]`.
+- **Semantic tokens only.** Style surfaces, text, borders, and states exclusively via tokens from [App.css](apps/desktop/ui/App.css) (in TSX use `@theme inline` Tailwind utilities like `bg-panel` / `text-muted-foreground`; use `var(--*)` only in CSS or inline style objects). Prefer semantic translucent tokens (`--surface`, `--surface-hover`, `--selected`, `--muted`, `--*-surface`) or semantic token opacity modifiers (`bg-primary/10`, `border-border/50`) — never raw color literals (`#...`, `rgb(...)`, `oklch(...)`), Tailwind palette classes (`bg-blue-500`), or raw `white`/`black` utilities (`bg-white/10`, `bg-black/50`).
+- **Native Tailwind type scale bound to `--ui-font-size`.** Size application UI text exclusively with `text-{xs,sm,base,lg,xl}` (mapped to `calc(var(--ui-font-size) ...)` in [App.css](apps/desktop/ui/App.css) `@theme inline`) — never `text-2xl`–`text-9xl`, arbitrary `text-[...]`, or retired `text-ui-*` utilities.
 - **Single token source.** Declare custom CSS variables exclusively in [App.css](apps/desktop/ui/App.css).
-- **Single class-merge exit.** Merge conditional classes via `cn()` from [utils.ts](apps/desktop/ui/lib/utils.ts) (never raw `"cn"`, which lacks `text-ui-*` class groups); define variants with CVA.
+- **Single class-merge exit.** Merge conditional classes via `cn()` (`twMerge(clsx(...))`) from [utils.ts](apps/desktop/ui/lib/utils.ts); define variants with CVA.
 - **CLI-owned primitives.** Manage `apps/desktop/ui/components/ui/` exclusively via `bunx shadcn` (`base-nova`); place custom wrappers in `apps/desktop/ui/components/`.
 
 ## Aesthetic & Themes
@@ -47,18 +47,16 @@ First three rules are statically enforced by `bun run check:design`:
 ## Typography
 
 - **Families** (stacks defined in [App.css](apps/desktop/ui/App.css)): `font-sans` for UI, `font-mono` with `tabular-nums` for code/paths/commands/shortcuts/versions/timestamps, `font-serif` for brand marks only.
-- **Scaling**: scale interface typography solely via `--ui-font-size`; leave root `html` font size untouched so `rem`-based spacing, radii, and icons stay fixed.
-- **Weights & code bodies**: `font-medium` for labels/headings, `font-semibold` for page/section titles; use `.pamu-code-body` / `.pamu-terminal-body` for code, diff, and terminal bodies with `text-ui-*` for surrounding headers and metadata.
+- **Scaling**: scale interface typography solely via `--ui-font-size` through Tailwind v4 `@theme inline` (`--text-xs` through `--text-xl`) so hand-written views and CLI-generated `components/ui/` primitives scale identically; leave root `html` font size untouched so `rem`-based spacing, radii, and icons stay fixed.
+- **Weights & code bodies**: `font-medium` for labels/headings, `font-semibold` for page/section titles; use `.pamu-code-body` / `.pamu-terminal-body` for code, diff, and terminal bodies with `text-{xs,sm,base,lg,xl}` for surrounding headers and metadata.
 
-| Token             | Primary roles                                           |
-| ----------------- | ------------------------------------------------------- |
-| `text-ui-xl`      | Home greeting, Settings H1, dialog titles               |
-| `text-ui-lg`      | Card and section headings, Markdown H2                  |
-| `text-ui-reading` | Conversation messages, composer textarea, Markdown body |
-| `text-ui-base`    | Setting labels, workspace titles, standard body, tables |
-| `text-ui-control` | Sidebar rows, buttons, inputs, menu items, pills        |
-| `text-ui-sm`      | Descriptions, metadata, tooltips, badges, inline code   |
-| `text-ui-xs`      | Sidebar eyebrows, shortcut hints, compact timestamps    |
+| Token       | Primary roles                                                             |
+| ----------- | ------------------------------------------------------------------------- |
+| `text-xl`   | Home greeting, Settings H1, dialog titles                                 |
+| `text-lg`   | Card and section headings, Markdown H2                                    |
+| `text-base` | Conversation messages, composer textarea, Markdown body, standard labels  |
+| `text-sm`   | Sidebar rows, buttons, inputs, menu items, descriptions, badges, metadata |
+| `text-xs`   | Sidebar eyebrows, shortcut hints, compact timestamps, inline micro-labels |
 
 ## Spacing & Sizing
 
@@ -116,7 +114,7 @@ Step inward by visible container nesting (`rounded-xl` → `rounded-lg` → `rou
 
 - **Home**: centered time-of-day greeting over `--watermark`, double-layered composer (`bg-composer-tray` workspace/branch bar + `bg-card` prompt input), and one horizontal row of `h-8` starter pills.
 - **Thread**: single-shell `rounded-2xl border border-border bg-panel shadow-composer-soft` composer with circular monochrome Send/Stop (`size-7 rounded-full bg-primary text-primary-foreground`); dock approval/question/restart-recovery cards (`rounded-2xl`) and compact status pills centered at `max-w-3xl` directly above it.
-- **Settings**: `text-ui-xl` page title, optional section headings, grouped `rounded-xl border border-border-subtle bg-panel` cards with `divide-y divide-border-subtle` rows and compact dropdown/switch controls.
+- **Settings**: `text-xl` page title, optional section headings, grouped `rounded-xl border border-border-subtle bg-panel` cards with `divide-y divide-border-subtle` rows and compact dropdown/switch controls.
 
 ## Accessibility & Localization
 

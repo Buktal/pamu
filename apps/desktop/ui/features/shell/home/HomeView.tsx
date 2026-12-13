@@ -311,7 +311,7 @@ export function HomeView() {
       <BrandWatermark className="pointer-events-none absolute top-12 size-64" />
 
       <div className="relative z-10 flex w-full max-w-2xl flex-col items-center gap-7">
-        <h1 className="text-center text-ui-xl font-semibold tracking-tight text-foreground">
+        <h1 className="text-center text-xl font-semibold tracking-tight text-foreground">
           {t(greetingKey)}
         </h1>
 
@@ -371,7 +371,7 @@ export function HomeView() {
             toolbarClassName="px-2.5 pb-2.5"
             topNotices={
               noticeVisible && needsSetup ? (
-                <div className="border-b border-border-subtle px-3.5 py-1.5 text-ui-xs text-warning">
+                <div className="border-b border-border-subtle px-3.5 py-1.5 text-xs text-warning">
                   {noticeText}
                 </div>
               ) : null

@@ -101,7 +101,7 @@ export function ProviderConfigForm({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
           <div className="flex items-center gap-2">
-            <h3 className="text-ui-base font-medium text-foreground">
+            <h3 className="text-base font-medium text-foreground">
               {t("provider.configSectionTitle")}
             </h3>
             {dirty && (
@@ -114,7 +114,7 @@ export function ProviderConfigForm({
               </StatusBadge>
             )}
           </div>
-          <p className="text-ui-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {t("provider.configSectionSubtitle")}
           </p>
         </div>
@@ -151,7 +151,7 @@ export function ProviderConfigForm({
                 : t(active.meta.pathPlaceholderUnixKey)
             }
             className={cn(
-              "h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground",
+              "h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground",
               commandPathInvalid && "border-destructive",
             )}
           />
@@ -216,7 +216,7 @@ export function ProviderConfigForm({
               }
             }}
             placeholder={t("provider.customModelsPlaceholder")}
-            className="h-8 flex-1 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+            className="h-8 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
           />
           <Button
             type="button"

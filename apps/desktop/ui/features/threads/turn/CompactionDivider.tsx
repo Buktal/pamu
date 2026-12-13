@@ -170,7 +170,7 @@ export function CompactionDivider({
         {label}
       </span>
       {tokenDelta && (
-        <span className="shrink-0 font-mono text-ui-xs text-subtle-foreground tabular-nums">
+        <span className="shrink-0 font-mono text-xs text-subtle-foreground tabular-nums">
           {tokenDelta}
         </span>
       )}
@@ -186,7 +186,7 @@ export function CompactionDivider({
     >
       <div className="flex w-full items-center gap-3">
         <div className="h-px flex-1 bg-border" />
-        <div className="flex max-w-full min-w-0 items-center gap-2 text-ui-xs text-muted-foreground">
+        <div className="flex max-w-full min-w-0 items-center gap-2 text-xs text-muted-foreground">
           {hasExpandableSummary ? (
             <button
               type="button"
@@ -216,7 +216,7 @@ export function CompactionDivider({
               data-testid="compaction-cancel-button"
               disabled={cancelling}
               onClick={onCancel}
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-ui-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
             >
               {cancelling && <Spinner className="size-3" />}
               <span>{t("thread.compactionCancelAction")}</span>
@@ -229,7 +229,7 @@ export function CompactionDivider({
       {hasExpandableSummary && expanded && (
         <div
           data-testid="compaction-summary-panel"
-          className="w-full max-w-2xl rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-ui-sm text-muted-foreground"
+          className="w-full max-w-2xl rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-sm text-muted-foreground"
         >
           <MarkdownContent content={trimmedSummary} streaming={false} />
         </div>
@@ -238,7 +238,7 @@ export function CompactionDivider({
       {item.status === "failed" && item.error && (
         <p
           data-testid="compaction-error-detail"
-          className="max-w-2xl text-center text-ui-xs whitespace-pre-wrap break-words text-destructive"
+          className="max-w-2xl text-center text-xs whitespace-pre-wrap break-words text-destructive"
         >
           {item.error}
         </p>

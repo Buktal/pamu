@@ -181,7 +181,7 @@ class MarkdownErrorBoundary extends Component<
       return (
         <div
           className={cn(
-            "text-ui-reading whitespace-pre-wrap break-words text-foreground",
+            "text-base whitespace-pre-wrap break-words text-foreground",
             this.props.className,
           )}
         >
@@ -208,7 +208,7 @@ function MarkdownCodeRenderer({
     return (
       <code
         className={cn(
-          "mx-0.5 rounded-sm bg-markdown-inline-code px-1.5 py-0.5 font-mono text-ui-sm text-foreground",
+          "mx-0.5 rounded-sm bg-markdown-inline-code px-1.5 py-0.5 font-mono text-sm text-foreground",
           className,
         )}
         {...rest}
@@ -244,51 +244,42 @@ function MarkdownCodeRenderer({
 const MARKDOWN_COMPONENTS: Components = {
   h1: ({ className: c, node: _node, ...props }) => (
     <h1
-      className={cn("mt-5 mb-3 text-ui-xl font-semibold text-foreground", c)}
+      className={cn("mt-5 mb-3 text-xl font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h2: ({ className: c, node: _node, ...props }) => (
     <h2
-      className={cn("mt-5 mb-2.5 text-ui-lg font-semibold text-foreground", c)}
+      className={cn("mt-5 mb-2.5 text-lg font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h3: ({ className: c, node: _node, ...props }) => (
     <h3
-      className={cn(
-        "mt-4 mb-2 text-ui-reading font-semibold text-foreground",
-        c,
-      )}
+      className={cn("mt-4 mb-2 text-base font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h4: ({ className: c, node: _node, ...props }) => (
     <h4
-      className={cn(
-        "mt-4 mb-1.5 text-ui-base font-semibold text-foreground",
-        c,
-      )}
+      className={cn("mt-4 mb-1.5 text-base font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h5: ({ className: c, node: _node, ...props }) => (
     <h5
-      className={cn("mt-3 mb-1.5 text-ui-base font-medium text-foreground", c)}
+      className={cn("mt-3 mb-1.5 text-base font-medium text-foreground", c)}
       {...props}
     />
   ),
   h6: ({ className: c, node: _node, ...props }) => (
     <h6
-      className={cn(
-        "mt-3 mb-1 text-ui-control font-medium text-muted-foreground",
-        c,
-      )}
+      className={cn("mt-3 mb-1 text-sm font-medium text-muted-foreground", c)}
       {...props}
     />
   ),
   p: ({ className: c, node: _node, ...props }) => (
-    <p className={cn("my-2.5 text-ui-reading text-foreground", c)} {...props} />
+    <p className={cn("my-2.5 text-base text-foreground", c)} {...props} />
   ),
   strong: ({ className: c, node: _node, ...props }) => (
     <strong className={cn("font-semibold text-foreground", c)} {...props} />
@@ -313,7 +304,7 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   li: ({ className: c, node: _node, ...props }) => (
     <li
-      className={cn("pl-1 text-ui-reading [&>p]:my-0 [&>p]:inline", c)}
+      className={cn("pl-1 text-base [&>p]:my-0 [&>p]:inline", c)}
       {...props}
     />
   ),
@@ -374,7 +365,7 @@ export const MarkdownContent = memo(function MarkdownContent({
         <div
           data-markdown-content=""
           className={cn(
-            "pamu-markdown min-w-0 max-w-full break-words text-ui-reading text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+            "pamu-markdown min-w-0 max-w-full break-words text-base text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
             className,
           )}
         >

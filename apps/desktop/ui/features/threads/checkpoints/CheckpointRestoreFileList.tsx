@@ -77,7 +77,7 @@ function RestoreFileRowTrailingBadges({
           {t(actionBadge.labelKey)}
         </StatusBadge>
       )}
-      <span className="inline-flex min-w-12 items-center justify-end gap-1 font-mono text-ui-xs tabular-nums">
+      <span className="inline-flex min-w-12 items-center justify-end gap-1 font-mono text-xs tabular-nums">
         {file.isBinary ? (
           <span className="text-subtle-foreground">
             {t("checkpoints.binaryShort")}
@@ -141,14 +141,14 @@ function RestoreFileRowSummaryButton({
           />
           <span
             className={cn(
-              "truncate text-ui-control font-medium",
+              "truncate text-sm font-medium",
               unavailable ? "text-muted-foreground" : "text-foreground",
             )}
           >
             {fileName}
           </span>
           {parentDir && (
-            <span className="min-w-0 truncate font-mono text-ui-xs text-subtle-foreground">
+            <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
               {parentDir}
             </span>
           )}
@@ -161,14 +161,14 @@ function RestoreFileRowSummaryButton({
       </div>
 
       {file.oldPath && (
-        <span className="truncate pl-5 font-mono text-ui-xs text-subtle-foreground">
+        <span className="truncate pl-5 font-mono text-xs text-subtle-foreground">
           {t("checkpoints.renamedFrom", { oldPath: file.oldPath })}
         </span>
       )}
       {reasonKey && (
         <span
           className={cn(
-            "text-ui-xs",
+            "text-xs",
             !unavailable && "pl-5",
             conflict ? "text-warning" : "text-muted-foreground",
           )}
@@ -271,11 +271,9 @@ export function RestoreFileGroupSection({
             {tone === "warning" && (
               <AlertTriangle className="size-3.5 shrink-0 text-warning" />
             )}
-            <h3 className="text-ui-control font-medium text-foreground">
-              {title}
-            </h3>
+            <h3 className="text-sm font-medium text-foreground">{title}</h3>
           </div>
-          <p className="text-ui-xs text-muted-foreground">{hint}</p>
+          <p className="text-xs text-muted-foreground">{hint}</p>
         </div>
         {headerAction}
       </div>

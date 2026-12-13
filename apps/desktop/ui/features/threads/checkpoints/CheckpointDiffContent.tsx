@@ -175,8 +175,8 @@ export function CheckpointDiffContent({
         data-testid={`${testIdPrefix}-loading`}
         className={
           isDialog
-            ? "flex min-h-56 flex-1 items-center justify-center gap-2 text-ui-sm text-muted-foreground"
-            : "flex items-center justify-center gap-2 px-4 py-6 text-ui-sm text-muted-foreground"
+            ? "flex min-h-56 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
+            : "flex items-center justify-center gap-2 px-4 py-6 text-sm text-muted-foreground"
         }
       >
         <Spinner className={isDialog ? "size-4" : "size-3.5"} />

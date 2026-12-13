@@ -341,7 +341,7 @@ export function ModelPickerPopover({
             data-composer-model-control=""
             aria-label={`${t("composer.modelPickerTriggerLabel")}: ${triggerTitle}`}
             title={triggerTitle}
-            className="group/model inline-flex h-7 max-w-52 shrink-0 items-center gap-1.5 rounded-md px-2 text-ui-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0"
+            className="group/model inline-flex h-7 max-w-52 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 data-[composer-compact=true]:w-7 data-[composer-compact=true]:justify-center data-[composer-compact=true]:gap-0 data-[composer-compact=true]:px-0"
           />
         }
       >
@@ -356,7 +356,7 @@ export function ModelPickerPopover({
           <span
             data-testid="model-picker-trigger-effort"
             data-composer-collapse-priority="1"
-            className="shrink-0 whitespace-nowrap text-ui-xs text-muted-foreground data-[composer-compact=true]:hidden group-data-[composer-compact=true]/model:hidden"
+            className="shrink-0 whitespace-nowrap text-xs text-muted-foreground data-[composer-compact=true]:hidden group-data-[composer-compact=true]/model:hidden"
           >
             {activeEffortLabel}
           </span>

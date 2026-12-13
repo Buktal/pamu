@@ -70,7 +70,7 @@ function PullRequestLinkedThreadRow({
       <div className="flex min-w-0 items-center justify-between gap-2">
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <MessageSquareText className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 truncate text-ui-control font-medium text-foreground">
+          <span className="min-w-0 truncate text-sm font-medium text-foreground">
             {displayTitle}
           </span>
         </span>
@@ -90,7 +90,7 @@ function PullRequestLinkedThreadRow({
       </div>
 
       {thread.worktreePath && (
-        <div className="flex min-w-0 items-center gap-1 pl-5 text-ui-xs text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1 pl-5 text-xs text-muted-foreground">
           <GitBranch className="size-3 shrink-0 text-subtle-foreground" />
           <span className="min-w-0 truncate font-mono">
             {thread.worktreeBranch ?? thread.worktreePath}
@@ -116,7 +116,7 @@ export function PullRequestLinkedThreads({
     return (
       <div
         data-testid="pr-linked-threads-loading"
-        className="flex items-center gap-2 px-2 py-2 text-ui-xs text-muted-foreground"
+        className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground"
       >
         <Spinner className="size-3.5" />
         <span>{t("pullRequests.linkedThreadsLoading")}</span>
@@ -147,7 +147,7 @@ export function PullRequestLinkedThreads({
     return (
       <p
         data-testid="pr-linked-threads-empty"
-        className="m-0 px-2 py-1.5 text-ui-xs text-muted-foreground"
+        className="m-0 px-2 py-1.5 text-xs text-muted-foreground"
       >
         {t("pullRequests.linkedThreadsEmpty")}
       </p>

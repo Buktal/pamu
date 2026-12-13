@@ -95,7 +95,7 @@ export function ComposerTokenPopover({
       className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-composer-soft"
     >
       <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1.5">
-        <span className="text-ui-xs font-medium text-muted-foreground">
+        <span className="text-xs font-medium text-muted-foreground">
           {title}
         </span>
         {loading && <Spinner className="size-3 text-muted-foreground" />}
@@ -113,7 +113,7 @@ export function ComposerTokenPopover({
       ) : items.length === 0 ? (
         <div
           data-testid="composer-token-popover-empty"
-          className="px-3 py-3 text-ui-sm text-subtle-foreground"
+          className="px-3 py-3 text-sm text-subtle-foreground"
         >
           {emptyText}
         </div>
@@ -173,11 +173,11 @@ export function ComposerTokenPopover({
                     )}
                   >
                     {item.icon ?? <DefaultPopoverItemIcon kind={item.kind} />}
-                    <span className="shrink-0 truncate text-ui-control font-medium text-foreground">
+                    <span className="shrink-0 truncate text-sm font-medium text-foreground">
                       {item.label}
                     </span>
                     {item.secondary && (
-                      <span className="min-w-0 flex-1 truncate font-mono text-ui-xs text-muted-foreground">
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
                         {item.secondary}
                       </span>
                     )}
@@ -195,7 +195,7 @@ export function ComposerTokenPopover({
       )}
 
       {footerHint && (
-        <div className="border-t border-border-subtle px-3 py-1 text-ui-xs text-subtle-foreground">
+        <div className="border-t border-border-subtle px-3 py-1 text-xs text-subtle-foreground">
           {footerHint}
         </div>
       )}

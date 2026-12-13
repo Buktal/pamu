@@ -31,7 +31,7 @@ function PopoverCostConfidenceBadge({
       data-testid={`cost-confidence-${confidence}`}
       data-confidence={confidence}
       className={cn(
-        "inline-flex items-center rounded-md px-1.5 py-0.5 text-ui-xs font-medium",
+        "inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium",
         confidenceBadgeClass(confidence),
       )}
     >
@@ -68,30 +68,30 @@ export function ThreadUsagePopoverSection({
       className="flex flex-col gap-2 border-t border-border-subtle pt-2.5"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-ui-xs font-medium text-foreground">
+        <span className="text-xs font-medium text-foreground">
           {t("usage.popoverThreadUsageTitle")}
         </span>
         {hasUsage && (
-          <span className="font-mono text-ui-xs tabular-nums text-muted-foreground">
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
             {t("usage.cardTurnsCount", { count: summary.turns })}
           </span>
         )}
       </div>
 
       {loading && !summary ? (
-        <p className="m-0 text-ui-xs text-subtle-foreground">
+        <p className="m-0 text-xs text-subtle-foreground">
           {t("usage.loading")}
         </p>
       ) : !hasUsage ? (
         <p
           data-testid="popover-thread-usage-empty"
-          className="m-0 text-ui-xs text-subtle-foreground"
+          className="m-0 text-xs text-subtle-foreground"
         >
           {t("usage.popoverNoThreadUsage")}
         </p>
       ) : (
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-2 text-ui-xs">
+          <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-muted-foreground">
               {t("usage.cardTotalTokens")}
             </span>
@@ -100,7 +100,7 @@ export function ThreadUsagePopoverSection({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-ui-xs text-subtle-foreground">
+          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-xs text-subtle-foreground">
             <span className="truncate font-mono tabular-nums">
               {t("usage.bucketInput")}{" "}
               {formatCompactTokens(summary.tokens.inputTokens)}
@@ -130,7 +130,7 @@ export function ThreadUsagePopoverSection({
           </div>
 
           {summary.tokens.cacheReadTokens > 0 && (
-            <div className="flex items-center justify-between gap-2 text-ui-xs">
+            <div className="flex items-center justify-between gap-2 text-xs">
               <span className="text-muted-foreground">
                 {t("usage.cardCacheHitRate")}
               </span>
@@ -140,7 +140,7 @@ export function ThreadUsagePopoverSection({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 text-ui-xs">
+          <div className="flex items-center justify-between gap-2 text-xs">
             <span className="text-muted-foreground">{t("usage.colCost")}</span>
             <div className="inline-flex items-center gap-1.5">
               <span
@@ -162,7 +162,7 @@ export function ThreadUsagePopoverSection({
           type="button"
           data-testid="popover-view-full-stats"
           onClick={onOpenFullStats}
-          className="mt-0.5 flex w-full items-center justify-between rounded-md border-t border-border-subtle pt-2 text-ui-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+          className="mt-0.5 flex w-full items-center justify-between rounded-md border-t border-border-subtle pt-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
         >
           <span>{t("usage.popoverViewFullStats")}</span>
           <ChevronRight className="size-3.5" />

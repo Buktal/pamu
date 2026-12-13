@@ -59,10 +59,10 @@ function UsageStatsHeader({
     <>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
-          <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             {t("usage.pageTitle")}
           </h1>
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("usage.pageDescription")}
           </p>
         </div>
@@ -87,7 +87,7 @@ function UsageStatsHeader({
       </div>
 
       {pricingStatus && (
-        <div className="flex flex-wrap items-center gap-2 text-ui-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="rounded-full bg-surface px-2.5 py-1">
             {pricingStatus.modelCount > 0
               ? t("usage.pricingSyncedModels", {
@@ -134,7 +134,7 @@ function UsageTabToolbar({
           aria-selected={activeTab === "app-usage"}
           onClick={() => onTabChange("app-usage")}
           className={cn(
-            "rounded-md px-3 py-1.5 text-ui-control font-medium transition-colors",
+            "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
             activeTab === "app-usage"
               ? "bg-panel text-foreground shadow-xs"
               : "text-muted-foreground hover:text-foreground",
@@ -148,7 +148,7 @@ function UsageTabToolbar({
           aria-selected={activeTab === "runtime-status"}
           onClick={() => onTabChange("runtime-status")}
           className={cn(
-            "rounded-md px-3 py-1.5 text-ui-control font-medium transition-colors",
+            "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
             activeTab === "runtime-status"
               ? "bg-panel text-foreground shadow-xs"
               : "text-muted-foreground hover:text-foreground",
@@ -356,13 +356,13 @@ export function UsageStatsSection() {
       />
 
       {actionError && (
-        <div className="rounded-xl border border-destructive bg-destructive-surface px-4 py-2.5 text-ui-sm text-destructive-surface-foreground">
+        <div className="rounded-xl border border-destructive bg-destructive-surface px-4 py-2.5 text-sm text-destructive-surface-foreground">
           {actionError}
         </div>
       )}
 
       {queryError ? (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel p-4 text-ui-sm text-destructive">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel p-4 text-sm text-destructive">
           <span>{queryError}</span>
           <Button
             type="button"
@@ -374,7 +374,7 @@ export function UsageStatsSection() {
           </Button>
         </div>
       ) : loading && !dashboard && !runtimeStatus ? (
-        <div className="rounded-xl border border-border-subtle bg-panel p-8 text-center text-ui-sm text-muted-foreground">
+        <div className="rounded-xl border border-border-subtle bg-panel p-8 text-center text-sm text-muted-foreground">
           {t("usage.loading")}
         </div>
       ) : activeTab === "app-usage" && dashboard ? (

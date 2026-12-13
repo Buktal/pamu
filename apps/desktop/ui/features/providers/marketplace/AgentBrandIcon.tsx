@@ -65,7 +65,7 @@ export function AgentBrandIcon({
       aria-hidden="true"
       className={cn(
         "relative flex shrink-0 items-center justify-center border border-border-subtle bg-surface font-semibold tracking-tight text-foreground select-none",
-        size === "lg" ? "text-ui-base" : "text-ui-sm",
+        size === "lg" ? "text-base" : "text-sm",
         boxClass,
         className,
       )}

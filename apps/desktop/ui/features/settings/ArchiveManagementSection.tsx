@@ -240,10 +240,10 @@ export function ArchiveManagementSection({
       className="flex min-w-0 flex-col gap-6"
     >
       <div className="flex flex-col gap-1.5">
-        <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">
           {t("settings.archiveTitle")}
         </h1>
-        <p className="text-ui-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {t("settings.archiveDescription")}
         </p>
       </div>
@@ -252,7 +252,7 @@ export function ArchiveManagementSection({
 
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-ui-lg font-medium text-foreground">
+          <h2 className="text-lg font-medium text-foreground">
             {t("archive.sectionTitle")}
           </h2>
 
@@ -311,7 +311,7 @@ export function ArchiveManagementSection({
           <div className="flex min-w-0 items-center gap-2">
             <span
               id={sortLabelId}
-              className="shrink-0 text-ui-control text-muted-foreground"
+              className="shrink-0 text-sm text-muted-foreground"
             >
               {t("archive.sortLabel")}
             </span>
@@ -402,7 +402,7 @@ export function ArchiveManagementSection({
                   >
                     <span className="min-w-0 truncate">{option.name}</span>
                     <span className="flex shrink-0 items-center gap-1.5">
-                      <span className="font-mono text-ui-xs tabular-nums text-muted-foreground">
+                      <span className="font-mono text-xs tabular-nums text-muted-foreground">
                         {option.count}
                       </span>
                       {effectiveWorkspaceFilter === option.id && (
@@ -435,7 +435,7 @@ export function ArchiveManagementSection({
         ) : filteredQuery.isLoading ? (
           <div
             role="status"
-            className="flex items-center justify-center gap-2 py-10 text-ui-control text-muted-foreground"
+            className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground"
           >
             <Spinner className="size-4" />
             <span>{t("archive.loading")}</span>

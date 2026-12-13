@@ -77,13 +77,13 @@ export function ProviderStatusInstallSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <Terminal className="size-4 text-muted-foreground" />
-          <h3 className="text-ui-base font-medium text-foreground">
+          <h3 className="text-base font-medium text-foreground">
             {t("provider.statusSectionTitle")}
           </h3>
           <span
             data-testid="provider-status-badge"
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-ui-xs font-medium",
+              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
               badge.pillClass,
             )}
           >
@@ -134,13 +134,13 @@ export function ProviderStatusInstallSection({
       {active.readiness.cliAvailable && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-panel px-3 py-2">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="font-mono text-ui-sm tabular-nums text-foreground">
+            <span className="font-mono text-sm tabular-nums text-foreground">
               {active.readiness.version}
             </span>
             {active.readiness.executablePath && (
               <span
                 title={active.readiness.executablePath}
-                className="truncate font-mono text-ui-xs text-muted-foreground"
+                className="truncate font-mono text-xs text-muted-foreground"
               >
                 {active.readiness.executablePath}
               </span>
@@ -195,7 +195,7 @@ export function ProviderStatusInstallSection({
               title={diag.summary}
               description={
                 diag.detail ? (
-                  <span className="font-mono text-ui-xs">{diag.detail}</span>
+                  <span className="font-mono text-xs">{diag.detail}</span>
                 ) : undefined
               }
               className={
@@ -229,10 +229,10 @@ export function ProviderStatusInstallSection({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-ui-control font-medium text-foreground">
+              <span className="text-sm font-medium text-foreground">
                 {t("provider.installerTitle")}
               </span>
-              <span className="text-ui-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {loadingGuidance
                   ? t("provider.installerInspecting")
                   : guidance
@@ -253,7 +253,7 @@ export function ProviderStatusInstallSection({
               <div className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface px-2.5 py-2">
                 <code
                   data-testid="provider-cli-guidance-command"
-                  className="min-w-0 flex-1 overflow-x-auto font-mono text-ui-xs text-foreground"
+                  className="min-w-0 flex-1 overflow-x-auto font-mono text-xs text-foreground"
                 >
                   {guidance.command}
                 </code>
@@ -295,7 +295,7 @@ export function ProviderStatusInstallSection({
                 </div>
               </div>
 
-              <p className="text-ui-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {launchedInTerminal
                   ? t("provider.commandSentToTerminal")
                   : guidance.note}

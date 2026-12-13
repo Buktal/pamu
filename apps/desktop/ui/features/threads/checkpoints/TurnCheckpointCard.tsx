@@ -79,7 +79,7 @@ function CheckpointFileRowActions({
       }
       data-testid={`turn-checkpoint-review-${file.path}`}
       onClick={() => onReview(file)}
-      className="h-6 shrink-0 rounded-md px-2 text-ui-xs"
+      className="h-6 shrink-0 rounded-md px-2 text-xs"
     >
       {t("checkpoints.reviewAction")}
     </Button>
@@ -91,14 +91,14 @@ function CheckpointFileRowActions({
         data-testid={`turn-checkpoint-file-kind-${file.kind}`}
         title={t(kindBadge.labelKey)}
         className={cn(
-          "w-3.5 text-center font-mono text-ui-xs font-semibold",
+          "w-3.5 text-center font-mono text-xs font-semibold",
           kindBadge.colorClass,
         )}
       >
         {kindBadge.letter}
       </span>
 
-      <span className="inline-flex min-w-14 items-center justify-end gap-1.5 font-mono text-ui-xs tabular-nums">
+      <span className="inline-flex min-w-14 items-center justify-end gap-1.5 font-mono text-xs tabular-nums">
         {file.isBinary ? (
           <span className="text-subtle-foreground">
             {t("checkpoints.binaryShort")}
@@ -119,7 +119,7 @@ function CheckpointFileRowActions({
             }
           />
           <TooltipContent side="top">
-            <span className="text-ui-sm">
+            <span className="text-sm">
               {t("checkpoints.reviewPrunedTooltip")}
             </span>
           </TooltipContent>
@@ -157,16 +157,16 @@ function CheckpointFileRow({
           className="size-4 shrink-0"
         />
         <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="truncate text-ui-control font-medium text-foreground">
+          <span className="truncate text-sm font-medium text-foreground">
             {fileName}
           </span>
           {parentDir && (
-            <span className="min-w-0 truncate font-mono text-ui-xs text-subtle-foreground">
+            <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
               {parentDir}
             </span>
           )}
           {file.oldPath && (
-            <span className="hidden min-w-0 truncate font-mono text-ui-xs text-subtle-foreground sm:inline">
+            <span className="hidden min-w-0 truncate font-mono text-xs text-subtle-foreground sm:inline">
               {t("checkpoints.renamedFrom", { oldPath: file.oldPath })}
             </span>
           )}
@@ -242,7 +242,7 @@ function CheckpointRestoreAction({
       />
       {tooltipText && (
         <TooltipContent side="top">
-          <span className="text-ui-sm">{tooltipText}</span>
+          <span className="text-sm">{tooltipText}</span>
         </TooltipContent>
       )}
     </Tooltip>
@@ -269,7 +269,7 @@ function CheckpointExpandedBody({
     return (
       <div
         data-testid="turn-checkpoint-empty-detail"
-        className="border-t border-border-subtle px-3 py-2 text-ui-sm text-muted-foreground"
+        className="border-t border-border-subtle px-3 py-2 text-sm text-muted-foreground"
       >
         {detailText}
       </div>
@@ -284,7 +284,7 @@ function CheckpointExpandedBody({
       {checkpoint.headChanged && (
         <div
           data-testid="turn-checkpoint-head-changed"
-          className="border-b border-border-subtle bg-surface px-3 py-1.5 text-ui-xs text-muted-foreground"
+          className="border-b border-border-subtle bg-surface px-3 py-1.5 text-xs text-muted-foreground"
         >
           {t("checkpoints.headChangedNotice")}
         </div>
@@ -292,7 +292,7 @@ function CheckpointExpandedBody({
       {showTruncatedBanner && (
         <div
           data-testid="turn-checkpoint-files-truncated"
-          className="border-b border-border-subtle bg-surface px-3 py-1.5 text-ui-xs text-muted-foreground"
+          className="border-b border-border-subtle bg-surface px-3 py-1.5 text-xs text-muted-foreground"
         >
           {t("checkpoints.filesTruncatedNotice", {
             shown: checkpoint.files.length,
@@ -353,14 +353,14 @@ function CheckpointHeaderTrigger({
       />
       <span
         className={cn(
-          "min-w-0 truncate text-ui-control font-medium",
+          "min-w-0 truncate text-sm font-medium",
           hasFileSummary ? "text-foreground" : "text-muted-foreground",
         )}
       >
         {headerLabel}
       </span>
       {hasFileSummary && (
-        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-ui-xs tabular-nums">
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
           <span className="text-git-added">+{checkpoint.totalAdditions}</span>
           <span className="text-git-deleted">-{checkpoint.totalDeletions}</span>
         </span>

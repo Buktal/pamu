@@ -188,7 +188,7 @@ export function ToolCallRow({
             if (hasExpandableDetail) toggleExpanded();
           }}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 text-left text-ui-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "flex min-w-0 flex-1 items-center gap-2 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             hasExpandableDetail ? "cursor-pointer" : "cursor-default",
           )}
         >
@@ -201,7 +201,7 @@ export function ToolCallRow({
           />
           <span
             className={cn(
-              "shrink-0 text-ui-control text-muted-foreground @max-[420px]/tool-row:hidden",
+              "shrink-0 text-sm text-muted-foreground @max-[420px]/tool-row:hidden",
               isRunning && "pamu-shimmer-text",
             )}
           >
@@ -210,8 +210,8 @@ export function ToolCallRow({
           <span
             title={summary}
             className={cn(
-              "min-w-0 flex-1 truncate text-ui-control text-foreground",
-              useMonoSummary && "font-mono text-ui-sm",
+              "min-w-0 flex-1 truncate text-sm text-foreground",
+              useMonoSummary && "font-mono text-sm",
               isRunning && "pamu-shimmer-text",
               !isRunning && !isFailed && "text-muted-foreground",
             )}
@@ -231,7 +231,7 @@ export function ToolCallRow({
         </button>
 
         {isInterrupted && (
-          <span className="shrink-0 text-ui-xs text-subtle-foreground">
+          <span className="shrink-0 text-xs text-subtle-foreground">
             {t("thread.toolStatusInterrupted")}
           </span>
         )}
@@ -247,7 +247,7 @@ export function ToolCallRow({
                     onClick={() => {
                       if (hasExpandableDetail) toggleExpanded();
                     }}
-                    className="cursor-help border-b border-dashed border-destructive bg-transparent p-0 text-ui-xs font-medium text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="cursor-help border-b border-dashed border-destructive bg-transparent p-0 text-xs font-medium text-destructive focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   />
                 }
               >
@@ -255,7 +255,7 @@ export function ToolCallRow({
               </TooltipTrigger>
               <TooltipContent
                 side="top"
-                className="max-w-sm border border-border bg-popover text-ui-xs whitespace-pre-wrap break-words text-popover-foreground"
+                className="max-w-sm border border-border bg-popover text-xs whitespace-pre-wrap break-words text-popover-foreground"
               >
                 {errorPreview.slice(0, 320)}
               </TooltipContent>
@@ -349,7 +349,7 @@ function ToolCallDetailPanel({
       className="ml-5 flex flex-col gap-2 rounded-xl border border-border-subtle bg-panel p-2.5"
     >
       {detailEntry?.status === "loading" && (
-        <div className="text-ui-xs text-muted-foreground">
+        <div className="text-xs text-muted-foreground">
           {t("thread.toolDetailLoading")}
         </div>
       )}
@@ -377,14 +377,14 @@ function ToolCallDetailPanel({
       {item.toolKind === "command" && commandText && (
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-ui-xs font-medium text-subtle-foreground">
+            <span className="text-xs font-medium text-subtle-foreground">
               {t("thread.toolSectionCommand")}
             </span>
             <div className="flex items-center gap-2">
               {item.exitCode !== null && (
                 <span
                   className={cn(
-                    "rounded-sm px-1.5 py-0.5 font-mono text-ui-xs tabular-nums",
+                    "rounded-sm px-1.5 py-0.5 font-mono text-xs tabular-nums",
                     item.exitCode === 0
                       ? "bg-surface text-muted-foreground"
                       : "bg-destructive-surface text-destructive-surface-foreground",
@@ -397,7 +397,7 @@ function ToolCallDetailPanel({
                 <button
                   type="button"
                   onClick={() => setCommandExpanded((value) => !value)}
-                  className="text-ui-xs text-muted-foreground hover:text-foreground"
+                  className="text-xs text-muted-foreground hover:text-foreground"
                 >
                   {commandExpanded
                     ? t("thread.toolCommandCollapse")
@@ -421,7 +421,7 @@ function ToolCallDetailPanel({
         effectiveOutput !== null &&
         effectiveOutput.length > 0 && (
           <div className="flex flex-col gap-1">
-            <span className="text-ui-xs font-medium text-subtle-foreground">
+            <span className="text-xs font-medium text-subtle-foreground">
               {t("thread.toolSectionOutput")}
             </span>
             <AnsiOutputBox
@@ -435,18 +435,18 @@ function ToolCallDetailPanel({
 
       {nonCommandSummary && nonCommandSummary.fileChanges.length > 0 && (
         <div className="flex flex-col gap-1">
-          <span className="text-ui-xs font-medium text-subtle-foreground">
+          <span className="text-xs font-medium text-subtle-foreground">
             {t("thread.toolKindFileChange")}
           </span>
           <ul className="m-0 flex list-none flex-col gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 p-0">
             {nonCommandSummary.fileChanges.map((entry) => (
               <li
                 key={`${entry.action ?? "edit"}-${entry.path}`}
-                className="flex items-center justify-between gap-2 px-2 py-0.5 font-mono text-ui-xs text-foreground"
+                className="flex items-center justify-between gap-2 px-2 py-0.5 font-mono text-xs text-foreground"
               >
                 <span className="min-w-0 truncate">{entry.path}</span>
                 {entry.action && (
-                  <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0.5 text-ui-xs text-muted-foreground">
+                  <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0.5 text-xs text-muted-foreground">
                     {entry.action}
                   </span>
                 )}
@@ -462,10 +462,10 @@ function ToolCallDetailPanel({
         nonCommandSummary.keyValues.length > 0 &&
         !effectiveInputTruncated ? (
           <div className="flex flex-col gap-1">
-            <span className="text-ui-xs font-medium text-subtle-foreground">
+            <span className="text-xs font-medium text-subtle-foreground">
               {t("thread.toolSectionInput")}
             </span>
-            <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-2 text-ui-xs">
+            <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-2 text-xs">
               {nonCommandSummary.keyValues.map((kv) => (
                 <div key={kv.key} className="contents">
                   <dt className="font-mono text-subtle-foreground">{kv.key}</dt>
@@ -505,11 +505,11 @@ function ToolCallDetailPanel({
       {effectiveError && (
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-ui-xs font-medium text-destructive">
+            <span className="text-xs font-medium text-destructive">
               {t("thread.toolSectionError")}
             </span>
             {item.toolKind !== "command" && item.exitCode !== null && (
-              <span className="rounded-sm bg-destructive-surface px-1.5 py-0.5 font-mono text-ui-xs tabular-nums text-destructive-surface-foreground">
+              <span className="rounded-sm bg-destructive-surface px-1.5 py-0.5 font-mono text-xs tabular-nums text-destructive-surface-foreground">
                 {t("thread.toolExitCode", { code: item.exitCode })}
               </span>
             )}
@@ -526,7 +526,7 @@ function ToolCallDetailPanel({
         !effectiveResult &&
         !effectiveError &&
         detailEntry?.status !== "loading" && (
-          <p className="m-0 text-ui-xs text-subtle-foreground">
+          <p className="m-0 text-xs text-subtle-foreground">
             {t("thread.toolEmptyDetail")}
           </p>
         )}
@@ -550,12 +550,12 @@ function StructuredDetailBlock({
 }: StructuredDetailBlockProps) {
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-ui-xs font-medium text-subtle-foreground">
+      <span className="text-xs font-medium text-subtle-foreground">
         {label}
       </span>
       <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
         {truncated && (
-          <div className="flex items-center gap-1.5 border-b border-border-subtle bg-warning-surface px-2.5 py-1 text-ui-xs text-warning-surface-foreground">
+          <div className="flex items-center gap-1.5 border-b border-border-subtle bg-warning-surface px-2.5 py-1 text-xs text-warning-surface-foreground">
             <AlertTriangle className="size-3 shrink-0 text-warning" />
             <span>{truncatedNotice}</span>
           </div>

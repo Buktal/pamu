@@ -123,7 +123,7 @@ export function ArchiveGroupCard({
             </CollapsibleTrigger>
           </h3>
 
-          <span className="shrink-0 font-mono text-ui-sm tabular-nums text-muted-foreground">
+          <span className="shrink-0 font-mono text-sm tabular-nums text-muted-foreground">
             {t("archive.groupCount", { count: group.threads.length })}
           </span>
 
@@ -205,7 +205,7 @@ export function ArchiveGroupCard({
                   >
                     <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className="min-w-0 truncate text-ui-base font-medium text-foreground group-hover/row:underline"
+                        className="min-w-0 truncate text-base font-medium text-foreground group-hover/row:underline"
                         title={displayTitle}
                       >
                         {displayTitle}
@@ -221,7 +221,7 @@ export function ArchiveGroupCard({
                       dateTime={
                         timestamp > 0 ? new Date(timestamp).toISOString() : ""
                       }
-                      className="font-mono text-ui-sm tabular-nums text-muted-foreground"
+                      className="font-mono text-sm tabular-nums text-muted-foreground"
                     >
                       {formatArchiveTimestamp(timestamp, locale)}
                     </time>

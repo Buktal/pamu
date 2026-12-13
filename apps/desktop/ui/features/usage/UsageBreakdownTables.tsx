@@ -36,7 +36,7 @@ export function CostConfidenceBadge({
     <span
       data-confidence={confidence}
       className={cn(
-        "inline-flex items-center rounded-full px-2 py-0.5 text-ui-xs font-medium",
+        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
         confidenceBadgeClass(confidence),
       )}
     >
@@ -56,18 +56,18 @@ export function ProviderBreakdownTable({
 
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
-      <h2 className="text-ui-base font-medium text-foreground">
+      <h2 className="text-base font-medium text-foreground">
         {t("usage.tableProvidersTitle")}
       </h2>
       {providers.length === 0 ? (
-        <p className="py-4 text-ui-sm text-muted-foreground">
+        <p className="py-4 text-sm text-muted-foreground">
           {t("usage.emptyTable")}
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-ui-sm">
+          <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-border-subtle text-ui-xs text-subtle-foreground">
+              <tr className="border-b border-border-subtle text-xs text-subtle-foreground">
                 <th className="py-2 pr-3 font-medium">
                   {t("usage.colProvider")}
                 </th>
@@ -94,7 +94,7 @@ export function ProviderBreakdownTable({
                         {row.provider}
                       </span>
                       {row.instanceId && row.instanceId !== row.provider && (
-                        <span className="text-ui-xs text-muted-foreground">
+                        <span className="text-xs text-muted-foreground">
                           ({row.instanceId})
                         </span>
                       )}
@@ -142,18 +142,18 @@ export function ModelBreakdownTable({
 
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
-      <h2 className="text-ui-base font-medium text-foreground">
+      <h2 className="text-base font-medium text-foreground">
         {t("usage.tableModelsTitle")}
       </h2>
       {models.length === 0 ? (
-        <p className="py-4 text-ui-sm text-muted-foreground">
+        <p className="py-4 text-sm text-muted-foreground">
           {t("usage.emptyTable")}
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-ui-sm">
+          <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-border-subtle text-ui-xs text-subtle-foreground">
+              <tr className="border-b border-border-subtle text-xs text-subtle-foreground">
                 <th className="py-2 pr-3 font-medium">{t("usage.colModel")}</th>
                 <th className="py-2 px-3 font-medium">
                   {t("usage.colProvider")}
@@ -174,7 +174,7 @@ export function ModelBreakdownTable({
                 );
                 return (
                   <tr key={`${row.provider}:${row.modelId}`}>
-                    <td className="py-2.5 pr-3 font-mono text-ui-xs text-foreground">
+                    <td className="py-2.5 pr-3 font-mono text-xs text-foreground">
                       {row.modelId}
                     </td>
                     <td className="py-2.5 px-3 text-muted-foreground">
@@ -188,7 +188,7 @@ export function ModelBreakdownTable({
                             style={{ width: `${sharePct}%` }}
                           />
                         </div>
-                        <span className="font-mono text-ui-xs tabular-nums text-muted-foreground">
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground">
                           {sharePct}%
                         </span>
                       </div>
@@ -253,7 +253,7 @@ function ThreadBreakdownRow({
           {row.threadDeleted && (
             <span
               data-testid="usage-thread-deleted-badge"
-              className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-ui-xs text-subtle-foreground"
+              className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-xs text-subtle-foreground"
             >
               {t("usage.threadDeletedBadge")}
             </span>
@@ -295,18 +295,18 @@ export function ThreadBreakdownTable({
 
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
-      <h2 className="text-ui-base font-medium text-foreground">
+      <h2 className="text-base font-medium text-foreground">
         {t("usage.tableThreadsTitle", { limit: USAGE_THREAD_RANKING_LIMIT })}
       </h2>
       {threads.length === 0 ? (
-        <p className="py-4 text-ui-sm text-muted-foreground">
+        <p className="py-4 text-sm text-muted-foreground">
           {t("usage.emptyTable")}
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-ui-sm">
+          <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-border-subtle text-ui-xs text-subtle-foreground">
+              <tr className="border-b border-border-subtle text-xs text-subtle-foreground">
                 <th className="py-2 pr-3 font-medium">
                   {t("usage.colThread")}
                 </th>

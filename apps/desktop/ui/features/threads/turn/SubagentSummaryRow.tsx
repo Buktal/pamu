@@ -96,12 +96,12 @@ export function SubagentSummaryRow({ item }: SubagentSummaryRowProps) {
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
         aria-label={`${item.name} ${item.taskTitle ?? ""} ${statusLabel}`.trim()}
-        className="group/subagent flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-ui-control transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/subagent flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <SubagentStatusAvatar status={item.status} />
         <span className="shrink-0 font-medium text-info">{item.name}</span>
         {item.role && (
-          <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0 text-ui-xs text-muted-foreground">
+          <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0 text-xs text-muted-foreground">
             {item.role}
           </span>
         )}
@@ -113,13 +113,13 @@ export function SubagentSummaryRow({ item }: SubagentSummaryRowProps) {
         {isActive && item.summary && item.summary !== item.taskTitle && (
           <span
             data-testid="subagent-live-step"
-            className="min-w-0 truncate text-ui-sm text-subtle-foreground pamu-shimmer-text"
+            className="min-w-0 truncate text-sm text-subtle-foreground pamu-shimmer-text"
           >
             · {item.summary}
           </span>
         )}
         {!isActive && (
-          <span className="ml-auto shrink-0 text-ui-xs text-subtle-foreground">
+          <span className="ml-auto shrink-0 text-xs text-subtle-foreground">
             {statusLabel}
           </span>
         )}
@@ -136,11 +136,11 @@ export function SubagentSummaryRow({ item }: SubagentSummaryRowProps) {
       {expanded && (
         <div
           data-testid="subagent-inline-detail"
-          className="ml-7 flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-ui-sm"
+          className="ml-7 flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-sm"
         >
           {item.promptPreview && (
             <div className="flex flex-col gap-0.5">
-              <span className="text-ui-xs font-medium text-muted-foreground">
+              <span className="text-xs font-medium text-muted-foreground">
                 {t("subagents.promptLabel")}
               </span>
               <p className="whitespace-pre-wrap break-words text-foreground">
@@ -155,14 +155,14 @@ export function SubagentSummaryRow({ item }: SubagentSummaryRowProps) {
           )}
           {item.error && (
             <div className="flex flex-col gap-0.5 text-destructive">
-              <span className="text-ui-xs font-medium">
+              <span className="text-xs font-medium">
                 {t("subagents.failureLabel")}
               </span>
               <p className="whitespace-pre-wrap break-words">{item.error}</p>
             </div>
           )}
           {!hasDetails && (
-            <span className="text-ui-xs text-subtle-foreground">
+            <span className="text-xs text-subtle-foreground">
               {t("subagents.noDetailsHint")}
             </span>
           )}

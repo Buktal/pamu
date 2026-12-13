@@ -199,7 +199,7 @@ export function ThreadComposerArea({
           data-testid="archived-composer-readonly"
           className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-panel px-4 py-3"
         >
-          <div className="flex min-w-0 items-center gap-2 text-ui-control text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
             <Archive className="size-4 shrink-0 text-subtle-foreground" />
             <span>{t("archive.composerReadOnlyNotice")}</span>
           </div>
@@ -222,7 +222,7 @@ export function ThreadComposerArea({
           data-testid="deleted-instance-composer-readonly"
           className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground"
         >
-          <div className="flex min-w-0 items-center gap-2 text-ui-control">
+          <div className="flex min-w-0 items-center gap-2 text-sm">
             <AlertTriangle className="size-4 shrink-0 text-warning" />
             <span>
               {t("thread.instanceDeletedComposerNotice", {
@@ -261,7 +261,7 @@ export function ThreadComposerArea({
           data-testid="missing-worktree-composer-readonly"
           className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2 text-ui-control">
+          <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
             <FolderGit2 className="size-4 shrink-0 text-warning" />
             <span>{t("worktreeFlow.missingComposerNotice")}</span>
           </div>
@@ -342,7 +342,7 @@ export function ThreadComposerArea({
               data-testid="queued-followups-strip"
               className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5"
             >
-              <div className="text-ui-xs font-medium text-muted-foreground">
+              <div className="text-xs font-medium text-muted-foreground">
                 {t("thread.queuedFollowupsHeading", {
                   count: queuedFollowups.length,
                   max: MAX_QUEUED_FOLLOWUPS,
@@ -353,7 +353,7 @@ export function ThreadComposerArea({
                   <div
                     key={item.id}
                     data-testid="queued-followup-item"
-                    className="flex items-center justify-between gap-2 rounded-lg bg-surface px-2.5 py-1 text-ui-xs text-foreground"
+                    className="flex items-center justify-between gap-2 rounded-lg bg-surface px-2.5 py-1 text-xs text-foreground"
                   >
                     <span className="min-w-0 truncate">
                       <span className="mr-1.5 font-mono text-subtle-foreground">
@@ -422,7 +422,7 @@ export function ThreadComposerArea({
               draftTruncated ? (
                 <div
                   data-testid="draft-truncated-notice"
-                  className="flex items-start justify-between gap-2 border-b border-border-subtle bg-warning-surface px-4 py-2 text-ui-xs text-warning-surface-foreground"
+                  className="flex items-start justify-between gap-2 border-b border-border-subtle bg-warning-surface px-4 py-2 text-xs text-warning-surface-foreground"
                 >
                   <span className="min-w-0 whitespace-pre-wrap break-words">
                     {t("thread.draftTruncatedNotice")}

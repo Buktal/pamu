@@ -137,7 +137,7 @@ export function OutboundProxySettingRow() {
             <div className="flex flex-col gap-1">
               <label
                 htmlFor={urlInputId}
-                className="text-ui-xs font-medium text-muted-foreground"
+                className="text-xs font-medium text-muted-foreground"
               >
                 {t("settings.general.outboundProxy.urlLabel")}
               </label>
@@ -151,14 +151,14 @@ export function OutboundProxySettingRow() {
                   setSavedNotice(false);
                 }}
                 placeholder={t("settings.general.outboundProxy.urlPlaceholder")}
-                className="h-8 bg-input font-mono text-ui-control"
+                className="h-8 bg-input font-mono text-sm"
               />
             </div>
 
             <div className="flex flex-col gap-1">
               <label
                 htmlFor={noProxyInputId}
-                className="text-ui-xs font-medium text-muted-foreground"
+                className="text-xs font-medium text-muted-foreground"
               >
                 {t("settings.general.outboundProxy.noProxyLabel")}
               </label>
@@ -173,7 +173,7 @@ export function OutboundProxySettingRow() {
                 placeholder={t(
                   "settings.general.outboundProxy.noProxyPlaceholder",
                 )}
-                className="h-8 bg-input font-mono text-ui-control"
+                className="h-8 bg-input font-mono text-sm"
               />
             </div>
           </div>
@@ -206,7 +206,7 @@ export function OutboundProxySettingRow() {
         <p
           data-testid="outbound-proxy-saved-notice"
           role="status"
-          className="inline-flex items-center gap-1.5 text-ui-xs text-success"
+          className="inline-flex items-center gap-1.5 text-xs text-success"
         >
           <Check className="size-3.5 shrink-0" />
           <span>{t("settings.general.outboundProxy.savedNotice")}</span>

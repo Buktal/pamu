@@ -91,7 +91,7 @@ export function ProviderEnvVarsEditor({
               </StatusBadge>
             )}
           </div>
-          <FormFieldDescription className="text-ui-xs">
+          <FormFieldDescription className="text-xs">
             {t("provider.envVarsHint")}
           </FormFieldDescription>
         </div>
@@ -109,7 +109,7 @@ export function ProviderEnvVarsEditor({
       </div>
 
       {rows.length === 0 ? (
-        <p className="text-ui-xs text-subtle-foreground">
+        <p className="text-xs text-subtle-foreground">
           {t("provider.envEmpty")}
         </p>
       ) : (
@@ -132,7 +132,7 @@ export function ProviderEnvVarsEditor({
                     name: event.target.value,
                   }))
                 }
-                className="h-8 w-40 shrink-0 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+                className="h-8 w-40 shrink-0 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
               />
 
               {row.sensitive ? (
@@ -168,7 +168,7 @@ export function ProviderEnvVarsEditor({
                       value: event.target.value,
                     }))
                   }
-                  className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+                  className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
                 />
               )}
 
@@ -191,7 +191,7 @@ export function ProviderEnvVarsEditor({
                     }))
                   }
                 />
-                <span className="text-ui-xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {t("provider.envSensitiveShort")}
                 </span>
               </div>

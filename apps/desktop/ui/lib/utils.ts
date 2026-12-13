@@ -3,24 +3,11 @@
  * UTF-8 byte length measurement, and bounded LRU cache helpers.
  */
 import { type ClassValue, clsx } from "clsx";
-import { extendTailwindMerge } from "tailwind-merge";
+import { twMerge } from "tailwind-merge";
 
-// Registers Pamu's semantic text-ui-* scale under font-size so cn() never strips size utilities beside text-* colors.
-const mergeTailwindClasses = extendTailwindMerge({
-  extend: {
-    classGroups: {
-      "font-size": [
-        {
-          "text-ui": ["xs", "sm", "control", "base", "reading", "lg", "xl"],
-        },
-      ],
-    },
-  },
-});
-
-// Merges conditional class names and resolves conflicting Tailwind utilities with Pamu's text-ui-* scale.
+// Merges conditional class names and resolves conflicting Tailwind utilities.
 export function cn(...inputs: ClassValue[]): string {
-  return mergeTailwindClasses(clsx(inputs));
+  return twMerge(clsx(inputs));
 }
 
 export interface DebouncedFunction<TArgs extends unknown[]> {

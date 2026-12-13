@@ -52,27 +52,27 @@ export function WorktreeHoverCardBody({ thread }: { thread: Thread }) {
   return (
     <div className="flex max-w-72 flex-col gap-1.5 py-0.5 text-left">
       <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-ui-xs font-medium">
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-medium">
           <FolderGit2 className="size-3.5 shrink-0" />
           <span className="truncate font-mono">
             {label ?? t("worktreeFlow.popoverWorktreeBadge")}
           </span>
         </span>
         {missing && (
-          <span className="shrink-0 text-ui-xs text-warning">
+          <span className="shrink-0 text-xs text-warning">
             {t("worktreeFlow.popoverMissingBadge")}
           </span>
         )}
       </div>
 
       {thread.worktreeBranch && (
-        <div className="flex items-center gap-1.5 text-ui-xs">
+        <div className="flex items-center gap-1.5 text-xs">
           <GitBranch className="size-3 shrink-0" />
           <span className="truncate font-mono">{thread.worktreeBranch}</span>
         </div>
       )}
 
-      <span className="font-mono text-ui-xs break-all opacity-80">
+      <span className="font-mono text-xs break-all opacity-80">
         {executionPath}
       </span>
     </div>
@@ -223,12 +223,12 @@ export function WorktreeInfoPopoverBody(props: WorktreeInfoPopoverBodyProps) {
             <Folder className="size-4 shrink-0 text-muted-foreground" />
           )}
           <div className="flex min-w-0 flex-col">
-            <span className="truncate text-ui-control font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-foreground">
               {isWorktree && worktreeLabel
                 ? worktreeLabel
                 : props.workspaceName}
             </span>
-            <span className="text-ui-xs text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {isWorktree
                 ? t("worktreeFlow.popoverWorktreeBadge")
                 : t("worktreeFlow.popoverMainBadge")}
@@ -239,7 +239,7 @@ export function WorktreeInfoPopoverBody(props: WorktreeInfoPopoverBodyProps) {
         {!props.available && (
           <Badge
             variant="secondary"
-            className="shrink-0 gap-1 border border-warning bg-warning-surface text-ui-xs text-warning-surface-foreground"
+            className="shrink-0 gap-1 border border-warning bg-warning-surface text-xs text-warning-surface-foreground"
           >
             <AlertTriangle className="size-3" />
             <span>{t("worktreeFlow.popoverMissingBadge")}</span>
@@ -248,16 +248,16 @@ export function WorktreeInfoPopoverBody(props: WorktreeInfoPopoverBodyProps) {
       </div>
 
       <div className="flex flex-col gap-1">
-        <span className="text-ui-xs font-medium text-subtle-foreground">
+        <span className="text-xs font-medium text-subtle-foreground">
           {t("worktreeFlow.popoverPathLabel")}
         </span>
-        <div className="rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-ui-xs break-all text-foreground select-text">
+        <div className="rounded-lg border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs break-all text-foreground select-text">
           {props.executionPath}
         </div>
       </div>
 
       {(props.gitBranch || isWorktree) && (
-        <div className="flex items-center justify-between gap-2 text-ui-xs">
+        <div className="flex items-center justify-between gap-2 text-xs">
           <span className="text-subtle-foreground">
             {t("worktreeFlow.popoverBranchLabel")}
           </span>
@@ -327,7 +327,7 @@ function TitleBarWorkspaceTrigger({
                   data-worktree={isWorktree ? "true" : "false"}
                   aria-label={t("worktreeFlow.titlebarWorkspaceAria")}
                   className={cn(
-                    "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 text-ui-xs font-normal text-muted-foreground transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2 text-xs font-normal text-muted-foreground transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     !available && "border-warning text-warning",
                   )}
                 />
@@ -353,7 +353,7 @@ function TitleBarWorkspaceTrigger({
         }
       />
       <TooltipContent side="bottom">
-        <span className="font-mono text-ui-xs">{tooltipText}</span>
+        <span className="font-mono text-xs">{tooltipText}</span>
       </TooltipContent>
     </Tooltip>
   );

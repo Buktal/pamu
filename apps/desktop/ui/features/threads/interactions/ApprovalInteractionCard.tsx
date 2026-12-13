@@ -154,7 +154,7 @@ export function ApprovalInteractionCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ShieldAlert className="size-4 shrink-0 text-warning" />
-          <span className="text-ui-control font-semibold text-foreground">
+          <span className="text-sm font-semibold text-foreground">
             {t("thread.approvalCardTitle")}
           </span>
           {request.subagentOrigin && (
@@ -194,10 +194,10 @@ export function ApprovalInteractionCard({
         <div className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-surface p-2.5">
           {summary.reason && (
             <div className="flex flex-col gap-0.5">
-              <span className="text-ui-xs font-medium text-muted-foreground">
+              <span className="text-xs font-medium text-muted-foreground">
                 {t("thread.approvalReasonLabel")}
               </span>
-              <p className="text-ui-sm leading-relaxed text-foreground">
+              <p className="text-sm leading-relaxed text-foreground">
                 {summary.reason}
               </p>
             </div>
@@ -205,10 +205,10 @@ export function ApprovalInteractionCard({
 
           {summary.targetSummary && (
             <div className="flex flex-col gap-0.5">
-              <span className="text-ui-xs font-medium text-muted-foreground">
+              <span className="text-xs font-medium text-muted-foreground">
                 {t("thread.approvalTargetLabel")}
               </span>
-              <code className="block overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 font-mono text-ui-xs text-foreground">
+              <code className="block overflow-x-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card px-2.5 py-1.5 font-mono text-xs text-foreground">
                 {summary.targetSummary}
               </code>
             </div>
@@ -224,7 +224,7 @@ export function ApprovalInteractionCard({
                 render={
                   <button
                     type="button"
-                    className="inline-flex w-fit items-center gap-1 text-ui-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                    className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                   />
                 }
               >
@@ -240,7 +240,7 @@ export function ApprovalInteractionCard({
                 </span>
               </CollapsibleTrigger>
               <CollapsibleContent>
-                <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-ui-xs text-muted-foreground">
+                <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-card p-2.5 font-mono text-xs text-muted-foreground">
                   {summary.rawDetail}
                 </pre>
               </CollapsibleContent>
@@ -265,15 +265,13 @@ export function ApprovalInteractionCard({
               onClick={() => submitOption(option)}
               className={cn(optionRowVariants({ tone, highlighted }))}
             >
-              <span className="w-5 shrink-0 font-mono text-ui-xs font-medium text-muted-foreground">
+              <span className="w-5 shrink-0 font-mono text-xs font-medium text-muted-foreground">
                 {index + 1}.
               </span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="text-ui-control font-medium">
-                  {option.label}
-                </span>
+                <span className="text-sm font-medium">{option.label}</span>
                 {option.description && (
-                  <span className="text-ui-xs text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {option.description}
                   </span>
                 )}
@@ -291,7 +289,7 @@ export function ApprovalInteractionCard({
         />
       )}
 
-      <div className="flex items-center justify-between gap-2 text-ui-xs text-muted-foreground">
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         {submitting ? (
           <span className="inline-flex items-center gap-1.5 text-foreground">
             <Spinner className="size-3" />

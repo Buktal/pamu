@@ -80,13 +80,13 @@ export function ComposerExtensionsPopoverBody({
   return (
     <div
       data-testid="composer-extensions-popover"
-      className="flex flex-col gap-3 p-3.5 text-ui-xs"
+      className="flex flex-col gap-3 p-3.5 text-xs"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
-        <span className="text-ui-sm font-medium text-foreground">
+        <span className="text-sm font-medium text-foreground">
           {t("extensions.mcp.composer.popoverTitle")}
         </span>
-        <div className="flex items-center gap-2 text-ui-xs text-muted-foreground">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span
             data-testid="composer-ext-rules-count"
             className="inline-flex items-center gap-1"
@@ -131,7 +131,7 @@ export function ComposerExtensionsPopoverBody({
                 size="xs"
                 data-testid="composer-ext-dismiss-untrusted"
                 onClick={onDismissUntrusted}
-                className="h-6 px-2 text-ui-xs"
+                className="h-6 px-2 text-xs"
               >
                 {t("extensions.mcp.composer.dismissUntrusted")}
               </Button>
@@ -141,7 +141,7 @@ export function ComposerExtensionsPopoverBody({
               size="xs"
               data-testid="composer-ext-review-now"
               onClick={onOpenMcpSettings}
-              className="h-6 px-2.5 text-ui-xs"
+              className="h-6 px-2.5 text-xs"
             >
               {t("extensions.mcp.composer.reviewNow")}
             </Button>
@@ -208,7 +208,7 @@ export function ComposerExtensionsPopoverBody({
                   {server.status === "failed" && server.lastDiagnostic && (
                     <p
                       data-testid={`composer-ext-error-${server.id}`}
-                      className="truncate text-ui-xs text-destructive"
+                      className="truncate text-xs text-destructive"
                     >
                       {server.lastDiagnostic.summary}
                     </p>
@@ -228,7 +228,7 @@ export function ComposerExtensionsPopoverBody({
             size="xs"
             data-testid="composer-ext-open-mcp-settings"
             onClick={onOpenMcpSettings}
-            className="h-7 gap-1 px-2 text-ui-xs"
+            className="h-7 gap-1 px-2 text-xs"
           >
             <Settings2 className="size-3" />
             <span>{t("extensions.mcp.composer.openMcpSettings")}</span>
@@ -239,7 +239,7 @@ export function ComposerExtensionsPopoverBody({
             size="xs"
             data-testid="composer-ext-open-rules-settings"
             onClick={onOpenRulesSettings}
-            className="h-7 px-2 text-ui-xs"
+            className="h-7 px-2 text-xs"
           >
             {t("extensions.mcp.composer.openRulesSettings")}
           </Button>
@@ -253,7 +253,7 @@ export function ComposerExtensionsPopoverBody({
             disabled={busy}
             data-testid="composer-ext-revoke-all"
             onClick={onRevokeAllWorkspace}
-            className="h-7 gap-1 px-2 text-ui-xs text-destructive"
+            className="h-7 gap-1 px-2 text-xs text-destructive"
           >
             <ShieldOff className="size-3" />
             <span>{t("extensions.mcp.composer.revokeWorkspaceTrust")}</span>

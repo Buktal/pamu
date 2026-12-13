@@ -291,7 +291,7 @@ function SettingsNavGroup({
 
   return (
     <div className="flex flex-col gap-0.5">
-      <div className="px-2.5 pb-1 text-ui-xs font-medium text-subtle-foreground">
+      <div className="px-2.5 pb-1 text-xs font-medium text-subtle-foreground">
         {title}
       </div>
       {items.map((item) => {
@@ -426,7 +426,7 @@ export function SettingsSidebar() {
         />
 
         {filtered.length === 0 && (
-          <p className="px-2.5 py-2 text-ui-sm text-subtle-foreground">
+          <p className="px-2.5 py-2 text-sm text-subtle-foreground">
             {t("settings.noSearchMatch")}
           </p>
         )}
@@ -434,10 +434,10 @@ export function SettingsSidebar() {
 
       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-surface text-ui-xs font-medium text-muted-foreground">
+          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-medium text-muted-foreground">
             D
           </span>
-          <span className="truncate text-ui-control font-medium text-sidebar-foreground">
+          <span className="truncate text-sm font-medium text-sidebar-foreground">
             {t("sidebar.localLabel")}
           </span>
         </div>

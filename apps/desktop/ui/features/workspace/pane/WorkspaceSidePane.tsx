@@ -182,7 +182,7 @@ export function WorkspaceSidePane({
                 <ExternalLink />
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <span className="text-ui-sm">
+                <span className="text-sm">
                   {t("sidePane.openInExternalEditor")}
                 </span>
               </TooltipContent>
@@ -205,7 +205,7 @@ export function WorkspaceSidePane({
               <PanelRightClose />
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              <span className="text-ui-sm">
+              <span className="text-sm">
                 {t("sidePane.close")} ({shortcutLabel})
               </span>
             </TooltipContent>

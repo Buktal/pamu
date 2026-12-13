@@ -118,14 +118,14 @@ function PullRequestPopoverHeader({
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-mono text-ui-xs font-medium text-muted-foreground">
+            <span className="font-mono text-xs font-medium text-muted-foreground">
               #{pullRequest.number}
             </span>
             <StatusBadge tone={stateMeta.tone} shape="pill">
               {t(stateMeta.labelKey)}
             </StatusBadge>
           </div>
-          <p className="m-0 line-clamp-2 text-ui-base font-medium text-popover-foreground">
+          <p className="m-0 line-clamp-2 text-base font-medium text-popover-foreground">
             {pullRequest.title}
           </p>
         </div>
@@ -156,7 +156,7 @@ function PullRequestPopoverHeader({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-ui-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
           <span className="truncate">{pullRequest.headBranch}</span>
           <ArrowRight className="size-3 shrink-0 text-subtle-foreground" />
@@ -183,7 +183,7 @@ function PullRequestReviewSection({
   return (
     <section data-testid="pr-review-section" className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-ui-xs font-medium text-muted-foreground">
+        <span className="text-xs font-medium text-muted-foreground">
           {t("pullRequests.sectionReviewTitle")}
         </span>
         <StatusBadge tone={reviewMeta.tone}>
@@ -198,9 +198,9 @@ function PullRequestReviewSection({
             return (
               <li
                 key={reviewer.login}
-                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-ui-sm"
+                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-sm"
               >
-                <span className="min-w-0 truncate text-ui-control text-foreground">
+                <span className="min-w-0 truncate text-sm text-foreground">
                   {reviewer.name?.trim() || `@${reviewer.login}`}
                 </span>
                 <StatusBadge tone={verdictMeta.tone} className="shrink-0">
@@ -211,7 +211,7 @@ function PullRequestReviewSection({
           })}
         </ul>
       ) : (
-        <p className="m-0 px-2 text-ui-xs text-muted-foreground">
+        <p className="m-0 px-2 text-xs text-muted-foreground">
           {t("pullRequests.sectionReviewersEmpty")}
         </p>
       )}
@@ -260,10 +260,10 @@ export function PullRequestStatusPopoverBody({
             className="mt-0.5 size-3.5 shrink-0 text-warning"
           />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-ui-xs font-medium text-current">
+            <span className="text-xs font-medium text-current">
               {t("pullRequests.mergeConflictTitle")}
             </span>
-            <span className="text-ui-xs text-current">
+            <span className="text-xs text-current">
               {t("pullRequests.mergeConflictDescription")}
             </span>
           </div>
@@ -278,7 +278,7 @@ export function PullRequestStatusPopoverBody({
 
       <section className="flex flex-col gap-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-ui-xs font-medium text-muted-foreground">
+          <span className="text-xs font-medium text-muted-foreground">
             {t("pullRequests.sectionChecksTitle")}
           </span>
           <StatusBadge tone={checksMeta.tone}>
@@ -296,7 +296,7 @@ export function PullRequestStatusPopoverBody({
       <Separator className="bg-border-subtle" />
 
       <section className="flex flex-col gap-1.5">
-        <span className="text-ui-xs font-medium text-muted-foreground">
+        <span className="text-xs font-medium text-muted-foreground">
           {t("pullRequests.sectionLinkedThreadsTitle")}
         </span>
         <PullRequestLinkedThreads

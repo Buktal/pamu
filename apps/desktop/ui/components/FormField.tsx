@@ -46,7 +46,7 @@ export function FormFieldLabel({
 }: React.ComponentProps<typeof FieldLabel>) {
   return (
     <FieldLabel
-      className={cn("text-ui-control font-medium text-foreground", className)}
+      className={cn("text-sm font-medium text-foreground", className)}
       {...props}
     />
   );
@@ -59,7 +59,7 @@ export function FormFieldTitle({
 }: React.ComponentProps<typeof FieldTitle>) {
   return (
     <FieldTitle
-      className={cn("text-ui-base font-medium text-foreground", className)}
+      className={cn("text-base font-medium text-foreground", className)}
       {...props}
     />
   );
@@ -72,7 +72,7 @@ export function FormFieldDescription({
 }: React.ComponentProps<typeof FieldDescription>) {
   return (
     <FieldDescription
-      className={cn("text-ui-sm text-muted-foreground", className)}
+      className={cn("text-sm text-muted-foreground", className)}
       {...props}
     />
   );
@@ -85,7 +85,7 @@ export function FormFieldError({
 }: React.ComponentProps<typeof FieldError>) {
   return (
     <FieldError
-      className={cn("text-ui-xs text-destructive", className)}
+      className={cn("text-xs text-destructive", className)}
       {...props}
     />
   );
@@ -99,7 +99,7 @@ export function AppInputGroup({
   return (
     <InputGroup
       className={cn(
-        "border-input-border bg-input text-ui-control text-foreground",
+        "border-input-border bg-input text-sm text-foreground",
         className,
       )}
       {...props}
@@ -115,7 +115,7 @@ export function AppInputGroupInput({
   return (
     <InputGroupInput
       className={cn(
-        "text-ui-control text-foreground placeholder:text-subtle-foreground",
+        "text-sm text-foreground placeholder:text-subtle-foreground",
         className,
       )}
       {...props}
@@ -131,7 +131,7 @@ export function ShortcutKbd({
   return (
     <Kbd
       className={cn(
-        "border border-border-subtle bg-surface font-mono text-ui-xs text-muted-foreground",
+        "border border-border-subtle bg-surface font-mono text-xs text-muted-foreground",
         className,
       )}
       {...props}

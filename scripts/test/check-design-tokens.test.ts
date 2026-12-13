@@ -1,7 +1,8 @@
 /**
- * Unit tests for `scripts/check-design-tokens.mjs` verifying all five DESIGN.md rules,
- * AST-backed TS/JSX comment exemption (including JSX apostrophes and multiline block comments),
- * CSS comment handling, and App.css / components/ui/ exclusions.
+ * Unit tests for `scripts/check-design-tokens.mjs` verifying DESIGN.md rules:
+ * native `text-{xs,sm,base,lg,xl}` allowance with out-of-scale / legacy `text-ui-*` rejection,
+ * semantic token opacity allowance with raw palette / white / black rejection,
+ * AST-backed TS/JSX comment exemption, CSS comment handling, and App.css / components/ui/ exclusions.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -36,7 +37,7 @@ afterEach(() => {
 });
 
 describe("check-design-tokens.mjs", () => {
-  test("catches built-in text sizes, raw palette classes, ad-hoc opacity, raw colors, and duplicate CSS tokens", () => {
+  test("catches out-of-scale/legacy text sizes, raw palette/white/black classes, raw colors, and duplicate CSS tokens", () => {
     const root = makeTempWorkspace();
     writeFile(
       root,
@@ -48,7 +49,7 @@ describe("check-design-tokens.mjs", () => {
       "apps/desktop/ui/features/BadView.tsx",
       [
         "export function BadView() {",
-        '  return <div className="text-sm bg-red-500 bg-white/10" style={{ color: "#ff00ff" }} />;',
+        '  return <div className="text-2xl text-ui-sm text-[13px] bg-red-500 bg-white/10" style={{ color: "#ff00ff" }} />;',
         "}",
       ].join("\n"),
     );
@@ -62,9 +63,11 @@ describe("check-design-tokens.mjs", () => {
     expect(result.ok).toBe(false);
     expect(result.stats.scannedFiles).toBe(3);
     expect(result.violations).toEqual([
-      "apps/desktop/ui/features/BadView.tsx:2 [text-ui-only] text-sm",
+      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-2xl",
+      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-ui-sm",
+      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-[13px]",
       "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] bg-red-500",
-      "apps/desktop/ui/features/BadView.tsx:2 [no-adhoc-opacity] bg-white/10",
+      "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] bg-white/10",
       "apps/desktop/ui/features/BadView.tsx:2 [no-raw-color] #ff00ff",
       "apps/desktop/ui/features/extra.css:2 [single-token-source] --custom-token",
     ]);
@@ -76,16 +79,16 @@ describe("check-design-tokens.mjs", () => {
       root,
       "apps/desktop/ui/features/CommentAndProse.tsx",
       [
-        "// Avoid text-sm or #123456 in code",
+        "// Avoid text-2xl or #123456 in code",
         "/*",
         " * Multi-line comment mentioning bg-blue-500 and rgba(0, 0, 0, 0.5)",
         " */",
         "export function CommentAndProse() {",
         "  return (",
         "    <section>",
-        "      {/* Avoid bg-black/50 or text-lg here */}",
+        "      {/* Avoid bg-black/50 or text-ui-lg here */}",
         "      <p>User's workspace uses oklch semantic tokens</p>",
-        '      <span className="text-base" />',
+        '      <span className="text-3xl" />',
         "    </section>",
         "  );",
         "}",
@@ -95,11 +98,11 @@ describe("check-design-tokens.mjs", () => {
     const result = validateDesignTokens(root);
     expect(result.ok).toBe(false);
     expect(result.violations).toEqual([
-      "apps/desktop/ui/features/CommentAndProse.tsx:10 [text-ui-only] text-base",
+      "apps/desktop/ui/features/CommentAndProse.tsx:10 [text-scale-only] text-3xl",
     ]);
   });
 
-  test("exempts App.css, generated components/ui/, and commented-out CSS token declarations", () => {
+  test("allows native text-{xs..xl}, semantic token opacity modifiers, App.css, and generated components/ui/", () => {
     const root = makeTempWorkspace();
     writeFile(
       root,
@@ -109,7 +112,7 @@ describe("check-design-tokens.mjs", () => {
     writeFile(
       root,
       "apps/desktop/ui/components/ui/button.tsx",
-      'export const Button = () => <button className="text-sm bg-red-500" />;',
+      'export const Button = () => <button className="text-2xl bg-red-500" />;',
     );
     writeFile(
       root,
@@ -124,7 +127,7 @@ describe("check-design-tokens.mjs", () => {
     writeFile(
       root,
       "apps/desktop/ui/features/CleanView.tsx",
-      'export const CleanView = () => <div className="text-ui-body bg-surface text-foreground" />;',
+      'export const CleanView = () => <div className="text-xs text-sm text-base text-lg text-xl bg-surface bg-primary/10 border-border/50 text-foreground" />;',
     );
 
     const result = validateDesignTokens(root);

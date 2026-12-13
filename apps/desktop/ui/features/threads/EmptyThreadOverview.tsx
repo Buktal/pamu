@@ -29,15 +29,15 @@ export function EmptyThreadOverview({
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-8">
       <div className="flex w-full max-w-2xl flex-col gap-4 rounded-2xl border border-border bg-panel p-5">
         <div className="flex flex-col gap-1">
-          <h2 className="text-ui-lg font-semibold text-foreground">
+          <h2 className="text-lg font-semibold text-foreground">
             {t("thread.bindingHeading")}
           </h2>
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("thread.bindingSubtitle")}
           </p>
         </div>
 
-        <div className="grid gap-3 rounded-xl border border-border-subtle bg-card p-4 text-ui-sm">
+        <div className="grid gap-3 rounded-xl border border-border-subtle bg-card p-4 text-sm">
           <BindingRow
             icon={
               hasWorktree ? (
@@ -88,14 +88,14 @@ interface BindingRowProps {
 function BindingRow({ icon, label, value, mono }: BindingRowProps) {
   return (
     <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <span className="inline-flex shrink-0 items-center gap-1.5 text-ui-sm text-muted-foreground">
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-sm text-muted-foreground">
         {icon}
         <span>{label}</span>
       </span>
       <span
         title={value}
         className={cn(
-          "truncate text-ui-sm text-card-foreground",
+          "truncate text-sm text-card-foreground",
           mono ? "font-mono" : "font-medium",
         )}
       >

@@ -462,7 +462,7 @@ export function ConversationTimeline({
             type="button"
             data-testid="scroll-to-bottom-button"
             onClick={scrollToBottom}
-            className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-ui-control text-popover-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-popover px-3 text-sm text-popover-foreground shadow-composer-soft transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isStreaming && <span className="size-1.5 rounded-full bg-info" />}
             <ArrowDown className="size-3.5 text-muted-foreground" />

@@ -1,6 +1,6 @@
 /**
  * Top-level bilingual notice rendered when the renderer opens outside the Tauri desktop WebView.
- * Uses only DESIGN.md semantic tokens and `text-ui-*` typography without mounting the workbench or invoking IPC.
+ * Uses only DESIGN.md semantic tokens and native typography without mounting the workbench or invoking IPC.
  */
 import { Monitor } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -20,24 +20,24 @@ export function DesktopHostRequiredNotice() {
             <Monitor className="size-5" aria-hidden="true" />
           </div>
           <div className="flex min-w-0 flex-col gap-1">
-            <p className="text-ui-xs font-medium tracking-wide text-subtle-foreground">
+            <p className="text-xs font-medium tracking-wide text-subtle-foreground">
               {t("app.name")} · {t("desktopHost.eyebrow")}
             </p>
-            <h1 className="text-ui-xl font-semibold text-foreground">
+            <h1 className="text-xl font-semibold text-foreground">
               {t("desktopHost.title")}
             </h1>
           </div>
         </div>
 
-        <p className="text-ui-base leading-relaxed text-muted-foreground">
+        <p className="text-base leading-relaxed text-muted-foreground">
           {t("desktopHost.description")}
         </p>
 
         <div className="flex flex-col gap-1.5 rounded-lg border border-border-subtle bg-panel p-3.5">
-          <span className="text-ui-xs font-medium text-muted-foreground">
+          <span className="text-xs font-medium text-muted-foreground">
             {t("desktopHost.devHint")}
           </span>
-          <code className="font-mono text-ui-sm text-foreground">
+          <code className="font-mono text-sm text-foreground">
             bun run tauri dev
           </code>
         </div>

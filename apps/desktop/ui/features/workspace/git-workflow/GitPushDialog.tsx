@@ -197,7 +197,7 @@ function GitPushSuccessBanner({
             })}
           </span>
           {pushResult.setUpstream && pushResult.upstreamBranch && (
-            <span className="font-mono text-ui-xs">
+            <span className="font-mono text-xs">
               {t("git.pushSuccessUpstreamNote", {
                 upstream: pushResult.upstreamBranch,
               })}
@@ -237,7 +237,7 @@ function GitPushOutcomeBanners({
   return (
     <>
       {previewLoading && !preview && (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel py-8 text-ui-sm text-muted-foreground">
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel py-8 text-sm text-muted-foreground">
           <Spinner className="size-4" />
           <span>{t("git.pushPreviewLoading")}</span>
         </div>
@@ -409,7 +409,7 @@ export function GitPushDialogBody(props: GitPushDialogBodyProps) {
   return (
     <>
       <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
-        <AppDialogTitle className="flex items-center gap-2 text-ui-lg font-medium">
+        <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
           <CloudUpload className="size-4 text-muted-foreground" />
           <span>{t("git.pushDialogTitle")}</span>
         </AppDialogTitle>

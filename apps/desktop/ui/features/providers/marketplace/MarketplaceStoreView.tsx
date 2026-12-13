@@ -151,10 +151,10 @@ export function MarketplaceStoreView({
       {/* Marketplace header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             {t("marketplace.title")}
           </h1>
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("marketplace.subtitle")}
           </p>
         </div>
@@ -203,10 +203,10 @@ export function MarketplaceStoreView({
           <div className="flex min-w-0 items-start gap-2.5">
             <WifiOff className="mt-0.5 size-4 shrink-0" />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-ui-control font-medium">
+              <span className="text-sm font-medium">
                 {t("marketplace.offlineBannerTitle")}
               </span>
-              <span className="text-ui-xs opacity-90">
+              <span className="text-xs opacity-90">
                 {cachedTimeLabel
                   ? t("marketplace.offlineBannerCachedAt", {
                       time: cachedTimeLabel,
@@ -244,11 +244,9 @@ export function MarketplaceStoreView({
           <div className="flex min-w-0 items-start gap-2.5">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-ui-control font-medium">
-                {statusBanner.title}
-              </span>
+              <span className="text-sm font-medium">{statusBanner.title}</span>
               {statusBanner.description && (
-                <span className="text-ui-xs opacity-90">
+                <span className="text-xs opacity-90">
                   {statusBanner.description}
                 </span>
               )}
@@ -298,14 +296,14 @@ export function MarketplaceStoreView({
                 data-testid={`marketplace-filter-${pill.key}`}
                 onClick={() => onFilterChange(pill.key)}
                 className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-ui-control transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   active
                     ? "border-border-hover bg-selected font-medium text-foreground"
                     : "border-transparent bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                 )}
               >
                 <span>{t(pill.labelKey)}</span>
-                <span className="font-mono text-ui-xs tabular-nums text-subtle-foreground">
+                <span className="font-mono text-xs tabular-nums text-subtle-foreground">
                   {counts[pill.key]}
                 </span>
               </button>
@@ -346,16 +344,14 @@ export function MarketplaceStoreView({
           className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-panel py-16 text-muted-foreground"
         >
           <Spinner className="size-5" />
-          <span className="text-ui-control">
-            {t("marketplace.loadingCatalog")}
-          </span>
+          <span className="text-sm">{t("marketplace.loadingCatalog")}</span>
         </div>
       ) : isError && entries.length === 0 ? (
         <div
           data-testid="marketplace-error"
           className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-panel py-14 text-center"
         >
-          <p className="text-ui-control text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("marketplace.loadFailed")}
           </p>
           <Button type="button" variant="outline" size="sm" onClick={onRetry}>
@@ -367,10 +363,10 @@ export function MarketplaceStoreView({
           data-testid="marketplace-empty"
           className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel px-6 py-14 text-center"
         >
-          <h2 className="text-ui-base font-medium text-foreground">
+          <h2 className="text-base font-medium text-foreground">
             {t("marketplace.emptyResultsTitle")}
           </h2>
-          <p className="max-w-md text-ui-sm text-muted-foreground">
+          <p className="max-w-md text-sm text-muted-foreground">
             {t("marketplace.emptyResultsDescription")}
           </p>
         </div>
@@ -382,10 +378,10 @@ export function MarketplaceStoreView({
               className="flex flex-col gap-3"
             >
               <div className="flex flex-col gap-0.5">
-                <h2 className="text-ui-base font-semibold text-foreground">
+                <h2 className="text-base font-semibold text-foreground">
                   {t("marketplace.sectionBuiltinTitle")}
                 </h2>
-                <p className="text-ui-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {t("marketplace.sectionBuiltinDescription")}
                 </p>
               </div>
@@ -413,10 +409,10 @@ export function MarketplaceStoreView({
               className="flex flex-col gap-3"
             >
               <div className="flex flex-col gap-0.5">
-                <h2 className="text-ui-base font-semibold text-foreground">
+                <h2 className="text-base font-semibold text-foreground">
                   {t("marketplace.sectionExternalTitle")}
                 </h2>
-                <p className="text-ui-xs text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {t("marketplace.sectionExternalDescription")}
                 </p>
               </div>

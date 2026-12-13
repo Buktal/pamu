@@ -56,7 +56,7 @@ export function WorkspaceFilePreviewBody({
 
   if (loading) {
     return (
-      <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-ui-sm text-muted-foreground">
+      <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
         <Spinner className="size-4" />
         <span>{t("files.loadingPreview")}</span>
       </div>
@@ -175,7 +175,7 @@ export function WorkspaceFilePreviewBody({
             className="max-h-full max-w-full rounded-lg border border-border-subtle object-contain"
           />
         </div>
-        <footer className="flex h-8 shrink-0 items-center justify-between border-t border-border-subtle px-3 font-mono text-ui-xs text-muted-foreground">
+        <footer className="flex h-8 shrink-0 items-center justify-between border-t border-border-subtle px-3 font-mono text-xs text-muted-foreground">
           <span>{classified.mimeType}</span>
           <div className="flex items-center gap-3">
             {imageDimensions && (

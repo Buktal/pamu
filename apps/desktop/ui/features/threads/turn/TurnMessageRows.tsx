@@ -109,7 +109,7 @@ function CopyMarkdownActionButton({
       aria-label={t("thread.copyMarkdownAction")}
       title={t("thread.copyMarkdownAction")}
       onClick={handleCopy}
-      className="gap-1 text-ui-xs text-muted-foreground hover:text-foreground"
+      className="gap-1 text-xs text-muted-foreground hover:text-foreground"
     >
       {copied ? (
         <Check className="size-3 text-success" />
@@ -174,7 +174,7 @@ export function UserMessageRow({
       className="group/user-turn flex flex-col items-end gap-1"
       data-search-target-id={turnId ? userPromptTargetId(turnId) : undefined}
     >
-      <div className="max-w-2xl rounded-2xl bg-message-user px-4 py-2.5 text-ui-reading whitespace-pre-wrap break-words text-message-user-foreground">
+      <div className="max-w-2xl rounded-2xl bg-message-user px-4 py-2.5 text-base whitespace-pre-wrap break-words text-message-user-foreground">
         {attachments.length > 0 && (
           <TurnAttachmentsList threadId={threadId} attachments={attachments} />
         )}
@@ -194,7 +194,7 @@ export function UserMessageRow({
                   title={ref.relativePath}
                   data-testid="user-message-reference-chip"
                   data-workspace-ref={ref.relativePath}
-                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 text-ui-xs font-medium text-foreground"
+                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 text-xs font-medium text-foreground"
                 >
                   {ref.kind === "directory" ? (
                     <Folder className="size-3 shrink-0 text-muted-foreground" />
@@ -239,7 +239,7 @@ export function UserMessageRow({
               aria-label={t("thread.editAndResendAction")}
               title={t("thread.editAndResendAction")}
               onClick={() => onEditAndResend(text)}
-              className="gap-1 text-ui-xs text-muted-foreground hover:text-foreground"
+              className="gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               <Pencil className="size-3" />
               <span>{t("thread.editAndResendAction")}</span>
@@ -387,13 +387,13 @@ export function AssistantMessageRow({
       )}
 
       {!hasVisibleContent && turn.status === "completed" && (
-        <p className="text-ui-sm text-subtle-foreground">
+        <p className="text-sm text-subtle-foreground">
           {t("thread.emptyResponse")}
         </p>
       )}
 
       {active && (turn.status === "stopping" || !hasActiveRunningWork) && (
-        <div className="flex items-center gap-2 text-ui-sm text-muted-foreground">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
           {turn.status === "stopping" && (
             <Spinner className="size-3.5 shrink-0" />
           )}
@@ -421,7 +421,7 @@ export function AssistantMessageRow({
       )}
 
       {turn.status === "interrupted" && (
-        <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-ui-xs text-muted-foreground">
+        <div className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs text-muted-foreground">
           <Ban className="size-3 shrink-0" />
           <span>{interruptedNotice}</span>
         </div>

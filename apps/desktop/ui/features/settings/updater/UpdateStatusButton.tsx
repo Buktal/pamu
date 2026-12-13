@@ -96,7 +96,7 @@ export function UpdateStatusButtonView({
         <span className="tabular-nums">{pillLabel}</span>
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        <span className="text-ui-sm">{tooltipLabel}</span>
+        <span className="text-sm">{tooltipLabel}</span>
       </TooltipContent>
     </Tooltip>
   );

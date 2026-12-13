@@ -111,29 +111,29 @@ export function MarketplaceCard({
 
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <h3 className="truncate text-ui-base font-semibold text-foreground">
+            <h3 className="truncate text-base font-semibold text-foreground">
               {entry.name}
             </h3>
             {entry.origin === "builtin" ? (
               <span
                 data-testid={`marketplace-native-badge-${entry.id}`}
-                className="inline-flex shrink-0 items-center rounded-md bg-info-surface px-1.5 py-0.5 text-ui-xs font-medium text-info-surface-foreground"
+                className="inline-flex shrink-0 items-center rounded-md bg-info-surface px-1.5 py-0.5 text-xs font-medium text-info-surface-foreground"
               >
                 {t("marketplace.badgeNative")}
               </span>
             ) : (
-              <span className="inline-flex shrink-0 items-center rounded-md bg-surface px-1.5 py-0.5 text-ui-xs text-muted-foreground">
+              <span className="inline-flex shrink-0 items-center rounded-md bg-surface px-1.5 py-0.5 text-xs text-muted-foreground">
                 {t("marketplace.badgeExternal")}
               </span>
             )}
             {isAdded && (
-              <span className="inline-flex shrink-0 items-center rounded-md bg-success-surface px-1.5 py-0.5 text-ui-xs font-medium text-success-surface-foreground">
+              <span className="inline-flex shrink-0 items-center rounded-md bg-success-surface px-1.5 py-0.5 text-xs font-medium text-success-surface-foreground">
                 {t("marketplace.badgeAdded")}
               </span>
             )}
           </div>
 
-          <p className="line-clamp-2 text-ui-sm text-muted-foreground">
+          <p className="line-clamp-2 text-sm text-muted-foreground">
             {entry.origin === "builtin"
               ? t(PROVIDER_DRIVER_CATALOG[entry.driver].subtitleKey)
               : entry.description}
@@ -141,7 +141,7 @@ export function MarketplaceCard({
 
           {entry.brokenReason &&
             entry.versionState === "installed_but_broken" && (
-              <p className="line-clamp-1 text-ui-xs text-destructive">
+              <p className="line-clamp-1 text-xs text-destructive">
                 {entry.brokenReason}
               </p>
             )}
@@ -153,7 +153,7 @@ export function MarketplaceCard({
           <span
             data-testid={`marketplace-version-badge-${entry.id}`}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-ui-xs font-medium",
+              "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
               badge.toneClass,
             )}
           >
@@ -162,7 +162,7 @@ export function MarketplaceCard({
           </span>
 
           {versionDetail && (
-            <span className="truncate font-mono text-ui-xs tabular-nums text-subtle-foreground">
+            <span className="truncate font-mono text-xs tabular-nums text-subtle-foreground">
               {versionDetail}
             </span>
           )}

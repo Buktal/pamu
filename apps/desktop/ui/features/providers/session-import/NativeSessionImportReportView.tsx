@@ -116,12 +116,12 @@ function OutcomeDetailRow({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <StatusBadge tone={badge.tone}>{t(badge.labelKey)}</StatusBadge>
-          <span className="truncate text-ui-control font-medium text-foreground">
+          <span className="truncate text-sm font-medium text-foreground">
             {displayTitle}
           </span>
           <span
             title={outcome.nativeSession}
-            className="shrink-0 font-mono text-ui-xs text-subtle-foreground"
+            className="shrink-0 font-mono text-xs text-subtle-foreground"
           >
             {formatShortNativeSessionId(outcome.nativeSession)}
           </span>
@@ -147,7 +147,7 @@ function OutcomeDetailRow({
       </div>
 
       {outcome.kind === "imported" && (
-        <div className="flex flex-wrap items-center gap-1.5 text-ui-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           <span>
             {t("sessionImport.reportRestoredTurns", {
               count: outcome.importedTurnCount,
@@ -167,7 +167,7 @@ function OutcomeDetailRow({
         </div>
       )}
 
-      {message && <p className="text-ui-xs text-muted-foreground">{message}</p>}
+      {message && <p className="text-xs text-muted-foreground">{message}</p>}
     </div>
   );
 }
@@ -191,11 +191,11 @@ export function NativeSessionImportReportView({
           data-testid="import-report-count-imported"
           className="flex items-center justify-between rounded-xl border border-success bg-success-surface px-3.5 py-2.5 text-success-surface-foreground"
         >
-          <span className="inline-flex items-center gap-1.5 text-ui-sm font-medium">
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <CheckCircle2 className="size-4 shrink-0" />
             <span>{t("sessionImport.reportSummaryImported")}</span>
           </span>
-          <span className="font-mono text-ui-lg font-semibold tabular-nums">
+          <span className="font-mono text-lg font-semibold tabular-nums">
             {report.importedCount}
           </span>
         </div>
@@ -204,11 +204,11 @@ export function NativeSessionImportReportView({
           data-testid="import-report-count-skipped"
           className="flex items-center justify-between rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-foreground"
         >
-          <span className="inline-flex items-center gap-1.5 text-ui-sm font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
             <SkipForward className="size-4 shrink-0" />
             <span>{t("sessionImport.reportSummarySkipped")}</span>
           </span>
-          <span className="font-mono text-ui-lg font-semibold tabular-nums">
+          <span className="font-mono text-lg font-semibold tabular-nums">
             {report.skippedCount}
           </span>
         </div>
@@ -217,11 +217,11 @@ export function NativeSessionImportReportView({
           data-testid="import-report-count-failed"
           className="flex items-center justify-between rounded-xl border border-destructive bg-destructive-surface px-3.5 py-2.5 text-destructive-surface-foreground"
         >
-          <span className="inline-flex items-center gap-1.5 text-ui-sm font-medium">
+          <span className="inline-flex items-center gap-1.5 text-sm font-medium">
             <AlertCircle className="size-4 shrink-0" />
             <span>{t("sessionImport.reportSummaryFailed")}</span>
           </span>
-          <span className="font-mono text-ui-lg font-semibold tabular-nums">
+          <span className="font-mono text-lg font-semibold tabular-nums">
             {report.failedCount}
           </span>
         </div>

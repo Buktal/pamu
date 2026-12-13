@@ -90,11 +90,11 @@ function AppToastList() {
                 )}
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   {isError && (
-                    <Toast.Title className="text-ui-control font-semibold">
+                    <Toast.Title className="text-sm font-semibold">
                       {t("errors.title")}
                     </Toast.Title>
                   )}
-                  <Toast.Description className="text-ui-sm whitespace-pre-wrap break-words">
+                  <Toast.Description className="text-sm whitespace-pre-wrap break-words">
                     {resolvedDescription}
                   </Toast.Description>
                   {toast.data?.action && (
@@ -105,7 +105,7 @@ function AppToastList() {
                           toast.data?.action?.onClick();
                           appToastManager.close(toast.id);
                         }}
-                        className="inline-flex h-6 items-center rounded-md border border-border bg-surface px-2 text-ui-xs font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        className="inline-flex h-6 items-center rounded-md border border-border bg-surface px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                       >
                         {toast.data.action.label}
                       </button>

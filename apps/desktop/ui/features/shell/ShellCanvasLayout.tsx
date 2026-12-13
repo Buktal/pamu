@@ -124,7 +124,7 @@ export function ShellWorkspaceBody({
       return (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 pb-12 text-muted-foreground">
           <Spinner className="size-5" />
-          <span className="text-ui-control">{t("onboarding.checking")}</span>
+          <span className="text-sm">{t("onboarding.checking")}</span>
         </div>
       );
     }

@@ -40,10 +40,10 @@ export function ArchivedThreadBanner({
             <Archive className="size-3.5" />
           </div>
           <div className="flex min-w-0 flex-col">
-            <span className="text-ui-control font-medium text-foreground">
+            <span className="text-sm font-medium text-foreground">
               {t("archive.readOnlyBannerTitle")}
             </span>
-            <span className="truncate text-ui-xs text-muted-foreground">
+            <span className="truncate text-xs text-muted-foreground">
               {thread.archivedAt !== null
                 ? t("archive.readOnlyBannerArchivedAt", {
                     time: formatArchiveTimestamp(thread.archivedAt, locale),

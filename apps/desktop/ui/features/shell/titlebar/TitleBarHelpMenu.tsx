@@ -189,7 +189,7 @@ export function TitleBarHelpMenuView(props: TitleBarHelpMenuProps) {
           <HelpCircle />
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          <span className="text-ui-sm">{t("titlebar.help")}</span>
+          <span className="text-sm">{t("titlebar.help")}</span>
         </TooltipContent>
       </Tooltip>
 

@@ -245,12 +245,12 @@ export function WorkspaceFileSearchBar({
           className="absolute top-full right-0 left-0 z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
         >
           {loading ? (
-            <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-ui-sm text-muted-foreground">
+            <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-sm text-muted-foreground">
               <Spinner className="size-3.5" />
               <span>{t("files.searching")}</span>
             </div>
           ) : results.length === 0 ? (
-            <div className="px-2.5 py-3 text-center text-ui-sm text-muted-foreground">
+            <div className="px-2.5 py-3 text-center text-sm text-muted-foreground">
               {t("files.searchNoMatches")}
             </div>
           ) : (
@@ -282,11 +282,11 @@ export function WorkspaceFileSearchBar({
                     className="size-3.5"
                   />
                   <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                    <span className="truncate text-ui-control font-medium">
+                    <span className="truncate text-sm font-medium">
                       {entry.label}
                     </span>
                     {parentDir && (
-                      <span className="min-w-0 truncate font-mono text-ui-xs text-subtle-foreground">
+                      <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
                         {parentDir}
                       </span>
                     )}

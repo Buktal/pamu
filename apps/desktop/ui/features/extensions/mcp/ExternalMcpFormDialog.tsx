@@ -107,10 +107,10 @@ function KeyValueRowsEditor({
               onChange={(event) =>
                 updateRow(row.rowId, { name: event.target.value })
               }
-              className="h-8 min-w-32 flex-1 font-mono text-ui-xs"
+              className="h-8 min-w-32 flex-1 font-mono text-xs"
             />
             {isKeepingStored ? (
-              <div className="flex min-w-44 flex-1 items-center justify-between gap-2 rounded-md border border-border-subtle bg-panel px-2.5 py-1.5 text-ui-xs text-muted-foreground">
+              <div className="flex min-w-44 flex-1 items-center justify-between gap-2 rounded-md border border-border-subtle bg-panel px-2.5 py-1.5 text-xs text-muted-foreground">
                 <span data-testid={`${testIdPrefix}-stored-placeholder`}>
                   {t("extensions.mcp.form.secretStoredPlaceholder")}
                 </span>
@@ -138,7 +138,7 @@ function KeyValueRowsEditor({
                 </div>
               </div>
             ) : isClearingStored ? (
-              <div className="flex min-w-44 flex-1 items-center justify-between gap-2 rounded-md border border-border-subtle bg-warning-surface px-2.5 py-1.5 text-ui-xs text-warning-surface-foreground">
+              <div className="flex min-w-44 flex-1 items-center justify-between gap-2 rounded-md border border-border-subtle bg-warning-surface px-2.5 py-1.5 text-xs text-warning-surface-foreground">
                 <span>{t("extensions.mcp.form.secretClearedHint")}</span>
                 <Button
                   type="button"
@@ -162,11 +162,11 @@ function KeyValueRowsEditor({
                     secretAction: "set",
                   })
                 }
-                className="h-8 min-w-44 flex-1 font-mono text-ui-xs"
+                className="h-8 min-w-44 flex-1 font-mono text-xs"
               />
             )}
 
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-ui-xs text-muted-foreground">
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
               <input
                 type="checkbox"
                 checked={row.sensitive}
@@ -271,7 +271,7 @@ export function ExternalMcpFormDialogBody({
         <div className="flex flex-col gap-1.5">
           <label
             htmlFor="mcp-form-name"
-            className="text-ui-sm font-medium text-foreground"
+            className="text-sm font-medium text-foreground"
           >
             {t("extensions.mcp.form.nameLabel")}
           </label>
@@ -287,7 +287,7 @@ export function ExternalMcpFormDialogBody({
         </div>
 
         <div className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface px-3 py-2">
-          <span className="text-ui-sm text-foreground">
+          <span className="text-sm text-foreground">
             {t("extensions.mcp.form.enabledLabel")}
           </span>
           <ToggleSwitch
@@ -300,7 +300,7 @@ export function ExternalMcpFormDialogBody({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <span className="text-ui-sm font-medium text-foreground">
+          <span className="text-sm font-medium text-foreground">
             {t("extensions.mcp.form.transportLabel")}
           </span>
           <SegmentedControl<ExternalMcpTransportKind>
@@ -332,7 +332,7 @@ export function ExternalMcpFormDialogBody({
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="mcp-form-command"
-                className="text-ui-sm font-medium text-foreground"
+                className="text-sm font-medium text-foreground"
               >
                 {t("extensions.mcp.form.commandLabel")}
               </label>
@@ -341,7 +341,7 @@ export function ExternalMcpFormDialogBody({
                 data-testid="mcp-form-command"
                 value={draft.command}
                 placeholder={t("extensions.mcp.form.commandPlaceholder")}
-                className="font-mono text-ui-xs"
+                className="font-mono text-xs"
                 onChange={(event) =>
                   setDraft((prev) => ({ ...prev, command: event.target.value }))
                 }
@@ -351,7 +351,7 @@ export function ExternalMcpFormDialogBody({
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="mcp-form-args"
-                className="text-ui-sm font-medium text-foreground"
+                className="text-sm font-medium text-foreground"
               >
                 {t("extensions.mcp.form.argsLabel")}
               </label>
@@ -360,7 +360,7 @@ export function ExternalMcpFormDialogBody({
                 rows={3}
                 value={draft.argsText}
                 placeholder={t("extensions.mcp.form.argsPlaceholder")}
-                className="font-mono text-ui-xs"
+                className="font-mono text-xs"
                 onChange={(event) =>
                   setDraft((prev) => ({
                     ...prev,
@@ -373,7 +373,7 @@ export function ExternalMcpFormDialogBody({
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="mcp-form-cwd"
-                className="text-ui-sm font-medium text-foreground"
+                className="text-sm font-medium text-foreground"
               >
                 {t("extensions.mcp.form.cwdLabel")}
               </label>
@@ -381,7 +381,7 @@ export function ExternalMcpFormDialogBody({
                 id="mcp-form-cwd"
                 value={draft.cwd}
                 placeholder={t("extensions.mcp.form.cwdPlaceholder")}
-                className="font-mono text-ui-xs"
+                className="font-mono text-xs"
                 onChange={(event) =>
                   setDraft((prev) => ({ ...prev, cwd: event.target.value }))
                 }
@@ -389,7 +389,7 @@ export function ExternalMcpFormDialogBody({
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <span className="text-ui-sm font-medium text-foreground">
+              <span className="text-sm font-medium text-foreground">
                 {t("extensions.mcp.form.envLabel")}
               </span>
               <KeyValueRowsEditor
@@ -409,7 +409,7 @@ export function ExternalMcpFormDialogBody({
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="mcp-form-url"
-                className="text-ui-sm font-medium text-foreground"
+                className="text-sm font-medium text-foreground"
               >
                 {t("extensions.mcp.form.urlLabel")}
               </label>
@@ -418,7 +418,7 @@ export function ExternalMcpFormDialogBody({
                 data-testid="mcp-form-url"
                 value={draft.url}
                 placeholder={t("extensions.mcp.form.urlPlaceholder")}
-                className="font-mono text-ui-xs"
+                className="font-mono text-xs"
                 onChange={(event) =>
                   setDraft((prev) => ({ ...prev, url: event.target.value }))
                 }
@@ -426,7 +426,7 @@ export function ExternalMcpFormDialogBody({
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <span className="text-ui-sm font-medium text-foreground">
+              <span className="text-sm font-medium text-foreground">
                 {t("extensions.mcp.form.authLabel")}
               </span>
               <SegmentedControl<ExternalMcpFormDraft["authKind"]>
@@ -452,13 +452,13 @@ export function ExternalMcpFormDialogBody({
 
             {draft.authKind === "bearer" && (
               <div className="flex flex-col gap-1.5">
-                <span className="text-ui-sm font-medium text-foreground">
+                <span className="text-sm font-medium text-foreground">
                   {t("extensions.mcp.form.bearerTokenLabel")}
                 </span>
                 {isKeepingBearer ? (
                   <div
                     data-testid="mcp-bearer-stored-placeholder"
-                    className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-ui-xs text-muted-foreground"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs text-muted-foreground"
                   >
                     <span>
                       {t("extensions.mcp.form.secretStoredPlaceholder")}
@@ -495,7 +495,7 @@ export function ExternalMcpFormDialogBody({
                     </div>
                   </div>
                 ) : isClearingBearer ? (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-warning-surface px-3 py-2 text-ui-xs text-warning-surface-foreground">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-warning-surface px-3 py-2 text-xs text-warning-surface-foreground">
                     <span>{t("extensions.mcp.form.secretClearedHint")}</span>
                     <Button
                       type="button"
@@ -518,7 +518,7 @@ export function ExternalMcpFormDialogBody({
                     data-testid="mcp-form-bearer-token"
                     value={draft.bearerToken}
                     placeholder={t("extensions.mcp.form.bearerPlaceholderNew")}
-                    className="font-mono text-ui-xs"
+                    className="font-mono text-xs"
                     onChange={(event) =>
                       setDraft((prev) => ({
                         ...prev,
@@ -532,7 +532,7 @@ export function ExternalMcpFormDialogBody({
             )}
 
             <div className="flex flex-col gap-1.5">
-              <span className="text-ui-sm font-medium text-foreground">
+              <span className="text-sm font-medium text-foreground">
                 {t("extensions.mcp.form.headersLabel")}
               </span>
               <KeyValueRowsEditor
@@ -555,7 +555,7 @@ export function ExternalMcpFormDialogBody({
       {validationError && (
         <p
           data-testid="mcp-form-validation-error"
-          className="text-ui-xs text-destructive"
+          className="text-xs text-destructive"
         >
           {validationError}
         </p>

@@ -50,7 +50,7 @@ function InlineDiffModeToolbar({
         <ToggleGroupItem
           value="restore_preview"
           className={cn(
-            "h-6 rounded-md px-2 text-ui-xs font-medium text-muted-foreground hover:text-foreground",
+            "h-6 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
             mode === "restore_preview" && "bg-selected text-foreground",
           )}
         >
@@ -59,7 +59,7 @@ function InlineDiffModeToolbar({
         <ToggleGroupItem
           value="turn"
           className={cn(
-            "h-6 rounded-md px-2 text-ui-xs font-medium text-muted-foreground hover:text-foreground",
+            "h-6 rounded-md px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
             mode === "turn" && "bg-selected text-foreground",
           )}
         >

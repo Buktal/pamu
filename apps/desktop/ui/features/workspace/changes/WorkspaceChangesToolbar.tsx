@@ -167,14 +167,14 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
           {props.aheadCount > 0 && (
             <span
               data-testid="git-changes-push-ahead-badge"
-              className="font-mono text-ui-xs tabular-nums text-muted-foreground"
+              className="font-mono text-xs tabular-nums text-muted-foreground"
             >
               {t("git.composerPillAheadBadge", { count: props.aheadCount })}
             </span>
           )}
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          <span className="text-ui-sm">{t(guards.pushTooltipKey)}</span>
+          <span className="text-sm">{t(guards.pushTooltipKey)}</span>
         </TooltipContent>
       </Tooltip>
 
@@ -198,7 +198,7 @@ function ChangesDeliveryActions(props: ChangesDeliveryActionsProps) {
             <span>{t("pullRequests.createTriggerShort")}</span>
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            <span className="text-ui-sm">{t(guards.createPrTooltipKey)}</span>
+            <span className="text-sm">{t(guards.createPrTooltipKey)}</span>
           </TooltipContent>
         </Tooltip>
       )}
@@ -231,12 +231,12 @@ function ChangesSourceToggle({
         value="unstaged"
         data-testid="git-source-unstaged"
         className={cn(
-          "h-6 gap-1.5 rounded-md px-2 text-ui-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+          "h-6 gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
           activeSource === "unstaged" && "bg-selected text-foreground",
         )}
       >
         <span>{t("git.sourceUnstaged")}</span>
-        <span className="font-mono text-ui-xs tabular-nums text-subtle-foreground">
+        <span className="font-mono text-xs tabular-nums text-subtle-foreground">
           {unstagedCount}
         </span>
       </ToggleGroupItem>
@@ -244,12 +244,12 @@ function ChangesSourceToggle({
         value="staged"
         data-testid="git-source-staged"
         className={cn(
-          "h-6 gap-1.5 rounded-md px-2 text-ui-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+          "h-6 gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
           activeSource === "staged" && "bg-selected text-foreground",
         )}
       >
         <span>{t("git.sourceStaged")}</span>
-        <span className="font-mono text-ui-xs tabular-nums text-subtle-foreground">
+        <span className="font-mono text-xs tabular-nums text-subtle-foreground">
           {stagedCount}
         </span>
       </ToggleGroupItem>
@@ -366,7 +366,7 @@ function ChangesStageAndCommitButtons({
             <span>{batchLabel}</span>
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            <span className="text-ui-sm">{batchTooltip}</span>
+            <span className="text-sm">{batchTooltip}</span>
           </TooltipContent>
         </Tooltip>
       )}
@@ -388,7 +388,7 @@ function ChangesStageAndCommitButtons({
           <span>{t("git.commitActionShort")}</span>
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          <span className="text-ui-sm">{commitTooltip}</span>
+          <span className="text-sm">{commitTooltip}</span>
         </TooltipContent>
       </Tooltip>
     </>
@@ -452,7 +452,7 @@ export function WorkspaceChangesToolbar(props: WorkspaceChangesToolbarProps) {
               <RefreshCw className={cn(props.refreshing && "animate-spin")} />
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              <span className="text-ui-sm">{t("git.refresh")}</span>
+              <span className="text-sm">{t("git.refresh")}</span>
             </TooltipContent>
           </Tooltip>
 

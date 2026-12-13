@@ -96,7 +96,7 @@ function WorkspaceReferenceChip({
       data-workspace-ref-kind={kind}
       data-workspace-ref-invalid={invalidIssue ?? undefined}
       className={cn(
-        "mx-0.5 inline-flex max-w-full select-none items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-ui-control leading-5 font-medium transition-colors",
+        "mx-0.5 inline-flex max-w-full select-none items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-sm leading-5 font-medium transition-colors",
         isInvalid
           ? "border-destructive bg-destructive-surface text-destructive-surface-foreground"
           : "border-border-subtle bg-surface text-foreground",
@@ -111,7 +111,7 @@ function WorkspaceReferenceChip({
       )}
       <span className="truncate">{label}</span>
       {isInvalid && reasonText && (
-        <span className="shrink-0 text-ui-xs font-normal text-destructive-surface-foreground">
+        <span className="shrink-0 text-xs font-normal text-destructive-surface-foreground">
           · {reasonText}
         </span>
       )}

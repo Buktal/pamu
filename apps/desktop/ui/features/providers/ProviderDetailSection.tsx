@@ -109,7 +109,7 @@ export function ProviderDetailSection({
                   displayName: event.target.value,
                 }))
               }
-              className="h-8 max-w-xs border-input-border bg-input text-ui-base font-semibold text-foreground"
+              className="h-8 max-w-xs border-input-border bg-input text-base font-semibold text-foreground"
             />
             <StatusBadge tone="neutral" className="shrink-0 px-2 py-0.5">
               {t(active.meta.shortNameKey)} · {t(active.meta.protocolTagKey)}
@@ -128,7 +128,7 @@ export function ProviderDetailSection({
                   void onToggleEnabled(active.instance.id, checked)
                 }
               />
-              <span className="text-ui-xs text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {active.instance.enabled
                   ? t("provider.enabledLabel")
                   : t("provider.disabledLabel")}
@@ -167,7 +167,7 @@ export function ProviderDetailSection({
 
         {/* 8-preset semantic accent color picker */}
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-ui-xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {t("provider.accentColorLabel")}
           </span>
           <div className="flex items-center gap-1.5">

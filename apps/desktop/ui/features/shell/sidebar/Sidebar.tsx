@@ -227,7 +227,7 @@ export function Sidebar() {
               <PlusCircle className="size-4 shrink-0 text-muted-foreground" />
               <span className="truncate">{t("sidebar.newTask")}</span>
             </span>
-            <span className="font-mono text-ui-xs text-subtle-foreground">
+            <span className="font-mono text-xs text-subtle-foreground">
               {newTaskShortcut}
             </span>
           </Button>
@@ -258,9 +258,7 @@ export function Sidebar() {
               <Download className="size-4" />
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              <span className="text-ui-sm">
-                {t("sessionImport.entryAction")}
-              </span>
+              <span className="text-sm">{t("sessionImport.entryAction")}</span>
             </TooltipContent>
           </Tooltip>
         </div>
@@ -276,7 +274,7 @@ export function Sidebar() {
             <Search className="size-4 text-muted-foreground" />
             <span>{t("sidebar.searchButton")}</span>
           </span>
-          <span className="font-mono text-ui-xs text-subtle-foreground">
+          <span className="font-mono text-xs text-subtle-foreground">
             {searchShortcut}
           </span>
         </Button>
@@ -286,7 +284,7 @@ export function Sidebar() {
 
       <div className="flex min-h-0 flex-1 flex-col px-2.5 pt-3">
         <div className="flex items-center justify-between px-2 pb-2">
-          <span className="text-ui-sm font-medium text-muted-foreground">
+          <span className="text-sm font-medium text-muted-foreground">
             {t("sidebar.threadListHeading")}
           </span>
           <div className="flex items-center gap-0.5">
@@ -307,7 +305,7 @@ export function Sidebar() {
                 <FolderPlus />
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <span className="text-ui-sm">{t("sidebar.openWorkspace")}</span>
+                <span className="text-sm">{t("sidebar.openWorkspace")}</span>
               </TooltipContent>
             </Tooltip>
 
@@ -329,24 +327,24 @@ export function Sidebar() {
                 <Search />
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <span className="text-ui-sm">{t("sidebar.searchToggle")}</span>
+                <span className="text-sm">{t("sidebar.searchToggle")}</span>
               </TooltipContent>
             </Tooltip>
           </div>
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1">
-          <div className="px-1.5 pb-1.5 text-ui-xs font-medium text-subtle-foreground">
+          <div className="px-1.5 pb-1.5 text-xs font-medium text-subtle-foreground">
             {t("sidebar.projectsGroup")}
           </div>
 
           {grouped.groups.length === 0 ? (
             <div className="flex flex-col gap-2 px-1.5 py-2">
-              <div className="flex items-center gap-2 text-ui-control text-muted-foreground">
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <FolderOpen className="size-3.5 text-subtle-foreground" />
                 <span>{t("sidebar.emptyTitle")}</span>
               </div>
-              <p className="pl-5 text-ui-sm text-subtle-foreground">
+              <p className="pl-5 text-sm text-subtle-foreground">
                 {t("sidebar.emptyDescription")}
               </p>
               {hostActionsAvailable && (
@@ -428,10 +426,10 @@ export function Sidebar() {
 
       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-surface text-ui-xs font-medium text-muted-foreground">
+          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-medium text-muted-foreground">
             D
           </span>
-          <span className="truncate text-ui-control font-medium text-sidebar-foreground">
+          <span className="truncate text-sm font-medium text-sidebar-foreground">
             {t("sidebar.localLabel")}
           </span>
         </div>
@@ -453,7 +451,7 @@ export function Sidebar() {
               <ThemeIcon theme={theme} />
             </TooltipTrigger>
             <TooltipContent side="top">
-              <span className="text-ui-sm">{t("sidebar.quickTheme")}</span>
+              <span className="text-sm">{t("sidebar.quickTheme")}</span>
             </TooltipContent>
           </Tooltip>
 
@@ -473,7 +471,7 @@ export function Sidebar() {
               <Settings />
             </TooltipTrigger>
             <TooltipContent side="top">
-              <span className="text-ui-sm">{t("sidebar.settings")}</span>
+              <span className="text-sm">{t("sidebar.settings")}</span>
             </TooltipContent>
           </Tooltip>
         </div>

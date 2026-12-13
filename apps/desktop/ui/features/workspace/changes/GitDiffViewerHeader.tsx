@@ -91,11 +91,11 @@ export function GitDiffViewerHeader({
           title={displayPath}
           className="flex min-w-0 items-baseline gap-1.5 overflow-hidden"
         >
-          <span className="shrink-0 truncate font-mono text-ui-sm font-medium text-foreground">
+          <span className="shrink-0 truncate font-mono text-sm font-medium text-foreground">
             {fileName}
           </span>
           {parentDir && (
-            <span className="min-w-0 truncate font-mono text-ui-xs text-muted-foreground">
+            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
               {parentDir}
             </span>
           )}
@@ -103,7 +103,7 @@ export function GitDiffViewerHeader({
 
         <span
           className={cn(
-            "shrink-0 font-mono text-ui-xs font-semibold",
+            "shrink-0 font-mono text-xs font-semibold",
             badge.colorClass,
           )}
         >
@@ -111,7 +111,7 @@ export function GitDiffViewerHeader({
         </span>
 
         {!entry.isBinary && (entry.additions > 0 || entry.deletions > 0) && (
-          <span className="flex shrink-0 items-center gap-1 font-mono text-ui-xs tabular-nums">
+          <span className="flex shrink-0 items-center gap-1 font-mono text-xs tabular-nums">
             {entry.additions > 0 && (
               <span className="text-git-added">+{entry.additions}</span>
             )}
@@ -146,7 +146,7 @@ export function GitDiffViewerHeader({
               data-testid="git-diff-style-unified"
               aria-label={t("git.diffStyleUnified")}
               className={cn(
-                "h-6 gap-1 rounded-sm px-2 text-ui-xs font-medium text-muted-foreground hover:text-foreground",
+                "h-6 gap-1 rounded-sm px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
                 diffStyle === "unified" && "bg-selected text-foreground",
               )}
             >
@@ -158,7 +158,7 @@ export function GitDiffViewerHeader({
               data-testid="git-diff-style-split"
               aria-label={t("git.diffStyleSplit")}
               className={cn(
-                "h-6 gap-1 rounded-sm px-2 text-ui-xs font-medium text-muted-foreground hover:text-foreground",
+                "h-6 gap-1 rounded-sm px-2 text-xs font-medium text-muted-foreground hover:text-foreground",
                 diffStyle === "split" && "bg-selected text-foreground",
               )}
             >
@@ -190,7 +190,7 @@ export function GitDiffViewerHeader({
               <WrapText />
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              <span className="text-ui-sm">{t("files.toggleWrap")}</span>
+              <span className="text-sm">{t("files.toggleWrap")}</span>
             </TooltipContent>
           </Tooltip>
         )}
@@ -212,7 +212,7 @@ export function GitDiffViewerHeader({
             <span>{stageLabel}</span>
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            <span className="text-ui-sm">{stageTooltip}</span>
+            <span className="text-sm">{stageTooltip}</span>
           </TooltipContent>
         </Tooltip>
 
@@ -233,7 +233,7 @@ export function GitDiffViewerHeader({
               <ExternalLink />
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              <span className="text-ui-sm">{t("files.openExternal")}</span>
+              <span className="text-sm">{t("files.openExternal")}</span>
             </TooltipContent>
           </Tooltip>
         )}
@@ -255,7 +255,7 @@ export function GitDiffViewerHeader({
               <X />
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              <span className="text-ui-sm">{t("git.closeDiff")}</span>
+              <span className="text-sm">{t("git.closeDiff")}</span>
             </TooltipContent>
           </Tooltip>
         )}

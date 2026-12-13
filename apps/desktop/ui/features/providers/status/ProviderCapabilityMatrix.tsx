@@ -35,10 +35,10 @@ export function ProviderCapabilityMatrix({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <h3 className="text-ui-base font-medium text-foreground">
+          <h3 className="text-base font-medium text-foreground">
             {t("provider.capabilityMatrixTitle")}
           </h3>
-          <p className="text-ui-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {awaitingAcpNegotiation
               ? t("provider.capabilityAcpPendingHint")
               : isNegotiated
@@ -50,7 +50,7 @@ export function ProviderCapabilityMatrix({
           <span
             data-testid="capability-matrix-acp-badge"
             className={cn(
-              "inline-flex items-center rounded-full px-2.5 py-0.5 text-ui-xs font-medium",
+              "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
               isNegotiated
                 ? "bg-success-surface text-success-surface-foreground"
                 : "bg-surface text-muted-foreground",
@@ -71,21 +71,21 @@ export function ProviderCapabilityMatrix({
             data-capability-state={item.state}
             className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-panel px-3 py-2"
           >
-            <span className="truncate text-ui-sm text-foreground">
+            <span className="truncate text-sm text-foreground">
               {t(item.labelKey)}
             </span>
             {item.state === "supported" ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-surface px-2 py-0.5 text-ui-xs font-medium text-success-surface-foreground">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground">
                 <Check className="size-3" />
                 <span>{t("provider.capSupported")}</span>
               </span>
             ) : item.state === "negotiated-pending" ? (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-ui-xs text-muted-foreground">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-xs text-muted-foreground">
                 <HelpCircle className="size-3" />
                 <span>{t("provider.capNegotiatedPending")}</span>
               </span>
             ) : (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-ui-xs text-subtle-foreground">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-xs text-subtle-foreground">
                 <Minus className="size-3" />
                 <span>{t("provider.capUnsupported")}</span>
               </span>

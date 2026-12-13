@@ -111,7 +111,7 @@ function AboutUpdateStatusSummary({
   if (summary.kind === "downloading") {
     return (
       <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 text-ui-sm text-info-surface-foreground">
+        <span className="inline-flex items-center gap-1.5 text-sm text-info-surface-foreground">
           <Spinner className="size-3.5" />
           <span className="tabular-nums">
             {summary.progressDetail
@@ -155,7 +155,7 @@ function AboutUpdateStatusSummary({
 
   if (summary.kind === "checking") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-ui-sm text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
         <Spinner className="size-3.5" />
         <span>{t(summary.labelKey)}</span>
       </span>
@@ -165,7 +165,7 @@ function AboutUpdateStatusSummary({
   if (summary.kind === "up_to_date") {
     const checkedAtLabel = formatReleaseDate(summary.checkedAt, i18n.language);
     return (
-      <span className="inline-flex items-center gap-1.5 text-ui-sm text-success-surface-foreground">
+      <span className="inline-flex items-center gap-1.5 text-sm text-success-surface-foreground">
         <CheckCircle2 className="size-3.5 shrink-0 text-success" />
         <span>
           {checkedAtLabel
@@ -178,7 +178,7 @@ function AboutUpdateStatusSummary({
 
   if (summary.kind === "settling") {
     return (
-      <span className="inline-flex items-center gap-1.5 text-ui-sm text-info-surface-foreground">
+      <span className="inline-flex items-center gap-1.5 text-sm text-info-surface-foreground">
         <Spinner className="size-3.5" />
         <span>{t(summary.labelKey)}</span>
       </span>
@@ -188,9 +188,7 @@ function AboutUpdateStatusSummary({
   if (summary.kind === "error") return null;
 
   return (
-    <span className="text-ui-sm text-muted-foreground">
-      {t(summary.labelKey)}
-    </span>
+    <span className="text-sm text-muted-foreground">{t(summary.labelKey)}</span>
   );
 }
 
@@ -293,7 +291,7 @@ function AboutVersionAndUpdateRow({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-ui-base font-medium text-foreground">
+            <span className="text-base font-medium text-foreground">
               {t("settings.versionLabel")}
             </span>
             <VersionCopyButton
@@ -360,10 +358,10 @@ function AboutLinksAndPreferencesRows({
     <>
       <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-ui-base font-medium text-foreground">
+          <span className="text-base font-medium text-foreground">
             {t("settings.releaseNotesLabel")}
           </span>
-          <span className="text-ui-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {t("settings.releaseNotesSummary")}
           </span>
         </div>
@@ -381,10 +379,10 @@ function AboutLinksAndPreferencesRows({
 
       <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-ui-base font-medium text-foreground">
+          <span className="text-base font-medium text-foreground">
             {t("settings.feedbackLabel")}
           </span>
-          <span className="text-ui-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {t("settings.feedbackSummary")}
           </span>
         </div>
@@ -403,10 +401,10 @@ function AboutLinksAndPreferencesRows({
 
       <div className="flex items-center justify-between gap-4 px-5 py-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-ui-base font-medium text-foreground">
+          <span className="text-base font-medium text-foreground">
             {t("settings.autoCheckUpdatesLabel")}
           </span>
-          <span className="text-ui-sm text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {t("settings.autoCheckUpdatesHint")}
           </span>
         </div>
@@ -454,10 +452,10 @@ function AboutComplianceRows({
           className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
         >
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-ui-base font-medium text-foreground">
+            <span className="text-base font-medium text-foreground">
               {t(row.labelKey)}
             </span>
-            <span className="text-ui-sm text-muted-foreground">
+            <span className="text-sm text-muted-foreground">
               {t(row.summaryKey)}
             </span>
           </div>
@@ -495,10 +493,10 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
     <>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
-          <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">
             {t("settings.aboutTitle")}
           </h1>
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("settings.aboutDescription")}
           </p>
         </div>
@@ -542,12 +540,12 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
 
       <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
         <div className="flex flex-col gap-1 px-5 py-4">
-          <span className="text-ui-base font-medium text-foreground">
+          <span className="text-base font-medium text-foreground">
             {t("settings.logDirLabel")}
           </span>
           <span
             title={hostInfo.logDir ?? undefined}
-            className="truncate font-mono text-ui-sm text-muted-foreground"
+            className="truncate font-mono text-sm text-muted-foreground"
           >
             {hostInfo.logDir ?? t("settings.logDirUnavailable")}
           </span>

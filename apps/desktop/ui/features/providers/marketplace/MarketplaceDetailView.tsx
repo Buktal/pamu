@@ -147,12 +147,12 @@ function MarketplaceDetailHeaderCard({
           />
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-ui-xl font-semibold tracking-tight text-foreground">
+              <h1 className="text-xl font-semibold tracking-tight text-foreground">
                 {entry.name}
               </h1>
               <span
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-ui-xs font-medium",
+                  "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
                   badge.toneClass,
                 )}
               >
@@ -160,7 +160,7 @@ function MarketplaceDetailHeaderCard({
                 <span>{t(badge.labelKey)}</span>
               </span>
             </div>
-            <p className="text-ui-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {entry.origin === "builtin"
                 ? t(PROVIDER_DRIVER_CATALOG[entry.driver].subtitleKey)
                 : entry.description}
@@ -281,28 +281,28 @@ function MarketplaceDetailHeaderCard({
 
       <dl className="grid grid-cols-1 gap-3 border-t border-border-subtle pt-4 sm:grid-cols-2">
         <div className="flex flex-col gap-0.5">
-          <dt className="text-ui-xs text-subtle-foreground">
+          <dt className="text-xs text-subtle-foreground">
             {t("marketplace.detailOriginLabel")}
           </dt>
-          <dd className="text-ui-control font-medium text-foreground">
+          <dd className="text-sm font-medium text-foreground">
             {entry.origin === "builtin"
               ? t("marketplace.badgeNative")
               : t("marketplace.badgeExternal")}
           </dd>
         </div>
         <div className="flex flex-col gap-0.5">
-          <dt className="text-ui-xs text-subtle-foreground">
+          <dt className="text-xs text-subtle-foreground">
             {t("marketplace.detailVersionLabel")}
           </dt>
-          <dd className="font-mono text-ui-xs tabular-nums text-foreground">
+          <dd className="font-mono text-xs tabular-nums text-foreground">
             {versionSummary}
           </dd>
         </div>
         <div className="flex flex-col gap-0.5 sm:col-span-2">
-          <dt className="text-ui-xs text-subtle-foreground">
+          <dt className="text-xs text-subtle-foreground">
             {t("marketplace.detailPathLabel")}
           </dt>
-          <dd className="break-all font-mono text-ui-xs text-muted-foreground">
+          <dd className="break-all font-mono text-xs text-muted-foreground">
             {entry.binaryPath ?? t("marketplace.detailNotDetected")}
           </dd>
         </div>
@@ -357,10 +357,10 @@ export function MarketplaceDetailView({
           {t("marketplace.backToStore")}
         </Button>
         <div className="flex flex-col items-center gap-2 rounded-xl border border-border-subtle bg-panel px-6 py-14 text-center">
-          <h2 className="text-ui-base font-semibold text-foreground">
+          <h2 className="text-base font-semibold text-foreground">
             {t("marketplace.detailNotFoundTitle")}
           </h2>
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("marketplace.detailNotFoundDescription")}
           </p>
         </div>
@@ -446,7 +446,7 @@ export function MarketplaceDetailView({
         className="flex flex-col gap-4 rounded-xl border border-border-subtle bg-panel p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-ui-base font-semibold text-foreground">
+          <h2 className="text-base font-semibold text-foreground">
             {t("marketplace.detailInstancesTitle", {
               count: ownedInstances.length,
             })}
@@ -483,7 +483,7 @@ export function MarketplaceDetailView({
         </div>
 
         {ownedInstances.length === 0 ? (
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t("marketplace.detailInstancesEmpty")}
           </p>
         ) : (
@@ -500,7 +500,7 @@ export function MarketplaceDetailView({
                       aria-pressed={isSelected}
                       onClick={() => setSelectedInstanceId(item.instance.id)}
                       className={cn(
-                        "rounded-lg border px-2.5 py-1 text-ui-xs transition-colors",
+                        "rounded-lg border px-2.5 py-1 text-xs transition-colors",
                         isSelected
                           ? "border-border-hover bg-selected font-medium text-foreground"
                           : "border-border-subtle bg-surface text-muted-foreground hover:bg-surface-hover",

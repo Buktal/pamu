@@ -64,7 +64,7 @@ export function GitCreateBranchDialogBody({
   return (
     <>
       <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
-        <AppDialogTitle className="flex items-center gap-2 text-ui-lg font-medium">
+        <AppDialogTitle className="flex items-center gap-2 text-lg font-medium">
           <GitBranch className="size-4 text-muted-foreground" />
           <span>{t("git.createBranchDialogTitle")}</span>
         </AppDialogTitle>
@@ -84,10 +84,7 @@ export function GitCreateBranchDialogBody({
         )}
 
         <FormField>
-          <FormFieldLabel
-            htmlFor="git-create-branch-name"
-            className="text-ui-sm"
-          >
+          <FormFieldLabel htmlFor="git-create-branch-name" className="text-sm">
             {t("git.createBranchNameLabel")}
           </FormFieldLabel>
           <Input
@@ -98,9 +95,9 @@ export function GitCreateBranchDialogBody({
             disabled={mutationPending}
             placeholder={t("git.createBranchNamePlaceholder")}
             onChange={(event) => onBranchNameChange(event.target.value)}
-            className="h-9 rounded-lg border-input-border bg-input font-mono text-ui-control text-foreground placeholder:text-subtle-foreground"
+            className="h-9 rounded-lg border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
           />
-          <FormFieldDescription className="text-ui-xs">
+          <FormFieldDescription className="text-xs">
             {t("git.createBranchNameHelper")}
           </FormFieldDescription>
         </FormField>

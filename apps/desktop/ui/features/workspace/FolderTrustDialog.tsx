@@ -70,16 +70,16 @@ export function FolderTrustDialogBody({
       </DialogHeader>
 
       <div className="flex flex-col gap-2">
-        <span className="text-ui-xs font-medium text-muted-foreground">
+        <span className="text-xs font-medium text-muted-foreground">
           {t("extensions.folderTrust.pathLabel")}
         </span>
         <div
           data-testid="folder-trust-path"
-          className="max-h-24 overflow-auto rounded-md border border-border-subtle bg-surface px-3 py-2 font-mono text-ui-xs break-all text-foreground select-all"
+          className="max-h-24 overflow-auto rounded-md border border-border-subtle bg-surface px-3 py-2 font-mono text-xs break-all text-foreground select-all"
         >
           {folderPath}
         </div>
-        <p className="text-ui-xs leading-relaxed text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           {t("extensions.folderTrust.boundaryNote")}
         </p>
       </div>

@@ -120,10 +120,10 @@ function AttachmentCard({
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-ui-xs font-medium">{item.fileName}</span>
+        <span className="truncate text-xs font-medium">{item.fileName}</span>
         <span
           className={cn(
-            "truncate text-ui-xs",
+            "truncate text-xs",
             isFailed
               ? "text-destructive-surface-foreground"
               : "text-muted-foreground",
@@ -204,7 +204,7 @@ export function AttachmentStrip({
       {scopeError && (
         <div
           data-testid="attachment-limit-error"
-          className="flex items-start justify-between gap-2 rounded-lg border border-destructive bg-destructive-surface px-2.5 py-1.5 text-ui-xs text-destructive-surface-foreground"
+          className="flex items-start justify-between gap-2 rounded-lg border border-destructive bg-destructive-surface px-2.5 py-1.5 text-xs text-destructive-surface-foreground"
         >
           <div className="flex min-w-0 items-center gap-1.5">
             <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
@@ -245,7 +245,7 @@ export function AttachmentStrip({
           <div
             key={warning.kind}
             data-testid={`attachment-provider-warning-${warning.kind}`}
-            className="flex items-start gap-1.5 rounded-lg bg-warning-surface px-2.5 py-1.5 text-ui-xs text-warning-surface-foreground"
+            className="flex items-start gap-1.5 rounded-lg bg-warning-surface px-2.5 py-1.5 text-xs text-warning-surface-foreground"
           >
             <Info className="mt-0.5 size-3.5 shrink-0 text-warning" />
             <span className="min-w-0 break-words">{message}</span>

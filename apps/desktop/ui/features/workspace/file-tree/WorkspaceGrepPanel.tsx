@@ -129,7 +129,7 @@ export function WorkspaceGrepPanel({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("files.grepPlaceholder")}
             aria-label={t("files.grepToggleLabel")}
-            className="h-7 bg-input pr-6 pl-7 text-ui-control"
+            className="h-7 bg-input pr-6 pl-7 text-sm"
           />
           {query && (
             <button
@@ -177,7 +177,7 @@ export function WorkspaceGrepPanel({
       </div>
 
       {response && !loading && (
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5 text-ui-xs text-muted-foreground">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5 text-xs text-muted-foreground">
           <span>
             {t("files.grepSummary", {
               matches: response.matches.length,
@@ -185,7 +185,7 @@ export function WorkspaceGrepPanel({
             })}
           </span>
           {response.truncated && (
-            <span className="rounded-sm bg-warning-surface px-1.5 py-0.5 text-ui-xs text-warning-surface-foreground">
+            <span className="rounded-sm bg-warning-surface px-1.5 py-0.5 text-xs text-warning-surface-foreground">
               {t("files.grepTruncatedBadge")}
             </span>
           )}
@@ -194,18 +194,18 @@ export function WorkspaceGrepPanel({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-8 text-ui-sm text-muted-foreground">
+          <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
             <Spinner className="size-3.5" />
             <span>{t("files.grepSearching")}</span>
           </div>
         ) : error ? (
-          <p className="px-2 py-4 text-ui-xs text-destructive">{error}</p>
+          <p className="px-2 py-4 text-xs text-destructive">{error}</p>
         ) : !query.trim() ? (
-          <p className="px-2 py-6 text-center text-ui-xs text-muted-foreground">
+          <p className="px-2 py-6 text-center text-xs text-muted-foreground">
             {t("files.grepEmptyPrompt")}
           </p>
         ) : groups.length === 0 ? (
-          <p className="px-2 py-6 text-center text-ui-xs text-muted-foreground">
+          <p className="px-2 py-6 text-center text-xs text-muted-foreground">
             {t("files.grepNoMatches")}
           </p>
         ) : (
@@ -219,7 +219,7 @@ export function WorkspaceGrepPanel({
                   type="button"
                   onClick={() => onSelectFile(group.relativePath)}
                   title={group.relativePath}
-                  className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-ui-xs font-medium text-foreground hover:bg-surface-hover"
+                  className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs font-medium text-foreground hover:bg-surface-hover"
                 >
                   <WorkspaceFileIcon
                     kind="file"
@@ -239,7 +239,7 @@ export function WorkspaceGrepPanel({
                     <button
                       type="button"
                       onClick={() => onSelectFile(group.relativePath)}
-                      className="flex min-w-0 flex-1 items-baseline gap-2 text-left font-mono text-ui-xs"
+                      className="flex min-w-0 flex-1 items-baseline gap-2 text-left font-mono text-xs"
                     >
                       <span className="w-8 shrink-0 text-right tabular-nums text-subtle-foreground">
                         {match.lineNumber}

@@ -185,7 +185,7 @@ function AssociatedThreadsAction({
                 {item.title ?? t("worktreeManage.untitledThread")}
               </span>
               {item.archived && (
-                <span className="shrink-0 text-ui-xs text-subtle-foreground">
+                <span className="shrink-0 text-xs text-subtle-foreground">
                   {t("worktreeManage.archivedTag")}
                 </span>
               )}
@@ -218,14 +218,14 @@ function WorktreeRowMetadata({
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="min-w-0 break-all text-ui-base font-medium text-foreground">
+        <span className="min-w-0 break-all text-base font-medium text-foreground">
           {formatManagedWorktreeLabel(worktree)}
         </span>
         <WorktreeStatusBadges worktree={worktree} />
       </div>
 
       {branchLabel && (
-        <div className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted-foreground">
+        <div className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
           <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
           <span className="min-w-0 truncate font-mono">{branchLabel}</span>
         </div>
@@ -233,13 +233,13 @@ function WorktreeRowMetadata({
 
       <span
         title={displayPath}
-        className="block truncate font-mono text-ui-xs text-subtle-foreground"
+        className="block truncate font-mono text-xs text-subtle-foreground"
       >
         {displayPath}
       </span>
 
       {dirty?.isDirty && (
-        <span className="text-ui-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {t("worktreeManage.dirtyBreakdown", {
             staged: dirty.stagedCount,
             unstaged: dirty.unstagedCount,
@@ -251,7 +251,7 @@ function WorktreeRowMetadata({
       {worktree.threads.length === 0 && (
         <span
           data-testid="managed-worktree-no-threads"
-          className="text-ui-xs text-subtle-foreground"
+          className="text-xs text-subtle-foreground"
         >
           {t("worktreeManage.noThreads")}
         </span>
@@ -261,7 +261,7 @@ function WorktreeRowMetadata({
         <div
           role="alert"
           data-testid="managed-worktree-row-error"
-          className="mt-1 flex flex-col gap-0.5 text-ui-xs text-destructive"
+          className="mt-1 flex flex-col gap-0.5 text-xs text-destructive"
         >
           <span>{error.message}</span>
           {error.blockers.length > 0 && (
@@ -319,7 +319,7 @@ function WorktreeRowIconButton({
         {icon}
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        <span className="text-ui-xs">{label}</span>
+        <span className="text-xs">{label}</span>
       </TooltipContent>
     </Tooltip>
   );
@@ -378,7 +378,7 @@ function WorktreeRowActions({
             <span>{t("worktreeManage.newThreadInWorktree")}</span>
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            <span className="text-ui-xs">
+            <span className="text-xs">
               {t("worktreeManage.newThreadInWorktreeTooltip")}
             </span>
           </TooltipContent>

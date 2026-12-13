@@ -125,7 +125,7 @@ function ExclusiveWorktreeBadges({
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {exclusiveWorktree.branch && (
-        <span className="inline-flex min-w-0 items-center gap-1 font-mono text-ui-xs text-muted-foreground">
+        <span className="inline-flex min-w-0 items-center gap-1 font-mono text-xs text-muted-foreground">
           <GitBranch className="size-3 shrink-0" />
           <span className="truncate">{exclusiveWorktree.branch}</span>
         </span>
@@ -178,7 +178,7 @@ function ExclusiveWorktreeNotices({
               ? "delete-thread-worktree-force-warning"
               : "delete-thread-worktree-dirty-warning"
           }
-          className="flex flex-col gap-1 rounded-lg border border-warning bg-background px-2.5 py-2 text-ui-xs text-foreground"
+          className="flex flex-col gap-1 rounded-lg border border-warning bg-background px-2.5 py-2 text-xs text-foreground"
         >
           {dirty?.isDirty && (
             <p>
@@ -203,7 +203,7 @@ function ExclusiveWorktreeNotices({
       {state.hasBlockers && (
         <div
           data-testid="delete-thread-worktree-blockers"
-          className="flex flex-col gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-2 text-ui-xs text-muted-foreground"
+          className="flex flex-col gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 py-2 text-xs text-muted-foreground"
         >
           <p className="font-medium text-foreground">
             {t("deleteThreadDialog.worktreeBlockedHeading")}
@@ -222,7 +222,7 @@ function ExclusiveWorktreeNotices({
       {!exclusiveWorktree.existsOnDisk && (
         <p
           data-testid="delete-thread-worktree-missing"
-          className="text-ui-xs text-muted-foreground"
+          className="text-xs text-muted-foreground"
         >
           {t("deleteThreadDialog.worktreeMissingNote")}
         </p>
@@ -271,7 +271,7 @@ function ExclusiveWorktreeDeleteSection({
           <label
             htmlFor={checkboxId}
             className={cn(
-              "text-ui-control font-medium",
+              "text-sm font-medium",
               state.disabled
                 ? "cursor-not-allowed opacity-70"
                 : "cursor-pointer",
@@ -285,11 +285,11 @@ function ExclusiveWorktreeDeleteSection({
           />
           <p
             title={exclusiveWorktree.worktreePath}
-            className="truncate font-mono text-ui-xs text-muted-foreground"
+            className="truncate font-mono text-xs text-muted-foreground"
           >
             {exclusiveWorktree.worktreePath}
           </p>
-          <p className="text-ui-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {t("deleteThreadDialog.worktreePreservesBranch")}
           </p>
         </div>
@@ -331,7 +331,7 @@ export function ThreadDeleteDialogBody({
     <div className="flex flex-col gap-3 py-1">
       <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-card px-3 py-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="min-w-0 truncate text-ui-control font-medium text-card-foreground">
+          <span className="min-w-0 truncate text-sm font-medium text-card-foreground">
             {sessionTitle}
           </span>
           <StatusBadge tone="neutral" className="shrink-0 font-normal">
@@ -340,14 +340,14 @@ export function ThreadDeleteDialogBody({
         </div>
 
         {loadingPreview ? (
-          <div className="flex items-center gap-2 text-ui-sm text-muted-foreground">
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner className="size-3.5" />
             <span>{t("deleteThreadDialog.loading")}</span>
           </div>
         ) : previewError ? (
-          <p className="text-ui-sm text-destructive">{previewError}</p>
+          <p className="text-sm text-destructive">{previewError}</p>
         ) : preview ? (
-          <p className="text-ui-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {preview.localTurnCount > 0
               ? t("deleteThreadDialog.localTurnsCount", {
                   count: preview.localTurnCount,
@@ -366,7 +366,7 @@ export function ThreadDeleteDialogBody({
           className="rounded-xl"
         >
           {preview.pendingInteractionCount > 0 && (
-            <span className="text-ui-sm">
+            <span className="text-sm">
               {t("deleteThreadDialog.pendingInteractionsDescription", {
                 count: preview.pendingInteractionCount,
               })}

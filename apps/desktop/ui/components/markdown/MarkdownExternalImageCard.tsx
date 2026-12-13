@@ -45,7 +45,7 @@ export function MarkdownExternalImageCard({
     return (
       <span
         data-markdown-blocked-image=""
-        className="my-1 inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-ui-xs text-muted-foreground"
+        className="my-1 inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 py-1 text-xs text-muted-foreground"
       >
         <ImageOff className="size-3.5 shrink-0" />
         <span>{alt?.trim() || t("markdown.blockedImageLabel")}</span>
@@ -70,10 +70,10 @@ export function MarkdownExternalImageCard({
           <ImageIcon className="size-4" />
         </span>
         <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="truncate text-ui-control font-medium text-foreground">
+          <span className="truncate text-sm font-medium text-foreground">
             {label}
           </span>
-          <span className="truncate text-ui-xs text-muted-foreground">
+          <span className="truncate text-xs text-muted-foreground">
             {t("markdown.externalImageHint", { host: classified.hostLabel })}
           </span>
         </span>
@@ -91,7 +91,7 @@ export function MarkdownExternalImageCard({
           variant="outline"
           size="xs"
           onClick={() => void openExternalUrl(classified.url)}
-          className="gap-1 border-border bg-card text-ui-xs text-foreground hover:bg-surface-hover"
+          className="gap-1 border-border bg-card text-xs text-foreground hover:bg-surface-hover"
         >
           <ExternalLink className="size-3" />
           <span>{t("markdown.openExternalImage")}</span>

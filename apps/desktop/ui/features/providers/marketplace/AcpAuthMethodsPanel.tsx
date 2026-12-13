@@ -273,15 +273,15 @@ function AcpAuthMethodCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-ui-control font-medium text-foreground">
+            <span className="text-sm font-medium text-foreground">
               {method.name}
             </span>
-            <span className="rounded-md bg-surface px-1.5 py-0.5 text-ui-xs text-muted-foreground">
+            <span className="rounded-md bg-surface px-1.5 py-0.5 text-xs text-muted-foreground">
               {tagLabel}
             </span>
           </div>
           {method.description && (
-            <p className="text-ui-xs text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {method.description}
             </p>
           )}
@@ -335,7 +335,7 @@ function AcpAuthMethodCard({
           {terminalState && (
             <div
               data-testid={`acp-auth-terminal-state-${method.id}`}
-              className="flex flex-col gap-2 rounded-md border border-border-subtle bg-surface p-2.5 text-ui-xs text-muted-foreground"
+              className="flex flex-col gap-2 rounded-md border border-border-subtle bg-surface p-2.5 text-xs text-muted-foreground"
             >
               <span>
                 {terminalState.launched
@@ -345,7 +345,7 @@ function AcpAuthMethodCard({
                   : t("marketplace.acpAuthTerminalCopyFallback")}
               </span>
               <div className="flex items-center justify-between gap-2">
-                <code className="truncate font-mono text-ui-xs text-foreground">
+                <code className="truncate font-mono text-xs text-foreground">
                   {terminalState.command.displayCommand}
                 </code>
                 <Button
@@ -389,7 +389,7 @@ function AcpAuthMethodCard({
         <div className="flex flex-col gap-2">
           <label
             htmlFor={`acp-env-${instance.id}-${method.id}`}
-            className="inline-flex items-center gap-1.5 font-mono text-ui-xs text-subtle-foreground"
+            className="inline-flex items-center gap-1.5 font-mono text-xs text-subtle-foreground"
           >
             <KeyRound className="size-3.5 shrink-0" />
             <span>{envVarName}</span>
@@ -409,7 +409,7 @@ function AcpAuthMethodCard({
               placeholder={t("marketplace.acpAuthEnvVarPlaceholder", {
                 envVar: envVarName,
               })}
-              className="h-8 min-w-52 flex-1 border-input-border bg-input font-mono text-ui-xs text-foreground"
+              className="h-8 min-w-52 flex-1 border-input-border bg-input font-mono text-xs text-foreground"
             />
             <Button
               type="button"
@@ -467,7 +467,7 @@ export function AcpAuthMethodsPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ShieldCheck className="size-4 shrink-0 text-muted-foreground" />
-          <h3 className="text-ui-base font-semibold text-foreground">
+          <h3 className="text-base font-semibold text-foreground">
             {t("marketplace.acpAuthTitle")}
           </h3>
         </div>
@@ -477,7 +477,7 @@ export function AcpAuthMethodsPanel({
           <span
             data-testid="acp-auth-cli-badge"
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-ui-xs font-medium",
+              "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
               readiness.cliAvailable
                 ? "bg-success-surface text-success-surface-foreground"
                 : "bg-destructive-surface text-destructive-surface-foreground",
@@ -499,7 +499,7 @@ export function AcpAuthMethodsPanel({
           <span
             data-testid="acp-auth-status-badge"
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-ui-xs font-medium",
+              "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium",
               authStatus === "authenticated"
                 ? "bg-success-surface text-success-surface-foreground"
                 : "bg-warning-surface text-warning-surface-foreground",
@@ -522,7 +522,7 @@ export function AcpAuthMethodsPanel({
         </div>
       </div>
 
-      <p className="text-ui-xs text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         {authStatus === "authenticated"
           ? t("marketplace.acpAuthSummaryReady")
           : t("marketplace.acpAuthSummaryUnauthenticated")}
@@ -546,7 +546,7 @@ export function AcpAuthMethodsPanel({
       ) : (
         readiness.cliAvailable &&
         authStatus !== "authenticated" && (
-          <p className="text-ui-xs text-subtle-foreground">
+          <p className="text-xs text-subtle-foreground">
             {t("marketplace.acpAuthNoMethodsHint")}
           </p>
         )

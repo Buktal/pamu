@@ -68,18 +68,18 @@ export function ProviderApiCredentialsPanel({
       className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-surface p-3"
     >
       <div className="flex flex-col gap-0.5">
-        <div className="flex items-center gap-1.5 text-ui-control font-medium text-foreground">
+        <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
           <KeyRound className="size-3.5 text-muted-foreground" />
           <span>{t("provider.apiCredentialsTitle")}</span>
         </div>
-        <p className="text-ui-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           {t("provider.apiCredentialsDescription")}
         </p>
       </div>
 
       {binding.presets.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          <span className="text-ui-xs font-medium text-muted-foreground">
+          <span className="text-xs font-medium text-muted-foreground">
             {t("provider.apiPresetsLabel")}
           </span>
           <div className="flex flex-wrap gap-1.5">
@@ -140,9 +140,9 @@ export function ProviderApiCredentialsPanel({
             )
           }
           placeholder={binding.baseUrlPlaceholder}
-          className="h-8 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+          className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
         />
-        <FormFieldDescription className="text-ui-xs">
+        <FormFieldDescription className="text-xs">
           {t("provider.baseUrlFieldHint")}
         </FormFieldDescription>
       </FormField>

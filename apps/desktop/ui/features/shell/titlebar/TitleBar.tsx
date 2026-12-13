@@ -93,7 +93,7 @@ function SidebarToggleButton({
         <PanelLeft />
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        <span className="text-ui-sm">
+        <span className="text-sm">
           {t("titlebar.toggleSidebar")} ({shortcutLabel})
         </span>
       </TooltipContent>
@@ -168,7 +168,7 @@ export function TitleBar({
                 <PlusCircle />
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <span className="text-ui-sm">{t("sidebar.newTask")}</span>
+                <span className="text-sm">{t("sidebar.newTask")}</span>
               </TooltipContent>
             </Tooltip>
           </div>
@@ -181,19 +181,19 @@ export function TitleBar({
             ) : (
               <FolderOpen className="size-3.5 shrink-0 text-subtle-foreground" />
             )}
-            <h1 className="truncate text-ui-control font-medium text-foreground">
+            <h1 className="truncate text-sm font-medium text-foreground">
               {threadChrome.title}
             </h1>
             {threadChrome.isArchived && (
               <Badge
                 variant="secondary"
-                className="h-5 shrink-0 rounded-md px-1.5 text-ui-xs font-normal text-muted-foreground"
+                className="h-5 shrink-0 rounded-md px-1.5 text-xs font-normal text-muted-foreground"
               >
                 {t("archive.archivedBadge")}
               </Badge>
             )}
             {threadChrome.isRecovering && (
-              <span className="inline-flex shrink-0 items-center gap-1 text-ui-xs text-info-surface-foreground">
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs text-info-surface-foreground">
                 <Spinner className="size-3" />
                 <span>{t("thread.recoveringStream")}</span>
               </span>
@@ -243,7 +243,7 @@ export function TitleBar({
                 <Search />
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                <span className="text-ui-sm">{t("thread.searchToggle")}</span>
+                <span className="text-sm">{t("thread.searchToggle")}</span>
               </TooltipContent>
             </Tooltip>
 
@@ -285,7 +285,7 @@ export function TitleBar({
               <SquareTerminal />
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              <span className="text-ui-sm">
+              <span className="text-sm">
                 {t("titlebar.toggleTerminal")} ({terminalShortcutLabel})
               </span>
             </TooltipContent>
@@ -314,7 +314,7 @@ export function TitleBar({
               <PanelRight />
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              <span className="text-ui-sm">
+              <span className="text-sm">
                 {t("titlebar.toggleSidePane")} ({sidePaneShortcutLabel})
               </span>
             </TooltipContent>

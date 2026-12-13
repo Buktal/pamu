@@ -164,7 +164,7 @@ export function ProviderAuthSection({
       className="flex flex-col gap-3.5 rounded-xl border border-border-subtle bg-card p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="inline-flex items-center gap-2 text-ui-base font-medium text-foreground">
+        <span className="inline-flex items-center gap-2 text-base font-medium text-foreground">
           <KeyRound className="size-4 text-muted-foreground" />
           <span>{t("provider.authCardTitle")}</span>
         </span>
@@ -174,13 +174,13 @@ export function ProviderAuthSection({
         </StatusBadge>
       </div>
 
-      <p className="text-ui-xs text-muted-foreground">{summary.detail}</p>
+      <p className="text-xs text-muted-foreground">{summary.detail}</p>
 
       {isAntigravity ? (
         <div className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-panel p-3">
           {/* 4-method selector */}
           <FormField>
-            <FormFieldLabel className="text-ui-xs text-muted-foreground">
+            <FormFieldLabel className="text-xs text-muted-foreground">
               {t("provider.agyAuthMethodLabel")}
             </FormFieldLabel>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -194,7 +194,7 @@ export function ProviderAuthSection({
                     aria-pressed={selected}
                     onClick={() => onAuthMethodChange(option.id)}
                     className={cn(
-                      "flex items-center justify-between rounded-lg border px-3 py-2 text-left text-ui-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "flex items-center justify-between rounded-lg border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       selected
                         ? "border-border-hover bg-selected font-medium text-foreground"
                         : "border-border-subtle bg-card text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -214,7 +214,7 @@ export function ProviderAuthSection({
               <FormField>
                 <FormFieldLabel
                   htmlFor="agy-gcp-project"
-                  className="text-ui-xs text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                 >
                   {t("provider.agyGcpProjectLabel")}
                 </FormFieldLabel>
@@ -225,13 +225,13 @@ export function ProviderAuthSection({
                   value={gcpProject}
                   onChange={(e) => onGcpProjectChange(e.target.value)}
                   placeholder={t("provider.agyGcpProjectPlaceholder")}
-                  className="h-8 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+                  className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
                 />
               </FormField>
               <FormField>
                 <FormFieldLabel
                   htmlFor="agy-gcp-location"
-                  className="text-ui-xs text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                 >
                   {t("provider.agyGcpLocationLabel")}
                 </FormFieldLabel>
@@ -242,7 +242,7 @@ export function ProviderAuthSection({
                   value={gcpLocation}
                   onChange={(e) => onGcpLocationChange(e.target.value)}
                   placeholder={t("provider.agyGcpLocationPlaceholder")}
-                  className="h-8 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+                  className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
                 />
               </FormField>
             </div>
@@ -344,7 +344,7 @@ export function ProviderAuthSection({
               className="flex-col items-stretch"
             >
               <div className="mt-1 flex items-center gap-1.5 rounded-md border border-border-subtle bg-card px-2 py-1 text-foreground">
-                <code className="min-w-0 flex-1 truncate font-mono text-ui-xs">
+                <code className="min-w-0 flex-1 truncate font-mono text-xs">
                   {agyAuthUrl}
                 </code>
                 <Button
@@ -370,7 +370,7 @@ export function ProviderAuthSection({
           )}
 
           {agyHint && (
-            <p className="text-ui-xs text-muted-foreground">{agyHint}</p>
+            <p className="text-xs text-muted-foreground">{agyHint}</p>
           )}
           {agyPhase === "completed" && (
             <StatusAlert
@@ -401,7 +401,7 @@ export function ProviderAuthSection({
         active.meta.loginCommand && (
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2 rounded-lg border border-border-subtle bg-panel px-3 py-2">
-              <code className="min-w-0 flex-1 truncate font-mono text-ui-xs text-foreground">
+              <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">
                 {active.meta.loginCommand.command}
               </code>
               <Button
@@ -423,7 +423,7 @@ export function ProviderAuthSection({
                 {copiedCmd ? <Check className="text-success" /> : <Copy />}
               </Button>
             </div>
-            <p className="text-ui-xs text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {t(active.meta.loginHintKey)}
             </p>
           </div>

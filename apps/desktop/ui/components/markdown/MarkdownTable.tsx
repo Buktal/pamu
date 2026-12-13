@@ -99,7 +99,7 @@ export function MarkdownTable({
           <table
             ref={tableRef}
             className={cn(
-              "w-max min-w-full border-separate border-spacing-0 text-ui-control",
+              "w-max min-w-full border-separate border-spacing-0 text-sm",
               className,
             )}
             {...props}
@@ -173,7 +173,7 @@ export function MarkdownTableHeaderCell({
   return (
     <th
       className={cn(
-        "min-w-20 max-w-md border-b border-border px-3 py-2 text-left text-ui-sm font-medium whitespace-normal break-words text-muted-foreground",
+        "min-w-20 max-w-md border-b border-border px-3 py-2 text-left text-sm font-medium whitespace-normal break-words text-muted-foreground",
         className,
       )}
       {...props}
@@ -190,7 +190,7 @@ export function MarkdownTableDataCell({
   return (
     <td
       className={cn(
-        "min-w-20 max-w-md border-b border-border-subtle px-3 py-2 align-top text-ui-control whitespace-normal break-words text-foreground",
+        "min-w-20 max-w-md border-b border-border-subtle px-3 py-2 align-top text-sm whitespace-normal break-words text-foreground",
         className,
       )}
       {...props}

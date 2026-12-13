@@ -188,7 +188,7 @@ export function ContextUsagePopoverBody({
       className="flex w-64 flex-col gap-2.5 p-3"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-ui-xs font-medium text-foreground">
+        <span className="text-xs font-medium text-foreground">
           {t("composer.contextUsageTitle")}
         </span>
         {pending && (
@@ -205,7 +205,7 @@ export function ContextUsagePopoverBody({
       <div className="flex flex-col gap-1.5">
         <span
           data-testid="context-usage-summary"
-          className="font-mono text-ui-xs text-muted-foreground tabular-nums"
+          className="font-mono text-xs text-muted-foreground tabular-nums"
         >
           {maxLabel !== null && model.percent !== null
             ? t("composer.contextUsageTokensRatio", {
@@ -227,7 +227,7 @@ export function ContextUsagePopoverBody({
           </div>
         )}
         {pending && (
-          <p className="text-ui-xs leading-snug text-subtle-foreground">
+          <p className="text-xs leading-snug text-subtle-foreground">
             {t("composer.contextUsagePendingHint")}
           </p>
         )}
@@ -254,14 +254,14 @@ export function ContextUsagePopoverBody({
                 </span>
               </Button>
               {!canCompactHistory && (
-                <p className="text-ui-xs leading-snug text-subtle-foreground">
+                <p className="text-xs leading-snug text-subtle-foreground">
                   {t("composer.contextCompactEmptyHint")}
                 </p>
               )}
             </>
           ) : (
             <div className="flex flex-col gap-1.5">
-              <p className="text-ui-xs leading-snug text-muted-foreground">
+              <p className="text-xs leading-snug text-muted-foreground">
                 {compactionState === "queued"
                   ? t("composer.contextCompactQueuedHint")
                   : t("composer.contextCompactRunningHint")}

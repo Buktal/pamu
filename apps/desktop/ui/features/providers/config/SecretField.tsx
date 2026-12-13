@@ -171,7 +171,7 @@ export function SecretField({
     >
       <span
         data-testid={maskedBadgeTestId}
-        className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-ui-xs text-muted-foreground"
+        className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-xs text-muted-foreground"
       >
         <Lock className="size-3 shrink-0" />
         <span className="truncate">{t("provider.secretSavedMasked")}</span>
@@ -239,7 +239,7 @@ export function SecretField({
             onChange(updateSecretInputValue(draft, event.target.value))
           }
           placeholder={resolvedPlaceholder}
-          className="font-mono text-ui-sm"
+          className="font-mono text-sm"
         />
         <InputGroupAddon align="inline-end">
           <InputGroupButton
@@ -294,9 +294,7 @@ export function SecretField({
       ) : null}
       {control}
       {hint ? (
-        <FormFieldDescription className="text-ui-xs">
-          {hint}
-        </FormFieldDescription>
+        <FormFieldDescription className="text-xs">{hint}</FormFieldDescription>
       ) : null}
     </FormField>
   );

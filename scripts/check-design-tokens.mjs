@@ -2,7 +2,7 @@
  * Enforces DESIGN.md static rules across hand-written desktop UI code.
  * Uses TypeScript's AST parser to strip TS/JSX comments before scanning so comment examples
  * never trigger false positives, while catching duplicate CSS token declarations, raw colors,
- * ad-hoc opacity tokens, and built-in text-* sizes.
+ * raw palette/white/black classes, and out-of-scale or retired `text-*` utilities.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -10,20 +10,17 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-const BUILTIN_TEXT_SIZE =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*text-(?:xs|sm|base|lg|xl|[2-9]xl|\[[^\]]+\])(?=[\s"'`]|$)/g;
+const DISALLOWED_TEXT_SIZE =
+  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*text-(?:[2-9]xl|\[[^\]]+\]|ui-[a-z-]+)(?=[\s"'`]|$)/g;
 const RAW_PALETTE_CLASS =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*(?:bg|text|border|ring)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+(?:\/\d+)?(?=[\s"'`]|$)/g;
-const ADHOC_OPACITY_CLASS =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*(?:bg|text|border|ring)-(?:white|black|[a-z-]+)\/\d+(?=[\s"'`]|$)/g;
+  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*(?:bg|text|border|ring)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+|white|black)(?:\/\d+)?(?=[\s"'`]|$)/g;
 const RAW_COLOR_LITERAL =
   /#[0-9a-fA-F]{3,8}\b|\b(?:oklch|rgb|rgba|hsl|hsla)\(/g;
 const CSS_TOKEN_DECL = /^\s*(--[a-z0-9-]+)\s*:/gm;
 
 const SCRIPT_RULES = [
-  ["text-ui-only", BUILTIN_TEXT_SIZE],
+  ["text-scale-only", DISALLOWED_TEXT_SIZE],
   ["semantic-token-only", RAW_PALETTE_CLASS],
-  ["no-adhoc-opacity", ADHOC_OPACITY_CLASS],
   ["no-raw-color", RAW_COLOR_LITERAL],
 ];
 

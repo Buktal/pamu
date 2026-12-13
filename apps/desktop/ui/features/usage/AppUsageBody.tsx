@@ -71,13 +71,13 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
         className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4"
         title={tokenBreakdownTitle}
       >
-        <span className="text-ui-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {t("usage.cardTotalTokens")}
         </span>
-        <span className="font-mono text-ui-xl font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
           {formatCompactTokens(summary.tokens.totalTokens)}
         </span>
-        <span className="truncate text-ui-xs text-subtle-foreground">
+        <span className="truncate text-xs text-subtle-foreground">
           {t("usage.bucketInput")}{" "}
           {formatCompactTokens(summary.tokens.inputTokens)} ·{" "}
           {t("usage.bucketOutput")}{" "}
@@ -87,18 +87,18 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
 
       <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-ui-xs text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {t("usage.cardTotalCost")}
           </span>
           <CostConfidenceBadge confidence={summary.cost.confidence} />
         </div>
         <span
           data-testid="usage-summary-cost-value"
-          className="font-mono text-ui-xl font-semibold tabular-nums text-foreground"
+          className="font-mono text-xl font-semibold tabular-nums text-foreground"
         >
           {totalCostText}
         </span>
-        <span className="truncate text-ui-xs text-subtle-foreground">
+        <span className="truncate text-xs text-subtle-foreground">
           {summary.cost.confidence === "unknown"
             ? t("usage.cardUnknownCostHint")
             : summary.cost.cacheSavingsNanodollars > 0
@@ -116,25 +116,25 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
       </div>
 
       <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4">
-        <span className="text-ui-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {t("usage.cardActiveDaysTurns")}
         </span>
-        <span className="font-mono text-ui-xl font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
           {summary.totalTurns.toLocaleString()}
         </span>
-        <span className="text-ui-xs text-subtle-foreground">
+        <span className="text-xs text-subtle-foreground">
           {t("usage.cardActiveDaysCount", { days: summary.activeDays })}
         </span>
       </div>
 
       <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4">
-        <span className="text-ui-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {t("usage.cardCacheHitRate")}
         </span>
-        <span className="font-mono text-ui-xl font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
           {formatPercent(summary.cacheHitRate)}
         </span>
-        <span className="truncate text-ui-xs text-subtle-foreground">
+        <span className="truncate text-xs text-subtle-foreground">
           {summary.tokens.cacheReadTokens > 0
             ? `${t("usage.bucketCacheRead")} ${formatCompactTokens(summary.tokens.cacheReadTokens)}`
             : t("usage.cardNoCacheHits")}
@@ -142,13 +142,13 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
       </div>
 
       <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4">
-        <span className="text-ui-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {t("usage.cardActiveModelsProviders")}
         </span>
-        <span className="font-mono text-ui-xl font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
           {summary.activeModels}
         </span>
-        <span className="truncate text-ui-xs text-subtle-foreground">
+        <span className="truncate text-xs text-subtle-foreground">
           {t("usage.cardProvidersModelsSub", {
             providers: summary.activeProviders,
             models: summary.activeModels,
@@ -174,7 +174,7 @@ function UsageTrendCard({
   return (
     <section className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-ui-base font-medium text-foreground">
+        <h2 className="text-base font-medium text-foreground">
           {t("usage.trendTitle")}
         </h2>
         <div
@@ -192,7 +192,7 @@ function UsageTrendCard({
                 aria-selected={active}
                 onClick={() => onDateRangeChange(opt.value)}
                 className={cn(
-                  "rounded-md px-2.5 py-1 text-ui-xs font-medium transition-colors",
+                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
                   active
                     ? "bg-panel text-foreground shadow-xs"
                     : "text-muted-foreground hover:text-foreground",
@@ -243,7 +243,7 @@ export function AppUsageBody({
       />
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel px-4 py-3">
-        <span className="text-ui-xs text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {t("usage.storageStatsFooter", {
             raw: snapshot.rawRecordCount.toLocaleString(),
             rollups: snapshot.rollupRowCount.toLocaleString(),

@@ -143,12 +143,12 @@ export function AcpCommandArgsEditor({
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <FormFieldLabel
-            className={framed ? undefined : "text-ui-xs text-muted-foreground"}
+            className={framed ? undefined : "text-xs text-muted-foreground"}
           >
             {t("provider.acpArgsLabel")}
           </FormFieldLabel>
           {showHint && (
-            <FormFieldDescription className="text-ui-xs">
+            <FormFieldDescription className="text-xs">
               {t("provider.acpArgsHint")}
             </FormFieldDescription>
           )}
@@ -168,7 +168,7 @@ export function AcpCommandArgsEditor({
 
       {args.length === 0 ? (
         showEmptyHint ? (
-          <p className="text-ui-xs text-subtle-foreground">
+          <p className="text-xs text-subtle-foreground">
             {t("provider.acpArgsEmpty")}
           </p>
         ) : null
@@ -188,7 +188,7 @@ export function AcpCommandArgsEditor({
                   onChange={(event) =>
                     onChange(updateLiteralArg(args, index, event.target.value))
                   }
-                  className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+                  className="h-8 min-w-0 flex-1 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
                 />
                 {allowReorder && (
                   <>

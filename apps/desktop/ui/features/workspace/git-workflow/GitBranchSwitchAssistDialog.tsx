@@ -92,7 +92,7 @@ function SwitchAssistBlockedStep({
   return (
     <>
       <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
-        <AppDialogTitle className="text-ui-lg font-medium">
+        <AppDialogTitle className="text-lg font-medium">
           {t("git.switchAssistBlockedTitle")}
         </AppDialogTitle>
         <AppDialogDescription>
@@ -123,10 +123,10 @@ function SwitchAssistBlockedStep({
 
         <div className="overflow-hidden rounded-xl border border-border-subtle bg-panel">
           <div className="flex items-center justify-between border-b border-border-subtle px-3.5 py-2">
-            <span className="text-ui-sm font-medium text-foreground">
+            <span className="text-sm font-medium text-foreground">
               {t("git.switchAssistAffectedFilesLabel")}
             </span>
-            <span className="font-mono text-ui-xs tabular-nums text-muted-foreground">
+            <span className="font-mono text-xs tabular-nums text-muted-foreground">
               {t("git.fileCountLabel", {
                 count: context.affectedFiles.length,
               })}
@@ -150,17 +150,17 @@ function SwitchAssistBlockedStep({
                       className="size-4 shrink-0"
                     />
                     <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                      <span className="truncate text-ui-control font-medium text-foreground">
+                      <span className="truncate text-sm font-medium text-foreground">
                         {fileName}
                       </span>
                       {parentDir && (
-                        <span className="min-w-0 truncate text-ui-xs text-muted-foreground">
+                        <span className="min-w-0 truncate text-xs text-muted-foreground">
                           {parentDir}
                         </span>
                       )}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5 font-mono text-ui-xs tabular-nums">
+                  <div className="flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums">
                     {file.isBinary ? (
                       <span className="text-subtle-foreground">
                         {t("git.binaryShort")}
@@ -290,7 +290,7 @@ function SwitchAssistCommitStep({
   return (
     <>
       <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
-        <AppDialogTitle className="text-ui-lg font-medium">
+        <AppDialogTitle className="text-lg font-medium">
           {t("git.switchAssistCommitTitle")}
         </AppDialogTitle>
         <AppDialogDescription>
@@ -302,11 +302,11 @@ function SwitchAssistCommitStep({
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4 px-6 pb-6">
         <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-ui-sm">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
             <span className="text-muted-foreground">
               {t("git.switchAssistRouteLabel")}
             </span>
-            <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui-sm text-foreground">
+            <div className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-foreground">
               <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="max-w-32 truncate">{currentBranchDisplay}</span>
               <ArrowRight className="size-3.5 shrink-0 text-subtle-foreground" />
@@ -315,11 +315,11 @@ function SwitchAssistCommitStep({
               </span>
             </div>
           </div>
-          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-ui-sm">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-sm">
             <span className="text-muted-foreground">
               {t("git.commitScopeSummaryLabel")}
             </span>
-            <div className="flex items-center gap-2 font-mono text-ui-xs tabular-nums">
+            <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
               <span className="text-muted-foreground">
                 {t("git.fileCountLabel", { count: displayFileCount })}
               </span>
@@ -339,7 +339,7 @@ function SwitchAssistCommitStep({
         />
 
         {commitGuard.blockReason === "no_changes" && (
-          <p className="m-0 text-ui-xs text-muted-foreground">
+          <p className="m-0 text-xs text-muted-foreground">
             {t("git.commitNoChangesInScope")}
           </p>
         )}
@@ -347,7 +347,7 @@ function SwitchAssistCommitStep({
         <FormField>
           <FormFieldLabel
             htmlFor="git-switch-assist-commit-message"
-            className="text-ui-sm"
+            className="text-sm"
           >
             {t("git.commitMessageLabel")}
           </FormFieldLabel>
@@ -360,9 +360,9 @@ function SwitchAssistCommitStep({
             placeholder={t("git.commitMessagePlaceholder")}
             onKeyDown={handleTextareaKeyDown}
             onChange={(event) => onCommitMessageChange(event.target.value)}
-            className="field-sizing-fixed min-h-28 rounded-lg border-input-border bg-input text-ui-control text-foreground placeholder:text-subtle-foreground"
+            className="field-sizing-fixed min-h-28 rounded-lg border-input-border bg-input text-sm text-foreground placeholder:text-subtle-foreground"
           />
-          <FormFieldDescription className="text-ui-xs">
+          <FormFieldDescription className="text-xs">
             {t("git.switchAssistCommitHelper", { shortcut: shortcutHint })}
           </FormFieldDescription>
         </FormField>
@@ -438,7 +438,7 @@ function SwitchAssistRetryStep({
   return (
     <>
       <DialogHeader className="gap-1.5 px-6 pt-5 pb-4">
-        <AppDialogTitle className="text-ui-lg font-medium">
+        <AppDialogTitle className="text-lg font-medium">
           {t("git.switchAssistRetryTitle")}
         </AppDialogTitle>
         <AppDialogDescription>
@@ -458,11 +458,11 @@ function SwitchAssistRetryStep({
           className="rounded-xl py-2.5"
         />
 
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5 text-ui-sm">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5 text-sm">
           <span className="text-muted-foreground">
             {t("git.switchAssistRouteLabel")}
           </span>
-          <div className="flex min-w-0 items-center gap-1.5 font-mono text-ui-sm text-foreground">
+          <div className="flex min-w-0 items-center gap-1.5 font-mono text-sm text-foreground">
             <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="max-w-32 truncate">{currentBranchDisplay}</span>
             <ArrowRight className="size-3.5 shrink-0 text-subtle-foreground" />

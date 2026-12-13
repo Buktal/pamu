@@ -156,7 +156,7 @@ export function WorkspaceSidebarGroup({
             type="button"
             title={workspace.path}
             onClick={onSelectWorkspace}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-ui-control font-medium text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-medium text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {workspace.available ? (
               <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
@@ -272,7 +272,7 @@ export function WorkspaceSidebarGroup({
 
       <CollapsibleContent className="flex flex-col gap-0.5 pl-5">
         {visible.length === 0 ? (
-          <span className="px-2 py-1 text-ui-xs text-subtle-foreground">
+          <span className="px-2 py-1 text-xs text-subtle-foreground">
             {t("sidebar.noThreadsInWorkspace")}
           </span>
         ) : (

@@ -185,7 +185,7 @@ export function MarkdownCodeBlock({
     >
       <div
         data-markdown-code-chrome=""
-        className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5 text-ui-xs text-muted-foreground"
+        className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-1.5 text-xs text-muted-foreground"
       >
         <span className="truncate font-mono lowercase select-none">
           {normalizedLanguage}

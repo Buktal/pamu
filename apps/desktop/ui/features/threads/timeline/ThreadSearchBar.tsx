@@ -120,13 +120,13 @@ export function ThreadSearchBar({
           onKeyDown={handleKeyDown}
           placeholder={t("thread.searchPlaceholder")}
           aria-label={t("thread.searchLabel")}
-          className="w-48 min-w-0 bg-transparent text-ui-control text-foreground placeholder:text-subtle-foreground focus:outline-none sm:w-56"
+          className="w-48 min-w-0 bg-transparent text-sm text-foreground placeholder:text-subtle-foreground focus:outline-none sm:w-56"
         />
 
         <span
           aria-live="polite"
           className={cn(
-            "min-w-14 shrink-0 text-right font-mono text-ui-xs tabular-nums",
+            "min-w-14 shrink-0 text-right font-mono text-xs tabular-nums",
             hasQuery && !hasMatches ? "text-warning" : "text-muted-foreground",
           )}
         >
@@ -176,7 +176,7 @@ export function ThreadSearchBar({
       {showScopeNotice && (
         <div
           data-testid="thread-search-scope-notice"
-          className="flex items-center justify-between gap-2 border-t border-border-subtle px-2.5 py-1.5 text-ui-xs text-muted-foreground"
+          className="flex items-center justify-between gap-2 border-t border-border-subtle px-2.5 py-1.5 text-xs text-muted-foreground"
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <History className="size-3 shrink-0 text-subtle-foreground" />

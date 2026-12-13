@@ -265,7 +265,7 @@ function UpdateDialogHeaderSection({
               {packagingLabel}
             </StatusBadge>
             {releaseDateLabel && (
-              <span className="inline-flex items-center gap-1 text-ui-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                 <CalendarDays className="size-3 shrink-0" />
                 <span>{releaseDateLabel}</span>
               </span>
@@ -320,11 +320,11 @@ function UpdateDialogMainContent({
           className="flex flex-col gap-2 rounded-xl border border-border-subtle bg-card px-4 py-3"
         >
           <div className="flex items-center justify-between gap-3">
-            <span className="text-ui-control font-medium text-card-foreground">
+            <span className="text-sm font-medium text-card-foreground">
               {t("updater.downloadProgressLabel")}
             </span>
             {detailLabel && (
-              <span className="font-mono text-ui-sm tabular-nums text-muted-foreground">
+              <span className="font-mono text-sm tabular-nums text-muted-foreground">
                 {detailLabel}
               </span>
             )}
@@ -333,7 +333,7 @@ function UpdateDialogMainContent({
         </section>
       ) : (
         <section className="flex flex-col gap-1.5">
-          <span className="text-ui-xs font-medium text-muted-foreground">
+          <span className="text-xs font-medium text-muted-foreground">
             {t("updater.releaseNotesHeading")}
           </span>
           <div className="max-h-56 overflow-y-auto rounded-xl border border-border-subtle bg-card px-4 py-3">
@@ -342,9 +342,9 @@ function UpdateDialogMainContent({
                 state.releaseNotes,
               );
               return dialogNotes.length > 0 ? (
-                <MarkdownContent content={dialogNotes} className="text-ui-sm" />
+                <MarkdownContent content={dialogNotes} className="text-sm" />
               ) : (
-                <p className="text-ui-sm text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   {t("updater.releaseNotesEmpty")}
                 </p>
               );
@@ -397,7 +397,7 @@ export function UpdateStatusDialogBody(props: UpdateStatusDialogBodyProps) {
       {viewModel.bodyMode === "settling" ? (
         <div
           data-testid="update-dialog-settling"
-          className="flex items-center gap-2.5 rounded-xl border border-border-subtle bg-card px-4 py-3 text-ui-sm text-card-foreground"
+          className="flex items-center gap-2.5 rounded-xl border border-border-subtle bg-card px-4 py-3 text-sm text-card-foreground"
         >
           <Spinner className="size-4 shrink-0" />
           <span>{t(viewModel.settlingStatusKey)}</span>

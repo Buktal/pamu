@@ -56,7 +56,7 @@ function GitPushRemoteSelector({
     return (
       <span
         data-testid="git-push-remote-static"
-        className="font-mono text-ui-sm font-medium text-foreground"
+        className="font-mono text-sm font-medium text-foreground"
       >
         {activeRemote}
       </span>
@@ -127,7 +127,7 @@ export function GitPushVerificationCard({
   return (
     <div className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
       <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-        <span className="text-ui-sm font-medium text-muted-foreground">
+        <span className="text-sm font-medium text-muted-foreground">
           {t("git.pushRemoteLabel")}
         </span>
         <GitPushRemoteSelector
@@ -140,12 +140,12 @@ export function GitPushVerificationCard({
 
       {preview.remoteUrl && (
         <div className="flex items-start justify-between gap-3 px-3.5 py-2.5">
-          <span className="shrink-0 text-ui-sm font-medium text-muted-foreground">
+          <span className="shrink-0 text-sm font-medium text-muted-foreground">
             {t("git.pushRemoteUrlLabel")}
           </span>
           <span
             data-testid="git-push-remote-url"
-            className="min-w-0 break-all text-right font-mono text-ui-xs text-muted-foreground"
+            className="min-w-0 break-all text-right font-mono text-xs text-muted-foreground"
           >
             {preview.remoteUrl}
           </span>
@@ -153,13 +153,13 @@ export function GitPushVerificationCard({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-        <span className="text-ui-sm font-medium text-muted-foreground">
+        <span className="text-sm font-medium text-muted-foreground">
           {t("git.pushBranchMappingLabel")}
         </span>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           <span
             data-testid="git-push-branch-mapping"
-            className="inline-flex min-w-0 items-center gap-1.5 font-mono text-ui-sm text-foreground"
+            className="inline-flex min-w-0 items-center gap-1.5 font-mono text-sm text-foreground"
           >
             <span className="truncate">{preview.localBranch}</span>
             <ArrowRight className="size-3.5 shrink-0 text-subtle-foreground" />
@@ -178,10 +178,10 @@ export function GitPushVerificationCard({
       </div>
 
       <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-        <span className="text-ui-sm font-medium text-muted-foreground">
+        <span className="text-sm font-medium text-muted-foreground">
           {t("git.pushAheadBehindLabel")}
         </span>
-        <span className="font-mono text-ui-xs tabular-nums text-foreground">
+        <span className="font-mono text-xs tabular-nums text-foreground">
           {t("git.pushAheadBehindValue", {
             ahead: preview.aheadCount,
             behind: preview.behindCount,
@@ -252,7 +252,7 @@ export function GitPushCommitsSection({
 
   return (
     <section className="flex flex-col gap-1.5">
-      <span className="text-ui-xs font-medium text-muted-foreground">
+      <span className="text-xs font-medium text-muted-foreground">
         {t("git.pushOutgoingCommitsHeading", { count: preview.aheadCount })}
       </span>
       <div
@@ -270,14 +270,14 @@ export function GitPushCommitsSection({
               className="flex items-baseline justify-between gap-2.5 px-3 py-2"
             >
               <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                <span className="shrink-0 font-mono text-ui-xs tabular-nums text-muted-foreground">
+                <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                   {commit.shortOid}
                 </span>
-                <span className="min-w-0 truncate text-ui-control text-card-foreground">
+                <span className="min-w-0 truncate text-sm text-card-foreground">
                   {commit.subject}
                 </span>
               </div>
-              <div className="flex shrink-0 items-baseline gap-2 text-ui-xs text-subtle-foreground">
+              <div className="flex shrink-0 items-baseline gap-2 text-xs text-subtle-foreground">
                 <span className="max-w-28 truncate">{commit.authorName}</span>
                 {authored && (
                   <time
@@ -296,7 +296,7 @@ export function GitPushCommitsSection({
       {isTruncated && (
         <p
           data-testid="git-push-commits-truncated"
-          className="m-0 text-ui-xs text-muted-foreground"
+          className="m-0 text-xs text-muted-foreground"
         >
           {t("git.pushCommitsTruncatedNote", {
             shown: visibleCommits.length,
@@ -334,10 +334,10 @@ export function GitPushDefaultBranchGuard({
         <div className="flex min-w-0 flex-1 items-start gap-2">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-ui-sm font-medium text-current">
+            <span className="text-sm font-medium text-current">
               {t("git.pushDefaultBranchWarningTitle", { branch: branchName })}
             </span>
-            <p className="m-0 text-ui-xs text-current">
+            <p className="m-0 text-xs text-current">
               {t("git.pushDefaultBranchWarningDescription")}
             </p>
           </div>
@@ -359,7 +359,7 @@ export function GitPushDefaultBranchGuard({
       <label
         htmlFor="git-push-confirm-default-branch"
         className={cn(
-          "flex items-center gap-2 rounded-lg border border-warning bg-card px-3 py-2 text-ui-sm text-foreground",
+          "flex items-center gap-2 rounded-lg border border-warning bg-card px-3 py-2 text-sm text-foreground",
           disabled ? "cursor-default opacity-60" : "cursor-pointer",
         )}
       >
@@ -437,7 +437,7 @@ export function GitPushFailureSection({
       {details && (
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-ui-xs font-medium text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground">
               {t("git.pushFailureDetailsLabel")}
               {failure.outputTruncated
                 ? ` ${t("git.pushFailureOutputTruncated")}`
@@ -462,7 +462,7 @@ export function GitPushFailureSection({
           <Textarea
             readOnly
             value={details}
-            className="field-sizing-fixed max-h-36 min-h-24 w-full rounded-lg border-input-border bg-input font-mono text-ui-xs whitespace-pre-wrap break-words text-foreground"
+            className="field-sizing-fixed max-h-36 min-h-24 w-full rounded-lg border-input-border bg-input font-mono text-xs whitespace-pre-wrap break-words text-foreground"
           />
         </div>
       )}

@@ -61,7 +61,7 @@ function WorktreesDirectoryStatusFeedback({
       {state.info && (
         <p
           data-testid="worktrees-directory-effective-status"
-          className="break-all font-mono text-ui-xs text-muted-foreground"
+          className="break-all font-mono text-xs text-muted-foreground"
         >
           {state.info.configuredDirectory
             ? t("settings.general.worktreesDirectory.configuredStatus", {
@@ -77,7 +77,7 @@ function WorktreesDirectoryStatusFeedback({
       {state.info && state.info.previousDirectories.length > 0 && (
         <p
           data-testid="worktrees-directory-previous-notice"
-          className="text-ui-xs text-subtle-foreground"
+          className="text-xs text-subtle-foreground"
         >
           {t("settings.general.worktreesDirectory.previousDirectoriesNotice", {
             count: state.info.previousDirectories.length,
@@ -99,7 +99,7 @@ function WorktreesDirectoryStatusFeedback({
         <p
           data-testid="worktrees-directory-saved-notice"
           role="status"
-          className="inline-flex items-center gap-1.5 text-ui-xs text-success"
+          className="inline-flex items-center gap-1.5 text-xs text-success"
         >
           <Check className="size-3.5 shrink-0" />
           <span>{t("settings.general.worktreesDirectory.savedNotice")}</span>
@@ -133,7 +133,7 @@ function WorktreesDirectoryHeader({
   return (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <FieldContent className="min-w-0">
-        <FormFieldLabel htmlFor={inputId} className="text-ui-base">
+        <FormFieldLabel htmlFor={inputId} className="text-base">
           {t("settings.general.worktreesDirectory.label")}
         </FormFieldLabel>
         <FormFieldDescription id={helperId}>
@@ -239,7 +239,7 @@ export function WorktreesDirectorySettingRowView({
             }
           }}
           className={cn(
-            "h-9 min-w-0 flex-1 rounded-lg border-input-border bg-input font-mono text-ui-control text-foreground placeholder:text-subtle-foreground",
+            "h-9 min-w-0 flex-1 rounded-lg border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground",
             errorMessage && "border-destructive",
           )}
         />

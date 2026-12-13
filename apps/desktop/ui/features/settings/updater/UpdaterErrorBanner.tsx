@@ -76,11 +76,11 @@ export function UpdaterErrorBanner({
         ) : undefined
       }
     >
-      <span className="break-words text-ui-sm">
+      <span className="break-words text-sm">
         {state.message ?? t("updater.errorFallbackMessage")}
       </span>
       {state.errorId && (
-        <span className="font-mono text-ui-xs tabular-nums">
+        <span className="font-mono text-xs tabular-nums">
           {t("updater.errorIdLabel")}: {state.errorId}
         </span>
       )}

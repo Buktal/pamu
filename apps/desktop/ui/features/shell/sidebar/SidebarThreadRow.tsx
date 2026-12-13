@@ -209,16 +209,14 @@ export function SidebarThreadRow({
           onKeyDown={handleRenameKeyDown}
           onBlur={() => void commitRename(true)}
           className={cn(
-            "h-7 w-full min-w-0 rounded-md border bg-input px-2 text-ui-control text-foreground focus-visible:outline-none focus-visible:ring-1",
+            "h-7 w-full min-w-0 rounded-md border bg-input px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1",
             renameError
               ? "border-destructive focus-visible:ring-destructive"
               : "border-input-border focus-visible:border-ring focus-visible:ring-ring",
           )}
         />
         {renameError && (
-          <span className="px-1 text-ui-xs text-destructive">
-            {renameError}
-          </span>
+          <span className="px-1 text-xs text-destructive">{renameError}</span>
         )}
       </div>
     );
@@ -238,7 +236,7 @@ export function SidebarThreadRow({
         onClick={onSelect}
         onContextMenu={handleContextMenu}
         title={displayTitle}
-        className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-ui-control focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {liveStatus !== "idle" && (
           <span
@@ -280,7 +278,7 @@ export function SidebarThreadRow({
       <div className="relative flex shrink-0 items-center">
         <span
           className={cn(
-            "font-mono text-ui-xs text-subtle-foreground transition-opacity",
+            "font-mono text-xs text-subtle-foreground transition-opacity",
             menuOpen
               ? "opacity-0"
               : "group-hover/thread:opacity-0 group-focus-within/thread:opacity-0",

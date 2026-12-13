@@ -34,14 +34,14 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
     <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <h2 className="text-ui-base font-medium text-foreground">
+          <h2 className="text-base font-medium text-foreground">
             {t("usage.heatmapTitle")}
           </h2>
-          <p className="text-ui-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {t("usage.heatmapSubtitle")}
           </p>
         </div>
-        <div className="flex items-center gap-1.5 text-ui-xs text-subtle-foreground">
+        <div className="flex items-center gap-1.5 text-xs text-subtle-foreground">
           <span>{t("usage.heatmapLess")}</span>
           {([0, 1, 2, 3, 4] as const).map((lvl) => (
             <span
@@ -57,7 +57,7 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
       </div>
 
       {days.length === 0 ? (
-        <p className="py-6 text-center text-ui-sm text-muted-foreground">
+        <p className="py-6 text-center text-sm text-muted-foreground">
           {t("usage.heatmapEmpty")}
         </p>
       ) : (

@@ -87,7 +87,7 @@ export function AboutDialogBody({
 
       <div className="flex flex-col gap-3 py-1">
         <div className="flex items-center justify-between gap-4">
-          <span className="text-ui-control text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {t("settings.versionLabel")}
           </span>
           <VersionCopyButton
@@ -99,12 +99,12 @@ export function AboutDialogBody({
         <Separator />
 
         <div className="flex flex-col gap-1">
-          <span className="text-ui-control text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {t("settings.logDirLabel")}
           </span>
           <span
             title={hostInfo.logDir ?? undefined}
-            className="truncate font-mono text-ui-sm text-foreground"
+            className="truncate font-mono text-sm text-foreground"
           >
             {hostInfo.logDir ?? t("settings.logDirUnavailable")}
           </span>
@@ -113,7 +113,7 @@ export function AboutDialogBody({
         <Separator />
 
         <div className="flex items-center justify-between gap-4">
-          <span className="text-ui-control text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {t("settings.feedbackLabel")}
           </span>
           <Button

@@ -145,7 +145,7 @@ export function AddProviderInstanceDialogBody({
 
       {/* Driver selection grid: 5 built-ins + Generic ACP (Local Command) */}
       <FormField>
-        <FormFieldLabel className="text-ui-xs text-muted-foreground">
+        <FormFieldLabel className="text-xs text-muted-foreground">
           {t("provider.addSelectDriver")}
         </FormFieldLabel>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -168,7 +168,7 @@ export function AddProviderInstanceDialogBody({
                 )}
               >
                 <div className="flex items-center justify-between gap-1.5">
-                  <span className="truncate text-ui-control font-medium text-foreground">
+                  <span className="truncate text-sm font-medium text-foreground">
                     {t(meta.shortNameKey)}
                   </span>
                   <StatusBadge tone="neutral" className="shrink-0">
@@ -185,7 +185,7 @@ export function AddProviderInstanceDialogBody({
       <FormField>
         <FormFieldLabel
           htmlFor="add-instance-display-name"
-          className="text-ui-xs text-muted-foreground"
+          className="text-xs text-muted-foreground"
         >
           {t("provider.displayNameLabel")}
         </FormFieldLabel>
@@ -209,12 +209,12 @@ export function AddProviderInstanceDialogBody({
             }
           }}
           placeholder={t("provider.displayNamePlaceholder")}
-          className="h-8 border-input-border bg-input text-ui-control text-foreground placeholder:text-subtle-foreground"
+          className="h-8 border-input-border bg-input text-sm text-foreground placeholder:text-subtle-foreground"
         />
       </FormField>
 
       <FormField>
-        <FormFieldLabel className="text-ui-xs text-muted-foreground">
+        <FormFieldLabel className="text-xs text-muted-foreground">
           {t("provider.accentColorLabel")}
         </FormFieldLabel>
         <div className="flex flex-wrap items-center gap-2">
@@ -283,7 +283,7 @@ export function AddProviderInstanceDialogBody({
               <FormField key={field.id} className="gap-1">
                 <FormFieldLabel
                   htmlFor={field.addInputId}
-                  className="text-ui-xs text-muted-foreground"
+                  className="text-xs text-muted-foreground"
                 >
                   {t(field.labelKey)}
                 </FormFieldLabel>
@@ -301,7 +301,7 @@ export function AddProviderInstanceDialogBody({
                   placeholder={
                     field.placeholderKey ? t(field.placeholderKey) : undefined
                   }
-                  className="h-8 border-input-border bg-input font-mono text-ui-sm text-foreground placeholder:text-subtle-foreground"
+                  className="h-8 border-input-border bg-input font-mono text-sm text-foreground placeholder:text-subtle-foreground"
                 />
               </FormField>
             );
@@ -405,7 +405,7 @@ export function AddProviderInstanceDialog({
         className="max-h-[85vh] overflow-y-auto sm:max-w-lg"
       >
         <DialogHeader>
-          <AppDialogTitle className="text-ui-lg">
+          <AppDialogTitle className="text-lg">
             {t("provider.addInstanceTitle")}
           </AppDialogTitle>
           <AppDialogDescription>

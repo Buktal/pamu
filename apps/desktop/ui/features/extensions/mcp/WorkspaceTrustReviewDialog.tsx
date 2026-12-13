@@ -88,7 +88,7 @@ export function WorkspaceTrustReviewDialogBody({
       {isManagedWorktree && (
         <div
           data-testid="review-worktree-shared-banner"
-          className="flex items-start gap-2 rounded-xl border border-border-subtle bg-info-surface px-3.5 py-2.5 text-ui-xs text-info-surface-foreground"
+          className="flex items-start gap-2 rounded-xl border border-border-subtle bg-info-surface px-3.5 py-2.5 text-xs text-info-surface-foreground"
         >
           <GitBranch className="mt-0.5 size-3.5 shrink-0" />
           <span>{t("extensions.mcp.worktreeSharedTrustBanner")}</span>
@@ -98,7 +98,7 @@ export function WorkspaceTrustReviewDialogBody({
       {nativeConfigNotices.length > 0 && (
         <div
           data-testid="review-native-config-notices"
-          className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-warning-surface px-3.5 py-2.5 text-ui-xs text-warning-surface-foreground"
+          className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-warning-surface px-3.5 py-2.5 text-xs text-warning-surface-foreground"
         >
           <div className="flex items-center gap-1.5 font-medium">
             <AlertTriangle className="size-3.5 shrink-0" />
@@ -133,22 +133,22 @@ export function WorkspaceTrustReviewDialogBody({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-ui-base font-medium text-foreground">
+                  <span className="text-base font-medium text-foreground">
                     {server.name}
                   </span>
-                  <span className="rounded-md bg-panel px-2 py-0.5 text-ui-xs text-muted-foreground">
+                  <span className="rounded-md bg-panel px-2 py-0.5 text-xs text-muted-foreground">
                     {t(`extensions.mcp.transportLabel.${server.transportKind}`)}
                   </span>
                   {isStale && (
                     <span
                       data-testid={`trust-review-stale-${server.id}`}
-                      className="rounded-md bg-warning-surface px-2 py-0.5 text-ui-xs font-medium text-warning-surface-foreground"
+                      className="rounded-md bg-warning-surface px-2 py-0.5 text-xs font-medium text-warning-surface-foreground"
                     >
                       {t("extensions.mcp.staleDigestBadge")}
                     </span>
                   )}
                   {isTrusted && (
-                    <span className="inline-flex items-center gap-1 rounded-md bg-success-surface px-2 py-0.5 text-ui-xs font-medium text-success-surface-foreground">
+                    <span className="inline-flex items-center gap-1 rounded-md bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground">
                       <ShieldCheck className="size-3" />
                       {t("extensions.mcp.statusLabel.connected")}
                     </span>
@@ -183,12 +183,12 @@ export function WorkspaceTrustReviewDialogBody({
               </div>
 
               {isStale && (
-                <p className="text-ui-xs text-warning-surface-foreground">
+                <p className="text-xs text-warning-surface-foreground">
                   {t("extensions.mcp.reviewDialog.staleWarning")}
                 </p>
               )}
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-ui-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
                 {server.sourcePath && (
                   <span>
                     {t("extensions.mcp.reviewDialog.sourcePathLabel")}:{" "}
@@ -209,12 +209,12 @@ export function WorkspaceTrustReviewDialogBody({
 
               {server.redactedDeclarationJson && (
                 <div className="flex flex-col gap-1">
-                  <span className="text-ui-xs font-medium text-muted-foreground">
+                  <span className="text-xs font-medium text-muted-foreground">
                     {t("extensions.mcp.reviewDialog.redactedJsonLabel")}
                   </span>
                   <pre
                     data-testid={`trust-review-json-${server.id}`}
-                    className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-panel p-2.5 font-mono text-ui-xs text-foreground"
+                    className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-panel p-2.5 font-mono text-xs text-foreground"
                   >
                     {server.redactedDeclarationJson}
                   </pre>

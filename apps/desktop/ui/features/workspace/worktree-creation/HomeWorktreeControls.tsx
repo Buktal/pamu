@@ -54,7 +54,7 @@ export function HomeWorktreeToggle({
       htmlFor="home-worktree-toggle-checkbox"
       title={t("worktreeFlow.toggleTooltip")}
       className={cn(
-        "inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-ui-control text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
+        "inline-flex h-7 shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground",
         checked && "text-foreground",
         disabled && "cursor-not-allowed opacity-50 hover:bg-transparent",
         className,
@@ -95,7 +95,7 @@ function WorktreeModeTabs({
   const { t } = useTranslation();
   const tabClass = (active: boolean) =>
     cn(
-      "flex h-7 cursor-pointer items-center justify-center rounded-md px-2 text-ui-xs font-medium transition-colors",
+      "flex h-7 cursor-pointer items-center justify-center rounded-md px-2 text-xs font-medium transition-colors",
       active
         ? "bg-selected text-foreground"
         : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
@@ -194,7 +194,7 @@ export function HomeWorktreePickerPanel({
       />
 
       {loading ? (
-        <div className="flex items-center justify-center gap-2 px-3 py-6 text-ui-sm text-muted-foreground">
+        <div className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
           <Spinner className="size-3.5" />
           <span>{t("worktreeFlow.loadingOptions")}</span>
         </div>
@@ -236,7 +236,7 @@ function StartRefBranchGroup({
   if (branches.length === 0) return null;
   return (
     <>
-      <div className="mt-1.5 border-t border-border-subtle px-2 pt-2 pb-1 text-ui-xs font-medium text-subtle-foreground">
+      <div className="mt-1.5 border-t border-border-subtle px-2 pt-2 pb-1 text-xs font-medium text-subtle-foreground">
         {heading}
       </div>
       {branches.map((branch) => (
@@ -267,7 +267,7 @@ function CustomBranchInputFooter({
     <div className="flex flex-col gap-1.5 border-t border-border-subtle px-3 py-2.5">
       <label
         htmlFor="worktree-custom-branch-input"
-        className="text-ui-xs font-medium text-muted-foreground"
+        className="text-xs font-medium text-muted-foreground"
       >
         {t("worktreeFlow.customBranchLabel")}
       </label>
@@ -281,7 +281,7 @@ function CustomBranchInputFooter({
         aria-invalid={branchErrorText !== null}
         onChange={(event) => onChangeBranchName(event.target.value)}
         className={cn(
-          "h-7 w-full min-w-0 rounded-md border bg-input px-2 font-mono text-ui-xs text-foreground placeholder:text-subtle-foreground focus-visible:outline-none focus-visible:ring-1",
+          "h-7 w-full min-w-0 rounded-md border bg-input px-2 font-mono text-xs text-foreground placeholder:text-subtle-foreground focus-visible:outline-none focus-visible:ring-1",
           branchErrorText
             ? "border-destructive focus-visible:ring-destructive"
             : "border-input-border focus-visible:border-ring focus-visible:ring-ring",
@@ -290,12 +290,12 @@ function CustomBranchInputFooter({
       {branchErrorText && (
         <span
           data-testid="worktree-custom-branch-error"
-          className="text-ui-xs text-destructive"
+          className="text-xs text-destructive"
         >
           {branchErrorText}
         </span>
       )}
-      <p className="text-ui-xs leading-relaxed text-subtle-foreground">
+      <p className="text-xs leading-relaxed text-subtle-foreground">
         {t("worktreeFlow.newWorktreeNote")}
       </p>
     </div>
@@ -335,7 +335,7 @@ function NewWorktreeSection({
   return (
     <div className="flex flex-col">
       <div className="max-h-56 overflow-y-auto p-1.5">
-        <div className="px-2 py-1 text-ui-xs font-medium text-subtle-foreground">
+        <div className="px-2 py-1 text-xs font-medium text-subtle-foreground">
           {t("worktreeFlow.startRefHeading")}
         </div>
         <StartRefOptionRow
@@ -387,13 +387,13 @@ function StartRefOptionRow({
       type="button"
       onClick={onSelect}
       className={cn(
-        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-ui-control transition-colors hover:bg-surface-hover",
+        "flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-surface-hover",
         selected ? "bg-selected text-foreground" : "text-popover-foreground",
       )}
     >
       <span
         title={label}
-        className={cn("min-w-0 truncate", mono && "font-mono text-ui-sm")}
+        className={cn("min-w-0 truncate", mono && "font-mono text-sm")}
       >
         {label}
       </span>
@@ -428,12 +428,12 @@ function ExistingWorktreeOptionRow({
           <GitBranch className="size-3 shrink-0 text-subtle-foreground" />
           <span
             title={item.branch ?? shortLabel}
-            className="truncate font-mono text-ui-sm font-medium"
+            className="truncate font-mono text-sm font-medium"
           >
             {item.branch ?? shortLabel}
           </span>
         </div>
-        <div className="flex items-center gap-2 text-ui-xs text-muted-foreground">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="truncate font-mono">{shortLabel}</span>
           {item.dirty?.isDirty && (
             <span className="shrink-0 font-mono text-git-modified">
@@ -467,7 +467,7 @@ function ExistingWorktreeSection({
     return (
       <div className="flex flex-col items-center gap-2.5 px-4 py-6 text-center">
         <FolderGit2 className="size-5 text-subtle-foreground" />
-        <p className="text-ui-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {t("worktreeFlow.existingEmptyTitle")}
         </p>
         <Button
@@ -494,7 +494,7 @@ function ExistingWorktreeSection({
   return (
     <div className="flex flex-col">
       <div className="max-h-60 overflow-y-auto p-1.5">
-        <div className="px-2 py-1 text-ui-xs font-medium text-subtle-foreground">
+        <div className="px-2 py-1 text-xs font-medium text-subtle-foreground">
           {t("worktreeFlow.existingWorktreesHeading")}
         </div>
         {reusableWorktrees.map((item) => (
@@ -515,7 +515,7 @@ function ExistingWorktreeSection({
       </div>
 
       <div className="border-t border-border-subtle px-3 py-2">
-        <p className="text-ui-xs leading-relaxed text-subtle-foreground">
+        <p className="text-xs leading-relaxed text-subtle-foreground">
           {t("worktreeFlow.existingWorktreeNote")}
         </p>
       </div>
@@ -619,7 +619,7 @@ export function HomeWorktreePicker({
             disabled={disabled}
             aria-label={t("worktreeFlow.pickerAria")}
             className={cn(
-              "inline-flex h-7 max-w-52 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-ui-control text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+              "inline-flex h-7 max-w-52 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
               branchInvalid && "text-destructive",
               className,
             )}

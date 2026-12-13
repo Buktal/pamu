@@ -89,7 +89,7 @@ function InstanceFailureAlert({
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 rounded-lg px-3 py-2.5 text-ui-sm",
+        "flex flex-col gap-2 rounded-lg px-3 py-2.5 text-sm",
         failure.category === "rate_limit"
           ? "bg-warning-surface text-warning-surface-foreground"
           : "bg-destructive-surface text-destructive-surface-foreground",
@@ -98,14 +98,14 @@ function InstanceFailureAlert({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-medium">{failure.summary}</span>
         {remainingMs !== null && remainingMs > 0 && (
-          <span className="font-mono text-ui-xs tabular-nums">
+          <span className="font-mono text-xs tabular-nums">
             {t("usage.runtimeResetIn", {
               countdown: formatCountdownMs(remainingMs),
             })}
           </span>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-ui-xs">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-mono">
           {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
         </span>
@@ -143,7 +143,7 @@ function InstanceQuotaWindows({
       data-testid="runtime-quota-windows"
       className="flex flex-col gap-2 rounded-lg bg-surface px-3 py-2.5"
     >
-      <span className="text-ui-xs font-medium text-muted-foreground">
+      <span className="text-xs font-medium text-muted-foreground">
         {t("usage.runtimeQuotaHeading")}
       </span>
       <div className="grid gap-2 sm:grid-cols-2">
@@ -168,7 +168,7 @@ function InstanceQuotaWindows({
               data-testid={`runtime-quota-window-${slot.windowId}`}
               className="flex flex-col gap-1"
             >
-              <div className="flex items-center justify-between gap-2 text-ui-xs">
+              <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-foreground">
                   {slot.label}
                 </span>
@@ -228,23 +228,23 @@ function InstanceStatusCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-ui-base font-medium text-foreground">
+            <span className="text-base font-medium text-foreground">
               {item.displayName}
             </span>
-            <span className="font-mono text-ui-xs text-subtle-foreground">
+            <span className="font-mono text-xs text-subtle-foreground">
               {item.provider}
             </span>
             <span
               data-testid={`runtime-status-badge-${item.instanceId}`}
               className={cn(
-                "rounded-full px-2 py-0.5 text-ui-xs font-medium",
+                "rounded-full px-2 py-0.5 text-xs font-medium",
                 badge.tone,
               )}
             >
               {badge.label}
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-ui-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             {item.latestModelId && (
               <span className="font-mono">
                 {t("usage.runtimeLatestModel", { model: item.latestModelId })}
@@ -287,7 +287,7 @@ function InstanceStatusCard({
       </div>
 
       {item.statusMessage && !item.available && (
-        <p className="rounded-lg bg-surface px-3 py-2 text-ui-sm text-muted-foreground">
+        <p className="rounded-lg bg-surface px-3 py-2 text-sm text-muted-foreground">
           {item.statusMessage}
         </p>
       )}
@@ -316,16 +316,16 @@ export function RuntimeStatusBody({
   return (
     <div className="flex flex-col gap-4" data-testid="runtime-status-body">
       <div className="flex flex-col gap-1">
-        <h2 className="text-ui-base font-medium text-foreground">
+        <h2 className="text-base font-medium text-foreground">
           {t("usage.runtimeTitle")}
         </h2>
-        <p className="text-ui-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {t("usage.runtimeDescription")}
         </p>
       </div>
 
       {snapshot.instances.length === 0 ? (
-        <div className="rounded-xl border border-border-subtle bg-panel p-6 text-center text-ui-sm text-muted-foreground">
+        <div className="rounded-xl border border-border-subtle bg-panel p-6 text-center text-sm text-muted-foreground">
           {t("usage.runtimeEmpty")}
         </div>
       ) : (

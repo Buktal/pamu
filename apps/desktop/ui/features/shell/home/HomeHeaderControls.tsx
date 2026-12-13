@@ -152,7 +152,7 @@ export function HomeHeaderControls({
                           <span className="truncate font-medium text-foreground">
                             {ws.name}
                           </span>
-                          <span className="truncate font-mono text-ui-xs text-muted-foreground">
+                          <span className="truncate font-mono text-xs text-muted-foreground">
                             {ws.available
                               ? truncatePathMiddle(ws.path, 34)
                               : t("sidebar.workspaceMissing")}
@@ -211,7 +211,7 @@ export function HomeHeaderControls({
           ) : activeWorkspace.isGitRepo && activeWorkspace.gitBranch ? (
             <span
               title={activeWorkspace.path}
-              className="inline-flex h-7 max-w-44 items-center gap-1.5 rounded-md px-2 font-mono text-ui-control text-muted-foreground"
+              className="inline-flex h-7 max-w-44 items-center gap-1.5 rounded-md px-2 font-mono text-sm text-muted-foreground"
             >
               <GitBranch className="size-3.5 shrink-0 text-subtle-foreground" />
               <span className="truncate">{activeWorkspace.gitBranch}</span>
@@ -219,7 +219,7 @@ export function HomeHeaderControls({
           ) : (
             <span
               title={activeWorkspace.path}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-ui-control text-muted-foreground"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground"
             >
               <Folder className="size-3.5 shrink-0 text-subtle-foreground" />
               <span>{t("home.plainFolderLabel")}</span>
@@ -258,9 +258,7 @@ export function HomeHeaderControls({
           </Button>
         ) : (
           noticeVisible && (
-            <span className="truncate text-ui-xs text-warning">
-              {noticeText}
-            </span>
+            <span className="truncate text-xs text-warning">{noticeText}</span>
           )
         )}
 

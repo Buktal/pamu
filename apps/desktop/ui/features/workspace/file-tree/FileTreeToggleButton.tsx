@@ -45,7 +45,7 @@ export function FileTreeToggleButton({
         {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        <span className="text-ui-sm">{label}</span>
+        <span className="text-sm">{label}</span>
       </TooltipContent>
     </Tooltip>
   );
