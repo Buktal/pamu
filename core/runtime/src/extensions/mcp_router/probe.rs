@@ -126,11 +126,20 @@ pub fn resolve_server_for_connect(
     })
 }
 
-/// Expands `${env:VAR}` placeholders inside an in-memory hydrated MCP server definition.
-/// Returns `Err(missing_vars)` if any referenced host environment variable is missing or empty.
+/// Expands `${env:VAR}` placeholders inside an in-memory hydrated MCP server definition and records
+/// every expanded secret value in `secret_values` so downstream CLI adapters never expose them in argv or logs.
 pub fn expand_resolved_server(
     server: &ResolvedExternalMcpServer,
 ) -> Result<ResolvedExternalMcpServer, Vec<String>> {
+    let mut secret_values = server.secret_values.clone();
+    let mut push_secret = |raw: &str, expanded: &str| {
+        if raw.contains("${env:")
+            && !expanded.is_empty()
+            && !secret_values.iter().any(|existing| existing == expanded)
+        {
+            secret_values.push(expanded.to_string());
+        }
+    };
     let transport = match &server.transport {
         HydratedExternalMcpTransport::Stdio {
             command,
@@ -139,6 +148,9 @@ pub fn expand_resolved_server(
             env,
         } => {
             let expanded = expand_stdio_fields(command, args, cwd.as_deref(), env)?;
+            for ((_, raw_val), (_, exp_val)) in env.iter().zip(expanded.env.iter()) {
+                push_secret(raw_val, exp_val);
+            }
             HydratedExternalMcpTransport::Stdio {
                 command: expanded.command,
                 args: expanded.args,
@@ -152,6 +164,14 @@ pub fn expand_resolved_server(
             bearer_token,
         } => {
             let expanded = expand_remote_fields(url, headers, bearer_token.as_deref())?;
+            for ((_, raw_val), (_, exp_val)) in headers.iter().zip(expanded.headers.iter()) {
+                push_secret(raw_val, exp_val);
+            }
+            if let (Some(raw_tok), Some(exp_tok)) =
+                (bearer_token.as_deref(), expanded.bearer_token.as_deref())
+            {
+                push_secret(raw_tok, exp_tok);
+            }
             HydratedExternalMcpTransport::StreamableHttp {
                 url: expanded.url,
                 headers: expanded.headers,
@@ -164,6 +184,14 @@ pub fn expand_resolved_server(
             bearer_token,
         } => {
             let expanded = expand_remote_fields(url, headers, bearer_token.as_deref())?;
+            for ((_, raw_val), (_, exp_val)) in headers.iter().zip(expanded.headers.iter()) {
+                push_secret(raw_val, exp_val);
+            }
+            if let (Some(raw_tok), Some(exp_tok)) =
+                (bearer_token.as_deref(), expanded.bearer_token.as_deref())
+            {
+                push_secret(raw_tok, exp_tok);
+            }
             HydratedExternalMcpTransport::Sse {
                 url: expanded.url,
                 headers: expanded.headers,
@@ -176,7 +204,7 @@ pub fn expand_resolved_server(
         name: server.name.clone(),
         enabled: server.enabled,
         transport,
-        secret_values: server.secret_values.clone(),
+        secret_values,
     })
 }
 

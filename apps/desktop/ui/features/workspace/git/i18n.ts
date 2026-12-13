@@ -18,6 +18,11 @@ export const gitLocale = defineLocaleBundle({
       unstageFile: "取消暂存",
       discardFile: "放弃更改",
       discardFileTooltip: "放弃此文件的未暂存更改（未跟踪文件将被删除）",
+      discardConfirmTitle: "确认放弃此文件的本地更改？",
+      discardConfirmDescription:
+        "即将放弃「{{path}}」的未暂存更改。已跟踪文件将恢复为上次暂存/提交状态，未跟踪文件将被永久删除且无法撤销。",
+      discardConfirmAction: "确认放弃",
+      discardConfirmCancel: "取消",
       moreActionsLabel: "更多本地 Git 操作",
       fetchRemoteAction: "拉取远端更新 (Fetch)",
       pullRemoteAction: "快进拉取当前分支 (Pull --ff-only)",
@@ -300,6 +305,11 @@ export const gitLocale = defineLocaleBundle({
       discardFile: "Discard changes",
       discardFileTooltip:
         "Discard unstaged changes for this file (deletes untracked files)",
+      discardConfirmTitle: "Discard local changes for this file?",
+      discardConfirmDescription:
+        'Unstaged changes in "{{path}}" will be discarded. Tracked files revert to the last staged/committed state and untracked files are permanently deleted.',
+      discardConfirmAction: "Discard changes",
+      discardConfirmCancel: "Cancel",
       moreActionsLabel: "More local Git actions",
       fetchRemoteAction: "Fetch remote (prune)",
       pullRemoteAction: "Pull fast-forward (--ff-only)",

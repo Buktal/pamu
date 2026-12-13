@@ -1393,4 +1393,41 @@ mod remote_push_tests {
             "from peer"
         );
     }
+
+    /// Verifies `discard_files` treats bracketed filenames literally via `:(top,literal)` so
+    /// discarding `file[a-z].txt` never deletes sibling `filea.txt`, and `map_git_command_error`
+    /// redacts embedded credentials in remote URLs.
+    #[tokio::test]
+    async fn discard_files_uses_literal_pathspecs_and_redacts_remote_url_credentials() {
+        let (root, _bare, work) = setup_repo_with_bare_remote();
+        let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
+        let exec_root = crate::ExecutionRoot::new(ws_id, None);
+
+        fs::write(work.join("file[a-z].txt"), "literal\n").unwrap();
+        fs::write(work.join("filea.txt"), "keep-me\n").unwrap();
+
+        services
+            .git
+            .discard_files(exec_root, vec!["file[a-z].txt".into()])
+            .await
+            .unwrap();
+        assert!(!work.join("file[a-z].txt").exists());
+        assert!(
+            work.join("filea.txt").is_file(),
+            "literal pathspec must not glob-match sibling files"
+        );
+
+        let fake_out = crate::git::cli::GitOutput {
+            exit_code: Some(128),
+            stdout: Vec::new(),
+            stderr: "fatal: repository 'https://alice:ghp_secret123@github.com/org/repo.git/' not found\n".into(),
+            truncated: false,
+            total_stdout_bytes: 0,
+            timed_out: false,
+        };
+        let err = crate::git::cli::map_git_command_error("git push", &fake_out);
+        let msg = err.to_string();
+        assert!(!msg.contains("ghp_secret123"), "secret leaked: {msg}");
+        assert!(msg.contains("https://[REDACTED]@github.com/org/repo.git/"));
+    }
 }

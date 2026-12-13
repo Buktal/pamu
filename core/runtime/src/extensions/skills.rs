@@ -445,7 +445,7 @@ pub(crate) fn parse_skill_frontmatter(
     let mut fm_lines = Vec::new();
     let mut closed = false;
     for line in lines {
-        if line.trim() == "---" {
+        if line.trim_end() == "---" {
             closed = true;
             break;
         }
@@ -456,36 +456,7 @@ pub(crate) fn parse_skill_frontmatter(
     }
 
     let frontmatter_src = fm_lines.join("\n");
-    let docs = yaml_rust2::YamlLoader::load_from_str(&frontmatter_src)
-        .map_err(|err| format!("Malformed YAML in SKILL.md Frontmatter: {err}"))?;
-    let mut name: Option<String> = None;
-    let mut description = String::new();
-    if let Some(doc) = docs.first() {
-        let Some(map) = doc.as_hash() else {
-            if !doc.is_null() {
-                return Err("SKILL.md Frontmatter must be a YAML mapping".into());
-            }
-            return Ok(ParsedSkillMeta {
-                name: fallback_name.to_string(),
-                description,
-            });
-        };
-        if let Some(raw_name) = map
-            .get(&yaml_rust2::Yaml::String("name".into()))
-            .and_then(|v| v.as_str())
-        {
-            let trimmed = raw_name.trim();
-            if !trimmed.is_empty() {
-                name = Some(trimmed.to_string());
-            }
-        }
-        if let Some(raw_desc) = map
-            .get(&yaml_rust2::Yaml::String("description".into()))
-            .and_then(|v| v.as_str())
-        {
-            description = raw_desc.trim().to_string();
-        }
-    }
+    let (name, description) = parse_safe_frontmatter_yaml(&frontmatter_src)?;
 
     let resolved_name = name.unwrap_or_else(|| fallback_name.to_string());
     if resolved_name.trim().is_empty() {
@@ -495,6 +466,152 @@ pub(crate) fn parse_skill_frontmatter(
         name: resolved_name,
         description,
     })
+}
+
+/// Maximum YAML parser events accepted inside a single `SKILL.md` frontmatter block.
+const MAX_SKILL_FRONTMATTER_EVENTS: usize = 1024;
+/// Maximum nested container depth accepted inside a `SKILL.md` frontmatter block.
+const MAX_SKILL_FRONTMATTER_DEPTH: usize = 8;
+
+/// Streaming `yaml_rust2` event receiver extracting top-level `name` and `description` scalars
+/// while rejecting YAML aliases (`*anchor`) and unbounded nesting to prevent YAML Alias Bomb OOM.
+struct SkillFrontmatterReceiver {
+    events: usize,
+    depth: usize,
+    saw_document: bool,
+    root_is_mapping: bool,
+    expecting_key: bool,
+    current_key: Option<String>,
+    name: Option<String>,
+    description: String,
+    error: Option<String>,
+}
+
+impl SkillFrontmatterReceiver {
+    fn new() -> Self {
+        Self {
+            events: 0,
+            depth: 0,
+            saw_document: false,
+            root_is_mapping: false,
+            expecting_key: true,
+            current_key: None,
+            name: None,
+            description: String::new(),
+            error: None,
+        }
+    }
+}
+
+impl yaml_rust2::parser::EventReceiver for SkillFrontmatterReceiver {
+    fn on_event(&mut self, ev: yaml_rust2::parser::Event) {
+        use yaml_rust2::parser::Event;
+        if self.error.is_some() {
+            return;
+        }
+        self.events += 1;
+        if self.events > MAX_SKILL_FRONTMATTER_EVENTS {
+            self.error = Some("SKILL.md Frontmatter exceeds maximum YAML complexity".into());
+            return;
+        }
+        match ev {
+            Event::Alias(_) => {
+                self.error = Some("YAML aliases are not allowed in SKILL.md Frontmatter".into());
+            }
+            Event::StreamStart | Event::StreamEnd | Event::Nothing | Event::DocumentEnd => {}
+            Event::DocumentStart => {
+                if self.saw_document {
+                    self.error =
+                        Some("SKILL.md Frontmatter must contain a single YAML document".into());
+                    return;
+                }
+                self.saw_document = true;
+            }
+            Event::MappingStart(_, _) => {
+                if self.depth == 0 {
+                    self.root_is_mapping = true;
+                    self.expecting_key = true;
+                } else if self.depth == 1 && !self.expecting_key {
+                    self.current_key = None;
+                    self.expecting_key = true;
+                }
+                self.depth += 1;
+                if self.depth > MAX_SKILL_FRONTMATTER_DEPTH {
+                    self.error = Some("SKILL.md Frontmatter exceeds maximum nesting depth".into());
+                }
+            }
+            Event::MappingEnd => {
+                self.depth = self.depth.saturating_sub(1);
+                if self.depth == 1 {
+                    self.expecting_key = true;
+                    self.current_key = None;
+                }
+            }
+            Event::SequenceStart(_, _) => {
+                if self.depth == 0 {
+                    self.error = Some("SKILL.md Frontmatter must be a YAML mapping".into());
+                    return;
+                }
+                if self.depth == 1 && !self.expecting_key {
+                    self.current_key = None;
+                    self.expecting_key = true;
+                }
+                self.depth += 1;
+                if self.depth > MAX_SKILL_FRONTMATTER_DEPTH {
+                    self.error = Some("SKILL.md Frontmatter exceeds maximum nesting depth".into());
+                }
+            }
+            Event::SequenceEnd => {
+                self.depth = self.depth.saturating_sub(1);
+                if self.depth == 1 {
+                    self.expecting_key = true;
+                    self.current_key = None;
+                }
+            }
+            Event::Scalar(value, style, _, _) => {
+                if self.depth == 0 {
+                    // Empty/null frontmatter document is allowed; non-null scalar root is rejected.
+                    let is_null = matches!(style, yaml_rust2::scanner::TScalarStyle::Plain)
+                        && (value.is_empty() || value == "~" || value.eq_ignore_ascii_case("null"));
+                    if !is_null {
+                        self.error = Some("SKILL.md Frontmatter must be a YAML mapping".into());
+                    }
+                    return;
+                }
+                if self.depth == 1 && self.root_is_mapping {
+                    if self.expecting_key {
+                        self.current_key = Some(value);
+                        self.expecting_key = false;
+                    } else {
+                        if let Some(key) = self.current_key.take() {
+                            if key == "name" {
+                                let trimmed = value.trim();
+                                if !trimmed.is_empty() {
+                                    self.name = Some(trimmed.to_string());
+                                }
+                            } else if key == "description" {
+                                self.description = value.trim().to_string();
+                            }
+                        }
+                        self.expecting_key = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Parses YAML frontmatter via `yaml_rust2::parser::Parser` without alias expansion (OOM-safe).
+fn parse_safe_frontmatter_yaml(src: &str) -> Result<(Option<String>, String), String> {
+    let mut parser = yaml_rust2::parser::Parser::new_from_str(src);
+    let mut receiver = SkillFrontmatterReceiver::new();
+    parser
+        .load(&mut receiver, false)
+        .map_err(|err| format!("Malformed YAML in SKILL.md Frontmatter: {err}"))?;
+    if let Some(err) = receiver.error {
+        return Err(err);
+    }
+    Ok((receiver.name, receiver.description))
 }
 
 /// Truncates a skill description to at most `MAX_SKILL_DESCRIPTION_CHARS` (250) Unicode scalar chars.
@@ -535,7 +652,20 @@ fn read_skill_file(path: &Path) -> io::Result<String> {
     let mut bytes = Vec::new();
     file.take(MAX_SKILL_META_READ_BYTES as u64)
         .read_to_end(&mut bytes)?;
-    String::from_utf8(bytes).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid utf8"))
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(err) => {
+            let utf8_err = err.utf8_error();
+            let raw = err.into_bytes();
+            // Tolerate a trailing incomplete UTF-8 sequence caused solely by hitting the 64 KiB read cap.
+            if raw.len() == MAX_SKILL_META_READ_BYTES && utf8_err.error_len().is_none() {
+                let valid = utf8_err.valid_up_to();
+                Ok(String::from_utf8(raw[..valid].to_vec()).unwrap_or_default())
+            } else {
+                Err(io::Error::new(io::ErrorKind::InvalidData, "invalid utf8"))
+            }
+        }
+    }
 }
 
 /// Classifies an I/O error into a controlled diagnostic summary without leaking host paths.

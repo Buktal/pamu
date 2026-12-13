@@ -2595,6 +2595,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "junction"
+version = "1.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cfc352a66ba903c23239ef51e809508b6fc2b0f90e3476ac7a9ff47e863ae95"
+dependencies = [
+ "scopeguard",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "keepawake"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3642,6 +3652,7 @@ name = "pamu-adapter-support"
 version = "0.1.0"
 dependencies = [
  "jiff 1.0.3",
+ "junction",
  "libc",
  "pamu-provider-api",
  "process-wrap 10.0.2",
@@ -3682,6 +3693,7 @@ dependencies = [
  "grep-searcher",
  "ignore",
  "jiff 1.0.3",
+ "junction",
  "libc",
  "log",
  "lru",

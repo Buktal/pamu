@@ -454,26 +454,11 @@ pub fn spawn_std_wrapped(command: std::process::Command) -> std::io::Result<StdM
     wrapped.spawn().map(StdManagedChild)
 }
 
-/// Creates a Windows directory junction via `cmd /C mklink /J` under `process-wrap` supervision.
+/// Creates a Windows NTFS directory junction directly via the `junction` crate (zero shell invocation).
 #[cfg(windows)]
 pub fn create_windows_junction(link: &Path, target: &Path) -> Result<(), String> {
     let abs_target = std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf());
-    let mut cmd = std_command("cmd");
-    cmd.args([
-        "/C",
-        "mklink",
-        "/J",
-        &link.to_string_lossy(),
-        &abs_target.to_string_lossy(),
-    ]);
-    let mut child = spawn_std_wrapped(cmd).map_err(|err| format!("无法调用 mklink /J：{err}"))?;
-    let status = child
-        .wait()
-        .map_err(|err| format!("等待 mklink /J 失败：{err}"))?;
-    if !status.success() {
-        return Err(format!("mklink /J 失败（{status}）"));
-    }
-    Ok(())
+    junction::create(&abs_target, link).map_err(|err| format!("创建目录联接点失败：{err}"))
 }
 
 /// Runs `--version` against a CLI command with the default 6-second probe timeout.

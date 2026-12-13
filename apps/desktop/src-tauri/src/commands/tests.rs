@@ -394,13 +394,27 @@ mod shell_tests {
         let dir = tempfile::tempdir().unwrap();
         #[cfg(windows)]
         {
-            let shim = dir.path().join("code.cmd");
+            let bin_dir = dir.path().join("bin");
+            std::fs::create_dir_all(&bin_dir).unwrap();
+            let native_exe = dir.path().join("Code.exe");
+            std::fs::write(&native_exe, b"MZ").unwrap();
+            let shim = bin_dir.join("code.cmd");
             std::fs::write(&shim, "@echo off\r\n").unwrap();
             assert!(external_editor_entry(&shim).is_some());
             assert_eq!(
                 resolve_external_editor(Some(&shim.to_string_lossy())).unwrap(),
-                Some(shim)
+                Some(shim.clone())
             );
+            // `.cmd` shims resolve to native `Code.exe` directly — never wrapping through `cmd.exe`.
+            let cmd =
+                build_external_editor_command(&shim, &["--goto".into(), "a & calc.exe:1".into()])
+                    .expect("code.cmd resolves to sibling Code.exe");
+            assert_eq!(cmd.get_program(), native_exe.as_os_str());
+
+            // Unresolvable batch scripts refuse to spawn `cmd.exe`.
+            let orphan_shim = dir.path().join("unknown-tool.cmd");
+            std::fs::write(&orphan_shim, "@echo off\r\n").unwrap();
+            assert!(build_external_editor_command(&orphan_shim, &[]).is_err());
         }
         #[cfg(not(windows))]
         {

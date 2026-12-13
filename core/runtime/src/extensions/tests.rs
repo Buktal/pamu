@@ -110,3 +110,34 @@ fn external_mcp_resolver_hydrates_in_memory_and_feeds_global_redaction() {
     assert!(!scrubbed.contains("opaque-mcp-header-44556677"));
     assert_eq!(scrubbed, "upstream rejected [REDACTED] and [REDACTED]");
 }
+
+/// Verifies `SKILL.md` frontmatter rejects YAML alias bombs (OOM protection) and ignores indented `---`.
+#[test]
+fn skill_frontmatter_rejects_yaml_alias_bomb_and_preserves_indented_dashes() {
+    let alias_bomb = "\
+---
+a: &a [\"lol\", \"lol\", \"lol\", \"lol\"]
+b: &b [*a, *a, *a, *a]
+c: &c [*b, *b, *b, *b]
+name: evil
+---
+body";
+    let err = crate::extensions::skills::parse_skill_frontmatter(alias_bomb, "fallback")
+        .err()
+        .expect("YAML alias bomb must be rejected");
+    assert!(err.contains("aliases"));
+
+    let indented_dash = "\
+---
+name: safe-skill
+description: |
+  First line
+  ---
+  Second line
+---
+body";
+    let meta = crate::extensions::skills::parse_skill_frontmatter(indented_dash, "fallback")
+        .expect("indented --- inside block scalar must not prematurely close frontmatter");
+    assert_eq!(meta.name, "safe-skill");
+    assert!(meta.description.contains("Second line"));
+}

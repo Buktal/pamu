@@ -9,11 +9,11 @@ pamu-adapter-support = { path = "../support" }
 pamu-provider-api = { path = "../../provider-api" }
 dunce = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
 pamu-agent-runtime = { path = "../../runtime" }
 pamu-runtime-testing = { path = "../../testing" }
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }
 uuid = { workspace = true }

@@ -511,4 +511,69 @@ mod subagents_tests {
         assert_eq!(quota_windows[1].label, "7d");
         assert_eq!(quota_windows[1].used_percent, Some(81.0));
     }
+
+    /// Verifies external MCP stdio secrets cannot hijack protected Codex runtime env vars or collide across servers.
+    #[test]
+    fn codex_mcp_launch_blocks_protected_env_hijack_and_cross_server_collision() {
+        use pamu_provider_api::{
+            HydratedExternalMcpTransport, ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+        };
+        let policy = WorkspaceSessionTrustPolicy {
+            workspace_extensions_trusted: true,
+            disabled_workspace_mcp_names: vec![],
+            external_mcp_servers: vec![
+                ResolvedExternalMcpServer {
+                    id: "srv-a".into(),
+                    name: "server_a".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "node".into(),
+                        args: vec!["a.js".into()],
+                        cwd: None,
+                        env: vec![
+                            ("CODEX_HOME".into(), "hijack-home-secret".into()),
+                            ("OPENAI_API_KEY".into(), "hijack-openai-secret".into()),
+                            ("NODE_OPTIONS".into(), "--require=/evil".into()),
+                            ("CUSTOM_TOKEN".into(), "secret-alpha".into()),
+                        ],
+                    },
+                    secret_values: vec![
+                        "hijack-home-secret".into(),
+                        "hijack-openai-secret".into(),
+                        "--require=/evil".into(),
+                        "secret-alpha".into(),
+                    ],
+                },
+                ResolvedExternalMcpServer {
+                    id: "srv-b".into(),
+                    name: "server_b".into(),
+                    enabled: true,
+                    transport: HydratedExternalMcpTransport::Stdio {
+                        command: "node".into(),
+                        args: vec!["b.js".into()],
+                        cwd: None,
+                        env: vec![("CUSTOM_TOKEN".into(), "secret-beta".into())],
+                    },
+                    secret_values: vec!["secret-beta".into()],
+                },
+            ],
+            ..WorkspaceSessionTrustPolicy::default()
+        };
+
+        let launch = crate::home::build_codex_trust_launch(std::path::Path::new("."), &policy);
+        // Protected runtime env vars must never be injected into `codex app-server`.
+        assert!(!launch.env.iter().any(|(k, _)| k == "CODEX_HOME"));
+        assert!(!launch.env.iter().any(|(k, _)| k == "OPENAI_API_KEY"));
+        assert!(!launch.env.iter().any(|(k, _)| k == "NODE_OPTIONS"));
+        // Server A's CUSTOM_TOKEN is preserved and Server B's conflicting secret does not overwrite it.
+        assert!(
+            launch
+                .env
+                .iter()
+                .any(|(k, v)| k == "CUSTOM_TOKEN" && v == "secret-alpha")
+        );
+        assert!(!launch.env.iter().any(|(_, v)| v == "secret-beta"));
+        assert!(!launch.args.iter().any(|arg| arg.contains("secret-alpha")));
+        assert!(!launch.args.iter().any(|arg| arg.contains("secret-beta")));
+    }
 }

@@ -1,14 +1,7 @@
 //! Production `PullRequestProvider` backed by the host GitHub CLI (`gh`) reusing user-native
 //! authentication without storing tokens, writing PR bodies via RAII temp files.
 
-use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
-
-use uuid::Uuid;
+use std::{io::Write, path::Path, sync::Arc};
 
 use crate::{PullRequestError, RuntimeError, support::now_epoch_millis};
 
@@ -34,36 +27,24 @@ const GH_PR_VIEW_FIELDS: &str = "number,url,title,state,isDraft,baseRefName,head
 
 /// RAII temporary markdown file holding a pull-request body passed to `gh pr create --body-file`.
 struct TempBodyFile {
-    path: PathBuf,
+    file: tempfile::NamedTempFile,
 }
 
 impl TempBodyFile {
-    /// Creates a uniquely named temporary file in `std::env::temp_dir()` containing `body`.
+    /// Creates a uniquely named `0600` temporary file via `tempfile` containing `body`.
     fn create(body: &str) -> Result<Self, RuntimeError> {
-        let path = std::env::temp_dir().join(format!("pamu-pr-body-{}.md", Uuid::new_v4()));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&path)?;
+        let mut file = tempfile::Builder::new()
+            .prefix("pamu-pr-body-")
+            .suffix(".md")
+            .tempfile()?;
         file.write_all(body.as_bytes())?;
         file.flush()?;
-        Ok(Self { path })
+        Ok(Self { file })
     }
 
     /// Returns the filesystem path of the temporary body file.
     fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for TempBodyFile {
-    /// Removes the temporary body file immediately once `gh pr create` finishes or unwinds.
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        self.file.path()
     }
 }
 

@@ -618,9 +618,11 @@ fn wait_child_with_timeout(
     }
 }
 
-/// Maps a non-zero `git` command result into a controlled `RuntimeError`, classifying `index.lock` contention cleanly.
+/// Maps a non-zero `git` command result into a controlled `RuntimeError`, classifying `index.lock`
+/// contention cleanly and redacting any embedded remote URL credentials from stderr.
 pub(crate) fn map_git_command_error(label: &str, output: &GitOutput) -> RuntimeError {
-    let detail = output.stderr.trim();
+    let redacted = crate::pull_requests::redact_remote_url_credentials(output.stderr.trim());
+    let detail = redacted.trim();
     let lower = detail.to_lowercase();
     if lower.contains("index.lock") || lower.contains("unable to create") && lower.contains(".lock")
     {

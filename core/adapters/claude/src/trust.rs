@@ -3,18 +3,11 @@
 //! `.mcp.json` servers, project hooks, the 5 shell helpers, and project env overrides whenever a
 //! workspace is not explicitly trusted, and removes the file automatically on session drop.
 
-use std::{
-    fs::OpenOptions,
-    io::Write,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{io::Write, path::Path};
 
 use pamu_provider_api::{HydratedExternalMcpTransport, WorkspaceSessionTrustPolicy};
 use serde_json::{Map, Value, json};
-
-static NEXT_TEMP_SEQ: AtomicU64 = AtomicU64::new(1);
+use tempfile::NamedTempFile;
 
 /// Env var telling the Claude SDK bridge which `settingSources` list to load (`"user"` vs `"user,project,local"`).
 pub(crate) const CLAUDE_SETTING_SOURCES_ENV: &str = "PAMU_CLAUDE_SETTING_SOURCES";
@@ -96,22 +89,15 @@ fn build_claude_remote_entry(
     Value::Object(obj)
 }
 
-/// RAII handle owning a temporary restricted Claude settings JSON file removed automatically on drop.
+/// RAII handle owning a temporary `0600` restricted Claude settings JSON file removed automatically on drop.
 pub(crate) struct ClaudeTrustSettingsGuard {
-    path: PathBuf,
+    file: NamedTempFile,
 }
 
 impl ClaudeTrustSettingsGuard {
     /// Returns the filesystem path of the materialized restricted settings JSON file.
     pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for ClaudeTrustSettingsGuard {
-    /// Removes the temporary restricted settings file when the Claude session finishes.
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        self.file.path()
     }
 }
 
@@ -157,7 +143,7 @@ pub(crate) fn build_restricted_settings_payload(
     Some(Value::Object(obj))
 }
 
-/// Materializes the restricted settings JSON payload to a `0600` temp file when required by `policy`.
+/// Materializes the restricted settings JSON payload to a `0600` temp file via `tempfile` when required by `policy`.
 pub(crate) fn materialize_restricted_settings_file(
     policy: &WorkspaceSessionTrustPolicy,
 ) -> Result<Option<ClaudeTrustSettingsGuard>, String> {
@@ -166,29 +152,13 @@ pub(crate) fn materialize_restricted_settings_file(
     };
     let serialized = serde_json::to_vec_pretty(&payload)
         .map_err(|err| format!("无法序列化 Claude 受限安全配置：{err}"))?;
-    let seq = NEXT_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id();
-    let path =
-        std::env::temp_dir().join(format!("pamu-claude-restricted-{pid}-{nanos}-{seq}.json"));
-    write_restricted_file(&path, &serialized)
+    let mut file = tempfile::Builder::new()
+        .prefix("pamu-claude-restricted-")
+        .suffix(".json")
+        .tempfile()
+        .map_err(|err| format!("无法创建 Claude 受限安全配置文件：{err}"))?;
+    file.write_all(&serialized)
+        .and_then(|()| file.flush())
         .map_err(|err| format!("无法写入 Claude 受限安全配置文件：{err}"))?;
-    Ok(Some(ClaudeTrustSettingsGuard { path }))
-}
-
-/// Writes `bytes` to `path` creating a new file with `0600` permissions on Unix platforms.
-fn write_restricted_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.flush()
+    Ok(Some(ClaudeTrustSettingsGuard { file }))
 }

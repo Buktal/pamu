@@ -278,26 +278,50 @@ fn parse_seconds_as_ms_value(val: &Value) -> Option<u64> {
     None
 }
 
-/// Scans text for an embedded RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) and returns epoch ms.
+/// Returns whether `bytes[start..start + 19]` matches ASCII `YYYY-MM-DD[T|t| ]HH:MM:SS`.
+fn is_ascii_iso_datetime_prefix(bytes: &[u8], start: usize) -> bool {
+    if start + 19 > bytes.len() {
+        return false;
+    }
+    let slice = &bytes[start..start + 19];
+    slice[0..4].iter().all(u8::is_ascii_digit)
+        && slice[4] == b'-'
+        && slice[5..7].iter().all(u8::is_ascii_digit)
+        && slice[7] == b'-'
+        && slice[8..10].iter().all(u8::is_ascii_digit)
+        && matches!(slice[10], b'T' | b't' | b' ')
+        && slice[11..13].iter().all(u8::is_ascii_digit)
+        && slice[13] == b':'
+        && slice[14..16].iter().all(u8::is_ascii_digit)
+        && slice[16] == b':'
+        && slice[17..19].iter().all(u8::is_ascii_digit)
+}
+
+/// Scans text for an embedded RFC 3339 timestamp (`YYYY-MM-DD[T| ]HH:MM:SS[.fff](Z|±HH:MM)`) and returns epoch ms.
 fn extract_iso_timestamp_from_text(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     if bytes.len() < 20 {
         return None;
     }
     for start in 0..=bytes.len().saturating_sub(20) {
-        if bytes[start + 4] == b'-'
-            && bytes[start + 7] == b'-'
-            && (bytes[start + 10] == b'T' || bytes[start + 10] == b' ')
-            && bytes[start + 13] == b':'
-            && bytes[start + 16] == b':'
-        {
-            let slice = &text[start..];
-            let end = slice
-                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '.' | '+')))
-                .unwrap_or(slice.len());
-            if let Some(ms) = parse_rfc3339_utc_ms(&slice[..end]) {
-                return Some(ms);
-            }
+        if !is_ascii_iso_datetime_prefix(bytes, start) {
+            continue;
+        }
+        // All 19 prefix bytes are verified ASCII, so `start` and `start + 19` are guaranteed UTF-8 boundaries.
+        let tail = &text[start + 19..];
+        let tail_end = tail
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '.' | '+')))
+            .unwrap_or(tail.len());
+        let candidate = text[start..start + 19 + tail_end].trim_end_matches('.');
+        let normalized = if bytes[start + 10] == b' ' {
+            let mut owned = candidate.to_string();
+            owned.replace_range(10..11, "T");
+            owned
+        } else {
+            candidate.to_string()
+        };
+        if let Some(ms) = parse_rfc3339_utc_ms(&normalized) {
+            return Some(ms);
         }
     }
     None
@@ -311,20 +335,35 @@ pub fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_millisecond)
 }
 
-/// Converts a UTC civil date/time into Unix epoch milliseconds via `jiff`.
-fn utc_civil_to_epoch_ms(
+/// Converts a civil date/time into Unix epoch milliseconds in UTC (when `explicit_utc`) or host local timezone.
+fn civil_to_epoch_ms(
     year: i16,
     month: i8,
     day: i8,
     hour: i8,
     minute: i8,
     second: i8,
+    explicit_utc: bool,
 ) -> Option<i64> {
     let dt = jiff::civil::DateTime::new(year, month, day, hour, minute, second, 0).ok()?;
-    jiff::tz::TimeZone::UTC
-        .to_timestamp(dt)
-        .ok()
-        .map(jiff::Timestamp::as_millisecond)
+    let ts = if explicit_utc {
+        jiff::tz::TimeZone::UTC.to_timestamp(dt).ok()?
+    } else {
+        jiff::tz::TimeZone::system()
+            .to_ambiguous_timestamp(dt)
+            .compatible()
+            .ok()?
+    };
+    Some(ts.as_millisecond())
+}
+
+/// Returns whether an optional timezone token explicitly denotes UTC/GMT.
+fn is_explicit_utc_token(token: Option<&str>) -> bool {
+    let Some(raw) = token else {
+        return false;
+    };
+    let clean = raw.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    matches!(clean.to_ascii_lowercase().as_str(), "utc" | "gmt" | "z")
 }
 
 /// Maps an English month name or 3-letter abbreviation to `1..=12`.
@@ -348,31 +387,49 @@ fn parse_english_month(token: &str) -> Option<i8> {
 }
 
 /// Parses Codex-style human-readable `Try again at <Mon DD, YYYY, H:MM AM/PM>` or `Try again at <YYYY-MM-DD HH:MM[:SS]>`.
+/// Timezone-less timestamps resolve in the host local timezone via `jiff::tz::TimeZone::system()` (ADR 0016).
 fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
     let lower = text.to_ascii_lowercase();
     let pos = lower
         .find("try again at ")
         .or_else(|| lower.find("resets at "))?;
-    let tail = text[pos..]
-        .split_once(" at ")
-        .map(|(_, after)| after.trim())?;
-    // Handle `YYYY-MM-DD HH:MM(:SS)?` without trailing `Z` as UTC.
+    let at_rel = lower[pos..].find(" at ")?;
+    let tail = text[pos + at_rel + 4..].trim();
+    // Handle `YYYY-MM-DD HH:MM(:SS)? [UTC|GMT]`.
     if tail.len() >= 16
+        && tail.as_bytes()[0..4].iter().all(u8::is_ascii_digit)
         && tail.as_bytes()[4] == b'-'
+        && tail.as_bytes()[5..7].iter().all(u8::is_ascii_digit)
         && tail.as_bytes()[7] == b'-'
+        && tail.as_bytes()[8..10].iter().all(u8::is_ascii_digit)
+        && tail.as_bytes()[11..13].iter().all(u8::is_ascii_digit)
         && tail.as_bytes()[13] == b':'
+        && tail.as_bytes()[14..16].iter().all(u8::is_ascii_digit)
     {
         let year: i16 = tail.get(0..4)?.parse().ok()?;
         let month: i8 = tail.get(5..7)?.parse().ok()?;
         let day: i8 = tail.get(8..10)?.parse().ok()?;
         let hour: i8 = tail.get(11..13)?.parse().ok()?;
         let minute: i8 = tail.get(14..16)?.parse().ok()?;
-        let second: i8 = tail.get(17..19).and_then(|s| s.parse().ok()).unwrap_or(0);
-        if let Some(ms) = utc_civil_to_epoch_ms(year, month, day, hour, minute, second) {
+        let (second, rest_offset) = if tail.as_bytes().get(16) == Some(&b':')
+            && tail
+                .as_bytes()
+                .get(17..19)
+                .is_some_and(|s| s.iter().all(u8::is_ascii_digit))
+        {
+            (tail.get(17..19)?.parse().ok()?, 19)
+        } else {
+            (0, 16)
+        };
+        let tz_token = tail
+            .get(rest_offset..)
+            .and_then(|s| s.split_whitespace().next());
+        let explicit_utc = is_explicit_utc_token(tz_token);
+        if let Some(ms) = civil_to_epoch_ms(year, month, day, hour, minute, second, explicit_utc) {
             return Some(ms);
         }
     }
-    // Handle `<Mon> <DD>, <YYYY>[,] <H>:<MM> [AM|PM]` (e.g. `Dec 7, 2026, 3:45 PM`).
+    // Handle `<Mon> <DD>, <YYYY>[,] <H>:<MM> [AM|PM] [UTC|GMT]` (e.g. `Dec 7, 2026, 3:45 PM`).
     let tokens: Vec<&str> = tail
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|t| !t.is_empty())
@@ -395,12 +452,23 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
     let meridiem = tokens
         .get(4)
         .map(|s| s.trim_matches('.').to_ascii_lowercase());
-    match meridiem.as_deref() {
-        Some("pm") if hour < 12 => hour += 12,
-        Some("am") if hour == 12 => hour = 0,
-        _ => {}
-    }
-    utc_civil_to_epoch_ms(year, month, day, hour, minute, 0)
+    let tz_index = match meridiem.as_deref() {
+        Some("pm") => {
+            if hour < 12 {
+                hour += 12;
+            }
+            5
+        }
+        Some("am") => {
+            if hour == 12 {
+                hour = 0;
+            }
+            5
+        }
+        _ => 4,
+    };
+    let explicit_utc = is_explicit_utc_token(tokens.get(tz_index).copied());
+    civil_to_epoch_ms(year, month, day, hour, minute, 0, explicit_utc)
 }
 
 /// Scans text for `retry-after`, `try again in`, or `retry in` relative duration expressions.

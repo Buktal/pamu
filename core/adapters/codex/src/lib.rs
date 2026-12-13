@@ -132,10 +132,11 @@ impl ProviderAdapter for CodexAdapter {
                 .args(&trust_launch.args)
                 .arg("app-server")
                 .current_dir(&context.workspace);
-            home::apply_codex_env(&mut command, &context.settings, &resolved_home);
+            // Apply MCP forwarded env vars before Pamu's own Codex runtime env so host credentials and CODEX_HOME always win.
             for (key, value) in &trust_launch.env {
                 command.env(key, value);
             }
+            home::apply_codex_env(&mut command, &context.settings, &resolved_home);
             let process = JsonProcess::spawn(command)?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(run(process, context, input, output));

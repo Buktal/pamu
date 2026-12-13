@@ -652,16 +652,75 @@ impl ManagedWorktreeService {
     }
 }
 
-/// Safely deletes a local branch only when Git confirms it is already fully merged (`git branch -d`).
-fn try_delete_merged_branch(cli: &GitCli, git_common_dir: &Path, branch: &str) -> bool {
+/// Safely deletes a local branch only after proving via `git merge-base --is-ancestor` that it is
+/// fully merged into its recorded `pamu-merge-base` (or main repo `HEAD`), never relying on `git branch -d`
+/// alone (which would delete unmerged branches that happen to match their pushed upstream ref).
+pub(super) fn try_delete_merged_branch(cli: &GitCli, git_common_dir: &Path, branch: &str) -> bool {
     let trimmed = branch.trim();
     if trimmed.is_empty() || trimmed.starts_with('-') {
         return false;
     }
     let git_dir_arg = format!("--git-dir={}", git_common_dir.to_string_lossy());
+    // Never delete the currently checked-out HEAD branch of the primary repository.
+    if let Ok(head_out) = cli.run(
+        git_common_dir,
+        &[
+            git_dir_arg.as_str(),
+            "symbolic-ref",
+            "--short",
+            "-q",
+            "HEAD",
+        ],
+        &[],
+        DEFAULT_GIT_METADATA_MAX_BYTES,
+        None,
+    ) && head_out.succeeded()
+        && head_out.stdout_lossy().trim() == trimmed
+    {
+        return false;
+    }
+    let merge_base_key = format!("branch.{trimmed}.pamu-merge-base");
+    let base_ref = cli
+        .run(
+            git_common_dir,
+            &[
+                git_dir_arg.as_str(),
+                "config",
+                "--get",
+                merge_base_key.as_str(),
+            ],
+            &[],
+            DEFAULT_GIT_METADATA_MAX_BYTES,
+            None,
+        )
+        .ok()
+        .filter(|out| out.succeeded())
+        .map(|out| out.stdout_lossy().trim().to_string())
+        .filter(|s| !s.is_empty() && !s.starts_with('-'))
+        .unwrap_or_else(|| "HEAD".to_string());
+
+    let branch_ref = format!("refs/heads/{trimmed}");
+    let is_merged = cli
+        .run(
+            git_common_dir,
+            &[
+                git_dir_arg.as_str(),
+                "merge-base",
+                "--is-ancestor",
+                branch_ref.as_str(),
+                base_ref.as_str(),
+            ],
+            &[],
+            DEFAULT_GIT_METADATA_MAX_BYTES,
+            None,
+        )
+        .is_ok_and(|out| out.succeeded());
+    if !is_merged {
+        return false;
+    }
     cli.run(
         git_common_dir,
-        &[git_dir_arg.as_str(), "branch", "-d", "--", trimmed],
+        &[git_dir_arg.as_str(), "branch", "-D", "--", trimmed],
         &[],
         DEFAULT_GIT_METADATA_MAX_BYTES,
         None,

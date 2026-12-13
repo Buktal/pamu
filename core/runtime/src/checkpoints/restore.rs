@@ -203,12 +203,13 @@ impl CheckpointService {
             .clone();
 
         self.run_blocking("checkpoint restore apply failed", move || {
+            // Delete paths created after the checkpoint BEFORE restoring so file<->directory swaps never collide.
+            for rel_path in &delete_paths {
+                safe_delete_worktree_file(&repo, &exec, rel_path)?;
+            }
             for (before_commit, entries) in &restore_groups {
                 let paths: Vec<String> = entries.iter().map(|(p, _)| p.clone()).collect();
                 run_git_restore_worktree(&cli, &repo, before_commit, &paths, timeout)?;
-            }
-            for rel_path in &delete_paths {
-                safe_delete_worktree_file(&repo, &exec, rel_path)?;
             }
             #[cfg(test)]
             if let Some(hook) = fault_hook {

@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use uuid::Uuid;
+use tempfile::TempDir;
 
 use crate::{
     RuntimeError,
@@ -49,20 +49,6 @@ pub struct CapturedSnapshot {
 pub enum CaptureOutcome {
     Captured(CapturedSnapshot),
     NonGit,
-}
-
-/// RAII guard removing the disposable temp index file and its `.lock` sidecar on drop.
-struct TempIndexGuard {
-    index_path: PathBuf,
-    lock_path: PathBuf,
-}
-
-impl Drop for TempIndexGuard {
-    /// Best-effort cleanup of the disposable scratch `GIT_INDEX_FILE` outside `.git/`.
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.index_path);
-        let _ = fs::remove_file(&self.lock_path);
-    }
 }
 
 /// Executes one timed Git command via the shared `GitCli` process-tree runner, mapping timeouts to `CheckpointError::Timeout`.
@@ -189,13 +175,11 @@ pub(crate) fn capture_checkpoint_snapshot(
     let deadline = Instant::now() + request.timeout;
     let head_oid = resolve_head_commit(cli, &request.cwd, remaining_budget(deadline)?)?;
 
-    let capture_id = Uuid::new_v4();
-    let temp_index = std::env::temp_dir().join(format!("pamu-cp-idx-{capture_id}"));
-    let temp_index_lock = std::env::temp_dir().join(format!("pamu-cp-idx-{capture_id}.lock"));
-    let _guard = TempIndexGuard {
-        index_path: temp_index.clone(),
-        lock_path: temp_index_lock,
-    };
+    let _temp_dir: TempDir = tempfile::Builder::new()
+        .prefix("pamu-cp-idx-")
+        .tempdir()
+        .map_err(|err| RuntimeError::Git(GitError::CommandFailed(err.to_string())))?;
+    let temp_index = _temp_dir.path().join("index");
 
     let temp_index_str = temp_index.to_string_lossy().into_owned();
     let identity = checkpoint_identity_env();

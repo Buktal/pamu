@@ -8,8 +8,6 @@ use std::{
     time::Duration,
 };
 
-use uuid::Uuid;
-
 use crate::{
     RuntimeError,
     error::GitError,
@@ -215,6 +213,11 @@ fn run_turn_diff_summary(
     if !out.succeeded() {
         return Err(RuntimeError::Git(GitError::CommandFailed(
             out.stderr.trim().to_string(),
+        )));
+    }
+    if out.truncated {
+        return Err(RuntimeError::Git(GitError::CommandFailed(
+            "git diff summary output exceeded metadata byte budget".into(),
         )));
     }
     Ok(out.stdout_lossy())
@@ -616,9 +619,12 @@ fn append_deleted_untracked_diffs(
     timeout: Duration,
     acc: &mut BoundedDiffAccumulator,
 ) -> Result<(), RuntimeError> {
-    let empty_file = std::env::temp_dir().join(format!("pamu-empty-{}.tmp", Uuid::new_v4()));
-    let _ = fs::write(&empty_file, b"");
-    let empty_str = empty_file.to_string_lossy().into_owned();
+    let empty_file = tempfile::Builder::new()
+        .prefix("pamu-empty-")
+        .suffix(".tmp")
+        .tempfile()
+        .map_err(|err| RuntimeError::Git(GitError::CommandFailed(err.to_string())))?;
+    let empty_str = empty_file.path().to_string_lossy().into_owned();
     let repo_root = cli
         .resolve_repository(cwd)
         .map(|r| r.repo_root)
@@ -626,7 +632,11 @@ fn append_deleted_untracked_diffs(
 
     for rel_path in paths {
         let disk_path = repo_root.join(rel_path);
-        if !disk_path.is_file() {
+        // Use `symlink_metadata` so symlinks never dereference and leak files outside the repository.
+        let Ok(meta) = fs::symlink_metadata(&disk_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
             continue;
         }
         let remaining = acc.remaining();
@@ -657,7 +667,6 @@ fn append_deleted_untracked_diffs(
             break;
         }
     }
-    let _ = fs::remove_file(&empty_file);
     Ok(())
 }
 
@@ -689,19 +698,31 @@ fn finalize_bounded_diff(
     }
 }
 
-/// Rewrites `git diff --no-index <abs_path> <empty_temp>` headers into clean `a/<rel>` -> `/dev/null` form.
-fn rewrite_deleted_no_index_header(raw: &str, rel_path: &str) -> String {
+/// Rewrites `git diff --no-index <abs_path> <empty_temp>` header lines into clean `a/<rel>` -> `/dev/null`
+/// form without touching hunk body lines that happen to start with `--- ` or `+++ `.
+pub(super) fn rewrite_deleted_no_index_header(raw: &str, rel_path: &str) -> String {
     if raw.is_empty() {
         return String::new();
     }
     let mut out = String::with_capacity(raw.len());
+    let mut in_header = true;
     for line in raw.split_inclusive('\n') {
-        if line.starts_with("diff --git ") {
-            out.push_str(&format!("diff --git a/{rel_path} b/{rel_path}\n"));
-        } else if line.starts_with("--- ") {
-            out.push_str(&format!("--- a/{rel_path}\n"));
-        } else if line.starts_with("+++ ") {
-            out.push_str("+++ /dev/null\n");
+        if in_header {
+            if line.starts_with("@@ ")
+                || line.starts_with("Binary files ")
+                || line.starts_with("GIT binary patch")
+            {
+                in_header = false;
+                out.push_str(line);
+            } else if line.starts_with("diff --git ") {
+                out.push_str(&format!("diff --git a/{rel_path} b/{rel_path}\n"));
+            } else if line.starts_with("--- ") {
+                out.push_str(&format!("--- a/{rel_path}\n"));
+            } else if line.starts_with("+++ ") {
+                out.push_str("+++ /dev/null\n");
+            } else {
+                out.push_str(line);
+            }
         } else {
             out.push_str(line);
         }

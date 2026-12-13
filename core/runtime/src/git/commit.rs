@@ -3,11 +3,11 @@
 
 use std::{
     collections::HashSet,
-    env, fs,
     path::{Path, PathBuf},
     time::Duration,
 };
 
+use tempfile::TempDir;
 use uuid::Uuid;
 
 use crate::RuntimeError;
@@ -22,29 +22,49 @@ use super::{
     types::{GitCommitResult, GitStatusSnapshot},
 };
 
+/// Maximum literal pathspec argument character budget per `git` invocation (safe below Windows 32K argv cap).
+const MAX_GIT_PATHSPEC_BATCH_CHARS: usize = 16_384;
+
+/// Wraps each validated repo-relative path in `:(top,literal)` and splits into argv-safe batches.
+fn batch_literal_pathspecs(paths: &[String]) -> Vec<Vec<String>> {
+    let mut batches = Vec::new();
+    let mut current = Vec::new();
+    let mut current_chars = 0usize;
+    for path in paths {
+        let spec = format!(":(top,literal){path}");
+        let entry_chars = spec.len().saturating_add(1);
+        if !current.is_empty()
+            && current_chars.saturating_add(entry_chars) > MAX_GIT_PATHSPEC_BATCH_CHARS
+        {
+            batches.push(std::mem::take(&mut current));
+            current_chars = 0;
+        }
+        current_chars = current_chars.saturating_add(entry_chars);
+        current.push(spec);
+    }
+    if !current.is_empty() {
+        batches.push(current);
+    }
+    batches
+}
+
 /// RAII temporary directory guard that deletes its isolated `GIT_INDEX_FILE` directory on drop.
 struct TempIndexDir {
-    path: PathBuf,
+    dir: TempDir,
 }
 
 impl TempIndexDir {
-    /// Creates a unique temporary directory under the OS temp root for an isolated Git index.
+    /// Creates a unique temporary directory via `tempfile` for an isolated Git index.
     fn create() -> Result<Self, RuntimeError> {
-        let path = env::temp_dir().join(format!("pamu-git-index-{}", Uuid::new_v4()));
-        fs::create_dir(&path)?;
-        Ok(Self { path })
+        let dir = tempfile::Builder::new()
+            .prefix("pamu-git-index-")
+            .tempdir()?;
+        Ok(Self { dir })
     }
 
     /// Returns the `index` file path inside this temporary directory.
     fn index_path(&self) -> PathBuf {
-        self.path.join("index")
-    }
-}
-
-impl Drop for TempIndexDir {
-    /// Best-effort removes the temporary index directory on normal exit, error, or unwind.
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        self.dir.path().join("index")
     }
 }
 
@@ -69,13 +89,15 @@ pub(crate) fn stage_workspace_files(
         .map_err(unavailable_reason_to_error)?;
     let repo_paths = validate_and_dedup_repo_paths(&repo, paths)?;
     if !repo_paths.is_empty() {
-        let mut args = Vec::with_capacity(repo_paths.len() + 2);
-        args.push("add".to_string());
-        args.push("--".to_string());
-        args.extend(repo_paths);
-        let output = cli.run_owned(&repo.repo_root, &args, &[])?;
-        if !output.succeeded() {
-            return Err(map_git_command_error("git add", &output));
+        for batch in batch_literal_pathspecs(&repo_paths) {
+            let mut args = Vec::with_capacity(batch.len() + 2);
+            args.push("add".to_string());
+            args.push("--".to_string());
+            args.extend(batch);
+            let output = cli.run_owned(&repo.repo_root, &args, &[])?;
+            if !output.succeeded() {
+                return Err(map_git_command_error("git add", &output));
+            }
         }
     }
     collect_status_for_resolved(cli, workspace_id, &repo, false)
@@ -94,21 +116,23 @@ pub(crate) fn unstage_workspace_files(
     let repo_paths = validate_and_dedup_repo_paths(&repo, paths)?;
     if !repo_paths.is_empty() {
         let has_head = resolve_head_oid(cli, &repo.repo_root).is_some();
-        let mut args = Vec::with_capacity(repo_paths.len() + 4);
-        if has_head {
-            args.push("restore".to_string());
-            args.push("--staged".to_string());
-            args.push("--".to_string());
-        } else {
-            args.push("rm".to_string());
-            args.push("--cached".to_string());
-            args.push("--ignore-unmatch".to_string());
-            args.push("--".to_string());
-        }
-        args.extend(repo_paths);
-        let output = cli.run_owned(&repo.repo_root, &args, &[])?;
-        if !output.succeeded() {
-            return Err(map_git_command_error("git unstage", &output));
+        for batch in batch_literal_pathspecs(&repo_paths) {
+            let mut args = Vec::with_capacity(batch.len() + 4);
+            if has_head {
+                args.push("restore".to_string());
+                args.push("--staged".to_string());
+                args.push("--".to_string());
+            } else {
+                args.push("rm".to_string());
+                args.push("--cached".to_string());
+                args.push("--ignore-unmatch".to_string());
+                args.push("--".to_string());
+            }
+            args.extend(batch);
+            let output = cli.run_owned(&repo.repo_root, &args, &[])?;
+            if !output.succeeded() {
+                return Err(map_git_command_error("git unstage", &output));
+            }
         }
     }
     collect_status_for_resolved(cli, workspace_id, &repo, false)
@@ -532,27 +556,31 @@ pub(crate) fn discard_workspace_files(
         .map_err(unavailable_reason_to_error)?;
     let repo_paths = validate_and_dedup_repo_paths(&repo, paths)?;
     if !repo_paths.is_empty() {
-        let mut untracked_args = vec![
-            "ls-files".to_string(),
-            "--others".to_string(),
-            "--exclude-standard".to_string(),
-            "-z".to_string(),
-            "--".to_string(),
-        ];
-        untracked_args.extend(repo_paths.iter().cloned());
-        let untracked_out = cli.run_owned(&repo.repo_root, &untracked_args, &[])?;
-        if !untracked_out.succeeded() {
-            return Err(map_git_command_error(
-                "git ls-files --others",
-                &untracked_out,
-            ));
+        let mut untracked_set = HashSet::new();
+        for batch in batch_literal_pathspecs(&repo_paths) {
+            let mut untracked_args = vec![
+                "ls-files".to_string(),
+                "--others".to_string(),
+                "--exclude-standard".to_string(),
+                "-z".to_string(),
+                "--".to_string(),
+            ];
+            untracked_args.extend(batch);
+            let untracked_out = cli.run_owned(&repo.repo_root, &untracked_args, &[])?;
+            if !untracked_out.succeeded() {
+                return Err(map_git_command_error(
+                    "git ls-files --others",
+                    &untracked_out,
+                ));
+            }
+            for entry in untracked_out
+                .stdout_lossy()
+                .split('\0')
+                .filter(|entry| !entry.is_empty())
+            {
+                untracked_set.insert(normalize_git_posix_path(entry));
+            }
         }
-        let untracked_set: HashSet<String> = untracked_out
-            .stdout_lossy()
-            .split('\0')
-            .filter(|entry| !entry.is_empty())
-            .map(normalize_git_posix_path)
-            .collect();
 
         let mut tracked = Vec::new();
         let mut untracked = Vec::new();
@@ -564,24 +592,24 @@ pub(crate) fn discard_workspace_files(
             }
         }
 
-        if !tracked.is_empty() {
-            let mut checkout_args = Vec::with_capacity(tracked.len() + 2);
+        for batch in batch_literal_pathspecs(&tracked) {
+            let mut checkout_args = Vec::with_capacity(batch.len() + 2);
             checkout_args.push("checkout".to_string());
             checkout_args.push("--".to_string());
-            checkout_args.extend(tracked);
+            checkout_args.extend(batch);
             let out = cli.run_owned(&repo.repo_root, &checkout_args, &[])?;
             if !out.succeeded() {
                 return Err(map_git_command_error("git checkout --", &out));
             }
         }
 
-        if !untracked.is_empty() {
-            let mut clean_args = Vec::with_capacity(untracked.len() + 4);
+        for batch in batch_literal_pathspecs(&untracked) {
+            let mut clean_args = Vec::with_capacity(batch.len() + 4);
             clean_args.push("clean".to_string());
             clean_args.push("-f".to_string());
             clean_args.push("-d".to_string());
             clean_args.push("--".to_string());
-            clean_args.extend(untracked);
+            clean_args.extend(batch);
             let out = cli.run_owned(&repo.repo_root, &clean_args, &[])?;
             if !out.succeeded() {
                 return Err(map_git_command_error("git clean", &out));

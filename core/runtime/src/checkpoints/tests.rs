@@ -1524,17 +1524,7 @@ mod service_tests {
         let link_path = repo_dir.path().join("ext_link");
         #[cfg(windows)]
         {
-            let status = std::process::Command::new("cmd")
-                .args([
-                    "/C",
-                    "mklink",
-                    "/J",
-                    &link_path.to_string_lossy(),
-                    &external_dir.path().to_string_lossy(),
-                ])
-                .status()
-                .expect("create NTFS junction");
-            assert!(status.success(), "mklink /J should succeed on Windows");
+            junction::create(external_dir.path(), &link_path).expect("create NTFS junction");
         }
         #[cfg(unix)]
         {
@@ -2034,5 +2024,27 @@ mod service_tests {
             preview_dirty.files[0].reason,
             Some(CheckpointRestoreFileReason::ModifiedOnDisk)
         );
+    }
+
+    /// Verifies `rewrite_deleted_no_index_header` rewrites header lines without corrupting
+    /// markdown frontmatter or hunk body lines that start with `--- ` or `+++ `.
+    #[test]
+    fn rewrite_deleted_no_index_header_preserves_body_triple_dash_lines() {
+        let raw = concat!(
+            "diff --git a/tmp/file.md b/tmp/empty\n",
+            "index 1111111..e69de29 100644\n",
+            "--- a/tmp/file.md\n",
+            "+++ b/tmp/empty\n",
+            "@@ -1,3 +0,0 @@\n",
+            "---- leading dashes\n",
+            "--- not a header\n",
+            "+++ also body\n",
+        );
+        let rewritten = super::super::diff_ops::rewrite_deleted_no_index_header(raw, "docs/a.md");
+        assert!(rewritten.contains("diff --git a/docs/a.md b/docs/a.md\n"));
+        assert!(rewritten.contains("--- a/docs/a.md\n"));
+        assert!(rewritten.contains("+++ /dev/null\n"));
+        assert!(rewritten.contains("--- not a header\n"));
+        assert!(rewritten.contains("+++ also body\n"));
     }
 }

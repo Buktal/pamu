@@ -2,12 +2,15 @@
 //! setup command discovery for newly created managed Git worktrees.
 
 use std::{
-    fs,
+    fs::{self, OpenOptions},
+    io,
     path::{Component, Path},
 };
 
 use ignore::{WalkBuilder, overrides::OverrideBuilder};
 use serde::Deserialize;
+
+use crate::workspace_files::validate::is_git_metadata_name;
 
 /// Maximum `.worktreeinclude` file size read from the source repository root (64 KiB).
 const MAX_WORKTREE_INCLUDE_SPEC_BYTES: u64 = 64 * 1024;
@@ -29,16 +32,50 @@ struct WorktreeSetupConfig {
     setup_command: Option<String>,
 }
 
-/// Returns whether a relative path stays strictly inside its root without parent-dir traversal or `.git`.
+/// Returns whether `meta` represents a symlink or Windows NTFS reparse point (junction).
+fn is_symlink_or_reparse_point(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns whether every existing ancestor along `rel` inside `root` is free of symlinks and junctions.
+fn has_symlink_or_reparse_ancestor(root: &Path, rel: &Path) -> bool {
+    let mut current = root.to_path_buf();
+    for component in rel.components() {
+        current.push(component.as_os_str());
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if is_symlink_or_reparse_point(&meta) {
+                    return true;
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
+/// Returns whether a relative path stays strictly inside its root without parent-dir traversal or `.git` segments.
 fn is_safe_relative_worktree_path(rel: &Path) -> bool {
     let mut components = rel.components().peekable();
     if components.peek().is_none() {
         return false;
     }
-    for (idx, component) in components.enumerate() {
+    for component in components {
         match component {
             Component::Normal(part) => {
-                if idx == 0 && part == ".git" {
+                if part.to_str().is_none_or(is_git_metadata_name) {
                     return false;
                 }
             }
@@ -120,6 +157,9 @@ pub(crate) fn copy_worktree_included_files(
         return Vec::new();
     };
 
+    let Ok(canonical_worktree_root) = dunce::canonicalize(worktree_root) else {
+        return Vec::new();
+    };
     let explicit_pruned = collect_explicit_pruned_dirs(&rules);
     let walker = WalkBuilder::new(source_repo_root)
         .standard_filters(false)
@@ -127,11 +167,24 @@ pub(crate) fn copy_worktree_included_files(
         .follow_links(false)
         .overrides(overrides)
         .filter_entry(move |entry| {
-            entry.depth() == 0
-                || !(entry.file_type().is_some_and(|ft| ft.is_dir())
-                    && entry.file_name().to_str().is_some_and(|name| {
-                        PRUNED_HEAVY_DIRS.contains(&name) && !explicit_pruned.contains(&name)
-                    }))
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.path_is_symlink() {
+                return false;
+            }
+            if entry.file_name().to_str().is_none_or(is_git_metadata_name) {
+                return false;
+            }
+            if fs::symlink_metadata(entry.path())
+                .is_ok_and(|meta| is_symlink_or_reparse_point(&meta))
+            {
+                return false;
+            }
+            !(entry.file_type().is_some_and(|ft| ft.is_dir())
+                && entry.file_name().to_str().is_some_and(|name| {
+                    PRUNED_HEAVY_DIRS.contains(&name) && !explicit_pruned.contains(&name)
+                }))
         })
         .build();
 
@@ -155,28 +208,51 @@ pub(crate) fn copy_worktree_included_files(
         if !is_safe_relative_worktree_path(rel) {
             continue;
         }
+        // Reject existing targets including dangling symlinks and reparse-point ancestors in the destination tree.
         let dest_path = worktree_root.join(rel);
-        if dest_path.exists() {
+        if fs::symlink_metadata(&dest_path).is_ok()
+            || has_symlink_or_reparse_ancestor(worktree_root, rel)
+        {
             continue;
         }
         let Ok(meta) = fs::symlink_metadata(src_path) else {
             continue;
         };
-        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        if is_symlink_or_reparse_point(&meta) || !meta.file_type().is_file() {
             continue;
         }
         let next_total = copied_bytes.saturating_add(meta.len());
         if next_total > MAX_WORKTREE_INCLUDE_BYTES {
             continue;
         }
-        if let Some(parent) = dest_path.parent()
-            && fs::create_dir_all(parent).is_err()
-        {
+        let Some(parent) = dest_path.parent() else {
+            continue;
+        };
+        if fs::create_dir_all(parent).is_err() {
             continue;
         }
-        if fs::copy(src_path, &dest_path).is_ok() {
+        let Ok(canonical_parent) = dunce::canonicalize(parent) else {
+            continue;
+        };
+        if !canonical_parent.starts_with(&canonical_worktree_root) {
+            continue;
+        }
+        // Open destination exclusively (`create_new`) so a dangling symlink can never be followed on write.
+        let Ok(mut src_file) = fs::File::open(src_path) else {
+            continue;
+        };
+        let Ok(mut dest_file) = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&dest_path)
+        else {
+            continue;
+        };
+        if io::copy(&mut src_file, &mut dest_file).is_ok() {
             copied_bytes = next_total;
             copied.push(rel.to_string_lossy().replace('\\', "/"));
+        } else {
+            let _ = fs::remove_file(&dest_path);
         }
     }
 
@@ -203,12 +279,12 @@ pub(crate) fn discover_worktree_setup_hook(
 ) -> Option<DiscoveredWorktreeSetupHook> {
     let pamu_dir = worktree_root.join(".pamu");
     let dir_meta = fs::symlink_metadata(&pamu_dir).ok()?;
-    if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
+    if is_symlink_or_reparse_point(&dir_meta) || !dir_meta.file_type().is_dir() {
         return None;
     }
     let config_path = pamu_dir.join("worktree-setup.json");
     let meta = fs::symlink_metadata(&config_path).ok()?;
-    if meta.file_type().is_symlink()
+    if is_symlink_or_reparse_point(&meta)
         || !meta.file_type().is_file()
         || meta.len() > MAX_SETUP_CONFIG_BYTES
     {

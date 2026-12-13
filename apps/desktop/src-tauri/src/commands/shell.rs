@@ -347,26 +347,106 @@ pub(super) fn resolve_external_editor(
     Ok(None)
 }
 
-/// Builds a detached OS command for launching `editor_path` (routing `.cmd`/`.bat` through `cmd.exe` on Windows).
-fn build_external_editor_command(
+/// Resolves a Windows `.cmd`/`.bat` IDE shim (such as `bin\code.cmd`) to its native `.exe` binary
+/// without invoking `cmd.exe`, preventing BatBadBut argument injection and double-quoted path failures.
+#[cfg(windows)]
+pub(super) fn resolve_windows_batch_shim_target(
+    shim_path: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let shim_dir = shim_path.parent()?;
+    let stem = shim_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+
+    // 1. Check standard VS Code / Electron IDE parent-directory native `.exe` layout (`<root>\bin\<cli>.cmd` -> `<root>\<App>.exe`).
+    let electron_exe = match stem.as_str() {
+        "code" => Some("Code.exe"),
+        "code-insiders" => Some("Code - Insiders.exe"),
+        "cursor" => Some("Cursor.exe"),
+        "windsurf" => Some("Windsurf.exe"),
+        "codium" => Some("VSCodium.exe"),
+        "trae" => Some("Trae.exe"),
+        _ => None,
+    };
+    if let Some(exe_name) = electron_exe
+        && let Some(parent_root) = shim_dir.parent()
+    {
+        let candidate = parent_root.join(exe_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    // 2. Check standard JetBrains same-directory / parent-directory `64.exe` launchers.
+    let jetbrains_exe = match stem.as_str() {
+        "idea" => Some("idea64.exe"),
+        "webstorm" => Some("webstorm64.exe"),
+        "rustrover" => Some("rustrover64.exe"),
+        "pycharm" => Some("pycharm64.exe"),
+        "goland" => Some("goland64.exe"),
+        "clion" => Some("clion64.exe"),
+        "rider" => Some("rider64.exe"),
+        _ => None,
+    };
+    if let Some(exe_name) = jetbrains_exe {
+        for base in [Some(shim_dir), shim_dir.parent()].into_iter().flatten() {
+            let candidate = base.join(exe_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 3. Parse a static `.exe` target referenced inside the batch shim (e.g. `"%~dp0\..\MyEditor.exe"`).
+    let content = std::fs::read(shim_path).ok()?;
+    let text = String::from_utf8_lossy(&content[..content.len().min(8 * 1024)]);
+    let shim_dir_with_sep = format!(
+        "{}\\",
+        shim_dir.to_string_lossy().trim_end_matches(['\\', '/'])
+    );
+    for segment in text.split('"') {
+        let trimmed = segment.trim();
+        if !trimmed.to_ascii_lowercase().ends_with(".exe") {
+            continue;
+        }
+        let expanded = trimmed
+            .replace("%~dp0\\", &shim_dir_with_sep)
+            .replace("%~dp0/", &shim_dir_with_sep)
+            .replace("%~dp0", &shim_dir_with_sep);
+        if expanded.contains('%') {
+            continue;
+        }
+        let candidate = std::path::PathBuf::from(expanded);
+        if candidate.is_file() {
+            return dunce::canonicalize(&candidate).ok().or(Some(candidate));
+        }
+    }
+    None
+}
+
+/// Builds a detached OS command for launching `editor_path` directly without invoking `cmd.exe`.
+pub(super) fn build_external_editor_command(
     editor_path: &std::path::Path,
     args: &[String],
-) -> std::process::Command {
+) -> Result<std::process::Command, &'static str> {
     #[cfg(windows)]
-    let mut cmd = if is_windows_batch_script(editor_path) {
-        let mut wrapper = pamu_adapter_support::process::std_command("cmd.exe");
-        wrapper.args(["/d", "/c"]).arg(editor_path);
-        wrapper
+    let resolved_path = if is_windows_batch_script(editor_path) {
+        resolve_windows_batch_shim_target(editor_path)
+            .ok_or("外部编辑器脚本无法解析到原生可执行程序，请在设置中直接选择 .exe 路径")?
     } else {
-        pamu_adapter_support::process::std_command(editor_path)
+        editor_path.to_path_buf()
     };
     #[cfg(not(windows))]
-    let mut cmd = pamu_adapter_support::process::std_command(editor_path);
+    let resolved_path = editor_path.to_path_buf();
+
+    let mut cmd = pamu_adapter_support::process::std_command(&resolved_path);
     cmd.args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    cmd
+    Ok(cmd)
 }
 
 /// Validates and canonicalizes a `~/...` user-global rule or `SKILL.md` file strictly within
@@ -485,14 +565,29 @@ pub async fn shell_open_in_external_editor(
     if let Some(editor_path) = editor_path {
         let editor_label = editor_path.to_string_lossy().into_owned();
         let args = build_external_editor_args(&editor_label, &canonical, line);
-        let mut cmd = build_external_editor_command(&editor_path, &args);
-        match cmd.spawn() {
-            Ok(_) => return Ok(()),
-            Err(_) if preferred.is_some() => {
+        let launch_result =
+            build_external_editor_command(&editor_path, &args).and_then(|mut cmd| {
+                cmd.spawn()
+                    .map_err(|_| "无法启动已配置的外部编辑器，请检查设置中的编辑器路径")
+            });
+        match launch_result {
+            Ok(_child) => {
+                #[cfg(unix)]
+                {
+                    let mut child = _child;
+                    let _ = std::thread::Builder::new()
+                        .name("pamu-editor-reap".into())
+                        .spawn(move || {
+                            let _ = child.wait();
+                        });
+                }
+                return Ok(());
+            }
+            Err(summary) if preferred.is_some() => {
                 return Err(HostCommandError::host(
                     CommandFailureCode::HostOpenFailed,
                     stage::HOST,
-                    "无法启动已配置的外部编辑器，请检查设置中的编辑器路径",
+                    summary,
                 ));
             }
             Err(_) => {}

@@ -267,17 +267,7 @@ fn remove_entry_no_follow_preserves_junction_or_symlink_target_contents() {
 
     #[cfg(windows)]
     {
-        let status = std::process::Command::new("cmd")
-            .args([
-                "/C",
-                "mklink",
-                "/J",
-                &link_path.to_string_lossy(),
-                &target_dir.to_string_lossy(),
-            ])
-            .status()
-            .expect("spawn mklink /J");
-        assert!(status.success(), "mklink /J must succeed");
+        junction::create(&target_dir, &link_path).expect("create NTFS junction");
     }
     #[cfg(unix)]
     {
@@ -313,4 +303,107 @@ fn allocates_unique_8_hex_buckets_and_caps_utf8_output_tail() {
     append_capped_utf8_tail(&mut out, "你好世界abcdef", 10);
     assert!(out.len() <= 10);
     assert!(out.ends_with("abcdef"));
+}
+
+/// Verifies `.worktreeinclude` copying excludes `.git`/case-variant metadata segments and refuses
+/// copying through symlinks or NTFS junctions (including nested directories).
+#[test]
+fn worktreeinclude_skips_git_metadata_and_symlink_or_junction_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src_repo");
+    let dst = dir.path().join("dst_wt");
+    let ext = dir.path().join("external");
+    fs::create_dir_all(src.join("nested").join(".git")).unwrap();
+    fs::create_dir_all(&dst).unwrap();
+    fs::create_dir_all(&ext).unwrap();
+
+    fs::write(src.join(".worktreeinclude"), "**/*\n").unwrap();
+    fs::write(src.join(".env.local"), "OK=1\n").unwrap();
+    fs::write(src.join("nested").join(".git").join("config"), "secret\n").unwrap();
+    fs::write(ext.join("outside.env"), "OUTSIDE=1\n").unwrap();
+
+    // Link inside destination directory pointing outside must never be written through.
+    let dst_link = dst.join("linked_dir");
+    #[cfg(windows)]
+    {
+        junction::create(&ext, &dst_link).expect("create destination junction");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&ext, &dst_link).expect("create destination symlink");
+    }
+    fs::create_dir_all(src.join("linked_dir")).unwrap();
+    fs::write(src.join("linked_dir").join("pwn.env"), "PWN=1\n").unwrap();
+
+    let copied = super::bootstrap::copy_worktree_included_files(&src, &dst);
+    assert!(copied.contains(&".env.local".to_string()));
+    assert!(dst.join(".env.local").is_file());
+    assert!(!dst.join("nested").join(".git").join("config").exists());
+    assert!(
+        !ext.join("pwn.env").exists(),
+        "copy must not traverse destination junction/symlink"
+    );
+}
+
+/// Verifies `try_delete_merged_branch` refuses deleting an unmerged branch even when pushed to an
+/// upstream tracking ref, refuses deleting checked-out HEAD, and deletes a truly merged branch.
+#[test]
+fn try_delete_merged_branch_requires_merge_into_base_not_upstream_only() {
+    let root = tempfile::tempdir().unwrap();
+    let bare = root.path().join("remote.git");
+    let repo = root.path().join("repo");
+    fs::create_dir_all(&bare).unwrap();
+    fs::create_dir_all(&repo).unwrap();
+
+    let git = |cwd: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .output()
+            .expect("git must succeed");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    git(&bare, &["init", "--bare"]);
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.com"]);
+    git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    fs::write(repo.join("a.txt"), "base\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-m", "init"]);
+    git(&repo, &["push", "-u", "origin", "main"]);
+
+    // Create an unmerged branch pushed to origin (where `git branch -d` would have deleted it!).
+    git(&repo, &["checkout", "-b", "feat/unmerged"]);
+    fs::write(repo.join("u.txt"), "unmerged\n").unwrap();
+    git(&repo, &["add", "u.txt"]);
+    git(&repo, &["commit", "-m", "unmerged work"]);
+    git(&repo, &["push", "-u", "origin", "feat/unmerged"]);
+
+    // Create a branch merged into main.
+    git(&repo, &["checkout", "main"]);
+    git(&repo, &["checkout", "-b", "feat/merged"]);
+    git(&repo, &["checkout", "main"]);
+
+    let cli = crate::git::cli::GitCli::new(crate::GitBinaryPolicy::default());
+    let git_common_dir = repo.join(".git");
+
+    assert!(
+        !super::removal::try_delete_merged_branch(&cli, &git_common_dir, "main"),
+        "must not delete checked-out HEAD"
+    );
+    assert!(
+        !super::removal::try_delete_merged_branch(&cli, &git_common_dir, "feat/unmerged"),
+        "must not delete branch unmerged into main even when pushed to upstream"
+    );
+    assert!(
+        super::removal::try_delete_merged_branch(&cli, &git_common_dir, "feat/merged"),
+        "must delete branch whose tip is an ancestor of base ref"
+    );
 }

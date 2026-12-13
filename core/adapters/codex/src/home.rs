@@ -260,10 +260,50 @@ pub(crate) fn build_codex_trust_launch(
         launch.args.push("-c".into());
         launch.args.push(format!("mcp_servers.{key}.enabled=false"));
     }
+    let mut forwarded_env_bindings = std::collections::HashMap::<String, String>::new();
     for (idx, server) in policy.external_mcp_servers.iter().enumerate() {
-        append_codex_mcp_server_args(idx, server, &mut launch);
+        append_codex_mcp_server_args(idx, server, &mut launch, &mut forwarded_env_bindings);
     }
     launch
+}
+
+/// Returns whether `env_name` is a protected host/Codex runtime variable that external MCP servers
+/// must never inject into the `codex app-server` parent environment.
+fn is_protected_codex_runtime_env(env_name: &str) -> bool {
+    let upper = env_name.trim().to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CODEX_HOME"
+            | "OPENAI_API_KEY"
+            | "OPENAI_BASE_URL"
+            | "OPENAI_ORG_ID"
+            | "OPENAI_PROJECT"
+            | "PATH"
+            | "PATHEXT"
+            | "COMSPEC"
+            | "SYSTEMROOT"
+            | "WINDIR"
+            | "HOME"
+            | "USERPROFILE"
+            | "APPDATA"
+            | "LOCALAPPDATA"
+            | "TMP"
+            | "TEMP"
+            | "TMPDIR"
+            | "NODE_OPTIONS"
+            | "NODE_EXTRA_CA_CERTS"
+            | "HTTP_PROXY"
+            | "HTTPS_PROXY"
+            | "ALL_PROXY"
+            | "NO_PROXY"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+            | "RUSTFLAGS"
+    ) || upper.starts_with("CODEX_")
+        || upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || upper.starts_with("XDG_")
+        || upper.starts_with("PAMU_")
 }
 
 /// Appends `-c mcp_servers.<key>.*` arguments and env-var secret references for one external MCP server.
@@ -271,6 +311,7 @@ fn append_codex_mcp_server_args(
     idx: usize,
     server: &ResolvedExternalMcpServer,
     launch: &mut CodexTrustLaunch,
+    forwarded_env_bindings: &mut std::collections::HashMap<String, String>,
 ) {
     let key = format_toml_key(&server.name);
     launch.args.push("-c".into());
@@ -308,7 +349,18 @@ fn append_codex_mcp_server_args(
                     .iter()
                     .any(|s| !s.is_empty() && env_val.contains(s.as_str()));
                 if is_secret {
-                    launch.env.push((env_name.clone(), env_val.clone()));
+                    if is_protected_codex_runtime_env(env_name) {
+                        continue;
+                    }
+                    let norm_key = env_name.to_ascii_uppercase();
+                    if let Some(existing) = forwarded_env_bindings.get(&norm_key) {
+                        if existing != env_val {
+                            continue;
+                        }
+                    } else {
+                        forwarded_env_bindings.insert(norm_key, env_val.clone());
+                        launch.env.push((env_name.clone(), env_val.clone()));
+                    }
                     forwarded_env_vars.push(env_name.clone());
                 } else {
                     let ek = format_toml_key(env_name);

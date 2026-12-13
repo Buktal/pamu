@@ -26,6 +26,7 @@ rusqlite = { version = "0.40", features = ["bundled", "uuid", "backup"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
@@ -39,5 +40,7 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 libc = { workspace = true }
 
 [dev-dependencies]
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+junction = { workspace = true }

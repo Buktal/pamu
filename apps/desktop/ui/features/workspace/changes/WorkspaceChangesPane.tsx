@@ -5,8 +5,10 @@
  */
 
 import type { GitChangeEntry } from "@pamu/contracts";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -51,6 +53,9 @@ export function WorkspaceChangesPane({
   executionRoot,
 }: WorkspaceChangesPaneProps) {
   const { t } = useTranslation();
+  const [discardPendingEntry, setDiscardPendingEntry] =
+    useState<GitChangeEntry | null>(null);
+  const [discardBusy, setDiscardBusy] = useState(false);
 
   const status = useWorkspaceGitStore((state) => state.status);
   const loading = useWorkspaceGitStore((state) => state.loading);
@@ -124,24 +129,30 @@ export function WorkspaceChangesPane({
     [activeSource],
   );
 
-  // Discards unstaged modifications (or deletes untracked file) for a single row.
-  const handleDiscardEntry = useCallback(
-    (entry: GitChangeEntry) => {
-      void workspaceGitStore
-        .getState()
-        .discardFiles([entry.path])
-        .then((ok) => {
-          if (ok) {
-            appToast.info(
-              t("git.discardedFileNotice", {
-                path: entry.workspaceRelativePath ?? entry.path,
-              }),
-            );
-          }
-        });
-    },
-    [t],
-  );
+  // Prompts for explicit confirmation before discarding unstaged modifications or deleting an untracked file.
+  const handleDiscardEntry = useCallback((entry: GitChangeEntry) => {
+    setDiscardPendingEntry(entry);
+  }, []);
+
+  // Executes irreversible working-tree discard only after explicit confirmation in the modal dialog.
+  const handleConfirmDiscard = useCallback(async () => {
+    const entry = discardPendingEntry;
+    if (!entry || discardBusy) return;
+    setDiscardBusy(true);
+    try {
+      const ok = await workspaceGitStore.getState().discardFiles([entry.path]);
+      if (ok) {
+        setDiscardPendingEntry(null);
+        appToast.info(
+          t("git.discardedFileNotice", {
+            path: entry.workspaceRelativePath ?? entry.path,
+          }),
+        );
+      }
+    } finally {
+      setDiscardBusy(false);
+    }
+  }, [discardBusy, discardPendingEntry, t]);
 
   // Fetches remote refs with `--prune` and surfaces a brief toast confirmation.
   const handleFetchRemote = useCallback(() => {
@@ -439,6 +450,49 @@ export function WorkspaceChangesPane({
       ) : (
         listSection
       )}
+      <ConfirmDialog
+        open={discardPendingEntry !== null}
+        onOpenChange={(open) => {
+          if (!open && !discardBusy) setDiscardPendingEntry(null);
+        }}
+        tone="destructive"
+        busy={discardBusy}
+        locked={discardBusy}
+        contentTestId="git-discard-confirm-dialog"
+        title={t("git.discardConfirmTitle")}
+        description={
+          discardPendingEntry
+            ? t("git.discardConfirmDescription", {
+                path:
+                  discardPendingEntry.workspaceRelativePath ??
+                  discardPendingEntry.path,
+              })
+            : undefined
+        }
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={discardBusy}
+              onClick={() => setDiscardPendingEntry(null)}
+            >
+              {t("git.discardConfirmCancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              data-testid="git-discard-confirm-button"
+              disabled={discardBusy}
+              onClick={() => void handleConfirmDiscard()}
+            >
+              {t("git.discardConfirmAction")}
+            </Button>
+          </>
+        }
+      />
     </div>
   );
 }

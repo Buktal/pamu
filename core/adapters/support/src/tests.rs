@@ -85,12 +85,38 @@ mod failure {
         assert_eq!(parse_rfc3339_utc_ms("2026-02-30T12:00:00Z"), None);
     }
 
-    /// Verifies human-readable reset times and compound relative durations parse accurately.
+    /// Verifies human-readable reset times (local tz vs explicit UTC), UTF-8 safety, and compound relative durations.
     #[test]
     fn extracts_rate_limit_timing_for_dates_and_compound_durations() {
-        let (reset_ms, _) =
+        let (utc_reset_ms, _) =
+            extract_rate_limit_timing("Rate limited. Try again at Dec 7, 2026, 3:45 PM UTC.", None);
+        assert_eq!(utc_reset_ms, Some(1_796_658_300_000));
+
+        // Timezone-less reset times resolve in the host local timezone (ADR 0016).
+        let expected_local_ms = jiff::tz::TimeZone::system()
+            .to_ambiguous_timestamp(jiff::civil::date(2026, 12, 7).at(15, 45, 0, 0))
+            .compatible()
+            .expect("valid local datetime")
+            .as_millisecond();
+        let (local_reset_ms, _) =
             extract_rate_limit_timing("Rate limited. Try again at Dec 7, 2026, 3:45 PM.", None);
-        assert_eq!(reset_ms, Some(1_796_658_300_000));
+        assert_eq!(local_reset_ms, Some(expected_local_ms));
+
+        // Case-insensitive "TRY AGAIN AT" + trailing sentence period + space-separated ISO must all parse cleanly.
+        let (upper_ms, _) =
+            extract_rate_limit_timing("LIMIT HIT. TRY AGAIN AT 2026-12-07 15:45 UTC.", None);
+        assert_eq!(upper_ms, Some(1_796_658_300_000));
+        let (iso_dot_ms, _) =
+            extract_rate_limit_timing("Quota resets at 2026-12-07T15:45:00Z.", None);
+        assert_eq!(iso_dot_ms, Some(1_796_658_300_000));
+        let (iso_space_ms, _) =
+            extract_rate_limit_timing("Quota resets at 2026-12-07 15:45:00Z.", None);
+        assert_eq!(iso_space_ms, Some(1_796_658_300_000));
+
+        // Non-ASCII CJK text with dash/colon bytes must never panic on UTF-8 char boundaries.
+        let (cjk_reset, _) =
+            extract_rate_limit_timing("测试-01-01 00:00:00 触发限流，请稍后重试", None);
+        assert_eq!(cjk_reset, None);
 
         let (invalid_reset, _) =
             extract_rate_limit_timing("Try again at Feb 30, 2026, 3:45 PM.", None);
