@@ -1777,7 +1777,7 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
     .unwrap();
     fs::write(
         repo.join(".worktreeinclude"),
-        "# Local env files\n.env*\nconfig/local.json\n",
+        "# Local env files\n.env*\nconfig/local.json\n!node_modules/**\n",
     )
     .unwrap();
     fs::create_dir_all(repo.join(".pamu")).unwrap();

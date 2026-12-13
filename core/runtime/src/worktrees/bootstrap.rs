@@ -79,6 +79,24 @@ const PRUNED_HEAVY_DIRS: &[&str] = &[
     "__pycache__",
 ];
 
+/// Collects heavy directory names explicitly opted into by positive `.worktreeinclude` rules.
+fn collect_explicit_pruned_dirs(rules: &[String]) -> Vec<&'static str> {
+    PRUNED_HEAVY_DIRS
+        .iter()
+        .copied()
+        .filter(|dir| {
+            *dir != ".git"
+                && rules.iter().any(|rule| {
+                    !rule.starts_with('!')
+                        && rule
+                            .trim_start_matches("./")
+                            .split('/')
+                            .any(|seg| seg == *dir)
+                })
+        })
+        .collect()
+}
+
 /// Copies bounded, symlink-free local files matching `.worktreeinclude` from `source_repo_root`
 /// into `worktree_root` without overwriting files already checked out by Git.
 pub(crate) fn copy_worktree_included_files(
@@ -94,46 +112,26 @@ pub(crate) fn copy_worktree_included_files(
     let _ = override_builder.add("!.git/**");
     for rule in &rules {
         let normalized = rule.trim_start_matches("./");
-        if normalized.is_empty() {
-            continue;
+        if !normalized.is_empty() {
+            let _ = override_builder.add(normalized);
         }
-        let _ = override_builder.add(normalized);
     }
     let Ok(overrides) = override_builder.build() else {
         return Vec::new();
     };
 
-    let explicit_pruned: Vec<&'static str> = PRUNED_HEAVY_DIRS
-        .iter()
-        .copied()
-        .filter(|dir| {
-            *dir != ".git"
-                && rules.iter().any(|rule| {
-                    rule.trim_start_matches('!')
-                        .trim_start_matches("./")
-                        .split('/')
-                        .any(|seg| seg == *dir)
-                })
-        })
-        .collect();
-
+    let explicit_pruned = collect_explicit_pruned_dirs(&rules);
     let walker = WalkBuilder::new(source_repo_root)
         .standard_filters(false)
         .hidden(false)
         .follow_links(false)
         .overrides(overrides)
         .filter_entry(move |entry| {
-            if entry.depth() == 0 {
-                return true;
-            }
-            if entry.file_type().is_some_and(|ft| ft.is_dir())
-                && let Some(name) = entry.file_name().to_str()
-                && PRUNED_HEAVY_DIRS.contains(&name)
-                && !explicit_pruned.contains(&name)
-            {
-                return false;
-            }
-            true
+            entry.depth() == 0
+                || !(entry.file_type().is_some_and(|ft| ft.is_dir())
+                    && entry.file_name().to_str().is_some_and(|name| {
+                        PRUNED_HEAVY_DIRS.contains(&name) && !explicit_pruned.contains(&name)
+                    }))
         })
         .build();
 
@@ -144,13 +142,10 @@ pub(crate) fn copy_worktree_included_files(
         if copied.len() >= MAX_WORKTREE_INCLUDE_FILES {
             break;
         }
-        if entry.depth() == 0 || entry.path_is_symlink() {
-            continue;
-        }
-        let Some(file_type) = entry.file_type() else {
-            continue;
-        };
-        if !file_type.is_file() {
+        if entry.depth() == 0
+            || entry.path_is_symlink()
+            || !entry.file_type().is_some_and(|ft| ft.is_file())
+        {
             continue;
         }
         let src_path = entry.path();
@@ -200,13 +195,13 @@ pub(crate) struct DiscoveredWorktreeSetupHook {
     pub declaration_digest: String,
 }
 
-/// Discovers an optional setup command declared in `<source_repo_root>/.pamu/worktree-setup.json`
+/// Discovers an optional setup command declared in `<worktree_root>/.pamu/worktree-setup.json`
 /// and computes its canonical SHA-256 digest without ever executing it automatically.
-/// Rejects symlinked `.pamu` directories, symlinked config files, and canonical escapes outside `source_repo_root`.
+/// Rejects symlinked `.pamu` directories, symlinked config files, and canonical escapes outside `worktree_root`.
 pub(crate) fn discover_worktree_setup_hook(
-    source_repo_root: &Path,
+    worktree_root: &Path,
 ) -> Option<DiscoveredWorktreeSetupHook> {
-    let pamu_dir = source_repo_root.join(".pamu");
+    let pamu_dir = worktree_root.join(".pamu");
     let dir_meta = fs::symlink_metadata(&pamu_dir).ok()?;
     if dir_meta.file_type().is_symlink() || !dir_meta.file_type().is_dir() {
         return None;
@@ -219,7 +214,7 @@ pub(crate) fn discover_worktree_setup_hook(
     {
         return None;
     }
-    let canonical_root = dunce::canonicalize(source_repo_root).ok()?;
+    let canonical_root = dunce::canonicalize(worktree_root).ok()?;
     let canonical_config = dunce::canonicalize(&config_path).ok()?;
     if !canonical_config.starts_with(&canonical_root) {
         return None;
