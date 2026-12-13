@@ -202,4 +202,25 @@ mod terminal {
         assert!(!trunc_utf8);
         assert_eq!(out_utf8, "中文ok");
     }
+
+    /// Verifies ITU colon SGR subparameters (`4:3` curly underline, `4:0` off, `38:2::r:g:b` truecolor)
+    /// and byte-accurate CJK flushing on newline-free streaming output.
+    #[test]
+    fn preserves_colon_sgr_subparameters_and_flushes_cjk_by_bytes() {
+        let (out, spans, _) =
+            normalize_terminal_output("\x1b[4:3mcurly\x1b[4:0mplain\x1b[38:2::10:20:30mitu\x1b[0m");
+        assert_eq!(out, "curlyplainitu");
+        assert_eq!(spans.len(), 3);
+        assert!(spans[0].underline);
+        assert!(!spans[0].italic);
+        assert!(!spans[1].underline);
+        assert_eq!(spans[2].fg.as_deref(), Some("#0a141e"));
+
+        // Newline-free 3-byte CJK stream exceeding a 12-byte cap stays strictly <= 12 bytes.
+        let mut normalizer = TerminalNormalizer::new(12);
+        normalizer.push("一二三四五六");
+        assert!(normalizer.is_truncated());
+        assert!(normalizer.output().len() <= 12);
+        assert_eq!(normalizer.output(), "三四五六");
+    }
 }

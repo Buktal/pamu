@@ -52,25 +52,30 @@ impl ActiveSgr {
         *self = Self::default();
     }
 
-    /// Applies one `vte` CSI SGR parameter list to the active style state.
+    /// Applies one `vte` CSI SGR parameter list (preserving colon subparameters) to the active style state.
     fn apply_vte_params(&mut self, params: &Params) {
         if params.is_empty() {
             self.reset();
             return;
         }
-        let flat: Vec<u16> = params.iter().flat_map(|sub| sub.iter().copied()).collect();
-        if flat.is_empty() {
+        let groups: Vec<&[u16]> = params.iter().collect();
+        if groups.is_empty() {
             self.reset();
             return;
         }
         let mut idx = 0;
-        while idx < flat.len() {
-            match flat[idx] {
+        while idx < groups.len() {
+            let sub = groups[idx];
+            let code = sub.first().copied().unwrap_or(0);
+            match code {
                 0 => self.reset(),
                 1 => self.bold = true,
                 2 => self.dim = true,
                 3 => self.italic = true,
-                4 => self.underline = true,
+                4 => {
+                    // Colon subparameter `\x1b[4:0m` disables underline; `\x1b[4:1..5m` enables underline styles.
+                    self.underline = sub.get(1).copied().unwrap_or(1) != 0;
+                }
                 7 => self.inverse = true,
                 9 => self.strikethrough = true,
                 22 => {
@@ -81,18 +86,22 @@ impl ActiveSgr {
                 24 => self.underline = false,
                 27 => self.inverse = false,
                 29 => self.strikethrough = false,
-                code @ (30..=37 | 90..=97) => self.fg = Some(SgrColor::Standard(code as u8)),
+                c @ (30..=37 | 90..=97) => self.fg = Some(SgrColor::Standard(c as u8)),
                 39 => self.fg = None,
-                code @ (40..=47 | 100..=107) => self.bg = Some(SgrColor::Standard(code as u8)),
+                c @ (40..=47 | 100..=107) => self.bg = Some(SgrColor::Standard(c as u8)),
                 49 => self.bg = None,
                 38 => {
-                    if let Some((color, consumed)) = parse_extended_color(&flat[idx + 1..]) {
+                    if let Some((color, consumed)) =
+                        parse_extended_color_groups(sub, &groups[idx + 1..])
+                    {
                         self.fg = Some(color);
                         idx += consumed;
                     }
                 }
                 48 => {
-                    if let Some((color, consumed)) = parse_extended_color(&flat[idx + 1..]) {
+                    if let Some((color, consumed)) =
+                        parse_extended_color_groups(sub, &groups[idx + 1..])
+                    {
                         self.bg = Some(color);
                         idx += consumed;
                     }
@@ -126,18 +135,42 @@ impl ActiveSgr {
     }
 }
 
-/// Parses a 256-color (`5;n`) or truecolor (`2;r;g;b`) SGR extended color tail.
-fn parse_extended_color(rest: &[u16]) -> Option<(SgrColor, usize)> {
-    match rest {
-        [5, index, ..] => Some((SgrColor::Indexed((*index).min(255) as u8), 2)),
-        [2, r, g, b, ..] => Some((
-            SgrColor::Rgb(
+/// Parses 256-color (`5;n` / `5:n`) or truecolor (`2;r;g;b` / `2:cs:r:g:b` / `2:r:g:b`) SGR extended colors.
+fn parse_extended_color_groups(current: &[u16], following: &[&[u16]]) -> Option<(SgrColor, usize)> {
+    // Colon-subparameter form (ITU T.416): e.g. `38:5:n`, `38:2::r:g:b`, or `38:2:r:g:b`.
+    if current.len() > 1 {
+        let color = match &current[1..] {
+            [5, index, ..] => Some(SgrColor::Indexed((*index).min(255) as u8)),
+            [2, _colorspace, r, g, b, ..] => Some(SgrColor::Rgb(
                 (*r).min(255) as u8,
                 (*g).min(255) as u8,
                 (*b).min(255) as u8,
-            ),
-            4,
-        )),
+            )),
+            [2, r, g, b] => Some(SgrColor::Rgb(
+                (*r).min(255) as u8,
+                (*g).min(255) as u8,
+                (*b).min(255) as u8,
+            )),
+            _ => None,
+        };
+        return color.map(|c| (c, 0));
+    }
+    // Semicolon-separated legacy form: `38;5;n` or `38;2;r;g;b`.
+    let mode = following.first()?.first().copied()?;
+    match mode {
+        5 => {
+            let index = following.get(1)?.first().copied()?;
+            Some((SgrColor::Indexed(index.min(255) as u8), 2))
+        }
+        2 => {
+            let r = following.get(1)?.first().copied()?;
+            let g = following.get(2)?.first().copied()?;
+            let b = following.get(3)?.first().copied()?;
+            Some((
+                SgrColor::Rgb(r.min(255) as u8, g.min(255) as u8, b.min(255) as u8),
+                4,
+            ))
+        }
         _ => None,
     }
 }
@@ -327,6 +360,14 @@ impl ScreenState {
         }
     }
 
+    /// Returns the exact UTF-8 byte length of `current_line`.
+    fn current_line_bytes(&self) -> usize {
+        self.current_line
+            .iter()
+            .map(|cell| cell.ch.len_utf8())
+            .sum()
+    }
+
     /// Renders `committed_spans + current_line` while enforcing `max_bytes` even on newline-free lines.
     fn render_and_enforce_bound(&mut self) -> Vec<AnsiSpan> {
         let mut full = self.committed_spans.clone();
@@ -335,7 +376,7 @@ impl ScreenState {
         if total_bytes > self.max_bytes {
             let (trimmed, did_truncate) = truncate_spans_tail(&full, self.max_bytes);
             self.truncated |= did_truncate;
-            if self.current_line.len() > self.max_bytes {
+            if self.current_line_bytes() > self.max_bytes {
                 self.committed_bytes = trimmed.iter().map(|s| s.text.len()).sum();
                 self.committed_spans = trimmed.clone();
                 self.current_line.clear();
@@ -536,12 +577,55 @@ impl TerminalNormalizer {
             };
         }
 
+        let prev_truncated = self.screen.truncated;
+        let prev_rendered_bytes = self.last_rendered_text.len();
+        let prev_line_len = self.screen.current_line.len();
+
         let mut performer = TerminalPerformer {
             screen: &mut self.screen,
             mutated_existing: false,
         };
         self.parser.advance(&mut performer, chunk.as_bytes());
         let mutated_existing = performer.mutated_existing;
+
+        // O(chunk) fast path for pure appends without overwrites or tail truncation.
+        let current_line_bytes = self.screen.current_line_bytes();
+        let total_bytes = self.screen.committed_bytes + current_line_bytes;
+        if !mutated_existing
+            && self.screen.truncated == prev_truncated
+            && total_bytes <= self.screen.max_bytes
+        {
+            if total_bytes == prev_rendered_bytes {
+                return NormalizeDelta {
+                    changed: false,
+                    replace: false,
+                    text: String::new(),
+                    spans: Vec::new(),
+                    truncated: self.screen.truncated,
+                };
+            }
+            let mut added_spans = Vec::new();
+            if self.screen.committed_bytes > prev_rendered_bytes {
+                let tail_committed = self.screen.committed_bytes - prev_rendered_bytes;
+                let (sliced, _) = truncate_spans_tail(&self.screen.committed_spans, tail_committed);
+                added_spans = sliced;
+                append_cells_as_spans(&mut added_spans, &self.screen.current_line);
+            } else {
+                append_cells_as_spans(&mut added_spans, &self.screen.current_line[prev_line_len..]);
+            }
+            let added_text = spans_plain_text(&added_spans);
+            for span in &added_spans {
+                push_coalesced_span(&mut self.last_rendered_spans, span.clone());
+            }
+            self.last_rendered_text.push_str(&added_text);
+            return NormalizeDelta {
+                changed: true,
+                replace: false,
+                text: added_text,
+                spans: added_spans,
+                truncated: self.screen.truncated,
+            };
+        }
 
         let next_spans = self.screen.render_and_enforce_bound();
         if next_spans == self.last_rendered_spans {
