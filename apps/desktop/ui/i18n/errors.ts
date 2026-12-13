@@ -8,6 +8,7 @@ export const errorsLocale = defineLocaleBundle({
   "zh-CN": {
     errors: {
       title: "操作未能完成",
+      notificationsRegion: "通知",
       dismiss: "关闭提示",
       exportThreadFailed: "导出会话失败，请检查目标目录写入权限后重试。",
       sendTurnFailed: "发送消息失败，草稿已保留，请重试。",
@@ -258,6 +259,7 @@ export const errorsLocale = defineLocaleBundle({
   "en-US": {
     errors: {
       title: "Action could not be completed",
+      notificationsRegion: "Notifications",
       dismiss: "Dismiss",
       exportThreadFailed:
         "Could not export this session. Check write permissions and try again.",

@@ -6,8 +6,13 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Turn } from "@pamu/contracts";
+import { createEditor } from "lexical";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  readEditorSnapshot,
+  replaceEditorWithPlainText,
+} from "@/features/threads/composer-editor/ComposerEditor";
 import {
   buildThreadPromptHistory,
   dequeueFollowup,
@@ -19,6 +24,7 @@ import {
   removeQueuedFollowup,
   setThreadFollowupQueue,
   stepPromptHistory,
+  useFollowupQueueStore,
 } from "@/features/threads/submission";
 import {
   AssistantMessageRow,
@@ -168,6 +174,58 @@ describe("daily-driver conversation & composer loop", () => {
     map = setThreadFollowupQueue(map, `thread-${MAX_QUEUED_THREADS + 1}`, []);
     expect(map[`thread-${MAX_QUEUED_THREADS + 1}`]).toBeUndefined();
     expect(Object.keys(map).length).toBe(MAX_QUEUED_THREADS - 1);
+  });
+
+  test("replaceEditorWithPlainText commits synchronously (discrete: true) so readEditorSnapshot immediately reads new text", () => {
+    const editor = createEditor({
+      namespace: "composer-discrete-test",
+      onError: (err) => {
+        throw err;
+      },
+    });
+    replaceEditorWithPlainText(editor, "Recalled prompt\nLine 2");
+    expect(readEditorSnapshot(editor).text).toBe("Recalled prompt\nLine 2");
+    replaceEditorWithPlainText(editor, "");
+    expect(readEditorSnapshot(editor).text).toBe("");
+  });
+
+  test("useFollowupQueueStore persists per-thread queues synchronously, supports requeueFront rollback, and enforces full cap", () => {
+    useFollowupQueueStore.getState().reset();
+    try {
+      const added = useFollowupQueueStore
+        .getState()
+        .enqueue("thread-a", "First follow-up");
+      expect(added).toEqual({ added: true, reason: undefined });
+      expect(
+        useFollowupQueueStore.getState().queuesByThread["thread-a"]?.[0]?.text,
+      ).toBe("First follow-up");
+
+      // Dequeue + rollback on failed send preserves order at the head of the queue.
+      useFollowupQueueStore.getState().enqueue("thread-a", "Second follow-up");
+      const popped = useFollowupQueueStore.getState().dequeue("thread-a");
+      expect(popped?.text).toBe("First follow-up");
+      if (popped) {
+        useFollowupQueueStore.getState().requeueFront("thread-a", popped);
+      }
+      expect(
+        useFollowupQueueStore
+          .getState()
+          .queuesByThread["thread-a"]?.map((item) => item.text),
+      ).toEqual(["First follow-up", "Second follow-up"]);
+
+      // Fill to cap and verify reason === "full".
+      for (let i = 2; i < MAX_QUEUED_FOLLOWUPS; i += 1) {
+        expect(
+          useFollowupQueueStore.getState().enqueue("thread-a", `msg-${i}`)
+            .added,
+        ).toBe(true);
+      }
+      expect(
+        useFollowupQueueStore.getState().enqueue("thread-a", "overflow"),
+      ).toEqual({ added: false, reason: "full" });
+    } finally {
+      useFollowupQueueStore.getState().reset();
+    }
   });
 
   test("allows re-hydrating a draft from SQLite after 64-thread LRU eviction", async () => {

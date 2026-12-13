@@ -4,6 +4,7 @@
  * early startup notifications in a fixed-capacity FIFO queue.
  */
 import { Toast } from "@base-ui/react/toast";
+import type { CommandFailureEnvelope } from "@pamu/contracts";
 import { isCommandFailure, isCommandFailureEnvelope } from "@/agent/errors";
 
 /** Default auto-dismiss duration (ms) for success and informational toasts. */
@@ -49,7 +50,7 @@ export interface AppToastAction {
 export interface AppToastData {
   tone: AppToastTone;
   errorKey?: NoticeErrorKey;
-  rawError?: unknown;
+  failureEnvelope?: CommandFailureEnvelope;
   action?: AppToastAction;
 }
 
@@ -74,6 +75,20 @@ const startupQueue: QueuedToastEntry[] = [];
 let latestNotice: string | null = null;
 let latestError: string | null = null;
 let latestErrorKey: NoticeErrorKey | null = null;
+
+// Normalizes structured command failures into plain serializable envelopes without retaining raw thrown objects.
+function extractFailureEnvelope(
+  error: unknown,
+): CommandFailureEnvelope | undefined {
+  if (isCommandFailure(error) || isCommandFailureEnvelope(error)) {
+    return {
+      code: error.code,
+      errorId: error.errorId ?? "",
+      message: error.message.trim(),
+    };
+  }
+  return undefined;
+}
 
 // Zero-i18n fallback extracting plain messages from CommandFailure envelopes, Errors, and strings.
 function extractPlainErrorMessage(error: unknown): string | null {
@@ -193,6 +208,7 @@ export const appToast = {
 
   // Emits a recoverable error toast from an unknown thrown value with a localized fallback key.
   errorFromUnknown(error: unknown, fallbackKey: NoticeErrorKey): void {
+    const failureEnvelope = extractFailureEnvelope(error);
     const plain = extractPlainErrorMessage(error);
     latestError = plain;
     latestErrorKey = plain ? null : fallbackKey;
@@ -202,7 +218,7 @@ export const appToast = {
       data: {
         tone: "error",
         errorKey: fallbackKey,
-        rawError: error,
+        failureEnvelope,
       },
     });
   },

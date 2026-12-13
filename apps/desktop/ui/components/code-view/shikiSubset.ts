@@ -63,10 +63,13 @@ export const bundledLanguages: Readonly<
   zig: () => import("@shikijs/langs/zig"),
 };
 
-/** Dual light/dark theme loaders bundled exclusively for Markdown highlighting workers. */
+/** Dual light/dark theme loaders bundled exclusively for Markdown and CodeView highlighters. */
 export const SHIKI_THEME_LOADERS: Readonly<
   Record<CuratedThemeName, () => ThemeInput>
 > = {
   "github-light": () => import("@shikijs/themes/github-light"),
   "github-dark": () => import("@shikijs/themes/github-dark"),
 };
+
+/** Alias-compatible Shiki theme map exposing strictly Pamu's dual light/dark themes. */
+export const bundledThemes = SHIKI_THEME_LOADERS;

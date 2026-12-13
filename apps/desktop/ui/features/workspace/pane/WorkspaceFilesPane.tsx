@@ -250,7 +250,6 @@ export function WorkspaceFilesPane({
           rootError={tree.rootError}
           rootTruncated={tree.rootTruncated}
           gitStatusByPath={gitStatusByPath}
-          onExpandedDirsChange={tree.setExpandedDirs}
           onToggleDirectory={tree.toggleDirectory}
           onSelectFile={handleSelectFile}
           onSelectPath={tree.selectPath}

@@ -391,22 +391,21 @@ export function resolveTreeKeyAction(params: {
 }): TreeKeyAction | null {
   const { key, rows, expandedDirs } = params;
   if (rows.length === 0) return null;
-  const clamped =
-    params.activeIndex >= 0 && params.activeIndex < rows.length
-      ? params.activeIndex
-      : 0;
-  const current = rows[clamped];
-  if (!current) return null;
+  const hasActive = params.activeIndex >= 0 && params.activeIndex < rows.length;
 
   if (key === "ArrowDown") {
-    const nextIndex = Math.min(rows.length - 1, clamped + 1);
+    const nextIndex = hasActive
+      ? Math.min(rows.length - 1, params.activeIndex + 1)
+      : 0;
     const nextRow = rows[nextIndex];
     return nextRow
       ? { type: "focus", index: nextIndex, path: nextRow.node.id }
       : null;
   }
   if (key === "ArrowUp") {
-    const nextIndex = Math.max(0, clamped - 1);
+    const nextIndex = hasActive
+      ? Math.max(0, params.activeIndex - 1)
+      : rows.length - 1;
     const nextRow = rows[nextIndex];
     return nextRow
       ? { type: "focus", index: nextIndex, path: nextRow.node.id }
@@ -423,6 +422,10 @@ export function resolveTreeKeyAction(params: {
       ? { type: "focus", index: lastIndex, path: last.node.id }
       : null;
   }
+
+  const clamped = hasActive ? params.activeIndex : 0;
+  const current = rows[clamped];
+  if (!current) return null;
   const isDir = current.node.entry.kind === "directory";
   const isExpanded = isDir && expandedDirs.has(current.node.id);
   if (key === "ArrowRight") {
@@ -454,6 +457,34 @@ export function resolveTreeKeyAction(params: {
     return isDir
       ? { type: "toggleDir", path: current.node.id }
       : { type: "openFile", path: current.node.id };
+  }
+  return null;
+}
+
+// Finds the next visible tree row matching a WAI-ARIA typeahead prefix, wrapping around cleanly.
+export function findTreeTypeaheadMatch(params: {
+  rows: readonly FlattenedFileTreeRow[];
+  activeIndex: number;
+  query: string;
+}): { index: number; path: string } | null {
+  const { rows, activeIndex, query } = params;
+  const normalized = query.toLowerCase();
+  if (rows.length === 0 || normalized.length === 0) return null;
+
+  // Multi-character queries stay on the active row if it continues to match; single-char queries cycle forward.
+  const startIndex =
+    activeIndex >= 0 && activeIndex < rows.length
+      ? normalized.length > 1
+        ? activeIndex
+        : (activeIndex + 1) % rows.length
+      : 0;
+
+  for (let offset = 0; offset < rows.length; offset += 1) {
+    const index = (startIndex + offset) % rows.length;
+    const row = rows[index];
+    if (row?.node.entry.name.toLowerCase().startsWith(normalized)) {
+      return { index, path: row.node.id };
+    }
   }
   return null;
 }

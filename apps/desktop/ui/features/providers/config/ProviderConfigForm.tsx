@@ -187,6 +187,7 @@ export function ProviderConfigForm({
 
       {/* First-class API Key, Base URL, and endpoint presets synced to encrypted environment rows */}
       <ProviderApiCredentialsPanel
+        key={active.instance.id}
         driver={driver}
         rows={draft.environment}
         disabled={saving}

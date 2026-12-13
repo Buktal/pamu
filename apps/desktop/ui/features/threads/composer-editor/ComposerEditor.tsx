@@ -108,8 +108,11 @@ export interface ComposerEditorProps {
   onPasteFiles?: (event: ClipboardEvent) => void;
 }
 
-// Replaces editor contents with plain text paragraphs without triggering user-edit loops.
-function replaceEditorWithPlainText(editor: LexicalEditor, text: string): void {
+// Replaces editor contents with plain text paragraphs synchronously without triggering user-edit loops.
+export function replaceEditorWithPlainText(
+  editor: LexicalEditor,
+  text: string,
+): void {
   editor.update(
     () => {
       const root = $getRoot();
@@ -124,7 +127,7 @@ function replaceEditorWithPlainText(editor: LexicalEditor, text: string): void {
       }
       root.selectEnd();
     },
-    { tag: PROGRAMMATIC_UPDATE_TAG },
+    { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
   );
 }
 
@@ -219,7 +222,9 @@ export function insertSlashTriggerInEditor(editor: LexicalEditor): void {
 }
 
 // Reads the current prompt Markdown, serialized JSON, structured references, and invalid-token flag.
-function readEditorSnapshot(editor: LexicalEditor): ComposerEditorChange {
+export function readEditorSnapshot(
+  editor: LexicalEditor,
+): ComposerEditorChange {
   const editorState = editor.getEditorState();
   let text = "";
   let references: WorkspaceReference[] = [];
@@ -312,6 +317,7 @@ function ComposerInnerBridge({
       return;
     }
     lastHydratedKeyRef.current = editorKey;
+    historyCursorRef.current = null;
     if (richDraft?.editorStateJson) {
       try {
         const parsed = editor.parseEditorState(richDraft.editorStateJson);

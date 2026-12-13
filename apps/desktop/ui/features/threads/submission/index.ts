@@ -13,6 +13,7 @@ export {
   removeQueuedFollowup,
   setThreadFollowupQueue,
   stepPromptHistory,
+  useFollowupQueueStore,
   useThreadDailyDriver,
 } from "./followupQueue";
 export {

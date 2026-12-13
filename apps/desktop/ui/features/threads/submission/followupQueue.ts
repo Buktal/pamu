@@ -1,18 +1,15 @@
 /**
- * Bounded per-thread follow-up queue, empty-composer prompt history recall stepper,
- * and assistant turn Markdown extraction helpers for thread daily-driver workflows.
+ * Bounded per-thread follow-up queue (Zustand store surviving view unmounts),
+ * empty-composer prompt history recall stepper, and assistant turn Markdown extraction
+ * helpers for thread daily-driver workflows.
  */
 
 import type { Turn } from "@pamu/contracts";
-import {
-  type RefObject,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { useDraftStore } from "@/state";
+import { type RefObject, useCallback, useEffect, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
+import { create } from "zustand";
+import { setBoundedMapEntry } from "@/lib/utils";
+import { appToast, useDraftStore } from "@/state";
 import type { ComposerEditorHandle } from "../composer-editor/ComposerEditor";
 
 /** Maximum queued follow-up messages buffered per thread while a turn is streaming. */
@@ -25,6 +22,8 @@ export interface QueuedFollowupItem {
   id: string;
   text: string;
 }
+
+const EMPTY_FOLLOWUP_QUEUE: QueuedFollowupItem[] = [];
 
 // Updates one thread's follow-up queue, pruning empty entries and enforcing `MAX_QUEUED_THREADS` FIFO eviction.
 export function setThreadFollowupQueue(
@@ -55,10 +54,13 @@ export function enqueueFollowup(
   queue: readonly QueuedFollowupItem[],
   rawText: string,
   maxItems: number = MAX_QUEUED_FOLLOWUPS,
-): { queue: QueuedFollowupItem[]; added: boolean } {
+): { queue: QueuedFollowupItem[]; added: boolean; reason?: "empty" | "full" } {
   const text = rawText.trim();
-  if (!text || queue.length >= maxItems) {
-    return { queue: [...queue], added: false };
+  if (!text) {
+    return { queue: [...queue], added: false, reason: "empty" };
+  }
+  if (queue.length >= maxItems) {
+    return { queue: [...queue], added: false, reason: "full" };
   }
   const item: QueuedFollowupItem = {
     id: `followup-${nextQueueItemSeq++}`,
@@ -85,6 +87,84 @@ export function removeQueuedFollowup(
 ): QueuedFollowupItem[] {
   return queue.filter((item) => item.id !== id);
 }
+
+interface FollowupQueueState {
+  queuesByThread: Record<string, QueuedFollowupItem[]>;
+  enqueue: (
+    threadId: string,
+    rawText: string,
+  ) => { added: boolean; reason?: "empty" | "full" };
+  dequeue: (threadId: string) => QueuedFollowupItem | null;
+  requeueFront: (threadId: string, item: QueuedFollowupItem) => void;
+  remove: (threadId: string, id: string) => void;
+  reset: () => void;
+}
+
+/** Persistent in-memory Zustand store retaining bounded per-thread follow-up queues across route switches. */
+export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
+  queuesByThread: {},
+  enqueue(threadId, rawText) {
+    const current = get().queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE;
+    const result = enqueueFollowup(current, rawText);
+    if (result.added) {
+      set((state) => ({
+        queuesByThread: setThreadFollowupQueue(
+          state.queuesByThread,
+          threadId,
+          result.queue,
+        ),
+      }));
+    }
+    return { added: result.added, reason: result.reason };
+  },
+  dequeue(threadId) {
+    const current = get().queuesByThread[threadId];
+    if (!current || current.length === 0) {
+      return null;
+    }
+    const { next, queue } = dequeueFollowup(current);
+    set((state) => ({
+      queuesByThread: setThreadFollowupQueue(
+        state.queuesByThread,
+        threadId,
+        queue,
+      ),
+    }));
+    return next;
+  },
+  requeueFront(threadId, item) {
+    set((state) => {
+      const current = state.queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE;
+      if (current.some((existing) => existing.id === item.id)) {
+        return state;
+      }
+      const nextQueue = [item, ...current].slice(0, MAX_QUEUED_FOLLOWUPS);
+      return {
+        queuesByThread: setThreadFollowupQueue(
+          state.queuesByThread,
+          threadId,
+          nextQueue,
+        ),
+      };
+    });
+  },
+  remove(threadId, id) {
+    set((state) => {
+      const current = state.queuesByThread[threadId];
+      if (!current) return state;
+      return {
+        queuesByThread: setThreadFollowupQueue(
+          state.queuesByThread,
+          threadId,
+          removeQueuedFollowup(current, id),
+        ),
+      };
+    });
+  },
+  reset() {
+    set({ queuesByThread: {} });
+  },
+}));
 
 // Steps through chronological user prompt history on ArrowUp / ArrowDown in an empty composer.
 export function stepPromptHistory(
@@ -159,45 +239,34 @@ export function useThreadDailyDriver(params: {
     composerEditorRef,
     onSendDirectPrompt,
   } = params;
+  const { t } = useTranslation();
   const setThreadDraft = useDraftStore((state) => state.setThreadDraft);
   const promptHistory = useMemo(() => buildThreadPromptHistory(turns), [turns]);
-  const [queuedByThread, setQueuedByThread] = useState<
-    Record<string, QueuedFollowupItem[]>
-  >({});
-  const queuedFollowups = queuedByThread[threadId] ?? [];
-  const wasBusyRef = useRef(activeTurnRunning);
+  const queuedFollowups = useFollowupQueueStore(
+    (state) => state.queuesByThread[threadId] ?? EMPTY_FOLLOWUP_QUEUE,
+  );
+  const wasBusyByThreadRef = useRef<Map<string, boolean>>(new Map());
+  const dispatchingThreadsRef = useRef<Set<string>>(new Set());
 
   const handleEnqueueFollowup = useCallback(() => {
     const raw =
       composerEditorRef.current?.getSnapshot().text ??
       useDraftStore.getState().threadDrafts[threadId] ??
       "";
-    let added = false;
-    setQueuedByThread((prev) => {
-      const current = prev[threadId] ?? [];
-      const result = enqueueFollowup(current, raw);
-      added = result.added;
-      return result.added
-        ? setThreadFollowupQueue(prev, threadId, result.queue)
-        : prev;
-    });
-    if (added) {
+    const outcome = useFollowupQueueStore.getState().enqueue(threadId, raw);
+    if (outcome.added) {
       setThreadDraft(threadId, "", null);
       composerEditorRef.current?.clear();
+    } else if (outcome.reason === "full") {
+      appToast.info(
+        t("thread.followupQueueFull", { max: MAX_QUEUED_FOLLOWUPS }),
+      );
     }
-  }, [composerEditorRef, setThreadDraft, threadId]);
+  }, [composerEditorRef, setThreadDraft, t, threadId]);
 
   const handleRemoveQueuedFollowup = useCallback(
     (id: string) => {
-      setQueuedByThread((prev) => {
-        const current = prev[threadId];
-        if (!current) return prev;
-        return setThreadFollowupQueue(
-          prev,
-          threadId,
-          removeQueuedFollowup(current, id),
-        );
-      });
+      useFollowupQueueStore.getState().remove(threadId, id);
     },
     [threadId],
   );
@@ -212,23 +281,43 @@ export function useThreadDailyDriver(params: {
   );
 
   useEffect(() => {
-    const wasBusy = wasBusyRef.current;
-    wasBusyRef.current = activeTurnRunning;
+    const wasBusy = wasBusyByThreadRef.current.get(threadId) === true;
+    setBoundedMapEntry(
+      wasBusyByThreadRef.current,
+      threadId,
+      activeTurnRunning,
+      MAX_QUEUED_THREADS,
+    );
     if (!wasBusy || activeTurnRunning) return;
     if (
       isArchived ||
       exitSettling ||
       hasPendingRequests ||
-      queuedFollowups.length === 0
+      queuedFollowups.length === 0 ||
+      dispatchingThreadsRef.current.has(threadId)
     ) {
       return;
     }
     const lastTurn = turns[turns.length - 1];
     if (lastTurn && lastTurn.status !== "completed") return;
-    const { next, queue } = dequeueFollowup(queuedFollowups);
+    const next = useFollowupQueueStore.getState().dequeue(threadId);
     if (!next) return;
-    setQueuedByThread((prev) => setThreadFollowupQueue(prev, threadId, queue));
-    void onSendDirectPrompt(next.text);
+
+    dispatchingThreadsRef.current.add(threadId);
+    void onSendDirectPrompt(next.text)
+      .then(
+        (dispatched) => {
+          if (!dispatched) {
+            useFollowupQueueStore.getState().requeueFront(threadId, next);
+          }
+        },
+        () => {
+          useFollowupQueueStore.getState().requeueFront(threadId, next);
+        },
+      )
+      .finally(() => {
+        dispatchingThreadsRef.current.delete(threadId);
+      });
   }, [
     activeTurnRunning,
     exitSettling,

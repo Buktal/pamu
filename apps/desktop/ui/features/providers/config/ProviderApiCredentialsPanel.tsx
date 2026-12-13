@@ -20,6 +20,7 @@ import type { EnvVarDraftRow } from "./driverFieldSchema";
 import {
   applyProviderPresetToEnv,
   DRIVER_API_CREDENTIAL_BINDINGS,
+  inferProviderPresetFromEnv,
   type ProviderApiEndpointPreset,
   readPlainEnvVar,
   readSecretEnvVarDraft,
@@ -44,21 +45,28 @@ export function ProviderApiCredentialsPanel({
 }: ProviderApiCredentialsPanelProps) {
   const { t } = useTranslation();
   const binding = DRIVER_API_CREDENTIAL_BINDINGS[driver];
-  const [selectedPreset, setSelectedPreset] =
-    useState<ProviderApiEndpointPreset | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
 
   if (!binding) return null;
 
+  const manualPreset =
+    selectedPresetId === null
+      ? null
+      : (binding.presets.find((preset) => preset.id === selectedPresetId) ??
+        null);
+  const inferredPreset = inferProviderPresetFromEnv(driver, rows);
+  const activePreset = manualPreset ?? inferredPreset;
+
   const activeApiKeyEnv =
-    selectedPreset?.apiKeyEnvName ?? binding.defaultApiKeyEnvName;
+    activePreset?.apiKeyEnvName ?? binding.defaultApiKeyEnvName;
   const activeBaseUrlEnv =
-    selectedPreset?.baseUrlEnvName ?? binding.defaultBaseUrlEnvName;
+    activePreset?.baseUrlEnvName ?? binding.defaultBaseUrlEnvName;
 
   const currentBaseUrl = readPlainEnvVar(rows, activeBaseUrlEnv);
   const currentApiKeyDraft = readSecretEnvVarDraft(rows, activeApiKeyEnv);
 
   const handleSelectPreset = (preset: ProviderApiEndpointPreset) => {
-    setSelectedPreset(preset);
+    setSelectedPresetId(preset.id);
     onChange(applyProviderPresetToEnv(rows, preset));
   };
 
@@ -85,8 +93,9 @@ export function ProviderApiCredentialsPanel({
           <div className="flex flex-wrap gap-1.5">
             {binding.presets.map((preset) => {
               const isMatched =
-                currentBaseUrl.trim() === preset.baseUrl &&
-                (selectedPreset === null || selectedPreset.id === preset.id);
+                activePreset?.id === preset.id &&
+                readPlainEnvVar(rows, preset.baseUrlEnvName).trim() ===
+                  preset.baseUrl;
               return (
                 <Button
                   key={preset.id}

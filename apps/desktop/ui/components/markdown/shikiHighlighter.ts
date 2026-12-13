@@ -35,6 +35,7 @@ export interface HighlightedCodeResult {
 
 export const MAX_SHIKI_CACHE_ENTRIES = 200;
 const WORKER_IDLE_TTL_MS = 30_000;
+const WORKER_REQUEST_TIMEOUT_MS = 10_000;
 
 const SHIKI_THEMES: Record<CodeThemeMode, CuratedThemeName> =
   SHARED_CODE_THEMES;
@@ -83,10 +84,12 @@ const fallbackPendingLoads = new Map<string, Promise<boolean>>();
 let sharedWorker: Worker | null = null;
 let workerIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let nextRequestId = 1;
-const pendingWorkerRequests = new Map<
-  number,
-  (result: HighlightedCodeResult | null) => void
->();
+interface PendingWorkerRequest {
+  resolve: (result: HighlightedCodeResult | null) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+const pendingWorkerRequests = new Map<number, PendingWorkerRequest>();
 
 // Normalizes a code fence language identifier to a canonical lowercase name or "text".
 export function normalizeCodeLanguage(raw?: string): string {
@@ -122,12 +125,17 @@ function scheduleWorkerIdleTeardown(): void {
 
 // Resolves all pending worker calls with null and discards a crashed worker instance.
 function resetCrashedWorker(): void {
+  if (workerIdleTimer !== null) {
+    clearTimeout(workerIdleTimer);
+    workerIdleTimer = null;
+  }
   if (sharedWorker) {
     sharedWorker.terminate();
     sharedWorker = null;
   }
-  for (const resolve of pendingWorkerRequests.values()) {
-    resolve(null);
+  for (const entry of pendingWorkerRequests.values()) {
+    clearTimeout(entry.timer);
+    entry.resolve(null);
   }
   pendingWorkerRequests.clear();
 }
@@ -149,21 +157,25 @@ function getSharedWorker(): Worker | null {
       "message",
       (event: MessageEvent<ShikiWorkerResponse>) => {
         const { id, lines } = event.data;
-        const resolve = pendingWorkerRequests.get(id);
-        if (!resolve) return;
+        const entry = pendingWorkerRequests.get(id);
+        if (!entry) return;
+        clearTimeout(entry.timer);
         pendingWorkerRequests.delete(id);
-        resolve(lines ? { lines } : null);
+        entry.resolve(lines ? { lines } : null);
         scheduleWorkerIdleTeardown();
       },
     );
     sharedWorker.addEventListener("error", () => {
       resetCrashedWorker();
     });
+    sharedWorker.addEventListener("messageerror", () => {
+      resetCrashedWorker();
+    });
   }
   return sharedWorker;
 }
 
-// Runs syntax highlighting inside the shared Web Worker.
+// Runs syntax highlighting inside the shared Web Worker with timeout and postMessage error safety.
 function highlightInWorker(
   worker: Worker,
   code: string,
@@ -173,9 +185,21 @@ function highlightInWorker(
   const id = nextRequestId;
   nextRequestId += 1;
   return new Promise((resolve) => {
-    pendingWorkerRequests.set(id, resolve);
+    const timer = setTimeout(() => {
+      if (!pendingWorkerRequests.delete(id)) return;
+      resolve(null);
+      scheduleWorkerIdleTeardown();
+    }, WORKER_REQUEST_TIMEOUT_MS);
+    pendingWorkerRequests.set(id, { resolve, timer });
     const request: ShikiWorkerRequest = { id, code, language, theme };
-    worker.postMessage(request);
+    try {
+      worker.postMessage(request);
+    } catch {
+      clearTimeout(timer);
+      pendingWorkerRequests.delete(id);
+      resetCrashedWorker();
+      resolve(null);
+    }
   });
 }
 
@@ -271,7 +295,7 @@ export async function highlightCodeToTokens(
   let result: HighlightedCodeResult | null = null;
   if (worker) {
     result = await highlightInWorker(worker, code, language, theme);
-  } else {
+  } else if (!import.meta.env?.PROD) {
     const highlighter = await getFallbackHighlighter();
     const ready = await ensureFallbackLanguage(highlighter, language);
     if (!ready) return null;

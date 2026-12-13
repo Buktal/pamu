@@ -1,7 +1,7 @@
 /**
  * Virtualized lazy workspace file tree built on `@tanstack/react-virtual` and WAI-ARIA `role="tree"`,
- * `material-icon-theme` icons, optional semantic Git status coloring, and shadcn `<ContextMenu>`
- * actions (copy relative/absolute path, reveal, external open, insert `@` mention).
+ * `material-icon-theme` icons, optional semantic Git status coloring, and a single hoisted shadcn
+ * `<ContextMenu>` (copy relative/absolute path, reveal, external open, insert `@` mention).
  */
 
 import type { WorkspaceDirectoryEntry } from "@pamu/contracts";
@@ -23,6 +23,7 @@ import {
   useId,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -42,6 +43,7 @@ import { isImeComposing } from "@/lib/shortcuts";
 import {
   dispatchTreeRowClick,
   type FlattenedFileTreeRow,
+  findTreeTypeaheadMatch,
   flattenVisibleTreeRows,
   type GitFileStatusKind,
   resolveTreeEntryColorClass,
@@ -54,6 +56,7 @@ const TREE_ROW_HEIGHT = 28;
 const TREE_OVERSCAN = 12;
 const INDENT_PX = 14;
 const BASE_PADDING_PX = 8;
+const TYPEAHEAD_RESET_MS = 700;
 
 export interface WorkspaceFileTreeProps {
   workspaceName: string;
@@ -66,7 +69,6 @@ export interface WorkspaceFileTreeProps {
   rootError: string | null;
   rootTruncated: boolean;
   gitStatusByPath?: ReadonlyMap<string, GitFileStatusKind>;
-  onExpandedDirsChange: (next: Set<string>) => void;
   onToggleDirectory: (relativeDir: string) => void;
   onSelectFile: (relativePath: string) => void;
   onSelectPath: (relativePath: string) => void;
@@ -99,14 +101,10 @@ interface TreeRowProps {
   onToggleDirectory: (relativeDir: string) => void;
   onSelectFile: (relativePath: string) => void;
   onSelectPath: (relativePath: string) => void;
-  onCopyRelativePath: (entry: WorkspaceDirectoryEntry) => void;
-  onCopyAbsolutePath: (entry: WorkspaceDirectoryEntry) => void;
-  onRevealInFileManager: (entry: WorkspaceDirectoryEntry) => void;
-  onOpenExternal: (entry: WorkspaceDirectoryEntry) => void;
-  onInsertMention: (entry: WorkspaceDirectoryEntry) => void;
+  onOpenContextMenu: (entry: WorkspaceDirectoryEntry) => void;
 }
 
-// Renders one virtualized ARIA `treeitem` row with chevron, Material icon, Git color, and context menu.
+// Renders one virtualized ARIA `treeitem` row with chevron, Material icon, and Git status color.
 function WorkspaceFileTreeRow({
   row,
   rowDomId,
@@ -118,11 +116,7 @@ function WorkspaceFileTreeRow({
   onToggleDirectory,
   onSelectFile,
   onSelectPath,
-  onCopyRelativePath,
-  onCopyAbsolutePath,
-  onRevealInFileManager,
-  onOpenExternal,
-  onInsertMention,
+  onOpenContextMenu,
 }: TreeRowProps) {
   const { t } = useTranslation();
   const { node, level, posInSet, setSize } = row;
@@ -137,8 +131,10 @@ function WorkspaceFileTreeRow({
   const paddingLeft = BASE_PADDING_PX + Math.max(0, level - 1) * INDENT_PX;
 
   return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: WAI-ARIA treeitem keyboard interaction is handled on the parent role="tree" via aria-activedescendant.
     <div
       id={rowDomId}
+      data-tree-row-path={node.id}
       role="treeitem"
       tabIndex={-1}
       aria-level={level}
@@ -150,153 +146,115 @@ function WorkspaceFileTreeRow({
         height: TREE_ROW_HEIGHT,
         transform: `translateY(${translateY}px)`,
       }}
+      onContextMenu={() => {
+        onSelectPath(node.id);
+        onOpenContextMenu(entry);
+      }}
+      onClick={(event) => {
+        dispatchTreeRowClick({
+          target: event.target,
+          nodeId: node.id,
+          isDirectory: isDir,
+          onSelectPath,
+          onToggleDirectory,
+          onSelectFile,
+        });
+      }}
       className={cn(
-        "group absolute inset-x-0 top-0 flex cursor-default items-center rounded-md outline-none transition-colors select-none",
+        "group absolute inset-x-0 top-0 flex cursor-default items-center rounded-md pr-2 outline-none transition-colors select-none",
         isSelected ? "bg-selected text-foreground" : "hover:bg-surface-hover",
         isHighlighted && "bg-find-highlight",
       )}
     >
-      <ContextMenu>
-        <ContextMenuTrigger
-          className="flex h-7 w-full min-w-0 items-center pr-2"
-          style={{ paddingLeft }}
-          onClick={(event) => {
-            dispatchTreeRowClick({
-              target: event.target,
-              nodeId: node.id,
-              isDirectory: isDir,
-              onSelectPath,
-              onToggleDirectory,
-              onSelectFile,
-            });
-          }}
+      <div
+        className="flex h-7 w-full min-w-0 items-center"
+        style={{ paddingLeft }}
+      >
+        {isDir ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            data-tree-chevron="true"
+            aria-label={
+              isExpanded
+                ? t("files.collapseFolder", { name: entry.name })
+                : t("files.expandFolder", { name: entry.name })
+            }
+            onClick={(event) => {
+              event.stopPropagation();
+              onSelectPath(node.id);
+              onToggleDirectory(node.id);
+            }}
+            className="mr-1 flex size-4 shrink-0 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:text-foreground"
+          >
+            {node.isLoading ? (
+              <Spinner className="size-3" />
+            ) : (
+              <ChevronRight
+                className={cn(
+                  "size-3.5 transition-transform duration-150",
+                  isExpanded && "rotate-90",
+                )}
+              />
+            )}
+          </button>
+        ) : (
+          <span className="mr-1 inline-block size-4 shrink-0" />
+        )}
+
+        <WorkspaceFileIcon
+          name={entry.name}
+          kind={entry.kind}
+          expanded={isExpanded}
+          className="mr-1.5 size-4"
+        />
+
+        <span
+          title={entry.relativePath}
+          className={cn("min-w-0 flex-1 truncate text-sm", colorClass)}
         >
-          {isDir ? (
-            <button
-              type="button"
-              tabIndex={-1}
-              data-tree-chevron="true"
-              aria-label={
-                isExpanded
-                  ? t("files.collapseFolder", { name: entry.name })
-                  : t("files.expandFolder", { name: entry.name })
-              }
-              onClick={(event) => {
-                event.stopPropagation();
-                onSelectPath(node.id);
-                onToggleDirectory(node.id);
-              }}
-              className="mr-1 flex size-4 shrink-0 items-center justify-center rounded-sm text-subtle-foreground outline-none hover:text-foreground"
-            >
-              {node.isLoading ? (
-                <Spinner className="size-3" />
-              ) : (
-                <ChevronRight
-                  className={cn(
-                    "size-3.5 transition-transform duration-150",
-                    isExpanded && "rotate-90",
-                  )}
-                />
-              )}
-            </button>
-          ) : (
-            <span className="mr-1 inline-block size-4 shrink-0" />
-          )}
+          {entry.name}
+        </span>
 
-          <WorkspaceFileIcon
-            name={entry.name}
-            kind={entry.kind}
-            expanded={isExpanded}
-            className="mr-1.5 size-4"
+        {entry.isSymlink && (
+          <Link2
+            aria-hidden="true"
+            className="ml-1 size-3 shrink-0 text-subtle-foreground"
           />
+        )}
 
-          <span
-            title={entry.relativePath}
-            className={cn("min-w-0 flex-1 truncate text-sm", colorClass)}
+        {node.truncated && (
+          <StatusBadge
+            tone="neutral"
+            title={t("files.directoryTruncatedHint")}
+            className="ml-1 shrink-0 font-mono"
           >
-            {entry.name}
+            2000+
+          </StatusBadge>
+        )}
+
+        {node.error && (
+          <span title={node.error} className="ml-1 shrink-0 text-destructive">
+            <AlertCircle className="size-3" />
           </span>
+        )}
 
-          {entry.isSymlink && (
-            <Link2
-              aria-hidden="true"
-              className="ml-1 size-3 shrink-0 text-subtle-foreground"
-            />
-          )}
-
-          {node.truncated && (
-            <StatusBadge
-              tone="neutral"
-              title={t("files.directoryTruncatedHint")}
-              className="ml-1 shrink-0 font-mono"
-            >
-              2000+
-            </StatusBadge>
-          )}
-
-          {node.error && (
-            <span title={node.error} className="ml-1 shrink-0 text-destructive">
-              <AlertCircle className="size-3" />
-            </span>
-          )}
-
-          {badgeLetter && (
-            <span
-              className={cn(
-                "ml-1.5 shrink-0 font-mono text-xs font-medium",
-                colorClass,
-              )}
-            >
-              {badgeLetter}
-            </span>
-          )}
-        </ContextMenuTrigger>
-
-        <AppContextMenuContent className="w-52">
-          <ContextMenuItem
-            onClick={() => onCopyRelativePath(entry)}
-            className="text-sm"
+        {badgeLetter && (
+          <span
+            className={cn(
+              "ml-1.5 shrink-0 font-mono text-xs font-medium",
+              colorClass,
+            )}
           >
-            <Copy className="size-3.5" />
-            <span>{t("files.copyRelativePath")}</span>
-          </ContextMenuItem>
-          <ContextMenuItem
-            onClick={() => onCopyAbsolutePath(entry)}
-            className="text-sm"
-          >
-            <Copy className="size-3.5" />
-            <span>{t("files.copyAbsolutePath")}</span>
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            onClick={() => onRevealInFileManager(entry)}
-            className="text-sm"
-          >
-            <FolderOpen className="size-3.5" />
-            <span>{t("files.revealInFileManager")}</span>
-          </ContextMenuItem>
-          <ContextMenuItem
-            onClick={() => onOpenExternal(entry)}
-            className="text-sm"
-          >
-            <ExternalLink className="size-3.5" />
-            <span>{t("files.openExternal")}</span>
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem
-            onClick={() => onInsertMention(entry)}
-            className="text-sm"
-          >
-            <AtSign className="size-3.5" />
-            <span>{t("files.insertMention")}</span>
-          </ContextMenuItem>
-        </AppContextMenuContent>
-      </ContextMenu>
+            {badgeLetter}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
 
-// Virtualized ARIA tree rendering lazy-loaded workspace folders and files with context menus.
+// Virtualized ARIA tree rendering lazy-loaded workspace folders and files with a hoisted context menu.
 export function WorkspaceFileTree({
   workspaceName,
   nodes,
@@ -321,6 +279,10 @@ export function WorkspaceFileTree({
   const { t } = useTranslation();
   const treeId = useId();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const typeaheadBufferRef = useRef("");
+  const typeaheadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [contextEntry, setContextEntry] =
+    useState<WorkspaceDirectoryEntry | null>(null);
 
   const rows = useMemo(() => flattenVisibleTreeRows(nodes), [nodes]);
   const selectedIndex = useMemo(
@@ -336,6 +298,16 @@ export function WorkspaceFileTree({
     overscan: TREE_OVERSCAN,
   });
 
+  // Clears any pending typeahead reset timer on unmount.
+  useEffect(
+    () => () => {
+      if (typeaheadTimerRef.current !== null) {
+        clearTimeout(typeaheadTimerRef.current);
+      }
+    },
+    [],
+  );
+
   // Scrolls the virtualized tree cleanly to a search-revealed node even when far outside the viewport.
   useEffect(() => {
     if (!revealTarget) return;
@@ -344,27 +316,74 @@ export function WorkspaceFileTree({
     virtualizer.scrollToIndex(index, { align: "center" });
   }, [revealTarget, rows, virtualizer]);
 
-  // Handles standard WAI-ARIA TreeView keyboard navigation while yielding during CJK IME composition.
+  // Handles standard WAI-ARIA TreeView keyboard navigation and buffered typeahead while ignoring portaled menus and IME.
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (isImeComposing(event.nativeEvent)) return;
+      if (
+        event.target instanceof Node &&
+        !event.currentTarget.contains(event.target)
+      ) {
+        return;
+      }
+
       const action = resolveTreeKeyAction({
         key: event.key,
         rows,
         activeIndex: selectedIndex,
         expandedDirs,
       });
-      if (!action) return;
-      event.preventDefault();
-      if (action.type === "focus") {
-        onSelectPath(action.path);
-        virtualizer.scrollToIndex(action.index, { align: "auto" });
-      } else if (action.type === "toggleDir") {
-        onSelectPath(action.path);
-        onToggleDirectory(action.path);
-      } else {
-        onSelectPath(action.path);
-        onSelectFile(action.path);
+      if (action) {
+        event.preventDefault();
+        if (action.type === "focus") {
+          onSelectPath(action.path);
+          virtualizer.scrollToIndex(action.index, { align: "auto" });
+        } else if (action.type === "toggleDir") {
+          onSelectPath(action.path);
+          onToggleDirectory(action.path);
+        } else {
+          onSelectPath(action.path);
+          onSelectFile(action.path);
+        }
+        return;
+      }
+
+      // Printable single-character WAI-ARIA typeahead without modifier keys.
+      if (
+        event.key.length === 1 &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        (event.key !== " " || typeaheadBufferRef.current.length > 0)
+      ) {
+        const nextQuery = `${typeaheadBufferRef.current}${event.key}`;
+        typeaheadBufferRef.current = nextQuery;
+        if (typeaheadTimerRef.current !== null) {
+          clearTimeout(typeaheadTimerRef.current);
+        }
+        typeaheadTimerRef.current = setTimeout(() => {
+          typeaheadBufferRef.current = "";
+          typeaheadTimerRef.current = null;
+        }, TYPEAHEAD_RESET_MS);
+
+        const match =
+          findTreeTypeaheadMatch({
+            rows,
+            activeIndex: selectedIndex,
+            query: nextQuery,
+          }) ??
+          (nextQuery.length > 1
+            ? findTreeTypeaheadMatch({
+                rows,
+                activeIndex: selectedIndex,
+                query: event.key,
+              })
+            : null);
+        if (match) {
+          event.preventDefault();
+          onSelectPath(match.path);
+          virtualizer.scrollToIndex(match.index, { align: "auto" });
+        }
       }
     },
     [
@@ -424,8 +443,13 @@ export function WorkspaceFileTree({
     );
   }
 
-  const activeDescendantId =
-    selectedIndex >= 0 ? `${treeId}-row-${selectedIndex}` : undefined;
+  const virtualItems = virtualizer.getVirtualItems();
+  const isSelectedMounted =
+    selectedIndex >= 0 &&
+    virtualItems.some((virtualRow) => virtualRow.index === selectedIndex);
+  const activeDescendantId = isSelectedMounted
+    ? `${treeId}-row-${selectedIndex}`
+    : undefined;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -438,46 +462,103 @@ export function WorkspaceFileTree({
           />
         </div>
       )}
-      <div
-        ref={scrollRef}
-        role="tree"
-        tabIndex={0}
-        aria-label={t("files.treeAriaLabel", { name: workspaceName })}
-        aria-activedescendant={activeDescendantId}
-        data-testid="workspace-file-tree"
-        onKeyDown={handleKeyDown}
-        className="min-h-0 flex-1 overflow-auto px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+      <ContextMenu
+        open={contextEntry !== null}
+        onOpenChange={(open) => {
+          if (!open) setContextEntry(null);
+        }}
       >
-        <div
-          className="relative w-full"
-          style={{ height: virtualizer.getTotalSize() }}
+        <ContextMenuTrigger
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          onContextMenu={(event) => {
+            if (
+              !(event.target instanceof HTMLElement) ||
+              !event.target.closest("[data-tree-row-path]")
+            ) {
+              setContextEntry(null);
+            }
+          }}
         >
-          {virtualizer.getVirtualItems().map((virtualRow) => {
-            const row = rows[virtualRow.index];
-            if (!row) return null;
-            return (
-              <WorkspaceFileTreeRow
-                key={row.node.id}
-                row={row}
-                rowDomId={`${treeId}-row-${virtualRow.index}`}
-                translateY={virtualRow.start}
-                isSelected={selectedPath === row.node.id}
-                isExpanded={expandedDirs.has(row.node.id)}
-                isHighlighted={highlightedPath === row.node.id}
-                gitStatus={gitStatusByPath?.get(row.node.id)}
-                onToggleDirectory={onToggleDirectory}
-                onSelectFile={onSelectFile}
-                onSelectPath={onSelectPath}
-                onCopyRelativePath={onCopyRelativePath}
-                onCopyAbsolutePath={onCopyAbsolutePath}
-                onRevealInFileManager={onRevealInFileManager}
-                onOpenExternal={onOpenExternal}
-                onInsertMention={onInsertMention}
-              />
-            );
-          })}
-        </div>
-      </div>
+          <div
+            ref={scrollRef}
+            role="tree"
+            tabIndex={0}
+            aria-label={t("files.treeAriaLabel", { name: workspaceName })}
+            aria-activedescendant={activeDescendantId}
+            data-testid="workspace-file-tree"
+            onKeyDown={handleKeyDown}
+            className="min-h-0 flex-1 overflow-auto px-1.5 py-1 outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <div
+              className="relative w-full"
+              style={{ height: virtualizer.getTotalSize() }}
+            >
+              {virtualItems.map((virtualRow) => {
+                const row = rows[virtualRow.index];
+                if (!row) return null;
+                return (
+                  <WorkspaceFileTreeRow
+                    key={row.node.id}
+                    row={row}
+                    rowDomId={`${treeId}-row-${virtualRow.index}`}
+                    translateY={virtualRow.start}
+                    isSelected={selectedPath === row.node.id}
+                    isExpanded={expandedDirs.has(row.node.id)}
+                    isHighlighted={highlightedPath === row.node.id}
+                    gitStatus={gitStatusByPath?.get(row.node.id)}
+                    onToggleDirectory={onToggleDirectory}
+                    onSelectFile={onSelectFile}
+                    onSelectPath={onSelectPath}
+                    onOpenContextMenu={setContextEntry}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        </ContextMenuTrigger>
+
+        {contextEntry && (
+          <AppContextMenuContent className="w-52">
+            <ContextMenuItem
+              onClick={() => onCopyRelativePath(contextEntry)}
+              className="text-sm"
+            >
+              <Copy className="size-3.5" />
+              <span>{t("files.copyRelativePath")}</span>
+            </ContextMenuItem>
+            <ContextMenuItem
+              onClick={() => onCopyAbsolutePath(contextEntry)}
+              className="text-sm"
+            >
+              <Copy className="size-3.5" />
+              <span>{t("files.copyAbsolutePath")}</span>
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              onClick={() => onRevealInFileManager(contextEntry)}
+              className="text-sm"
+            >
+              <FolderOpen className="size-3.5" />
+              <span>{t("files.revealInFileManager")}</span>
+            </ContextMenuItem>
+            <ContextMenuItem
+              onClick={() => onOpenExternal(contextEntry)}
+              className="text-sm"
+            >
+              <ExternalLink className="size-3.5" />
+              <span>{t("files.openExternal")}</span>
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              onClick={() => onInsertMention(contextEntry)}
+              className="text-sm"
+            >
+              <AtSign className="size-3.5" />
+              <span>{t("files.insertMention")}</span>
+            </ContextMenuItem>
+          </AppContextMenuContent>
+        )}
+      </ContextMenu>
     </div>
   );
 }

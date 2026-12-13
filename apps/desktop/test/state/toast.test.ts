@@ -106,11 +106,11 @@ describe("appToast startup buffer and dispatch", () => {
       {
         tone: "error",
         errorKey: "errors.saveSettingsFailed",
-        rawError: new CommandFailure({
+        failureEnvelope: {
           code: "disk_full",
           errorId: "123e4567-e89b-12d3-a456-426614174000",
           message: "后端中文兜底",
-        }),
+        },
       },
       (key) => i18n.t(key),
     );
@@ -124,11 +124,37 @@ describe("appToast startup buffer and dispatch", () => {
       {
         tone: "error",
         errorKey: "errors.saveSettingsFailed",
-        rawError: null,
       },
       (key) => i18n.t(key),
     );
     expect(fallback).toBe(i18n.t("errors.saveSettingsFailed"));
+
+    // Verify errorFromUnknown extracts a normalized failureEnvelope without keeping raw Error objects.
+    const emitted: Array<{ data?: { failureEnvelope?: unknown } }> = [];
+    const addSpy = spyOn(appToastManager, "add").mockImplementation(((options: {
+      data?: { failureEnvelope?: unknown };
+    }) => {
+      emitted.push(options);
+      return `toast-${emitted.length}`;
+    }) as typeof appToastManager.add);
+    try {
+      mountToastHost();
+      appToast.errorFromUnknown(
+        new CommandFailure({
+          code: "disk_full",
+          errorId: "abc-123",
+          message: "Disk full",
+        }),
+        "errors.saveSettingsFailed",
+      );
+      expect(emitted[emitted.length - 1]?.data?.failureEnvelope).toEqual({
+        code: "disk_full",
+        errorId: "abc-123",
+        message: "Disk full",
+      });
+    } finally {
+      addSpy.mockRestore();
+    }
 
     appToast.dismissAll();
     expect(getToastSnapshot()).toEqual({

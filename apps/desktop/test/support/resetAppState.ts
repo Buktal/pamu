@@ -8,6 +8,7 @@ import {
   DEFAULT_DESKTOP_SETTINGS,
 } from "@/agent/desktopSettingsModel";
 import { useExtensionUnreadStore } from "@/features/extensions";
+import { useFollowupQueueStore } from "@/features/threads/submission";
 import { useFolderTrustStore } from "@/features/workspace/folderTrustStore";
 import {
   appToast,
@@ -50,4 +51,5 @@ export function resetAppStateForTests(): void {
   useWorkbenchSyncStore.getState().reset();
   useFolderTrustStore.getState().reset();
   useExtensionUnreadStore.getState().reset();
+  useFollowupQueueStore.getState().reset();
 }

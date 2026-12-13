@@ -16,6 +16,7 @@ import {
   computeTabsToRefreshOnWatchEvent,
   createEmptyFileTreeState,
   dispatchTreeRowClick,
+  findTreeTypeaheadMatch,
   flattenVisibleTreeRows,
   getAncestorDirs,
   getParentRelativeDir,
@@ -552,5 +553,37 @@ describe("fileTreeModel", () => {
         expandedDirs: state.expandedDirs,
       }),
     ).toEqual({ type: "focus", index: 2, path: "README.md" });
+
+    // Unselected tree: ArrowDown selects row 0 (never skips to row 1), ArrowUp selects last row.
+    expect(
+      resolveTreeKeyAction({
+        key: "ArrowDown",
+        rows,
+        activeIndex: -1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "focus", index: 0, path: "src" });
+    expect(
+      resolveTreeKeyAction({
+        key: "ArrowUp",
+        rows,
+        activeIndex: -1,
+        expandedDirs: state.expandedDirs,
+      }),
+    ).toEqual({ type: "focus", index: 2, path: "README.md" });
+
+    // Buffered case-insensitive typeahead cycles forward and matches multi-char prefixes.
+    expect(
+      findTreeTypeaheadMatch({ rows, activeIndex: -1, query: "r" }),
+    ).toEqual({ index: 2, path: "README.md" });
+    expect(
+      findTreeTypeaheadMatch({ rows, activeIndex: 0, query: "ma" }),
+    ).toEqual({ index: 1, path: "src/main.rs" });
+    expect(
+      findTreeTypeaheadMatch({ rows, activeIndex: 2, query: "s" }),
+    ).toEqual({ index: 0, path: "src" });
+    expect(
+      findTreeTypeaheadMatch({ rows, activeIndex: 0, query: "zzz" }),
+    ).toBeNull();
   });
 });

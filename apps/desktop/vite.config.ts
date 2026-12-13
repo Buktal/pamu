@@ -2,13 +2,90 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 
 const host = process.env.TAURI_DEV_HOST;
 
+const VIRTUAL_HIGHLIGHTS_THEMES_ID = "\0pamu:highlights-themes";
+const VIRTUAL_PIERRE_THEMING_THEMES_ID = "\0pamu:pierre-theming-themes";
+const VIRTUAL_WORKER_EMPTY_LANGS_ID = "\0pamu:worker-empty-shiki-langs";
+
+const SHIKI_SUBSET_PATH = fileURLToPath(
+  new URL("./ui/components/code-view/shikiSubset.ts", import.meta.url),
+);
+
+// Restricts `@pierre/diffs` and Shiki language/theme catalogs to Pamu's curated subset.
+function curateCodeHighlighterAssetsPlugin(isWorker: boolean): Plugin {
+  let highlightsImporter: string | undefined;
+  return {
+    name: isWorker
+      ? "pamu-curate-code-assets-worker"
+      : "pamu-curate-code-assets-main",
+    enforce: "pre",
+    config() {
+      return isWorker ? { define: { __DIFFS_WORKER__: "true" } } : undefined;
+    },
+    async resolveId(source, importer, options) {
+      if (source === "shiki/langs") {
+        // `@pierre/diffs` resolves languages exclusively on the main thread; stub its dead worker branch.
+        return isWorker ? VIRTUAL_WORKER_EMPTY_LANGS_ID : SHIKI_SUBSET_PATH;
+      }
+      if (source === "shiki/themes") {
+        return SHIKI_SUBSET_PATH;
+      }
+      if (source === "@pierre/highlights/themes/loader") {
+        highlightsImporter = importer ?? highlightsImporter;
+        return VIRTUAL_HIGHLIGHTS_THEMES_ID;
+      }
+      if (source === "@pierre/theming/themes") {
+        return VIRTUAL_PIERRE_THEMING_THEMES_ID;
+      }
+      if (
+        importer === VIRTUAL_HIGHLIGHTS_THEMES_ID &&
+        source.startsWith("@pierre/highlights/themes/") &&
+        highlightsImporter
+      ) {
+        return this.resolve(source, highlightsImporter, {
+          ...options,
+          skipSelf: true,
+        });
+      }
+      return null;
+    },
+    load(id) {
+      if (id === VIRTUAL_WORKER_EMPTY_LANGS_ID) {
+        return "export const bundledLanguages = {};";
+      }
+      if (id === VIRTUAL_HIGHLIGHTS_THEMES_ID) {
+        return [
+          "export const themes = {",
+          '  "github-light": () => import("@pierre/highlights/themes/github-light"),',
+          '  "github-dark": () => import("@pierre/highlights/themes/github-dark"),',
+          "};",
+        ].join("\n");
+      }
+      if (id === VIRTUAL_PIERRE_THEMING_THEMES_ID) {
+        return [
+          "const loaders = {",
+          '  "github-light": () => import("@shikijs/themes/github-light"),',
+          '  "github-dark": () => import("@shikijs/themes/github-dark"),',
+          "};",
+          "export const themes = {",
+          "  getTheme(name) {",
+          "    const load = loaders[name];",
+          "    return load ? { name, load } : undefined;",
+          "  },",
+          "};",
+        ].join("\n");
+      }
+      return null;
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), curateCodeHighlighterAssetsPlugin(false)],
 
   // Source aliases kept in sync with apps/desktop/tsconfig paths so `@pamu/contracts` resolves runtime constants directly from `packages/contracts/`.
   resolve: {
@@ -23,18 +100,12 @@ export default defineConfig(() => ({
           new URL("../../packages/contracts/index.ts", import.meta.url),
         ),
       },
-      {
-        // Restricts Shiki's dynamic `shiki/langs` lookup inside `@pierre/diffs` workers to Pamu's curated mainstream subset.
-        find: /^shiki\/langs$/,
-        replacement: fileURLToPath(
-          new URL("./ui/components/code-view/shikiSubset.ts", import.meta.url),
-        ),
-      },
     ],
   },
 
   worker: {
     format: "es" as const,
+    plugins: () => [curateCodeHighlighterAssetsPlugin(true)],
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

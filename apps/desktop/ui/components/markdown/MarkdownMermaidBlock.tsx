@@ -4,7 +4,7 @@
  * offers Diagram / Source toggle and copy actions, and falls back cleanly to raw source on errors.
  */
 import { Code2, Workflow } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
@@ -21,6 +21,8 @@ interface MarkdownMermaidBlockProps {
 type MermaidPluginModule = typeof import("@streamdown/mermaid");
 
 let mermaidModulePromise: Promise<MermaidPluginModule> | null = null;
+let mermaidRenderQueue: Promise<void> = Promise.resolve();
+let nextMermaidRenderSeq = 1;
 
 // Lazily loads `@streamdown/mermaid` once on first closed diagram block.
 function loadMermaidModule(): Promise<MermaidPluginModule> {
@@ -33,6 +35,29 @@ function loadMermaidModule(): Promise<MermaidPluginModule> {
   return mermaidModulePromise;
 }
 
+// Serializes Mermaid global theme initialization and SVG rendering with a unique per-render DOM ID.
+function renderMermaidSerialized(
+  code: string,
+  themeMode: CodeThemeMode,
+): Promise<string> {
+  const task = mermaidRenderQueue.then(async () => {
+    const mod = await loadMermaidModule();
+    const renderId = `pamu-mermaid-${nextMermaidRenderSeq++}`;
+    const instance = mod.mermaid.getMermaid({
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: themeMode === "dark" ? "dark" : "default",
+    });
+    const output = await instance.render(renderId, code);
+    return output.svg;
+  });
+  mermaidRenderQueue = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  return task;
+}
+
 // Renders a fenced Mermaid diagram with lazy plugin loading, Diagram/Source toggle, and safe fallback.
 export function MarkdownMermaidBlock({
   code,
@@ -41,7 +66,6 @@ export function MarkdownMermaidBlock({
 }: MarkdownMermaidBlockProps) {
   const { t } = useTranslation();
   const normalizedCode = trimTrailingSingleNewline(code);
-  const reactId = useId();
   const [copied, copyCode] = useCopyFeedback();
   const [showSource, setShowSource] = useState(false);
   const [svg, setSvg] = useState<string | null>(null);
@@ -52,19 +76,10 @@ export function MarkdownMermaidBlock({
       return;
     }
     let cancelled = false;
-    const renderId = `pamu-mermaid-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
-    void loadMermaidModule()
-      .then((mod) => {
-        const instance = mod.mermaid.getMermaid({
-          startOnLoad: false,
-          securityLevel: "strict",
-          theme: themeMode === "dark" ? "dark" : "default",
-        });
-        return instance.render(renderId, normalizedCode);
-      })
-      .then((output) => {
+    void renderMermaidSerialized(normalizedCode, themeMode)
+      .then((renderedSvg) => {
         if (cancelled) return;
-        setSvg(output.svg);
+        setSvg(renderedSvg);
         setRenderError(null);
       })
       .catch((error: unknown) => {
@@ -77,7 +92,7 @@ export function MarkdownMermaidBlock({
     return () => {
       cancelled = true;
     };
-  }, [isIncomplete, normalizedCode, reactId, showSource, themeMode]);
+  }, [isIncomplete, normalizedCode, showSource, themeMode]);
 
   const showingDiagram = !showSource && !isIncomplete && svg !== null;
 

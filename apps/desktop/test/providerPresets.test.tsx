@@ -11,6 +11,7 @@ import { ProviderApiCredentialsPanel } from "@/features/providers/config/Provide
 import {
   applyProviderPresetToEnv,
   DRIVER_API_CREDENTIAL_BINDINGS,
+  inferProviderPresetFromEnv,
   readPlainEnvVar,
   readSecretEnvVarDraft,
   upsertPlainEnvVar,
@@ -78,5 +79,60 @@ describe("first-class provider API Key, Base URL & presets", () => {
       </I18nextProvider>,
     );
     expect(acpHtml).toBe("");
+  });
+
+  test("infers persisted OpenCode/Pi presets from rows and clears conflicting sibling Base URL vars on switch", () => {
+    const opencodeBinding = DRIVER_API_CREDENTIAL_BINDINGS.opencode;
+    const openrouter = opencodeBinding?.presets.find(
+      (p) => p.id === "opencode-openrouter",
+    );
+    const anthropic = opencodeBinding?.presets.find(
+      (p) => p.id === "opencode-anthropic",
+    );
+    const deepseek = opencodeBinding?.presets.find(
+      (p) => p.id === "opencode-deepseek",
+    );
+    if (!openrouter || !anthropic || !deepseek) {
+      throw new Error("expected opencode presets");
+    }
+
+    // Saving Anthropic then switching to DeepSeek must remove stale ANTHROPIC_BASE_URL.
+    let rows: EnvVarDraftRow[] = [];
+    rows = applyProviderPresetToEnv(rows, anthropic);
+    expect(readPlainEnvVar(rows, "ANTHROPIC_BASE_URL")).toBe(
+      "https://api.anthropic.com",
+    );
+    rows = applyProviderPresetToEnv(rows, deepseek);
+    expect(readPlainEnvVar(rows, "ANTHROPIC_BASE_URL")).toBe("");
+    expect(readPlainEnvVar(rows, "OPENAI_BASE_URL")).toBe(
+      "https://api.deepseek.com/v1",
+    );
+    expect(inferProviderPresetFromEnv("opencode", rows)?.id).toBe(
+      "opencode-deepseek",
+    );
+
+    // Reopening OpenCode with stored OPENROUTER_API_KEY + OpenRouter URL restores OPENROUTER_API_KEY input.
+    let openrouterRows = applyProviderPresetToEnv([], openrouter);
+    openrouterRows = upsertSecretEnvVar(openrouterRows, "OPENROUTER_API_KEY", {
+      hasStoredSecret: true,
+      mode: "keep",
+      inputValue: "",
+    });
+    expect(inferProviderPresetFromEnv("opencode", openrouterRows)?.id).toBe(
+      "opencode-openrouter",
+    );
+
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ProviderApiCredentialsPanel
+          driver="opencode"
+          rows={openrouterRows}
+          disabled={false}
+          onChange={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(html).toContain("OPENROUTER_API_KEY");
+    expect(html).toContain("provider-firstclass-apikey-masked");
   });
 });

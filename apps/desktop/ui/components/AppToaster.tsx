@@ -24,8 +24,8 @@ export function resolveToastDescription(
   t: (key: NoticeErrorKey) => string,
 ): ReactNode {
   if (data?.tone !== "error") return description;
-  if (data.rawError !== undefined) {
-    const localized = extractErrorMessage(data.rawError);
+  if (data.failureEnvelope !== undefined) {
+    const localized = extractErrorMessage(data.failureEnvelope);
     if (localized) return localized;
   }
   if (typeof description === "string" && description.length > 0) {
@@ -39,17 +39,10 @@ function AppToastList() {
   const { t } = useTranslation();
   const { toasts } = Toast.useToastManager<AppToastData>();
 
-  useEffect(() => {
-    mountToastHost();
-    return () => {
-      unmountToastHost();
-    };
-  }, []);
-
   return (
     <Toast.Portal>
       <Toast.Viewport
-        aria-label={t("errors.title")}
+        aria-label={t("errors.notificationsRegion")}
         className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-88 max-w-[calc(100vw-2rem)] flex-col gap-2 outline-none"
       >
         {toasts.map((toast) => {
@@ -129,6 +122,14 @@ function AppToastList() {
 
 // Root Base UI Toast provider wrapping the desktop shell so toasts float cleanly over all sheets.
 export function AppToaster({ children }: { children: ReactNode }) {
+  // Runs after child `<Toast.Provider>` subscribes to `appToastManager`, so buffered startup toasts never drop.
+  useEffect(() => {
+    mountToastHost();
+    return () => {
+      unmountToastHost();
+    };
+  }, []);
+
   return (
     <Toast.Provider
       toastManager={appToastManager}

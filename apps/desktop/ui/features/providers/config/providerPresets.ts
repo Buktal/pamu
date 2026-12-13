@@ -270,10 +270,73 @@ export function upsertSecretEnvVar(
   return [...rows, nextRow];
 }
 
-// Applies a curated provider endpoint preset by updating the preset's Base URL env var cleanly.
+// Infers the active endpoint preset for a driver from persisted/draft environment rows.
+export function inferProviderPresetFromEnv(
+  driver: ProviderDriverKind,
+  rows: readonly EnvVarDraftRow[],
+): ProviderApiEndpointPreset | null {
+  const binding = DRIVER_API_CREDENTIAL_BINDINGS[driver];
+  if (!binding) return null;
+
+  // Prefer an exact non-empty Base URL match first so multi-endpoint drivers (OpenCode/Pi) restore accurately.
+  for (const preset of binding.presets) {
+    if (preset.baseUrl.length === 0) continue;
+    const currentUrl = readPlainEnvVar(rows, preset.baseUrlEnvName).trim();
+    if (currentUrl === preset.baseUrl) {
+      return preset;
+    }
+  }
+
+  // Next, match a preset whose non-default API key env var is populated or stored in the secret vault.
+  for (const preset of binding.presets) {
+    if (preset.apiKeyEnvName === binding.defaultApiKeyEnvName) continue;
+    const secret = readSecretEnvVarDraft(rows, preset.apiKeyEnvName);
+    if (
+      (secret.hasStoredSecret && secret.mode !== "clear") ||
+      (secret.mode === "set" && secret.inputValue.trim().length > 0)
+    ) {
+      return preset;
+    }
+  }
+
+  // Finally, if no non-empty Base URL is configured on any preset env var, match the default official preset.
+  const hasAnyBaseUrl = binding.presets.some(
+    (preset) => readPlainEnvVar(rows, preset.baseUrlEnvName).trim().length > 0,
+  );
+  if (!hasAnyBaseUrl) {
+    return (
+      binding.presets.find(
+        (preset) =>
+          preset.baseUrl === "" &&
+          preset.apiKeyEnvName === binding.defaultApiKeyEnvName,
+      ) ?? null
+    );
+  }
+
+  return null;
+}
+
+// Applies a curated provider endpoint preset by setting its Base URL env var and clearing conflicting sibling Base URL vars.
 export function applyProviderPresetToEnv(
   rows: readonly EnvVarDraftRow[],
   preset: ProviderApiEndpointPreset,
 ): EnvVarDraftRow[] {
-  return upsertPlainEnvVar(rows, preset.baseUrlEnvName, preset.baseUrl);
+  let nextRows = [...rows];
+  const ownerBinding = Object.values(DRIVER_API_CREDENTIAL_BINDINGS).find(
+    (binding) => binding?.presets.some((item) => item.id === preset.id),
+  );
+  if (ownerBinding) {
+    const siblingBaseUrlVars = new Set<string>();
+    for (const candidate of ownerBinding.presets) {
+      if (candidate.baseUrlEnvName !== preset.baseUrlEnvName) {
+        siblingBaseUrlVars.add(candidate.baseUrlEnvName);
+      }
+    }
+    if (siblingBaseUrlVars.size > 0) {
+      nextRows = nextRows.filter(
+        (row) => !siblingBaseUrlVars.has(row.name.trim()),
+      );
+    }
+  }
+  return upsertPlainEnvVar(nextRows, preset.baseUrlEnvName, preset.baseUrl);
 }

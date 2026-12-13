@@ -63,6 +63,12 @@ describe("slashCommandHelpers trigger, Chinese normalization, and suppression", 
     ).toBeNull();
     expect(extractPromptStartSlashTrigger("/review", false)).toBeNull();
     expect(extractPromptStartSlashTrigger("/review arg", true)).toBeNull();
+    // Chinese prose starting with dunhao (`、`) must never open the slash popover.
+    expect(extractPromptStartSlashTrigger("、中文内容", true)).toBeNull();
+    expect(extractPromptStartSlashTrigger("、", true)).toEqual({
+      trigger: "/",
+      query: "",
+    });
   });
 
   test("refuses Chinese dunhao normalization during IME composition or on CJK prose", () => {

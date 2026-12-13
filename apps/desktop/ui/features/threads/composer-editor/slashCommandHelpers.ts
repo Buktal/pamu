@@ -42,7 +42,7 @@ export interface ParsedCompactSlashCommand {
   customInstructions: string | null;
 }
 
-const PROMPT_START_SLASH_RE = /^([/、])([^\s/]*)$/;
+const PROMPT_START_SLASH_RE = /^(?:\/([^\s/]*)|、([A-Za-z0-9_:-]*))$/;
 const COMPACT_SUBMIT_RE = /^\s*\/compact(?:\s+([\s\S]*))?$/i;
 
 // Parses a prompt-start `/compact [custom instructions]` submission, returning null for ordinary prompts.
@@ -107,7 +107,7 @@ export function extractPromptStartSlashTrigger(
   }
   return {
     trigger: "/",
-    query: match[2] ?? "",
+    query: match[1] ?? match[2] ?? "",
   };
 }
 
