@@ -305,24 +305,69 @@ pub(super) fn build_external_editor_args(
     }
 }
 
-/// Resolves the user's configured external editor or probes mainstream desktop IDE CLIs on `PATH`.
-fn resolve_external_editor(preferred: Option<&str>) -> Option<std::path::PathBuf> {
-    use pamu_adapter_support::process::{native_entry, resolve_executable};
-    if let Some(configured) = preferred.map(str::trim).filter(|v| !v.is_empty()) {
-        let candidate = std::path::Path::new(configured);
-        if candidate.is_file() {
-            return Some(candidate.to_path_buf());
-        }
-        if let Ok(found) = resolve_executable(configured, None, native_entry) {
-            return Some(found);
-        }
+/// Accepts native executables plus `.cmd`/`.bat` CLI shims on Windows (e.g. VS Code `code.cmd`).
+pub(super) fn external_editor_entry(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    if let Some(native) = pamu_adapter_support::process::native_entry(path) {
+        return Some(native);
     }
-    for cli in ["code", "cursor", "zed", "windsurf"] {
-        if let Ok(found) = resolve_executable(cli, None, native_entry) {
-            return Some(found);
+    #[cfg(windows)]
+    {
+        let is_batch = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
+        if is_batch && path.is_file() {
+            return std::path::absolute(path).ok();
         }
     }
     None
+}
+
+/// Resolves the user's explicitly configured external editor, returning an error when configured but invalid.
+/// When unconfigured (`None` / blank), probes mainstream desktop IDE CLIs on `PATH`.
+pub(super) fn resolve_external_editor(
+    preferred: Option<&str>,
+) -> Result<Option<std::path::PathBuf>, &'static str> {
+    use pamu_adapter_support::process::resolve_executable;
+    if let Some(configured) = preferred.map(str::trim).filter(|v| !v.is_empty()) {
+        let candidate = std::path::Path::new(configured);
+        if candidate.is_file() {
+            return Ok(Some(candidate.to_path_buf()));
+        }
+        return resolve_executable(configured, None, external_editor_entry)
+            .map(Some)
+            .map_err(|_| "找不到已配置的外部编辑器，请检查设置中的编辑器路径");
+    }
+    for cli in ["code", "cursor", "zed", "windsurf"] {
+        if let Ok(found) = resolve_executable(cli, None, external_editor_entry) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Builds a detached OS command for launching `editor_path` (routing `.cmd`/`.bat` through `cmd.exe` on Windows).
+fn build_external_editor_command(
+    editor_path: &std::path::Path,
+    args: &[String],
+) -> std::process::Command {
+    #[cfg(windows)]
+    let mut cmd = if editor_path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"))
+    {
+        let mut wrapper = pamu_adapter_support::process::std_command("cmd.exe");
+        wrapper.args(["/d", "/c"]).arg(editor_path);
+        wrapper
+    } else {
+        pamu_adapter_support::process::std_command(editor_path)
+    };
+    #[cfg(not(windows))]
+    let mut cmd = pamu_adapter_support::process::std_command(editor_path);
+    cmd.args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    cmd
 }
 
 /// Validates and canonicalizes a `~/...` user-global rule or `SKILL.md` file strictly within
@@ -429,16 +474,24 @@ pub async fn shell_open_in_external_editor(
         ));
     };
     let preferred = settings.current().preferred_external_editor;
-    if let Some(editor_path) = resolve_external_editor(preferred.as_deref()) {
+    let configured = preferred.as_deref().is_some_and(|v| !v.trim().is_empty());
+    let editor_path = resolve_external_editor(preferred.as_deref()).map_err(|summary| {
+        HostCommandError::host(CommandFailureCode::HostOpenFailed, stage::HOST, summary)
+    })?;
+    if let Some(editor_path) = editor_path {
         let editor_label = editor_path.to_string_lossy().into_owned();
         let args = build_external_editor_args(&editor_label, &canonical, line);
-        let mut cmd = pamu_adapter_support::process::std_command(&editor_path);
-        cmd.args(&args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        if cmd.spawn().is_ok() {
-            return Ok(());
+        let mut cmd = build_external_editor_command(&editor_path, &args);
+        match cmd.spawn() {
+            Ok(_) => return Ok(()),
+            Err(_) if configured => {
+                return Err(HostCommandError::host(
+                    CommandFailureCode::HostOpenFailed,
+                    stage::HOST,
+                    "无法启动已配置的外部编辑器，请检查设置中的编辑器路径",
+                ));
+            }
+            Err(_) => {}
         }
     }
     main.app_handle()

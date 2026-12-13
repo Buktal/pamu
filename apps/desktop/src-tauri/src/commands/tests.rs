@@ -386,6 +386,33 @@ mod shell_tests {
         );
     }
 
+    /// Verifies external editor resolution fails honestly on missing custom overrides and accepts Windows `.cmd` shims.
+    #[test]
+    fn resolves_external_editor_honestly_and_accepts_windows_cmd_shims() {
+        assert!(resolve_external_editor(Some("definitely-nonexistent-pamu-editor-xyz")).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        {
+            let shim = dir.path().join("code.cmd");
+            std::fs::write(&shim, "@echo off\r\n").unwrap();
+            assert!(external_editor_entry(&shim).is_some());
+            assert_eq!(
+                resolve_external_editor(Some(&shim.to_string_lossy())).unwrap(),
+                Some(shim)
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            let bin = dir.path().join("code");
+            std::fs::write(&bin, "#!/bin/sh\n").unwrap();
+            assert_eq!(
+                resolve_external_editor(Some(&bin.to_string_lossy())).unwrap(),
+                Some(bin)
+            );
+        }
+    }
+
     /// Verifies user-global external editor opening strictly allowlists known rule files and skill roots.
     #[test]
     fn allowlists_only_known_user_global_rule_and_skill_paths() {
