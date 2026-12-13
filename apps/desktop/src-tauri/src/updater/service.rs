@@ -4,22 +4,19 @@
 //! withdrawal invalidation, and Pamu's unified safe-exit barrier.
 
 use std::{
-    ffi::OsStr,
     future::Future,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 use pamu_agent_runtime::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, AgentRuntime,
-    DEFAULT_RELEASES_PAGE_URL, DEFAULT_UPDATE_ENDPOINT, UPDATER_STATE_EVENT,
+    DEFAULT_RELEASES_PAGE_URL, UPDATER_STATE_EVENT,
     diagnostics::{self, stage},
-    format_utc_iso8601_timestamp,
     model::RuntimeExitSummary,
-    redact_secrets, truncate_utf8_head,
     updater::{
         DesktopUpdateDownloadProgress as Progress, DesktopUpdateErrorContext as ErrCtx,
         DesktopUpdateInstallOutcome as InstallOutcome, DesktopUpdatePackagingKind as Pkg,
@@ -42,20 +39,17 @@ use crate::{
     },
 };
 
+use super::policy::{
+    PackagingCapabilities, classify_download_or_verify_error, compute_download_progress,
+    detect_packaging, is_disabled_env_value, now_utc_iso8601, resolve_endpoint_from_raw,
+    sanitize_updater_error, should_emit_progress, validate_https_url,
+};
+
 /// Upper bound on an update artifact downloaded into memory before Ed25519 verification (512 MiB).
 pub const MAX_UPDATE_PAYLOAD_BYTES: u64 = 512 * 1024 * 1024;
 const UPDATE_ENDPOINT_ENV_VAR: &str = "PAMU_UPDATE_ENDPOINT";
 const DISABLE_AUTO_UPDATE_ENV_VAR: &str = "PAMU_DISABLE_AUTO_UPDATE";
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_UPDATER_ERROR_MESSAGE_BYTES: usize = 512;
-const PROGRESS_EMIT_BYTE_STEP: u64 = 256 * 1024;
-
-/// Resolved packaging classification and in-app updater capability for the running build.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PackagingCapabilities {
-    pub kind: Pkg,
-    pub in_app_update_supported: bool,
-}
 
 /// Release metadata announced by a validated HTTPS update manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -698,110 +692,4 @@ pub(crate) async fn run_periodic_check_loop<F, Fut>(
             _ = ticker.tick() => if should_run_periodic() { run_check().await; }
         }
     }
-}
-
-pub(crate) fn is_disabled_env_value(raw: Option<&str>) -> bool {
-    raw.map(str::trim).is_some_and(|v| {
-        v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
-    })
-}
-
-pub(crate) fn resolve_endpoint_from_raw(raw: Option<&str>) -> Result<(Url, bool), &'static str> {
-    let Some(trimmed) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
-        let url = Url::parse(DEFAULT_UPDATE_ENDPOINT).map_err(|_| "更新源地址格式无效")?;
-        return Ok((url, false));
-    };
-    let url = Url::parse(trimmed).map_err(|_| "更新源地址格式无效")?;
-    validate_https_url(&url)?;
-    Ok((url, true))
-}
-
-pub(crate) fn validate_https_url(url: &Url) -> Result<(), &'static str> {
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err("更新源地址不允许包含内嵌凭据");
-    }
-    if url.scheme() != "https" {
-        return Err("PAMU_UPDATE_ENDPOINT 仅允许 https:// 地址");
-    }
-    if url.host().is_none() {
-        return Err("更新源地址格式无效");
-    }
-    Ok(())
-}
-
-/// Detects the current host binary's packaging format and in-app update capability.
-pub fn detect_packaging(endpoint_overridden: bool) -> PackagingCapabilities {
-    let appimage_env = std::env::var_os("APPIMAGE");
-    detect_packaging_for(
-        std::env::consts::OS,
-        cfg!(debug_assertions),
-        appimage_env.as_deref(),
-        endpoint_overridden,
-    )
-}
-
-pub(crate) fn detect_packaging_for(
-    os: &str,
-    is_debug: bool,
-    appimage_env: Option<&OsStr>,
-    endpoint_overridden: bool,
-) -> PackagingCapabilities {
-    let has_appimage = appimage_env.is_some_and(|v| !v.is_empty());
-    let (kind, in_app_update_supported) = match (os, is_debug, has_appimage) {
-        ("linux", _, true) => (Pkg::Appimage, true),
-        ("windows" | "macos" | "linux", true, _) => (Pkg::Dev, endpoint_overridden),
-        ("windows", false, _) => (Pkg::Nsis, true),
-        ("macos", false, _) => (Pkg::Dmg, true),
-        ("linux", false, false) => (Pkg::Deb, false),
-        _ => (Pkg::Unknown, false),
-    };
-    PackagingCapabilities {
-        kind,
-        in_app_update_supported,
-    }
-}
-
-pub(crate) fn compute_download_progress(downloaded: u64, total: Option<u64>) -> Progress {
-    let percent = total
-        .filter(|&t| t > 0)
-        .map(|t| (downloaded.saturating_mul(100) / t).min(100) as u8);
-    Progress {
-        downloaded_bytes: downloaded,
-        total_bytes: total,
-        percent,
-    }
-}
-
-pub(crate) fn should_emit_progress(prev: Option<Progress>, next: Progress) -> bool {
-    let Some(prev) = prev else { return true };
-    if let (Some(p), Some(n)) = (prev.percent, next.percent) {
-        return n == 100 || n >= p.saturating_add(2);
-    }
-    next.downloaded_bytes.saturating_sub(prev.downloaded_bytes) >= PROGRESS_EMIT_BYTE_STEP
-}
-
-pub(crate) fn sanitize_updater_error(raw: &str) -> String {
-    let redacted = redact_secrets(raw.lines().next().unwrap_or("").trim());
-    truncate_utf8_head(&redacted, MAX_UPDATER_ERROR_MESSAGE_BYTES).0
-}
-
-pub(crate) fn classify_download_or_verify_error(
-    error: tauri_plugin_updater::Error,
-) -> (ErrCtx, String) {
-    let ctx = match error {
-        tauri_plugin_updater::Error::Minisign(_)
-        | tauri_plugin_updater::Error::Base64(_)
-        | tauri_plugin_updater::Error::SignatureUtf8(_)
-        | tauri_plugin_updater::Error::SignedVersionMismatch { .. }
-        | tauri_plugin_updater::Error::MissingSignedVersion => ErrCtx::Verify,
-        _ => ErrCtx::Download,
-    };
-    (ctx, error.to_string())
-}
-
-fn now_utc_iso8601() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    format_utc_iso8601_timestamp(secs)
 }
