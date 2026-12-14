@@ -37,6 +37,7 @@ pub(super) struct TreeEntry {
 pub(super) struct AggregatedFileSpec {
     pub path: String,
     pub old_path: Option<String>,
+    pub old_path_before_commit: Option<String>,
     pub kind: CheckpointFileChangeKind,
     pub additions: u32,
     pub deletions: u32,
@@ -64,6 +65,7 @@ pub(super) struct ScopeClassificationResult {
 pub(super) struct PlannedRestoreEntry {
     pub path: String,
     pub old_path: Option<String>,
+    pub old_path_before_commit: Option<String>,
     pub kind: CheckpointFileChangeKind,
     pub additions: u32,
     pub deletions: u32,
@@ -198,6 +200,214 @@ pub(super) fn collect_missing_commits(
     Ok(missing)
 }
 
+/// Rewrites every occurrence of `old_path` in prior turns' path lists to `new_path`, deduplicating per turn.
+fn rewrite_turn_file_paths(
+    turn_file_paths: &mut HashMap<Uuid, Vec<String>>,
+    old_path: &str,
+    new_path: &str,
+) {
+    for paths in turn_file_paths.values_mut() {
+        let mut changed = false;
+        for entry in paths.iter_mut() {
+            if entry == old_path {
+                *entry = new_path.to_string();
+                changed = true;
+            }
+        }
+        if changed {
+            let mut seen = HashSet::with_capacity(paths.len());
+            paths.retain(|item| seen.insert(item.clone()));
+        }
+    }
+}
+
+/// Accumulates per-path restore specs and logical turn file paths while aggregating a scope.
+#[derive(Default)]
+struct ScopeAccumulator {
+    order: Vec<String>,
+    map: HashMap<String, AggregatedFileSpec>,
+    turn_file_paths: HashMap<Uuid, Vec<String>>,
+}
+
+/// Merges one turn file entry that includes a rename `old_path` into the scope aggregation map.
+fn merge_renamed_file_into_scope(
+    acc: &mut ScopeAccumulator,
+    turn_id: Uuid,
+    file: CheckpointFileSummary,
+    norm_path: String,
+    old_path: String,
+    (before_commit, after_commit): (&str, &str),
+) {
+    let ScopeAccumulator {
+        order,
+        map,
+        turn_file_paths,
+    } = acc;
+    if let Some(prev) = map.remove(&old_path) {
+        order.retain(|item| item != &old_path);
+        rewrite_turn_file_paths(turn_file_paths, &old_path, &norm_path);
+
+        let (chained_old, chained_old_before, chained_target_before, chained_kind) =
+            if prev.kind == CheckpointFileChangeKind::Added {
+                (
+                    None,
+                    None,
+                    before_commit.to_string(),
+                    CheckpointFileChangeKind::Added,
+                )
+            } else {
+                let origin_old = prev.old_path.unwrap_or(old_path);
+                let origin_before = prev
+                    .old_path_before_commit
+                    .unwrap_or(prev.target_before_commit);
+                if origin_old == norm_path {
+                    (
+                        None,
+                        None,
+                        origin_before,
+                        CheckpointFileChangeKind::Modified,
+                    )
+                } else {
+                    (
+                        Some(origin_old),
+                        Some(origin_before),
+                        before_commit.to_string(),
+                        CheckpointFileChangeKind::Renamed,
+                    )
+                }
+            };
+
+        if let Some(existing) = map.get_mut(&norm_path) {
+            existing.old_path = chained_old;
+            existing.old_path_before_commit = chained_old_before;
+            existing.additions = existing
+                .additions
+                .saturating_add(prev.additions)
+                .saturating_add(file.additions);
+            existing.deletions = existing
+                .deletions
+                .saturating_add(prev.deletions)
+                .saturating_add(file.deletions);
+            existing.is_binary |= prev.is_binary || file.is_binary;
+            existing.expected_after_commit = after_commit.to_string();
+            if existing.kind == CheckpointFileChangeKind::Deleted {
+                existing.kind = CheckpointFileChangeKind::Modified;
+            }
+        } else {
+            order.push(norm_path.clone());
+            map.insert(
+                norm_path.clone(),
+                AggregatedFileSpec {
+                    path: norm_path,
+                    old_path: chained_old,
+                    old_path_before_commit: chained_old_before,
+                    kind: chained_kind,
+                    additions: prev.additions.saturating_add(file.additions),
+                    deletions: prev.deletions.saturating_add(file.deletions),
+                    is_binary: prev.is_binary || file.is_binary,
+                    source_turn_id: prev.source_turn_id,
+                    target_before_commit: chained_target_before,
+                    expected_after_commit: after_commit.to_string(),
+                },
+            );
+        }
+        return;
+    }
+
+    if let Some(existing) = map.get_mut(&norm_path) {
+        existing.old_path = Some(old_path);
+        existing.old_path_before_commit = Some(before_commit.to_string());
+        existing.additions = existing.additions.saturating_add(file.additions);
+        existing.deletions = existing.deletions.saturating_add(file.deletions);
+        existing.is_binary |= file.is_binary;
+        existing.expected_after_commit = after_commit.to_string();
+        if existing.kind == CheckpointFileChangeKind::Deleted {
+            existing.kind = CheckpointFileChangeKind::Modified;
+        }
+        return;
+    }
+
+    order.push(norm_path.clone());
+    map.insert(
+        norm_path.clone(),
+        AggregatedFileSpec {
+            path: norm_path,
+            old_path: Some(old_path),
+            old_path_before_commit: Some(before_commit.to_string()),
+            kind: file.kind,
+            additions: file.additions,
+            deletions: file.deletions,
+            is_binary: file.is_binary,
+            source_turn_id: turn_id,
+            target_before_commit: before_commit.to_string(),
+            expected_after_commit: after_commit.to_string(),
+        },
+    );
+}
+
+/// Merges a turn's `CheckpointFileSummary` into the scope-wide path aggregation map, chaining
+/// multi-turn renames so `old_path` retains the earliest pre-scope restore commit.
+fn merge_file_into_scope_map(
+    acc: &mut ScopeAccumulator,
+    turn_id: Uuid,
+    file: CheckpointFileSummary,
+    before_commit: &str,
+    after_commit: &str,
+) {
+    let norm_path = normalize_rel_path(&file.path);
+    let norm_old = file
+        .old_path
+        .as_deref()
+        .map(normalize_rel_path)
+        .filter(|old| old != &norm_path);
+
+    if let Some(old_path) = norm_old {
+        merge_renamed_file_into_scope(
+            acc,
+            turn_id,
+            file,
+            norm_path,
+            old_path,
+            (before_commit, after_commit),
+        );
+        return;
+    }
+
+    let ScopeAccumulator {
+        order,
+        map,
+        turn_file_paths: _,
+    } = acc;
+    if let Some(existing) = map.get_mut(&norm_path) {
+        existing.additions = existing.additions.saturating_add(file.additions);
+        existing.deletions = existing.deletions.saturating_add(file.deletions);
+        existing.is_binary |= file.is_binary;
+        existing.expected_after_commit = after_commit.to_string();
+        if file.kind == CheckpointFileChangeKind::Deleted {
+            existing.kind = CheckpointFileChangeKind::Deleted;
+        } else if existing.kind != CheckpointFileChangeKind::Added {
+            existing.kind = CheckpointFileChangeKind::Modified;
+        }
+    } else {
+        order.push(norm_path.clone());
+        map.insert(
+            norm_path.clone(),
+            AggregatedFileSpec {
+                path: norm_path,
+                old_path: None,
+                old_path_before_commit: None,
+                kind: file.kind,
+                additions: file.additions,
+                deletions: file.deletions,
+                is_binary: file.is_binary,
+                source_turn_id: turn_id,
+                target_before_commit: before_commit.to_string(),
+                expected_after_commit: after_commit.to_string(),
+            },
+        );
+    }
+}
+
 /// Aggregates chronologically ordered checkpoints into one `AggregatedFileSpec` per affected path,
 /// taking the earliest `before_commit` as restore target and the latest `after_commit` as expected state,
 /// while recording each turn's complete normalized logical path set for per-turn status transitions.
@@ -206,9 +416,7 @@ pub(super) fn aggregate_scope_file_specs(
     repo_root: &Path,
     checkpoints: &[StoredTurnCheckpoint],
 ) -> Result<AggregatedScopeSpecs, RuntimeError> {
-    let mut order: Vec<String> = Vec::new();
-    let mut map: HashMap<String, AggregatedFileSpec> = HashMap::new();
-    let mut turn_file_paths: HashMap<Uuid, Vec<String>> = HashMap::new();
+    let mut acc = ScopeAccumulator::default();
 
     for cp in checkpoints {
         let (Some(before_commit), Some(after_commit)) =
@@ -217,46 +425,25 @@ pub(super) fn aggregate_scope_file_specs(
             continue;
         };
         let mut seen_in_turn = HashSet::new();
-        let turn_paths = turn_file_paths.entry(cp.turn_id).or_default();
         for file in load_complete_checkpoint_files(cli, repo_root, cp)? {
             let norm_path = normalize_rel_path(&file.path);
             if seen_in_turn.insert(norm_path.clone()) {
-                turn_paths.push(norm_path.clone());
+                acc.turn_file_paths
+                    .entry(cp.turn_id)
+                    .or_default()
+                    .push(norm_path);
             }
-            let norm_old = file.old_path.as_deref().map(normalize_rel_path);
-            if let Some(existing) = map.get_mut(&norm_path) {
-                existing.additions = existing.additions.saturating_add(file.additions);
-                existing.deletions = existing.deletions.saturating_add(file.deletions);
-                existing.is_binary |= file.is_binary;
-                existing.expected_after_commit = after_commit.to_string();
-                if file.kind == CheckpointFileChangeKind::Deleted {
-                    existing.kind = CheckpointFileChangeKind::Deleted;
-                } else if existing.kind != CheckpointFileChangeKind::Added {
-                    existing.kind = CheckpointFileChangeKind::Modified;
-                }
-            } else {
-                order.push(norm_path.clone());
-                map.insert(
-                    norm_path.clone(),
-                    AggregatedFileSpec {
-                        path: norm_path,
-                        old_path: norm_old,
-                        kind: file.kind,
-                        additions: file.additions,
-                        deletions: file.deletions,
-                        is_binary: file.is_binary,
-                        source_turn_id: cp.turn_id,
-                        target_before_commit: before_commit.to_string(),
-                        expected_after_commit: after_commit.to_string(),
-                    },
-                );
-            }
+            merge_file_into_scope_map(&mut acc, cp.turn_id, file, before_commit, after_commit);
         }
     }
-    let specs = order.into_iter().filter_map(|p| map.remove(&p)).collect();
+    let specs = acc
+        .order
+        .into_iter()
+        .filter_map(|p| acc.map.remove(&p))
+        .collect();
     Ok(AggregatedScopeSpecs {
         specs,
-        turn_file_paths,
+        turn_file_paths: acc.turn_file_paths,
     })
 }
 
@@ -310,11 +497,18 @@ fn load_needed_trees(
 ) -> Result<HashMap<String, HashMap<String, TreeEntry>>, RuntimeError> {
     let mut paths_by_commit: HashMap<String, HashSet<String>> = HashMap::new();
     for spec in specs {
-        for commit in [&spec.target_before_commit, &spec.expected_after_commit] {
+        for commit in [
+            Some(spec.target_before_commit.as_str()),
+            Some(spec.expected_after_commit.as_str()),
+            spec.old_path_before_commit.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             if missing_commits.contains(commit) {
                 continue;
             }
-            let set = paths_by_commit.entry(commit.clone()).or_default();
+            let set = paths_by_commit.entry(commit.to_string()).or_default();
             if is_safe_repo_relative_path(&spec.path) {
                 set.insert(spec.path.clone());
             }
@@ -374,10 +568,14 @@ fn classify_single_spec(
     };
     let before_entry = lookup(&spec.target_before_commit, &spec.path);
     let after_entry = lookup(&spec.expected_after_commit, &spec.path);
+    let old_before_commit = spec
+        .old_path_before_commit
+        .as_deref()
+        .unwrap_or(&spec.target_before_commit);
     let old_path_before_entry = spec
         .old_path
         .as_deref()
-        .and_then(|p| lookup(&spec.target_before_commit, p));
+        .and_then(|p| lookup(old_before_commit, p));
     let old_path_after_entry = spec
         .old_path
         .as_deref()
@@ -393,6 +591,7 @@ fn classify_single_spec(
     PlannedRestoreEntry {
         path: spec.path,
         old_path: spec.old_path,
+        old_path_before_commit: spec.old_path_before_commit,
         kind: spec.kind,
         additions: spec.additions,
         deletions: spec.deletions,
@@ -429,6 +628,10 @@ fn compute_file_classification(
     }
     if ctx.missing_commits.contains(&spec.target_before_commit)
         || ctx.missing_commits.contains(&spec.expected_after_commit)
+        || spec
+            .old_path_before_commit
+            .as_deref()
+            .is_some_and(|commit| ctx.missing_commits.contains(commit))
     {
         return (
             CheckpointRestoreFileClassification::Unavailable,

@@ -6,7 +6,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -65,7 +65,7 @@ impl GhCommandOutput {
 #[derive(Debug)]
 pub struct GhCliRunner {
     policy: GhBinaryPolicy,
-    cached_binary: OnceLock<Option<PathBuf>>,
+    cached_binary: Mutex<Option<PathBuf>>,
     semaphore: Arc<Semaphore>,
     timeout: Duration,
 }
@@ -91,18 +91,32 @@ impl GhCliRunner {
     pub fn with_bounds(policy: GhBinaryPolicy, max_concurrency: usize, timeout: Duration) -> Self {
         Self {
             policy,
-            cached_binary: OnceLock::new(),
+            cached_binary: Mutex::new(None),
             semaphore: Arc::new(Semaphore::new(max_concurrency.max(1))),
             timeout,
         }
     }
 
-    /// Resolves and caches the host `gh` binary path, returning `None` when disabled or not installed.
+    /// Resolves and caches the host `gh` binary path without permanently caching missing probes.
     pub fn resolve_binary(&self) -> Option<PathBuf> {
         match &self.policy {
             GhBinaryPolicy::Disabled => None,
             GhBinaryPolicy::Custom(path) => path.is_file().then(|| path.clone()),
-            GhBinaryPolicy::Auto => self.cached_binary.get_or_init(discover_gh_binary).clone(),
+            GhBinaryPolicy::Auto => {
+                {
+                    let mut cached = self.cached_binary.lock().expect("lock poisoned");
+                    if let Some(path) = cached.as_ref() {
+                        if path.is_file() {
+                            return Some(path.clone());
+                        }
+                        *cached = None;
+                    }
+                }
+                let discovered = discover_gh_binary()?;
+                let mut cached = self.cached_binary.lock().expect("lock poisoned");
+                *cached = Some(discovered.clone());
+                Some(discovered)
+            }
         }
     }
 

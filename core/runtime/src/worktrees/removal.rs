@@ -351,8 +351,8 @@ impl ManagedWorktreeService {
             ));
         };
 
-        // Wait for any turn/thread/terminal startup that entered prior to `try_acquire` to finish registering.
-        self.inner.removal_gate.settle().await;
+        // Wait for any turn/thread/terminal startup overlapping this worktree to finish registering.
+        self.inner.removal_gate.settle(&target.canonical_wt).await;
 
         let blockers = self
             .collect_blockers(

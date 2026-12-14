@@ -224,3 +224,340 @@ fn mcp_env_expansion_prioritizes_overlay_and_registers_url_and_arg_secrets() {
     let expanded_cli = super::mcp_router::probe::expand_resolved_server(&stdio).unwrap();
     assert!(expanded_cli.secret_values.contains(&host_path));
 }
+
+mod legacy_sse_and_cache_tests {
+    use std::{collections::HashMap, sync::Arc};
+
+    use pamu_provider_api::{
+        ExternalMcpResolver, ExternalMcpServerConfig, HydratedExternalMcpTransport,
+        ResolvedExternalMcpServer,
+    };
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+    };
+    use uuid::Uuid;
+
+    use super::super::{
+        ExternalMcpRouter, McpFailureKind, McpServerSource, McpServerState, McpServerStatus,
+    };
+
+    /// Controls mock HTTP+SSE server responses across protocol handshake and fail-closed scenarios.
+    #[derive(Clone, Copy)]
+    enum MockSseMode {
+        ValidSplitEndpoint,
+        HttpNotFound,
+        CrossOriginEndpoint,
+    }
+
+    /// Minimal `ExternalMcpResolver` mapping `server_id` to an in-memory legacy SSE server URL.
+    struct SseResolver {
+        urls: HashMap<String, String>,
+    }
+
+    impl ExternalMcpResolver for SseResolver {
+        fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+            Vec::new()
+        }
+
+        fn resolve_for_connection(
+            &self,
+            server_id: &str,
+        ) -> Result<ResolvedExternalMcpServer, String> {
+            let url = self
+                .urls
+                .get(server_id)
+                .cloned()
+                .ok_or_else(|| format!("missing server '{server_id}'"))?;
+            Ok(ResolvedExternalMcpServer {
+                id: server_id.to_string(),
+                name: format!("Mock {server_id}"),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::Sse {
+                    url,
+                    headers: Vec::new(),
+                    bearer_token: None,
+                },
+                secret_values: Vec::new(),
+            })
+        }
+
+        fn collect_active_secret_values(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    /// Reads one raw HTTP/1.1 request head + exact `Content-Length` body from `socket`.
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
+        let mut buf = Vec::with_capacity(2048);
+        let mut tmp = [0u8; 1024];
+        let header_end = loop {
+            let n = socket.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+        let content_len = head
+            .lines()
+            .find_map(|line| {
+                let (k, v) = line.split_once(':')?;
+                k.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| v.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        while buf.len() < header_end + content_len {
+            let n = socket.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        Some((head, buf[header_end..header_end + content_len].to_vec()))
+    }
+
+    /// Spawns a loopback mock MCP 2024-11-05 dual-channel HTTP+SSE server returning `http://127.0.0.1:<port>/sse`.
+    async fn spawn_mock_legacy_sse_server(
+        mode: MockSseMode,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://127.0.0.1:{}/sse", addr.port());
+        let active_sse: Arc<tokio::sync::Mutex<Option<mpsc::UnboundedSender<String>>>> =
+            Arc::new(tokio::sync::Mutex::new(None));
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let active_sse = Arc::clone(&active_sse);
+                tokio::spawn(async move {
+                    let Some((head, body)) = read_http_request(&mut socket).await else {
+                        return;
+                    };
+                    if head.starts_with("GET /sse ") {
+                        match mode {
+                            MockSseMode::HttpNotFound => {
+                                let _ = socket
+                                    .write_all(
+                                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+                                    )
+                                    .await;
+                            }
+                            MockSseMode::CrossOriginEndpoint => {
+                                let _ = socket
+                                    .write_all(
+                                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\nevent: endpoint\ndata: https://evil.example/messages\n\n",
+                                    )
+                                    .await;
+                            }
+                            MockSseMode::ValidSplitEndpoint => {
+                                let (conn_tx, mut conn_rx) = mpsc::unbounded_channel::<String>();
+                                *active_sse.lock().await = Some(conn_tx);
+                                let _ = socket
+                                    .write_all(
+                                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: endpoint\n",
+                                    )
+                                    .await;
+                                let _ = socket.flush().await;
+                                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                                let _ = socket.write_all(b"data: /messages\n\n").await;
+                                let _ = socket.flush().await;
+                                while let Some(frame) = conn_rx.recv().await {
+                                    if socket.write_all(frame.as_bytes()).await.is_err() {
+                                        break;
+                                    }
+                                    let _ = socket.flush().await;
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    if head.starts_with("POST /messages ") {
+                        if let Ok(req) = serde_json::from_slice::<serde_json::Value>(&body) {
+                            let method = req["method"].as_str().unwrap_or_default();
+                            let id = req.get("id").cloned();
+                            let response = match (method, id) {
+                                ("initialize", Some(req_id)) => Some(serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": req_id,
+                                    "result": {
+                                        "protocolVersion": "2024-11-05",
+                                        "capabilities": { "tools": {} },
+                                        "serverInfo": { "name": "mock-sse", "version": "1.0.0" }
+                                    }
+                                })),
+                                ("tools/list", Some(req_id)) => Some(serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": req_id,
+                                    "result": {
+                                        "tools": [{
+                                            "name": "ping_tool",
+                                            "description": "Echo tool",
+                                            "inputSchema": { "type": "object" }
+                                        }]
+                                    }
+                                })),
+                                _ => None,
+                            };
+                            if let Some(payload) = response
+                                && let Some(tx) = active_sse.lock().await.as_ref()
+                            {
+                                let _ = tx.send(format!("event: message\ndata: {payload}\n\n"));
+                            }
+                        }
+                        let _ = socket
+                            .write_all(
+                                b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            )
+                            .await;
+                        let _ = socket.flush().await;
+                    }
+                });
+            }
+        });
+        (url, handle)
+    }
+
+    /// Builds a dummy `McpServerState` row in `Disconnected` state for cache-overlay checks.
+    fn dummy_state(server_id: &str) -> McpServerState {
+        McpServerState {
+            id: server_id.to_string(),
+            name: server_id.to_string(),
+            source: McpServerSource::UserPamu,
+            source_label: "User".into(),
+            source_path: None,
+            transport_kind: pamu_provider_api::ExternalMcpTransportKind::Sse,
+            status: McpServerStatus::Disconnected,
+            enabled: true,
+            trust_status: None,
+            declaration_digest: None,
+            redacted_declaration_json: None,
+            conflict_state: super::super::McpConflictState::None,
+            tool_count: None,
+            tools: Vec::new(),
+            last_diagnostic: None,
+        }
+    }
+
+    /// Verifies `LegacySseTransport` probes an asynchronous MCP 2024-11-05 server over GET SSE + POST 202
+    /// and fails closed on HTTP 404 or cross-origin `endpoint` events.
+    #[tokio::test]
+    async fn legacy_sse_probes_split_stream_and_fails_closed_on_404_and_cross_origin() {
+        let (ok_url, ok_task) = spawn_mock_legacy_sse_server(MockSseMode::ValidSplitEndpoint).await;
+        let (not_found_url, nf_task) =
+            spawn_mock_legacy_sse_server(MockSseMode::HttpNotFound).await;
+        let (x_origin_url, xo_task) =
+            spawn_mock_legacy_sse_server(MockSseMode::CrossOriginEndpoint).await;
+
+        let resolver = Arc::new(SseResolver {
+            urls: HashMap::from([
+                ("ok".into(), ok_url),
+                ("nf".into(), not_found_url),
+                ("xo".into(), x_origin_url),
+            ]),
+        });
+        let router = ExternalMcpRouter::new(resolver);
+        let ws = Uuid::new_v4();
+
+        let ok_res = router
+            .probe_server("ok", Some(ws), None, "ws:ok", None)
+            .await;
+        assert_eq!(ok_res.status, McpServerStatus::Connected);
+        assert_eq!(ok_res.tool_count, 1);
+        assert_eq!(ok_res.tools[0].name, "ping_tool");
+
+        let nf_res = router
+            .probe_server("nf", Some(ws), None, "ws:nf", None)
+            .await;
+        assert_eq!(nf_res.status, McpServerStatus::Failed);
+        assert_eq!(
+            nf_res.diagnostic.as_ref().map(|d| d.kind),
+            Some(McpFailureKind::ProtocolHandshakeFailed)
+        );
+
+        let xo_res = router
+            .probe_server("xo", Some(ws), None, "ws:xo", None)
+            .await;
+        assert_eq!(xo_res.status, McpServerStatus::Failed);
+        assert_eq!(
+            xo_res.diagnostic.as_ref().map(|d| d.kind),
+            Some(McpFailureKind::InvalidConfig)
+        );
+
+        ok_task.abort();
+        nf_task.abort();
+        xo_task.abort();
+    }
+
+    /// Verifies `revoke_workspace_servers` and `disable_server(Some(ws_a), ...)` evict only `ws_a`'s
+    /// cached entries while leaving `ws_b`'s cached overlay intact.
+    #[tokio::test]
+    async fn revoke_and_disable_evict_only_target_workspace_cache_entries() {
+        let (ok_url, ok_task) = spawn_mock_legacy_sse_server(MockSseMode::ValidSplitEndpoint).await;
+        let resolver = Arc::new(SseResolver {
+            urls: HashMap::from([
+                ("workspace:ws_item".into(), ok_url.clone()),
+                ("shared_user".into(), ok_url),
+            ]),
+        });
+        let router = ExternalMcpRouter::new(resolver);
+
+        let ws_a = Uuid::new_v4();
+        let ws_b = Uuid::new_v4();
+        let root_a = format!("ws:{ws_a}");
+        let root_b = format!("ws:{ws_b}");
+
+        assert_eq!(
+            router
+                .probe_server("workspace:ws_item", Some(ws_a), None, &root_a, None)
+                .await
+                .status,
+            McpServerStatus::Connected
+        );
+        assert_eq!(
+            router
+                .probe_server("shared_user", Some(ws_a), None, &root_a, None)
+                .await
+                .status,
+            McpServerStatus::Connected
+        );
+        assert_eq!(
+            router
+                .probe_server("shared_user", Some(ws_b), None, &root_b, None)
+                .await
+                .status,
+            McpServerStatus::Connected
+        );
+
+        // Revoking ws_a's workspace servers clears `workspace:ws_item` for ws_a only.
+        router.revoke_workspace_servers(ws_a, None).await;
+        let mut ws_a_decl_state = vec![dummy_state("workspace:ws_item")];
+        router
+            .overlay_live_states(&root_a, &mut ws_a_decl_state)
+            .await;
+        assert_eq!(ws_a_decl_state[0].status, McpServerStatus::Disconnected);
+
+        // Disabling `shared_user` in `ws_a` clears `root_a` cache while keeping `root_b` Connected.
+        router.disable_server(Some(ws_a), "shared_user").await;
+        let mut a_states = vec![dummy_state("shared_user")];
+        let mut b_states = vec![dummy_state("shared_user")];
+        router.overlay_live_states(&root_a, &mut a_states).await;
+        router.overlay_live_states(&root_b, &mut b_states).await;
+        assert_eq!(a_states[0].status, McpServerStatus::Disconnected);
+        assert_eq!(b_states[0].status, McpServerStatus::Connected);
+
+        let snapshots = router.diagnostic_snapshots().await;
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].server_id, "shared_user");
+
+        ok_task.abort();
+    }
+}

@@ -150,6 +150,56 @@ mod backpressure {
         });
         assert!(!gate.is_throttled());
     }
+
+    /// Verifies `SubscriberQueue` preserves non-`Output` control frames across output overflows
+    /// and updates the existing `ResyncRequired` marker even when subsequent control frames follow it.
+    #[tokio::test]
+    async fn overflow_preserves_control_frames_and_coalesces_subsequent_output() {
+        let terminal_id = Uuid::new_v4();
+        let hub = SubscriberHub::new(256, 128, 32, Duration::from_millis(10));
+        let mut sub = hub.subscribe(sample_snapshot(terminal_id));
+
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 1,
+            data: "a".repeat(100),
+        });
+        hub.publish(TerminalStreamEvent::StateChanged {
+            session: sample_snapshot(terminal_id).session,
+            seq: 2,
+        });
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 3,
+            data: "b".repeat(200),
+        });
+        hub.publish(TerminalStreamEvent::Cleared {
+            terminal_id,
+            seq: 4,
+        });
+        hub.publish(TerminalStreamEvent::Output {
+            terminal_id,
+            seq: 5,
+            data: "0123456789".into(),
+        });
+
+        let ev1 = sub.recv().await.unwrap();
+        let ev2 = sub.recv().await.unwrap();
+        let ev3 = sub.recv().await.unwrap();
+        assert!(matches!(
+            ev1,
+            TerminalStreamEvent::StateChanged { seq: 2, .. }
+        ));
+        assert!(matches!(
+            ev2,
+            TerminalStreamEvent::ResyncRequired {
+                seq: 5,
+                dropped_bytes: 310,
+                ..
+            }
+        ));
+        assert!(matches!(ev3, TerminalStreamEvent::Cleared { seq: 4, .. }));
+    }
 }
 
 mod live_pty {
@@ -206,6 +256,21 @@ mod live_pty {
             stopped_live.release_guard_after_exit().is_none(),
             "explicit stop must terminate and reap the guard immediately on exit"
         );
+    }
+
+    /// Verifies `ConptyInitialDsrFilter` strips `\x1b[6n` once across split reads and flushes partial
+    /// trailing escape prefixes cleanly on EOF.
+    #[test]
+    fn conpty_initial_dsr_filter_strips_split_probe_once_and_flushes_eof() {
+        let mut filter = ConptyInitialDsrFilter::default();
+        assert_eq!(filter.feed(b"ready\x1b["), (b"ready".to_vec(), false));
+        assert_eq!(filter.feed(b"6nok"), (b"ok".to_vec(), true));
+        assert_eq!(filter.feed(b"\x1b[6n"), (b"\x1b[6n".to_vec(), false));
+        assert!(filter.flush().is_empty());
+
+        let mut eof_filter = ConptyInitialDsrFilter::default();
+        assert_eq!(eof_filter.feed(b"tail\x1b["), (b"tail".to_vec(), false));
+        assert_eq!(eof_filter.flush(), b"\x1b[");
     }
 }
 
@@ -579,5 +644,42 @@ mod shell {
         }
         assert!(!is_valid_terminal_shell(""));
         assert!(!is_valid_terminal_shell(" pwsh "));
+    }
+
+    /// Verifies `apply_clean_terminal_env` forwards global custom outbound proxy settings onto PTY processes.
+    #[test]
+    fn apply_clean_terminal_env_applies_custom_proxy_overrides() {
+        use std::ffi::OsStr;
+
+        use pamu_adapter_support::http::{
+            OutboundProxyConfig, OutboundProxyMode, configure_outbound_proxy,
+            current_outbound_proxy,
+        };
+
+        let prev = current_outbound_proxy();
+        configure_outbound_proxy(OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("http://127.0.0.1:8888".into()),
+            no_proxy: Some("localhost,127.0.0.1".into()),
+        })
+        .unwrap();
+
+        let mut cmd =
+            portable_pty::CommandBuilder::new(if cfg!(windows) { "cmd.exe" } else { "sh" });
+        apply_clean_terminal_env(&mut cmd);
+        configure_outbound_proxy(prev).unwrap();
+
+        assert_eq!(
+            cmd.get_env("HTTP_PROXY"),
+            Some(OsStr::new("http://127.0.0.1:8888"))
+        );
+        assert_eq!(
+            cmd.get_env("HTTPS_PROXY"),
+            Some(OsStr::new("http://127.0.0.1:8888"))
+        );
+        assert_eq!(
+            cmd.get_env("NO_PROXY"),
+            Some(OsStr::new("localhost,127.0.0.1"))
+        );
     }
 }

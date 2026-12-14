@@ -3693,6 +3693,7 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "file-id",
+ "futures-util",
  "grep-regex",
  "grep-searcher",
  "ignore",
@@ -3714,6 +3715,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "sse-stream",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

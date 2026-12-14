@@ -3,7 +3,7 @@
 
 use std::{
     fs::{self, OpenOptions},
-    io,
+    io::{self, Read},
     path::{Component, Path},
 };
 
@@ -135,9 +135,16 @@ pub(crate) fn copy_worktree_included_files(
     // Exclude `.git` unconditionally before applying positive user include patterns.
     let _ = override_builder.add("!.git/**");
     for rule in &rules {
-        let normalized = rule.trim_start_matches("./");
-        if !normalized.is_empty() {
-            let _ = override_builder.add(normalized);
+        let normalized = if let Some(rest) = rule.strip_prefix('!') {
+            format!("!{}", rest.trim_start_matches("./"))
+        } else {
+            rule.trim_start_matches("./").to_string()
+        };
+        if !normalized.is_empty() && normalized != "!" {
+            let _ = override_builder.add(&normalized);
+            if normalized.ends_with('/') {
+                let _ = override_builder.add(&format!("{normalized}**"));
+            }
         }
     }
     let Ok(overrides) = override_builder.build() else {
@@ -224,27 +231,43 @@ pub(crate) fn copy_worktree_included_files(
         if !canonical_parent.starts_with(&canonical_worktree_root) {
             continue;
         }
-        // Open destination exclusively (`create_new`) so a dangling symlink can never be followed on write.
-        let Ok(mut src_file) = fs::File::open(src_path) else {
+        let Some(written) = copy_bounded_include_file(
+            src_path,
+            &dest_path,
+            MAX_WORKTREE_INCLUDE_BYTES.saturating_sub(copied_bytes),
+        ) else {
             continue;
         };
-        let Ok(mut dest_file) = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&dest_path)
-        else {
-            continue;
-        };
-        if io::copy(&mut src_file, &mut dest_file).is_ok() {
-            copied_bytes = next_total;
-            copied.push(rel.to_string_lossy().replace('\\', "/"));
-        } else {
-            let _ = fs::remove_file(&dest_path);
-        }
+        copied_bytes = copied_bytes.saturating_add(written);
+        copied.push(rel.to_string_lossy().replace('\\', "/"));
     }
 
     copied.sort();
     copied
+}
+
+/// Atomically creates `dest_path` exclusively and copies at most `remaining_bytes` from `src_path`,
+/// deleting the partial file before returning `None` if an I/O error or byte-limit overflow occurs.
+fn copy_bounded_include_file(
+    src_path: &Path,
+    dest_path: &Path,
+    remaining_bytes: u64,
+) -> Option<u64> {
+    let mut src_file = fs::File::open(src_path).ok()?;
+    let mut dest_file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest_path)
+        .ok()?;
+    let mut limited = (&mut src_file).take(remaining_bytes.saturating_add(1));
+    match io::copy(&mut limited, &mut dest_file) {
+        Ok(written) if written <= remaining_bytes => Some(written),
+        _ => {
+            drop(dest_file);
+            let _ = fs::remove_file(dest_path);
+            None
+        }
+    }
 }
 
 /// Canonical `item_key` stored under `WorkspaceExtensionKind::ProjectHook` in `workspace_extension_trust`.

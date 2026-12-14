@@ -2,6 +2,7 @@
 //! read-only native config discovery narrow facade.
 
 pub mod env_expand;
+mod legacy_sse;
 pub mod native_discovery;
 pub mod probe;
 mod router;

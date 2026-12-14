@@ -107,13 +107,33 @@ pub(super) fn hash_worktree_files_batch(
             Some(stdin.as_bytes()),
             &[],
             timeout,
-            (simple_paths.len() * 64).max(4_096),
+            simple_paths.len().saturating_mul(128).max(4_096),
         )?;
-        if out.succeeded() {
-            for (path, line) in simple_paths.iter().zip(out.stdout_lossy().lines()) {
-                let oid = line.trim();
-                if !oid.is_empty() {
-                    hashes.insert((*path).clone(), oid.to_string());
+        let stdout = out.stdout_lossy();
+        let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
+        if out.succeeded()
+            && lines.len() == simple_paths.len()
+            && lines.iter().all(|oid| !oid.is_empty())
+        {
+            for (path, oid) in simple_paths.iter().zip(lines) {
+                hashes.insert((*path).clone(), oid.to_string());
+            }
+        } else {
+            for path in simple_paths {
+                let single = run_git_timed(
+                    cli,
+                    repo_root,
+                    &["hash-object", "--", path],
+                    None,
+                    &[],
+                    timeout,
+                    256,
+                )?;
+                if single.succeeded() {
+                    let oid = single.stdout_lossy().trim().to_string();
+                    if !oid.is_empty() {
+                        hashes.insert(path.clone(), oid);
+                    }
                 }
             }
         }

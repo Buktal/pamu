@@ -62,14 +62,10 @@ pub(super) fn build_workspace_walker(canonical_root: &Path) -> ignore::Walk {
             let Some(name) = entry.file_name().to_str() else {
                 return false;
             };
-            if is_git_metadata_name(name) || name.eq_ignore_ascii_case(".DS_Store") {
+            if is_git_metadata_name(name) {
                 return false;
             }
-            // Only skip heavy build/dependency directories — never skip regular files such as Bazel `BUILD`.
-            if entry.file_type().is_some_and(|ft| ft.is_dir()) {
-                return !is_common_ignored_name(name);
-            }
-            true
+            !is_common_ignored_entry(name, entry.file_type().is_some_and(|ft| ft.is_dir()))
         })
         .build()
 }
@@ -161,11 +157,16 @@ pub(super) fn to_posix_relative_path(rel_path: &Path) -> Option<String> {
     }
 }
 
-/// Checks whether a directory name matches common build, dependency, or cache noise entries.
-pub(super) fn is_common_ignored_name(name: &str) -> bool {
-    IGNORED_ENTRY_NAMES
-        .iter()
-        .any(|ignored| name.eq_ignore_ascii_case(ignored))
+/// Checks whether an entry name matches common build/dependency directory noise or OS files
+/// like `.DS_Store`, without falsely matching regular files such as Bazel `BUILD` or `target`.
+pub(super) fn is_common_ignored_entry(name: &str, is_dir: bool) -> bool {
+    if name.eq_ignore_ascii_case(".DS_Store") {
+        return true;
+    }
+    is_dir
+        && IGNORED_ENTRY_NAMES
+            .iter()
+            .any(|ignored| name.eq_ignore_ascii_case(ignored))
 }
 
 /// Normalizes a user `@` query into lowercase POSIX slash form without leading `./` or `/`.

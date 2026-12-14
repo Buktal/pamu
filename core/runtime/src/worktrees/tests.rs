@@ -195,9 +195,10 @@ async fn removal_gate_blocks_new_operations_and_settles_inflight_entries() {
     // `settle()` waits until `op_guard` drops.
     let settled_flag = Arc::new(AtomicBool::new(false));
     let gate_clone = Arc::clone(&gate);
+    let wt_for_settle = wt_root.clone();
     let flag_clone = Arc::clone(&settled_flag);
     let settle_task = tokio::spawn(async move {
-        gate_clone.settle().await;
+        gate_clone.settle(&wt_for_settle).await;
         flag_clone.store(true, Ordering::Release);
     });
 
@@ -405,5 +406,65 @@ fn try_delete_merged_branch_requires_merge_into_base_not_upstream_only() {
     assert!(
         super::removal::try_delete_merged_branch(&cli, &git_common_dir, "feat/merged"),
         "must delete branch whose tip is an ancestor of base ref"
+    );
+}
+
+/// Verifies `WorktreeRemovalGate::settle` waits only on matching worktree keys without blocking
+/// on operations happening under unrelated worktree paths.
+#[tokio::test]
+async fn removal_gate_settles_per_worktree_without_cross_worktree_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let wt_a = dir.path().join("wt-a");
+    let wt_b = dir.path().join("wt-b");
+    fs::create_dir_all(&wt_a).unwrap();
+    fs::create_dir_all(&wt_b).unwrap();
+
+    let gate = Arc::new(WorktreeRemovalGate::default());
+    let _busy_b = gate.enter_operation(&wt_b);
+
+    // Settling `wt_a` completes immediately while `wt_b` stays busy.
+    tokio::time::timeout(Duration::from_millis(150), gate.settle(&wt_a))
+        .await
+        .expect("wt_a settle must not block on unrelated wt_b guard");
+
+    let busy_a = gate.enter_operation(&wt_a);
+    let gate_clone = Arc::clone(&gate);
+    let wt_a_clone = wt_a.clone();
+    let waiter = tokio::spawn(async move {
+        gate_clone.settle(&wt_a_clone).await;
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!waiter.is_finished());
+
+    drop(busy_a);
+    tokio::time::timeout(Duration::from_millis(500), waiter)
+        .await
+        .expect("wt_a settle must wake once matching guard drops")
+        .unwrap();
+}
+
+/// Verifies `.worktreeinclude` expands trailing-slash directory rules (`secrets/`) and cleans up
+/// any partial output when an entry exceeds `MAX_WORKTREE_INCLUDE_BYTES`.
+#[test]
+fn worktreeinclude_expands_trailing_slash_rules_and_skips_over_budget_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src");
+    let dst = dir.path().join("dst");
+    fs::create_dir_all(src.join("secrets")).unwrap();
+    fs::create_dir_all(&dst).unwrap();
+
+    fs::write(src.join(".worktreeinclude"), "secrets/\nbig.bin\n").unwrap();
+    fs::write(src.join("secrets").join("dev.env"), "TOKEN=dev\n").unwrap();
+    let big = fs::File::create(src.join("big.bin")).unwrap();
+    big.set_len(super::bootstrap::MAX_WORKTREE_INCLUDE_BYTES + 1)
+        .unwrap();
+
+    let copied = super::bootstrap::copy_worktree_included_files(&src, &dst);
+    assert!(copied.contains(&"secrets/dev.env".to_string()));
+    assert!(!copied.contains(&"big.bin".to_string()));
+    assert!(dst.join("secrets").join("dev.env").is_file());
+    assert!(
+        !dst.join("big.bin").exists(),
+        "over-budget .worktreeinclude file must leave no partial destination artifact"
     );
 }

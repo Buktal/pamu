@@ -9,6 +9,7 @@ pamu-adapter-support = { path = "../adapters/support" }
 pamu-provider-api = { path = "../provider-api" }
 dunce = { workspace = true }
 file-id = { workspace = true }
+futures-util = { workspace = true }
 grep-regex = { workspace = true }
 grep-searcher = { workspace = true }
 ignore = { workspace = true }
@@ -26,6 +27,7 @@ rusqlite = { version = "0.40", features = ["bundled", "uuid", "backup"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+sse-stream = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }

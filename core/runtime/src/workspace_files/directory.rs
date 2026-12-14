@@ -3,7 +3,7 @@
 //! metadata and out-of-workspace/dangling/cyclic symlinks, evaluates ignore dimming hints via
 //! `ignore::gitignore::Gitignore`, enforces `WORKSPACE_DIR_MAX_ENTRIES`, and sorts dirs before files.
 
-use std::{cmp::Ordering, fs, path::Path};
+use std::{cmp::Ordering, collections::BinaryHeap, fs, path::Path};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use pamu_provider_api::{WorkspaceReferenceKind, util::is_within_canonical_root};
@@ -12,11 +12,34 @@ use crate::RuntimeError;
 
 use super::{
     WorkspaceDirectoryEntry, WorkspaceDirectoryListing, canonicalize_workspace_root,
-    search::is_common_ignored_name,
+    search::is_common_ignored_entry,
     validate::{
         contains_git_metadata_relative, is_git_metadata_name, resolve_workspace_directory_path,
     },
 };
+
+/// Max-heap wrapper keeping the lexicographically smallest `effective_limit` entries during bounded directory scans.
+struct OrderedDirectoryEntry(WorkspaceDirectoryEntry);
+
+impl PartialEq for OrderedDirectoryEntry {
+    fn eq(&self, other: &Self) -> bool {
+        compare_directory_entries(&self.0, &other.0) == Ordering::Equal
+    }
+}
+
+impl Eq for OrderedDirectoryEntry {}
+
+impl PartialOrd for OrderedDirectoryEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for OrderedDirectoryEntry {
+    fn cmp(&self, other: &Self) -> Ordering {
+        compare_directory_entries(&self.0, &other.0)
+    }
+}
 
 /// Maximum number of direct child entries returned for one lazy directory expansion.
 pub const WORKSPACE_DIR_MAX_ENTRIES: usize = 2_000;
@@ -44,90 +67,108 @@ pub(crate) fn list_workspace_directory_with_limit(
         RuntimeError::WorkspaceFile(crate::error::WorkspaceFileError::EntryUnreadable)
     })?;
 
-    let mut entries = Vec::new();
+    let mut top_entries: BinaryHeap<OrderedDirectoryEntry> =
+        BinaryHeap::with_capacity(effective_limit.min(256));
     let mut truncated = false;
 
     for child_result in read_dir {
-        let Ok(child) = child_result else {
-            continue;
-        };
-        let file_name = child.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        if is_git_metadata_name(name) {
-            continue;
-        }
-        let Ok(file_type) = child.file_type() else {
+        let Some(entry_item) = build_directory_entry(
+            &canonical_root,
+            &target.relative_path,
+            gitignore.as_ref(),
+            child_result,
+        ) else {
             continue;
         };
 
-        let child_path = child.path();
-        let (kind, size_bytes, is_symlink) = if file_type.is_symlink() {
-            let Ok(resolved_child) = dunce::canonicalize(&child_path) else {
-                // Skip dangling, cyclic, or unreadable symlinks.
-                continue;
-            };
-            if !is_within_canonical_root(&canonical_root, &resolved_child)
-                || contains_git_metadata_relative(&canonical_root, &resolved_child)
-            {
-                // Never expose symlinks pointing outside the workspace or into `.git`.
-                continue;
-            }
-            if resolved_child.is_dir() {
-                (WorkspaceReferenceKind::Directory, None, true)
-            } else if resolved_child.is_file() {
-                let len = fs::metadata(&resolved_child).ok().map(|meta| meta.len());
-                (WorkspaceReferenceKind::File, len, true)
-            } else {
-                continue;
-            }
-        } else if file_type.is_dir() {
-            (WorkspaceReferenceKind::Directory, None, false)
-        } else if file_type.is_file() {
-            let len = child.metadata().ok().map(|meta| meta.len());
-            (WorkspaceReferenceKind::File, len, false)
+        if top_entries.len() < effective_limit {
+            top_entries.push(OrderedDirectoryEntry(entry_item));
         } else {
-            continue;
-        };
-
-        if entries.len() >= effective_limit {
             truncated = true;
-            break;
+            if let Some(mut worst) = top_entries.peek_mut()
+                && compare_directory_entries(&entry_item, &worst.0) == Ordering::Less
+            {
+                *worst = OrderedDirectoryEntry(entry_item);
+            }
         }
-
-        let relative_path = if target.relative_path.is_empty() {
-            name.to_string()
-        } else {
-            format!("{}/{name}", target.relative_path)
-        };
-        let is_dir = kind == WorkspaceReferenceKind::Directory;
-        let hidden = name.starts_with('.');
-        let ignored = is_common_ignored_name(name)
-            || gitignore.as_ref().is_some_and(|matcher| {
-                matcher
-                    .matched_path_or_any_parents(&child_path, is_dir)
-                    .is_ignore()
-            });
-
-        entries.push(WorkspaceDirectoryEntry {
-            relative_path,
-            name: name.to_string(),
-            kind,
-            size_bytes,
-            hidden,
-            ignored,
-            is_symlink,
-        });
     }
 
-    entries.sort_by(compare_directory_entries);
+    let entries = top_entries
+        .into_sorted_vec()
+        .into_iter()
+        .map(|wrapped| wrapped.0)
+        .collect();
 
     Ok(WorkspaceDirectoryListing {
         relative_dir: target.relative_path,
         entries,
         truncated,
         max_entries: effective_limit,
+    })
+}
+
+/// Validates and maps one raw `read_dir` child entry into a `WorkspaceDirectoryEntry`.
+fn build_directory_entry(
+    canonical_root: &Path,
+    target_relative_path: &str,
+    gitignore: Option<&Gitignore>,
+    child_result: std::io::Result<fs::DirEntry>,
+) -> Option<WorkspaceDirectoryEntry> {
+    let child = child_result.ok()?;
+    let file_name = child.file_name();
+    let name = file_name.to_str()?;
+    if is_git_metadata_name(name) {
+        return None;
+    }
+    let file_type = child.file_type().ok()?;
+
+    let child_path = child.path();
+    let (kind, size_bytes, is_symlink) = if file_type.is_symlink() {
+        let resolved_child = dunce::canonicalize(&child_path).ok()?;
+        if !is_within_canonical_root(canonical_root, &resolved_child)
+            || contains_git_metadata_relative(canonical_root, &resolved_child)
+        {
+            return None;
+        }
+        if resolved_child.is_dir() {
+            (WorkspaceReferenceKind::Directory, None, true)
+        } else if resolved_child.is_file() {
+            let len = fs::metadata(&resolved_child).ok().map(|meta| meta.len());
+            (WorkspaceReferenceKind::File, len, true)
+        } else {
+            return None;
+        }
+    } else if file_type.is_dir() {
+        (WorkspaceReferenceKind::Directory, None, false)
+    } else if file_type.is_file() {
+        let len = child.metadata().ok().map(|meta| meta.len());
+        (WorkspaceReferenceKind::File, len, false)
+    } else {
+        return None;
+    };
+
+    let relative_path = if target_relative_path.is_empty() {
+        name.to_string()
+    } else {
+        format!("{target_relative_path}/{name}")
+    };
+    let is_dir = kind == WorkspaceReferenceKind::Directory;
+    let hidden = name.starts_with('.');
+    let ignored = is_common_ignored_entry(name, is_dir)
+        || gitignore.is_some_and(|matcher| {
+            matcher
+                .matched_path_or_any_parents(&child_path, is_dir)
+                .is_ignore()
+        });
+
+    Some(WorkspaceDirectoryEntry {
+        relative_path,
+        name: name.to_string(),
+        kind,
+        size_bytes,
+        hidden,
+        ignored,
+        is_symlink,
     })
 }
 

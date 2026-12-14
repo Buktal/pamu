@@ -438,10 +438,14 @@ fn validate_and_build_ops(
         {
             all_concrete_paths.push(old_p.clone());
             if let Some(ref old_entry) = entry.old_path_before_entry {
+                let old_commit = entry
+                    .old_path_before_commit
+                    .as_deref()
+                    .unwrap_or(&entry.target_before_commit);
                 push_restore_entry(
                     &mut commit_order,
                     &mut restore_map,
-                    &entry.target_before_commit,
+                    old_commit,
                     old_p.clone(),
                     old_entry.clone(),
                 );

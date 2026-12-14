@@ -36,6 +36,7 @@ use super::{
 
 /// Result of checking out a preserved local branch into a freshly allocated managed worktree bucket.
 struct RebuiltWorktreeCheckout {
+    bucket_dir: PathBuf,
     bucket: String,
     verified: VerifiedLinkedWorktree,
     head_oid: String,
@@ -235,7 +236,7 @@ impl ManagedWorktreeService {
             .checkout_rebuilt_branch_blocking(&source, &workspace_path, &active_root, &branch)
             .await?;
 
-        let updated_thread = self
+        let updated_thread = match self
             .inner
             .runtime
             .update_thread_worktree_after_rebuild(
@@ -246,7 +247,20 @@ impl ManagedWorktreeService {
                 &rebuilt.verified.worktree_toplevel,
                 &branch,
             )
-            .await?;
+            .await
+        {
+            Ok(updated) => updated,
+            Err(error) => {
+                self.rollback_creation_blocking(
+                    &source,
+                    &rebuilt.bucket_dir,
+                    &rebuilt.verified.worktree_toplevel,
+                    None,
+                )
+                .await;
+                return Err(error);
+            }
+        };
 
         let thread_refs = self
             .associated_thread_refs(workspace_id, &rebuilt.verified.worktree_toplevel)
@@ -378,11 +392,35 @@ impl ManagedWorktreeService {
                 let _ = prune_worktrees(&cli, &source.git_common_dir);
                 return Err(map_git_command_error("git worktree add", &add_out));
             }
-            let verified = verify_linked_git_worktree(&ws_path, &wt_path)
-                .ok_or(RuntimeError::Worktree(WorktreeError::NotManaged))?;
-            let dirty = probe_dirty_status(&cli, &verified.worktree_toplevel)?;
+            let verified = match verify_linked_git_worktree(&ws_path, &wt_path) {
+                Some(verified) => verified,
+                None => {
+                    super::creation::rollback_failed_creation(
+                        &cli,
+                        &source,
+                        &bucket_dir,
+                        &wt_path,
+                        None,
+                    );
+                    return Err(RuntimeError::Worktree(WorktreeError::NotManaged));
+                }
+            };
+            let dirty = match probe_dirty_status(&cli, &verified.worktree_toplevel) {
+                Ok(dirty) => dirty,
+                Err(error) => {
+                    super::creation::rollback_failed_creation(
+                        &cli,
+                        &source,
+                        &bucket_dir,
+                        &verified.worktree_toplevel,
+                        None,
+                    );
+                    return Err(error);
+                }
+            };
             let merge_base = list_merge_bases(&cli, &source.git_common_dir).remove(&branch);
             Ok(RebuiltWorktreeCheckout {
+                bucket_dir,
                 bucket,
                 verified,
                 head_oid,

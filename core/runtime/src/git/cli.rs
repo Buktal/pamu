@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering as AtomicOrdering},
         mpsc,
     },
@@ -112,7 +112,7 @@ pub enum GitBinaryPolicy {
 #[derive(Debug, Default)]
 pub(crate) struct GitCli {
     policy: GitBinaryPolicy,
-    cached_binary: OnceLock<Option<PathBuf>>,
+    cached_binary: Mutex<Option<PathBuf>>,
     repo_cache: Mutex<RepoResolutionCache>,
     #[cfg(test)]
     rev_parse_count: AtomicU64,
@@ -172,7 +172,7 @@ impl GitCli {
     pub(crate) fn new(policy: GitBinaryPolicy) -> Self {
         Self {
             policy,
-            cached_binary: OnceLock::new(),
+            cached_binary: Mutex::new(None),
             repo_cache: Mutex::new(RepoResolutionCache::default()),
             #[cfg(test)]
             rev_parse_count: AtomicU64::new(0),
@@ -185,12 +185,24 @@ impl GitCli {
         self.rev_parse_count.load(Ordering::Relaxed)
     }
 
-    /// Resolves and caches the local `git` executable path, returning `None` when disabled or unavailable.
+    /// Resolves and caches an existing local `git` executable without permanently caching missing probes.
     pub(crate) fn resolve_binary(&self) -> Option<PathBuf> {
         if self.policy == GitBinaryPolicy::Disabled {
             return None;
         }
-        self.cached_binary.get_or_init(discover_git_binary).clone()
+        {
+            let mut cached = self.cached_binary.lock().expect("lock poisoned");
+            if let Some(path) = cached.as_ref() {
+                if path.is_file() {
+                    return Some(path.clone());
+                }
+                *cached = None;
+            }
+        }
+        let discovered = discover_git_binary()?;
+        let mut cached = self.cached_binary.lock().expect("lock poisoned");
+        *cached = Some(discovered.clone());
+        Some(discovered)
     }
 
     /// Invalidates cached repository geometries matching `repo_root` so subsequent status checks refresh cleanly.

@@ -25,13 +25,18 @@ use super::{
 /// Maximum literal pathspec argument character budget per `git` invocation (safe below Windows 32K argv cap).
 const MAX_GIT_PATHSPEC_BATCH_CHARS: usize = 16_384;
 
+/// Wraps one validated repo-relative path in Git's `:(top,literal)` pathspec so brackets/wildcards stay literal.
+pub(super) fn literal_pathspec(path: &str) -> String {
+    format!(":(top,literal){path}")
+}
+
 /// Wraps each validated repo-relative path in `:(top,literal)` and splits into argv-safe batches.
-fn batch_literal_pathspecs(paths: &[String]) -> Vec<Vec<String>> {
+pub(super) fn batch_literal_pathspecs(paths: &[String]) -> Vec<Vec<String>> {
     let mut batches = Vec::new();
     let mut current = Vec::new();
     let mut current_chars = 0usize;
     for path in paths {
-        let spec = format!(":(top,literal){path}");
+        let spec = literal_pathspec(path);
         let entry_chars = spec.len().saturating_add(1);
         if !current.is_empty()
             && current_chars.saturating_add(entry_chars) > MAX_GIT_PATHSPEC_BATCH_CHARS
@@ -217,14 +222,16 @@ fn commit_including_unstaged(
 
     // Stage the selected paths first, then commit only those paths via the temporary index
     // so unrelated staged files stay staged and unborn repositories work identically.
-    let mut add_args = Vec::with_capacity(repo_paths.len() + 3);
-    add_args.push("add".to_string());
-    add_args.push("-A".to_string());
-    add_args.push("--".to_string());
-    add_args.extend(repo_paths.iter().cloned());
-    let add_out = cli.run_owned(&repo.repo_root, &add_args, &[])?;
-    if !add_out.succeeded() {
-        return Err(map_git_command_error("git add -A selected paths", &add_out));
+    for batch in batch_literal_pathspecs(repo_paths) {
+        let mut add_args = Vec::with_capacity(batch.len() + 3);
+        add_args.push("add".to_string());
+        add_args.push("-A".to_string());
+        add_args.push("--".to_string());
+        add_args.extend(batch);
+        let add_out = cli.run_owned(&repo.repo_root, &add_args, &[])?;
+        if !add_out.succeeded() {
+            return Err(map_git_command_error("git add -A selected paths", &add_out));
+        }
     }
 
     commit_staged_subset_via_temp_index(cli, repo, message, repo_paths)
@@ -353,21 +360,25 @@ fn read_staged_index_entries(
     repo_root: &Path,
     ls_paths: &[String],
 ) -> Result<Vec<StagedIndexEntry>, RuntimeError> {
-    let mut ls_args = Vec::with_capacity(ls_paths.len() + 4);
-    ls_args.push("ls-files".to_string());
-    ls_args.push("--stage".to_string());
-    ls_args.push("-z".to_string());
-    ls_args.push("--".to_string());
-    ls_args.extend(ls_paths.iter().cloned());
-    let ls_out = cli.run_owned(repo_root, &ls_args, &[])?;
-    if !ls_out.succeeded() {
-        return Err(map_git_command_error("git ls-files --stage", &ls_out));
-    }
-    let staged_entries = parse_staged_index_entries(&ls_out.stdout_lossy())?;
-    if staged_entries.iter().any(|entry| entry.stage != "0") {
-        return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
-            "所选路径包含未解决的索引冲突，无法提交".into(),
-        )));
+    let mut staged_entries = Vec::new();
+    for batch in batch_literal_pathspecs(ls_paths) {
+        let mut ls_args = Vec::with_capacity(batch.len() + 4);
+        ls_args.push("ls-files".to_string());
+        ls_args.push("--stage".to_string());
+        ls_args.push("-z".to_string());
+        ls_args.push("--".to_string());
+        ls_args.extend(batch);
+        let ls_out = cli.run_owned(repo_root, &ls_args, &[])?;
+        if !ls_out.succeeded() {
+            return Err(map_git_command_error("git ls-files --stage", &ls_out));
+        }
+        let batch_entries = parse_staged_index_entries(&ls_out.stdout_lossy())?;
+        if batch_entries.iter().any(|entry| entry.stage != "0") {
+            return Err(RuntimeError::Git(crate::error::GitError::CommandFailed(
+                "所选路径包含未解决的索引冲突，无法提交".into(),
+            )));
+        }
+        staged_entries.extend(batch_entries);
     }
     Ok(staged_entries)
 }
@@ -402,12 +413,20 @@ fn commit_with_temp_index(
     }
 
     if !cleanup_paths.is_empty() {
-        let mut remove_args = Vec::with_capacity(cleanup_paths.len() + 3);
-        remove_args.push("update-index".to_string());
-        remove_args.push("--force-remove".to_string());
-        remove_args.push("--".to_string());
-        remove_args.extend(cleanup_paths.iter().cloned());
-        let remove_out = cli.run_owned(repo_root, &remove_args, &temp_env)?;
+        let mut remove_stdin = Vec::new();
+        for path in cleanup_paths {
+            remove_stdin.extend_from_slice(path.as_bytes());
+            remove_stdin.push(0);
+        }
+        let remove_out = cli.run_with_options(GitRunOptions {
+            cwd: repo_root,
+            args: &["update-index", "--force-remove", "-z", "--stdin"],
+            stdin: Some(&remove_stdin),
+            extra_env: &temp_env,
+            timeout: None,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            truncate_prefix_bytes: None,
+        })?;
         if !remove_out.succeeded() {
             return Err(map_git_command_error(
                 "git update-index --force-remove",
@@ -416,19 +435,25 @@ fn commit_with_temp_index(
         }
     }
 
-    for entry in staged_entries {
-        let add_args = vec![
-            "update-index".to_string(),
-            "--add".to_string(),
-            "--cacheinfo".to_string(),
-            entry.mode.clone(),
-            entry.object_hash.clone(),
-            entry.path.clone(),
-        ];
-        let add_out = cli.run_owned(repo_root, &add_args, &temp_env)?;
+    if !staged_entries.is_empty() {
+        let mut index_info_stdin = Vec::new();
+        for entry in staged_entries {
+            index_info_stdin.extend_from_slice(
+                format!("{} {}\t{}\0", entry.mode, entry.object_hash, entry.path).as_bytes(),
+            );
+        }
+        let add_out = cli.run_with_options(GitRunOptions {
+            cwd: repo_root,
+            args: &["update-index", "-z", "--index-info"],
+            stdin: Some(&index_info_stdin),
+            extra_env: &temp_env,
+            timeout: None,
+            max_stdout_bytes: DEFAULT_GIT_METADATA_MAX_BYTES,
+            truncate_prefix_bytes: None,
+        })?;
         if !add_out.succeeded() {
             return Err(map_git_command_error(
-                "git update-index --cacheinfo",
+                "git update-index --index-info",
                 &add_out,
             ));
         }
@@ -456,18 +481,20 @@ fn reset_real_index_paths(
     repo_root: &Path,
     cleanup_paths: &[String],
 ) -> Result<(), RuntimeError> {
-    let mut reset_args = Vec::with_capacity(cleanup_paths.len() + 4);
-    reset_args.push("reset".to_string());
-    reset_args.push("--quiet".to_string());
-    reset_args.push("HEAD".to_string());
-    reset_args.push("--".to_string());
-    reset_args.extend(cleanup_paths.iter().cloned());
-    let reset_out = cli.run_owned(repo_root, &reset_args, &[])?;
-    if !reset_out.succeeded() {
-        return Err(map_git_command_error(
-            "git reset committed paths",
-            &reset_out,
-        ));
+    for batch in batch_literal_pathspecs(cleanup_paths) {
+        let mut reset_args = Vec::with_capacity(batch.len() + 4);
+        reset_args.push("reset".to_string());
+        reset_args.push("--quiet".to_string());
+        reset_args.push("HEAD".to_string());
+        reset_args.push("--".to_string());
+        reset_args.extend(batch);
+        let reset_out = cli.run_owned(repo_root, &reset_args, &[])?;
+        if !reset_out.succeeded() {
+            return Err(map_git_command_error(
+                "git reset committed paths",
+                &reset_out,
+            ));
+        }
     }
     Ok(())
 }
@@ -478,24 +505,43 @@ fn has_staged_changes(
     repo_root: &Path,
     paths: &[String],
 ) -> Result<bool, RuntimeError> {
-    let mut args = vec![
-        "diff".to_string(),
-        "--cached".to_string(),
-        "--name-only".to_string(),
-        "-z".to_string(),
-    ];
-    if !paths.is_empty() {
-        args.push("--".to_string());
-        args.extend(paths.iter().cloned());
+    if paths.is_empty() {
+        let output = cli.run(
+            repo_root,
+            &["diff", "--cached", "--name-only", "-z"],
+            &[],
+            DEFAULT_GIT_METADATA_MAX_BYTES,
+            None,
+        )?;
+        if !output.succeeded() {
+            return Err(map_git_command_error(
+                "git diff --cached --name-only",
+                &output,
+            ));
+        }
+        return Ok(!output.stdout.is_empty());
     }
-    let output = cli.run_owned(repo_root, &args, &[])?;
-    if !output.succeeded() {
-        return Err(map_git_command_error(
-            "git diff --cached --name-only",
-            &output,
-        ));
+    for batch in batch_literal_pathspecs(paths) {
+        let mut args = vec![
+            "diff".to_string(),
+            "--cached".to_string(),
+            "--name-only".to_string(),
+            "-z".to_string(),
+            "--".to_string(),
+        ];
+        args.extend(batch);
+        let output = cli.run_owned(repo_root, &args, &[])?;
+        if !output.succeeded() {
+            return Err(map_git_command_error(
+                "git diff --cached --name-only",
+                &output,
+            ));
+        }
+        if !output.stdout.is_empty() {
+            return Ok(true);
+        }
     }
-    Ok(!output.stdout.is_empty())
+    Ok(false)
 }
 
 /// Resolves the full object ID of `HEAD`, returning `None` on an unborn repository.

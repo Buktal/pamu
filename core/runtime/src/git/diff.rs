@@ -7,9 +7,11 @@ use crate::RuntimeError;
 
 use super::{
     cli::{
-        GitCli, ResolvedRepository, contains_nul_byte, decode_utf8_prefix_tolerant,
-        map_git_command_error, validate_and_resolve_repo_path,
+        DEFAULT_GIT_METADATA_MAX_BYTES, GitCli, ResolvedRepository, contains_nul_byte,
+        decode_utf8_prefix_tolerant, map_git_command_error, normalize_git_posix_path,
+        validate_and_resolve_repo_path,
     },
+    commit::literal_pathspec,
     types::{GIT_DIFF_MAX_BYTES, GIT_DIFF_TRUNCATED_PREFIX_BYTES, GitDiffResult, GitDiffScope},
 };
 
@@ -41,7 +43,7 @@ pub(crate) fn collect_file_diff(
         args.push("--cached".to_string());
     }
     args.push("--".to_string());
-    args.push(repo_rel_path.clone());
+    args.push(literal_pathspec(&repo_rel_path));
 
     let output = cli.run_diff(&repo.repo_root, &args)?;
 
@@ -109,7 +111,7 @@ fn is_untracked_file(cli: &GitCli, repo_root: &Path, repo_rel_path: &str) -> boo
         "ls-files".to_string(),
         "--error-unmatch".to_string(),
         "--".to_string(),
-        repo_rel_path.to_string(),
+        literal_pathspec(repo_rel_path),
     ];
     match cli.run_owned(repo_root, &args, &[]) {
         Ok(out) => out.exit_code != Some(0),
@@ -229,13 +231,22 @@ fn load_complete_diff_contents(
     scope: GitDiffScope,
     patch: &str,
 ) -> (Option<String>, Option<String>) {
-    let is_new_file = patch.contains("\nnew file mode ") || patch.contains("\n--- /dev/null\n");
-    let is_deleted_file =
-        patch.contains("\ndeleted file mode ") || patch.contains("\n+++ /dev/null\n");
+    let is_rename = patch.contains("\nrename from ");
+    let is_new_file =
+        !is_rename && (patch.contains("\nnew file mode ") || patch.contains("\n--- /dev/null\n"));
+    let is_deleted_file = !is_rename
+        && (patch.contains("\ndeleted file mode ") || patch.contains("\n+++ /dev/null\n"));
 
     let (old_content, new_content) = match scope {
         GitDiffScope::Staged => {
-            let old = if is_new_file {
+            let staged_rename_src = if is_rename || is_new_file {
+                resolve_staged_rename_source(cli, &repo.repo_root, repo_rel_path)
+            } else {
+                None
+            };
+            let old = if let Some(src_path) = staged_rename_src.as_deref() {
+                read_git_blob_bounded(cli, &repo.repo_root, "HEAD", src_path)
+            } else if is_new_file {
                 Some(String::new())
             } else {
                 read_git_blob_bounded(cli, &repo.repo_root, "HEAD", repo_rel_path)
@@ -267,6 +278,40 @@ fn load_complete_diff_contents(
         (Some(before), Some(after)) => (Some(before), Some(after)),
         _ => (None, None),
     }
+}
+
+/// Resolves the raw staged rename source `old_path` when `repo_rel_path` is a staged rename destination.
+fn resolve_staged_rename_source(
+    cli: &GitCli,
+    repo_root: &Path,
+    repo_rel_path: &str,
+) -> Option<String> {
+    let output = cli
+        .run(
+            repo_root,
+            &["diff", "--cached", "--name-status", "-z", "-M"],
+            &[],
+            DEFAULT_GIT_METADATA_MAX_BYTES,
+            None,
+        )
+        .ok()?;
+    if !output.succeeded() {
+        return None;
+    }
+    let raw = output.stdout_lossy();
+    let mut parts = raw.split('\0').filter(|item| !item.is_empty());
+    while let Some(status) = parts.next() {
+        if status.starts_with('R') || status.starts_with('C') {
+            let old_p = parts.next()?;
+            let new_p = parts.next()?;
+            if status.starts_with('R') && normalize_git_posix_path(new_p) == repo_rel_path {
+                return Some(normalize_git_posix_path(old_p));
+            }
+        } else {
+            let _ = parts.next()?;
+        }
+    }
+    None
 }
 
 /// Reads a Git blob (`<ref>:<path>`) up to `GIT_DIFF_MAX_BYTES`, returning `None` if missing, oversized, or binary.

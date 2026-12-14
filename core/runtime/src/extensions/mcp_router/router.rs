@@ -39,6 +39,7 @@ const MAX_MCP_PROBE_CACHE_ENTRIES: usize = 256;
 
 /// Secret-free cached outcome of the most recent explicit probe for one server.
 struct CachedProbeEntry {
+    workspace_id: Option<Uuid>,
     server_id: String,
     server_name: String,
     transport_kind: ExternalMcpTransportKind,
@@ -90,21 +91,33 @@ impl ExternalMcpRouter {
         self.resolver.read().expect("lock poisoned").clone()
     }
 
-    /// Clears cached probe results for revoked workspace MCP declarations.
-    pub async fn revoke_workspace_servers(&self, _workspace_id: Uuid, item_key: Option<&str>) {
+    /// Clears cached probe results for revoked workspace MCP declarations inside `workspace_id`.
+    pub async fn revoke_workspace_servers(&self, workspace_id: Uuid, item_key: Option<&str>) {
         let target_id = item_key.map(|key| format!("workspace:{key}"));
         let mut cache = self.cache.lock().await;
-        match target_id.as_deref() {
-            Some(id) => cache.retain(|k, _| k.server_id != id),
-            None => cache.retain(|k, _| !k.server_id.starts_with("workspace:")),
-        }
+        cache.retain(|k, entry| {
+            if entry.workspace_id != Some(workspace_id) {
+                return true;
+            }
+            match target_id.as_deref() {
+                Some(id) => k.server_id != id,
+                None => !k.server_id.starts_with("workspace:"),
+            }
+        });
     }
 
-    /// Clears cached probe results for a disabled external MCP server.
-    pub async fn disable_server(&self, _workspace_id: Option<Uuid>, server_id: &str) {
+    /// Clears cached probe results for a disabled external MCP server within `workspace_id` (or globally if `None`).
+    pub async fn disable_server(&self, workspace_id: Option<Uuid>, server_id: &str) {
         let workspace_prefixed = format!("workspace:{server_id}");
         let mut cache = self.cache.lock().await;
-        cache.retain(|k, _| k.server_id != server_id && k.server_id != workspace_prefixed);
+        cache.retain(|k, entry| {
+            if let Some(ws_id) = workspace_id
+                && entry.workspace_id != Some(ws_id)
+            {
+                return true;
+            }
+            k.server_id != server_id && k.server_id != workspace_prefixed
+        });
     }
 
     /// Explicitly probes an authorized and enabled server under the global 4-way concurrency cap
@@ -112,6 +125,7 @@ impl ExternalMcpRouter {
     pub async fn probe_server(
         &self,
         server_id: &str,
+        workspace_id: Option<Uuid>,
         execution_root: Option<&Path>,
         execution_root_key: &str,
         workspace_decl: Option<&WorkspaceMcpDeclaration>,
@@ -134,6 +148,7 @@ impl ExternalMcpRouter {
                 Err(diag) => {
                     self.store_failure(
                         key,
+                        workspace_id,
                         server_id,
                         ExternalMcpTransportKind::Stdio,
                         diag.clone(),
@@ -150,6 +165,7 @@ impl ExternalMcpRouter {
                 let count = tools.len();
                 self.store_connected(
                     key,
+                    workspace_id,
                     server_id.to_string(),
                     resolved.name,
                     transport_kind,
@@ -166,8 +182,14 @@ impl ExternalMcpRouter {
                 }
             }
             Err(diag) => {
-                self.store_failure(key, &resolved.name, transport_kind, diag.clone())
-                    .await;
+                self.store_failure(
+                    key,
+                    workspace_id,
+                    &resolved.name,
+                    transport_kind,
+                    diag.clone(),
+                )
+                .await;
                 failed_probe_result(server_id, started, diag)
             }
         }
@@ -237,6 +259,7 @@ impl ExternalMcpRouter {
     async fn store_connected(
         &self,
         key: ProbeCacheKey,
+        workspace_id: Option<Uuid>,
         server_id: String,
         server_name: String,
         transport_kind: ExternalMcpTransportKind,
@@ -247,6 +270,7 @@ impl ExternalMcpRouter {
         cache.insert(
             key,
             CachedProbeEntry {
+                workspace_id,
                 server_id,
                 server_name,
                 transport_kind,
@@ -262,6 +286,7 @@ impl ExternalMcpRouter {
     async fn store_failure(
         &self,
         key: ProbeCacheKey,
+        workspace_id: Option<Uuid>,
         server_name: &str,
         transport_kind: ExternalMcpTransportKind,
         diagnostic: McpFailureDiagnostic,
@@ -271,6 +296,7 @@ impl ExternalMcpRouter {
         cache.insert(
             key.clone(),
             CachedProbeEntry {
+                workspace_id,
                 server_id: key.server_id,
                 server_name: server_name.to_string(),
                 transport_kind,

@@ -1430,4 +1430,163 @@ mod remote_push_tests {
         assert!(!msg.contains("ghp_secret123"), "secret leaked: {msg}");
         assert!(msg.contains("https://[REDACTED]@github.com/org/repo.git/"));
     }
+
+    /// Verifies `:(top,literal)` pathspecs and single-stdin temp-index commit handling for bracketed paths
+    /// (`app/[id]/page.tsx`) plus `HEAD:<old_path>` lookup on staged renames.
+    #[tokio::test]
+    async fn literal_pathspecs_temp_index_commit_and_staged_rename_old_content() {
+        let (root, _bare, work) = setup_repo_with_bare_remote();
+        fs::create_dir_all(work.join("old")).unwrap();
+        fs::write(
+            work.join("old/a.txt"),
+            "line1\nline2\nline3\nbefore-rename\n",
+        )
+        .unwrap();
+        run_git(&work, &["add", "old/a.txt"]);
+        run_git(&work, &["commit", "-m", "add old/a.txt"]);
+
+        let (services, ws_id) = open_services_with_workspace(root.path(), &work).await;
+        let exec_root = crate::ExecutionRoot::new(ws_id, None);
+
+        fs::create_dir_all(work.join("app/[id]")).unwrap();
+        fs::create_dir_all(work.join("app/i")).unwrap();
+        fs::write(work.join("app/[id]/page.tsx"), "export default 1;\n").unwrap();
+        fs::write(work.join("app/i/page.tsx"), "sibling-untouched\n").unwrap();
+        fs::write(work.join("unrelated.txt"), "keep-staged\n").unwrap();
+
+        let unstaged = services
+            .git
+            .diff(
+                exec_root.clone(),
+                "app/[id]/page.tsx".into(),
+                crate::git::GitDiffScope::Unstaged,
+            )
+            .await
+            .unwrap();
+        assert_eq!(unstaged.new_content.as_deref(), Some("export default 1;\n"));
+
+        services
+            .git
+            .stage_files(
+                exec_root.clone(),
+                vec!["app/[id]/page.tsx".into(), "unrelated.txt".into()],
+            )
+            .await
+            .unwrap();
+        let staged = services
+            .git
+            .diff(
+                exec_root.clone(),
+                "app/[id]/page.tsx".into(),
+                crate::git::GitDiffScope::Staged,
+            )
+            .await
+            .unwrap();
+        assert_eq!(staged.new_content.as_deref(), Some("export default 1;\n"));
+
+        services
+            .git
+            .commit(crate::git::GitCommitRequest {
+                workspace_id: ws_id,
+                worktree_path: None,
+                message: "commit bracketed path only".into(),
+                include_unstaged: false,
+                paths: Some(vec!["app/[id]/page.tsx".into()]),
+            })
+            .await
+            .unwrap();
+        let post_commit = services.git.status(exec_root.clone()).await.unwrap();
+        assert!(
+            post_commit
+                .staged
+                .iter()
+                .any(|entry| entry.path == "unrelated.txt"),
+            "temp-index commit must keep unrelated staged file staged"
+        );
+        assert!(
+            post_commit
+                .unstaged
+                .iter()
+                .any(|entry| entry.path == "app/i/page.tsx"),
+            "literal pathspec must not glob-touch app/i/page.tsx"
+        );
+
+        // Clean unrelated/untracked noise and verify staged rename `old/a.txt -> new/[id].txt` loads `HEAD:old/a.txt`.
+        run_git(&work, &["reset", "HEAD", "--", "unrelated.txt"]);
+        fs::remove_file(work.join("unrelated.txt")).unwrap();
+        fs::create_dir_all(work.join("new")).unwrap();
+        run_git(&work, &["mv", "old/a.txt", "new/[id].txt"]);
+        fs::write(
+            work.join("new/[id].txt"),
+            "line1\nline2\nline3\nafter-rename\n",
+        )
+        .unwrap();
+        run_git(&work, &["add", "new/[id].txt"]);
+
+        let rename_diff = services
+            .git
+            .diff(
+                exec_root,
+                "new/[id].txt".into(),
+                crate::git::GitDiffScope::Staged,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rename_diff.old_content.as_deref(),
+            Some("line1\nline2\nline3\nbefore-rename\n"),
+            "staged rename must load old_content from HEAD:<old_path>"
+        );
+        assert_eq!(
+            rename_diff.new_content.as_deref(),
+            Some("line1\nline2\nline3\nafter-rename\n")
+        );
+    }
+
+    /// Verifies `watcher::should_trigger_git_refresh` strips Windows `\\?\` verbatim prefixes properly,
+    /// distinguishes nested non-noisy segments under `.git`, and rejects noisy `.git/logs` churn.
+    #[test]
+    fn watcher_filter_handles_verbatim_prefix_and_noisy_git_subdirs() {
+        use notify::{Event, EventKind};
+        use std::path::PathBuf;
+
+        let watch_root = if cfg!(windows) {
+            PathBuf::from(r"\\?\C:\work\repo\.git")
+        } else {
+            PathBuf::from("/work/repo/.git")
+        };
+        let roots = vec![watch_root];
+
+        let nested_non_noisy = Event {
+            kind: EventKind::Modify(notify::event::ModifyKind::Data(
+                notify::event::DataChange::Any,
+            )),
+            paths: vec![if cfg!(windows) {
+                PathBuf::from(r"C:\work\repo\.git\refs\objects\keep")
+            } else {
+                PathBuf::from("/work/repo/.git/refs/objects/keep")
+            }],
+            attrs: Default::default(),
+        };
+        assert!(
+            crate::git::watcher::should_trigger_git_refresh(&roots, &nested_non_noisy),
+            "stripping \\\\?\\ root prefix must keep refs/objects/keep non-noisy"
+        );
+
+        let noisy_logs = Event {
+            kind: EventKind::Modify(notify::event::ModifyKind::Data(
+                notify::event::DataChange::Any,
+            )),
+            paths: vec![if cfg!(windows) {
+                PathBuf::from(r"C:\work\repo\.git\logs\HEAD")
+            } else {
+                PathBuf::from("/work/repo/.git/logs/HEAD")
+            }],
+            attrs: Default::default(),
+        };
+        assert!(
+            !crate::git::watcher::should_trigger_git_refresh(&roots, &noisy_logs),
+            "top-level .git/logs events must be filtered out"
+        );
+    }
 }

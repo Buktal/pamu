@@ -251,29 +251,23 @@ impl SessionHandle {
             spawned.process_guard,
         ));
 
-        let (info, seq) =
-            match self.commit_running_state(generation, canonical_cwd, shell, spawned.pid) {
-                Ok(committed) => committed,
-                Err(error) => {
-                    live.force_terminate_tree();
-                    return Err(error);
-                }
-            };
+        let (info, previous_live) = match self.commit_running_state_and_publish(
+            generation,
+            canonical_cwd,
+            shell,
+            spawned.pid,
+            Arc::clone(&live),
+            emit_state_event,
+        ) {
+            Ok(committed) => committed,
+            Err(error) => {
+                live.force_terminate_tree();
+                return Err(error);
+            }
+        };
 
-        if let Some(previous) = self
-            .live
-            .lock()
-            .expect("lock poisoned")
-            .replace(Arc::clone(&live))
-        {
+        if let Some(previous) = previous_live {
             previous.force_terminate_tree();
-        }
-
-        if emit_state_event {
-            self.subscribers.publish(TerminalStreamEvent::StateChanged {
-                session: info.clone(),
-                seq,
-            });
         }
 
         self.spawn_io_threads(Arc::clone(&live), spawned.reader, spawned.child);
@@ -282,23 +276,21 @@ impl SessionHandle {
 
     /// Transitions the session into `Error` state unless the session has already been closed.
     pub(crate) fn mark_error(&self, message: String) -> TerminalSessionInfo {
-        let event = {
-            let mut state = self.state.lock().expect("lock poisoned");
-            if state.closed {
-                return state.info.clone();
-            }
-            state.info.status = TerminalStatus::Error;
-            state.info.pid = None;
-            state.info.error = Some(message);
-            state.info.updated_at = now_epoch_millis();
-            state.seq = state.seq.saturating_add(1);
-            (state.info.clone(), state.seq)
-        };
+        let mut state = self.state.lock().expect("lock poisoned");
+        if state.closed {
+            return state.info.clone();
+        }
+        state.info.status = TerminalStatus::Error;
+        state.info.pid = None;
+        state.info.error = Some(message);
+        state.info.updated_at = now_epoch_millis();
+        state.seq = state.seq.saturating_add(1);
+        let session = state.info.clone();
         self.subscribers.publish(TerminalStreamEvent::StateChanged {
-            session: event.0.clone(),
-            seq: event.1,
+            session: session.clone(),
+            seq: state.seq,
         });
-        event.0
+        session
     }
 
     /// Writes validated UTF-8 bytes into the active PTY stdin without holding session metadata locks.
@@ -352,22 +344,19 @@ impl SessionHandle {
         Ok(info)
     }
 
-    /// Clears the in-memory scrollback buffer and broadcasts `Cleared` to attached views.
+    /// Clears the in-memory scrollback buffer and broadcasts `Cleared` to attached views under `state`.
     pub(crate) fn clear(&self) -> Result<(), RuntimeError> {
-        let seq = {
-            let mut state = self.state.lock().expect("lock poisoned");
-            if state.closed {
-                return Err(RuntimeError::Terminal(
-                    crate::error::TerminalError::NotFound,
-                ));
-            }
-            state.scrollback.clear();
-            state.seq = state.seq.saturating_add(1);
-            state.seq
-        };
+        let mut state = self.state.lock().expect("lock poisoned");
+        if state.closed {
+            return Err(RuntimeError::Terminal(
+                crate::error::TerminalError::NotFound,
+            ));
+        }
+        state.scrollback.clear();
+        state.seq = state.seq.saturating_add(1);
         self.subscribers.publish(TerminalStreamEvent::Cleared {
             terminal_id: self.terminal_id,
-            seq,
+            seq: state.seq,
         });
         Ok(())
     }
@@ -394,7 +383,7 @@ impl SessionHandle {
 
     /// Marks the session closed, terminates and reclaims any active or retained PTY process trees, and closes subscribers.
     pub(crate) async fn close(&self) {
-        let (seq, live) = {
+        let live = {
             let mut state = self.state.lock().expect("lock poisoned");
             if state.closed {
                 return;
@@ -402,14 +391,14 @@ impl SessionHandle {
             state.closed = true;
             state.seq = state.seq.saturating_add(1);
             let live = self.live.lock().expect("lock poisoned").take();
-            (state.seq, live)
+            self.subscribers.close_all(self.terminal_id, state.seq);
+            live
         };
 
         if let Some(live) = live {
             self.terminate_live_pty(&live).await;
         }
         self.reclaim_retained_guards().await;
-        self.subscribers.close_all(self.terminal_id, seq);
     }
 
     /// Reads the configured `{cols, rows}` for a new spawn, failing if the session was already closed.
@@ -423,14 +412,16 @@ impl SessionHandle {
         Ok((state.info.cols, state.info.rows))
     }
 
-    /// Commits a newly spawned PTY generation into `Running` state if the session is still open.
-    fn commit_running_state(
+    /// Commits a newly spawned PTY generation into `Running` state, installs `live`, and publishes `StateChanged` under `state`.
+    fn commit_running_state_and_publish(
         &self,
         generation: u64,
         canonical_cwd: &Path,
         shell: &str,
         pid: Option<u32>,
-    ) -> Result<(TerminalSessionInfo, u64), RuntimeError> {
+        live: Arc<LivePty>,
+        emit_state_event: bool,
+    ) -> Result<(TerminalSessionInfo, Option<Arc<LivePty>>), RuntimeError> {
         let mut state = self.state.lock().expect("lock poisoned");
         if state.closed {
             return Err(RuntimeError::Terminal(
@@ -447,7 +438,15 @@ impl SessionHandle {
         state.info.error = None;
         state.info.updated_at = now_epoch_millis();
         state.seq = state.seq.saturating_add(1);
-        Ok((state.info.clone(), state.seq))
+        let previous = self.live.lock().expect("lock poisoned").replace(live);
+        let session = state.info.clone();
+        if emit_state_event {
+            self.subscribers.publish(TerminalStreamEvent::StateChanged {
+                session: session.clone(),
+                seq: state.seq,
+            });
+        }
+        Ok((session, previous))
     }
 
     /// Retains a natural-exit `ManagedProcessGuard` until stop/restart/close/shutdown, or reclaims immediately if closed.
@@ -615,51 +614,41 @@ impl SessionHandle {
             });
     }
 
-    /// Appends one coalesced UTF-8 output batch to scrollback and fans it out to attached subscribers.
+    /// Appends one coalesced UTF-8 output batch to scrollback and fans it out atomically under `state`.
     fn push_output(&self, generation: u64, data: String) {
-        let seq = {
-            let mut state = self.state.lock().expect("lock poisoned");
-            if state.closed || state.generation != generation {
-                return;
-            }
-            state.scrollback.push(&data);
-            state.seq = state.seq.saturating_add(1);
-            state.seq
-        };
+        let mut state = self.state.lock().expect("lock poisoned");
+        if state.closed || state.generation != generation {
+            return;
+        }
+        state.scrollback.push(&data);
+        state.seq = state.seq.saturating_add(1);
         self.subscribers.publish(TerminalStreamEvent::Output {
             terminal_id: self.terminal_id,
-            seq,
+            seq: state.seq,
             data,
         });
     }
 
-    /// Transitions the active generation to `Exited` and emits `StateChanged` if still current.
+    /// Transitions the active generation to `Exited` and emits `StateChanged` atomically under `state`.
     fn finish_generation(
         &self,
         generation: u64,
         exit_code: Option<i32>,
         exit_signal: Option<String>,
     ) {
-        let event = {
-            let mut state = self.state.lock().expect("lock poisoned");
-            if state.closed || state.generation != generation {
-                return;
-            }
-            if state.info.status == TerminalStatus::Exited {
-                return;
-            }
-            state.info.status = TerminalStatus::Exited;
-            state.info.pid = None;
-            state.info.exit_code = exit_code;
-            state.info.exit_signal = exit_signal;
-            state.info.updated_at = now_epoch_millis();
-            state.seq = state.seq.saturating_add(1);
-            TerminalStreamEvent::StateChanged {
-                session: state.info.clone(),
-                seq: state.seq,
-            }
-        };
-
+        let mut state = self.state.lock().expect("lock poisoned");
+        if state.closed || state.generation != generation {
+            return;
+        }
+        if state.info.status == TerminalStatus::Exited {
+            return;
+        }
+        state.info.status = TerminalStatus::Exited;
+        state.info.pid = None;
+        state.info.exit_code = exit_code;
+        state.info.exit_signal = exit_signal;
+        state.info.updated_at = now_epoch_millis();
+        state.seq = state.seq.saturating_add(1);
         {
             let mut live_slot = self.live.lock().expect("lock poisoned");
             if live_slot
@@ -669,6 +658,10 @@ impl SessionHandle {
                 *live_slot = None;
             }
         }
-        self.subscribers.publish(event);
+        let session = state.info.clone();
+        self.subscribers.publish(TerminalStreamEvent::StateChanged {
+            session,
+            seq: state.seq,
+        });
     }
 }

@@ -274,17 +274,31 @@ pub(super) fn spawn_reader_thread(
         .spawn(move || {
             let mut buf = [0u8; PTY_READ_CHUNK_BYTES];
             #[cfg(windows)]
-            let mut answered_initial_dsr = false;
+            let mut dsr_filter = ConptyInitialDsrFilter::default();
             loop {
                 if !live.is_stop_requested() {
                     backpressure.wait_if_throttled();
                 }
                 match reader.read(&mut buf) {
-                    Ok(0) => break,
+                    Ok(0) => {
+                        #[cfg(windows)]
+                        {
+                            let trailing = dsr_filter.flush();
+                            if !trailing.is_empty() {
+                                let _ = raw_tx.send(trailing);
+                            }
+                        }
+                        break;
+                    }
                     Ok(n) => {
                         #[cfg(windows)]
-                        let chunk =
-                            strip_initial_conpty_dsr(&buf[..n], &mut answered_initial_dsr, &live);
+                        let chunk = {
+                            let (bytes, matched_dsr) = dsr_filter.feed(&buf[..n]);
+                            if matched_dsr {
+                                let _ = live.write_all(b"\x1b[1;1R");
+                            }
+                            bytes
+                        };
                         #[cfg(not(windows))]
                         let chunk = {
                             let _ = &live;
@@ -301,26 +315,57 @@ pub(super) fn spawn_reader_thread(
         });
 }
 
-/// Answers Windows ConPTY's initial `ESC[6n` cursor-position probe once so shells start before any UI attaches.
-#[cfg(windows)]
-fn strip_initial_conpty_dsr(
-    slice: &[u8],
-    answered_initial_dsr: &mut bool,
-    live: &LivePty,
-) -> Vec<u8> {
-    if !*answered_initial_dsr && let Some(pos) = find_subslice(slice, b"\x1b[6n") {
-        *answered_initial_dsr = true;
-        let _ = live.write_all(b"\x1b[1;1R");
-        let mut stripped = Vec::with_capacity(slice.len() - 4);
-        stripped.extend_from_slice(&slice[..pos]);
-        stripped.extend_from_slice(&slice[pos + 4..]);
-        return stripped;
+/// Incremental byte filter answering ConPTY's initial `ESC[6n]` cursor-position probe once,
+/// holding back any trailing partial `ESC[6n` prefix (up to 3 bytes) across read boundaries.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+pub(super) struct ConptyInitialDsrFilter {
+    tail: Vec<u8>,
+    answered: bool,
+}
+
+#[cfg(any(windows, test))]
+impl ConptyInitialDsrFilter {
+    const DSR_PROBE: &'static [u8] = b"\x1b[6n";
+
+    /// Processes `slice` and returns `(forward_bytes, matched_initial_dsr)`.
+    pub(super) fn feed(&mut self, slice: &[u8]) -> (Vec<u8>, bool) {
+        if self.answered || slice.is_empty() {
+            return (slice.to_vec(), false);
+        }
+        let mut combined = Vec::with_capacity(self.tail.len() + slice.len());
+        combined.extend_from_slice(&self.tail);
+        combined.extend_from_slice(slice);
+        self.tail.clear();
+
+        if let Some(pos) = find_subslice(&combined, Self::DSR_PROBE) {
+            self.answered = true;
+            let mut stripped = Vec::with_capacity(combined.len() - Self::DSR_PROBE.len());
+            stripped.extend_from_slice(&combined[..pos]);
+            stripped.extend_from_slice(&combined[pos + Self::DSR_PROBE.len()..]);
+            return (stripped, true);
+        }
+
+        let hold_len = (1..Self::DSR_PROBE.len())
+            .rev()
+            .find(|&prefix_len| combined.ends_with(&Self::DSR_PROBE[..prefix_len]))
+            .unwrap_or(0);
+        if hold_len > 0 {
+            let split_at = combined.len() - hold_len;
+            self.tail.extend_from_slice(&combined[split_at..]);
+            combined.truncate(split_at);
+        }
+        (combined, false)
     }
-    slice.to_vec()
+
+    /// Flushes any buffered partial `ESC[6n` prefix bytes on stream EOF.
+    pub(super) fn flush(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.tail)
+    }
 }
 
 /// Finds the first byte offset of `needle` inside `haystack`.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > haystack.len() {
         return None;

@@ -387,18 +387,26 @@ fn is_noisy_git_subdir(segment: &str) -> bool {
         || segment.eq_ignore_ascii_case("logs")
 }
 
-/// Strips `root` from `path`, falling back to case-insensitive comparison on Windows.
+/// Strips `root` from `path`, normalizing Windows `\\?\` prefixes and checking segment boundaries.
 fn strip_root_prefix(root: &Path, path: &Path) -> Option<PathBuf> {
-    if let Ok(rel) = path.strip_prefix(root) {
+    let clean_root = dunce::simplified(root);
+    let clean_path = dunce::simplified(path);
+    if let Ok(rel) = clean_path.strip_prefix(clean_root) {
         return Some(rel.to_path_buf());
     }
     #[cfg(windows)]
     {
-        let root_lower = root.to_string_lossy().to_lowercase();
-        let path_str = path.to_string_lossy();
+        let root_lower = clean_root
+            .to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase();
+        let path_str = clean_path.to_string_lossy().replace('/', "\\");
         let path_lower = path_str.to_lowercase();
-        if let Some(tail) = path_lower.strip_prefix(&root_lower) {
-            let trimmed = tail.trim_start_matches(['\\', '/']);
+        if let Some(tail) = path_lower.strip_prefix(&root_lower)
+            && (tail.is_empty() || tail.starts_with('\\'))
+        {
+            let trimmed = tail.trim_start_matches('\\');
             return Some(PathBuf::from(trimmed));
         }
     }

@@ -5,7 +5,7 @@
 //! before inspecting active turns and terminals.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -14,11 +14,12 @@ use tokio::sync::Notify;
 
 use crate::{RuntimeError, error::WorktreeError, workspace::normalize_identity_key};
 
-/// Internal mutex-guarded lease set and in-flight operation counter backing `WorktreeRemovalGate`.
+/// Internal mutex-guarded lease set and active operation map backing `WorktreeRemovalGate`.
 #[derive(Default)]
 struct RemovalGateState {
     leases: HashSet<String>,
-    inflight_ops: usize,
+    next_op_id: u64,
+    inflight_ops: HashMap<u64, String>,
 }
 
 /// Process-local synchronous removal gate shared across `ManagedWorktreeService`, `AgentRuntime`,
@@ -45,16 +46,15 @@ impl Drop for RemovalLeaseGuard {
 /// RAII operation guard tracking one in-flight turn/thread/terminal startup operation against the gate.
 pub struct RemovalOperationGuard {
     gate: Arc<WorktreeRemovalGate>,
+    op_id: u64,
 }
 
 impl Drop for RemovalOperationGuard {
-    /// Decrements the in-flight operation count and wakes any remover awaiting `settle()`.
+    /// Removes this in-flight operation record and wakes any remover awaiting `settle()`.
     fn drop(&mut self) {
         let mut guard = self.gate.state.lock().expect("lock poisoned");
-        guard.inflight_ops = guard.inflight_ops.saturating_sub(1);
-        if guard.inflight_ops == 0 {
-            self.gate.settled.notify_waiters();
-        }
+        guard.inflight_ops.remove(&self.op_id);
+        self.gate.settled.notify_waiters();
     }
 }
 
@@ -87,7 +87,7 @@ impl WorktreeRemovalGate {
 
     /// Registers an in-flight operation BEFORE verifying `is_removing(path)`.
     /// Returns `Err(WorktreeError::Removing)` immediately if `path` is inside a removing worktree;
-    /// otherwise returns an RAII guard that keeps `settle()` waiting until the operation finishes registering.
+    /// otherwise returns an RAII guard scoped to `path` for overlap-aware `settle()` waits.
     pub fn enter_operation(
         self: &Arc<Self>,
         path: &Path,
@@ -97,19 +97,27 @@ impl WorktreeRemovalGate {
         if guard.leases.iter().any(|root| key_inside_root(root, &key)) {
             return Err(RuntimeError::Worktree(WorktreeError::Removing));
         }
-        guard.inflight_ops += 1;
+        let op_id = guard.next_op_id;
+        guard.next_op_id = guard.next_op_id.wrapping_add(1);
+        guard.inflight_ops.insert(op_id, key);
         Ok(RemovalOperationGuard {
             gate: Arc::clone(self),
+            op_id,
         })
     }
 
-    /// Waits until all in-flight operations registered before `try_acquire` have dropped their guards.
-    pub async fn settle(&self) {
+    /// Waits until all in-flight operations overlapping `worktree_root` have dropped their guards.
+    pub async fn settle(&self, worktree_root: &Path) {
+        let root_key = canonical_or_normalized_key(worktree_root);
         loop {
             let notified = self.settled.notified();
             {
                 let guard = self.state.lock().expect("lock poisoned");
-                if guard.inflight_ops == 0 {
+                if !guard
+                    .inflight_ops
+                    .values()
+                    .any(|op_key| keys_overlap(&root_key, op_key))
+                {
                     return;
                 }
             }

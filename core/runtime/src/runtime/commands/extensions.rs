@@ -171,6 +171,7 @@ impl AgentRuntime {
             active_driver.as_deref(),
         );
 
+        let workspace_id = resolved_root.as_ref().map(|r| r.workspace_id);
         let root_key = resolved_root
             .as_ref()
             .map(|r| r.execution_root_key.clone())
@@ -202,7 +203,7 @@ impl AgentRuntime {
         }
 
         Ok(WorkspaceExtensionsSnapshot {
-            workspace_id: resolved_root.as_ref().map(|r| r.workspace_id),
+            workspace_id,
             execution_root: resolved_root
                 .as_ref()
                 .map(|r| r.execution_path.to_string_lossy().into_owned()),
@@ -363,6 +364,7 @@ impl AgentRuntime {
             None => (Vec::new(), Vec::new()),
         };
 
+        let workspace_id = resolved_root.as_ref().map(|r| r.workspace_id);
         let root_key = resolved_root
             .as_ref()
             .map(|r| r.execution_root_key.clone())
@@ -405,7 +407,7 @@ impl AgentRuntime {
             return Ok(self
                 .inner
                 .external_mcp_router
-                .probe_server(server_id, Some(path), &root_key, Some(&decl))
+                .probe_server(server_id, workspace_id, Some(path), &root_key, Some(&decl))
                 .await);
         }
 
@@ -430,7 +432,13 @@ impl AgentRuntime {
         Ok(self
             .inner
             .external_mcp_router
-            .probe_server(server_id, exec_path.as_deref(), &root_key, None)
+            .probe_server(
+                server_id,
+                workspace_id,
+                exec_path.as_deref(),
+                &root_key,
+                None,
+            )
             .await)
     }
 

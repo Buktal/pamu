@@ -120,11 +120,18 @@ where
     "/bin/sh".to_string()
 }
 
-/// Applies clean interactive terminal environment defaults to a `portable-pty` command while
-/// preserving the user's inherited `PATH` and host environment variables.
+/// Applies clean interactive terminal environment defaults and the global outbound proxy policy
+/// to a `portable-pty` command while preserving the user's inherited `PATH`.
 pub(crate) fn apply_clean_terminal_env(cmd: &mut portable_pty::CommandBuilder) {
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+
+    for (key, value) in pamu_adapter_support::http::current_outbound_proxy().child_env_overrides() {
+        match value {
+            Some(val) => cmd.env(key, val),
+            None => cmd.env_remove(key),
+        }
+    }
 
     #[cfg(unix)]
     {
@@ -134,6 +141,9 @@ pub(crate) fn apply_clean_terminal_env(cmd: &mut portable_pty::CommandBuilder) {
         if lang_missing {
             cmd.env("LANG", "en_US.UTF-8");
         }
+    }
+    #[cfg(target_os = "macos")]
+    {
         let lc_ctype_missing = env::var("LC_CTYPE")
             .map(|value| value.trim().is_empty())
             .unwrap_or(true);

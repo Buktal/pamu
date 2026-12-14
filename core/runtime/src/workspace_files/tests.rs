@@ -580,3 +580,59 @@ fn create_test_symlinks(
             && symlink_file(inside_file, inside_link).is_ok()
     }
 }
+
+/// Verifies `list_workspace_directory_with_limit` sorts directories before files PRIOR to
+/// truncating to `max_entries`, and applies common ignore rules to directories rather than files
+/// named `target` or `BUILD`.
+#[test]
+fn directory_listing_sorts_dirs_before_cap_and_ignores_only_build_dirs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.txt"), "a\n").unwrap();
+    fs::write(root.join("b.txt"), "b\n").unwrap();
+    fs::create_dir_all(root.join("z_dir")).unwrap();
+
+    let capped = directory::list_workspace_directory_with_limit(root, None, 2).unwrap();
+    assert!(capped.truncated);
+    assert_eq!(capped.entries.len(), 2);
+    assert_eq!(capped.entries[0].name, "z_dir");
+    assert_eq!(capped.entries[0].kind, WorkspaceReferenceKind::Directory);
+    assert_eq!(capped.entries[1].name, "a.txt");
+
+    let files_dir = tempfile::tempdir().unwrap();
+    let files_root = files_dir.path();
+    fs::write(files_root.join("BUILD"), "cc_library()\n").unwrap();
+    fs::write(files_root.join("target"), "not a dir\n").unwrap();
+
+    let listed_files =
+        directory::list_workspace_directory_with_limit(files_root, None, 100).unwrap();
+    let find_ignored = |entries: &[WorkspaceDirectoryEntry], name: &str| {
+        entries
+            .iter()
+            .find(|entry| entry.name == name)
+            .unwrap()
+            .ignored
+    };
+    assert!(
+        !find_ignored(&listed_files.entries, "BUILD"),
+        "file named BUILD must not be ignored"
+    );
+    assert!(
+        !find_ignored(&listed_files.entries, "target"),
+        "regular file named target must not be ignored"
+    );
+
+    let dirs_dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dirs_dir.path().join("build")).unwrap();
+    fs::create_dir_all(dirs_dir.path().join("target")).unwrap();
+    let listed_dirs =
+        directory::list_workspace_directory_with_limit(dirs_dir.path(), None, 100).unwrap();
+    assert!(
+        find_ignored(&listed_dirs.entries, "build"),
+        "directory named build must be ignored"
+    );
+    assert!(
+        find_ignored(&listed_dirs.entries, "target"),
+        "directory named target must be ignored"
+    );
+}

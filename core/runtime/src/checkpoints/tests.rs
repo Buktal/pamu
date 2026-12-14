@@ -2047,4 +2047,130 @@ mod service_tests {
         assert!(rewritten.contains("--- not a header\n"));
         assert!(rewritten.contains("+++ also body\n"));
     }
+
+    /// Verifies `Cumulative` restore chains multi-turn edit -> rename (`base.txt` edited in Turn 1,
+    /// then renamed to `renamed.txt` in Turn 2) without false `ExternalModified` conflicts and
+    /// restores `base.txt` cleanly to its pre-Turn-1 content.
+    #[tokio::test]
+    async fn cumulative_multi_turn_rename_chains_old_path_and_restores_cleanly() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_dir.path().join("agent.sqlite3"),
+            Arc::clone(&provider),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_1 = Uuid::new_v4();
+        provider.on_turn(turn_1, |cwd: &Path| {
+            fs::write(cwd.join("base.txt"), "line1\nline2\nedited turn 1\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_1, "turn 1 edit".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_1).await;
+
+        let turn_2 = Uuid::new_v4();
+        provider.on_turn(turn_2, |cwd: &Path| {
+            fs::remove_file(cwd.join("base.txt")).unwrap();
+            fs::write(
+                cwd.join("renamed.txt"),
+                "line1\nline2\nedited turn 1\nrenamed turn 2\n",
+            )
+            .unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_2, "turn 2 rename".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_2).await;
+
+        let preview = services
+            .checkpoints
+            .preview_checkpoint_restore(PreviewCheckpointRestoreRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Cumulative,
+            })
+            .await
+            .unwrap();
+        assert_eq!(preview.files.len(), 1);
+        assert_eq!(preview.files[0].path, "renamed.txt");
+        assert_eq!(preview.files[0].old_path.as_deref(), Some("base.txt"));
+        assert_eq!(preview.files[0].kind, CheckpointFileChangeKind::Renamed);
+        assert_eq!(
+            preview.files[0].classification,
+            CheckpointRestoreFileClassification::Safe
+        );
+        assert_eq!(preview.files[0].reason, None);
+
+        let restore = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id: turn_1,
+                scope: CheckpointRestoreScope::Cumulative,
+                selected_paths: vec!["renamed.txt".into()],
+                allow_overwrite_conflicts: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(restore.status, CheckpointStatus::Restored);
+        assert!(!repo_dir.path().join("renamed.txt").exists());
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("base.txt")).unwrap(),
+            "line1\nline2\n"
+        );
+        let cp1 = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_1)
+            .await
+            .unwrap()
+            .unwrap();
+        let cp2 = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_2)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cp1.status, CheckpointStatus::Restored);
+        assert_eq!(cp2.status, CheckpointStatus::Restored);
+    }
+
+    /// Verifies `hash_worktree_files_batch` falls back per-file when a sibling path does not exist,
+    /// preserving valid blob OIDs for all existing files in the batch.
+    #[test]
+    fn hash_worktree_files_batch_preserves_existing_hashes_when_sibling_missing() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let timeout = Duration::from_secs(5);
+
+        let single = super::super::worktree_apply::hash_worktree_files_batch(
+            &cli,
+            repo_dir.path(),
+            &["base.txt".into()],
+            timeout,
+        )
+        .unwrap();
+        let expected_oid = single.get("base.txt").cloned().expect("base.txt OID");
+
+        let mixed = super::super::worktree_apply::hash_worktree_files_batch(
+            &cli,
+            repo_dir.path(),
+            &["base.txt".into(), "does-not-exist.txt".into()],
+            timeout,
+        )
+        .unwrap();
+        assert_eq!(mixed.get("base.txt"), Some(&expected_oid));
+        assert!(!mixed.contains_key("does-not-exist.txt"));
+    }
 }

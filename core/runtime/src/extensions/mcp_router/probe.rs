@@ -44,7 +44,7 @@ use super::stderr_ring::StderrRingBuffer;
 
 /// Scoped redaction context passed through probe helpers to build scrubbed failure diagnostics.
 #[derive(Clone, Copy)]
-struct ErrCtx<'a> {
+pub(super) struct ErrCtx<'a> {
     secrets: &'a [String],
     resolver: &'a dyn ExternalMcpResolver,
 }
@@ -79,7 +79,7 @@ impl<'a> ErrCtx<'a> {
     }
 
     /// Shorthand for a redacted diagnostic with no missing env vars or stderr tail.
-    fn simple(
+    pub(super) fn simple(
         self,
         kind: McpFailureKind,
         stage: McpFailureStage,
@@ -348,7 +348,7 @@ fn spawn_stdio_transport(
     Ok((transport, stderr_ring, stderr_task))
 }
 
-/// Probes a remote Streamable HTTP or legacy SSE MCP server via official `rmcp` HTTP client.
+/// Probes a remote Streamable HTTP or legacy 2024 SSE MCP server via official `rmcp` transport.
 async fn probe_remote_rmcp(
     endpoint_url: &str,
     headers: &[(String, String)],
@@ -359,21 +359,23 @@ async fn probe_remote_rmcp(
 ) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
     let started = Instant::now();
     let client = pamu_adapter_support::http::shared_http_client();
-    let resolved_url = if is_sse {
-        discover_same_origin_sse_endpoint(
-            &client,
+    if is_sse {
+        let transport = super::legacy_sse::LegacySseTransport::connect(
+            client,
             endpoint_url,
             headers,
             bearer_token,
             budget.min(Duration::from_secs(5)),
             ctx,
         )
-        .await?
-    } else {
-        endpoint_url.to_string()
-    };
+        .await?;
+        let remaining = budget
+            .saturating_sub(started.elapsed())
+            .max(Duration::from_secs(1));
+        return run_remote_probe_session(transport, remaining, ctx).await;
+    }
 
-    let mut config = StreamableHttpClientTransportConfig::with_uri(resolved_url);
+    let mut config = StreamableHttpClientTransportConfig::with_uri(endpoint_url);
     config.allow_stateless = true;
     config.auth_header = bearer_token
         .map(str::trim)
@@ -382,10 +384,21 @@ async fn probe_remote_rmcp(
     config.custom_headers = build_rmcp_custom_headers(headers, ctx)?;
 
     let transport = StreamableHttpClientTransport::with_client(client, config);
-    let init_budget = budget
-        .saturating_sub(started.elapsed())
-        .max(Duration::from_secs(1));
-    let service = match timeout(init_budget, ().serve(transport)).await {
+    run_remote_probe_session(transport, budget, ctx).await
+}
+
+/// Runs `initialize` + `list_all_tools` + bounded teardown on an already-constructed `rmcp` transport.
+async fn run_remote_probe_session<T, E, A>(
+    transport: T,
+    budget: Duration,
+    ctx: ErrCtx<'_>,
+) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic>
+where
+    T: rmcp::transport::IntoTransport<rmcp::RoleClient, E, A>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let started = Instant::now();
+    let service = match timeout(budget, ().serve(transport)).await {
         Err(_) => {
             return Err(ctx.simple(
                 McpFailureKind::Timeout,
@@ -441,7 +454,7 @@ fn map_tool_summaries(tools: Vec<Tool>) -> Vec<McpToolSummary> {
 }
 
 /// Validates and converts configured HTTP headers into `rmcp` `HeaderName`/`HeaderValue` pairs.
-fn build_rmcp_custom_headers(
+pub(super) fn build_rmcp_custom_headers(
     headers: &[(String, String)],
     ctx: ErrCtx<'_>,
 ) -> Result<HashMap<HeaderName, HeaderValue>, McpFailureDiagnostic> {
@@ -503,103 +516,6 @@ fn classify_remote_error(
         _ => McpFailureKind::ProtocolHandshakeFailed,
     };
     (kind, default_stage)
-}
-
-/// Performs a bounded legacy SSE `GET` handshake to read `event: endpoint`, enforcing strict
-/// same-origin validation so malicious servers cannot redirect hydrated credentials cross-origin.
-async fn discover_same_origin_sse_endpoint(
-    client: &reqwest::Client,
-    sse_url: &str,
-    headers: &[(String, String)],
-    bearer_token: Option<&str>,
-    budget: Duration,
-    ctx: ErrCtx<'_>,
-) -> Result<String, McpFailureDiagnostic> {
-    let mut req = client.get(sse_url).header("Accept", "text/event-stream");
-    if let Some(tok) = bearer_token.filter(|t| !t.is_empty()) {
-        req = req.bearer_auth(tok);
-    }
-    for (k, v) in headers {
-        req = req.header(k.as_str(), v.as_str());
-    }
-    let mut resp = match timeout(budget, req.send()).await {
-        Err(_) => return Ok(sse_url.to_string()),
-        Ok(Err(err)) => {
-            return Err(ctx.simple(
-                McpFailureKind::NetworkUnreachable,
-                McpFailureStage::TransportConnect,
-                format!("Failed to reach legacy SSE MCP endpoint: {err}"),
-            ));
-        }
-        Ok(Ok(resp)) => resp,
-    };
-    let status = resp.status().as_u16();
-    if status == 401 || status == 403 {
-        return Err(ctx.simple(
-            McpFailureKind::HttpUnauthorized,
-            McpFailureStage::TransportConnect,
-            format!("Remote SSE MCP endpoint rejected authentication (HTTP {status})"),
-        ));
-    }
-    if !resp.status().is_success() {
-        return Ok(sse_url.to_string());
-    }
-    let mut buf = String::new();
-    let deadline = tokio::time::Instant::now() + budget.min(Duration::from_secs(3));
-    while buf.len() < 4096 {
-        let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if rem.is_zero() {
-            break;
-        }
-        match timeout(rem, resp.chunk()).await {
-            Ok(Ok(Some(bytes))) => {
-                buf.push_str(&String::from_utf8_lossy(&bytes));
-                if let Some(endpoint) = extract_sse_endpoint_data(&buf) {
-                    let resolved = resolve_relative_endpoint(sse_url, &endpoint)
-                        .unwrap_or_else(|| sse_url.to_string());
-                    if !is_same_origin(sse_url, &resolved) {
-                        return Err(ctx.simple(
-                            McpFailureKind::InvalidConfig,
-                            McpFailureStage::TransportConnect,
-                            "Rejected cross-origin SSE endpoint redirect to prevent credential leakage",
-                        ));
-                    }
-                    return Ok(resolved);
-                }
-            }
-            _ => break,
-        }
-    }
-    Ok(sse_url.to_string())
-}
-
-/// Extracts the `data:` payload of an `event: endpoint` SSE block if complete.
-fn extract_sse_endpoint_data(raw: &str) -> Option<String> {
-    let mut is_endpoint_event = false;
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if let Some(ev) = trimmed.strip_prefix("event:") {
-            is_endpoint_event = ev.trim() == "endpoint";
-        } else if is_endpoint_event && let Some(data) = trimmed.strip_prefix("data:") {
-            let value = data.trim();
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
-}
-
-/// Resolves a potentially relative legacy SSE endpoint path against the base SSE URL.
-fn resolve_relative_endpoint(base_url: &str, target: &str) -> Option<String> {
-    if target.starts_with("http://") || target.starts_with("https://") {
-        return Some(target.to_string());
-    }
-    reqwest::Url::parse(base_url)
-        .ok()?
-        .join(target)
-        .ok()
-        .map(|u| u.to_string())
 }
 
 /// Waits briefly for the stderr drain task and returns the redacted 4 KiB stderr tail if non-empty.

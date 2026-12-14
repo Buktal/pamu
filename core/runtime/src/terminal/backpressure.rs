@@ -143,7 +143,11 @@ impl SubscriberQueue {
                         seq: prev_seq,
                         dropped_bytes,
                         ..
-                    }) = self.pending.back_mut()
+                    }) = self
+                        .pending
+                        .iter_mut()
+                        .rev()
+                        .find(|ev| matches!(ev, TerminalStreamEvent::ResyncRequired { .. }))
                     {
                         *prev_seq = seq;
                         *dropped_bytes = dropped_bytes.saturating_add(chunk_bytes);
@@ -153,7 +157,8 @@ impl SubscriberQueue {
                 }
                 if self.pending_bytes.saturating_add(chunk_bytes) > self.max_pending_bytes {
                     let dropped_bytes = self.pending_bytes.saturating_add(chunk_bytes);
-                    self.pending.clear();
+                    self.pending
+                        .retain(|ev| !matches!(ev, TerminalStreamEvent::Output { .. }));
                     self.pending_bytes = 0;
                     self.resync_pending = true;
                     self.pending.push_back(TerminalStreamEvent::ResyncRequired {
