@@ -43,69 +43,48 @@ pub(crate) fn detect_mime_type(
         .to_string()
 }
 
-/// Identifies common inline media formats from leading file magic bytes.
+/// Identifies common inline media and PDF formats via magic-byte inspection (`infer`).
 fn sniff_magic_mime(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
-        return Some("image/png");
+    let kind = infer::get(bytes)?;
+    if kind.matcher_type() == infer::MatcherType::Image || kind.mime_type() == "application/pdf" {
+        Some(kind.mime_type())
+    } else {
+        None
     }
-    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
-        return Some("image/jpeg");
-    }
-    if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
-        return Some("image/gif");
-    }
-    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        return Some("image/webp");
-    }
-    if bytes.len() >= 5 && &bytes[..5] == b"%PDF-" {
-        return Some("application/pdf");
-    }
-    None
 }
 
-/// Maps common file extensions to MIME types for documents, images, code, and archives.
+/// Maps file extensions to MIME types (`mime_guess` with developer text overrides).
 fn mime_from_extension(file_name: &str) -> Option<&'static str> {
     let ext = Path::new(file_name)
         .extension()
         .and_then(|e| e.to_str())?
         .to_ascii_lowercase();
     match ext.as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "gif" => Some("image/gif"),
-        "webp" => Some("image/webp"),
-        "svg" => Some("image/svg+xml"),
-        "bmp" => Some("image/bmp"),
-        "pdf" => Some("application/pdf"),
-        "txt" | "log" | "env" => Some("text/plain"),
-        "md" | "markdown" => Some("text/markdown"),
-        "json" | "jsonl" => Some("application/json"),
-        "csv" => Some("text/csv"),
-        "xml" => Some("application/xml"),
-        "html" | "htm" => Some("text/html"),
-        "css" => Some("text/css"),
-        "js" | "mjs" | "cjs" => Some("text/javascript"),
+        "jsonl" => Some("application/json"),
         "ts" | "tsx" | "jsx" => Some("text/typescript"),
-        "rs" | "py" | "go" | "java" | "c" | "cpp" | "h" | "hpp" | "sh" | "ps1" | "toml"
+        "env" | "rs" | "py" | "go" | "java" | "c" | "cpp" | "h" | "hpp" | "sh" | "ps1" | "toml"
         | "yaml" | "yml" | "sql" => Some("text/plain"),
-        "zip" => Some("application/zip"),
-        _ => None,
+        _ => mime_guess::from_path(file_name).first_raw(),
     }
 }
 
-/// Sanitizes an arbitrary filename to a safe basename without path separators or control characters.
+/// Sanitizes an arbitrary filename to a cross-platform safe basename (`sanitize-filename`).
 pub(crate) fn sanitize_file_name(raw: &str, fallback: &str) -> String {
     let base = Path::new(raw)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(raw)
         .trim();
-    let cleaned: String = base
-        .chars()
-        .filter(|ch| !ch.is_control() && *ch != '/' && *ch != '\\' && *ch != ':')
-        .take(180)
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.');
+    let sanitized = sanitize_filename::sanitize_with_options(
+        base,
+        sanitize_filename::Options {
+            windows: true,
+            truncate: false,
+            replacement: "",
+        },
+    );
+    let capped: String = sanitized.chars().take(180).collect();
+    let trimmed = capped.trim().trim_matches('.');
     if trimmed.is_empty() {
         fallback.to_string()
     } else {
@@ -125,18 +104,12 @@ pub(crate) fn safe_extension(file_name: &str, mime_type: &str) -> Option<String>
             return Some(cleaned.to_ascii_lowercase());
         }
     }
-    let inferred = match mime_type {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        "application/pdf" => "pdf",
-        "text/plain" => "txt",
-        "text/markdown" => "md",
-        "application/json" => "json",
-        _ => return None,
-    };
-    Some(inferred.to_string())
+    if mime_type == "image/jpeg" {
+        return Some("jpg".to_string());
+    }
+    mime_guess::get_mime_extensions_str(mime_type)
+        .and_then(|exts| exts.first())
+        .map(|ext| (*ext).to_string())
 }
 
 /// Validates that an attachment identifier contains only safe filename characters without traversal segments.

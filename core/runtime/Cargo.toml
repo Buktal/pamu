@@ -13,17 +13,21 @@ futures-util = { workspace = true }
 grep-regex = { workspace = true }
 grep-searcher = { workspace = true }
 ignore = { workspace = true }
+infer = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true, features = ["kv"] }
 lru = { workspace = true }
+mime_guess = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
+percent-encoding = { workspace = true }
 portable-pty = "0.9"
 r2d2 = { workspace = true }
 r2d2_sqlite = { workspace = true }
 reqwest = { workspace = true }
 rmcp = { workspace = true }
 rusqlite = { version = "0.40", features = ["bundled", "uuid", "backup"] }
+sanitize-filename = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -32,7 +36,9 @@ tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
+toml = { workspace = true }
 ts-rs = { workspace = true }
+url = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
 vte = { workspace = true }
 yaml-rust2 = "0.10"

@@ -883,6 +883,8 @@ describe("gitWorkflowStore", () => {
     const workflowStore = createGitWorkflowStore(
       {
         listGitBranches: async () => ({
+          available: true,
+          reason: null,
           currentBranch: "main",
           detachedHead: false,
           branches: [],

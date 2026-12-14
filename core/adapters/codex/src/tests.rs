@@ -577,16 +577,16 @@ mod subagents_tests {
         assert!(!launch.args.iter().any(|arg| arg.contains("secret-beta")));
     }
 
-    /// Verifies `marketplaces.openai-bundled.source` `-c` overrides use escaped TOML string quotes.
+    /// Verifies `marketplaces.openai-bundled.source` `-c` overrides serialize valid TOML round-tripping backslashes and spaces.
     #[test]
     fn codex_bundled_marketplace_override_quotes_backslashes_and_spaces() {
-        let arg = crate::home::format_bundled_marketplace_override(std::path::Path::new(
-            r"C:\Users\Alice Smith\.codex\marketplaces\openai-bundled",
-        ))
-        .expect("override string should serialize");
+        let raw_path = r"C:\Users\Alice Smith\.codex\marketplaces\openai-bundled";
+        let arg = crate::home::format_bundled_marketplace_override(std::path::Path::new(raw_path))
+            .expect("override string should serialize");
+        let parsed: toml::Table = toml::from_str(&arg).expect("override must parse as valid TOML");
         assert_eq!(
-            arg,
-            r#"marketplaces.openai-bundled.source="C:\\Users\\Alice Smith\\.codex\\marketplaces\\openai-bundled""#
+            parsed["marketplaces"]["openai-bundled"]["source"].as_str(),
+            Some(raw_path)
         );
     }
 }

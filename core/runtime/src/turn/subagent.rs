@@ -6,25 +6,15 @@ use std::collections::HashMap;
 use pamu_provider_api::{
     SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentStatus,
 };
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::model::TurnItem;
 
 use super::truncate_utf8_head_str;
 
-/// Derives the deterministic timeline item identifier and UUID for one native subagent on a turn.
+/// Derives the deterministic timeline item identifier and RFC 4122 UUID v5 for one native subagent on a turn.
 pub(crate) fn subagent_item_identity(turn_id: Uuid, native_subagent_id: &str) -> (Uuid, String) {
-    let mut hasher = Sha256::new();
-    hasher.update(turn_id.as_bytes());
-    hasher.update([0u8]);
-    hasher.update(native_subagent_id.as_bytes());
-    let digest = hasher.finalize();
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&digest[..16]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x50;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    let subagent_id = Uuid::from_bytes(bytes);
+    let subagent_id = Uuid::new_v5(&turn_id, native_subagent_id.as_bytes());
     let item_id = format!("subagent-{subagent_id}");
     (subagent_id, item_id)
 }

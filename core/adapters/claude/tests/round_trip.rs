@@ -517,15 +517,50 @@ async fn claude_delivers_inline_images_budgeted_pdfs_and_degrades_over_budget_pd
         .unwrap()
         .id;
 
-    // Create a 3-page PDF, a 99-page PDF, and a plain text log.
+    // Create valid 3-page and 99-page PDF 1.4 documents plus a plain text log.
+    let build_minimal_pdf = |page_count: usize| -> Vec<u8> {
+        let mut out = Vec::from(b"%PDF-1.4\n".as_slice());
+        let mut offsets = vec![0usize];
+        let kids: String = (3..3 + page_count)
+            .map(|id| format!("{id} 0 R"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        offsets.push(out.len());
+        out.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+        offsets.push(out.len());
+        out.extend_from_slice(
+            format!("2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {page_count} >>\nendobj\n")
+                .as_bytes(),
+        );
+        for id in 3..3 + page_count {
+            offsets.push(out.len());
+            out.extend_from_slice(
+                format!(
+                    "{id} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n"
+                )
+                .as_bytes(),
+            );
+        }
+        let xref_offset = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len()).as_bytes(),
+        );
+        for off in &offsets[1..] {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+                offsets.len()
+            )
+            .as_bytes(),
+        );
+        out
+    };
     let small_pdf = folder.path().join("brief.pdf");
-    std::fs::write(
-        &small_pdf,
-        b"%PDF-1.4\n<< /Type /Pages /Count 3 >>\n<< /Type /Page >>\n<< /Type /Page >>\n<< /Type /Page >>\n",
-    )
-    .unwrap();
+    std::fs::write(&small_pdf, build_minimal_pdf(3)).unwrap();
     let big_pdf = folder.path().join("manual.pdf");
-    std::fs::write(&big_pdf, b"%PDF-1.4\n<< /Type /Pages /Count 99 >>\n").unwrap();
+    std::fs::write(&big_pdf, build_minimal_pdf(99)).unwrap();
     let note_txt = folder.path().join("notes.txt");
     std::fs::write(&note_txt, "hello notes").unwrap();
 

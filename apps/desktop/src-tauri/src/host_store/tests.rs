@@ -986,6 +986,35 @@ mod secrets_tests {
             "batch secret hydration must hit master key + decrypt once"
         );
     }
+
+    /// Verifies hex master key encoding/decoding via `hex` supports upper/lower case and rejects invalid keys.
+    #[test]
+    fn hex_key_encoding_round_trips_and_rejects_malformed_inputs() {
+        let key: [u8; 32] = core::array::from_fn(|i| (i * 7 + 3) as u8);
+        let encoded = super::super::secrets::encode_hex_key(&key);
+        assert_eq!(encoded.len(), 64);
+        assert_eq!(
+            *super::super::secrets::decode_hex_key(&encoded).unwrap(),
+            key
+        );
+        assert_eq!(
+            *super::super::secrets::decode_hex_key(&encoded.to_ascii_uppercase()).unwrap(),
+            key
+        );
+
+        for invalid in [
+            "",
+            "abcd",
+            "z".repeat(64).as_str(),
+            "a".repeat(63).as_str(),
+            "a".repeat(66).as_str(),
+        ] {
+            assert_eq!(
+                super::super::secrets::decode_hex_key(invalid),
+                Err(SecretStoreError::DecryptionFailed)
+            );
+        }
+    }
 }
 
 pub(crate) use self::secrets_tests::InMemoryMasterKeyProvider;

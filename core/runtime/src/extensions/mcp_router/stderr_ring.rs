@@ -71,44 +71,25 @@ impl StderrRingBuffer {
     }
 }
 
-/// Strips ANSI CSI (`ESC [ ...`) and OSC (`ESC ] ... BEL/ST`) control sequences from `input`.
-pub fn strip_ansi_sequences(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\x1b' {
-            match chars.peek().copied() {
-                Some('[') => {
-                    chars.next();
-                    for next in chars.by_ref() {
-                        if ('@'..='~').contains(&next) {
-                            break;
-                        }
-                    }
-                }
-                Some(']') => {
-                    chars.next();
-                    while let Some(next) = chars.next() {
-                        if next == '\x07' {
-                            break;
-                        }
-                        if next == '\x1b' && chars.peek() == Some(&'\\') {
-                            chars.next();
-                            break;
-                        }
-                    }
-                }
-                Some(_) => {
-                    chars.next();
-                }
-                None => {}
-            }
-            continue;
-        }
-        if ch == '\r' {
-            continue;
-        }
-        out.push(ch);
+#[derive(Default)]
+struct AnsiStripCollector(String);
+
+impl vte::Perform for AnsiStripCollector {
+    fn print(&mut self, ch: char) {
+        self.0.push(ch);
     }
-    out
+
+    fn execute(&mut self, byte: u8) {
+        if matches!(byte, b'\n' | b'\t') {
+            self.0.push(byte as char);
+        }
+    }
+}
+
+/// Strips ANSI CSI/OSC/DCS/ESC sequences and carriage returns from `input` via `vte::Parser`.
+pub fn strip_ansi_sequences(input: &str) -> String {
+    let mut parser = vte::Parser::new();
+    let mut collector = AnsiStripCollector(String::with_capacity(input.len()));
+    parser.advance(&mut collector, input.as_bytes());
+    collector.0
 }

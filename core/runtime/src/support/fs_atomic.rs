@@ -4,7 +4,7 @@
 
 use std::{
     fs,
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Write as _},
     path::Path,
     thread,
     time::Duration,
@@ -25,20 +25,19 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
     })
 }
 
-/// Atomically writes `bytes` to `path` via a unique sibling temp file and retry-hardened rename.
+/// Atomically writes `bytes` to `path` via `tempfile::NamedTempFile`, `sync_all`, and retry-hardened rename.
 pub fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
-    if let Err(err) = fs::write(&tmp, bytes) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
-    if let Err(err) = rename_with_retry(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err);
-    }
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    let temp_path = tmp.into_temp_path();
+    rename_with_retry(&temp_path, path)?;
+    let _ = temp_path.keep();
     Ok(())
 }
 

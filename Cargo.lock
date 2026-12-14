@@ -2843,6 +2843,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
+name = "mime_guess"
+version = "2.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
+dependencies = [
+ "mime",
+ "unicase",
+]
+
+[[package]]
 name = "minisign-verify"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2983,18 +2993,6 @@ dependencies = [
  "cfg_aliases 0.2.2",
  "libc",
  "memoffset",
-]
-
-[[package]]
-name = "nix"
-version = "0.31.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "cfg_aliases 0.2.2",
- "libc",
 ]
 
 [[package]]
@@ -3523,18 +3521,23 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "dunce",
+ "hex",
  "keepawake",
  "keyring",
  "libc",
  "log",
+ "lru",
  "minisign-verify",
  "pamu-adapter-support",
  "pamu-adapters",
  "pamu-agent-runtime",
  "pamu-provider-api",
+ "percent-encoding",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
+ "shlex",
  "sys-locale",
  "tauri",
  "tauri-build",
@@ -3616,6 +3619,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "toml",
  "uuid",
 ]
 
@@ -3624,6 +3628,7 @@ name = "pamu-adapter-opencode"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "futures-util",
  "junction",
  "pamu-adapter-support",
  "pamu-agent-runtime",
@@ -3631,6 +3636,7 @@ dependencies = [
  "pamu-runtime-testing",
  "reqwest",
  "serde_json",
+ "sse-stream",
  "tempfile",
  "tokio",
  "uuid",
@@ -3660,14 +3666,15 @@ dependencies = [
  "junction",
  "libc",
  "pamu-provider-api",
- "process-wrap 10.0.2",
+ "process-wrap",
  "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "uuid",
- "windows 0.62.2",
+ "which",
  "windows-sys 0.61.2",
 ]
 
@@ -3699,21 +3706,25 @@ dependencies = [
  "grep-regex",
  "grep-searcher",
  "ignore",
+ "infer",
  "jiff 1.0.3",
  "junction",
  "libc",
  "log",
  "lru",
+ "mime_guess",
  "notify",
  "notify-debouncer-full",
  "pamu-adapter-support",
  "pamu-provider-api",
+ "percent-encoding",
  "portable-pty",
  "r2d2",
  "r2d2_sqlite",
  "reqwest",
  "rmcp",
  "rusqlite",
+ "sanitize-filename",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3722,7 +3733,9 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "toml",
  "ts-rs",
+ "url",
  "uuid",
  "vte",
  "yaml-rust2",
@@ -3740,6 +3753,7 @@ dependencies = [
  "tokio",
  "ts-rs",
  "uuid",
+ "which",
 ]
 
 [[package]]
@@ -4066,20 +4080,6 @@ dependencies = [
 
 [[package]]
 name = "process-wrap"
-version = "10.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89291549ac1d51b93677833a3de18d4ad0bc97b25cbea8a7b3dc5377c3990dab"
-dependencies = [
- "futures",
- "indexmap 2.14.2",
- "nix 0.31.4",
- "tokio",
- "tracing",
- "windows 0.62.2",
-]
-
-[[package]]
-name = "process-wrap"
 version = "11.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a09c5e166b18572c1a5a18ba88b6626bb6c869fb63f1f20da7246b173e9e140"
@@ -4353,7 +4353,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "process-wrap 11.1.0",
+ "process-wrap",
  "reqwest",
  "serde",
  "serde_json",
@@ -4444,6 +4444,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "sanitize-filename"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc984f4f9ceb736a7bb755c3e3bd17dc56370af2600c9780dcc48c66453da34d"
+dependencies = [
+ "regex",
 ]
 
 [[package]]
@@ -4777,6 +4786,12 @@ dependencies = [
  "cpufeatures 0.2.17",
  "digest 0.10.7",
 ]
+
+[[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"
@@ -5976,6 +5991,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
+
+[[package]]
 name = "unicode-general-category"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6068,6 +6089,7 @@ dependencies = [
  "js-sys",
  "rand 0.10.5",
  "serde_core",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 
@@ -6329,6 +6351,15 @@ dependencies = [
  "thiserror 2.0.21",
  "windows 0.62.2",
  "windows-core 0.62.2",
+]
+
+[[package]]
+name = "which"
+version = "8.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02dcfab1bfc27ac683a5d3575510a6790986484b7ff56ccfc0aece0ec490f7db"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

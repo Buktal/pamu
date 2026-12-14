@@ -98,7 +98,7 @@ fn find_in_dir(dir: &Path, variants: &[String]) -> Option<AgentDiscoveryResult> 
 
 /// Builds a normalized discovery result from a verified launchable file path.
 fn build_result(candidate: &Path) -> AgentDiscoveryResult {
-    let binary_path = strip_verbatim_prefix(&candidate.to_string_lossy());
+    let binary_path = dunce::simplified(candidate).to_string_lossy().into_owned();
     let resolved_path = resolve_real_target(candidate);
     AgentDiscoveryResult {
         binary_path: Some(binary_path),
@@ -112,15 +112,7 @@ fn resolve_real_target(candidate: &Path) -> String {
         .and_then(|target| dunce::canonicalize(&target).ok().or(Some(target)))
         .or_else(|| dunce::canonicalize(candidate).ok())
         .unwrap_or_else(|| candidate.to_path_buf());
-    strip_verbatim_prefix(&resolved.to_string_lossy())
-}
-
-/// Strips Windows `\\?\` verbatim path prefix when present for clean user display.
-fn strip_verbatim_prefix(raw: &str) -> String {
-    raw.strip_prefix(r"\\?\")
-        .or_else(|| raw.strip_prefix("//?/"))
-        .unwrap_or(raw)
-        .to_string()
+    dunce::simplified(&resolved).to_string_lossy().into_owned()
 }
 
 /// Checks whether `path` is an existing executable file on the current OS.

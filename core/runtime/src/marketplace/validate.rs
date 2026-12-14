@@ -497,9 +497,16 @@ pub fn validate_https_url(raw: &str) -> Option<String> {
     {
         return None;
     }
-    let rest = trimmed.strip_prefix("https://")?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    if authority.is_empty() || authority.contains('@') || !authority.contains('.') {
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || parsed.cannot_be_a_base()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if !host.contains('.') {
         return None;
     }
     Some(trimmed.to_string())
@@ -508,19 +515,13 @@ pub fn validate_https_url(raw: &str) -> Option<String> {
 /// Strictly allowlists official ACP Registry CDN `.svg` / `.png` icon URLs; all others return `None`.
 pub fn validate_registry_icon_url(raw: &str) -> Option<String> {
     let valid = validate_https_url(raw)?;
-    let path_after_origin = valid.strip_prefix(ACP_REGISTRY_ICON_PREFIX)?;
-    if path_after_origin.is_empty()
-        || path_after_origin.contains("..")
-        || path_after_origin.contains('\\')
+    if !valid.starts_with(ACP_REGISTRY_ICON_PREFIX) || valid.contains("..") || valid.contains('\\')
     {
         return None;
     }
-    let path_only = path_after_origin
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default();
-    let lower = path_only.to_ascii_lowercase();
-    if !(lower.ends_with(".svg") || lower.ends_with(".png")) {
+    let parsed = url::Url::parse(&valid).ok()?;
+    let lower_path = parsed.path().to_ascii_lowercase();
+    if parsed.path().len() <= 1 || !(lower_path.ends_with(".svg") || lower_path.ends_with(".png")) {
         return None;
     }
     Some(valid)

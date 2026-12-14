@@ -152,109 +152,13 @@ fn is_candidate_newer(candidate: &RawPullRequestCheck, kept: &RawPullRequestChec
     }
 }
 
-/// Compares two RFC 3339 / ISO-8601 UTC/offset timestamps with arbitrary fractional-second precision.
-fn compare_iso_timestamps(left: &str, right: &str) -> std::cmp::Ordering {
-    match (parse_iso_timestamp(left), parse_iso_timestamp(right)) {
-        (Some((l_secs, l_frac)), Some((r_secs, r_frac))) => l_secs
-            .cmp(&r_secs)
-            .then_with(|| compare_fraction_digits(&l_frac, &r_frac)),
+/// Compares two RFC 3339 / ISO-8601 UTC/offset timestamps via `jiff::Timestamp`, falling back lexicographically.
+pub(super) fn compare_iso_timestamps(left: &str, right: &str) -> std::cmp::Ordering {
+    match (
+        left.trim().parse::<jiff::Timestamp>(),
+        right.trim().parse::<jiff::Timestamp>(),
+    ) {
+        (Ok(l_ts), Ok(r_ts)) => l_ts.cmp(&r_ts),
         _ => left.cmp(right),
     }
-}
-
-/// Compares fractional-second digit strings by right-padding the shorter side with zeros.
-fn compare_fraction_digits(left: &str, right: &str) -> std::cmp::Ordering {
-    let max_len = left.len().max(right.len());
-    for index in 0..max_len {
-        let l = left.as_bytes().get(index).copied().unwrap_or(b'0');
-        let r = right.as_bytes().get(index).copied().unwrap_or(b'0');
-        match l.cmp(&r) {
-            std::cmp::Ordering::Equal => continue,
-            ordering => return ordering,
-        }
-    }
-    std::cmp::Ordering::Equal
-}
-
-/// Parses an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS[.frac](Z|+HH:MM|-HH:MM)`) into `(utc_epoch_secs, frac_digits)`.
-fn parse_iso_timestamp(raw: &str) -> Option<(i64, String)> {
-    let trimmed = raw.trim();
-    let sep = trimmed.find(['T', 't'])?;
-    let date_str = &trimmed[..sep];
-    let time_and_tz = &trimmed[sep + 1..];
-
-    let mut date_parts = date_str.split('-');
-    let year: i64 = date_parts.next()?.parse().ok()?;
-    let month: u32 = date_parts.next()?.parse().ok()?;
-    let day: u32 = date_parts.next()?.parse().ok()?;
-    if date_parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
-        return None;
-    }
-
-    let (time_body, offset_secs) = split_timezone_offset(time_and_tz)?;
-    let (hms, frac) = match time_body.split_once('.') {
-        Some((h, f)) if !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()) => {
-            (h, f.to_string())
-        }
-        Some(_) => return None,
-        None => (time_body, String::new()),
-    };
-
-    let mut hms_parts = hms.split(':');
-    let hour: i64 = hms_parts.next()?.parse().ok()?;
-    let minute: i64 = hms_parts.next()?.parse().ok()?;
-    let second: i64 = hms_parts.next()?.parse().ok()?;
-    if hms_parts.next().is_some()
-        || !(0..=23).contains(&hour)
-        || !(0..=59).contains(&minute)
-        || !(0..=60).contains(&second)
-    {
-        return None;
-    }
-
-    let days = days_from_civil(year, month, day)?;
-    let secs = days * 86_400 + hour * 3_600 + minute * 60 + second - offset_secs;
-    Some((secs, frac))
-}
-
-/// Splits a trailing `Z`/`z` or `±HH:MM` timezone offset from the time portion of an ISO-8601 string.
-fn split_timezone_offset(input: &str) -> Option<(&str, i64)> {
-    if let Some(body) = input.strip_suffix(['Z', 'z']) {
-        return Some((body, 0));
-    }
-    let sign_pos = input.rfind(['+', '-'])?;
-    let body = &input[..sign_pos];
-    let tz = &input[sign_pos..];
-    let sign = if tz.starts_with('-') { -1 } else { 1 };
-    let (h_str, m_str) = tz[1..].split_once(':')?;
-    let hours: i64 = h_str.parse().ok()?;
-    let minutes: i64 = m_str.parse().ok()?;
-    if !(0..=23).contains(&hours) || !(0..=59).contains(&minutes) {
-        return None;
-    }
-    Some((body, sign * (hours * 3_600 + minutes * 60)))
-}
-
-/// Converts a validated Gregorian `(year, month, day)` date into days since `1970-01-01`.
-fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
-    let max_day = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            let leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-            if leap { 29 } else { 28 }
-        }
-        _ => return None,
-    };
-    if day > max_day {
-        return None;
-    }
-    let y = year - i64::from(month <= 2);
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let m = i64::from(month);
-    let d = i64::from(day);
-    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146_097 + doe - 719_468)
 }

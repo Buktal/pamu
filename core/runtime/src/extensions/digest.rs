@@ -2,7 +2,6 @@
 //! review projections, and resolver-backed secret scrubbing for external MCP diagnostics.
 
 use pamu_provider_api::ExternalMcpResolver;
-use sha2::{Digest, Sha256};
 
 use crate::redaction::redact_secrets_with_values;
 
@@ -11,15 +10,7 @@ pub const SHA256_HEX_LEN: usize = 64;
 
 /// Computes a deterministic lowercase hex SHA-256 digest over canonical UTF-8 declaration bytes.
 pub fn compute_declaration_digest(canonical_bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(canonical_bytes);
-    let bytes = hasher.finalize();
-    let mut out = String::with_capacity(SHA256_HEX_LEN);
-    for byte in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{byte:02x}");
-    }
-    out
+    pamu_provider_api::util::sha256_hex(canonical_bytes)
 }
 
 /// Validates that `digest` is a well-formed 64-character lowercase hexadecimal SHA-256 string.
@@ -34,28 +25,33 @@ pub fn is_valid_declaration_digest(digest: &str) -> bool {
 /// exposing a workspace MCP declaration to the frontend review modal.
 pub fn redact_declaration_url(raw: &str) -> String {
     let trimmed = raw.trim();
-    let Some(scheme_pos) = trimmed.find("://") else {
-        return trimmed
-            .split(['?', '#'])
-            .next()
-            .unwrap_or_default()
-            .to_string();
-    };
-    let scheme = &trimmed[..scheme_pos + 3];
-    let after_scheme = &trimmed[scheme_pos + 3..];
-    let without_query_or_frag = after_scheme.split(['?', '#']).next().unwrap_or_default();
-    let (authority, path) = match without_query_or_frag.find('/') {
-        Some(slash) => (
-            &without_query_or_frag[..slash],
-            &without_query_or_frag[slash..],
-        ),
-        None => (without_query_or_frag, ""),
-    };
-    let sanitized_authority = match authority.rfind('@') {
-        Some(at_pos) => &authority[at_pos + 1..],
-        None => authority,
-    };
-    format!("{scheme}{sanitized_authority}{path}")
+    if let Ok(mut parsed) = url::Url::parse(trimmed) {
+        let had_no_path = parsed
+            .as_str()
+            .find("://")
+            .and_then(|pos| trimmed.get(pos + 3..))
+            .is_some_and(|after| {
+                !after
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .contains('/')
+            });
+        let _ = parsed.set_username("");
+        let _ = parsed.set_password(None);
+        parsed.set_query(None);
+        parsed.set_fragment(None);
+        let serialized = parsed.to_string();
+        if had_no_path && serialized.ends_with('/') {
+            return serialized.trim_end_matches('/').to_string();
+        }
+        return serialized;
+    }
+    trimmed
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// Scrubs text against both active external MCP secrets from `resolver` and global secret patterns.

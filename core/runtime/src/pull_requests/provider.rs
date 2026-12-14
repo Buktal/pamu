@@ -244,26 +244,24 @@ pub fn redact_remote_url_credentials(input: &str) -> String {
     out
 }
 
-/// Parses scheme-prefixed remote URLs (`https://`, `http://`, `ssh://`, `git://`).
+/// Parses scheme-prefixed remote URLs (`https://`, `http://`, `ssh://`, `git://`) via `url::Url`.
 fn parse_scheme_remote_url(raw: &str) -> Option<(String, String, bool)> {
-    let (scheme, rest) = raw.split_once("://")?;
-    let scheme_lower = scheme.to_ascii_lowercase();
-    let is_ssh = match scheme_lower.as_str() {
+    let parsed = url::Url::parse(raw).ok()?;
+    let is_ssh = match parsed.scheme() {
         "http" | "https" | "git" => false,
         "ssh" => true,
         _ => return None,
     };
-
-    let (authority, path_with_query) = rest.split_once('/')?;
-    let host_and_port = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let host = strip_optional_port(host_and_port)?;
-    let path = path_with_query
-        .split(['?', '#'])
-        .next()
-        .unwrap_or(path_with_query);
-    Some((host, path.to_string(), is_ssh))
+    let host = parsed
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    let path = parsed.path().trim_start_matches('/');
+    (!path.is_empty()).then(|| (host, path.to_string(), is_ssh))
 }
 
 /// Parses SCP-style Git SSH URLs (`git@github.com:owner/repo.git` or `host:owner/repo.git`).
@@ -387,17 +385,14 @@ fn should_redact_userinfo(userinfo: &str, is_http_like: bool) -> bool {
     is_http_like || userinfo.contains(':')
 }
 
+const UNRESERVED_BRANCH_ASCII_SET: &percent_encoding::AsciiSet =
+    &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+
 /// Percent-encodes a Git branch name for safe inclusion inside URL path or query parameters.
 fn percent_encode_branch(branch: &str) -> String {
-    let mut encoded = String::with_capacity(branch.len());
-    for byte in branch.bytes() {
-        let safe = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~');
-        if safe {
-            encoded.push(byte as char);
-        } else {
-            use std::fmt::Write as _;
-            let _ = write!(encoded, "%{byte:02X}");
-        }
-    }
-    encoded
+    percent_encoding::utf8_percent_encode(branch, UNRESERVED_BRANCH_ASCII_SET).to_string()
 }

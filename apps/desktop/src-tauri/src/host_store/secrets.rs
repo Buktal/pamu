@@ -8,7 +8,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -439,93 +439,37 @@ impl InstanceSecretStore {
             return Err(SecretStoreError::ValueTooLarge);
         }
 
-        let temp_path = parent.join(format!(
-            ".{SECRETS_FILE_NAME}.{}.tmp",
-            Uuid::new_v4().simple()
-        ));
-        let write_result = (|| -> Result<(), SecretStoreError> {
-            let mut file = create_restricted_file(&temp_path)?;
-            file.write_all(&frame).map_err(|_| SecretStoreError::Io)?;
-            file.sync_all().map_err(|_| SecretStoreError::Io)?;
-            drop(file);
-            harden_file_permissions(&temp_path)?;
-            Ok(())
-        })();
-        if let Err(err) = write_result {
-            let _ = fs::remove_file(&temp_path);
-            return Err(err);
-        }
+        let mut tmp = tempfile::Builder::new()
+            .prefix(&format!(".{SECRETS_FILE_NAME}."))
+            .suffix(".tmp")
+            .tempfile_in(parent)
+            .map_err(|_| SecretStoreError::Io)?;
+        harden_file_permissions(tmp.path())?;
+        tmp.write_all(&frame).map_err(|_| SecretStoreError::Io)?;
+        tmp.as_file().sync_all().map_err(|_| SecretStoreError::Io)?;
+        let temp_path = tmp.into_temp_path();
         if let Err(err) = rename_with_retry(&temp_path, &self.vault_path) {
-            let _ = fs::remove_file(&temp_path);
             return Err(match err.kind() {
                 io::ErrorKind::PermissionDenied => SecretStoreError::PermissionDenied,
                 _ => SecretStoreError::Io,
             });
         }
+        let _ = temp_path.keep();
         Ok(())
     }
 }
 
-/// Encodes a 32-byte master key as a lowercase hexadecimal string inside a zeroizing buffer.
-fn encode_hex_key(key: &[u8; 32]) -> Zeroizing<String> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(64);
-    for &byte in key {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    Zeroizing::new(out)
+/// Encodes a 32-byte master key as a lowercase hexadecimal string inside a zeroizing buffer (`hex`).
+pub(crate) fn encode_hex_key(key: &[u8; 32]) -> Zeroizing<String> {
+    Zeroizing::new(hex::encode(key))
 }
 
-/// Decodes a 64-character hex master key stored in the OS keyring.
-fn decode_hex_key(raw: &str) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
-    let bytes = raw.as_bytes();
-    if bytes.len() != 64 {
-        return Err(SecretStoreError::DecryptionFailed);
-    }
+/// Decodes a 64-character hex master key stored in the OS keyring (`hex`).
+pub(crate) fn decode_hex_key(raw: &str) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
     let mut key = Zeroizing::new([0u8; 32]);
-    let (pairs, remainder) = bytes.as_chunks::<2>();
-    if !remainder.is_empty() {
-        return Err(SecretStoreError::DecryptionFailed);
-    }
-    for (idx, &[hi_b, lo_b]) in pairs.iter().enumerate() {
-        let hi = hex_nibble(hi_b)?;
-        let lo = hex_nibble(lo_b)?;
-        key[idx] = (hi << 4) | lo;
-    }
+    hex::decode_to_slice(raw.as_bytes(), key.as_mut())
+        .map_err(|_| SecretStoreError::DecryptionFailed)?;
     Ok(key)
-}
-
-/// Converts a single ASCII hex digit into its 4-bit nibble value.
-fn hex_nibble(byte: u8) -> Result<u8, SecretStoreError> {
-    match byte {
-        b'0'..=b'9' => Ok(byte - b'0'),
-        b'a'..=b'f' => Ok(byte - b'a' + 10),
-        b'A'..=b'F' => Ok(byte - b'A' + 10),
-        _ => Err(SecretStoreError::DecryptionFailed),
-    }
-}
-
-/// Creates a temporary vault file with owner-only `0600` permissions on Unix.
-fn create_restricted_file(path: &Path) -> Result<File, SecretStoreError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(|_| SecretStoreError::Io)
-    }
-    #[cfg(not(unix))]
-    {
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|_| SecretStoreError::Io)
-    }
 }
 
 /// Applies strict `0600` permissions on Unix (`secrets.enc` relies on AEAD encryption on all platforms).

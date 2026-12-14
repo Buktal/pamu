@@ -29,10 +29,14 @@ pamu-agent-runtime = { path = "../../../core/runtime" }
 pamu-provider-api = { path = "../../../core/provider-api" }
 chacha20poly1305 = { workspace = true }
 dunce = { workspace = true }
+hex = { workspace = true }
 keepawake = "0.6.1"
 keyring = { workspace = true }
 log = { workspace = true, features = ["kv", "std"] }
+lru = { workspace = true }
+percent-encoding = { workspace = true }
 reqwest = { workspace = true }
+semver = { workspace = true }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-log = "2.10.2"
@@ -43,6 +47,7 @@ tauri-plugin-updater = { version = "2", default-features = false, features = ["n
 serde = { workspace = true }
 serde_json = { workspace = true }
 sys-locale = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "sync", "time"] }
 tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
@@ -53,11 +58,11 @@ windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "W
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
+shlex = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5", default-features = false, features = ["blocking-api"] }
 
 [dev-dependencies]
 minisign-verify = "0.3"
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }

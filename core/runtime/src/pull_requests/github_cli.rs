@@ -673,7 +673,9 @@ fn collect_latest_reviewers(
                 reviewer.submitted_at.as_deref(),
                 existing.submitted_at.as_deref(),
             ) {
-                (Some(new_ts), Some(old_ts)) => new_ts >= old_ts,
+                (Some(new_ts), Some(old_ts)) => {
+                    super::checks::compare_iso_timestamps(new_ts, old_ts).is_ge()
+                }
                 (Some(_), None) => true,
                 (None, Some(_)) => false,
                 (None, None) => true,

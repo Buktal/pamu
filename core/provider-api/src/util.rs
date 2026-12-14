@@ -4,8 +4,6 @@
 //! and canonical path containment.
 
 use std::{
-    env,
-    fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -35,6 +33,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
 
 /// Formats an arbitrary byte slice as a lowercase hexadecimal string.
 pub fn format_hex_lower(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
@@ -63,46 +62,9 @@ pub fn strip_outer_quotes(raw: &str) -> &str {
         .trim()
 }
 
-/// Resolves an executable command name or explicit path on the local host (`PATH` / `PATHEXT` on Windows,
-/// direct path or `PATH` on Unix).
+/// Resolves an executable command name or explicit path on the local host (`PATH` / `PATHEXT` via `which`).
 pub fn find_executable_in_path(candidate: &str) -> Option<PathBuf> {
-    let candidate_path = Path::new(candidate);
-    if candidate_path.is_absolute()
-        || candidate.contains(std::path::MAIN_SEPARATOR)
-        || candidate.contains('/')
-    {
-        return candidate_path
-            .is_file()
-            .then(|| candidate_path.to_path_buf());
-    }
-
-    let path_var = env::var_os("PATH")?;
-    #[cfg(windows)]
-    let extensions: Vec<String> = env::var("PATHEXT")
-        .unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string())
-        .split(';')
-        .filter(|ext| !ext.trim().is_empty())
-        .map(|ext| ext.trim().to_string())
-        .collect();
-
-    for dir in env::split_paths(&path_var) {
-        let direct = dir.join(candidate);
-        if direct.is_file() {
-            return Some(direct);
-        }
-        #[cfg(windows)]
-        {
-            if candidate_path.extension().is_none() {
-                for ext in &extensions {
-                    let with_ext = dir.join(format!("{candidate}{ext}"));
-                    if with_ext.is_file() {
-                        return Some(with_ext);
-                    }
-                }
-            }
-        }
-    }
-    None
+    which::which(candidate).ok()
 }
 
 /// Returns whether `mime_type` is a natively inlineable raster image across core providers.

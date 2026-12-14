@@ -141,37 +141,7 @@ pub(crate) fn format_thread_markdown(record: &FullThreadExportRecord, exported_a
     out
 }
 
-/// Returns true if `stem` uses a reserved Windows DOS device name (before the first `.`).
-fn is_windows_reserved_device_stem(stem: &str) -> bool {
-    let base = stem.split('.').next().unwrap_or(stem);
-    matches!(
-        base.to_ascii_uppercase().as_str(),
-        "CON"
-            | "PRN"
-            | "AUX"
-            | "NUL"
-            | "COM1"
-            | "COM2"
-            | "COM3"
-            | "COM4"
-            | "COM5"
-            | "COM6"
-            | "COM7"
-            | "COM8"
-            | "COM9"
-            | "LPT1"
-            | "LPT2"
-            | "LPT3"
-            | "LPT4"
-            | "LPT5"
-            | "LPT6"
-            | "LPT7"
-            | "LPT8"
-            | "LPT9"
-    )
-}
-
-/// Builds a cross-platform safe filename from an optional thread title and export format.
+/// Builds a cross-platform safe filename from an optional thread title and export format (`sanitize-filename`).
 pub(crate) fn sanitize_export_file_name(
     title: Option<&str>,
     thread_id: Uuid,
@@ -182,15 +152,21 @@ pub(crate) fn sanitize_export_file_name(
         ThreadExportFormat::Json => "json",
     };
     let mut stem = String::new();
-    let mut prev_sep = false;
-    if let Some(raw) = title {
-        for ch in raw.trim().chars() {
+    if let Some(raw) = title.map(str::trim).filter(|value| !value.is_empty()) {
+        let sanitized = sanitize_filename::sanitize_with_options(
+            raw,
+            sanitize_filename::Options {
+                windows: true,
+                truncate: false,
+                replacement: "-",
+            },
+        );
+        let mut prev_sep = false;
+        for ch in sanitized.chars() {
             if stem.chars().count() >= MAX_EXPORT_FILENAME_STEM_CHARS {
                 break;
             }
-            let invalid = ch.is_control()
-                || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*');
-            if invalid || ch.is_whitespace() {
+            if ch == '-' || ch.is_whitespace() {
                 if !stem.is_empty() && !prev_sep {
                     stem.push('-');
                     prev_sep = true;
@@ -202,7 +178,7 @@ pub(crate) fn sanitize_export_file_name(
         }
     }
     let cleaned = stem.trim_matches(['-', '.', ' ']);
-    if cleaned.is_empty() || is_windows_reserved_device_stem(cleaned) {
+    if cleaned.is_empty() {
         let short_id = &thread_id.to_string()[..8];
         format!("pamu-thread-{short_id}.{ext}")
     } else {

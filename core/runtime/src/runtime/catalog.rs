@@ -5,10 +5,13 @@
 //! whenever refresh fails or returns an empty catalog.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+use lru::LruCache;
 
 use pamu_provider_api::{
     ModelInfo, ProviderCatalog, ProviderCatalogSnapshot, ProviderSettings, SlashCommandInfo,
@@ -94,29 +97,16 @@ impl CachedCatalogEntry {
 }
 
 /// Per-provider LRU bucket capping cached workspaces at `max_workspaces_per_provider`.
-#[derive(Default)]
 struct ProviderCatalogBucket {
-    entries: HashMap<String, CachedCatalogEntry>,
-    lru_order: VecDeque<String>,
+    entries: LruCache<String, CachedCatalogEntry>,
 }
 
 impl ProviderCatalogBucket {
-    /// Moves `workspace_key` to the most-recently-used tail of the eviction queue.
-    fn touch(&mut self, workspace_key: &str) {
-        if let Some(pos) = self.lru_order.iter().position(|key| key == workspace_key) {
-            self.lru_order.remove(pos);
-        }
-        self.lru_order.push_back(workspace_key.to_string());
-    }
-
-    /// Evicts oldest workspace entries while the bucket exceeds `max_entries`.
-    fn enforce_bound(&mut self, max_entries: usize) {
-        let limit = max_entries.max(1);
-        while self.entries.len() > limit {
-            let Some(oldest) = self.lru_order.pop_front() else {
-                break;
-            };
-            self.entries.remove(&oldest);
+    /// Initializes a bounded LRU bucket with capacity `max_entries.max(1)`.
+    fn new(max_entries: usize) -> Self {
+        let cap = NonZeroUsize::new(max_entries.max(1)).expect("bucket capacity must be non-zero");
+        Self {
+            entries: LruCache::new(cap),
         }
     }
 }
@@ -143,12 +133,11 @@ impl ProviderCatalogCache {
         let bucket = self.buckets.get_mut(&key.provider_instance_key)?;
         let is_fresh = bucket
             .entries
-            .get(&key.workspace_identity_key)
+            .peek(&key.workspace_identity_key)
             .is_some_and(|entry| entry.is_fresh(now, ttl));
         if !is_fresh {
             return None;
         }
-        bucket.touch(&key.workspace_identity_key);
         bucket
             .entries
             .get(&key.workspace_identity_key)
@@ -171,15 +160,15 @@ impl ProviderCatalogCache {
                 .and_then(|model| model.context_window)
                 .filter(|window| *window > 0)
         };
-        if let Some(entry) = bucket.entries.get(&key.workspace_identity_key)
+        if let Some(entry) = bucket.entries.peek(&key.workspace_identity_key)
             && let Some(window) = find_in_models(&entry.models)
         {
             return Some(window);
         }
         bucket
             .entries
-            .values()
-            .find_map(|entry| find_in_models(&entry.models))
+            .iter()
+            .find_map(|(_, entry)| find_in_models(&entry.models))
     }
 
     /// Records a successful on-demand probe while preserving prior non-empty entries when fresh data is empty.
@@ -195,12 +184,12 @@ impl ProviderCatalogCache {
         let bucket = self
             .buckets
             .entry(key.provider_instance_key.clone())
-            .or_default();
+            .or_insert_with(|| ProviderCatalogBucket::new(max_entries));
 
-        let entry = bucket
+        let mut entry = bucket
             .entries
-            .entry(key.workspace_identity_key.clone())
-            .or_insert_with(|| CachedCatalogEntry {
+            .pop(&key.workspace_identity_key)
+            .unwrap_or_else(|| CachedCatalogEntry {
                 models: Vec::new(),
                 slash_commands: Vec::new(),
                 fetched_at_epoch_ms: None,
@@ -222,8 +211,9 @@ impl ProviderCatalogCache {
         entry.error = None;
 
         let snapshot = entry.to_snapshot(now, ttl);
-        bucket.touch(&key.workspace_identity_key);
-        bucket.enforce_bound(max_entries);
+        bucket
+            .entries
+            .put(key.workspace_identity_key.clone(), entry);
         snapshot
     }
 
@@ -236,14 +226,15 @@ impl ProviderCatalogCache {
         let now = Instant::now();
         let ttl = self.policy.ttl;
         if let Some(bucket) = self.buckets.get_mut(&key.provider_instance_key)
+            && bucket
+                .entries
+                .peek(&key.workspace_identity_key)
+                .is_some_and(CachedCatalogEntry::has_data)
             && let Some(entry) = bucket.entries.get_mut(&key.workspace_identity_key)
-            && entry.has_data()
         {
             entry.stale = true;
             entry.error = Some(error_message);
-            let snapshot = entry.to_snapshot(now, ttl);
-            bucket.touch(&key.workspace_identity_key);
-            return snapshot;
+            return entry.to_snapshot(now, ttl);
         }
         ProviderCatalogSnapshot {
             models: Vec::new(),
@@ -274,11 +265,11 @@ impl ProviderCatalogCache {
         let bucket = self
             .buckets
             .entry(key.provider_instance_key.clone())
-            .or_default();
-        let entry = bucket
+            .or_insert_with(|| ProviderCatalogBucket::new(max_entries));
+        let mut entry = bucket
             .entries
-            .entry(key.workspace_identity_key.clone())
-            .or_insert_with(|| CachedCatalogEntry {
+            .pop(&key.workspace_identity_key)
+            .unwrap_or_else(|| CachedCatalogEntry {
                 models: Vec::new(),
                 slash_commands: Vec::new(),
                 fetched_at_epoch_ms: None,
@@ -296,8 +287,9 @@ impl ProviderCatalogCache {
         entry.updated_at = Some(now);
         entry.stale = false;
         entry.error = None;
-        bucket.touch(&key.workspace_identity_key);
-        bucket.enforce_bound(max_entries);
+        bucket
+            .entries
+            .put(key.workspace_identity_key.clone(), entry);
     }
 
     /// Invalidates cached catalogs for one instance ID (all config fingerprints) or the entire cache.

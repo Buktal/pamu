@@ -39,8 +39,12 @@ fn resolve_host_context(app: &AppHandle) -> HostResult<(PathBuf, DesktopSettings
     Ok((data_dir, settings))
 }
 
-/// Formats one shell argument for display, quoting when whitespace or shell metacharacters appear.
+/// Formats one shell argument for display using `shlex` on Unix and cmd-safe quoting on Windows.
 fn format_display_arg(arg: &str) -> String {
+    #[cfg(unix)]
+    if let Ok(quoted) = shlex::try_quote(arg) {
+        return quoted.into_owned();
+    }
     if arg.is_empty()
         || arg
             .chars()

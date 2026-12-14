@@ -133,15 +133,21 @@ pub fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
         let cleaned = token
             .trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && ch != '.')
             .trim_start_matches(['v', 'V']);
-        let core = cleaned.split(['-', '+']).next()?;
-        let mut parts = core.split('.');
-        let major = parts.next()?.parse::<u64>().ok()?;
-        let minor = parts.next()?.parse::<u64>().ok()?;
-        let patch = parts
-            .next()
-            .and_then(|part| part.parse::<u64>().ok())
-            .unwrap_or(0);
-        Some((major, minor, patch))
+        if let Ok(version) = semver::Version::parse(cleaned) {
+            return Some((version.major, version.minor, version.patch));
+        }
+        // Normalize two-part versions (e.g. "18.14") into "18.14.0" for strict semver parsing.
+        let (core, suffix) = match cleaned.find(['-', '+']) {
+            Some(idx) => (&cleaned[..idx], &cleaned[idx..]),
+            None => (cleaned, ""),
+        };
+        if core.split('.').count() == 2 {
+            let normalized = format!("{core}.0{suffix}");
+            if let Ok(version) = semver::Version::parse(&normalized) {
+                return Some((version.major, version.minor, version.patch));
+            }
+        }
+        None
     })
 }
 
@@ -184,34 +190,23 @@ pub fn resolve_executable_with_fallbacks(
     }
 
     let path = env::var_os("PATH").unwrap_or_default();
-    let names = if cfg!(windows) {
-        let has_win_ext = Path::new(name).extension().is_some_and(|ext| {
-            ext.eq_ignore_ascii_case("exe")
-                || ext.eq_ignore_ascii_case("cmd")
-                || ext.eq_ignore_ascii_case("bat")
-        });
-        if has_win_ext {
-            vec![name.to_string()]
-        } else {
-            vec![
-                format!("{name}.exe"),
-                format!("{name}.cmd"),
-                format!("{name}.bat"),
-            ]
-        }
-    } else {
-        vec![name.into()]
-    };
-    env::split_paths(&path)
+    let filtered_dirs: Vec<PathBuf> = env::split_paths(&path)
         .chain(fallback_dirs.iter().cloned())
         .filter(|directory| directory.is_absolute())
         .filter(|directory| !cfg!(windows) || !is_windows_apps_dir(directory))
-        .flat_map(|directory| names.iter().map(move |name| directory.join(name)))
-        .find_map(|candidate| entry_point(&candidate))
-        .ok_or_else(|| CliProbeError {
-            kind: ProviderUnavailableKind::NotOnPath,
-            message: format!("在 PATH 中找不到 {name}"),
-        })
+        .collect();
+    if let Ok(joined) = env::join_paths(&filtered_dirs)
+        && let Ok(candidates) = which::which_in_global(name, Some(joined))
+        && let Some(resolved) = candidates
+            .filter_map(|candidate| entry_point(&candidate))
+            .next()
+    {
+        return Ok(resolved);
+    }
+    Err(CliProbeError {
+        kind: ProviderUnavailableKind::NotOnPath,
+        message: format!("在 PATH 中找不到 {name}"),
+    })
 }
 
 pub fn native_entry(path: &Path) -> Option<PathBuf> {
@@ -444,7 +439,7 @@ pub fn spawn_std_wrapped(command: std::process::Command) -> std::io::Result<StdM
     {
         wrapped
             .wrap(process_wrap::std::CreationFlags(
-                windows::Win32::System::Threading::CREATE_NO_WINDOW,
+                util::WINDOWS_CREATE_NO_WINDOW,
             ))
             .wrap(process_wrap::std::JobObject);
     }

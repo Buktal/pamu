@@ -2,22 +2,20 @@
 //! Falls back cleanly to the last valid disk cache when offline, timed out, or receiving invalid payloads.
 
 use std::{
-    fs::{self, OpenOptions},
+    fs,
     future::Future,
-    io::Write,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use super::validate::{ValidatedRegistryIndex, parse_and_validate_registry};
 use crate::{
     diagnostics,
     diagnostics::stage,
     host_contracts::{ACP_REGISTRY_MAX_BYTES, AcpRegistryEntry, MARKETPLACE_CACHE_TTL_MS},
-    support::fs_atomic::rename_with_retry,
+    support::fs_atomic::write_bytes_atomic,
 };
 
 /// Relative cache filename inside `<data_dir>/cache/` storing the last validated ACP Registry index.
@@ -85,36 +83,12 @@ impl AcpRegistryCache {
         serde_json::from_slice::<CachedAcpRegistry>(&bytes).ok()
     }
 
-    /// Atomically persists a validated registry snapshot using a sibling temp file, `sync_all`, and rename.
+    /// Atomically persists a validated registry snapshot using `fs_atomic::write_bytes_atomic`.
     pub fn write_cached(&self, snapshot: &CachedAcpRegistry) -> Result<(), String> {
-        let parent = self
-            .cache_path
-            .parent()
-            .ok_or_else(|| "ACP Registry 缓存路径缺少父目录".to_string())?;
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("创建 ACP Registry 缓存目录失败：{err}"))?;
-
         let serialized = serde_json::to_vec(snapshot)
             .map_err(|err| format!("序列化 ACP Registry 缓存失败：{err}"))?;
-        let tmp_path = parent.join(format!(".acp-registry.{}.tmp", Uuid::new_v4()));
-
-        let write_result = (|| -> std::io::Result<()> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp_path)?;
-            file.write_all(&serialized)?;
-            file.sync_all()?;
-            drop(file);
-            rename_with_retry(&tmp_path, &self.cache_path)?;
-            Ok(())
-        })();
-
-        if let Err(err) = write_result {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("写入 ACP Registry 离线缓存失败：{err}"));
-        }
-        Ok(())
+        write_bytes_atomic(&self.cache_path, &serialized)
+            .map_err(|err| format!("写入 ACP Registry 离线缓存失败：{err}"))
     }
 
     /// Returns a fresh cached registry within TTL, or runs `fetch_raw` to validate and refresh it.

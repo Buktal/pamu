@@ -4,14 +4,14 @@
 
 use std::{
     collections::HashSet,
-    fs::{self, File},
-    io::{self, Read, Write},
+    fs::File,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use pamu_agent_runtime::fs_atomic::rename_with_retry;
+use pamu_agent_runtime::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
     CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference,
@@ -470,7 +470,7 @@ fn quarantine_corrupt(path: &Path) -> Result<(), SettingsError> {
     Ok(())
 }
 
-/// Writes settings to a sibling temporary file, flushes to disk, and atomically replaces the target.
+/// Writes settings atomically via `fs_atomic::write_bytes_atomic` (`tempfile`, `sync_all`, retry-hardened rename).
 fn write_atomic(path: &Path, settings: &DesktopSettings) -> Result<(), SettingsError> {
     let mut payload = serde_json::to_vec_pretty(settings)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -478,24 +478,5 @@ fn write_atomic(path: &Path, settings: &DesktopSettings) -> Result<(), SettingsE
     if payload.len() as u64 > MAX_SETTINGS_BYTES {
         return Err(SettingsError::InvalidSettings);
     }
-
-    let temp_path = path.with_file_name(format!(
-        "{SETTINGS_FILE_NAME}.{}.tmp",
-        Uuid::new_v4().simple()
-    ));
-    let write_result = (|| -> io::Result<()> {
-        let mut file = File::create(&temp_path)?;
-        file.write_all(&payload)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(error) = write_result {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error.into());
-    }
-    if let Err(error) = rename_with_retry(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error.into());
-    }
-    Ok(())
+    write_bytes_atomic(path, &payload).map_err(SettingsError::from)
 }

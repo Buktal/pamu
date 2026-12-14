@@ -1,7 +1,9 @@
 //! Bounded in-memory LRU pull-request status cache (`PR_CACHE_MAX_ENTRIES = 128`),
 //! 60-second freshness TTL, exponential failure backoff (60s -> 15m), and targeted branch invalidation.
 
-use std::collections::{HashMap, VecDeque};
+use std::num::NonZeroUsize;
+
+use lru::LruCache;
 
 use super::types::{
     PR_CACHE_MAX_ENTRIES, PR_CACHE_TTL_MS, PullRequestSnapshot, PullRequestUnavailableReason,
@@ -71,10 +73,8 @@ pub fn compute_pr_failure_backoff_ms(consecutive_failures: u32) -> i64 {
 /// Bounded LRU pull-request cache enforcing `PR_CACHE_MAX_ENTRIES`, TTL freshness, and failure backoff.
 #[derive(Debug)]
 pub struct PullRequestCache {
-    max_entries: usize,
     ttl_ms: i64,
-    entries: HashMap<PullRequestCacheKey, CacheEntry>,
-    lru: VecDeque<PullRequestCacheKey>,
+    entries: LruCache<PullRequestCacheKey, CacheEntry>,
 }
 
 impl Default for PullRequestCache {
@@ -87,11 +87,10 @@ impl Default for PullRequestCache {
 impl PullRequestCache {
     /// Builds a bounded pull-request cache with explicit entry capacity and freshness TTL in milliseconds.
     pub fn new(max_entries: usize, ttl_ms: i64) -> Self {
+        let cap = NonZeroUsize::new(max_entries.max(1)).expect("cache capacity must be non-zero");
         Self {
-            max_entries: max_entries.max(1),
             ttl_ms: ttl_ms.max(0),
-            entries: HashMap::new(),
-            lru: VecDeque::new(),
+            entries: LruCache::new(cap),
         }
     }
 
@@ -107,7 +106,7 @@ impl PullRequestCache {
 
     /// Looks up `key` at `now_ms`, returning a fresh hit, active failure backoff, or cache miss.
     pub fn lookup(&mut self, key: &PullRequestCacheKey, now_ms: i64) -> PullRequestCacheLookup {
-        let outcome = match self.entries.get(key) {
+        let outcome = match self.entries.peek(key) {
             Some(CacheEntry::Success {
                 snapshot,
                 expires_at_ms,
@@ -125,7 +124,7 @@ impl PullRequestCache {
             _ => None,
         };
         if let Some(hit) = outcome {
-            self.touch_lru(key);
+            self.entries.get(key);
             return hit;
         }
         PullRequestCacheLookup::Miss
@@ -138,15 +137,13 @@ impl PullRequestCache {
         snapshot: Option<PullRequestSnapshot>,
         now_ms: i64,
     ) {
-        self.touch_lru(&key);
-        self.entries.insert(
+        self.entries.put(
             key,
             CacheEntry::Success {
                 snapshot: snapshot.map(Box::new),
                 expires_at_ms: now_ms.saturating_add(self.ttl_ms),
             },
         );
-        self.evict_overflow();
     }
 
     /// Records a failed lookup for `key`, advancing exponential backoff (`60s -> 15m`), and returns the backoff ms.
@@ -157,7 +154,7 @@ impl PullRequestCache {
         message: String,
         now_ms: i64,
     ) -> i64 {
-        let consecutive_failures = match self.entries.get(&key) {
+        let consecutive_failures = match self.entries.peek(&key) {
             Some(CacheEntry::Failure {
                 consecutive_failures,
                 ..
@@ -165,8 +162,7 @@ impl PullRequestCache {
             _ => 1,
         };
         let backoff_ms = compute_pr_failure_backoff_ms(consecutive_failures);
-        self.touch_lru(&key);
-        self.entries.insert(
+        self.entries.put(
             key,
             CacheEntry::Failure {
                 consecutive_failures,
@@ -175,33 +171,12 @@ impl PullRequestCache {
                 message,
             },
         );
-        self.evict_overflow();
         backoff_ms
     }
 
     /// Invalidates a single `(host, repository_key, branch)` entry so the next query hits the provider immediately.
     pub fn invalidate(&mut self, host: &str, repository_key: &str, branch: &str) {
         let key = PullRequestCacheKey::new(host, repository_key, branch);
-        self.entries.remove(&key);
-        if let Some(pos) = self.lru.iter().position(|existing| existing == &key) {
-            self.lru.remove(pos);
-        }
-    }
-
-    /// Moves `key` to the most-recently-used tail of the eviction queue.
-    fn touch_lru(&mut self, key: &PullRequestCacheKey) {
-        if let Some(pos) = self.lru.iter().position(|existing| existing == key) {
-            self.lru.remove(pos);
-        }
-        self.lru.push_back(key.clone());
-    }
-
-    /// Evicts least-recently-used entries until the cache stays within `max_entries`.
-    fn evict_overflow(&mut self) {
-        while self.lru.len() > self.max_entries {
-            if let Some(evicted) = self.lru.pop_front() {
-                self.entries.remove(&evicted);
-            }
-        }
+        self.entries.pop(&key);
     }
 }

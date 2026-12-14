@@ -6,11 +6,13 @@
 //! bundles, and invalidates cached entries immediately on trust revocation or disable.
 
 use std::{
-    collections::HashMap,
+    num::NonZeroUsize,
     path::Path,
     sync::{Arc, RwLock as StdRwLock},
     time::{Duration, Instant},
 };
+
+use lru::LruCache;
 
 use pamu_provider_api::{
     EXTERNAL_MCP_PROBE_MAX_CONCURRENCY, EXTERNAL_MCP_PROBE_TIMEOUT_MS, ExternalMcpResolver,
@@ -46,7 +48,6 @@ struct CachedProbeEntry {
     status: McpServerStatus,
     tools: Vec<McpToolSummary>,
     last_diagnostic: Option<McpFailureDiagnostic>,
-    updated_at: Instant,
 }
 
 /// Secret-free diagnostic snapshot of one external MCP server for `external_mcp.redacted.json`.
@@ -67,16 +68,18 @@ pub struct DiagnosticExternalMcpSnapshot {
 pub struct ExternalMcpRouter {
     resolver: StdRwLock<Arc<dyn ExternalMcpResolver>>,
     probe_semaphore: Arc<Semaphore>,
-    cache: Mutex<HashMap<ProbeCacheKey, CachedProbeEntry>>,
+    cache: Mutex<LruCache<ProbeCacheKey, CachedProbeEntry>>,
 }
 
 impl ExternalMcpRouter {
     /// Creates a new probe coordinator backed by `resolver` with 4-way global probe concurrency.
     pub fn new(resolver: Arc<dyn ExternalMcpResolver>) -> Arc<Self> {
+        let cap = NonZeroUsize::new(MAX_MCP_PROBE_CACHE_ENTRIES)
+            .expect("MCP probe cache capacity must be non-zero");
         Arc::new(Self {
             resolver: StdRwLock::new(resolver),
             probe_semaphore: Arc::new(Semaphore::new(EXTERNAL_MCP_PROBE_MAX_CONCURRENCY)),
-            cache: Mutex::new(HashMap::new()),
+            cache: Mutex::new(LruCache::new(cap)),
         })
     }
 
@@ -95,29 +98,42 @@ impl ExternalMcpRouter {
     pub async fn revoke_workspace_servers(&self, workspace_id: Uuid, item_key: Option<&str>) {
         let target_id = item_key.map(|key| format!("workspace:{key}"));
         let mut cache = self.cache.lock().await;
-        cache.retain(|k, entry| {
-            if entry.workspace_id != Some(workspace_id) {
-                return true;
-            }
-            match target_id.as_deref() {
-                Some(id) => k.server_id != id,
-                None => !k.server_id.starts_with("workspace:"),
-            }
-        });
+        let doomed: Vec<ProbeCacheKey> = cache
+            .iter()
+            .filter_map(|(k, entry)| {
+                if entry.workspace_id != Some(workspace_id) {
+                    return None;
+                }
+                let matches = match target_id.as_deref() {
+                    Some(id) => k.server_id == id,
+                    None => k.server_id.starts_with("workspace:"),
+                };
+                matches.then(|| k.clone())
+            })
+            .collect();
+        for key in doomed {
+            cache.pop(&key);
+        }
     }
 
     /// Clears cached probe results for a disabled external MCP server within `workspace_id` (or globally if `None`).
     pub async fn disable_server(&self, workspace_id: Option<Uuid>, server_id: &str) {
         let workspace_prefixed = format!("workspace:{server_id}");
         let mut cache = self.cache.lock().await;
-        cache.retain(|k, entry| {
-            if let Some(ws_id) = workspace_id
-                && entry.workspace_id != Some(ws_id)
-            {
-                return true;
-            }
-            k.server_id != server_id && k.server_id != workspace_prefixed
-        });
+        let doomed: Vec<ProbeCacheKey> = cache
+            .iter()
+            .filter_map(|(k, entry)| {
+                if let Some(ws_id) = workspace_id
+                    && entry.workspace_id != Some(ws_id)
+                {
+                    return None;
+                }
+                (k.server_id == server_id || k.server_id == workspace_prefixed).then(|| k.clone())
+            })
+            .collect();
+        for key in doomed {
+            cache.pop(&key);
+        }
     }
 
     /// Explicitly probes an authorized and enabled server under the global 4-way concurrency cap
@@ -202,7 +218,7 @@ impl ExternalMcpRouter {
         execution_root_key: &str,
         states: &mut [McpServerState],
     ) {
-        let cache = self.cache.lock().await;
+        let mut cache = self.cache.lock().await;
         for state in states.iter_mut() {
             if state.status == McpServerStatus::Untrusted
                 || state.status == McpServerStatus::Disabled
@@ -213,12 +229,14 @@ impl ExternalMcpRouter {
                 server_id: state.id.clone(),
                 execution_root_key: execution_root_key.to_string(),
             };
-            let entry = cache.get(&key).or_else(|| {
+            let entry = if cache.contains(&key) {
+                cache.get(&key)
+            } else {
                 cache.get(&ProbeCacheKey {
                     server_id: state.id.clone(),
                     execution_root_key: String::new(),
                 })
-            });
+            };
             if let Some(cached) = entry {
                 state.status = cached.status;
                 if cached.status == McpServerStatus::Connected {
@@ -236,8 +254,8 @@ impl ExternalMcpRouter {
     pub async fn diagnostic_snapshots(&self) -> Vec<DiagnosticExternalMcpSnapshot> {
         let cache = self.cache.lock().await;
         let mut out: Vec<DiagnosticExternalMcpSnapshot> = cache
-            .values()
-            .map(|entry| DiagnosticExternalMcpSnapshot {
+            .iter()
+            .map(|(_, entry)| DiagnosticExternalMcpSnapshot {
                 server_id: entry.server_id.clone(),
                 server_name: entry.server_name.clone(),
                 transport_kind: entry.transport_kind,
@@ -266,8 +284,7 @@ impl ExternalMcpRouter {
         tools: Vec<McpToolSummary>,
     ) {
         let mut cache = self.cache.lock().await;
-        evict_oldest_probe_entry_if_full(&mut cache, &key);
-        cache.insert(
+        cache.put(
             key,
             CachedProbeEntry {
                 workspace_id,
@@ -277,7 +294,6 @@ impl ExternalMcpRouter {
                 status: McpServerStatus::Connected,
                 tools,
                 last_diagnostic: None,
-                updated_at: Instant::now(),
             },
         );
     }
@@ -292,8 +308,7 @@ impl ExternalMcpRouter {
         diagnostic: McpFailureDiagnostic,
     ) {
         let mut cache = self.cache.lock().await;
-        evict_oldest_probe_entry_if_full(&mut cache, &key);
-        cache.insert(
+        cache.put(
             key.clone(),
             CachedProbeEntry {
                 workspace_id,
@@ -303,26 +318,8 @@ impl ExternalMcpRouter {
                 status: McpServerStatus::Failed,
                 tools: Vec::new(),
                 last_diagnostic: Some(diagnostic),
-                updated_at: Instant::now(),
             },
         );
-    }
-}
-
-/// Evicts the least-recently updated probe entry when `cache` is at capacity for a new key.
-fn evict_oldest_probe_entry_if_full(
-    cache: &mut HashMap<ProbeCacheKey, CachedProbeEntry>,
-    incoming: &ProbeCacheKey,
-) {
-    if cache.contains_key(incoming) || cache.len() < MAX_MCP_PROBE_CACHE_ENTRIES {
-        return;
-    }
-    if let Some(oldest) = cache
-        .iter()
-        .min_by_key(|(_, entry)| entry.updated_at)
-        .map(|(k, _)| k.clone())
-    {
-        cache.remove(&oldest);
     }
 }
 

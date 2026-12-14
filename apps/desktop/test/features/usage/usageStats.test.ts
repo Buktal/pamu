@@ -444,7 +444,7 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
       "en-US",
       createElement(RuntimeStatusBody, {
         snapshot: status,
-        probingInstanceIds: new Set(),
+        probingInstanceIds: new Set<string>(),
         onReprobe: () => {},
         onOpenMarketplace: () => {},
         nowMs: 1_765_000_000_000,

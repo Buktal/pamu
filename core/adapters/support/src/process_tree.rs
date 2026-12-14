@@ -222,7 +222,7 @@ impl ManagedChild {
         {
             wrapped
                 .wrap(process_wrap::tokio::CreationFlags(
-                    windows::Win32::System::Threading::CREATE_NO_WINDOW,
+                    pamu_provider_api::util::WINDOWS_CREATE_NO_WINDOW,
                 ))
                 .wrap(process_wrap::tokio::JobObject);
         }
@@ -353,9 +353,16 @@ pub fn is_pamu_owned_pid(pid: u32) -> bool {
 
 #[cfg(windows)]
 mod platform {
-    use std::{ffi::c_void, mem::size_of, os::windows::io::AsRawHandle, ptr, sync::Mutex};
+    use std::{
+        any::Any,
+        ffi::c_void,
+        mem::size_of,
+        os::windows::io::{AsHandle, AsRawHandle},
+        ptr,
+        sync::Mutex,
+    };
 
-    use process_wrap::tokio::ChildWrapper;
+    use process_wrap::tokio::{ChildWrapper, JobObjectChild, JobObjectHandle};
     use windows_sys::Win32::{
         Foundation::{
             CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED, GetLastError,
@@ -394,7 +401,8 @@ mod platform {
     }
 
     enum WindowsHandle {
-        Job(OwnedHandle),
+        WrappedJob(JobObjectHandle),
+        OwnedJob(OwnedHandle),
         Process(OwnedHandle),
     }
 
@@ -422,10 +430,30 @@ mod platform {
         }
     }
 
+    // Walks `process-wrap` wrapper layers to clone the active JobObjectHandle without creating a second Job Object.
+    fn find_job_handle(mut child: &dyn ChildWrapper) -> Option<JobObjectHandle> {
+        loop {
+            if let Some(job_child) = (child as &dyn Any).downcast_ref::<JobObjectChild>() {
+                return Some(job_child.job_handle().clone());
+            }
+            let next = child.inner();
+            if std::ptr::eq(child, next) {
+                return None;
+            }
+            child = next;
+        }
+    }
+
     impl PlatformOwner {
-        // Binds the newly spawned child to a KILL_ON_JOB_CLOSE Job Object, falling back to a duplicated process handle.
+        // Reuses the `process-wrap` JobObjectHandle directly, falling back to a duplicated process handle.
         pub(super) fn attach(child: &dyn ChildWrapper) -> Self {
             let pid = child.id();
+            if let Some(job) = find_job_handle(child) {
+                return Self {
+                    pid,
+                    handle: Mutex::new(Some(WindowsHandle::WrappedJob(job))),
+                };
+            }
             let Some(raw_handle) = child.process_handle().map(|handle| handle.as_raw_handle())
             else {
                 return Self {
@@ -433,12 +461,6 @@ mod platform {
                     handle: Mutex::new(None),
                 };
             };
-            if let Some(job) = create_and_assign_job(raw_handle as HANDLE) {
-                return Self {
-                    pid,
-                    handle: Mutex::new(Some(WindowsHandle::Job(job))),
-                };
-            }
             let fallback =
                 duplicate_process_handle(raw_handle as HANDLE).map(WindowsHandle::Process);
             Self {
@@ -461,7 +483,7 @@ mod platform {
             if let Some(job) = create_and_assign_job(owned_process.0) {
                 return Self {
                     pid: Some(pid),
-                    handle: Mutex::new(Some(WindowsHandle::Job(job))),
+                    handle: Mutex::new(Some(WindowsHandle::OwnedJob(job))),
                 };
             }
             Self {
@@ -476,8 +498,10 @@ mod platform {
                 return true;
             }
             let guard = self.handle.lock().expect("platform handle lock poisoned");
-            let Some(WindowsHandle::Job(job)) = guard.as_ref() else {
-                return false;
+            let job_raw: HANDLE = match guard.as_ref() {
+                Some(WindowsHandle::WrappedJob(job)) => job.as_handle().as_raw_handle() as HANDLE,
+                Some(WindowsHandle::OwnedJob(job)) => job.0,
+                Some(WindowsHandle::Process(_)) | None => return false,
             };
             // SAFETY: Queries job membership using a read-only process handle closed before returning.
             unsafe {
@@ -486,7 +510,7 @@ mod platform {
                     return false;
                 }
                 let mut in_job: i32 = 0;
-                let ok = IsProcessInJob(proc_handle, job.0, &raw mut in_job) != 0;
+                let ok = IsProcessInJob(proc_handle, job_raw, &raw mut in_job) != 0;
                 CloseHandle(proc_handle);
                 ok && in_job != 0
             }
@@ -501,8 +525,9 @@ mod platform {
         pub(super) fn terminate_tree(&self) -> bool {
             let guard = self.handle.lock().expect("platform handle lock poisoned");
             match guard.as_ref() {
+                Some(WindowsHandle::WrappedJob(job)) => job.terminate(1).is_ok(),
                 // SAFETY: `job.0` is an active Job Object handle protected by `self.handle`.
-                Some(WindowsHandle::Job(job)) => unsafe { TerminateJobObject(job.0, 1) != 0 },
+                Some(WindowsHandle::OwnedJob(job)) => unsafe { TerminateJobObject(job.0, 1) != 0 },
                 // SAFETY: `proc_handle.0` is a duplicated handle to the exact child spawned by Pamu.
                 Some(WindowsHandle::Process(proc_handle)) => unsafe {
                     TerminateProcess(proc_handle.0, 1) != 0

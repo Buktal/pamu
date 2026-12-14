@@ -125,7 +125,7 @@ pub(super) struct State {
     pub in_flight_handoffs: HashMap<Uuid, (Uuid, PendingHandoff)>,
     pub catalog_cache: ProviderCatalogCache,
     pub extensions_discovery_cache:
-        HashMap<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>,
+        lru::LruCache<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>,
     pub thread_seqs: HashMap<Uuid, i64>,
     pub subscriptions: HashMap<Uuid, broadcast::Sender<ThreadEvent>>,
     pub deleting_threads: HashSet<Uuid>,

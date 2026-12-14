@@ -276,7 +276,12 @@ impl AgentRuntime {
                 pending_handoffs: HashMap::new(),
                 in_flight_handoffs: HashMap::new(),
                 catalog_cache: ProviderCatalogCache::new(options.catalog),
-                extensions_discovery_cache: HashMap::new(),
+                extensions_discovery_cache: lru::LruCache::new(
+                    std::num::NonZeroUsize::new(
+                        commands::extensions::MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES,
+                    )
+                    .expect("extensions discovery cache cap must be non-zero"),
+                ),
                 thread_seqs: HashMap::new(),
                 subscriptions: HashMap::new(),
                 deleting_threads: HashSet::new(),

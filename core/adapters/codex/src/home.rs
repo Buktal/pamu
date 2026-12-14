@@ -226,7 +226,7 @@ pub(crate) fn prepare_codex_home(settings: &ProviderSettings) -> ResolvedCodexHo
 
 /// Formats `marketplaces.openai-bundled.source` as a valid TOML-quoted `-c` key-value override.
 pub(crate) fn format_bundled_marketplace_override(path: &Path) -> Option<String> {
-    let quoted = serde_json::to_string(path.to_string_lossy().as_ref()).ok()?;
+    let quoted = format_toml_string(path.to_string_lossy().as_ref());
     Some(format!("marketplaces.openai-bundled.source={quoted}"))
 }
 
@@ -246,8 +246,7 @@ pub(crate) fn build_codex_trust_launch(
     let mut launch = CodexTrustLaunch::default();
     if !policy.workspace_extensions_trusted {
         let normalized = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-        let quoted_path =
-            serde_json::to_string(&normalized.to_string_lossy().into_owned()).unwrap_or_default();
+        let quoted_path = format_toml_key(&normalized.to_string_lossy());
         launch.args.push("-c".into());
         launch
             .args
@@ -328,20 +327,20 @@ fn append_codex_mcp_server_args(
             cwd,
             env,
         } => {
-            let quoted_cmd = serde_json::to_string(command).unwrap_or_default();
+            let quoted_cmd = format_toml_string(command);
             launch.args.push("-c".into());
             launch
                 .args
                 .push(format!("mcp_servers.{key}.command={quoted_cmd}"));
             if !args.is_empty() {
-                let encoded = serde_json::to_string(args).unwrap_or_else(|_| "[]".into());
+                let encoded = format_toml_string_array(args);
                 launch.args.push("-c".into());
                 launch
                     .args
                     .push(format!("mcp_servers.{key}.args={encoded}"));
             }
             if let Some(dir) = cwd.as_deref().filter(|s| !s.trim().is_empty()) {
-                let quoted_cwd = serde_json::to_string(dir).unwrap_or_default();
+                let quoted_cwd = format_toml_string(dir);
                 launch.args.push("-c".into());
                 launch
                     .args
@@ -369,7 +368,7 @@ fn append_codex_mcp_server_args(
                     forwarded_env_vars.push(env_name.clone());
                 } else {
                     let ek = format_toml_key(env_name);
-                    let quoted_val = serde_json::to_string(env_val).unwrap_or_default();
+                    let quoted_val = format_toml_string(env_val);
                     launch.args.push("-c".into());
                     launch
                         .args
@@ -377,8 +376,7 @@ fn append_codex_mcp_server_args(
                 }
             }
             if !forwarded_env_vars.is_empty() {
-                let encoded =
-                    serde_json::to_string(&forwarded_env_vars).unwrap_or_else(|_| "[]".into());
+                let encoded = format_toml_string_array(&forwarded_env_vars);
                 launch.args.push("-c".into());
                 launch
                     .args
@@ -395,7 +393,7 @@ fn append_codex_mcp_server_args(
             headers,
             bearer_token,
         } => {
-            let quoted_url = serde_json::to_string(url).unwrap_or_default();
+            let quoted_url = format_toml_string(url);
             launch.args.push("-c".into());
             launch
                 .args
@@ -403,7 +401,7 @@ fn append_codex_mcp_server_args(
             if let Some(token) = bearer_token.as_deref().filter(|t| !t.is_empty()) {
                 let env_var = format!("PAMU_MCP_BEARER_{idx}");
                 launch.env.push((env_var.clone(), token.to_string()));
-                let quoted_var = serde_json::to_string(&env_var).unwrap_or_default();
+                let quoted_var = format_toml_string(&env_var);
                 launch.args.push("-c".into());
                 launch.args.push(format!(
                     "mcp_servers.{key}.bearer_token_env_var={quoted_var}"
@@ -413,7 +411,7 @@ fn append_codex_mcp_server_args(
                 let header_key = format_toml_key(header_name);
                 let env_var = format!("PAMU_MCP_HEADER_{idx}_{h_idx}");
                 launch.env.push((env_var.clone(), header_val.clone()));
-                let quoted_var = serde_json::to_string(&env_var).unwrap_or_default();
+                let quoted_var = format_toml_string(&env_var);
                 launch.args.push("-c".into());
                 launch.args.push(format!(
                     "mcp_servers.{key}.env_http_headers.{header_key}={quoted_var}"
@@ -423,17 +421,29 @@ fn append_codex_mcp_server_args(
     }
 }
 
-/// Formats one TOML dotted-path key segment, quoting when it contains non-bare characters.
+/// Formats a TOML string literal value using the `toml` crate.
+fn format_toml_string(raw: &str) -> String {
+    toml::Value::String(raw.to_string()).to_string()
+}
+
+/// Formats a TOML string array literal using the `toml` crate.
+fn format_toml_string_array(items: &[String]) -> String {
+    toml::Value::Array(items.iter().cloned().map(toml::Value::String).collect()).to_string()
+}
+
+/// Formats one TOML dotted-path key segment using the `toml` crate's canonical key serializer.
 fn format_toml_key(raw: &str) -> String {
-    let is_bare = !raw.is_empty()
-        && raw
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    if is_bare {
-        raw.to_string()
-    } else {
-        serde_json::to_string(raw).unwrap_or_else(|_| format!("\"{raw}\""))
-    }
+    let mut table = toml::Table::new();
+    table.insert(raw.to_string(), toml::Value::Boolean(true));
+    toml::to_string(&table)
+        .ok()
+        .and_then(|rendered| {
+            rendered
+                .trim_end()
+                .strip_suffix("= true")
+                .map(|prefix| prefix.trim_end().to_string())
+        })
+        .unwrap_or_else(|| format_toml_string(raw))
 }
 
 /// Applies custom instance environment variables and resolved `CODEX_HOME` onto `command`.

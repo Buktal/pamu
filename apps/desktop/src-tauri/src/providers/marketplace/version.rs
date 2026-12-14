@@ -3,14 +3,14 @@
 //! and 10-minute session caching for the Agent Marketplace.
 
 use std::{
-    cmp::Ordering,
-    collections::HashMap,
+    num::NonZeroUsize,
     path::Path,
     process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
+use lru::LruCache;
 use pamu_adapter_support::process;
 use pamu_agent_runtime::{
     current_epoch_ms,
@@ -20,64 +20,16 @@ use pamu_agent_runtime::{
         MarketplaceVersionState,
     },
 };
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use tokio::{sync::Semaphore, time::timeout};
 
-/// Parsed conservative 3-part `u64` semantic version with optional prerelease identifiers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Semver {
-    pub major: u64,
-    pub minor: u64,
-    pub patch: u64,
-    pub prerelease: Vec<PrereleaseIdent>,
-}
-
-/// One dot-separated prerelease identifier compared per SemVer 2.0.0 rules.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PrereleaseIdent {
-    Numeric(u64),
-    Alpha(String),
-}
-
-impl Ord for PrereleaseIdent {
-    fn cmp(&self, other: &Self) -> Ordering {
-        match (self, other) {
-            (Self::Numeric(a), Self::Numeric(b)) => a.cmp(b),
-            (Self::Numeric(_), Self::Alpha(_)) => Ordering::Less,
-            (Self::Alpha(_), Self::Numeric(_)) => Ordering::Greater,
-            (Self::Alpha(a), Self::Alpha(b)) => a.cmp(b),
-        }
-    }
-}
-
-impl PartialOrd for PrereleaseIdent {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for Semver {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.major
-            .cmp(&other.major)
-            .then_with(|| self.minor.cmp(&other.minor))
-            .then_with(|| self.patch.cmp(&other.patch))
-            .then_with(
-                || match (self.prerelease.is_empty(), other.prerelease.is_empty()) {
-                    (true, true) => Ordering::Equal,
-                    (true, false) => Ordering::Greater,
-                    (false, true) => Ordering::Less,
-                    (false, false) => self.prerelease.cmp(&other.prerelease),
-                },
-            )
-    }
-}
-
-impl PartialOrd for Semver {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
+/// Path-safe encoding set leaving npm package characters intact while encoding `/`.
+const NPM_PACKAGE_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'@')
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.');
 
 /// Local `--version` probe result honestly distinguishing semver, unknown-version, and broken binaries.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,54 +40,24 @@ pub enum LocalVersionProbe {
     InstalledButBroken(String),
 }
 
-/// Parses a conservative comparable semver token; rejects dev/git-describe/dirty suffixes
-/// so Pamu never falsely flags a local development build as outdated.
-pub fn parse_comparable_semver(raw: &str) -> Option<Semver> {
+/// Parses a conservative comparable semver token (`semver::Version`); rejects dev/git-describe/dirty
+/// suffixes so Pamu never falsely flags a local development build as outdated.
+pub fn parse_comparable_semver(raw: &str) -> Option<semver::Version> {
     let trimmed = raw.trim().trim_start_matches(['v', 'V']);
     let without_build = trimmed.split('+').next().unwrap_or(trimmed);
     if without_build.is_empty() {
         return None;
     }
-    let (core, pre_opt) = match without_build.split_once('-') {
-        Some((core, pre)) => (core, Some(pre)),
-        None => (without_build, None),
-    };
-
-    let mut nums = core.split('.');
-    let major = nums.next()?.parse::<u64>().ok()?;
-    let minor = nums.next()?.parse::<u64>().ok()?;
-    let patch = nums.next()?.parse::<u64>().ok()?;
-    if nums.next().is_some() {
-        return None;
-    }
-
-    let mut prerelease = Vec::new();
-    if let Some(pre) = pre_opt {
-        if pre.is_empty() || is_non_comparable_dev_suffix(pre) {
-            return None;
-        }
-        for segment in pre.split('.') {
-            if segment.is_empty()
-                || !segment
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-            {
+    let normalized = match without_build.split_once('-') {
+        Some((core, pre)) => {
+            if pre.is_empty() || is_non_comparable_dev_suffix(pre) {
                 return None;
             }
-            if let Ok(n) = segment.parse::<u64>() {
-                prerelease.push(PrereleaseIdent::Numeric(n));
-            } else {
-                prerelease.push(PrereleaseIdent::Alpha(segment.to_ascii_lowercase()));
-            }
+            format!("{core}-{}", pre.to_ascii_lowercase())
         }
-    }
-
-    Some(Semver {
-        major,
-        minor,
-        patch,
-        prerelease,
-    })
+        None => without_build.to_string(),
+    };
+    semver::Version::parse(&normalized).ok()
 }
 
 /// Returns `true` when a prerelease suffix represents a local dev, nightly, dirty, or git-describe build.
@@ -285,7 +207,7 @@ pub async fn fetch_builtin_latest_version(
     driver: BuiltinDriver,
 ) -> Option<String> {
     let pkg = driver.npm_package()?;
-    let encoded = pkg.replace('/', "%2f");
+    let encoded = utf8_percent_encode(pkg, NPM_PACKAGE_ENCODE_SET);
     let url = format!("https://registry.npmjs.org/{encoded}/latest");
     let body = timeout(
         Duration::from_millis(MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS),
@@ -326,12 +248,12 @@ pub struct CachedAgentProbe {
     pub latest_version: Option<String>,
 }
 
-/// Thread-safe 10-minute session cache plus 6-permit global probe concurrency semaphore.
+/// Thread-safe 10-minute LRU session cache plus 6-permit global probe concurrency semaphore.
 #[derive(Clone)]
 pub struct MarketplaceProbeCoordinator {
     ttl_ms: u64,
     semaphore: Arc<Semaphore>,
-    cache: Arc<Mutex<HashMap<String, CachedAgentProbe>>>,
+    cache: Arc<Mutex<LruCache<String, CachedAgentProbe>>>,
 }
 
 impl Default for MarketplaceProbeCoordinator {
@@ -343,10 +265,12 @@ impl Default for MarketplaceProbeCoordinator {
 impl MarketplaceProbeCoordinator {
     /// Creates a probe coordinator with explicit TTL and concurrency ceiling (injectable for tests).
     pub fn new(ttl_ms: u64, max_concurrency: usize) -> Self {
+        let cap = NonZeroUsize::new(MAX_MARKETPLACE_PROBE_CACHE_ENTRIES)
+            .expect("marketplace probe cache capacity must be non-zero");
         Self {
             ttl_ms,
             semaphore: Arc::new(Semaphore::new(max_concurrency.max(1))),
-            cache: Arc::new(Mutex::new(HashMap::new())),
+            cache: Arc::new(Mutex::new(LruCache::new(cap))),
         }
     }
 
@@ -361,29 +285,21 @@ impl MarketplaceProbeCoordinator {
         if force_refresh {
             return None;
         }
-        let guard = self.cache.lock().expect("lock poisoned");
-        guard
-            .get(agent_id)
-            .filter(|entry| {
-                entry.binary_path.as_deref() == binary_path
-                    && now_ms.saturating_sub(entry.probed_at_ms) < self.ttl_ms
-            })
-            .cloned()
+        let mut guard = self.cache.lock().expect("lock poisoned");
+        let is_fresh = guard.peek(agent_id).is_some_and(|entry| {
+            entry.binary_path.as_deref() == binary_path
+                && now_ms.saturating_sub(entry.probed_at_ms) < self.ttl_ms
+        });
+        if !is_fresh {
+            return None;
+        }
+        guard.get(agent_id).cloned()
     }
 
-    /// Stores a freshly computed probe outcome into the bounded session cache.
+    /// Stores a freshly computed probe outcome into the bounded LRU session cache.
     pub fn insert(&self, agent_id: String, probe: CachedAgentProbe) {
         let mut guard = self.cache.lock().expect("lock poisoned");
-        if !guard.contains_key(&agent_id)
-            && guard.len() >= MAX_MARKETPLACE_PROBE_CACHE_ENTRIES
-            && let Some(oldest_key) = guard
-                .iter()
-                .min_by_key(|(_, entry)| entry.probed_at_ms)
-                .map(|(k, _)| k.clone())
-        {
-            guard.remove(&oldest_key);
-        }
-        guard.insert(agent_id, probe);
+        guard.put(agent_id, probe);
     }
 
     /// Invalidates one agent's cached probe (or all entries when `agent_id` is `None`).
@@ -391,7 +307,7 @@ impl MarketplaceProbeCoordinator {
         let mut guard = self.cache.lock().expect("lock poisoned");
         match agent_id {
             Some(id) => {
-                guard.remove(id);
+                guard.pop(id);
             }
             None => guard.clear(),
         }

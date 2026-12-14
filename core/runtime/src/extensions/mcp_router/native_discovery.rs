@@ -12,6 +12,7 @@ use std::{
 use pamu_provider_api::{
     ExternalMcpServerConfig, ExternalMcpTransportConfig, ExternalMcpTransportKind,
 };
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::extensions::{
@@ -350,6 +351,21 @@ fn scan_json_mcp_map(
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct CodexNativeMcpConfig {
+    #[serde(default)]
+    mcp_servers: BTreeMap<String, CodexNativeMcpEntry>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct CodexNativeMcpEntry {
+    command: Option<String>,
+    #[serde(default)]
+    args: Vec<String>,
+    cwd: Option<String>,
+    url: Option<String>,
+}
+
 /// Lightweight read-only parser for `[mcp_servers.<name>]` sections in `~/.codex/config.toml`.
 fn scan_codex_toml_mcps(path: &Path, source_label: &str, out: &mut Vec<ProviderNativeMcpEntry>) {
     let Ok(meta) = fs::metadata(path) else {
@@ -361,34 +377,42 @@ fn scan_codex_toml_mcps(path: &Path, source_label: &str, out: &mut Vec<ProviderN
     let Ok(raw) = fs::read_to_string(path) else {
         return;
     };
-    let mut current_name: Option<String> = None;
-    let mut command: Option<String> = None;
-    let mut args: Vec<String> = Vec::new();
-    let mut cwd: Option<String> = None;
-    let mut url: Option<String> = None;
+    let Ok(parsed) = toml::from_str::<CodexNativeMcpConfig>(&raw) else {
+        return;
+    };
 
-    let flush = |name: Option<String>,
-                 cmd: Option<String>,
-                 cmd_args: Vec<String>,
-                 cmd_cwd: Option<String>,
-                 u: Option<String>,
-                 out: &mut Vec<ProviderNativeMcpEntry>| {
-        let Some(name) = name else {
-            return;
-        };
+    for (raw_name, server) in parsed.mcp_servers {
+        let name = raw_name.trim().to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let cmd = server
+            .command
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        let cwd = server
+            .cwd
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        let url = server
+            .url
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+
         let (kind, payload) = if let Some(cmd_str) = cmd {
             (
                 ExternalMcpTransportKind::Stdio,
-                serde_json::json!({ "kind": "stdio", "command": cmd_str, "args": cmd_args, "cwd": cmd_cwd }),
+                serde_json::json!({ "kind": "stdio", "command": cmd_str, "args": server.args, "cwd": cwd }),
             )
-        } else if let Some(u_str) = u {
+        } else if let Some(u_str) = url {
             (
                 ExternalMcpTransportKind::StreamableHttp,
                 serde_json::json!({ "kind": "streamable_http", "url": redact_declaration_url(&u_str) }),
             )
         } else {
-            return;
+            continue;
         };
+
         out.push(ProviderNativeMcpEntry {
             provider: "codex".into(),
             name,
@@ -397,54 +421,5 @@ fn scan_codex_toml_mcps(path: &Path, source_label: &str, out: &mut Vec<ProviderN
             transport_kind: kind,
             fingerprint: compute_declaration_digest(payload.to_string().as_bytes()),
         });
-    };
-
-    for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            flush(
-                current_name.take(),
-                command.take(),
-                std::mem::take(&mut args),
-                cwd.take(),
-                url.take(),
-                out,
-            );
-            let header = &trimmed[1..trimmed.len() - 1].trim();
-            if let Some(rest) = header.strip_prefix("mcp_servers.") {
-                let server_name = rest
-                    .split('.')
-                    .next()
-                    .unwrap_or("")
-                    .trim_matches('"')
-                    .trim();
-                if !server_name.is_empty() && !rest.contains('.') {
-                    current_name = Some(server_name.to_string());
-                }
-            }
-            continue;
-        }
-        if current_name.is_some()
-            && let Some((k, v)) = trimmed.split_once('=')
-        {
-            let key = k.trim();
-            let raw_val = v.trim();
-            if key == "args" && raw_val.starts_with('[') && raw_val.ends_with(']') {
-                args = serde_json::from_str::<Vec<String>>(raw_val).unwrap_or_default();
-                continue;
-            }
-            let val = raw_val.trim_matches('"').trim_matches('\'');
-            if key == "command" && !val.is_empty() {
-                command = Some(val.to_string());
-            } else if key == "cwd" && !val.is_empty() {
-                cwd = Some(val.to_string());
-            } else if key == "url" && !val.is_empty() {
-                url = Some(val.to_string());
-            }
-        }
     }
-    flush(current_name, command, args, cwd, url, out);
 }

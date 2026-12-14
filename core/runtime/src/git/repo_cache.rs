@@ -2,9 +2,12 @@
 //! repo-relative path boundary validation, Git operation/HEAD inspection, and UTF-8 safe prefix decoding.
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::HashSet,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
 };
+
+use lru::LruCache;
 
 use pamu_provider_api::util::is_within_canonical_root;
 
@@ -23,49 +26,36 @@ use super::{
 pub(super) const MAX_CACHED_REPOSITORIES: usize = 64;
 
 /// Bounded LRU cache of resolved repository geometries keyed by canonical workspace path.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct RepoResolutionCache {
-    pub(super) entries: HashMap<PathBuf, ResolvedRepository>,
-    lru: VecDeque<PathBuf>,
+    pub(super) entries: LruCache<PathBuf, ResolvedRepository>,
+}
+
+impl Default for RepoResolutionCache {
+    /// Initializes an empty LRU cache capped at `MAX_CACHED_REPOSITORIES`.
+    fn default() -> Self {
+        let cap = NonZeroUsize::new(MAX_CACHED_REPOSITORIES)
+            .expect("repo cache capacity must be non-zero");
+        Self {
+            entries: LruCache::new(cap),
+        }
+    }
 }
 
 impl RepoResolutionCache {
     /// Looks up a cached repository entry and refreshes its LRU recency when present.
     pub(super) fn get(&mut self, canonical_ws: &Path) -> Option<ResolvedRepository> {
-        let resolved = self.entries.get(canonical_ws)?.clone();
-        self.touch_lru(canonical_ws);
-        Some(resolved)
+        self.entries.get(canonical_ws).cloned()
     }
 
     /// Inserts or replaces a resolved repository entry while enforcing `MAX_CACHED_REPOSITORIES`.
     pub(super) fn insert(&mut self, canonical_ws: PathBuf, resolved: ResolvedRepository) {
-        self.touch_lru(&canonical_ws);
-        self.entries.insert(canonical_ws, resolved);
-        while self.lru.len() > MAX_CACHED_REPOSITORIES {
-            if let Some(evicted) = self.lru.pop_front() {
-                self.entries.remove(&evicted);
-            }
-        }
+        self.entries.put(canonical_ws, resolved);
     }
 
     /// Evicts one stale workspace entry from the cache.
     pub(super) fn remove(&mut self, canonical_ws: &Path) {
-        self.entries.remove(canonical_ws);
-        if let Some(pos) = self
-            .lru
-            .iter()
-            .position(|existing| existing == canonical_ws)
-        {
-            self.lru.remove(pos);
-        }
-    }
-
-    /// Moves `key` to the most-recently-used tail of the eviction queue.
-    fn touch_lru(&mut self, key: &Path) {
-        if let Some(pos) = self.lru.iter().position(|existing| existing == key) {
-            self.lru.remove(pos);
-        }
-        self.lru.push_back(key.to_path_buf());
+        self.entries.pop(canonical_ws);
     }
 }
 

@@ -9,6 +9,7 @@
 import { readFile } from "node:fs/promises";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { TurnAttachmentMeta, TurnInput } from "@pamu/contracts";
+import { PDFDocument } from "pdf-lib";
 
 export const CLAUDE_MAX_INLINE_BYTES = 28 * 1024 * 1024;
 export const CLAUDE_MAX_SESSION_PDF_BYTES = 28 * 1024 * 1024;
@@ -40,24 +41,18 @@ function isClaudeInlineImageMime(mime: string): mime is ClaudeInlineImageMime {
   );
 }
 
-// Estimates the page count of a raw PDF buffer using `/Type /Page` and `/Count N` markers.
-export function estimatePdfPageCount(bytes: Buffer): number {
-  const latin1 = bytes.toString("latin1");
-  const pageMatches = latin1.match(/\/Type\s*\/Page\b(?!s)/g);
-  const explicitPages = pageMatches ? pageMatches.length : 0;
-
-  let maxCatalogCount = 0;
-  const countRegex = /\/Count\s+(\d+)/g;
-  for (const match of latin1.matchAll(countRegex)) {
-    const parsed = Number.parseInt(match[1] ?? "0", 10);
-    if (Number.isFinite(parsed) && parsed > maxCatalogCount) {
-      maxCatalogCount = parsed;
-    }
+// Counts PDF pages accurately (including PDF 1.5+ compressed object streams) via `pdf-lib`.
+export async function countPdfPages(bytes: Buffer): Promise<number> {
+  if (bytes.length === 0) return 0;
+  try {
+    const document = await PDFDocument.load(bytes, {
+      ignoreEncryption: true,
+      updateMetadata: false,
+    });
+    return document.getPageCount();
+  } catch {
+    return 0;
   }
-
-  const best = Math.max(explicitPages, maxCatalogCount);
-  if (best > 0) return best;
-  return latin1.startsWith("%PDF-") ? 1 : 0;
 }
 
 // Appends claimed attachment file paths cleanly after `prompt` without altering leading `/command` tokens.
@@ -129,7 +124,7 @@ export async function buildClaudeUserContent(
       if (attachment.sizeBytes <= remainingPdfBytes) {
         try {
           const bytes = await readFile(claimedPath);
-          const pages = estimatePdfPageCount(bytes);
+          const pages = await countPdfPages(bytes);
           const remainingPages =
             CLAUDE_MAX_SESSION_PDF_PAGES - pdfBudget.usedPages;
           if (

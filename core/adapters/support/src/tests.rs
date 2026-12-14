@@ -162,13 +162,21 @@ mod process {
         // On Windows, bare names that already carry `.cmd`/`.exe` must not get double extensions appended.
         #[cfg(windows)]
         {
-            let fake_dir = PathBuf::from(r"C:\FakeTools");
-            let expected = fake_dir.join("demo-editor.cmd");
+            let temp = tempfile::tempdir().unwrap();
+            let expected = temp.path().join("demo-editor.cmd");
+            std::fs::write(&expected, "@echo off\r\n").unwrap();
+            let fallback_dir = temp.path().to_path_buf();
             let resolved = resolve_executable_with_fallbacks(
                 "demo-editor.cmd",
                 None,
-                std::slice::from_ref(&fake_dir),
-                |candidate| (candidate == expected).then(|| candidate.to_path_buf()),
+                std::slice::from_ref(&fallback_dir),
+                |candidate| {
+                    dunce::canonicalize(candidate)
+                        .ok()
+                        .zip(dunce::canonicalize(&expected).ok())
+                        .is_some_and(|(a, b)| a == b)
+                        .then(|| candidate.to_path_buf())
+                },
             )
             .unwrap();
             assert_eq!(resolved, expected);

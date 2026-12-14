@@ -75,8 +75,28 @@ fn rejects_sibling_prefix_escape() {
 fn finds_existing_direct_executable_and_rejects_missing_paths() {
     let dir = std::env::temp_dir().join(format!("pamu-find-exe-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
-    let fake_bin = dir.join("pamu-test-bin");
-    fs::write(&fake_bin, b"#!/bin/sh\n").unwrap();
+    let bin_name = if cfg!(windows) {
+        "pamu-test-bin.cmd"
+    } else {
+        "pamu-test-bin"
+    };
+    let fake_bin = dir.join(bin_name);
+    fs::write(
+        &fake_bin,
+        if cfg!(windows) {
+            b"@echo off\r\n".as_slice()
+        } else {
+            b"#!/bin/sh\n".as_slice()
+        },
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&fake_bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake_bin, perms).unwrap();
+    }
 
     assert_eq!(
         find_executable_in_path(&fake_bin.to_string_lossy()),

@@ -4,6 +4,7 @@
 use std::{collections::HashSet, fmt, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use super::{
@@ -408,121 +409,105 @@ fn validate_driver_config(config: &ProviderDriverConfig) -> Result<(), String> {
     }
 }
 
-/// Incremental FNV-1a 64-bit hasher used to produce deterministic non-secret config fingerprints.
-struct Fnv1a(u64);
+// Feeds a byte slice into a SHA-256 hasher with a delimiter byte to prevent boundary collisions.
+fn feed_hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update(bytes);
+    hasher.update([0xff]);
+}
 
-impl Fnv1a {
-    /// Initializes the FNV-1a 64-bit offset basis.
-    fn new() -> Self {
-        Self(0xcbf29ce484222325)
-    }
-
-    /// Feeds one byte slice terminated by a delimiter byte to prevent boundary ambiguity.
-    fn feed(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 ^= u64::from(byte);
-            self.0 = self.0.wrapping_mul(0x100000001b3);
+// Feeds an optional string with a presence tag byte into a SHA-256 hasher.
+fn feed_hash_opt(hasher: &mut Sha256, opt: Option<&str>) {
+    match opt {
+        Some(value) => {
+            feed_hash_bytes(hasher, &[1]);
+            feed_hash_bytes(hasher, value.as_bytes());
         }
-        self.0 ^= 0xff;
-        self.0 = self.0.wrapping_mul(0x100000001b3);
-    }
-
-    /// Feeds an optional string with a presence tag byte.
-    fn feed_opt(&mut self, opt: Option<&str>) {
-        match opt {
-            Some(value) => {
-                self.feed(&[1]);
-                self.feed(value.as_bytes());
-            }
-            None => self.feed(&[0]),
-        }
-    }
-
-    /// Feeds a length-prefixed list of strings.
-    fn feed_vec(&mut self, items: &[String]) {
-        self.feed(&(items.len() as u64).to_le_bytes());
-        for item in items {
-            self.feed(item.as_bytes());
-        }
-    }
-
-    /// Finalizes the 64-bit hash as a 16-character lowercase hex string.
-    fn finish(self) -> String {
-        format!("{:016x}", self.0)
+        None => feed_hash_bytes(hasher, &[0]),
     }
 }
 
-/// Computes a deterministic non-secret FNV-1a hex fingerprint for an instance's persisted config + env descriptors.
+// Feeds a length-prefixed slice of strings into a SHA-256 hasher.
+fn feed_hash_vec(hasher: &mut Sha256, items: &[String]) {
+    feed_hash_bytes(hasher, &(items.len() as u64).to_le_bytes());
+    for item in items {
+        feed_hash_bytes(hasher, item.as_bytes());
+    }
+}
+
+/// Computes a deterministic non-secret SHA-256 hex fingerprint for an instance's persisted config + env descriptors.
 /// Used by Rust and TS catalog caches so config edits immediately invalidate stale cache entries.
 pub fn compute_config_fingerprint(
     driver: ProviderDriverKind,
     config: &ProviderDriverConfig,
     environment: &[ProviderEnvVarEntry],
 ) -> String {
-    let mut hasher = Fnv1a::new();
-    hasher.feed(driver.as_str().as_bytes());
+    let mut hasher = Sha256::new();
+    feed_hash_bytes(&mut hasher, driver.as_str().as_bytes());
     match config {
         ProviderDriverConfig::Claude(cfg) => {
-            hasher.feed(b"claude");
-            hasher.feed_opt(cfg.binary_path.as_deref());
-            hasher.feed_opt(cfg.home_path.as_deref());
-            hasher.feed_vec(&cfg.custom_models);
+            feed_hash_bytes(&mut hasher, b"claude");
+            feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
+            feed_hash_opt(&mut hasher, cfg.home_path.as_deref());
+            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderDriverConfig::Codex(cfg) => {
-            hasher.feed(b"codex");
-            hasher.feed_opt(cfg.binary_path.as_deref());
-            hasher.feed_opt(cfg.home_path.as_deref());
-            hasher.feed_opt(cfg.shadow_home_path.as_deref());
-            hasher.feed_vec(&cfg.custom_models);
+            feed_hash_bytes(&mut hasher, b"codex");
+            feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
+            feed_hash_opt(&mut hasher, cfg.home_path.as_deref());
+            feed_hash_opt(&mut hasher, cfg.shadow_home_path.as_deref());
+            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderDriverConfig::Antigravity(cfg) => {
-            hasher.feed(b"antigravity");
-            hasher.feed_opt(cfg.binary_path.as_deref());
-            hasher.feed(format!("{:?}", cfg.auth_method).as_bytes());
-            hasher.feed_opt(cfg.api_key_secret_ref.as_deref());
-            hasher.feed_opt(cfg.gcp_project.as_deref());
-            hasher.feed_opt(cfg.gcp_location.as_deref());
-            hasher.feed_vec(&cfg.custom_models);
+            feed_hash_bytes(&mut hasher, b"antigravity");
+            feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
+            feed_hash_bytes(&mut hasher, format!("{:?}", cfg.auth_method).as_bytes());
+            feed_hash_opt(&mut hasher, cfg.api_key_secret_ref.as_deref());
+            feed_hash_opt(&mut hasher, cfg.gcp_project.as_deref());
+            feed_hash_opt(&mut hasher, cfg.gcp_location.as_deref());
+            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderDriverConfig::OpenCode(cfg) => {
-            hasher.feed(b"opencode");
-            hasher.feed_opt(cfg.binary_path.as_deref());
-            hasher.feed_opt(cfg.server_url.as_deref());
-            hasher.feed_opt(cfg.server_password_secret_ref.as_deref());
-            hasher.feed_vec(&cfg.custom_models);
+            feed_hash_bytes(&mut hasher, b"opencode");
+            feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
+            feed_hash_opt(&mut hasher, cfg.server_url.as_deref());
+            feed_hash_opt(&mut hasher, cfg.server_password_secret_ref.as_deref());
+            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderDriverConfig::Pi(cfg) => {
-            hasher.feed(b"pi");
-            hasher.feed_opt(cfg.binary_path.as_deref());
-            hasher.feed_opt(cfg.launch_args.as_deref());
-            hasher.feed_vec(&cfg.custom_models);
+            feed_hash_bytes(&mut hasher, b"pi");
+            feed_hash_opt(&mut hasher, cfg.binary_path.as_deref());
+            feed_hash_opt(&mut hasher, cfg.launch_args.as_deref());
+            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
         ProviderDriverConfig::Acp(cfg) => {
-            hasher.feed(b"acp");
-            hasher.feed(format!("{:?}", cfg.source).as_bytes());
-            hasher.feed_opt(cfg.agent_id.as_deref());
-            hasher.feed_opt(cfg.command_path.as_deref());
-            hasher.feed_vec(&cfg.command_args);
-            hasher.feed_opt(cfg.auth_method_id.as_deref());
-            hasher.feed_opt(cfg.distribution.map(|d| match d {
-                AcpDistributionKind::Binary => "binary",
-                AcpDistributionKind::Npx => "npx",
-                AcpDistributionKind::Uvx => "uvx",
-            }));
-            hasher.feed_vec(&cfg.custom_models);
+            feed_hash_bytes(&mut hasher, b"acp");
+            feed_hash_bytes(&mut hasher, format!("{:?}", cfg.source).as_bytes());
+            feed_hash_opt(&mut hasher, cfg.agent_id.as_deref());
+            feed_hash_opt(&mut hasher, cfg.command_path.as_deref());
+            feed_hash_vec(&mut hasher, &cfg.command_args);
+            feed_hash_opt(&mut hasher, cfg.auth_method_id.as_deref());
+            feed_hash_opt(
+                &mut hasher,
+                cfg.distribution.map(|d| match d {
+                    AcpDistributionKind::Binary => "binary",
+                    AcpDistributionKind::Npx => "npx",
+                    AcpDistributionKind::Uvx => "uvx",
+                }),
+            );
+            feed_hash_vec(&mut hasher, &cfg.custom_models);
         }
     }
 
     let mut sorted_env: Vec<&ProviderEnvVarEntry> = environment.iter().collect();
     sorted_env.sort_by(|a, b| a.name.cmp(&b.name));
     for entry in sorted_env {
-        hasher.feed(entry.name.as_bytes());
-        hasher.feed(&[u8::from(entry.sensitive)]);
+        feed_hash_bytes(&mut hasher, entry.name.as_bytes());
+        feed_hash_bytes(&mut hasher, &[u8::from(entry.sensitive)]);
         if entry.sensitive {
-            hasher.feed_opt(entry.secret_ref.as_deref());
+            feed_hash_opt(&mut hasher, entry.secret_ref.as_deref());
         } else {
-            hasher.feed_opt(entry.value.as_deref());
+            feed_hash_opt(&mut hasher, entry.value.as_deref());
         }
     }
-    hasher.finish()
+    crate::util::format_hex_lower(&hasher.finalize()[..8])
 }

@@ -467,7 +467,7 @@ impl AgentRuntime {
         RuntimeError,
     > {
         if !force_refresh {
-            let state = self.inner.state.lock().await;
+            let mut state = self.inner.state.lock().await;
             if let Some(cached) = state.extensions_discovery_cache.get(&cache_key) {
                 return Ok(cached.clone());
             }
@@ -498,15 +498,9 @@ impl AgentRuntime {
         })?;
 
         let mut state = self.inner.state.lock().await;
-        if state.extensions_discovery_cache.len() >= MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES
-            && !state.extensions_discovery_cache.contains_key(&cache_key)
-            && let Some(evict_key) = state.extensions_discovery_cache.keys().next().cloned()
-        {
-            state.extensions_discovery_cache.remove(&evict_key);
-        }
         state
             .extensions_discovery_cache
-            .insert(cache_key, computed.clone());
+            .put(cache_key, computed.clone());
         Ok(computed)
     }
 
