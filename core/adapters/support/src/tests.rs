@@ -792,4 +792,54 @@ mod shared_base {
             Some("low".into())
         );
     }
+
+    /// Verifies shared path containment validates safe nested relative paths and blocks traversal/symlinks.
+    #[test]
+    fn enforces_canonical_workspace_containment() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = dir.path().join("ws");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let canonical_root = dunce::canonicalize(&workspace).unwrap();
+
+        assert!(crate::path::is_path_within_canonical_root(
+            &canonical_root,
+            Path::new("nested/file.rs")
+        ));
+        assert!(!crate::path::is_path_within_canonical_root(
+            &canonical_root,
+            Path::new("../outside/escape.rs")
+        ));
+        assert!(!crate::path::is_path_within_canonical_root(
+            &canonical_root,
+            &outside.join("abs.rs")
+        ));
+    }
+
+    /// Verifies `read_version_within` classifies timeouts cleanly and terminates the child tree.
+    #[tokio::test]
+    async fn read_version_within_reaps_timed_out_probe_process() {
+        let cmd = if cfg!(windows) {
+            let mut c = crate::process::command(Path::new("cmd.exe"));
+            c.args(["/C", "ping -n 10 127.0.0.1 >nul & rem"]);
+            c
+        } else {
+            let mut c = crate::process::command(Path::new("sh"));
+            c.args(["-c", "sleep 10"]);
+            c
+        };
+        let err = crate::process::read_version_within(
+            cmd,
+            "SlowTool",
+            std::time::Duration::from_millis(80),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.message.contains("超时"),
+            "unexpected err: {}",
+            err.message
+        );
+    }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { handleBridgeCommand } from "../src/commands";
 import {
-  resolveBridgeMcpServers,
+  parseBridgeMcpServersObject,
   resolveBridgeRestrictedSettingsPath,
   resolveBridgeSettingSources,
 } from "../src/query";
@@ -35,27 +35,25 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     ).toBe("/tmp/pamu-restricted.json");
   });
 
-  test("parses native Claude SDK mcpServers JSON preserving server names and transports", () => {
-    expect(resolveBridgeMcpServers(undefined)).toBeUndefined();
-    expect(resolveBridgeMcpServers("   ")).toBeUndefined();
-    expect(resolveBridgeMcpServers("{}")).toBeUndefined();
-    expect(resolveBridgeMcpServers("not-json")).toBeUndefined();
+  test("normalizes native Claude SDK mcpServers objects preserving server names and transports", () => {
+    expect(parseBridgeMcpServersObject(undefined)).toBeUndefined();
+    expect(parseBridgeMcpServersObject(null)).toBeUndefined();
+    expect(parseBridgeMcpServersObject([])).toBeUndefined();
+    expect(parseBridgeMcpServersObject({})).toBeUndefined();
     expect(
-      resolveBridgeMcpServers(
-        JSON.stringify({
-          github: {
-            type: "stdio",
-            command: "npx",
-            args: ["-y", "mcp-github"],
-            env: { GITHUB_TOKEN: "ghp_secret" },
-          },
-          linear: {
-            type: "http",
-            url: "https://mcp.linear.app/mcp",
-            headers: { Authorization: "Bearer lin_tok" },
-          },
-        }),
-      ),
+      parseBridgeMcpServersObject({
+        github: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "mcp-github"],
+          env: { GITHUB_TOKEN: "ghp_secret" },
+        },
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          headers: { Authorization: "Bearer lin_tok" },
+        },
+      }),
     ).toEqual({
       github: {
         type: "stdio",

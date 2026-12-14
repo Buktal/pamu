@@ -303,8 +303,7 @@ async fn list_native_sessions_enforces_500_vs_501_pagination_cap_and_scan_timeou
     assert_eq!(collected_501, 500, "scan cap must stop at 500 items");
     assert!(final_truncated, "501st session must trigger truncated=true");
 
-    // 3. Exceeding `scan_timeout` returns immediately with `truncated: true` and no next cursor
-    //    (per ADR 0014: timeout returns already-scanned results marked truncated).
+    // 3. Exceeding `scan_timeout` returns typed `NativeSessionScanTimeout`.
     let mut slow_adapter = MockImportAdapter::new("mock-slow");
     slow_adapter.list_delay = Duration::from_millis(250);
     let slow_runtime = AgentRuntime::open_with_options(
@@ -319,7 +318,7 @@ async fn list_native_sessions_enforces_500_vs_501_pagination_cap_and_scan_timeou
         },
     )
     .unwrap();
-    let timeout_page = slow_runtime
+    let timeout_err = slow_runtime
         .list_native_sessions(ListNativeSessionsRequest {
             instance_id: "mock-slow".into(),
             workspace_path: Some(workspace),
@@ -327,10 +326,13 @@ async fn list_native_sessions_enforces_500_vs_501_pagination_cap_and_scan_timeou
             limit: None,
         })
         .await
-        .expect("slow scan must return truncated page on scan_timeout");
-    assert!(timeout_page.truncated);
-    assert!(timeout_page.sessions.is_empty());
-    assert!(timeout_page.next_cursor.is_none());
+        .expect_err("slow scan must surface NativeSessionScanTimeout");
+    assert!(matches!(
+        timeout_err,
+        pamu_agent_runtime::RuntimeError::SessionOps(
+            pamu_agent_runtime::SessionOpsError::NativeSessionScanTimeout(_)
+        )
+    ));
 }
 
 #[tokio::test]

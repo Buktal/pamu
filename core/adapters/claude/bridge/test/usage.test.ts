@@ -210,4 +210,24 @@ describe("Claude bridge usage normalization & rate-limit extraction", () => {
     );
     expect(errResult.exitCode).toBe(2);
   });
+
+  test("matches standalone HTTP 401/403/429 tokens without false-matching port numbers or line digits", () => {
+    const authHttp = buildProviderFailure({ summary: "HTTP 401 Unauthorized" });
+    expect(authHttp.category).toBe("auth");
+    expect(authHttp.retryable).toBe(false);
+
+    const rateLimitHttp = buildProviderFailure({ summary: "HTTP 429 error" });
+    expect(rateLimitHttp.category).toBe("rate_limit");
+    expect(rateLimitHttp.retryable).toBe(true);
+
+    const lineNumberMsg = buildProviderFailure({
+      summary: "Compiler failed at line 4012 on port 4290",
+    });
+    expect(lineNumberMsg.category).toBe("provider");
+
+    const forbiddenLineMsg = buildProviderFailure({
+      summary: "Mismatch near item_403_tag",
+    });
+    expect(forbiddenLineMsg.category).toBe("provider");
+  });
 });

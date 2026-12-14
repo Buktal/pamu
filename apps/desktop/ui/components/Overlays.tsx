@@ -24,13 +24,19 @@ import {
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
 import { useModalScope } from "@/state";
 
+// Registers an active modal scope strictly while mounted inside an open Base UI dialog portal.
+function OverlayModalScope() {
+  const modalScopeId = React.useId();
+  useModalScope(`overlay-dialog:${modalScopeId}`, true);
+  return null;
+}
+
 // Renders a modal DialogContent styled with DESIGN.md dialog radius, border, and popover surface tokens.
 export function AppDialogContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof UiDialogContent>) {
-  const modalScopeId = React.useId();
-  useModalScope(`overlay-dialog:${modalScopeId}`, true);
   return (
     <UiDialogContent
       className={cn(
@@ -38,7 +44,10 @@ export function AppDialogContent({
         className,
       )}
       {...props}
-    />
+    >
+      <OverlayModalScope />
+      {children}
+    </UiDialogContent>
   );
 }
 
@@ -71,10 +80,9 @@ export function AppDialogDescription({
 // Renders an AlertDialogContent styled with DESIGN.md dialog surface tokens.
 export function AppAlertDialogContent({
   className,
+  children,
   ...props
 }: React.ComponentProps<typeof UiAlertDialogContent>) {
-  const modalScopeId = React.useId();
-  useModalScope(`overlay-dialog:${modalScopeId}`, true);
   return (
     <UiAlertDialogContent
       className={cn(
@@ -82,7 +90,10 @@ export function AppAlertDialogContent({
         className,
       )}
       {...props}
-    />
+    >
+      <OverlayModalScope />
+      {children}
+    </UiAlertDialogContent>
   );
 }
 

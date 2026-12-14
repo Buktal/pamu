@@ -7,6 +7,7 @@ pub mod attachments;
 pub mod auth;
 pub mod failure;
 pub mod http;
+pub mod path;
 pub mod process;
 mod process_tree;
 pub mod reasoning;

@@ -16,11 +16,12 @@ use pamu_provider_api::{ProviderUnavailableKind, util};
 pub use process_wrap::std::ChildWrapper as StdChildWrapper;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
     process::{ChildStdin, ChildStdout, Command},
     time::timeout,
 };
 
+use crate::process_tree::ManagedSpawnError;
 pub use crate::process_tree::{
     MAX_MANAGED_PROCESSES, ManagedChild, ManagedProcessGuard, is_pamu_owned_pid, is_process_alive,
     reclaim_all_managed_processes,
@@ -466,28 +467,73 @@ pub async fn read_version(command: Command, name: &str) -> Result<String, CliPro
     read_version_within(command, name, Duration::from_secs(6)).await
 }
 
-/// Runs `--version` against a CLI command with a caller-specified timeout budget, classifying
-/// spawn failures as `LaunchFailed` and timeouts or empty output as `Other`.
+/// Runs `--version` against a CLI command with a caller-specified timeout budget under
+/// `ManagedChild` process-tree ownership, reaping children/descendants on timeout and classifying
+/// spawn failures as `LaunchFailed`.
 pub async fn read_version_within(
     mut command: Command,
     name: &str,
     deadline: Duration,
 ) -> Result<String, CliProbeError> {
-    command.arg("--version").stdin(Stdio::null());
-    let output = timeout(deadline, command.output())
-        .await
-        .map_err(|_| CliProbeError::other(format!("{name} 版本探测超时")))?
-        .map_err(|error| CliProbeError {
+    const MAX_VERSION_STDOUT_BYTES: u64 = 64 * 1024;
+    command
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = ManagedChild::spawn_classified(command).map_err(|err| match err {
+        ManagedSpawnError::Io(error) => CliProbeError {
             kind: ProviderUnavailableKind::LaunchFailed,
             message: format!("无法启动 {name}：{error}"),
-        })?;
-    if !output.status.success() {
+        },
+        ManagedSpawnError::CapReached(msg) => CliProbeError::other(msg),
+    })?;
+
+    let stdout_pipe = child
+        .take_stdout()
+        .ok_or_else(|| CliProbeError::other(format!("{name} 缺少 stdout")))?;
+    let mut stderr_pipe = child
+        .take_stderr()
+        .ok_or_else(|| CliProbeError::other(format!("{name} 缺少 stderr")))?;
+
+    let wait_outcome = timeout(deadline, async {
+        let read_stdout = async {
+            let mut buf = Vec::new();
+            stdout_pipe
+                .take(MAX_VERSION_STDOUT_BYTES)
+                .read_to_end(&mut buf)
+                .await?;
+            Ok::<Vec<u8>, std::io::Error>(buf)
+        };
+        let drain_stderr = async {
+            let _ = tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await?;
+            Ok::<(), std::io::Error>(())
+        };
+        tokio::try_join!(read_stdout, drain_stderr, child.wait())
+    })
+    .await;
+
+    let (stdout_bytes, (), status) = match wait_outcome {
+        Ok(Ok(parts)) => parts,
+        Ok(Err(error)) => {
+            let _ = child.kill_tree().await;
+            return Err(CliProbeError::other(format!(
+                "{name} 版本探测失败：{error}"
+            )));
+        }
+        Err(_) => {
+            let _ = child.kill_tree().await;
+            return Err(CliProbeError::other(format!("{name} 版本探测超时")));
+        }
+    };
+
+    if !status.success() {
         return Err(CliProbeError::other(format!(
-            "{name} 版本探测失败（{}）",
-            output.status
+            "{name} 版本探测失败（{status}）"
         )));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
     stdout
         .lines()
         .find(|line| !line.trim().is_empty())

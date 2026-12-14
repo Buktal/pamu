@@ -167,9 +167,6 @@ pub(crate) async fn probe_antigravity_catalog(
                                 {
                                     model.effort_levels = found.effort_levels;
                                     model.default_effort = found.default_effort;
-                                } else {
-                                    model.effort_levels.clear();
-                                    model.default_effort = None;
                                 }
                             }
                         }

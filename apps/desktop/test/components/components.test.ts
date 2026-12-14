@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { BrandBadge, BrandWatermark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
-import { ConfirmDialogBody } from "@/components/ConfirmDialog";
+import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import {
   AppInputGroup,
@@ -23,10 +23,19 @@ import {
   InputGroupAddon,
   ShortcutKbd,
 } from "@/components/FormField";
+import { AppAlertDialogContent, AppDialogContent } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
+import { AlertDialog } from "@/components/ui/alert-dialog";
+import { Dialog } from "@/components/ui/dialog";
+import { isBlockingModalOpen } from "@/state";
+
+function PortalChildProbe({ onRender }: { onRender: () => void }) {
+  onRender();
+  return createElement("span", null, "Modal Body");
+}
 
 describe("components/ composition layer", () => {
   test("Button applies DESIGN.md typography and destructive variants", () => {
@@ -190,5 +199,51 @@ describe("components/ composition layer", () => {
     const watermarkHtml = renderToStaticMarkup(createElement(BrandWatermark));
     expect(watermarkHtml).toContain("M44 28H98");
     expect(watermarkHtml).toContain("M72 52H96");
+  });
+
+  test("closed Dialog, AlertDialog, and ConfirmDialog keep overlay portals and modal scopes unmounted", () => {
+    let portalChildEvaluated = 0;
+    const recordRender = () => {
+      portalChildEvaluated += 1;
+    };
+
+    const closedDialogHtml = renderToStaticMarkup(
+      createElement(
+        Dialog,
+        { open: false, onOpenChange: () => {} },
+        createElement(
+          AppDialogContent,
+          null,
+          createElement(PortalChildProbe, { onRender: recordRender }),
+        ),
+      ),
+    );
+    expect(closedDialogHtml).toBe("");
+    expect(portalChildEvaluated).toBe(0);
+
+    const closedAlertHtml = renderToStaticMarkup(
+      createElement(
+        AlertDialog,
+        { open: false, onOpenChange: () => {} },
+        createElement(
+          AppAlertDialogContent,
+          null,
+          createElement(PortalChildProbe, { onRender: recordRender }),
+        ),
+      ),
+    );
+    expect(closedAlertHtml).toBe("");
+    expect(portalChildEvaluated).toBe(0);
+
+    const closedConfirmHtml = renderToStaticMarkup(
+      createElement(ConfirmDialog, {
+        open: false,
+        onOpenChange: () => {},
+        title: "Closed Confirm",
+        description: "Hidden",
+      }),
+    );
+    expect(closedConfirmHtml).toBe("");
+    expect(isBlockingModalOpen()).toBe(false);
   });
 });

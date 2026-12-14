@@ -3655,6 +3655,7 @@ dependencies = [
 name = "pamu-adapter-support"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "jiff 1.0.3",
  "junction",
  "libc",
@@ -3663,6 +3664,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
  "windows 0.62.2",

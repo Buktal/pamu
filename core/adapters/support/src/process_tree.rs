@@ -173,6 +173,22 @@ impl Drop for ManagedProcessGuard {
     }
 }
 
+/// Structured subprocess spawn failure distinguishing capacity rejection from OS launch errors.
+pub(crate) enum ManagedSpawnError {
+    CapReached(String),
+    Io(io::Error),
+}
+
+impl From<ManagedSpawnError> for String {
+    // Converts ManagedSpawnError into the user-displayable launch error text.
+    fn from(error: ManagedSpawnError) -> Self {
+        match error {
+            ManagedSpawnError::CapReached(msg) => msg,
+            ManagedSpawnError::Io(err) => format!("无法启动 Provider 进程：{err}"),
+        }
+    }
+}
+
 /// Subprocess wrapper guaranteeing OS-verified tree ownership via `process-wrap` and automatic
 /// registry cleanup. Dropping or closing a `ManagedChild` cleans up the entire process subtree.
 pub struct ManagedChild {
@@ -184,6 +200,11 @@ pub struct ManagedChild {
 impl ManagedChild {
     /// Spawns a command under `process-wrap` process-tree ownership and registers it for reclamation.
     pub fn spawn(command: Command) -> Result<Self, String> {
+        Self::spawn_classified(command).map_err(String::from)
+    }
+
+    // Spawns a command under process-wrap ownership while preserving raw io::Error vs cap classification.
+    pub(crate) fn spawn_classified(command: Command) -> Result<Self, ManagedSpawnError> {
         // Reserve capacity before spawning so overflow never leaves an untracked child process.
         {
             let mut registry = global_registry()
@@ -191,7 +212,9 @@ impl ManagedChild {
                 .expect("process registry lock poisoned");
             registry.prune_reaped();
             if registry.entries.len() >= MAX_MANAGED_PROCESSES {
-                return Err("受管子进程数量已达上限".into());
+                return Err(ManagedSpawnError::CapReached(
+                    "受管子进程数量已达上限".into(),
+                ));
             }
         }
         let mut wrapped = CommandWrap::from(command);
@@ -209,9 +232,7 @@ impl ManagedChild {
         }
         wrapped.wrap(KillOnDrop);
 
-        let mut child = wrapped
-            .spawn()
-            .map_err(|error| format!("无法启动 Provider 进程：{error}"))?;
+        let mut child = wrapped.spawn().map_err(ManagedSpawnError::Io)?;
         let owner = Arc::new(ProcessOwner {
             reaped: AtomicBool::new(false),
             platform: PlatformOwner::attach(child.as_ref()),
@@ -220,7 +241,7 @@ impl ManagedChild {
             Ok(id) => id,
             Err(error) => {
                 let _ = child.start_kill();
-                return Err(error);
+                return Err(ManagedSpawnError::CapReached(error));
             }
         };
         Ok(Self { id, child, owner })

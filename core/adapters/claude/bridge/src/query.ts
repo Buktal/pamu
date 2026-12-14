@@ -300,19 +300,6 @@ export function parseBridgeMcpServersObject(
   return Object.fromEntries(entries) as Record<string, McpServerConfig>;
 }
 
-// Parses the native Claude SDK `mcpServers` JSON env override if present (never set in production host spawns).
-export function resolveBridgeMcpServers(
-  raw: string | undefined = process.env.PAMU_CLAUDE_MCP_SERVERS_JSON,
-): Record<string, McpServerConfig> | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
-  try {
-    return parseBridgeMcpServersObject(JSON.parse(trimmed));
-  } catch {
-    return undefined;
-  }
-}
-
 // Opens a resumable SDK query configured with the resolved permission/model policy and registers it in runtime.
 export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
   const prompts = new PassThrough({ objectMode: true });
@@ -320,7 +307,7 @@ export function openQuery(policy: ClaudeQueryPolicy): QueryRun {
   const resume = session();
   const settingSources = resolveBridgeSettingSources();
   const restrictedSettingsPath = resolveBridgeRestrictedSettingsPath();
-  const mcpServers = runtime.mcpServers ?? resolveBridgeMcpServers();
+  const mcpServers = runtime.mcpServers;
   const childEnv: Record<string, string | undefined> = {
     ...process.env,
     DISABLE_AUTOUPDATER: "1",

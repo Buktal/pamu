@@ -229,9 +229,52 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
     }
     writer.flush().unwrap();
 
-    let parsed = crate::sessions::read_pi_tree_records(&history_path).unwrap();
+    let parsed = crate::sessions::read_pi_tree_records(
+        &history_path,
+        std::time::Instant::now() + std::time::Duration::from_secs(5),
+    )
+    .unwrap();
     assert_eq!(
         parsed.records.len(),
         crate::sessions::MAX_PI_HISTORY_LINES - 1
     );
+    assert!(parsed.truncated);
+
+    // Oversized text field + base64 image block are capped per-field cleanly and flagged truncated.
+    let huge_path = dir.path().join("huge-field.jsonl");
+    let huge_text = "x".repeat(crate::sessions::MAX_PI_FIELD_BYTES + 2_000);
+    let huge_line = serde_json::json!({
+        "type": "message",
+        "id": "m0",
+        "message": {
+            "role": "user",
+            "content": [
+                { "type": "text", "text": huge_text },
+                { "type": "image", "data": "base64...", "mimeType": "image/png" }
+            ]
+        }
+    });
+    std::fs::write(&huge_path, format!("{huge_line}\n")).unwrap();
+    let history = crate::sessions::parse_pi_tree_jsonl_history(
+        &huge_path,
+        "huge",
+        std::time::Instant::now() + std::time::Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(history.truncated);
+    assert_eq!(history.turns.len(), 1);
+    assert_eq!(
+        history.turns[0].prompt.len(),
+        crate::sessions::MAX_PI_FIELD_BYTES
+    );
+
+    // Already-expired deadline triggers Timeout immediately.
+    let timed_out = crate::sessions::read_pi_tree_records(
+        &huge_path,
+        std::time::Instant::now() - std::time::Duration::from_secs(1),
+    );
+    assert!(matches!(
+        timed_out,
+        Err(pamu_provider_api::NativeSessionOpError::Timeout(_))
+    ));
 }

@@ -22,7 +22,7 @@ use super::{
     external_mcp_patches::{
         apply_transport_patch, clone_transport_secrets, generate_server_id, resolve_new_server_id,
     },
-    secrets::InstanceSecretStore,
+    secrets::{InstanceSecretStore, push_unique_secret},
     settings::{SettingsError, SettingsStore},
 };
 
@@ -122,10 +122,7 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
         let mut values = Vec::new();
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
         for value in secret_map.into_values() {
-            if !value.is_empty() && !seen.contains(&value) {
-                values.push(value.to_string());
-                seen.push(value);
-            }
+            push_unique_secret(&mut seen, &mut values, value);
         }
         values
     }

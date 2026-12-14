@@ -576,6 +576,19 @@ mod subagents_tests {
         assert!(!launch.args.iter().any(|arg| arg.contains("secret-alpha")));
         assert!(!launch.args.iter().any(|arg| arg.contains("secret-beta")));
     }
+
+    /// Verifies `marketplaces.openai-bundled.source` `-c` overrides use escaped TOML string quotes.
+    #[test]
+    fn codex_bundled_marketplace_override_quotes_backslashes_and_spaces() {
+        let arg = crate::home::format_bundled_marketplace_override(std::path::Path::new(
+            r"C:\Users\Alice Smith\.codex\marketplaces\openai-bundled",
+        ))
+        .expect("override string should serialize");
+        assert_eq!(
+            arg,
+            r#"marketplaces.openai-bundled.source="C:\\Users\\Alice Smith\\.codex\\marketplaces\\openai-bundled""#
+        );
+    }
 }
 
 mod events {

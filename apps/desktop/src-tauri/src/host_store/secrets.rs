@@ -52,6 +52,18 @@ const KEYRING_SERVICE: &str = crate::APP_IDENTIFIER;
 const KEYRING_USER: &str = "master-key-v1";
 
 /// Serialized plaintext vault payload encrypted inside `secrets.enc`.
+/// Appends a non-empty unique secret value to `values` using zeroizing deduplication tracking.
+pub(crate) fn push_unique_secret(
+    seen: &mut Vec<Zeroizing<String>>,
+    values: &mut Vec<String>,
+    candidate: Zeroizing<String>,
+) {
+    if !candidate.is_empty() && !seen.contains(&candidate) {
+        values.push(candidate.to_string());
+        seen.push(candidate);
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 struct SecretVaultPayload {
     v: u32,
@@ -306,11 +318,7 @@ impl InstanceSecretStore {
         let mut seen: Vec<Zeroizing<String>> = Vec::new();
         let mut values = Vec::new();
         for value in std::mem::take(&mut vault.secrets).into_values() {
-            let z = Zeroizing::new(value);
-            if !z.is_empty() && !seen.contains(&z) {
-                values.push(z.to_string());
-                seen.push(z);
-            }
+            push_unique_secret(&mut seen, &mut values, Zeroizing::new(value));
         }
         values
     }

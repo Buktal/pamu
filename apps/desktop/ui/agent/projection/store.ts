@@ -189,9 +189,11 @@ export function createThreadProjectionStore(
         current = prevProjection?.snapshot ?? null;
       }
 
-      // Never overwrite a fresher backend snapshot that arrived while fetchThreadSnapshot was in flight.
-      const authoritative =
-        current !== null && current.seq > fetched.seq
+      // Never overwrite a fresher live backend snapshot unless resetting away from a detached historical window.
+      const authoritative: ThreadSnapshot =
+        current !== null &&
+        current.seq > fetched.seq &&
+        !(options?.resetToLatest && prevProjection?.hasNewerHistory)
           ? current
           : options?.resetToLatest
             ? fetched
@@ -239,6 +241,7 @@ export function createThreadProjectionStore(
       if (recoveringGeneration === expectedGen) return;
       recoveringGeneration = expectedGen;
 
+      let lastAuthoritativeSeq = 0;
       try {
         for (let attempt = 1; attempt <= MAX_GAP_RECOVERY_ATTEMPTS; attempt++) {
           if (generation !== expectedGen) return;
@@ -264,7 +267,8 @@ export function createThreadProjectionStore(
               () => "live",
             );
             if (!authoritative || generation !== expectedGen) return;
-            if (highestGapSeq <= authoritative.seq) return;
+            lastAuthoritativeSeq = authoritative.seq;
+            if (highestGapSeq <= lastAuthoritativeSeq) return;
           } catch (error) {
             if (generation !== expectedGen) return;
             writeProjection(threadId, (prev) =>
@@ -276,6 +280,19 @@ export function createThreadProjectionStore(
             );
             return;
           }
+        }
+
+        if (
+          generation === expectedGen &&
+          highestGapSeq > lastAuthoritativeSeq
+        ) {
+          writeProjection(threadId, (prev) =>
+            buildProjectionEntry(threadId, prev, {
+              status: "error",
+              error: "Stream synchronization stalled behind newer events",
+              gapRecoveries: prev?.gapRecoveries ?? MAX_GAP_RECOVERY_ATTEMPTS,
+            }),
+          );
         }
       } finally {
         if (recoveringGeneration === expectedGen) {

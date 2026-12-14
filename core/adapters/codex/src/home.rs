@@ -201,12 +201,11 @@ pub(crate) fn prepare_codex_home(settings: &ProviderSettings) -> ResolvedCodexHo
                     }
                 }
                 let bundled_marketplace = base.join("marketplaces").join("openai-bundled");
-                if bundled_marketplace.is_dir() {
+                if bundled_marketplace.is_dir()
+                    && let Some(arg) = format_bundled_marketplace_override(&bundled_marketplace)
+                {
                     resolved.extra_args.push("-c".into());
-                    resolved.extra_args.push(format!(
-                        "marketplaces.openai-bundled.source={}",
-                        bundled_marketplace.display()
-                    ));
+                    resolved.extra_args.push(arg);
                 }
             }
         }
@@ -223,6 +222,12 @@ pub(crate) fn prepare_codex_home(settings: &ProviderSettings) -> ResolvedCodexHo
     }
 
     ResolvedCodexHome::default()
+}
+
+/// Formats `marketplaces.openai-bundled.source` as a valid TOML-quoted `-c` key-value override.
+pub(crate) fn format_bundled_marketplace_override(path: &Path) -> Option<String> {
+    let quoted = serde_json::to_string(path.to_string_lossy().as_ref()).ok()?;
+    Some(format!("marketplaces.openai-bundled.source={quoted}"))
 }
 
 /// CLI `-c` overrides and process-scoped credential env vars for launching `codex app-server`.

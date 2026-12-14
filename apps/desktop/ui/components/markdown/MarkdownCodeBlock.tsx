@@ -57,6 +57,7 @@ interface BoundHighlightEntry {
   result: HighlightedCodeResult;
 }
 
+// Checks whether a cached highlight entry matches the current code, language, and theme.
 function matchesHighlightTarget(
   entry: BoundHighlightEntry | null,
   code: string,

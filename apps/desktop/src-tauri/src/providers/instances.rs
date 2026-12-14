@@ -89,20 +89,47 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             .get(instance_id)
             .ok_or_else(|| format!("找不到 Provider 实例：{instance_id}"))?;
 
+        let mut secret_refs = Vec::new();
+        for entry in &instance.environment {
+            if entry.sensitive
+                && let Some(secret_ref) = entry.secret_ref.as_deref()
+            {
+                secret_refs.push(secret_ref.to_string());
+            }
+        }
+        match &instance.config {
+            ProviderDriverConfig::Antigravity(cfg) => {
+                if let Some(secret_ref) = cfg.api_key_secret_ref.as_deref() {
+                    secret_refs.push(secret_ref.to_string());
+                }
+            }
+            ProviderDriverConfig::OpenCode(cfg) => {
+                if let Some(secret_ref) = cfg.server_password_secret_ref.as_deref() {
+                    secret_refs.push(secret_ref.to_string());
+                }
+            }
+            _ => {}
+        }
+
+        let secret_map = if secret_refs.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            self.secrets
+                .get_many(&secret_refs)
+                .map_err(|err| err.summary().to_string())?
+        };
+
         let mut environment = Vec::with_capacity(instance.environment.len());
         let mut secret_values = Vec::new();
         for entry in &instance.environment {
             if entry.sensitive {
                 if let Some(secret_ref) = entry.secret_ref.as_deref()
-                    && let Some(val) = self
-                        .secrets
-                        .get(secret_ref)
-                        .map_err(|err| err.summary().to_string())?
+                    && let Some(val) = secret_map.get(secret_ref)
                 {
                     if !val.is_empty() {
-                        secret_values.push(val.clone());
+                        secret_values.push(val.to_string());
                     }
-                    environment.push((entry.name.clone(), val));
+                    environment.push((entry.name.clone(), val.to_string()));
                 }
             } else if let Some(val) = &entry.value {
                 environment.push((entry.name.clone(), val.clone()));
@@ -114,28 +141,22 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
         match &instance.config {
             ProviderDriverConfig::Antigravity(cfg) => {
                 if let Some(secret_ref) = cfg.api_key_secret_ref.as_deref()
-                    && let Some(val) = self
-                        .secrets
-                        .get(secret_ref)
-                        .map_err(|err| err.summary().to_string())?
+                    && let Some(val) = secret_map.get(secret_ref)
                 {
                     if !val.is_empty() {
-                        secret_values.push(val.clone());
+                        secret_values.push(val.to_string());
                     }
-                    api_key = Some(val);
+                    api_key = Some(val.to_string());
                 }
             }
             ProviderDriverConfig::OpenCode(cfg) => {
                 if let Some(secret_ref) = cfg.server_password_secret_ref.as_deref()
-                    && let Some(val) = self
-                        .secrets
-                        .get(secret_ref)
-                        .map_err(|err| err.summary().to_string())?
+                    && let Some(val) = secret_map.get(secret_ref)
                 {
                     if !val.is_empty() {
-                        secret_values.push(val.clone());
+                        secret_values.push(val.to_string());
                     }
-                    server_password = Some(val);
+                    server_password = Some(val.to_string());
                 }
             }
             _ => {}

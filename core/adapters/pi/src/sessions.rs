@@ -38,6 +38,12 @@ const MAX_PI_HISTORY_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// Maximum line count read from a single Pi `.jsonl` transcript file when reconstructing history.
 pub(crate) const MAX_PI_HISTORY_LINES: usize = 20_000;
 
+/// Maximum per-turn text byte budget retained during Pi history import before marking truncated.
+pub(crate) const MAX_PI_FIELD_BYTES: usize = 64 * 1024;
+
+/// Wall-clock deadline for reconstructing history from a single Pi `.jsonl` transcript file.
+const PI_HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Resolves the root directory where Pi stores `.jsonl` session files for this instance.
 pub(crate) fn resolve_pi_sessions_dir(settings: &ProviderSettings) -> Option<PathBuf> {
     if let Some((_, raw)) = settings
@@ -171,9 +177,14 @@ pub(crate) async fn run_read_native_session_history(
             "Pi 原生会话文件不存在：{trimmed}"
         )));
     }
-    tokio::task::spawn_blocking(move || parse_pi_tree_jsonl_history(&path, &trimmed))
-        .await
-        .map_err(|err| NativeSessionOpError::Io(format!("读取 Pi 会话历史任务失败：{err}")))?
+    let deadline = Instant::now() + PI_HISTORY_READ_TIMEOUT;
+    timeout(
+        PI_HISTORY_READ_TIMEOUT,
+        tokio::task::spawn_blocking(move || parse_pi_tree_jsonl_history(&path, &trimmed, deadline)),
+    )
+    .await
+    .map_err(|_| NativeSessionOpError::Timeout("读取 Pi 原生会话历史超时".into()))?
+    .map_err(|err| NativeSessionOpError::Io(format!("读取 Pi 会话历史任务失败：{err}")))?
 }
 
 /// Recursively gathers `.jsonl` files under `dir` up to `PI_SESSION_WALK_MAX_DEPTH`, skipping auxiliary directories.
@@ -299,20 +310,48 @@ fn pre_read_pi_session_meta(path: &Path) -> Option<NativeSessionSummary> {
     })
 }
 
-/// Parsed raw Pi JSONL tree file contents before leaf-to-root branch reconstruction.
+/// Compact extracted message node stored per line after dropping raw JSON payloads.
+pub(crate) struct ParsedPiNode {
+    entry_id: Option<String>,
+    parent_id: Option<String>,
+    timestamp_ms: Option<i64>,
+    message: Option<(String, String, Vec<ImportedToolSummary>)>,
+}
+
+/// Parsed bounded Pi tree file metadata and lightweight message nodes before branch reconstruction.
 pub(crate) struct ParsedPiTreeFile {
     title: Option<String>,
     workspace_path: Option<String>,
-    pub(crate) records: Vec<Value>,
+    pub(crate) records: Vec<ParsedPiNode>,
     by_id: HashMap<String, usize>,
     explicit_leaf: Option<String>,
     last_id: Option<String>,
+    pub(crate) truncated: bool,
 }
 
-/// Streams a Pi `.jsonl` file into raw JSON records and metadata within explicit byte and line caps.
-pub(crate) fn read_pi_tree_records(path: &Path) -> Result<ParsedPiTreeFile, NativeSessionOpError> {
+// Truncates text on a valid UTF-8 character boundary within max_bytes, reporting whether truncation occurred.
+fn truncate_to_utf8_byte_budget(text: &str, max_bytes: usize) -> (String, bool) {
+    if text.len() <= max_bytes {
+        return (text.to_string(), false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (text[..end].to_string(), true)
+}
+
+/// Streams a Pi `.jsonl` file into lightweight nodes within explicit byte, line, field, and time budgets.
+pub(crate) fn read_pi_tree_records(
+    path: &Path,
+    deadline: Instant,
+) -> Result<ParsedPiTreeFile, NativeSessionOpError> {
     let file = File::open(path)
         .map_err(|err| NativeSessionOpError::Io(format!("读取 Pi 会话文件失败：{err}")))?;
+    let exceeds_file_bytes = file
+        .metadata()
+        .map(|meta| meta.len() > MAX_PI_HISTORY_FILE_BYTES)
+        .unwrap_or(false);
     let mut parsed = ParsedPiTreeFile {
         title: None,
         workspace_path: None,
@@ -320,12 +359,23 @@ pub(crate) fn read_pi_tree_records(path: &Path) -> Result<ParsedPiTreeFile, Nati
         by_id: HashMap::new(),
         explicit_leaf: None,
         last_id: None,
+        truncated: exceeds_file_bytes,
     };
 
-    for line_res in BufReader::new(file.take(MAX_PI_HISTORY_FILE_BYTES))
+    for (line_idx, line_res) in BufReader::new(file.take(MAX_PI_HISTORY_FILE_BYTES))
         .lines()
-        .take(MAX_PI_HISTORY_LINES)
+        .take(MAX_PI_HISTORY_LINES + 1)
+        .enumerate()
     {
+        if Instant::now() >= deadline {
+            return Err(NativeSessionOpError::Timeout(
+                "读取 Pi 原生会话历史超时".into(),
+            ));
+        }
+        if line_idx == MAX_PI_HISTORY_LINES {
+            parsed.truncated = true;
+            break;
+        }
         let Ok(line) = line_res else {
             break;
         };
@@ -374,17 +424,42 @@ pub(crate) fn read_pi_tree_records(path: &Path) -> Result<ParsedPiTreeFile, Nati
             }
             continue;
         }
-        let idx = parsed.records.len();
-        if let Some(id) = record
+        let entry_id = record
             .get("id")
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
-        {
-            parsed.by_id.insert(id.to_string(), idx);
-            parsed.last_id = Some(id.to_string());
+            .map(str::to_string);
+        let parent_id = record
+            .get("parentId")
+            .or_else(|| record.get("parent_id"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let timestamp_ms = record
+            .get("timestamp")
+            .and_then(sessions::parse_timestamp_ms);
+        let message = extract_pi_message_record(&record).map(|(role, raw_text, tools)| {
+            let (bounded_text, text_truncated) =
+                truncate_to_utf8_byte_budget(&raw_text, MAX_PI_FIELD_BYTES);
+            if text_truncated {
+                parsed.truncated = true;
+            }
+            (role.to_string(), bounded_text, tools)
+        });
+
+        let idx = parsed.records.len();
+        if let Some(id) = entry_id.as_ref() {
+            parsed.by_id.insert(id.clone(), idx);
+            parsed.last_id = Some(id.clone());
         }
-        parsed.records.push(record);
+        parsed.records.push(ParsedPiNode {
+            entry_id,
+            parent_id,
+            timestamp_ms,
+            message,
+        });
     }
     Ok(parsed)
 }
@@ -411,40 +486,28 @@ fn resolve_pi_active_branch_indices(parsed: &ParsedPiTreeFile) -> Vec<usize> {
             break;
         };
         chain.push(idx);
-        cursor = parsed.records[idx]
-            .get("parentId")
-            .or_else(|| parsed.records[idx].get("parent_id"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        cursor = parsed.records[idx].parent_id.clone();
     }
     chain.reverse();
     chain
 }
 
-/// Projects ordered Pi branch records into normalized user/assistant `ImportedTurnRecord` pairs.
+/// Projects ordered lightweight Pi nodes into normalized user/assistant `ImportedTurnRecord` pairs.
 fn build_pi_imported_turns(
-    records: &[Value],
+    records: &[ParsedPiNode],
     ordered_indices: &[usize],
-) -> Vec<ImportedTurnRecord> {
+) -> (Vec<ImportedTurnRecord>, bool) {
     let mut turns: Vec<ImportedTurnRecord> = Vec::new();
     let mut current: Option<ImportedTurnRecord> = None;
+    let mut truncated = false;
 
     for &idx in ordered_indices {
-        let record = &records[idx];
-        let Some((role, text, tools)) = extract_pi_message_record(record) else {
+        let node = &records[idx];
+        let Some((role, text, tools)) = node.message.as_ref() else {
             continue;
         };
-        let entry_id = record
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let ts = record
-            .get("timestamp")
-            .and_then(sessions::parse_timestamp_ms);
+        let entry_id = node.entry_id.clone();
+        let ts = node.timestamp_ms;
 
         if role.eq_ignore_ascii_case("user") {
             if text.is_empty() {
@@ -454,7 +517,7 @@ fn build_pi_imported_turns(
                 turns.push(prev);
             }
             current = Some(ImportedTurnRecord {
-                prompt: text,
+                prompt: text.clone(),
                 response: String::new(),
                 tool_summaries: Vec::new(),
                 native_turn_ref: entry_id,
@@ -475,9 +538,15 @@ fn build_pi_imported_turns(
                 if !turn.response.is_empty() {
                     turn.response.push_str("\n\n");
                 }
-                turn.response.push_str(&text);
+                turn.response.push_str(text);
+                if turn.response.len() > MAX_PI_FIELD_BYTES {
+                    let (bounded, did_truncate) =
+                        truncate_to_utf8_byte_budget(&turn.response, MAX_PI_FIELD_BYTES);
+                    turn.response = bounded;
+                    truncated |= did_truncate;
+                }
             }
-            turn.tool_summaries.extend(tools);
+            turn.tool_summaries.extend(tools.iter().cloned());
             if entry_id.is_some() {
                 turn.native_turn_ref = entry_id;
             }
@@ -489,17 +558,18 @@ fn build_pi_imported_turns(
     if let Some(last) = current {
         turns.push(last);
     }
-    turns
+    (turns, truncated)
 }
 
 /// Parses a Pi tree-structured `.jsonl` file, walking from the active leaf back to root along `parentId`.
-fn parse_pi_tree_jsonl_history(
+pub(crate) fn parse_pi_tree_jsonl_history(
     path: &Path,
     native_session: &str,
+    deadline: Instant,
 ) -> Result<NativeSessionHistory, NativeSessionOpError> {
-    let parsed = read_pi_tree_records(path)?;
+    let parsed = read_pi_tree_records(path, deadline)?;
     let ordered_indices = resolve_pi_active_branch_indices(&parsed);
-    let turns = build_pi_imported_turns(&parsed.records, &ordered_indices);
+    let (turns, response_truncated) = build_pi_imported_turns(&parsed.records, &ordered_indices);
     let title = parsed.title.or_else(|| {
         turns
             .first()
@@ -511,7 +581,7 @@ fn parse_pi_tree_jsonl_history(
         title,
         workspace_path: parsed.workspace_path.map(PathBuf::from),
         turns,
-        truncated: false,
+        truncated: parsed.truncated || response_truncated,
         omitted_turns: 0,
         source_permission_mode: None,
     })

@@ -111,6 +111,7 @@ export function subscribeSettingsThemeSync(): () => void {
 // Serializes every settings write (patch commits and provider instance mutations) in strict FIFO order.
 let settingsCommitChain: Promise<void> = Promise.resolve();
 
+// Runs one asynchronous settings write task inside the serialized commit chain.
 function enqueueSettingsMutation<T>(task: () => Promise<T>): Promise<T> {
   const pending = settingsCommitChain.then(task, task);
   settingsCommitChain = pending.then(
@@ -172,10 +173,10 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         settings,
         hostInfo,
       });
-    } catch {
+    } catch (error) {
       applyThemePreference(DEFAULT_DESKTOP_SETTINGS.theme);
       set({ hydrated: true });
-      appToast.errorKey("errors.loadSettingsFailed");
+      appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
     }
   },
 

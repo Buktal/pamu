@@ -340,6 +340,22 @@ const FAILURE_CODE_TABLE: ReadonlyArray<{
   },
 ];
 
+// Checks whether haystack contains status code as a standalone token without underscore/alphanumeric neighbors.
+function containsStatusCode(haystack: string, code: string): boolean {
+  let offset = 0;
+  while (true) {
+    const start = haystack.indexOf(code, offset);
+    if (start === -1) return false;
+    const end = start + code.length;
+    const beforeChar = start === 0 ? "" : haystack[start - 1];
+    const afterChar = end >= haystack.length ? "" : haystack[end];
+    const beforeOk = !beforeChar || !/[a-z0-9_]/i.test(beforeChar);
+    const afterOk = !afterChar || !/[a-z0-9_]/i.test(afterChar);
+    if (beforeOk && afterOk) return true;
+    offset = end;
+  }
+}
+
 // Classifies a trimmed non-empty failure message into FailureCategory and retryability when no structured code matched.
 function classifyFailureMessage(trimmed: string): {
   category: FailureCategory;
@@ -347,8 +363,8 @@ function classifyFailureMessage(trimmed: string): {
 } {
   const lower = trimmed.toLowerCase();
   if (
-    lower.includes("401") ||
-    lower.includes("403") ||
+    containsStatusCode(lower, "401") ||
+    containsStatusCode(lower, "403") ||
     lower.includes("unauthorized") ||
     lower.includes("unauthenticated") ||
     lower.includes("invalid api key") ||
@@ -360,7 +376,7 @@ function classifyFailureMessage(trimmed: string): {
     return { category: "auth", retryable: false };
   }
   if (
-    lower.includes("429") ||
+    containsStatusCode(lower, "429") ||
     lower.includes("rate limit") ||
     lower.includes("rate_limit") ||
     lower.includes("too many requests") ||

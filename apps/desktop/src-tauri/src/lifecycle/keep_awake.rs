@@ -56,22 +56,6 @@ enum WorkerCommand {
     Shutdown,
 }
 
-type SleepAcquireFn = Box<dyn FnMut() -> Result<Box<dyn Send>, ()> + Send>;
-
-/// Builds the default platform `keepawake` assertion backend.
-fn default_acquire_fn() -> SleepAcquireFn {
-    Box::new(|| {
-        keepawake::Builder::default()
-            .idle(true)
-            .reason("Pamu agent turn in progress")
-            .app_name("Pamu")
-            .app_reverse_domain(APP_IDENTIFIER)
-            .create()
-            .map(|handle| Box::new(handle) as Box<dyn Send>)
-            .map_err(|_| ())
-    })
-}
-
 /// Cross-platform sleep-prevention controller pinned to a single dedicated OS thread.
 /// Pinning acquire and drop to one OS thread ensures Windows thread-local `SetThreadExecutionState`
 /// never expires prematurely on worker pool churn or leaks across threads.
@@ -80,25 +64,9 @@ pub(super) struct OsSleepGuard {
     active: bool,
     tx: Option<mpsc::Sender<WorkerCommand>>,
     worker: Option<JoinHandle<()>>,
-    acquire_fn: Option<SleepAcquireFn>,
 }
 
 impl OsSleepGuard {
-    /// Creates an `OsSleepGuard` backed by a custom acquire closure for deterministic tests.
-    #[cfg(test)]
-    pub(super) fn with_acquire_fn(acquire: SleepAcquireFn) -> Self {
-        Self {
-            acquire_fn: Some(acquire),
-            ..Self::default()
-        }
-    }
-
-    /// Reports whether this guard currently considers an OS sleep assertion held.
-    #[cfg(test)]
-    pub(super) fn is_active(&self) -> bool {
-        self.active
-    }
-
     /// Drops a dead/closed worker handle so subsequent ticks can respawn cleanly.
     fn reset_closed_worker(&mut self) {
         self.tx = None;
@@ -112,22 +80,27 @@ impl OsSleepGuard {
     fn ensure_worker(&mut self) -> Option<&mpsc::Sender<WorkerCommand>> {
         if self.tx.is_none() {
             let (tx, mut rx) = mpsc::channel::<WorkerCommand>(4);
-            let mut acquire = self.acquire_fn.take().unwrap_or_else(default_acquire_fn);
             let handle = thread::Builder::new()
                 .name("pamu-keep-awake".into())
                 .spawn(move || {
-                    let mut held: Option<Box<dyn Send>> = None;
+                    let mut held: Option<keepawake::KeepAwake> = None;
                     let mut logged_failure = false;
                     while let Some(cmd) = rx.blocking_recv() {
                         match cmd {
                             WorkerCommand::Acquire(reply) => {
                                 if held.is_none() {
-                                    match acquire() {
+                                    match keepawake::Builder::default()
+                                        .idle(true)
+                                        .reason("Pamu agent turn in progress")
+                                        .app_name("Pamu")
+                                        .app_reverse_domain(APP_IDENTIFIER)
+                                        .create()
+                                    {
                                         Ok(handle) => {
                                             held = Some(handle);
                                             logged_failure = false;
                                         }
-                                        Err(()) => {
+                                        Err(_) => {
                                             if !logged_failure {
                                                 diagnostics::failure(
                                                     stage::HOST,

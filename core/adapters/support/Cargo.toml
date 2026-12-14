@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+dunce = { workspace = true }
 jiff = { workspace = true }
 pamu-provider-api = { path = "../../provider-api" }
 process-wrap = { workspace = true }
@@ -23,4 +24,5 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_
 libc = { workspace = true }
 
 [dev-dependencies]
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

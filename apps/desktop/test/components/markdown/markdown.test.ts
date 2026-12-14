@@ -616,7 +616,7 @@ describe("markdownFindHighlight", () => {
   });
 });
 
-describe("Wave E3A CommonMark math fence and exact Shiki cache key regressions", () => {
+describe("markdownMath CommonMark fences and Shiki exact cache keys", () => {
   test("follows CommonMark rules for backtick info strings, fence headers, non-whitespace closers, and nested backtick runs", () => {
     // 1. Line starting with ```...``` containing backticks in the rest is inline code, NOT a fence.
     const inlineTriple = "```$HOME $PATH``` and costs $5-$10 total.";

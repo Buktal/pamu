@@ -194,6 +194,7 @@ mod policy {
     /// while still permitting plain non-existent new files strictly inside the workspace.
     #[test]
     fn auto_edit_blocks_dangling_symlink_escape_outside_workspace() {
+        use pamu_adapter_support::path::is_path_within_canonical_root;
         let outer = tempfile::tempdir().unwrap();
         let workspace = outer.path().join("workspace");
         let outside = outer.path().join("outside");

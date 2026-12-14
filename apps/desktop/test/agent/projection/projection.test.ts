@@ -1408,8 +1408,8 @@ describe("ThreadProjectionStore", () => {
   });
 });
 
-describe("ThreadProjectionStore Wave E3A recovery and concurrency guards", () => {
-  test("jumpToLatestHistory performs one follow-up fetch when first response lags current detached seq and clears detached-tail flags", async () => {
+describe("ThreadProjectionStore recovery and history concurrency guards", () => {
+  test("jumpToLatestHistory performs one follow-up fetch when first response lags current detached seq and still resets detached tail if both fetches lag", async () => {
     let fetchAttempt = 0;
     const transport: ThreadStreamTransport = {
       async subscribeThread(threadId, onMessage) {
@@ -1467,9 +1467,26 @@ describe("ThreadProjectionStore Wave E3A recovery and concurrency guards", () =>
     expect(entry?.hasNewerHistory).toBe(false);
     expect(entry?.newerCursor).toBeNull();
     expect(entry?.anchoredTurnId).toBeNull();
+
+    // Re-enter detached window and verify stale detached snapshot never beats fetched tail even if fetched lags.
+    await store.getState().loadHistoryAroundTurn("t1", "u-old");
+    expect(store.getState().projections.t1?.hasNewerHistory).toBe(true);
+    fetchAttempt = 0;
+    const prevSnapshotFetch = transport.fetchThreadSnapshot;
+    transport.fetchThreadSnapshot = async (threadId) => {
+      fetchAttempt += 1;
+      return makeSnapshot(threadId, 4, [makeTurn("u-reset", "reset")]);
+    };
+    await store.getState().jumpToLatestHistory("t1");
+    transport.fetchThreadSnapshot = prevSnapshotFetch;
+    const resetEntry = store.getState().projections.t1;
+    expect(fetchAttempt).toBe(2);
+    expect(resetEntry?.snapshot?.seq).toBe(4);
+    expect(resetEntry?.hasNewerHistory).toBe(false);
+    expect(resetEntry?.anchoredTurnId).toBeNull();
   });
 
-  test("recoverGap bounds persistently lagging snapshots at MAX_GAP_RECOVERY_ATTEMPTS (4)", async () => {
+  test("recoverGap bounds persistently lagging snapshots at MAX_GAP_RECOVERY_ATTEMPTS (4) and marks error", async () => {
     let fetchCount = 0;
     const listeners = new Map<string, (message: StreamMessage) => void>();
 
@@ -1523,6 +1540,8 @@ describe("ThreadProjectionStore Wave E3A recovery and concurrency guards", () =>
     await new Promise((resolve) => setTimeout(resolve, 250));
     expect(fetchCount).toBe(4);
     expect(store.getState().projections.t1?.gapRecoveries).toBe(4);
+    expect(store.getState().projections.t1?.status).toBe("error");
+    expect(store.getState().projections.t1?.error).toBeTruthy();
   });
 
   test("loadHistoryAroundTurn discards stale responses superseded by jumpToLatestHistory or newer anchor jumps", async () => {

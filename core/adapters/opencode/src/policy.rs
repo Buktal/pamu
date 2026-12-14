@@ -3,20 +3,11 @@
 //! 2. Enforces client-side defense-in-depth on incoming `permission.asked` SSE events with symlink-aware
 //!    workspace boundary checks for `AutoEdit`.
 
-use std::{
-    collections::VecDeque,
-    ffi::OsString,
-    fs,
-    io::ErrorKind,
-    path::{Component, Path, PathBuf},
-};
+use std::path::Path;
 
+use pamu_adapter_support::path::is_path_within_canonical_root;
+use pamu_provider_api::PermissionMode;
 use serde_json::{Value, json};
-
-use pamu_provider_api::{PermissionMode, util::is_within_canonical_root};
-
-/// Maximum symlink resolution hops tolerated before failing closed on a potential cycle.
-const MAX_SYMLINK_HOPS: usize = 40;
 
 /// Client-side decision for an incoming OpenCode 2.x `permission.asked` SSE event.
 #[derive(Debug, PartialEq, Eq)]
@@ -144,91 +135,4 @@ fn is_safe_remote_relative_path(workspace: &Path, candidate: &str) -> bool {
     };
 
     !relative.split('/').any(|segment| segment == "..")
-}
-
-/// Owned path component used during iterative symlink-aware containment resolution.
-enum PathStep {
-    Prefix(OsString),
-    RootDir,
-    CurDir,
-    ParentDir,
-    Normal(OsString),
-}
-
-/// Converts a `Path` into owned `PathStep` components for iterative resolution.
-fn path_to_steps(path: &Path) -> Vec<PathStep> {
-    path.components()
-        .map(|component| match component {
-            Component::Prefix(prefix) => PathStep::Prefix(prefix.as_os_str().to_os_string()),
-            Component::RootDir => PathStep::RootDir,
-            Component::CurDir => PathStep::CurDir,
-            Component::ParentDir => PathStep::ParentDir,
-            Component::Normal(part) => PathStep::Normal(part.to_os_string()),
-        })
-        .collect()
-}
-
-/// Resolves `candidate` component-by-component with `symlink_metadata` / `read_link` so symlinks,
-/// dangling symlinks, junctions, and `..` cannot escape `canonical_root`.
-fn is_path_within_canonical_root(canonical_root: &Path, candidate: &Path) -> bool {
-    let joined = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        canonical_root.join(candidate)
-    };
-    let mut queue: VecDeque<PathStep> = path_to_steps(&joined).into();
-    let mut resolved = PathBuf::new();
-    let mut symlink_hops = 0usize;
-
-    while let Some(step) = queue.pop_front() {
-        match step {
-            PathStep::Prefix(prefix) => resolved.push(prefix),
-            PathStep::RootDir => resolved.push(Path::new(std::path::MAIN_SEPARATOR_STR)),
-            PathStep::CurDir => {}
-            PathStep::ParentDir => {
-                if !resolved.pop() {
-                    return false;
-                }
-            }
-            PathStep::Normal(part) => {
-                let next = resolved.join(&part);
-                if let Ok(target) = fs::read_link(&next) {
-                    symlink_hops += 1;
-                    if symlink_hops > MAX_SYMLINK_HOPS {
-                        return false;
-                    }
-                    let simplified_target = dunce::simplified(&target);
-                    let expanded = if simplified_target.is_absolute() {
-                        simplified_target.to_path_buf()
-                    } else {
-                        resolved.join(simplified_target)
-                    };
-                    let mut replacement: VecDeque<PathStep> = path_to_steps(&expanded).into();
-                    replacement.append(&mut queue);
-                    queue = replacement;
-                    resolved.clear();
-                    continue;
-                }
-                match fs::symlink_metadata(&next) {
-                    Ok(meta) if meta.file_type().is_symlink() => return false,
-                    Ok(_) => {
-                        let Ok(canon) = dunce::canonicalize(&next) else {
-                            return false;
-                        };
-                        resolved = canon;
-                    }
-                    Err(err) if err.kind() == ErrorKind::NotFound => {
-                        resolved = next;
-                    }
-                    Err(_) => return false,
-                }
-            }
-        }
-    }
-    let final_path = match dunce::canonicalize(&resolved) {
-        Ok(canon) => canon,
-        Err(err) if err.kind() == ErrorKind::NotFound => dunce::simplified(&resolved).to_path_buf(),
-        Err(_) => return false,
-    };
-    is_within_canonical_root(canonical_root, &final_path)
 }

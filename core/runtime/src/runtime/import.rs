@@ -344,14 +344,15 @@ impl AgentRuntime {
             adapter.list_native_sessions(adapter_request, resolved.runtime_settings.clone());
         let mut page = match timeout(policy.scan_timeout, list_future).await {
             Ok(Ok(page)) => page,
-            Ok(Err(NativeSessionOpError::Timeout(_))) | Err(_) => {
-                // Spec ADR-0014: hitting the 30s scan deadline returns already-scanned items marked truncated.
-                return Ok(ListNativeSessionsResult {
-                    instance_id: resolved.instance_id,
-                    sessions: Vec::new(),
-                    next_cursor: None,
-                    truncated: true,
-                });
+            Ok(Err(NativeSessionOpError::Timeout(detail))) => {
+                return Err(RuntimeError::SessionOps(
+                    SessionOpsError::NativeSessionScanTimeout(detail),
+                ));
+            }
+            Err(_) => {
+                return Err(RuntimeError::SessionOps(
+                    SessionOpsError::NativeSessionScanTimeout("扫描外部原生会话超时".into()),
+                ));
             }
             Ok(Err(op_err)) => return Err(map_list_op_error(op_err)),
         };
