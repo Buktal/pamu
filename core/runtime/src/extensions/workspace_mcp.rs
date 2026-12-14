@@ -75,82 +75,93 @@ struct CanonicalWorkspaceMcpDigestInput<'a> {
     headers: &'a BTreeMap<String, String>,
 }
 
-/// Scans `<execution_root>/.mcp.json` safely with symlink escape guard, 64-entry cap, and per-entry isolation.
-pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredWorkspaceMcp {
-    let mut result = DiscoveredWorkspaceMcp::default();
+/// Reads and validates `<execution_root>/.mcp.json` safely with symlink escape and size checks.
+fn read_validated_workspace_mcp_json(
+    execution_root: &Path,
+    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
+) -> Option<Value> {
     let mcp_path = execution_root.join(".mcp.json");
     let meta = match fs::symlink_metadata(&mcp_path) {
         Ok(meta) => meta,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return result,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
         Err(err) => {
-            result.diagnostics.push(ExtensionDiscoveryDiagnostic {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "workspace_mcp_unreadable".into(),
                 severity: "warning".into(),
                 path: Some(".mcp.json".into()),
                 message: format!("Unable to inspect .mcp.json: {err}"),
             });
-            return result;
+            return None;
         }
     };
 
     if !is_within_workspace_boundary(execution_root, &mcp_path, meta.file_type().is_symlink()) {
-        result.diagnostics.push(ExtensionDiscoveryDiagnostic {
+        diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "symlink_escape".into(),
             severity: "warning".into(),
             path: Some(".mcp.json".into()),
             message: "Skipped .mcp.json because it resolves outside the workspace boundary".into(),
         });
-        return result;
+        return None;
     }
 
     let file_meta = match fs::metadata(&mcp_path) {
         Ok(m) if m.is_file() => m,
-        Ok(_) => return result,
+        Ok(_) => return None,
         Err(err) => {
-            result.diagnostics.push(ExtensionDiscoveryDiagnostic {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "workspace_mcp_unreadable".into(),
                 severity: "warning".into(),
                 path: Some(".mcp.json".into()),
                 message: format!("Unable to read .mcp.json metadata: {err}"),
             });
-            return result;
+            return None;
         }
     };
 
     if file_meta.len() > MAX_WORKSPACE_MCP_FILE_BYTES {
-        result.diagnostics.push(ExtensionDiscoveryDiagnostic {
+        diagnostics.push(ExtensionDiscoveryDiagnostic {
             code: "workspace_mcp_too_large".into(),
             severity: "warning".into(),
             path: Some(".mcp.json".into()),
             message: "Skipped .mcp.json because it exceeds the 1 MiB size bound".into(),
         });
-        return result;
+        return None;
     }
 
     let raw = match fs::read_to_string(&mcp_path) {
         Ok(content) => content,
         Err(err) => {
-            result.diagnostics.push(ExtensionDiscoveryDiagnostic {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "workspace_mcp_unreadable".into(),
                 severity: "warning".into(),
                 path: Some(".mcp.json".into()),
                 message: format!("Unable to read .mcp.json: {err}"),
             });
-            return result;
+            return None;
         }
     };
 
-    let parsed: Value = match serde_json::from_str(&raw) {
-        Ok(value) => value,
+    match serde_json::from_str(&raw) {
+        Ok(value) => Some(value),
         Err(err) => {
-            result.diagnostics.push(ExtensionDiscoveryDiagnostic {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
                 code: "workspace_mcp_parse_failed".into(),
                 severity: "warning".into(),
                 path: Some(".mcp.json".into()),
                 message: format!("Failed to parse .mcp.json: {err}"),
             });
-            return result;
+            None
         }
+    }
+}
+
+/// Scans `<execution_root>/.mcp.json` safely with symlink escape guard, 64-entry cap, and per-entry isolation.
+pub fn discover_workspace_mcp_declarations(execution_root: &Path) -> DiscoveredWorkspaceMcp {
+    let mut result = DiscoveredWorkspaceMcp::default();
+    let Some(parsed) = read_validated_workspace_mcp_json(execution_root, &mut result.diagnostics)
+    else {
+        return result;
     };
 
     let Some(servers_obj) = parsed.get("mcpServers").and_then(Value::as_object) else {

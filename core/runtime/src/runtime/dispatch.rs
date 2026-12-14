@@ -487,6 +487,80 @@ impl State {
         Ok(())
     }
 
+    /// Computes a redacted failure detail and numbered error string for failed turns.
+    fn build_turn_failure_detail(
+        &self,
+        thread_id: Uuid,
+        status: TurnStatus,
+        error: &mut Option<String>,
+        provider_failure: Option<ProviderFailure>,
+    ) -> (Option<Uuid>, Option<crate::model::FailureDetail>) {
+        let error_id = (status == TurnStatus::Failed).then(|| {
+            diagnostics::failure(diagnostics::stage::PROVIDER, DEFAULT_TURN_FAILURE_SUMMARY)
+        });
+        let Some(id) = error_id else {
+            return (None, None);
+        };
+        let known_secrets: Vec<String> = self
+            .connections
+            .get(&thread_id)
+            .map(|conn| conn.active_secret_values.clone())
+            .unwrap_or_default();
+        let detail = build_failure_detail_with_secrets(
+            provider_failure,
+            error.as_deref(),
+            DEFAULT_TURN_FAILURE_SUMMARY,
+            id,
+            &known_secrets,
+        );
+        *error = Some(diagnostics::numbered_message(&detail.summary, id));
+        (Some(id), Some(detail))
+    }
+
+    /// Updates bounded per-instance passive failure diagnostics when a turn settles.
+    fn record_instance_finish_failure(
+        &self,
+        thread_id: Uuid,
+        status: TurnStatus,
+        failure_detail: Option<&crate::model::FailureDetail>,
+        now_ms: i64,
+    ) {
+        let Some(inner) = self.weak_inner.upgrade() else {
+            return;
+        };
+        let Ok(thread_record) = self.store.with_reader_sync(|store| store.thread(thread_id)) else {
+            return;
+        };
+        let mut failures = inner.instance_failures.write().expect("lock poisoned");
+        if let Some(detail) = failure_detail {
+            if !failures.contains_key(&thread_record.instance_id)
+                && failures.len() >= crate::model::MAX_PROVIDER_INSTANCES
+                && let Some(oldest_key) = failures
+                    .iter()
+                    .min_by_key(|(_, summary)| summary.occurred_at_ms)
+                    .map(|(k, _)| k.clone())
+            {
+                failures.remove(&oldest_key);
+            }
+            failures.insert(
+                thread_record.instance_id,
+                crate::usage::RuntimeInstanceFailureSummary {
+                    category: detail.category,
+                    code: detail.code.clone(),
+                    summary: detail.summary.clone(),
+                    error_id: detail.error_id,
+                    retryable: detail.retryable,
+                    reset_at_ms: detail.reset_at_ms,
+                    retry_after_ms: detail.retry_after_ms,
+                    occurred_at_ms: now_ms,
+                    thread_id: Some(thread_id),
+                },
+            );
+        } else if status == TurnStatus::Completed {
+            failures.remove(&thread_record.instance_id);
+        }
+    }
+
     /// Flushes queued deltas, settles open items, builds redacted failure detail when failed,
     /// links provider failures to the diagnostic stream, and persists final turn state.
     pub(super) fn finish(
@@ -510,60 +584,9 @@ impl State {
             live.turn_id() == turn_id && live.kind() == crate::session_ops::TurnKind::Compaction
         });
 
-        let error_id = (status == TurnStatus::Failed).then(|| {
-            diagnostics::failure(diagnostics::stage::PROVIDER, DEFAULT_TURN_FAILURE_SUMMARY)
-        });
-        let known_secrets: Vec<String> = self
-            .connections
-            .get(&thread_id)
-            .map(|conn| conn.active_secret_values.clone())
-            .unwrap_or_default();
-        let failure_detail = if let Some(id) = error_id {
-            let detail = build_failure_detail_with_secrets(
-                provider_failure,
-                error.as_deref(),
-                DEFAULT_TURN_FAILURE_SUMMARY,
-                id,
-                &known_secrets,
-            );
-            error = Some(diagnostics::numbered_message(&detail.summary, id));
-            Some(detail)
-        } else {
-            None
-        };
-
-        if let Some(inner) = self.weak_inner.upgrade()
-            && let Ok(thread_record) = self.store.with_reader_sync(|store| store.thread(thread_id))
-        {
-            let mut failures = inner.instance_failures.write().expect("lock poisoned");
-            if let Some(detail) = &failure_detail {
-                if !failures.contains_key(&thread_record.instance_id)
-                    && failures.len() >= crate::model::MAX_PROVIDER_INSTANCES
-                    && let Some(oldest_key) = failures
-                        .iter()
-                        .min_by_key(|(_, summary)| summary.occurred_at_ms)
-                        .map(|(k, _)| k.clone())
-                {
-                    failures.remove(&oldest_key);
-                }
-                failures.insert(
-                    thread_record.instance_id,
-                    crate::usage::RuntimeInstanceFailureSummary {
-                        category: detail.category,
-                        code: detail.code.clone(),
-                        summary: detail.summary.clone(),
-                        error_id: detail.error_id,
-                        retryable: detail.retryable,
-                        reset_at_ms: detail.reset_at_ms,
-                        retry_after_ms: detail.retry_after_ms,
-                        occurred_at_ms: now_ms,
-                        thread_id: Some(thread_id),
-                    },
-                );
-            } else if status == TurnStatus::Completed {
-                failures.remove(&thread_record.instance_id);
-            }
-        }
+        let (error_id, failure_detail) =
+            self.build_turn_failure_detail(thread_id, status, &mut error, provider_failure);
+        self.record_instance_finish_failure(thread_id, status, failure_detail.as_ref(), now_ms);
 
         let result = (|| {
             self.close_requests(thread_id)?;

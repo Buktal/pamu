@@ -238,83 +238,22 @@ fn merge_renamed_file_into_scope(
     old_path: String,
     (before_commit, after_commit): (&str, &str),
 ) {
-    let ScopeAccumulator {
-        order,
-        map,
-        turn_file_paths,
-    } = acc;
-    if let Some(prev) = map.remove(&old_path) {
-        order.retain(|item| item != &old_path);
-        rewrite_turn_file_paths(turn_file_paths, &old_path, &norm_path);
-
-        let (chained_old, chained_old_before, chained_target_before, chained_kind) =
-            if prev.kind == CheckpointFileChangeKind::Added {
-                (
-                    None,
-                    None,
-                    before_commit.to_string(),
-                    CheckpointFileChangeKind::Added,
-                )
-            } else {
-                let origin_old = prev.old_path.unwrap_or(old_path);
-                let origin_before = prev
-                    .old_path_before_commit
-                    .unwrap_or(prev.target_before_commit);
-                if origin_old == norm_path {
-                    (
-                        None,
-                        None,
-                        origin_before,
-                        CheckpointFileChangeKind::Modified,
-                    )
-                } else {
-                    (
-                        Some(origin_old),
-                        Some(origin_before),
-                        before_commit.to_string(),
-                        CheckpointFileChangeKind::Renamed,
-                    )
-                }
-            };
-
-        if let Some(existing) = map.get_mut(&norm_path) {
-            existing.old_path = chained_old;
-            existing.old_path_before_commit = chained_old_before;
-            existing.additions = existing
-                .additions
-                .saturating_add(prev.additions)
-                .saturating_add(file.additions);
-            existing.deletions = existing
-                .deletions
-                .saturating_add(prev.deletions)
-                .saturating_add(file.deletions);
-            existing.is_binary |= prev.is_binary || file.is_binary;
-            existing.expected_after_commit = after_commit.to_string();
-            if existing.kind == CheckpointFileChangeKind::Deleted {
-                existing.kind = CheckpointFileChangeKind::Modified;
-            }
-        } else {
-            order.push(norm_path.clone());
-            map.insert(
-                norm_path.clone(),
-                AggregatedFileSpec {
-                    path: norm_path,
-                    old_path: chained_old,
-                    old_path_before_commit: chained_old_before,
-                    kind: chained_kind,
-                    additions: prev.additions.saturating_add(file.additions),
-                    deletions: prev.deletions.saturating_add(file.deletions),
-                    is_binary: prev.is_binary || file.is_binary,
-                    source_turn_id: prev.source_turn_id,
-                    target_before_commit: chained_target_before,
-                    expected_after_commit: after_commit.to_string(),
-                },
-            );
-        }
+    if let Some(prev) = acc.map.remove(&old_path) {
+        acc.order.retain(|item| item != &old_path);
+        rewrite_turn_file_paths(&mut acc.turn_file_paths, &old_path, &norm_path);
+        merge_chained_rename_spec(
+            acc,
+            file,
+            norm_path,
+            old_path,
+            prev,
+            before_commit,
+            after_commit,
+        );
         return;
     }
 
-    if let Some(existing) = map.get_mut(&norm_path) {
+    if let Some(existing) = acc.map.get_mut(&norm_path) {
         existing.old_path = Some(old_path);
         existing.old_path_before_commit = Some(before_commit.to_string());
         existing.additions = existing.additions.saturating_add(file.additions);
@@ -327,8 +266,8 @@ fn merge_renamed_file_into_scope(
         return;
     }
 
-    order.push(norm_path.clone());
-    map.insert(
+    acc.order.push(norm_path.clone());
+    acc.map.insert(
         norm_path.clone(),
         AggregatedFileSpec {
             path: norm_path,
@@ -340,6 +279,83 @@ fn merge_renamed_file_into_scope(
             is_binary: file.is_binary,
             source_turn_id: turn_id,
             target_before_commit: before_commit.to_string(),
+            expected_after_commit: after_commit.to_string(),
+        },
+    );
+}
+
+/// Applies an earlier scope entry (`prev`) whose path was subsequently renamed into `norm_path`.
+fn merge_chained_rename_spec(
+    acc: &mut ScopeAccumulator,
+    file: CheckpointFileSummary,
+    norm_path: String,
+    old_path: String,
+    prev: AggregatedFileSpec,
+    before_commit: &str,
+    after_commit: &str,
+) {
+    let (chained_old, chained_old_before, chained_target_before, chained_kind) =
+        if prev.kind == CheckpointFileChangeKind::Added {
+            (
+                None,
+                None,
+                before_commit.to_string(),
+                CheckpointFileChangeKind::Added,
+            )
+        } else {
+            let origin_old = prev.old_path.unwrap_or(old_path);
+            let origin_before = prev
+                .old_path_before_commit
+                .unwrap_or(prev.target_before_commit);
+            if origin_old == norm_path {
+                (
+                    None,
+                    None,
+                    origin_before,
+                    CheckpointFileChangeKind::Modified,
+                )
+            } else {
+                (
+                    Some(origin_old),
+                    Some(origin_before),
+                    before_commit.to_string(),
+                    CheckpointFileChangeKind::Renamed,
+                )
+            }
+        };
+
+    if let Some(existing) = acc.map.get_mut(&norm_path) {
+        existing.old_path = chained_old;
+        existing.old_path_before_commit = chained_old_before;
+        existing.additions = existing
+            .additions
+            .saturating_add(prev.additions)
+            .saturating_add(file.additions);
+        existing.deletions = existing
+            .deletions
+            .saturating_add(prev.deletions)
+            .saturating_add(file.deletions);
+        existing.is_binary |= prev.is_binary || file.is_binary;
+        existing.expected_after_commit = after_commit.to_string();
+        if existing.kind == CheckpointFileChangeKind::Deleted {
+            existing.kind = CheckpointFileChangeKind::Modified;
+        }
+        return;
+    }
+
+    acc.order.push(norm_path.clone());
+    acc.map.insert(
+        norm_path.clone(),
+        AggregatedFileSpec {
+            path: norm_path,
+            old_path: chained_old,
+            old_path_before_commit: chained_old_before,
+            kind: chained_kind,
+            additions: prev.additions.saturating_add(file.additions),
+            deletions: prev.deletions.saturating_add(file.deletions),
+            is_binary: prev.is_binary || file.is_binary,
+            source_turn_id: prev.source_turn_id,
+            target_before_commit: chained_target_before,
             expected_after_commit: after_commit.to_string(),
         },
     );

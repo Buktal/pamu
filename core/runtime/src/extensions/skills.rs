@@ -110,68 +110,112 @@ pub fn discover_skills(
     active_driver: Option<&str>,
 ) -> DiscoveredSkills {
     let mut out = DiscoveredSkills::default();
-    let mut workspace_skills = Vec::new();
-    let mut user_skills = Vec::new();
-    let mut seen_workspace_files = HashSet::new();
-    let mut seen_user_files = HashSet::new();
+    let workspace_skills =
+        scan_workspace_skill_roots(execution_root, workspace_id, &mut out.diagnostics);
+    let user_skills = scan_user_skill_roots(home_dir, &mut out.diagnostics);
 
-    if let Some(exec_root) = execution_root {
-        match dunce::canonicalize(exec_root) {
-            Ok(canonical_exec) => {
-                for spec in WORKSPACE_SKILL_ROOTS {
-                    let mut root = canonical_exec.clone();
-                    for seg in spec.segments {
-                        root.push(seg);
-                    }
-                    scan_skill_root(
-                        &root,
-                        Some(&canonical_exec),
-                        workspace_id,
-                        SkillScope::Workspace,
-                        spec,
-                        &mut workspace_skills,
-                        &mut seen_workspace_files,
-                        &mut out.diagnostics,
-                    );
-                }
-            }
-            Err(_) => {
-                out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-                    code: "skill_root_unreadable".into(),
-                    severity: "error".into(),
-                    path: Some(exec_root.to_string_lossy().into_owned()),
-                    message: "Unable to resolve execution root for skill discovery".into(),
-                });
-            }
-        }
-    }
-
-    if let Some(home) = home_dir {
-        let canonical_home = dunce::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-        for spec in USER_SKILL_ROOTS {
-            let mut root = canonical_home.clone();
-            for seg in spec.segments {
-                root.push(seg);
-            }
-            scan_skill_root(
-                &root,
-                None,
-                None,
-                SkillScope::UserGlobal,
-                spec,
-                &mut user_skills,
-                &mut seen_user_files,
-                &mut out.diagnostics,
-            );
-        }
-    }
-
-    // Deduplicate same-name skills within each scope (keeping first discovered directory order
-    // while merging recognized_by drivers).
+    // Deduplicate same-name skills within each scope and annotate workspace > user shadowing.
     let mut ws_dedup = dedup_within_scope(workspace_skills);
     let mut user_dedup = dedup_within_scope(user_skills);
+    annotate_skill_shadowing(&mut ws_dedup, &mut user_dedup);
 
-    // Annotate workspace > user-global shadowing while preserving shadowed user entries for attribution.
+    let mut combined = Vec::with_capacity(ws_dedup.len() + user_dedup.len());
+    combined.extend(ws_dedup);
+    combined.extend(user_dedup);
+    append_provider_native_skills(
+        &mut combined,
+        provider_native_commands,
+        active_driver,
+        workspace_id,
+    );
+
+    if combined.len() > MAX_WORKSPACE_SKILLS {
+        combined.truncate(MAX_WORKSPACE_SKILLS);
+        out.truncated = true;
+        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
+            code: "skills_truncated".into(),
+            severity: "warning".into(),
+            path: None,
+            message: format!(
+                "Discovered skills exceeded cap of {MAX_WORKSPACE_SKILLS}; remaining entries omitted"
+            ),
+        });
+    }
+    out.skills = combined;
+    out
+}
+
+/// Scans all workspace-level skill roots beneath `execution_root`.
+fn scan_workspace_skill_roots(
+    execution_root: Option<&Path>,
+    workspace_id: Option<Uuid>,
+    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
+) -> Vec<SkillEntry> {
+    let mut skills = Vec::new();
+    let Some(exec_root) = execution_root else {
+        return skills;
+    };
+    let Ok(canonical_exec) = dunce::canonicalize(exec_root) else {
+        diagnostics.push(ExtensionDiscoveryDiagnostic {
+            code: "skill_root_unreadable".into(),
+            severity: "error".into(),
+            path: Some(exec_root.to_string_lossy().into_owned()),
+            message: "Unable to resolve execution root for skill discovery".into(),
+        });
+        return skills;
+    };
+    let mut seen_files = HashSet::new();
+    for spec in WORKSPACE_SKILL_ROOTS {
+        let mut root = canonical_exec.clone();
+        for seg in spec.segments {
+            root.push(seg);
+        }
+        scan_skill_root(
+            &root,
+            Some(&canonical_exec),
+            workspace_id,
+            SkillScope::Workspace,
+            spec,
+            &mut skills,
+            &mut seen_files,
+            diagnostics,
+        );
+    }
+    skills
+}
+
+/// Scans all user-global skill roots beneath `home_dir`.
+fn scan_user_skill_roots(
+    home_dir: Option<&Path>,
+    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
+) -> Vec<SkillEntry> {
+    let mut skills = Vec::new();
+    let Some(home) = home_dir else {
+        return skills;
+    };
+    let canonical_home = dunce::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let mut seen_files = HashSet::new();
+    for spec in USER_SKILL_ROOTS {
+        let mut root = canonical_home.clone();
+        for seg in spec.segments {
+            root.push(seg);
+        }
+        scan_skill_root(
+            &root,
+            None,
+            None,
+            SkillScope::UserGlobal,
+            spec,
+            &mut skills,
+            &mut seen_files,
+            diagnostics,
+        );
+    }
+    skills
+}
+
+/// Annotates `shadows_user_global` and `shadowed_by_workspace` across deduplicated scope lists.
+fn annotate_skill_shadowing(ws_dedup: &mut [SkillEntry], user_dedup: &mut [SkillEntry]) {
     let ws_names: HashSet<String> = ws_dedup
         .iter()
         .map(|s| s.name.to_ascii_lowercase())
@@ -180,23 +224,25 @@ pub fn discover_skills(
         .iter()
         .map(|s| s.name.to_ascii_lowercase())
         .collect();
-
-    for entry in &mut ws_dedup {
+    for entry in ws_dedup {
         if user_names.contains(&entry.name.to_ascii_lowercase()) {
             entry.shadows_user_global = true;
         }
     }
-    for entry in &mut user_dedup {
+    for entry in user_dedup {
         if ws_names.contains(&entry.name.to_ascii_lowercase()) {
             entry.shadowed_by_workspace = true;
         }
     }
+}
 
-    let mut combined = Vec::with_capacity(ws_dedup.len() + user_dedup.len());
-    combined.extend(ws_dedup);
-    combined.extend(user_dedup);
-
-    // Merge provider-native skills that were not already discovered from disk.
+/// Appends provider-native skills not already discovered on disk in workspace or user scope.
+fn append_provider_native_skills(
+    combined: &mut Vec<SkillEntry>,
+    provider_native_commands: &[SlashCommandInfo],
+    active_driver: Option<&str>,
+    workspace_id: Option<Uuid>,
+) {
     let existing_names: HashSet<String> = combined
         .iter()
         .map(|s| s.name.to_ascii_lowercase())
@@ -228,21 +274,6 @@ pub fn discover_skills(
             recognized_by: vec![driver_label.to_string()],
         });
     }
-
-    if combined.len() > MAX_WORKSPACE_SKILLS {
-        combined.truncate(MAX_WORKSPACE_SKILLS);
-        out.truncated = true;
-        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "skills_truncated".into(),
-            severity: "warning".into(),
-            path: None,
-            message: format!(
-                "Discovered skills exceeded cap of {MAX_WORKSPACE_SKILLS}; remaining entries omitted"
-            ),
-        });
-    }
-    out.skills = combined;
-    out
 }
 
 /// Scans single-level `<skill_root>/<folder>/SKILL.md` directories with boundary validation.
@@ -315,100 +346,121 @@ fn scan_skill_root(
     subdirs.sort();
 
     for folder in subdirs {
-        let skill_file = folder.join("SKILL.md");
-        if fs::symlink_metadata(&skill_file).is_err() {
-            continue;
+        if let Some(entry) = load_skill_folder_entry(
+            &folder,
+            workspace_boundary,
+            workspace_id,
+            scope,
+            spec,
+            seen_files,
+            diagnostics,
+        ) {
+            out_skills.push(entry);
         }
-        let folder_name = folder
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("skill")
-            .to_string();
-        let display_rel = format!("{}/{}/SKILL.md", spec.source_label, folder_name);
+    }
+}
 
-        let canonical_file = match dunce::canonicalize(&skill_file) {
-            Ok(path) => path,
-            Err(err) => {
-                diagnostics.push(ExtensionDiscoveryDiagnostic {
-                    code: "skill_unreadable".into(),
-                    severity: "error".into(),
-                    path: Some(display_rel),
-                    message: format!("Cannot access SKILL.md: {}", classify_io_err(&err)),
-                });
-                continue;
-            }
-        };
-        if let Some(boundary) = workspace_boundary
-            && !canonical_file.starts_with(boundary)
-        {
+/// Validates and parses `<folder>/SKILL.md`, enforcing workspace boundary containment and deduplication.
+fn load_skill_folder_entry(
+    folder: &Path,
+    workspace_boundary: Option<&Path>,
+    workspace_id: Option<Uuid>,
+    scope: SkillScope,
+    spec: &SkillRootSpec,
+    seen_files: &mut HashSet<PathBuf>,
+    diagnostics: &mut Vec<ExtensionDiscoveryDiagnostic>,
+) -> Option<SkillEntry> {
+    let skill_file = folder.join("SKILL.md");
+    if fs::symlink_metadata(&skill_file).is_err() {
+        return None;
+    }
+    let folder_name = folder
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("skill")
+        .to_string();
+    let display_rel = format!("{}/{}/SKILL.md", spec.source_label, folder_name);
+
+    let canonical_file = match dunce::canonicalize(&skill_file) {
+        Ok(path) => path,
+        Err(err) => {
             diagnostics.push(ExtensionDiscoveryDiagnostic {
-                code: "symlink_escape".into(),
+                code: "skill_unreadable".into(),
+                severity: "error".into(),
+                path: Some(display_rel),
+                message: format!("Cannot access SKILL.md: {}", classify_io_err(&err)),
+            });
+            return None;
+        }
+    };
+    if let Some(boundary) = workspace_boundary
+        && !canonical_file.starts_with(boundary)
+    {
+        diagnostics.push(ExtensionDiscoveryDiagnostic {
+            code: "symlink_escape".into(),
+            severity: "warning".into(),
+            path: Some(display_rel),
+            message: "Blocked SKILL.md symlink/junction pointing outside workspace boundary".into(),
+        });
+        return None;
+    }
+    if !canonical_file.is_file() || !seen_files.insert(canonical_file.clone()) {
+        return None;
+    }
+
+    let content = match read_skill_file(&canonical_file) {
+        Ok(text) => text,
+        Err(err) => {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
+                code: "skill_unreadable".into(),
+                severity: "error".into(),
+                path: Some(display_rel),
+                message: format!("Cannot read SKILL.md: {}", classify_io_err(&err)),
+            });
+            return None;
+        }
+    };
+    let parsed = match parse_skill_frontmatter(&content, &folder_name) {
+        Ok(meta) => meta,
+        Err(reason) => {
+            diagnostics.push(ExtensionDiscoveryDiagnostic {
+                code: "skill_frontmatter_invalid".into(),
                 severity: "warning".into(),
                 path: Some(display_rel),
-                message: "Blocked SKILL.md symlink/junction pointing outside workspace boundary"
-                    .into(),
+                message: reason,
             });
-            continue;
+            return None;
         }
-        if !canonical_file.is_file() || !seen_files.insert(canonical_file.clone()) {
-            continue;
-        }
+    };
 
-        let content = match read_skill_file(&canonical_file) {
-            Ok(text) => text,
-            Err(err) => {
-                diagnostics.push(ExtensionDiscoveryDiagnostic {
-                    code: "skill_unreadable".into(),
-                    severity: "error".into(),
-                    path: Some(display_rel),
-                    message: format!("Cannot read SKILL.md: {}", classify_io_err(&err)),
-                });
-                continue;
-            }
-        };
-
-        let parsed = match parse_skill_frontmatter(&content, &folder_name) {
-            Ok(meta) => meta,
-            Err(reason) => {
-                diagnostics.push(ExtensionDiscoveryDiagnostic {
-                    code: "skill_frontmatter_invalid".into(),
-                    severity: "warning".into(),
-                    path: Some(display_rel),
-                    message: reason,
-                });
-                continue;
-            }
-        };
-
-        let (description, description_truncated) = truncate_skill_description(&parsed.description);
-        let relative_path = workspace_boundary
-            .and_then(|boundary| canonical_file.strip_prefix(boundary).ok())
-            .map(|rel| rel.to_string_lossy().replace('\\', "/"));
-        let scope_prefix = match scope {
-            SkillScope::Workspace => "workspace",
-            SkillScope::UserGlobal => "user",
-            SkillScope::ProviderNative => "native",
-        };
-        out_skills.push(SkillEntry {
-            id: format!("{scope_prefix}:{display_rel}"),
-            name: parsed.name,
-            description,
-            description_truncated,
-            scope,
-            source_label: spec.source_label.to_string(),
-            display_path: Some(display_rel),
-            relative_path,
-            workspace_id,
-            shadowed_by_workspace: false,
-            shadows_user_global: false,
-            disabled_in_workspace: false,
-            recognized_by: spec
-                .recognized_by
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect(),
-        });
-    }
+    let (description, description_truncated) = truncate_skill_description(&parsed.description);
+    let relative_path = workspace_boundary
+        .and_then(|boundary| canonical_file.strip_prefix(boundary).ok())
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"));
+    let scope_prefix = match scope {
+        SkillScope::Workspace => "workspace",
+        SkillScope::UserGlobal => "user",
+        SkillScope::ProviderNative => "native",
+    };
+    Some(SkillEntry {
+        id: format!("{scope_prefix}:{display_rel}"),
+        name: parsed.name,
+        description,
+        description_truncated,
+        scope,
+        source_label: spec.source_label.to_string(),
+        display_path: Some(display_rel),
+        relative_path,
+        workspace_id,
+        shadowed_by_workspace: false,
+        shadows_user_global: false,
+        disabled_in_workspace: false,
+        recognized_by: spec
+            .recognized_by
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect(),
+    })
 }
 
 /// Parsed metadata extracted from a `SKILL.md` document.

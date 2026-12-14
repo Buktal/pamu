@@ -255,7 +255,62 @@ impl Store {
         }
         Ok(())
     }
+}
 
+/// One typed daily rollup row fetched from `usage_daily_rollups`.
+type RollupRow = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    u64,
+    UsageTokenBuckets,
+    i64,
+    i64,
+    i64,
+    u64,
+    u64,
+    u64,
+    u64,
+);
+
+/// Column projection shared across `usage_daily_rollups` range queries.
+const SELECT_ROLLUP_COLS: &str = "SELECT date_local, provider, instance_id, model_id,
+            turn_count, input_tokens, output_tokens, cache_read_tokens,
+            cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
+            estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
+            estimated_cost_turns, unknown_cost_turns, duration_ms_sum
+     FROM usage_daily_rollups";
+
+/// Maps one SQLite `usage_daily_rollups` row into a typed `RollupRow` tuple.
+fn map_rollup_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RollupRow> {
+    let instance_raw: String = row.get(2)?;
+    let model_raw: String = row.get(3)?;
+    let tokens = UsageTokenBuckets::new(
+        row.get::<_, i64>(5)?.max(0) as u64,
+        row.get::<_, i64>(6)?.max(0) as u64,
+        row.get::<_, i64>(7)?.max(0) as u64,
+        row.get::<_, i64>(8)?.max(0) as u64,
+        row.get::<_, i64>(9)?.max(0) as u64,
+    );
+    Ok((
+        row.get::<_, String>(0)?,
+        row.get::<_, String>(1)?,
+        (!instance_raw.is_empty()).then_some(instance_raw),
+        (!model_raw.is_empty()).then_some(model_raw),
+        row.get::<_, i64>(4)?.max(0) as u64,
+        tokens,
+        row.get::<_, i64>(10)?,
+        row.get::<_, i64>(11)?,
+        row.get::<_, i64>(12)?,
+        row.get::<_, i64>(13)?.max(0) as u64,
+        row.get::<_, i64>(14)?.max(0) as u64,
+        row.get::<_, i64>(15)?.max(0) as u64,
+        row.get::<_, i64>(16)?.max(0) as u64,
+    ))
+}
+
+impl Store {
     /// Reads rolled-up `usage_daily_rollups` rows into the same accumulator using indexed predicates.
     fn ingest_rollup_rows(
         &self,
@@ -265,76 +320,28 @@ impl Store {
         heatmap_start: &str,
         range_start: Option<&str>,
     ) -> Result<(), RuntimeError> {
-        type RollupRow = (
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            u64,
-            UsageTokenBuckets,
-            i64,
-            i64,
-            i64,
-            u64,
-            u64,
-            u64,
-            u64,
-        );
-        const SELECT_ROLLUP_COLS: &str = "SELECT date_local, provider, instance_id, model_id,
-                    turn_count, input_tokens, output_tokens, cache_read_tokens,
-                    cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
-                    estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
-                    estimated_cost_turns, unknown_cost_turns, duration_ms_sum
-             FROM usage_daily_rollups";
-        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<RollupRow> {
-            let instance_raw: String = row.get(2)?;
-            let model_raw: String = row.get(3)?;
-            let tokens = UsageTokenBuckets::new(
-                row.get::<_, i64>(5)?.max(0) as u64,
-                row.get::<_, i64>(6)?.max(0) as u64,
-                row.get::<_, i64>(7)?.max(0) as u64,
-                row.get::<_, i64>(8)?.max(0) as u64,
-                row.get::<_, i64>(9)?.max(0) as u64,
-            );
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                (!instance_raw.is_empty()).then_some(instance_raw),
-                (!model_raw.is_empty()).then_some(model_raw),
-                row.get::<_, i64>(4)?.max(0) as u64,
-                tokens,
-                row.get::<_, i64>(10)?,
-                row.get::<_, i64>(11)?,
-                row.get::<_, i64>(12)?,
-                row.get::<_, i64>(13)?.max(0) as u64,
-                row.get::<_, i64>(14)?.max(0) as u64,
-                row.get::<_, i64>(15)?.max(0) as u64,
-                row.get::<_, i64>(16)?.max(0) as u64,
-            ))
-        };
-
         let rows: Vec<RollupRow> = match (workspace_filter, min_date) {
             (Some(ws), Some(date)) => self
                 .connection
                 .prepare_cached(&format!(
                     "{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1 AND date_local >= ?2"
                 ))?
-                .query_map(params![ws, date], map_row)?
+                .query_map(params![ws, date], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (Some(ws), None) => self
                 .connection
                 .prepare_cached(&format!("{SELECT_ROLLUP_COLS} WHERE workspace_id = ?1"))?
-                .query_map(params![ws], map_row)?
+                .query_map(params![ws], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (None, Some(date)) => self
                 .connection
                 .prepare_cached(&format!("{SELECT_ROLLUP_COLS} WHERE date_local >= ?1"))?
-                .query_map(params![date], map_row)?
+                .query_map(params![date], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
             (None, None) => self
                 .connection
                 .prepare_cached(SELECT_ROLLUP_COLS)?
-                .query_map([], map_row)?
+                .query_map([], map_rollup_row)?
                 .collect::<Result<Vec<_>, _>>()?,
         };
 

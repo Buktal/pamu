@@ -31,6 +31,73 @@ pub(crate) struct StoredWorkspace {
 /// Shared column list selected from `workspaces`.
 const WORKSPACE_COLUMNS: &str = "id, path, name, last_opened_at, default_instance_id, default_model_id, default_permission_mode";
 
+/// Merges a relocated workspace into an already-registered conflicting `existing_id` transactionally.
+fn merge_workspace_records_tx(
+    tx: &Transaction<'_>,
+    workspace_id: Uuid,
+    existing_id: Uuid,
+    target: &CanonicalWorkspace,
+    now_ms: i64,
+) -> Result<(), RuntimeError> {
+    // Merge threads into the already-registered physical directory; update `workspace` ONLY for
+    // main-directory threads (`worktree_path IS NULL`) so worktree-bound threads keep their own paths.
+    tx.execute(
+        "UPDATE threads SET workspace_id = ?, workspace = ? WHERE workspace_id = ? AND worktree_path IS NULL",
+        params![existing_id, &target.path_str, workspace_id],
+    )?;
+    tx.execute(
+        "UPDATE threads SET workspace_id = ? WHERE workspace_id = ? AND worktree_path IS NOT NULL",
+        params![existing_id, workspace_id],
+    )?;
+    tx.execute(
+        "UPDATE usage_records SET workspace_id = ? WHERE workspace_id = ?",
+        params![existing_id, workspace_id],
+    )?;
+    let from_ws = workspace_id.to_string();
+    let to_ws = existing_id.to_string();
+    tx.execute(
+        "INSERT INTO usage_daily_rollups (
+             date_local, workspace_id, provider, instance_id, model_id,
+             turn_count, input_tokens, output_tokens, cache_read_tokens,
+             cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
+             estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
+             estimated_cost_turns, unknown_cost_turns, duration_ms_sum
+         )
+         SELECT date_local, ?1, provider, instance_id, model_id,
+                turn_count, input_tokens, output_tokens, cache_read_tokens,
+                cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
+                estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
+                estimated_cost_turns, unknown_cost_turns, duration_ms_sum
+         FROM usage_daily_rollups
+         WHERE workspace_id = ?2
+         ON CONFLICT(date_local, workspace_id, provider, instance_id, model_id) DO UPDATE SET
+             turn_count = turn_count + excluded.turn_count,
+             input_tokens = input_tokens + excluded.input_tokens,
+             output_tokens = output_tokens + excluded.output_tokens,
+             cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
+             cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
+             reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens,
+             known_cost_nanodollars = known_cost_nanodollars + excluded.known_cost_nanodollars,
+             estimated_cost_nanodollars = estimated_cost_nanodollars + excluded.estimated_cost_nanodollars,
+             cache_savings_nanodollars = cache_savings_nanodollars + excluded.cache_savings_nanodollars,
+             known_cost_turns = known_cost_turns + excluded.known_cost_turns,
+             estimated_cost_turns = estimated_cost_turns + excluded.estimated_cost_turns,
+             unknown_cost_turns = unknown_cost_turns + excluded.unknown_cost_turns,
+             duration_ms_sum = duration_ms_sum + excluded.duration_ms_sum",
+        params![to_ws, from_ws],
+    )?;
+    tx.execute(
+        "DELETE FROM usage_daily_rollups WHERE workspace_id = ?",
+        [from_ws],
+    )?;
+    tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
+    tx.execute(
+        "UPDATE workspaces SET path = ?, name = ?, last_opened_at = ? WHERE id = ?",
+        params![&target.path_str, &target.name, now_ms, existing_id],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Lists all registered local workspaces ordered by most recently opened first.
     pub fn list_workspaces(&self) -> Result<Vec<StoredWorkspace>, RuntimeError> {
@@ -131,62 +198,7 @@ impl Store {
             .optional()?;
 
         let surviving_id = if let Some(existing_id) = conflicting.filter(|id| *id != workspace_id) {
-            // Merge threads into the already-registered physical directory; update `workspace` ONLY for
-            // main-directory threads (`worktree_path IS NULL`) so worktree-bound threads keep their own paths.
-            tx.execute(
-                "UPDATE threads SET workspace_id = ?, workspace = ? WHERE workspace_id = ? AND worktree_path IS NULL",
-                params![existing_id, &target.path_str, workspace_id],
-            )?;
-            tx.execute(
-                "UPDATE threads SET workspace_id = ? WHERE workspace_id = ? AND worktree_path IS NOT NULL",
-                params![existing_id, workspace_id],
-            )?;
-            tx.execute(
-                "UPDATE usage_records SET workspace_id = ? WHERE workspace_id = ?",
-                params![existing_id, workspace_id],
-            )?;
-            let from_ws = workspace_id.to_string();
-            let to_ws = existing_id.to_string();
-            tx.execute(
-                "INSERT INTO usage_daily_rollups (
-                     date_local, workspace_id, provider, instance_id, model_id,
-                     turn_count, input_tokens, output_tokens, cache_read_tokens,
-                     cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
-                     estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
-                     estimated_cost_turns, unknown_cost_turns, duration_ms_sum
-                 )
-                 SELECT date_local, ?1, provider, instance_id, model_id,
-                        turn_count, input_tokens, output_tokens, cache_read_tokens,
-                        cache_write_tokens, reasoning_tokens, known_cost_nanodollars,
-                        estimated_cost_nanodollars, cache_savings_nanodollars, known_cost_turns,
-                        estimated_cost_turns, unknown_cost_turns, duration_ms_sum
-                 FROM usage_daily_rollups
-                 WHERE workspace_id = ?2
-                 ON CONFLICT(date_local, workspace_id, provider, instance_id, model_id) DO UPDATE SET
-                     turn_count = turn_count + excluded.turn_count,
-                     input_tokens = input_tokens + excluded.input_tokens,
-                     output_tokens = output_tokens + excluded.output_tokens,
-                     cache_read_tokens = cache_read_tokens + excluded.cache_read_tokens,
-                     cache_write_tokens = cache_write_tokens + excluded.cache_write_tokens,
-                     reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens,
-                     known_cost_nanodollars = known_cost_nanodollars + excluded.known_cost_nanodollars,
-                     estimated_cost_nanodollars = estimated_cost_nanodollars + excluded.estimated_cost_nanodollars,
-                     cache_savings_nanodollars = cache_savings_nanodollars + excluded.cache_savings_nanodollars,
-                     known_cost_turns = known_cost_turns + excluded.known_cost_turns,
-                     estimated_cost_turns = estimated_cost_turns + excluded.estimated_cost_turns,
-                     unknown_cost_turns = unknown_cost_turns + excluded.unknown_cost_turns,
-                     duration_ms_sum = duration_ms_sum + excluded.duration_ms_sum",
-                params![to_ws, from_ws],
-            )?;
-            tx.execute(
-                "DELETE FROM usage_daily_rollups WHERE workspace_id = ?",
-                [from_ws],
-            )?;
-            tx.execute("DELETE FROM workspaces WHERE id = ?", [workspace_id])?;
-            tx.execute(
-                "UPDATE workspaces SET path = ?, name = ?, last_opened_at = ? WHERE id = ?",
-                params![&target.path_str, &target.name, now_ms, existing_id],
-            )?;
+            merge_workspace_records_tx(&tx, workspace_id, existing_id, target, now_ms)?;
             existing_id
         } else {
             tx.execute(

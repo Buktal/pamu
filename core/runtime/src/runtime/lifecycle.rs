@@ -31,20 +31,12 @@ impl AgentRuntime {
         running + queued
     }
 
-    /// Summarizes all currently active/queued turns and pending interaction requests across live connections.
-    pub async fn exit_summary(&self) -> RuntimeExitSummary {
-        let workspace_names: std::collections::HashMap<Uuid, String> = self
-            .inner
-            .store
-            .read(|store| store.list_workspaces())
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|ws| (ws.id, ws.name))
-            .collect();
-        let state = self.inner.state.lock().await;
-        let mut active_turns = Vec::new();
-        let mut pending_interactions = Vec::new();
+    /// Collects active connection turns, queued write/post-compaction turns, and pending interactions.
+    fn collect_turn_and_interaction_summaries(
+        state: &super::state::State,
+        active_turns: &mut Vec<ActiveTurnSummary>,
+        pending_interactions: &mut Vec<PendingInteractionSummary>,
+    ) {
         let mut thread_ids: Vec<Uuid> = state.connections.keys().copied().collect();
         thread_ids.sort();
 
@@ -117,12 +109,15 @@ impl AgentRuntime {
                 pending_requests: 0,
             });
         }
+    }
 
-        let active_compactions = state.active_compaction_summaries();
-        let shutting_down = state.shutting_down;
-        drop(state);
-
-        let active_worktree_creations = self
+    /// Reads registered host exit providers outside the state lock and populates `summary`.
+    fn populate_external_exit_entries(
+        &self,
+        summary: &mut RuntimeExitSummary,
+        workspace_names: &std::collections::HashMap<Uuid, String>,
+    ) {
+        summary.active_worktree_creations = self
             .inner
             .worktree_exit_provider
             .read()
@@ -131,7 +126,7 @@ impl AgentRuntime {
             .map(|provider| provider.active_worktree_creations())
             .unwrap_or_default();
 
-        let active_checkpoint_restores = self
+        summary.active_checkpoint_restores = self
             .inner
             .checkpoint_exit_provider
             .read()
@@ -140,7 +135,7 @@ impl AgentRuntime {
             .map(|provider| provider.active_checkpoint_restores())
             .unwrap_or_default();
 
-        let active_git_deliveries = self
+        summary.active_git_deliveries = self
             .inner
             .git_delivery_exit_provider
             .read()
@@ -162,6 +157,7 @@ impl AgentRuntime {
                 item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
             }
         }
+        summary.active_local_git_writes = active_local_git_writes;
 
         let mut active_terminals = self
             .inner
@@ -176,6 +172,7 @@ impl AgentRuntime {
                 item.workspace_name = workspace_names.get(&item.workspace_id).cloned();
             }
         }
+        summary.active_terminals = active_terminals;
 
         let (active_mcp_servers, active_mcp_tool_calls) = self
             .inner
@@ -190,60 +187,58 @@ impl AgentRuntime {
                 )
             })
             .unwrap_or_default();
+        summary.active_mcp_servers = active_mcp_servers;
+        summary.active_mcp_tool_calls = active_mcp_tool_calls;
+    }
 
-        RuntimeExitSummary {
+    /// Summarizes all currently active/queued turns and pending interaction requests across live connections.
+    pub async fn exit_summary(&self) -> RuntimeExitSummary {
+        let workspace_names: std::collections::HashMap<Uuid, String> = self
+            .inner
+            .store
+            .read(|store| store.list_workspaces())
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|ws| (ws.id, ws.name))
+            .collect();
+        let state = self.inner.state.lock().await;
+        let mut active_turns = Vec::new();
+        let mut pending_interactions = Vec::new();
+        Self::collect_turn_and_interaction_summaries(
+            &state,
+            &mut active_turns,
+            &mut pending_interactions,
+        );
+        let active_compactions = state.active_compaction_summaries();
+        let shutting_down = state.shutting_down;
+        drop(state);
+
+        let mut summary = RuntimeExitSummary {
             shutting_down,
             active_turns,
             pending_interactions,
-            active_worktree_creations,
-            active_checkpoint_restores,
-            active_git_deliveries,
+            active_worktree_creations: Vec::new(),
+            active_checkpoint_restores: Vec::new(),
+            active_git_deliveries: Vec::new(),
             active_compactions,
-            active_mcp_servers,
-            active_terminals,
-            active_local_git_writes,
-            active_mcp_tool_calls,
-        }
+            active_mcp_servers: 0,
+            active_terminals: Vec::new(),
+            active_local_git_writes: Vec::new(),
+            active_mcp_tool_calls: Vec::new(),
+        };
+        self.populate_external_exit_entries(&mut summary, &workspace_names);
+        summary
     }
 
-    /// Stops accepting new work, drains queued turns and pending interactions, runs registered
-    /// sibling shutdown hooks, waits up to `RUNTIME_SHUTDOWN_DEADLINE` for active sessions to exit
-    /// cleanly, and forcefully settles any remaining turns on timeout.
-    pub async fn shutdown(&self) -> ShutdownOutcome {
-        let connections = {
-            let mut state = self.inner.state.lock().await;
-            state.shutting_down = true;
-            state.drain_compactions_on_shutdown();
-            // Drain and settle every queued write turn first so releasing live leases never wakes waiters during exit.
-            let queued = state.write_leases.drain_all_queued();
-            let now_ms = now_epoch_millis();
-            for entry in queued {
-                let _ = state.set_status(
-                    entry.thread_id,
-                    entry.turn_id,
-                    TurnStatus::Interrupted,
-                    None,
-                    Some(INTERRUPTED_UNSTARTED_BY_EXIT_REASON.into()),
-                    None,
-                    Some(now_ms),
-                );
-            }
-            let thread_ids: Vec<Uuid> = state.connections.keys().copied().collect();
-            for thread_id in thread_ids {
-                let _ = state.close_requests(thread_id);
-            }
-            state
-                .connections
-                .values()
-                .map(|connection| (connection.commands.clone(), connection.closed.clone()))
-                .collect::<Vec<_>>()
-        };
-
-        // Run sibling shutdown hooks after `shutting_down = true` so no new mutations or watches can slip in.
-        self.run_shutdown_hooks().await;
-        self.inner.external_mcp_router.shutdown().await;
-
-        let graceful = tokio::time::timeout(RUNTIME_SHUTDOWN_DEADLINE, async {
+    /// Sends bounded shutdown signals to all live provider connections and awaits completion.
+    async fn await_graceful_connection_shutdown(
+        connections: Vec<(
+            tokio::sync::mpsc::Sender<ProviderCommand>,
+            tokio::sync::watch::Receiver<()>,
+        )>,
+    ) -> bool {
+        tokio::time::timeout(RUNTIME_SHUTDOWN_DEADLINE, async {
             let mut handles = Vec::with_capacity(connections.len());
             for (commands, mut closed) in connections {
                 handles.push(tokio::spawn(async move {
@@ -260,10 +255,12 @@ impl AgentRuntime {
             }
         })
         .await
-        .is_ok();
+        .is_ok()
+    }
 
+    /// Force-settles any connection-attached or pre-dispatch turns remaining after shutdown timeout.
+    fn force_settle_remaining_turns_on_shutdown(state: &mut super::state::State) -> usize {
         let mut forced_turns = 0usize;
-        let mut state = self.inner.state.lock().await;
         let remaining_threads: Vec<Uuid> = state.connections.keys().copied().collect();
         for thread_id in remaining_threads {
             let active_turn = state
@@ -312,7 +309,51 @@ impl AgentRuntime {
         }
         state.abort_all_live_turn_timers();
         state.live_turns.clear();
-        drop(state);
+        forced_turns
+    }
+
+    /// Stops accepting new work, drains queued turns and pending interactions, runs registered
+    /// sibling shutdown hooks, waits up to `RUNTIME_SHUTDOWN_DEADLINE` for active sessions to exit
+    /// cleanly, and forcefully settles any remaining turns on timeout.
+    pub async fn shutdown(&self) -> ShutdownOutcome {
+        let connections = {
+            let mut state = self.inner.state.lock().await;
+            state.shutting_down = true;
+            state.drain_compactions_on_shutdown();
+            // Drain and settle every queued write turn first so releasing live leases never wakes waiters during exit.
+            let queued = state.write_leases.drain_all_queued();
+            let now_ms = now_epoch_millis();
+            for entry in queued {
+                let _ = state.set_status(
+                    entry.thread_id,
+                    entry.turn_id,
+                    TurnStatus::Interrupted,
+                    None,
+                    Some(INTERRUPTED_UNSTARTED_BY_EXIT_REASON.into()),
+                    None,
+                    Some(now_ms),
+                );
+            }
+            let thread_ids: Vec<Uuid> = state.connections.keys().copied().collect();
+            for thread_id in thread_ids {
+                let _ = state.close_requests(thread_id);
+            }
+            state
+                .connections
+                .values()
+                .map(|connection| (connection.commands.clone(), connection.closed.clone()))
+                .collect::<Vec<_>>()
+        };
+
+        // Run sibling shutdown hooks after `shutting_down = true` so no new mutations or watches can slip in.
+        self.run_shutdown_hooks().await;
+        self.inner.external_mcp_router.shutdown().await;
+
+        let graceful = Self::await_graceful_connection_shutdown(connections).await;
+        let forced_turns = {
+            let mut state = self.inner.state.lock().await;
+            Self::force_settle_remaining_turns_on_shutdown(&mut state)
+        };
 
         self.inner.flush_quota_cache_on_shutdown().await;
 

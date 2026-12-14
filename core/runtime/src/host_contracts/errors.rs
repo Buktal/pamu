@@ -378,7 +378,15 @@ impl CommandFailureCode {
 
     /// Returns the canonical `snake_case` wire representation of this failure code.
     pub const fn as_str(self) -> &'static str {
-        match self {
+        if let Some(code) = self.as_core_str() {
+            return code;
+        }
+        self.as_subsystem_str()
+    }
+
+    /// Maps provider, lifecycle, thread, workspace, storage, attachment, and Git/PR failure codes.
+    const fn as_core_str(self) -> Option<&'static str> {
+        Some(match self {
             Self::UnknownProvider => "unknown_provider",
             Self::ProviderInstanceNotFound => "provider_instance_not_found",
             Self::ProviderInstanceDeleted => "provider_instance_deleted",
@@ -469,6 +477,13 @@ impl CommandFailureCode {
             Self::GitPushTimeout => "git_push_timeout",
             Self::GitPushCancelled => "git_push_cancelled",
             Self::GitPushFailed => "git_push_failed",
+            _ => return None,
+        })
+    }
+
+    /// Maps pull-request, checkpoint, terminal, session-op, extension, diagnostics, and host codes.
+    const fn as_subsystem_str(self) -> &'static str {
+        match self {
             Self::PullRequestUnsupportedHost => "pull_request_unsupported_host",
             Self::PullRequestGhNotInstalled => "pull_request_gh_not_installed",
             Self::PullRequestGhUnauthenticated => "pull_request_gh_unauthenticated",
@@ -545,6 +560,7 @@ impl CommandFailureCode {
             Self::UpdaterUnavailable => "updater_unavailable",
             Self::HostCommandFailed => "host_command_failed",
             Self::UnknownFailure => "unknown_failure",
+            _ => panic!("core failure codes handled in as_core_str"),
         }
     }
 }

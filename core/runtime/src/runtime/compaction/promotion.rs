@@ -6,10 +6,10 @@ use pamu_provider_api::{ProviderAdapter, ProviderSettings, WorkspaceBinding};
 use uuid::Uuid;
 
 use crate::{
-    model::{Thread, ThreadChange, TurnStatus},
+    model::{Thread, ThreadChange, Turn, TurnStatus},
     runtime::{
         hooks::CheckpointLifecycleHook,
-        state::RuntimeInner,
+        state::{RuntimeInner, State},
         write_lease::{LeaseAcquisition, PreDispatchTurnGuard, lease_key_for_thread},
     },
     support::now_epoch_millis,
@@ -76,6 +76,84 @@ async fn load_promotable_thread(inner: &RuntimeInner, thread_id: Uuid) -> Option
     }
 }
 
+/// Resolved inputs needed to dispatch a validated queued compaction under the runtime lock.
+struct ValidatedCompactionDispatch {
+    record: Thread,
+    runtime_settings: ProviderSettings,
+    provider: Arc<dyn ProviderAdapter>,
+    persisted_turn: Turn,
+    queued: QueuedCompaction,
+}
+
+/// Validates thread/provider state and loads the persisted turn for a promoted compaction.
+fn validate_promoted_compaction_inputs(
+    state: &mut State,
+    inner: &RuntimeInner,
+    thread_id: Uuid,
+    queued: QueuedCompaction,
+    record: Option<Thread>,
+    resolved: Option<Result<ProviderSettings, crate::RuntimeError>>,
+) -> Option<ValidatedCompactionDispatch> {
+    let Some(record) = record else {
+        let _ = state.settle_queued_compaction_cancelled(thread_id, queued, None);
+        state.advance_compaction_or_post_queue(thread_id);
+        return None;
+    };
+    let runtime_settings = match resolved {
+        Some(Ok(settings)) => settings,
+        Some(Err(error)) => {
+            let _ = state.settle_queued_compaction_cancelled(
+                thread_id,
+                queued,
+                Some(error.to_string()),
+            );
+            state.advance_compaction_or_post_queue(thread_id);
+            return None;
+        }
+        None => unreachable!("record was validated above"),
+    };
+    let Some(provider) = inner
+        .providers
+        .get(runtime_settings.provider.as_str())
+        .cloned()
+    else {
+        let _ = state.settle_queued_compaction_cancelled(
+            thread_id,
+            queued,
+            Some("Provider 不可用".into()),
+        );
+        state.advance_compaction_or_post_queue(thread_id);
+        return None;
+    };
+    let completed_turns = state
+        .store
+        .with_reader_sync(|store| store.count_completed_conversation_turns(thread_id))
+        .unwrap_or(0);
+    if completed_turns == 0 {
+        let _ = state.settle_queued_compaction_cancelled(
+            thread_id,
+            queued,
+            Some("没有可压缩的已完成对话历史".into()),
+        );
+        state.advance_compaction_or_post_queue(thread_id);
+        return None;
+    }
+    let Ok(Some(persisted_turn)) = state
+        .store
+        .with_reader_sync(|store| store.turn(thread_id, queued.turn_id))
+    else {
+        state.advance_compaction_or_post_queue(thread_id);
+        return None;
+    };
+    Some(ValidatedCompactionDispatch {
+        record,
+        runtime_settings,
+        provider,
+        persisted_turn,
+        queued,
+    })
+}
+
 /// Promotes a queued compaction turn after the preceding normal turn settles, resolving provider
 /// instance settings outside the global runtime mutex.
 pub(super) async fn finish_promoted_compaction_dispatch(
@@ -106,56 +184,16 @@ pub(super) async fn finish_promoted_compaction_dispatch(
     if state.shutting_down || state.deleting_threads.contains(&thread_id) {
         return;
     }
-    let Some(record) = record else {
-        let _ = state.settle_queued_compaction_cancelled(thread_id, queued, None);
-        state.advance_compaction_or_post_queue(thread_id);
-        return;
-    };
-    let runtime_settings = match resolved {
-        Some(Ok(settings)) => settings,
-        Some(Err(error)) => {
-            let _ = state.settle_queued_compaction_cancelled(
-                thread_id,
-                queued,
-                Some(error.to_string()),
-            );
-            state.advance_compaction_or_post_queue(thread_id);
-            return;
-        }
-        None => unreachable!("record was validated above"),
-    };
-    let Some(provider) = inner
-        .providers
-        .get(runtime_settings.provider.as_str())
-        .cloned()
+    let Some(ValidatedCompactionDispatch {
+        record,
+        runtime_settings,
+        provider,
+        mut persisted_turn,
+        queued,
+    }) = validate_promoted_compaction_inputs(
+        &mut state, &inner, thread_id, queued, record, resolved,
+    )
     else {
-        let _ = state.settle_queued_compaction_cancelled(
-            thread_id,
-            queued,
-            Some("Provider 不可用".into()),
-        );
-        state.advance_compaction_or_post_queue(thread_id);
-        return;
-    };
-    let completed_turns = state
-        .store
-        .with_reader_sync(|store| store.count_completed_conversation_turns(thread_id))
-        .unwrap_or(0);
-    if completed_turns == 0 {
-        let _ = state.settle_queued_compaction_cancelled(
-            thread_id,
-            queued,
-            Some("没有可压缩的已完成对话历史".into()),
-        );
-        state.advance_compaction_or_post_queue(thread_id);
-        return;
-    }
-
-    let Ok(Some(mut persisted_turn)) = state
-        .store
-        .with_reader_sync(|store| store.turn(thread_id, queued.turn_id))
-    else {
-        state.advance_compaction_or_post_queue(thread_id);
         return;
     };
     persisted_turn.status = TurnStatus::Starting;
@@ -270,6 +308,25 @@ async fn dispatch_promoted_post_compaction_turn(
     );
 }
 
+/// Settles a failed promoted post-compaction turn and advances the thread's promotion queue.
+fn fail_promoted_post_compaction_turn(
+    state: &mut State,
+    thread_id: Uuid,
+    turn_id: Uuid,
+    message: String,
+) {
+    let _ = state.set_status(
+        thread_id,
+        turn_id,
+        TurnStatus::Failed,
+        None,
+        Some(message),
+        None,
+        Some(now_epoch_millis()),
+    );
+    state.advance_compaction_or_post_queue(thread_id);
+}
+
 /// Acquires any required write lease and transitions a queued post-compaction turn into `Starting`.
 async fn prepare_promoted_post_compaction_turn(
     inner: &Arc<RuntimeInner>,
@@ -283,13 +340,12 @@ async fn prepare_promoted_post_compaction_turn(
     let mut state = inner.state.lock().await;
     state.compactions.promoting.remove(&thread_id);
     promotion_guard.disarm();
-    if state.shutting_down || state.deleting_threads.contains(&thread_id) {
-        return None;
-    }
-    if state
-        .connections
-        .get(&thread_id)
-        .is_some_and(|conn| conn.turn.is_some())
+    if state.shutting_down
+        || state.deleting_threads.contains(&thread_id)
+        || state
+            .connections
+            .get(&thread_id)
+            .is_some_and(|conn| conn.turn.is_some())
         || state.live_turns.contains_key(&thread_id)
     {
         return None;
@@ -310,16 +366,12 @@ async fn prepare_promoted_post_compaction_turn(
     let runtime_settings = match resolved {
         Ok(settings) => settings,
         Err(error) => {
-            let _ = state.set_status(
+            fail_promoted_post_compaction_turn(
+                &mut state,
                 thread_id,
                 next.turn_id,
-                TurnStatus::Failed,
-                None,
-                Some(error.to_string()),
-                None,
-                Some(now_epoch_millis()),
+                error.to_string(),
             );
-            state.advance_compaction_or_post_queue(thread_id);
             return None;
         }
     };
@@ -328,16 +380,12 @@ async fn prepare_promoted_post_compaction_turn(
         .get(runtime_settings.provider.as_str())
         .cloned()
     else {
-        let _ = state.set_status(
+        fail_promoted_post_compaction_turn(
+            &mut state,
             thread_id,
             next.turn_id,
-            TurnStatus::Failed,
-            None,
-            Some("Provider 不可用".into()),
-            None,
-            Some(now_epoch_millis()),
+            "Provider 不可用".into(),
         );
-        state.advance_compaction_or_post_queue(thread_id);
         return None;
     };
     state
