@@ -1482,18 +1482,16 @@ fn checkpoint_tables_support_crud_cascade_delete_and_restart_reconciliation() {
     assert_eq!(cp_summary.total_deletions, 3);
 
     // Status transitions and pruning persist cleanly.
-    assert!(
+    assert_eq!(
         reopened
-            .update_turn_checkpoint_status(
+            .update_turn_checkpoints_status(
                 thread_id,
-                turn_ready_id,
-                CheckpointStatus::Restored,
+                &[(turn_ready_id, CheckpointStatus::Restored)],
                 Some(500),
-                None,
-                None,
                 500,
             )
-            .unwrap()
+            .unwrap(),
+        vec![turn_ready_id]
     );
     assert_eq!(
         reopened

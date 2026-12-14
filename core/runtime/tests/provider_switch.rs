@@ -1104,3 +1104,91 @@ async fn subsequent_switch_supersedes_unconsumed_pending_handoff_to_failed() {
 
     runtime.shutdown().await;
 }
+
+/// Verifies `commit_provider_switch` rolls back thread binding and seq atomically if handoff persistence fails.
+#[tokio::test]
+async fn commit_provider_switch_rolls_back_binding_when_handoff_insert_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let claude = Arc::new(SwitchMockAdapter::new("claude", None));
+    let opencode = Arc::new(SwitchMockAdapter::new("opencode", None));
+    let resolver = Arc::new(DynamicResolver::new());
+    resolver.add("claude-a", "claude", "Claude A");
+    resolver.add("opencode-a", "opencode", "OpenCode A");
+
+    let runtime = AgentRuntime::open_with_resolver(
+        &db_path,
+        [
+            claude.clone() as Arc<dyn ProviderAdapter>,
+            opencode.clone() as Arc<dyn ProviderAdapter>,
+        ],
+        resolver,
+    )
+    .unwrap();
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: ws,
+            provider: ProviderSettings::new("claude"),
+            instance_id: Some("claude-a".into()),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            permission_mode: Some(PermissionMode::default()),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+    run_turn(&runtime, thread.id, "Baseline turn before failed switch").await;
+    let before_snap = runtime.snapshot(thread.id).await.unwrap();
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        conn.execute_batch(
+            "CREATE TRIGGER abort_handoff_insert BEFORE INSERT ON thread_context_handoffs
+             BEGIN SELECT RAISE(ABORT, 'injected handoff failure'); END;",
+        )
+        .unwrap();
+    }
+
+    let switch_res = runtime
+        .commit_provider_switch(CommitProviderSwitchRequest {
+            thread_id: thread.id,
+            target_instance_id: "opencode-a".into(),
+            target_model_id: Some("gpt-5".into()),
+            target_reasoning_effort: None,
+            carry_context: true,
+        })
+        .await;
+    assert!(switch_res.is_err(), "handoff insert abort must fail switch");
+
+    let after_snap = runtime.snapshot(thread.id).await.unwrap();
+    assert_eq!(after_snap.thread.instance_id, "claude-a");
+    assert_eq!(after_snap.thread.provider.provider, "claude");
+    assert_eq!(after_snap.thread.model_id, before_snap.thread.model_id);
+    assert_eq!(
+        after_snap.thread.native_session,
+        before_snap.thread.native_session
+    );
+    assert_eq!(after_snap.seq, before_snap.seq);
+
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let handoff_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM thread_context_handoffs WHERE thread_id = ?",
+            rusqlite::params![thread.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(handoff_count, 0);
+
+    run_turn(&runtime, thread.id, "Follow-up turn on intact claude").await;
+    assert!(opencode.commands().is_empty());
+
+    runtime.shutdown().await;
+}

@@ -693,15 +693,16 @@ export type RemoveManagedWorktreeRequest = { workspaceId: string, worktreePath: 
 
 /**
  * Structured outcome returned after attempting to remove one managed worktree.
- * Refusals due to live blockers (`blocked`) or dirty/locked/submodule state (`requires_force`)
- * carry full structured counts and labels so the UI can explain blockers or prompt for force confirmation.
+ * Refusals due to live blockers (`blocked`), dirty/locked/submodule state (`requires_force`),
+ * or post-deletion cleanup errors (`failed`) carry structured counts, codes, and labels so the UI
+ * can explain blockers, prompt for force confirmation, or surface honest failure feedback.
  */
-export type RemoveManagedWorktreeResult = { status: RemoveManagedWorktreeStatus, worktreePath: string, branchPreserved: string | null, deletedBranch: string | null, failureCode: CommandFailureCode | null, blockers: Array<WorktreeRemovalBlocker>, dirty: WorktreeDirtySummary | null, locked: boolean, lockReason: string | null, hasSubmodules: boolean, };
+export type RemoveManagedWorktreeResult = { status: RemoveManagedWorktreeStatus, worktreePath: string, branchPreserved: string | null, deletedBranch: string | null, failureCode: CommandFailureCode | null, errorMessage: string | null, blockers: Array<WorktreeRemovalBlocker>, dirty: WorktreeDirtySummary | null, locked: boolean, lockReason: string | null, hasSubmodules: boolean, };
 
 /**
- * Outcome classification returned by `ManagedWorktreeService::remove`.
+ * Outcome classification returned by `ManagedWorktreeService::remove` and coupled thread deletion.
  */
-export type RemoveManagedWorktreeStatus = "removed" | "blocked" | "requires_force";
+export type RemoveManagedWorktreeStatus = "removed" | "blocked" | "requires_force" | "failed";
 
 /**
  * Request payload for `agent_restore_checkpoint`.

@@ -501,53 +501,52 @@ impl AgentRuntime {
         Ok(())
     }
 
-    /// Updates one turn checkpoint's status and broadcasts `ThreadChange::TurnCheckpointUpdated`.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn update_turn_checkpoint_status_and_broadcast(
+    /// Atomically updates multiple turn checkpoint statuses and broadcasts `ThreadChange::TurnCheckpointUpdated`.
+    pub(crate) async fn update_turn_checkpoints_status_and_broadcast(
         &self,
         thread_id: Uuid,
-        turn_id: Uuid,
-        status: CheckpointStatus,
+        updates: &[(Uuid, CheckpointStatus)],
         restored_at: Option<i64>,
-        error_code: Option<&str>,
-        error_message: Option<&str>,
         updated_at: i64,
-    ) -> Result<Option<TurnCheckpointSummary>, RuntimeError> {
+    ) -> Result<Vec<TurnCheckpointSummary>, RuntimeError> {
+        if updates.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut state = self.inner.state.lock().await;
         if state.deleting_threads.contains(&thread_id) {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let changed = state.store.with_writer_sync(|store| {
-            store.update_turn_checkpoint_status(
-                thread_id,
-                turn_id,
-                status,
-                restored_at,
-                error_code,
-                error_message,
-                updated_at,
-            )
+        let updated_turn_ids = state.store.with_writer_sync(|store| {
+            store.update_turn_checkpoints_status(thread_id, updates, restored_at, updated_at)
         })?;
-        if !changed {
-            return Ok(None);
+        if updated_turn_ids.is_empty() {
+            return Ok(Vec::new());
         }
-        let summary = state
-            .store
-            .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))?
-            .map(|row| row.to_summary());
-        if let Some(ref cp) = summary {
-            let seq = state.broadcast_change(
+        let mut summaries = Vec::with_capacity(updated_turn_ids.len());
+        let mut last_seq = None;
+        for turn_id in updated_turn_ids {
+            let Some(row) = state
+                .store
+                .with_reader_sync(|store| store.turn_checkpoint(thread_id, turn_id))?
+            else {
+                continue;
+            };
+            let summary = row.to_summary();
+            last_seq = Some(state.broadcast_change(
                 thread_id,
                 ThreadChange::TurnCheckpointUpdated {
                     turn_id,
-                    checkpoint: Some(Box::new(cp.clone())),
+                    checkpoint: Some(Box::new(summary.clone())),
                 },
-            )?;
+            )?);
+            summaries.push(summary);
+        }
+        if let Some(seq) = last_seq {
             let _ = state.store.with_writer_sync(|store| {
                 store.persist_seq_only(thread_id, seq, now_epoch_millis())
             });
         }
-        Ok(summary)
+        Ok(summaries)
     }
 
     /// Loads one persisted turn checkpoint record by `(thread_id, turn_id)`.

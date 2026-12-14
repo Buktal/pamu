@@ -146,6 +146,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
           branchPreserved: clean.branch,
           deletedBranch: null,
           failureCode: null,
+          errorMessage: null,
           blockers: [],
           dirty: null,
           locked: false,
@@ -263,6 +264,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
         branchPreserved: missingLocked.branch,
         deletedBranch: null,
         failureCode: null,
+        errorMessage: null,
         blockers: [],
         dirty: null,
         locked: false,
@@ -366,6 +368,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
             branchPreserved: activeWt.branch,
             deletedBranch: null,
             failureCode: null,
+            errorMessage: null,
             blockers: [],
             dirty: null,
             locked: false,
@@ -416,6 +419,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       branchPreserved: null,
       deletedBranch: null,
       failureCode: "worktree_busy",
+      errorMessage: null,
       blockers: [
         { kind: "active_turn", count: 1, labels: ["Refactor"] },
         { kind: "active_terminal", count: 1, labels: ["pwsh"] },
@@ -470,6 +474,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       branchPreserved: null,
       deletedBranch: null,
       failureCode: "worktree_dirty",
+      errorMessage: null,
       blockers: [],
       dirty: {
         stagedCount: 0,
@@ -486,6 +491,28 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
     expect(store.getState().confirmTarget?.serverRequiresForce).toBe(true);
     expect(store.getState().confirmTarget?.forceConfirmed).toBe(false);
     expect(store.getState().confirmTarget?.dirty?.totalCount).toBe(1);
+
+    // Server failed status surfaces resolved failure errorMessage without mislabeling as blockedSummary.
+    nextResult = {
+      status: "failed",
+      worktreePath: cleanLooking.path,
+      branchPreserved: null,
+      deletedBranch: null,
+      failureCode: "worktree_not_managed",
+      errorMessage: "raw fallback",
+      blockers: [],
+      dirty: null,
+      locked: false,
+      lockReason: null,
+      hasSubmodules: false,
+    };
+    store.getState().setForceConfirmed(true);
+    await i18n.changeLanguage("en-US");
+    expect(await store.getState().confirmRemove()).toBe(false);
+    expect(store.getState().confirmTarget?.errorMessage).toContain(
+      "not a Pamu-managed worktree",
+    );
+    expect(store.getState().rowErrors[cleanLooking.path]?.blockers).toEqual([]);
   });
 
   test("prunes missing worktree records and reloads live list", async () => {
@@ -553,6 +580,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       branchPreserved: target.branch,
       deletedBranch: null,
       failureCode: null,
+      errorMessage: null,
       blockers: [],
       dirty: null,
       locked: false,

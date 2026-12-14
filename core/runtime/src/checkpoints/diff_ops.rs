@@ -524,7 +524,9 @@ pub(crate) fn delete_checkpoint_refs(
             DEFAULT_GIT_METADATA_MAX_BYTES,
         )?;
         if !out.succeeded() {
-            continue;
+            return Err(RuntimeError::Git(GitError::CommandFailed(
+                out.stderr.trim().to_string(),
+            )));
         }
         for line in out.stdout_lossy().lines() {
             let trimmed = line.trim();

@@ -301,6 +301,12 @@ export const shellLocale = defineLocaleBundle({
       worktreeBlockedHeading: "当前被以下占用项阻塞，暂不可联动移除：",
       worktreeMissingNote:
         "该 Worktree 目录在磁盘上已不存在，可在「管理 Worktrees」中清理失效记录。",
+      worktreeKeptBlocked:
+        "会话已删除，但独占 Worktree 因存在活动占用（如终端或活跃任务）仍保留在磁盘上；请在「管理 Worktrees」中查看详情或稍后移除。",
+      worktreeKeptRequiresForce:
+        "会话已删除，但独占 Worktree 包含未提交改动、锁定状态或子模块，已保留在磁盘上；如需彻底清理请前往「管理 Worktrees」强制移除。",
+      worktreeKeptFailed:
+        "会话已删除，但未能移除关联 Worktree（{{reason}}）；该目录仍保留在磁盘上，请在「管理 Worktrees」中重试。",
     },
     batchDeleteDialog: {
       title: "批量永久删除已归档会话？",
@@ -617,6 +623,12 @@ export const shellLocale = defineLocaleBundle({
         "Coupled removal is disabled while the following resources are active:",
       worktreeMissingNote:
         "This worktree folder is already missing on disk. You can prune stale records in Manage Worktrees.",
+      worktreeKeptBlocked:
+        "Session deleted, but its exclusive worktree was kept on disk because active resources are still using it. Open Manage Worktrees to inspect blockers or remove it later.",
+      worktreeKeptRequiresForce:
+        "Session deleted, but its exclusive worktree was kept on disk because it has uncommitted changes, a lock, or submodules. Open Manage Worktrees to force-remove it.",
+      worktreeKeptFailed:
+        "Session deleted, but removing its exclusive worktree failed ({{reason}}). The directory remains on disk; retry in Manage Worktrees.",
     },
     batchDeleteDialog: {
       title: "Delete archived sessions permanently?",

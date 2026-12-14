@@ -47,6 +47,7 @@ export {
   relocateWorkspaceWithPicker,
   removeEmptyWorkspace,
   renameWorkspaceThread,
+  resolveWorktreeRemovalFailureMessage,
   restoreWorkspaceThread,
   selectRelocatedWorkspace,
   THREADS_QUERY_KEY,

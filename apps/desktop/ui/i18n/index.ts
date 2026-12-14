@@ -6,6 +6,7 @@ export {
   extractErrorMessage,
   type FormattedCommandFailure,
   formatCommandFailureParts,
+  resolveCommandFailureMessage,
 } from "./errorMessage";
 export {
   type AppTranslationResources,

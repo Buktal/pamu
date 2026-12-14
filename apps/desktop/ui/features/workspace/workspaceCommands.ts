@@ -11,6 +11,7 @@ import type {
   DeleteThreadResult,
   PermissionMode,
   ProviderSettings,
+  RemoveManagedWorktreeResult,
   Thread,
   ThreadWorktreeStrategy,
   Workspace,
@@ -35,6 +36,7 @@ import {
   pickWorkspaceDirectory,
 } from "@/agent/shell";
 import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview";
+import i18n, { resolveCommandFailureMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { buildInstanceProviderSettings } from "@/lib/providerDrivers";
 import { appQueryClient } from "@/lib/queryClient";
@@ -348,6 +350,38 @@ export async function restoreWorkspaceThread(
   });
 }
 
+// Resolves a user-displayable localized error message for a failed managed worktree removal outcome.
+export function resolveWorktreeRemovalFailureMessage(
+  result: Pick<RemoveManagedWorktreeResult, "failureCode" | "errorMessage">,
+): string {
+  return (
+    resolveCommandFailureMessage(result.failureCode, result.errorMessage) ??
+    i18n.t("worktreeManage.removeFailed")
+  );
+}
+
+// Surfaces a visible toast when post-delete worktree cleanup left the exclusive worktree on disk.
+function notifyKeptWorktreeAfterDelete(
+  removal: RemoveManagedWorktreeResult,
+): void {
+  switch (removal.status) {
+    case "removed":
+      return;
+    case "blocked":
+      appToast.error(i18n.t("deleteThreadDialog.worktreeKeptBlocked"));
+      return;
+    case "requires_force":
+      appToast.error(i18n.t("deleteThreadDialog.worktreeKeptRequiresForce"));
+      return;
+    case "failed": {
+      const reason = resolveWorktreeRemovalFailureMessage(removal);
+      appToast.error(
+        i18n.t("deleteThreadDialog.worktreeKeptFailed", { reason }),
+      );
+    }
+  }
+}
+
 // Permanently deletes a local thread, optionally removes its exclusive managed worktree, cleans up caches.
 export async function deleteWorkspaceThread(
   thread: Thread,
@@ -356,16 +390,18 @@ export async function deleteWorkspaceThread(
   const queryClient = resolveQueryClient(deps);
   return runWorkspaceCommand("errors.deleteThreadFailed", async () => {
     const result = await deleteThread(thread.id, deps?.options);
-    if (
-      result.worktreeRemoval?.status === "removed" &&
-      thread.workspaceId &&
-      thread.worktreePath
-    ) {
-      useWorkspaceFilePreviewStore
-        .getState()
-        .closeExecutionRootTabs(
-          buildExecutionRootKey(thread.workspaceId, thread.worktreePath),
-        );
+    if (result.worktreeRemoval) {
+      if (result.worktreeRemoval.status === "removed") {
+        if (thread.workspaceId && thread.worktreePath) {
+          useWorkspaceFilePreviewStore
+            .getState()
+            .closeExecutionRootTabs(
+              buildExecutionRootKey(thread.workspaceId, thread.worktreePath),
+            );
+        }
+      } else {
+        notifyKeptWorktreeAfterDelete(result.worktreeRemoval);
+      }
     }
     await purgeThreadAndSelectFallback(thread, queryClient);
     await invalidateWorkspaceThreadQueries(queryClient);

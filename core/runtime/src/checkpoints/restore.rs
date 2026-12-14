@@ -141,8 +141,15 @@ impl CheckpointService {
 
         match apply_result {
             Ok(()) => {
-                self.commit_successful_restore(tx_id, request, &plan, &ops, &pre_restore_ref)
-                    .await
+                self.commit_successful_restore(
+                    tx_id,
+                    request,
+                    execution_root,
+                    &plan,
+                    &ops,
+                    &pre_snap,
+                )
+                .await
             }
             Err(apply_err) => {
                 self.rollback_failed_restore(
@@ -220,31 +227,23 @@ impl CheckpointService {
         .await
     }
 
-    /// Removes `pre-restore`, updates checkpoint statuses, and broadcasts terminal restore state.
+    /// Persists checkpoint statuses in one atomic transaction, rolls back disk on DB failure, and removes `pre-restore`.
     async fn commit_successful_restore(
         &self,
         tx_id: Uuid,
         request: &RestoreCheckpointRequest,
+        execution_root: &Path,
         plan: &ComputedRestorePlan,
         ops: &ConcreteRestoreOps,
-        pre_restore_ref: &str,
+        pre_snap: &CapturedSnapshot,
     ) -> Result<RestoreCheckpointResult, RuntimeError> {
         let now_ms = now_epoch_millis();
-        let cli = Arc::clone(&self.inner.cli);
-        let repo = plan.repo_root.clone();
-        let pre_ref = pre_restore_ref.to_string();
-        let _ = self
-            .run_blocking("checkpoint delete pre-restore ref", move || {
-                let _ = delete_checkpoint_refs(&cli, &repo, &[pre_ref]);
-                Ok(())
-            })
-            .await;
-
         let selected_set: HashSet<&str> = ops
             .restored_logical_paths
             .iter()
             .map(String::as_str)
             .collect();
+        let mut updates = Vec::new();
         for cp in &plan.included_checkpoints {
             let fallback_paths: Vec<String>;
             let turn_paths: &[String] = match plan.turn_file_paths.get(&cp.turn_id) {
@@ -258,8 +257,7 @@ impl CheckpointService {
                     fallback_paths.as_slice()
                 }
             };
-            let touched_any = turn_paths.iter().any(|p| selected_set.contains(p.as_str()));
-            if !touched_any {
+            if !turn_paths.iter().any(|p| selected_set.contains(p.as_str())) {
                 continue;
             }
             // Compute each turn's status strictly from its own complete file set coverage,
@@ -271,20 +269,44 @@ impl CheckpointService {
             } else {
                 CheckpointStatus::PartiallyRestored
             };
-            let _ = self
-                .inner
-                .runtime
-                .update_turn_checkpoint_status_and_broadcast(
-                    request.thread_id,
-                    cp.turn_id,
-                    next_status,
-                    Some(now_ms),
-                    None,
-                    None,
-                    now_ms,
+            updates.push((cp.turn_id, next_status));
+        }
+
+        if let Err(err) = self
+            .inner
+            .runtime
+            .update_turn_checkpoints_status_and_broadcast(
+                request.thread_id,
+                &updates,
+                Some(now_ms),
+                now_ms,
+            )
+            .await
+        {
+            log::warn!(
+                target: "pamu::checkpoints",
+                "failed to persist restored checkpoint statuses for thread {}: {err}",
+                request.thread_id
+            );
+            return self
+                .rollback_failed_restore(
+                    &plan.repo_root,
+                    execution_root,
+                    &pre_snap.commit_oid,
+                    &pre_snap.ref_name,
+                    &ops.all_concrete_paths,
+                    err,
                 )
                 .await;
         }
+
+        let repo_str = plan.repo_root.to_string_lossy();
+        self.cleanup_orphan_checkpoint_refs(
+            &repo_str,
+            vec![pre_snap.ref_name.clone()],
+            "pre-restore ref cleanup",
+        )
+        .await;
 
         let overall_status = if ops.skipped_logical_paths.is_empty() {
             CheckpointStatus::Restored

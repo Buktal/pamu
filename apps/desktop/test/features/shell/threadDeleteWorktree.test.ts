@@ -6,10 +6,11 @@
  * - Non-exclusive thread omits the coupled worktree removal section
  * - `deleteWorkspaceThread` forwards `DeleteThreadOptions` and closes removed worktree previews
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type {
   DeleteThreadOptions,
   ExclusiveWorktreeDeletePreview,
+  RemoveManagedWorktreeResult,
   Thread,
   ThreadDeletePreview,
 } from "@pamu/contracts";
@@ -29,6 +30,7 @@ import {
   buildExecutionRootKey,
   createExecutionRootTarget,
 } from "@/lib/executionRoot";
+import { appToast, getToastSnapshot } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { installTestTransports } from "../../support/transportHarness";
 
@@ -125,6 +127,10 @@ async function renderInLocale(
   await i18n.changeLanguage(locale);
   return renderToStaticMarkup(createElement(I18nextProvider, { i18n }, node));
 }
+
+beforeEach(() => {
+  appToast.dismissAll();
+});
 
 afterEach(() => {
   resetAppStateForTests();
@@ -318,6 +324,7 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
               branchPreserved: "pamu/a1b2c3d4",
               deletedBranch: null,
               failureCode: null,
+              errorMessage: null,
               blockers: [],
               dirty: null,
               locked: false,
@@ -345,5 +352,116 @@ describe("exclusive worktree coupled thread deletion state & options", () => {
     expect(
       useWorkspaceFilePreviewStore.getState().byRoot[rootKey],
     ).toBeUndefined();
+    expect(getToastSnapshot().latestError).toBeNull();
+  });
+
+  test("deleteWorkspaceThread preserves preview tabs and emits localized error toast when worktree removal is blocked, requires_force, or failed", async () => {
+    const thread = makeWorktreeThread();
+    const rootKey = buildExecutionRootKey("ws-1", thread.worktreePath);
+
+    const cases: Array<{
+      removal: RemoveManagedWorktreeResult;
+      expectedSnippet: string;
+    }> = [
+      {
+        removal: {
+          status: "blocked",
+          worktreePath: thread.worktreePath ?? "",
+          branchPreserved: "pamu/a1b2c3d4",
+          deletedBranch: null,
+          failureCode: "worktree_busy",
+          errorMessage: null,
+          blockers: [{ kind: "active_terminal", count: 1, labels: ["pwsh"] }],
+          dirty: null,
+          locked: false,
+          lockReason: null,
+          hasSubmodules: false,
+        },
+        expectedSnippet: "Manage Worktrees",
+      },
+      {
+        removal: {
+          status: "requires_force",
+          worktreePath: thread.worktreePath ?? "",
+          branchPreserved: "pamu/a1b2c3d4",
+          deletedBranch: null,
+          failureCode: "worktree_dirty",
+          errorMessage: null,
+          blockers: [],
+          dirty: {
+            stagedCount: 0,
+            unstagedCount: 1,
+            untrackedCount: 0,
+            totalCount: 1,
+            isDirty: true,
+          },
+          locked: false,
+          lockReason: null,
+          hasSubmodules: false,
+        },
+        expectedSnippet: "uncommitted changes",
+      },
+      {
+        removal: {
+          status: "failed",
+          worktreePath: thread.worktreePath ?? "",
+          branchPreserved: null,
+          deletedBranch: null,
+          failureCode: "worktree_removal_failed",
+          errorMessage: "移除受管 Worktree 失败，请关闭占用后重试",
+          blockers: [],
+          dirty: null,
+          locked: false,
+          lockReason: null,
+          hasSubmodules: false,
+        },
+        expectedSnippet: "Failed to remove the managed worktree",
+      },
+    ];
+
+    await i18n.changeLanguage("en-US");
+
+    for (const testCase of cases) {
+      appToast.dismissAll();
+      useWorkspaceFilePreviewStore.setState({
+        byRoot: {
+          [rootKey]: {
+            target: createExecutionRootTarget({
+              workspaceId: "ws-1",
+              worktreePath: thread.worktreePath,
+              workspacePath: "/repo/pamu",
+            }),
+            tabs: [],
+            activeTabPath: null,
+          },
+        },
+      });
+
+      installTestTransports({
+        agent: {
+          deleteThread: async (threadId) => ({
+            threadId,
+            stoppedActiveTurn: false,
+            closedPendingInteractions: 0,
+            reclaimedPages: 0,
+            worktreeRemoval: testCase.removal,
+          }),
+        },
+      });
+
+      const queryClient = new QueryClient();
+      const result = await deleteWorkspaceThread(thread, {
+        queryClient,
+        options: { removeWorktree: true, forceRemoveWorktree: false },
+      });
+
+      expect(result?.worktreeRemoval?.status).toBe(testCase.removal.status);
+      expect(
+        useWorkspaceFilePreviewStore.getState().byRoot[rootKey],
+      ).toBeDefined();
+      const latestError = getToastSnapshot().latestError;
+      expect(latestError).toBeTruthy();
+      expect(latestError ?? "").toContain(testCase.expectedSnippet);
+    }
   });
 });

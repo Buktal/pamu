@@ -215,37 +215,41 @@ impl Store {
         Ok(summaries)
     }
 
-    /// Updates status, restoration timestamp, and optional error fields on one turn checkpoint.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_turn_checkpoint_status(
+    /// Updates status and restoration timestamp across multiple turn checkpoints in one atomic write transaction.
+    pub fn update_turn_checkpoints_status(
         &mut self,
         thread_id: Uuid,
-        turn_id: Uuid,
-        status: CheckpointStatus,
+        updates: &[(Uuid, CheckpointStatus)],
         restored_at: Option<i64>,
-        error_code: Option<&str>,
-        error_message: Option<&str>,
         updated_at: i64,
-    ) -> Result<bool, RuntimeError> {
+    ) -> Result<Vec<Uuid>, RuntimeError> {
+        if updates.is_empty() {
+            return Ok(Vec::new());
+        }
         let tx = self.write_tx()?;
-        let changed = tx
-            .prepare_cached(
+        let mut updated_turn_ids = Vec::with_capacity(updates.len());
+        {
+            let mut stmt = tx.prepare_cached(
                 "UPDATE turn_checkpoints
-                 SET status = ?, restored_at = COALESCE(?, restored_at), error_code = ?, error_message = ?, updated_at = ?
+                 SET status = ?, restored_at = COALESCE(?, restored_at), error_code = NULL, error_message = NULL, updated_at = ?
                  WHERE thread_id = ? AND turn_id = ?",
-            )?
-            .execute(params![
-                status.as_str(),
-                restored_at,
-                error_code,
-                error_message,
-                updated_at,
-                thread_id,
-                turn_id,
-            ])?;
+            )?;
+            for &(turn_id, status) in updates {
+                let changed = stmt.execute(params![
+                    status.as_str(),
+                    restored_at,
+                    updated_at,
+                    thread_id,
+                    turn_id,
+                ])?;
+                if changed > 0 {
+                    updated_turn_ids.push(turn_id);
+                }
+            }
+        }
         tx.commit()?;
         self.record_write_tx();
-        Ok(changed > 0)
+        Ok(updated_turn_ids)
     }
 
     /// Marks pruned checkpoints as `pruned` while preserving their file statistics and clearing refs.

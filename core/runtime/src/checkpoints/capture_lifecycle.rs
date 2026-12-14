@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
@@ -156,33 +156,7 @@ impl CheckpointService {
             }
             Ok(CaptureOutcome::Captured(snap)) => {
                 self.record_timeout_reset(&ctx.root_key);
-                let record = StoredTurnCheckpoint {
-                    turn_id: ctx.turn_id,
-                    thread_id: ctx.thread_id,
-                    execution_root: ctx.execution_root,
-                    repo_root: Some(snap.repo_root.to_string_lossy().into_owned()),
-                    status: CheckpointStatus::Capturing,
-                    before_ref: Some(snap.ref_name),
-                    before_commit: Some(snap.commit_oid),
-                    before_head: snap.head_oid,
-                    after_ref: None,
-                    after_commit: None,
-                    after_head: None,
-                    files: Vec::new(),
-                    total_files: 0,
-                    total_additions: 0,
-                    total_deletions: 0,
-                    error_code: None,
-                    error_message: None,
-                    restored_at: None,
-                    created_at: ctx.now_ms,
-                    updated_at: ctx.now_ms,
-                };
-                let _ = self
-                    .inner
-                    .runtime
-                    .upsert_turn_checkpoint_and_broadcast(&record, false)
-                    .await;
+                self.persist_captured_before(ctx, snap).await;
             }
             Err(err) if is_timeout_error(&err) => {
                 self.record_timeout_increment(&ctx.root_key);
@@ -215,14 +189,93 @@ impl CheckpointService {
         }
     }
 
+    /// Persists a captured `before` snapshot row and deletes the orphaned Git ref on DB write failure.
+    async fn persist_captured_before(&self, ctx: BeforeCaptureContext, snap: CapturedSnapshot) {
+        let mut record = StoredTurnCheckpoint {
+            turn_id: ctx.turn_id,
+            thread_id: ctx.thread_id,
+            execution_root: ctx.execution_root,
+            repo_root: Some(snap.repo_root.to_string_lossy().into_owned()),
+            status: CheckpointStatus::Capturing,
+            before_ref: Some(snap.ref_name),
+            before_commit: Some(snap.commit_oid),
+            before_head: snap.head_oid,
+            after_ref: None,
+            after_commit: None,
+            after_head: None,
+            files: Vec::new(),
+            total_files: 0,
+            total_additions: 0,
+            total_deletions: 0,
+            error_code: None,
+            error_message: None,
+            restored_at: None,
+            created_at: ctx.now_ms,
+            updated_at: ctx.now_ms,
+        };
+        if let Err(err) = self
+            .inner
+            .runtime
+            .upsert_turn_checkpoint_and_broadcast(&record, false)
+            .await
+        {
+            log::warn!(
+                target: "pamu::checkpoints",
+                "checkpoint before upsert failed for turn {}: {err}",
+                record.turn_id
+            );
+            if let (Some(repo_root), Some(b_ref)) =
+                (record.repo_root.as_deref(), record.before_ref.take())
+            {
+                self.cleanup_orphan_checkpoint_refs(
+                    repo_root,
+                    vec![b_ref],
+                    "checkpoint before upsert compensation",
+                )
+                .await;
+            }
+        }
+    }
+
     /// Persists a status-only checkpoint record (without Git refs) and broadcasts `TurnCheckpointUpdated`.
     async fn persist_status_checkpoint(&self, input: StatusCheckpointInput) {
         let record = input.into_record();
-        let _ = self
+        if let Err(err) = self
             .inner
             .runtime
             .upsert_turn_checkpoint_and_broadcast(&record, true)
-            .await;
+            .await
+        {
+            log::warn!(
+                target: "pamu::checkpoints",
+                "checkpoint status upsert failed for turn {}: {err}",
+                record.turn_id
+            );
+        }
+    }
+
+    /// Deletes orphan hidden Git checkpoint refs, logging a warning if Git cleanup fails.
+    pub(super) async fn cleanup_orphan_checkpoint_refs(
+        &self,
+        repo_root: &str,
+        refs: Vec<String>,
+        context: &'static str,
+    ) -> bool {
+        if refs.is_empty() {
+            return true;
+        }
+        let cli = Arc::clone(&self.inner.cli);
+        let repo = PathBuf::from(repo_root);
+        match self
+            .run_blocking(context, move || delete_checkpoint_refs(&cli, &repo, &refs))
+            .await
+        {
+            Ok(_) => true,
+            Err(err) => {
+                log::warn!(target: "pamu::checkpoints", "{context} failed: {err}");
+                false
+            }
+        }
     }
 
     /// Captures the post-turn `after` snapshot, attributes changes, clears empty refs, prunes FIFO,
@@ -258,7 +311,7 @@ impl CheckpointService {
             .await
     }
 
-    /// Executes blocking `after` snapshot capture, direct `before -> after` diff, and zero-change ref deletion.
+    /// Executes blocking `after` snapshot capture and direct `before -> after` diff.
     async fn capture_after_and_diff(
         &self,
         existing: &StoredTurnCheckpoint,
@@ -272,7 +325,6 @@ impl CheckpointService {
         };
         let cli = Arc::clone(&self.inner.cli);
         let before_commit = before_commit.to_string();
-        let before_ref = existing.before_ref.clone();
 
         self.run_blocking("checkpoint after capture failed", move || {
             match capture_checkpoint_snapshot(&cli, &request)? {
@@ -284,13 +336,6 @@ impl CheckpointService {
                         &before_commit,
                         &snap.commit_oid,
                     )?;
-                    if changes.total_files == 0 {
-                        let mut refs = vec![snap.ref_name.clone()];
-                        if let Some(b_ref) = before_ref {
-                            refs.push(b_ref);
-                        }
-                        let _ = delete_checkpoint_refs(&cli, &snap.repo_root, &refs);
-                    }
                     Ok(Some((snap, changes)))
                 }
             }
@@ -320,19 +365,7 @@ impl CheckpointService {
             }
             Ok(Some((snap, changes))) if changes.total_files == 0 => {
                 self.record_timeout_reset(root_key);
-                record.repo_root = Some(snap.repo_root.to_string_lossy().into_owned());
-                record.status = CheckpointStatus::Empty;
-                record.before_ref = None;
-                record.before_commit = None;
-                record.after_ref = None;
-                record.after_commit = None;
-                record.after_head = snap.head_oid;
-                record.files = Vec::new();
-                record.total_files = 0;
-                record.total_additions = 0;
-                record.total_deletions = 0;
-                record.error_code = None;
-                record.error_message = None;
+                self.apply_empty_after_outcome(&mut record, snap).await;
             }
             Ok(Some((snap, changes))) => {
                 self.record_timeout_reset(root_key);
@@ -350,43 +383,90 @@ impl CheckpointService {
                 should_prune = true;
             }
             Err(err) => {
-                if let Some(repo_root) = record.repo_root.clone()
-                    && let Some(b_ref) = record.before_ref.clone()
-                {
-                    let cli = Arc::clone(&self.inner.cli);
-                    let _ = self
-                        .run_blocking("checkpoint error cleanup", move || {
-                            let _ = delete_checkpoint_refs(
-                                &cli,
-                                Path::new(&repo_root),
-                                &[b_ref, after_ref],
-                            );
-                            Ok(())
-                        })
-                        .await;
-                }
+                let refs_cleared = match (record.repo_root.clone(), record.before_ref.clone()) {
+                    (Some(repo_root), Some(b_ref)) => {
+                        self.cleanup_orphan_checkpoint_refs(
+                            &repo_root,
+                            vec![b_ref, after_ref],
+                            "checkpoint error cleanup",
+                        )
+                        .await
+                    }
+                    _ => true,
+                };
                 record.status = CheckpointStatus::Error;
-                record.before_ref = None;
-                record.after_ref = None;
+                if refs_cleared {
+                    record.before_ref = None;
+                    record.after_ref = None;
+                }
                 record.error_code = Some(err.code().as_str().to_string());
                 record.error_message = Some(err.summary().to_string());
             }
         }
         record.updated_at = now_ms;
         let mut broadcasts = Vec::new();
-        if self
+        if let Err(err) = self
             .inner
             .runtime
             .upsert_turn_checkpoint_and_broadcast(&record, false)
             .await
-            .is_ok()
         {
-            broadcasts.push((record.turn_id, record.to_summary()));
+            log::warn!(
+                target: "pamu::checkpoints",
+                "checkpoint after upsert failed for turn {}: {err}",
+                record.turn_id
+            );
+            if let Some(repo_root) = record.repo_root.as_deref()
+                && let Some(a_ref) = record.after_ref.take()
+            {
+                self.cleanup_orphan_checkpoint_refs(
+                    repo_root,
+                    vec![a_ref],
+                    "checkpoint after upsert compensation",
+                )
+                .await;
+            }
+            return broadcasts;
         }
+        broadcasts.push((record.turn_id, record.to_summary()));
         if should_prune {
             broadcasts.extend(self.prune_thread_checkpoints_if_needed(thread_id).await);
         }
         broadcasts
+    }
+
+    /// Cleans hidden refs for a zero-change turn and updates `record` as `Empty`, keeping refs tracked if cleanup fails.
+    async fn apply_empty_after_outcome(
+        &self,
+        record: &mut StoredTurnCheckpoint,
+        snap: CapturedSnapshot,
+    ) {
+        let repo_str = snap.repo_root.to_string_lossy().into_owned();
+        let mut refs = vec![snap.ref_name.clone()];
+        if let Some(b_ref) = record.before_ref.clone() {
+            refs.push(b_ref);
+        }
+        let refs_cleared = self
+            .cleanup_orphan_checkpoint_refs(&repo_str, refs, "checkpoint empty cleanup")
+            .await;
+        record.repo_root = Some(repo_str);
+        record.status = CheckpointStatus::Empty;
+        if refs_cleared {
+            record.before_ref = None;
+            record.before_commit = None;
+            record.after_ref = None;
+            record.after_commit = None;
+        } else {
+            record.after_ref = Some(snap.ref_name);
+            record.after_commit = Some(snap.commit_oid);
+        }
+        record.after_head = snap.head_oid;
+        record.files = Vec::new();
+        record.total_files = 0;
+        record.total_additions = 0;
+        record.total_deletions = 0;
+        record.error_code = None;
+        record.error_message = None;
     }
 
     /// Probes whether an execution root in consecutive-timeout backoff has recovered on terminal turn settle.
@@ -433,86 +513,105 @@ impl CheckpointService {
         if existing.status != CheckpointStatus::Capturing {
             return;
         }
-        if let Some(repo_root) = existing.repo_root.clone()
-            && let Some(b_ref) = existing.before_ref.clone()
-        {
-            let cli = Arc::clone(&self.inner.cli);
-            let _ = self
-                .run_blocking("checkpoint abort_before ref delete", move || {
-                    let _ = delete_checkpoint_refs(&cli, Path::new(&repo_root), &[b_ref]);
-                    Ok(())
-                })
-                .await;
+        let refs_cleared = match (existing.repo_root.clone(), existing.before_ref.clone()) {
+            (Some(repo_root), Some(b_ref)) => {
+                self.cleanup_orphan_checkpoint_refs(
+                    &repo_root,
+                    vec![b_ref],
+                    "checkpoint abort_before ref delete",
+                )
+                .await
+            }
+            _ => true,
+        };
+        if !refs_cleared {
+            return;
         }
         existing.status = CheckpointStatus::Empty;
         existing.before_ref = None;
         existing.before_commit = None;
         existing.updated_at = now_epoch_millis();
-        let _ = self
+        if let Err(err) = self
             .inner
             .runtime
             .upsert_turn_checkpoint_and_broadcast(&existing, false)
-            .await;
+            .await
+        {
+            log::warn!(
+                target: "pamu::checkpoints",
+                "checkpoint abort_before DB update failed for turn {}: {err}",
+                turn_id
+            );
+        }
     }
 
-    /// Enforces `policy.max_checkpoints_per_thread` (default 64) by deleting the oldest hidden refs FIFO
-    /// and returning updated `pruned` summaries for deferred broadcast.
+    /// Enforces FIFO checkpoint pruning, marking DB rows pruned only after all Git ref deletions succeed.
     async fn prune_thread_checkpoints_if_needed(
         &self,
         thread_id: Uuid,
     ) -> Vec<(Uuid, TurnCheckpointSummary)> {
-        let Ok(all_rows) = self.inner.runtime.list_thread_checkpoints(thread_id).await else {
-            return Vec::new();
+        let all_rows = match self.inner.runtime.list_thread_checkpoints(thread_id).await {
+            Ok(rows) => rows,
+            Err(err) => {
+                log::warn!(target: "pamu::checkpoints", "checkpoint FIFO list failed: {err}");
+                return Vec::new();
+            }
         };
-        let retain_limit = self.inner.policy.max_checkpoints_per_thread;
-        let retained: Vec<&StoredTurnCheckpoint> = all_rows
-            .iter()
-            .filter(|row| {
-                matches!(
-                    row.status,
-                    CheckpointStatus::Ready
-                        | CheckpointStatus::PartiallyRestored
-                        | CheckpointStatus::Restored
-                ) && (row.before_ref.is_some() || row.after_ref.is_some())
-            })
-            .collect();
-        if retained.len() <= retain_limit {
+        let plan =
+            collect_fifo_prune_batches(&all_rows, self.inner.policy.max_checkpoints_per_thread);
+        if plan.db_only_turn_ids.is_empty() && plan.repo_batches.is_empty() {
             return Vec::new();
         }
 
-        let overflow = &retained[retain_limit..];
-        let mut refs_by_repo: HashMap<PathBuf, Vec<String>> = HashMap::new();
-        let mut pruned_turn_ids = Vec::with_capacity(overflow.len());
-        for row in overflow {
-            pruned_turn_ids.push(row.turn_id);
-            if let Some(repo_root) = row.repo_root.as_deref() {
-                let entry = refs_by_repo.entry(PathBuf::from(repo_root)).or_default();
-                if let Some(b_ref) = &row.before_ref {
-                    entry.push(b_ref.clone());
-                }
-                if let Some(a_ref) = &row.after_ref {
-                    entry.push(a_ref.clone());
-                }
-            }
+        let mut prunable_turn_ids = plan.db_only_turn_ids;
+        for batch in plan.repo_batches.values() {
+            prunable_turn_ids.extend_from_slice(&batch.turn_ids);
         }
 
         let cli = Arc::clone(&self.inner.cli);
-        let _ = self
+        let repo_batches = plan.repo_batches;
+        let all_repos_deleted = match self
             .run_blocking("checkpoint fifo prune refs", move || {
-                for (repo_root, refs) in refs_by_repo {
-                    if repo_root.is_dir() {
-                        let _ = delete_checkpoint_refs(&cli, &repo_root, &refs);
+                let mut all_succeeded = true;
+                for (repo_root, batch) in repo_batches {
+                    if !repo_root.is_dir() {
+                        continue;
+                    }
+                    if let Err(err) = delete_checkpoint_refs(&cli, &repo_root, &batch.refs) {
+                        log::warn!(
+                            target: "pamu::checkpoints",
+                            "checkpoint FIFO ref delete failed for {}: {err}",
+                            repo_root.display()
+                        );
+                        all_succeeded = false;
                     }
                 }
-                Ok(())
+                Ok(all_succeeded)
             })
-            .await;
-
-        self.inner
-            .runtime
-            .mark_turn_checkpoints_pruned(thread_id, &pruned_turn_ids, now_epoch_millis())
             .await
-            .unwrap_or_default()
+        {
+            Ok(succeeded) => succeeded,
+            Err(err) => {
+                log::warn!(target: "pamu::checkpoints", "checkpoint FIFO prune task failed: {err}");
+                return Vec::new();
+            }
+        };
+
+        if !all_repos_deleted {
+            return Vec::new();
+        }
+        match self
+            .inner
+            .runtime
+            .mark_turn_checkpoints_pruned(thread_id, &prunable_turn_ids, now_epoch_millis())
+            .await
+        {
+            Ok(summaries) => summaries,
+            Err(err) => {
+                log::warn!(target: "pamu::checkpoints", "checkpoint FIFO DB prune update failed: {err}");
+                Vec::new()
+            }
+        }
     }
 
     /// Batch-deletes all hidden Git refs owned by `thread_ids`.
@@ -615,4 +714,62 @@ impl CheckpointService {
 /// Returns whether `error` represents a checkpoint Git subprocess or deadline timeout.
 fn is_timeout_error(error: &RuntimeError) -> bool {
     matches!(error, RuntimeError::Checkpoint(CheckpointError::Timeout(_)))
+}
+
+/// Overflow checkpoint turn IDs and hidden refs grouped for one repository root.
+struct RepoPruneBatch {
+    turn_ids: Vec<Uuid>,
+    refs: Vec<String>,
+}
+
+/// Partitioned FIFO prune plan separating ref-less rows from repo-backed batches.
+struct FifoPrunePlan {
+    db_only_turn_ids: Vec<Uuid>,
+    repo_batches: HashMap<PathBuf, RepoPruneBatch>,
+}
+
+/// Groups overflow `ready`/`restored` checkpoints past `retain_limit` into ref-less turn IDs and per-repo ref batches.
+fn collect_fifo_prune_batches(
+    all_rows: &[StoredTurnCheckpoint],
+    retain_limit: usize,
+) -> FifoPrunePlan {
+    let retained: Vec<&StoredTurnCheckpoint> = all_rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row.status,
+                CheckpointStatus::Ready
+                    | CheckpointStatus::PartiallyRestored
+                    | CheckpointStatus::Restored
+            ) && (row.before_ref.is_some() || row.after_ref.is_some())
+        })
+        .collect();
+    if retained.len() <= retain_limit {
+        return FifoPrunePlan {
+            db_only_turn_ids: Vec::new(),
+            repo_batches: HashMap::new(),
+        };
+    }
+
+    let mut db_only_turn_ids = Vec::new();
+    let mut repo_batches: HashMap<PathBuf, RepoPruneBatch> = HashMap::new();
+    for row in &retained[retain_limit..] {
+        let Some(repo_root) = row.repo_root.as_deref() else {
+            db_only_turn_ids.push(row.turn_id);
+            continue;
+        };
+        let entry = repo_batches
+            .entry(PathBuf::from(repo_root))
+            .or_insert_with(|| RepoPruneBatch {
+                turn_ids: Vec::new(),
+                refs: Vec::new(),
+            });
+        entry.turn_ids.push(row.turn_id);
+        entry.refs.extend(row.before_ref.iter().cloned());
+        entry.refs.extend(row.after_ref.iter().cloned());
+    }
+    FifoPrunePlan {
+        db_only_turn_ids,
+        repo_batches,
+    }
 }

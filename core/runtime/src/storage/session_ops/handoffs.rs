@@ -1,7 +1,7 @@
 //! Persistence and audit retrieval for `thread_context_handoffs` storing verbatim carried
 //! context snapshots and single-column delivery status for cross-provider switches.
 
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use uuid::Uuid;
 
 use crate::{
@@ -66,42 +66,71 @@ fn read_handoff(row: &Row<'_>) -> rusqlite::Result<ThreadContextHandoffRecord> {
     })
 }
 
+/// Marks superseded `pending` handoffs on `thread_id` as `failed` inside an active transaction.
+pub(super) fn fail_pending_context_handoffs_in_tx(
+    tx: &Transaction<'_>,
+    thread_id: Uuid,
+    completed_at: i64,
+) -> Result<usize, RuntimeError> {
+    let changed = tx.execute(
+        "UPDATE thread_context_handoffs
+         SET status = ?, completed_at = COALESCE(completed_at, ?)
+         WHERE thread_id = ? AND status = ?",
+        params![
+            ContextHandoffStatus::Failed.as_str(),
+            completed_at,
+            thread_id,
+            ContextHandoffStatus::Pending.as_str(),
+        ],
+    )?;
+    Ok(changed)
+}
+
+/// Inserts a context handoff audit record inside an open write transaction and returns it.
+pub(super) fn insert_context_handoff_in_tx(
+    tx: &Transaction<'_>,
+    input: &NewContextHandoffInput<'_>,
+) -> Result<ThreadContextHandoffRecord, RuntimeError> {
+    tx.execute(
+        "INSERT INTO thread_context_handoffs (
+             id, thread_id, turn_id, from_instance_id, from_provider, from_model_id,
+             to_instance_id, to_provider, to_model_id, strategy, status,
+             carried_turn_count, omitted_turn_count, carried_text, created_at, completed_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            input.id,
+            input.thread_id,
+            input.turn_id,
+            input.from_instance_id,
+            input.from_provider,
+            input.from_model_id,
+            input.to_instance_id,
+            input.to_provider,
+            input.to_model_id,
+            input.strategy.as_str(),
+            input.status.as_str(),
+            input.carried_turn_count as i64,
+            input.omitted_turn_count as i64,
+            input.carried_text,
+            input.created_at,
+            input.completed_at,
+        ],
+    )?;
+    let sql = format!("SELECT {HANDOFF_COLUMNS} FROM thread_context_handoffs WHERE id = ?");
+    Ok(tx.query_row(&sql, [input.id], read_handoff)?)
+}
+
 impl Store {
-    /// Persists a newly created context handoff audit record and returns the stored row.
+    /// Persists a newly created context handoff audit record in a standalone test transaction.
+    #[cfg(test)]
     pub(crate) fn insert_context_handoff(
         &mut self,
         input: &NewContextHandoffInput<'_>,
     ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
         let _ = self.thread(input.thread_id)?;
         let tx = self.write_tx()?;
-        tx.execute(
-            "INSERT INTO thread_context_handoffs (
-                 id, thread_id, turn_id, from_instance_id, from_provider, from_model_id,
-                 to_instance_id, to_provider, to_model_id, strategy, status,
-                 carried_turn_count, omitted_turn_count, carried_text, created_at, completed_at
-             )
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                input.id,
-                input.thread_id,
-                input.turn_id,
-                input.from_instance_id,
-                input.from_provider,
-                input.from_model_id,
-                input.to_instance_id,
-                input.to_provider,
-                input.to_model_id,
-                input.strategy.as_str(),
-                input.status.as_str(),
-                input.carried_turn_count as i64,
-                input.omitted_turn_count as i64,
-                input.carried_text,
-                input.created_at,
-                input.completed_at,
-            ],
-        )?;
-        let sql = format!("SELECT {HANDOFF_COLUMNS} FROM thread_context_handoffs WHERE id = ?");
-        let record = tx.query_row(&sql, [input.id], read_handoff)?;
+        let record = insert_context_handoff_in_tx(&tx, input)?;
         tx.commit()?;
         self.record_write_tx();
         Ok(record)
@@ -197,30 +226,5 @@ impl Store {
             .query_row(&sql, [thread_id], read_handoff)
             .optional()
             .map_err(Into::into)
-    }
-
-    /// Marks superseded `pending` handoffs on `thread_id` as `failed` before staging a replacement.
-    pub(crate) fn fail_pending_context_handoffs(
-        &mut self,
-        thread_id: Uuid,
-        completed_at: i64,
-    ) -> Result<(), RuntimeError> {
-        let tx = self.write_tx()?;
-        let changed = tx.execute(
-            "UPDATE thread_context_handoffs
-             SET status = ?, completed_at = COALESCE(completed_at, ?)
-             WHERE thread_id = ? AND status = ?",
-            params![
-                ContextHandoffStatus::Failed.as_str(),
-                completed_at,
-                thread_id,
-                ContextHandoffStatus::Pending.as_str(),
-            ],
-        )?;
-        tx.commit()?;
-        if changed > 0 {
-            self.record_write_tx();
-        }
-        Ok(())
     }
 }

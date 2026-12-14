@@ -2173,4 +2173,232 @@ mod service_tests {
         assert_eq!(mixed.get("base.txt"), Some(&expected_oid));
         assert!(!mixed.contains_key("does-not-exist.txt"));
     }
+
+    /// Executes one SQL DDL statement against `db_path` on a transient SQLite connection.
+    fn exec_test_sqlite_ddl(db_path: &Path, sql: &str) {
+        let conn = rusqlite::Connection::open(db_path).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        conn.execute_batch(sql).unwrap();
+    }
+
+    /// Verifies `before` and `after` checkpoint captures delete newly created Git refs on DB failure.
+    #[tokio::test]
+    async fn before_and_after_capture_compensate_orphan_refs_on_db_write_failure() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("agent.sqlite3");
+        let services = open_test_services(
+            &db_path,
+            ScriptedCheckpointProvider::new(),
+            CheckpointPolicy::default(),
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+        // 1. Failing `before` upsert must compensate by deleting the orphaned `before` ref.
+        exec_test_sqlite_ddl(
+            &db_path,
+            "CREATE TRIGGER abort_cp_insert BEFORE INSERT ON turn_checkpoints
+             BEGIN SELECT RAISE(ABORT, 'injected before insert failure'); END;",
+        );
+        let turn_1 = Uuid::new_v4();
+        services
+            .checkpoints
+            .handle_capture_before(thread_id, turn_1, repo_dir.path().to_path_buf())
+            .await;
+        assert!(
+            services
+                .runtime
+                .turn_checkpoint(thread_id, turn_1)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id))
+                .unwrap()
+                .is_empty(),
+            "orphan before ref must be compensated when DB upsert fails"
+        );
+
+        // 2. Failing `after` upsert must compensate by deleting the newly created `after` ref.
+        exec_test_sqlite_ddl(&db_path, "DROP TRIGGER abort_cp_insert;");
+        services
+            .checkpoints
+            .handle_capture_before(thread_id, turn_1, repo_dir.path().to_path_buf())
+            .await;
+        fs::write(repo_dir.path().join("base.txt"), "mutated in turn 1\n").unwrap();
+        exec_test_sqlite_ddl(
+            &db_path,
+            "CREATE TRIGGER abort_cp_update BEFORE UPDATE ON turn_checkpoints
+             BEGIN SELECT RAISE(ABORT, 'injected after update failure'); END;",
+        );
+        let broadcasts = services
+            .checkpoints
+            .handle_capture_after(thread_id, turn_1, TurnStatus::Completed)
+            .await;
+        assert!(broadcasts.is_empty());
+        let refs_after =
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
+        assert!(
+            !refs_after.contains(&after_ref_name(thread_id, turn_1)),
+            "orphan after ref must be compensated when DB upsert fails; refs={refs_after:?}"
+        );
+    }
+
+    /// Verifies `restore_checkpoint` propagates DB status persistence failures instead of returning Ok.
+    #[tokio::test]
+    async fn restore_checkpoint_propagates_db_status_write_failure() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("agent.sqlite3");
+        let provider = ScriptedCheckpointProvider::new();
+        let services =
+            open_test_services(&db_path, Arc::clone(&provider), CheckpointPolicy::default());
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+
+        let turn_id = Uuid::new_v4();
+        provider.on_turn(turn_id, |cwd: &Path| {
+            fs::write(cwd.join("base.txt"), "changed before restore\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_id, "edit file".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_id).await;
+
+        exec_test_sqlite_ddl(
+            &db_path,
+            "CREATE TRIGGER abort_cp_restore_update BEFORE UPDATE ON turn_checkpoints
+             BEGIN SELECT RAISE(ABORT, 'injected restore status failure'); END;",
+        );
+        let res = services
+            .checkpoints
+            .restore_checkpoint(RestoreCheckpointRequest {
+                thread_id,
+                turn_id,
+                scope: CheckpointRestoreScope::Turn,
+                selected_paths: vec!["base.txt".into()],
+                allow_overwrite_conflicts: false,
+            })
+            .await;
+        assert!(
+            res.is_err(),
+            "restore_checkpoint must surface DB status update failure"
+        );
+        assert_eq!(
+            fs::read_to_string(repo_dir.path().join("base.txt")).unwrap(),
+            "changed before restore\n",
+            "disk files must roll back to pre-restore snapshot when DB commit fails"
+        );
+        let stored = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.status, CheckpointStatus::Ready);
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+        let remaining_refs =
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
+        assert!(
+            !remaining_refs.iter().any(|r| r.contains("/pre-restore/")),
+            "pre-restore ref must be cleaned after rollback; refs={remaining_refs:?}"
+        );
+    }
+
+    /// Verifies FIFO pruning preserves DB ref tracking on Git delete failure and retries on next turn.
+    #[tokio::test]
+    async fn fifo_prune_keeps_db_tracking_when_git_ref_delete_fails_and_retries_later() {
+        let repo_dir = tempfile::tempdir().unwrap();
+        init_repo(repo_dir.path());
+        let db_dir = tempfile::tempdir().unwrap();
+        let db_path = db_dir.path().join("agent.sqlite3");
+        let provider = ScriptedCheckpointProvider::new();
+        let services = open_test_services(
+            &db_path,
+            Arc::clone(&provider),
+            CheckpointPolicy {
+                max_checkpoints_per_thread: 2,
+                ..CheckpointPolicy::default()
+            },
+        );
+        let thread_id =
+            create_test_thread(&services, repo_dir.path(), PermissionMode::AutoEdit).await;
+        let mut sub = services.runtime.subscribe(thread_id).await.unwrap();
+        let cli = GitCli::new(GitBinaryPolicy::Auto);
+
+        let mut turn_ids = Vec::new();
+        for idx in 1..=2 {
+            let tid = Uuid::new_v4();
+            provider.on_turn(tid, move |cwd: &Path| {
+                fs::write(cwd.join("base.txt"), format!("turn {idx}\n")).unwrap();
+            });
+            services
+                .runtime
+                .send(thread_id, tid, format!("turn {idx}"))
+                .await
+                .unwrap();
+            wait_for_checkpoint_event(&mut sub.events, tid).await;
+            turn_ids.push(tid);
+        }
+
+        // Lock oldest checkpoint's loose `before` ref so `git update-ref --stdin` fails during prune.
+        let lock_path = repo_dir
+            .path()
+            .join(".git")
+            .join(format!("{}.lock", before_ref_name(thread_id, turn_ids[0])));
+        fs::write(&lock_path, "locked").unwrap();
+
+        let turn_3 = Uuid::new_v4();
+        provider.on_turn(turn_3, |cwd: &Path| {
+            fs::write(cwd.join("base.txt"), "turn 3\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_3, "turn 3".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_3).await;
+
+        let cp1_blocked = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_ids[0])
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cp1_blocked.status, CheckpointStatus::Ready);
+        assert!(cp1_blocked.before_ref.is_some());
+
+        // Remove the lock and trigger turn 4: previously failed FIFO refs must now prune cleanly.
+        fs::remove_file(&lock_path).unwrap();
+        let turn_4 = Uuid::new_v4();
+        provider.on_turn(turn_4, |cwd: &Path| {
+            fs::write(cwd.join("base.txt"), "turn 4\n").unwrap();
+        });
+        services
+            .runtime
+            .send(thread_id, turn_4, "turn 4".into())
+            .await
+            .unwrap();
+        wait_for_checkpoint_event(&mut sub.events, turn_4).await;
+
+        let cp1_pruned = services
+            .runtime
+            .turn_checkpoint(thread_id, turn_ids[0])
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cp1_pruned.status, CheckpointStatus::Pruned);
+        assert!(cp1_pruned.before_ref.is_none());
+        let remaining_refs =
+            list_checkpoint_refs(&cli, repo_dir.path(), &thread_ref_prefix(thread_id)).unwrap();
+        assert!(!remaining_refs.contains(&before_ref_name(thread_id, turn_ids[0])));
+    }
 }

@@ -231,36 +231,14 @@ fn broadcast_provider_switch_updates(state: &mut State, updated_thread: &Thread,
     );
 }
 
-/// Persists a committed switch's audit handoff row and stages `PendingHandoff` for the next turn.
-fn persist_and_stage_handoff(
+/// Stages an in-memory `PendingHandoff` after a single-transaction provider switch commits.
+fn stage_pending_handoff(
     state: &mut State,
     plan: SwitchPlan,
     updated_thread: &Thread,
+    handoff_id: Uuid,
     now_ms: i64,
-) -> Result<crate::session_ops::ThreadContextHandoffRecord, RuntimeError> {
-    let (status, completed_at) = initial_handoff_status(&plan, now_ms);
-    let handoff_id = Uuid::new_v4();
-    let handoff_record = state.store.with_writer_sync(|store| {
-        store.fail_pending_context_handoffs(updated_thread.id, now_ms)?;
-        store.insert_context_handoff(&NewContextHandoffInput {
-            id: handoff_id,
-            thread_id: updated_thread.id,
-            turn_id: None,
-            from_instance_id: &plan.record.instance_id,
-            from_provider: &plan.record.provider.provider,
-            from_model_id: plan.record.model_id.as_deref(),
-            to_instance_id: &updated_thread.instance_id,
-            to_provider: &updated_thread.provider.provider,
-            to_model_id: updated_thread.model_id.as_deref(),
-            strategy: plan.strategy,
-            status,
-            carried_turn_count: plan.payload.carried_turn_count,
-            omitted_turn_count: plan.payload.omitted_turn_count,
-            carried_text: &plan.payload.carried_text,
-            created_at: now_ms,
-            completed_at,
-        })
-    })?;
+) {
     state.pending_handoffs.insert(
         updated_thread.id,
         PendingHandoff {
@@ -276,7 +254,6 @@ fn persist_and_stage_handoff(
             created_at: now_ms,
         },
     );
-    Ok(handoff_record)
 }
 
 /// Builds the `TurnItem::Handoff` timeline divider record for a pending handoff.
@@ -326,8 +303,7 @@ impl AgentRuntime {
         })
     }
 
-    /// Atomically commits a provider instance switch on `request.thread_id`, tearing down any
-    /// old connection, persisting the handoff audit record, and staging inline context for the next turn.
+    /// Atomically commits a provider switch + handoff row in one transaction, then tears down the old connection.
     pub(in crate::runtime) async fn commit_provider_switch_impl(
         &self,
         request: CommitProviderSwitchRequest,
@@ -346,6 +322,46 @@ impl AgentRuntime {
             request.carry_context,
         )?;
         let now_ms = now_epoch_millis();
+        let target_model_id = normalize_optional_field(request.target_model_id.as_deref());
+        let target_effort = normalize_optional_field(request.target_reasoning_effort.as_deref());
+        let next_seq = state.current_seq(request.thread_id)? + 1;
+        let handoff_id = Uuid::new_v4();
+        let (handoff_status, handoff_completed_at) = initial_handoff_status(&plan, now_ms);
+
+        let switch_input = ApplyProviderSwitchInput {
+            thread_id: request.thread_id,
+            target_instance_id: &target_resolved.instance_id,
+            target_display_name: &target_resolved.display_name,
+            target_accent_color: target_resolved.accent_color,
+            target_settings: &target_resolved.sanitized_settings,
+            target_model_id: target_model_id.as_deref(),
+            target_reasoning_effort: target_effort.as_deref(),
+            strategy: plan.strategy,
+            source_native_session: plan.record.native_session.as_deref(),
+            seq: next_seq,
+        };
+        let handoff_input = NewContextHandoffInput {
+            id: handoff_id,
+            thread_id: request.thread_id,
+            turn_id: None,
+            from_instance_id: &plan.record.instance_id,
+            from_provider: &plan.record.provider.provider,
+            from_model_id: plan.record.model_id.as_deref(),
+            to_instance_id: &target_resolved.instance_id,
+            to_provider: &target_resolved.sanitized_settings.provider,
+            to_model_id: target_model_id.as_deref(),
+            strategy: plan.strategy,
+            status: handoff_status,
+            carried_turn_count: plan.payload.carried_turn_count,
+            omitted_turn_count: plan.payload.omitted_turn_count,
+            carried_text: &plan.payload.carried_text,
+            created_at: now_ms,
+            completed_at: handoff_completed_at,
+        };
+        let (mut updated_thread, handoff_record) = state
+            .store
+            .with_writer_sync(|store| store.apply_provider_switch(&switch_input, &handoff_input))?;
+        updated_thread.instance_deleted = false;
 
         if let Some(old_conn) = state.connections.remove(&request.thread_id) {
             tokio::spawn(teardown_provider_connection(
@@ -354,27 +370,7 @@ impl AgentRuntime {
                 old_conn.closed,
             ));
         }
-
-        let target_model_id = normalize_optional_field(request.target_model_id.as_deref());
-        let target_effort = normalize_optional_field(request.target_reasoning_effort.as_deref());
-        let next_seq = state.current_seq(request.thread_id)? + 1;
-        let mut updated_thread = state.store.with_writer_sync(|store| {
-            store.apply_provider_switch(&ApplyProviderSwitchInput {
-                thread_id: request.thread_id,
-                target_instance_id: &target_resolved.instance_id,
-                target_display_name: &target_resolved.display_name,
-                target_accent_color: target_resolved.accent_color,
-                target_settings: &target_resolved.sanitized_settings,
-                target_model_id: target_model_id.as_deref(),
-                target_reasoning_effort: target_effort.as_deref(),
-                strategy: plan.strategy,
-                source_native_session: plan.record.native_session.as_deref(),
-                seq: next_seq,
-            })
-        })?;
-        updated_thread.instance_deleted = false;
-
-        let handoff_record = persist_and_stage_handoff(&mut state, plan, &updated_thread, now_ms)?;
+        stage_pending_handoff(&mut state, plan, &updated_thread, handoff_id, now_ms);
         broadcast_provider_switch_updates(&mut state, &updated_thread, next_seq);
 
         Ok(CommitProviderSwitchResult {

@@ -239,7 +239,7 @@ pub struct RemoveManagedWorktreeRequest {
     pub delete_merged_branch: bool,
 }
 
-/// Outcome classification returned by `ManagedWorktreeService::remove`.
+/// Outcome classification returned by `ManagedWorktreeService::remove` and coupled thread deletion.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export_to = CONTRACTS_FILE)]
@@ -247,11 +247,13 @@ pub enum RemoveManagedWorktreeStatus {
     Removed,
     Blocked,
     RequiresForce,
+    Failed,
 }
 
 /// Structured outcome returned after attempting to remove one managed worktree.
-/// Refusals due to live blockers (`blocked`) or dirty/locked/submodule state (`requires_force`)
-/// carry full structured counts and labels so the UI can explain blockers or prompt for force confirmation.
+/// Refusals due to live blockers (`blocked`), dirty/locked/submodule state (`requires_force`),
+/// or post-deletion cleanup errors (`failed`) carry structured counts, codes, and labels so the UI
+/// can explain blockers, prompt for force confirmation, or surface honest failure feedback.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
@@ -262,6 +264,8 @@ pub struct RemoveManagedWorktreeResult {
     #[serde(default)]
     pub deleted_branch: Option<String>,
     pub failure_code: Option<CommandFailureCode>,
+    #[serde(default)]
+    pub error_message: Option<String>,
     pub blockers: Vec<WorktreeRemovalBlocker>,
     pub dirty: Option<WorktreeDirtySummary>,
     pub locked: bool,

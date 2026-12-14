@@ -23,6 +23,7 @@ import {
 import { threadProjectionStore } from "@/agent/projection";
 import {
   ARCHIVED_THREADS_QUERY_KEY,
+  resolveWorktreeRemovalFailureMessage,
   THREADS_QUERY_KEY,
   WORKSPACES_QUERY_KEY,
 } from "@/features/workspace";
@@ -231,18 +232,27 @@ async function executeConfirmRemove(
   } catch (error) {
     const message =
       extractErrorMessage(error) ?? i18n.t("worktreeManage.removeFailed");
-    set((prev) => ({
-      removing: false,
-      confirmTarget: prev.confirmTarget
-        ? { ...prev.confirmTarget, errorMessage: message }
-        : null,
-      rowErrors: {
-        ...prev.rowErrors,
-        [target.worktree.path]: { message, blockers: [] },
-      },
-    }));
-    return false;
+    return applyRemovalFailureState(set, target.worktree.path, message);
   }
+}
+
+// Applies a non-blocker removal failure message to both the confirm dialog and row error map.
+function applyRemovalFailureState(
+  set: StoreApi<ManagedWorktreesDialogState>["setState"],
+  worktreePath: string,
+  message: string,
+): false {
+  set((prev) => ({
+    removing: false,
+    confirmTarget: prev.confirmTarget
+      ? { ...prev.confirmTarget, blockers: [], errorMessage: message }
+      : null,
+    rowErrors: {
+      ...prev.rowErrors,
+      [worktreePath]: { message, blockers: [] },
+    },
+  }));
+  return false;
 }
 
 // Reconciles backend `RemoveManagedWorktreeResult` status into dialog state, editor cleanup, and active thread refresh.
@@ -254,65 +264,74 @@ async function settleRemoveResult(
   target: RemoveWorktreeConfirmState,
   result: RemoveManagedWorktreeResult,
 ): Promise<boolean> {
-  if (result.status === "removed") {
-    deps.closeExecutionRootTabs(
-      buildExecutionRootKey(workspaceId, target.worktree.path),
-    );
-    const syncActive =
-      deps.syncRemovedWorktreeActiveThread ??
-      syncActiveThreadIfMatchingWorktree;
-    await Promise.all([
-      deps.invalidateWorkspaceQueries(),
-      syncActive(workspaceId, target.worktree.path),
-    ]);
-    set((prev) => ({
-      removing: false,
-      confirmTarget: null,
-      rowErrors: clearRowError(prev.rowErrors, target.worktree.path),
-    }));
-    await get().reload();
-    return true;
+  switch (result.status) {
+    case "removed": {
+      deps.closeExecutionRootTabs(
+        buildExecutionRootKey(workspaceId, target.worktree.path),
+      );
+      const syncActive =
+        deps.syncRemovedWorktreeActiveThread ??
+        syncActiveThreadIfMatchingWorktree;
+      await Promise.all([
+        deps.invalidateWorkspaceQueries(),
+        syncActive(workspaceId, target.worktree.path),
+      ]);
+      set((prev) => ({
+        removing: false,
+        confirmTarget: null,
+        rowErrors: clearRowError(prev.rowErrors, target.worktree.path),
+      }));
+      await get().reload();
+      return true;
+    }
+    case "requires_force": {
+      set((prev) => ({
+        removing: false,
+        confirmTarget: prev.confirmTarget
+          ? {
+              ...prev.confirmTarget,
+              dirty: result.dirty ?? prev.confirmTarget.dirty,
+              locked: result.locked,
+              lockReason: result.lockReason,
+              hasSubmodules: result.hasSubmodules,
+              serverRequiresForce: true,
+              forceConfirmed: false,
+              blockers: [],
+              errorMessage: null,
+            }
+          : null,
+      }));
+      return false;
+    }
+    case "failed": {
+      return applyRemovalFailureState(
+        set,
+        target.worktree.path,
+        resolveWorktreeRemovalFailureMessage(result),
+      );
+    }
+    case "blocked": {
+      const blockedMessage = i18n.t("worktreeManage.blockedSummary");
+      set((prev) => ({
+        removing: false,
+        confirmTarget: prev.confirmTarget
+          ? {
+              ...prev.confirmTarget,
+              blockers: result.blockers,
+              errorMessage: result.blockers.length > 0 ? null : blockedMessage,
+            }
+          : null,
+        rowErrors: {
+          ...prev.rowErrors,
+          [target.worktree.path]: {
+            message: blockedMessage,
+            blockers: result.blockers,
+          },
+        },
+      }));
+      return false;
+    }
   }
-
-  if (result.status === "requires_force") {
-    set((prev) => ({
-      removing: false,
-      confirmTarget: prev.confirmTarget
-        ? {
-            ...prev.confirmTarget,
-            dirty: result.dirty ?? prev.confirmTarget.dirty,
-            locked: result.locked,
-            lockReason: result.lockReason,
-            hasSubmodules: result.hasSubmodules,
-            serverRequiresForce: true,
-            forceConfirmed: false,
-            blockers: [],
-            errorMessage: null,
-          }
-        : null,
-    }));
-    return false;
-  }
-
-  const blockedMessage = i18n.t("worktreeManage.blockedSummary");
-  set((prev) => ({
-    removing: false,
-    confirmTarget: prev.confirmTarget
-      ? {
-          ...prev.confirmTarget,
-          blockers: result.blockers,
-          errorMessage: result.blockers.length > 0 ? null : blockedMessage,
-        }
-      : null,
-    rowErrors: {
-      ...prev.rowErrors,
-      [target.worktree.path]: {
-        message: blockedMessage,
-        blockers: result.blockers,
-      },
-    },
-  }));
-  return false;
 }
 
 // Prunes stale missing/prunable worktree metadata for the active dialog workspace and reloads the list.

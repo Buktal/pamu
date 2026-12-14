@@ -30,7 +30,8 @@ use super::{
     types::{
         CreateManagedWorktreeRequest, DeleteThreadOptions, ExclusiveWorktreeDeletePreview,
         ManagedWorktreeHealth, ManagedWorktreeInfo, RebuildThreadWorktreeResult,
-        RemoveManagedWorktreeRequest, ThreadWorktreeStrategy, WorktreeDirtySummary,
+        RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, RemoveManagedWorktreeStatus,
+        ThreadWorktreeStrategy, WorktreeDirtySummary,
     },
 };
 
@@ -578,29 +579,83 @@ impl ManagedWorktreeService {
         let mut result = self.inner.runtime.delete_thread(thread_id).await?;
 
         if let Some((workspace_id, wt_path)) = bound_target {
-            let remaining = self
-                .inner
-                .runtime
-                .find_threads_by_worktree_path(&wt_path)
-                .await?;
-            let still_referenced = remaining
-                .into_iter()
-                .any(|thread| thread.workspace_id == Some(workspace_id));
-            if !still_referenced {
-                let outcome = self
-                    .remove(RemoveManagedWorktreeRequest {
-                        workspace_id,
-                        worktree_path: wt_path.to_string_lossy().into_owned(),
-                        force: options.force_remove_worktree,
-                        delete_merged_branch: false,
-                    })
-                    .await;
-                if let Ok(removal_result) = outcome {
-                    result.worktree_removal = Some(removal_result);
-                }
-            }
+            result.worktree_removal = self
+                .remove_exclusive_worktree_after_delete(thread_id, workspace_id, &wt_path, options)
+                .await;
         }
 
         Ok(result)
+    }
+
+    /// Attempts coupled worktree removal once a thread is deleted, converting errors into a `Failed` outcome.
+    async fn remove_exclusive_worktree_after_delete(
+        &self,
+        thread_id: Uuid,
+        workspace_id: Uuid,
+        wt_path: &std::path::Path,
+        options: DeleteThreadOptions,
+    ) -> Option<RemoveManagedWorktreeResult> {
+        let wt_str = wt_path.to_string_lossy().into_owned();
+        let remaining = match self
+            .inner
+            .runtime
+            .find_threads_by_worktree_path(wt_path)
+            .await
+        {
+            Ok(threads) => threads,
+            Err(err) => {
+                return Some(failed_worktree_removal_after_delete(
+                    thread_id, wt_str, &err,
+                ));
+            }
+        };
+        let still_referenced = remaining
+            .into_iter()
+            .any(|thread| thread.workspace_id == Some(workspace_id));
+        if still_referenced {
+            return None;
+        }
+        match self
+            .remove(RemoveManagedWorktreeRequest {
+                workspace_id,
+                worktree_path: wt_str.clone(),
+                force: options.force_remove_worktree,
+                delete_merged_branch: false,
+            })
+            .await
+        {
+            Ok(removal_result) => Some(removal_result),
+            Err(err) => Some(failed_worktree_removal_after_delete(
+                thread_id, wt_str, &err,
+            )),
+        }
+    }
+}
+
+/// Logs a warning and builds a controlled `Failed` outcome when post-delete worktree cleanup fails.
+fn failed_worktree_removal_after_delete(
+    thread_id: Uuid,
+    worktree_path: String,
+    err: &RuntimeError,
+) -> RemoveManagedWorktreeResult {
+    log::warn!(
+        target: "pamu::worktrees",
+        "managed worktree removal failed after thread deletion (thread_id={}, code={}): {}",
+        thread_id,
+        err.code().as_str(),
+        err.summary()
+    );
+    RemoveManagedWorktreeResult {
+        status: RemoveManagedWorktreeStatus::Failed,
+        worktree_path,
+        branch_preserved: None,
+        deleted_branch: None,
+        failure_code: Some(err.code()),
+        error_message: Some(err.summary().to_string()),
+        blockers: Vec::new(),
+        dirty: None,
+        locked: false,
+        lock_reason: None,
+        has_submodules: false,
     }
 }

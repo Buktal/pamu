@@ -1983,3 +1983,252 @@ async fn worktree_include_setup_discovery_and_merged_branch_cleanup() {
 
     services.runtime.shutdown().await;
 }
+
+/// Verifies `delete_thread` surfaces `requires_force` and `failed` outcomes for dirty and corrupted worktrees.
+#[tokio::test]
+async fn delete_thread_reports_kept_and_failed_worktree_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_git_repo(&repo);
+    let managed_root = dir.path().join("managed");
+
+    let (adapter, _) = GatedWorktreeAdapter::new();
+    let services = RuntimeServices::open(
+        &dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .unwrap();
+    services
+        .runtime
+        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+            managed_root.clone()
+        ])));
+
+    // 1. Dirty exclusive worktree without force deletes the thread and surfaces `requires_force`.
+    let dirty_thread = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/dirty-kept".into()),
+            }),
+            PermissionMode::AutoEdit,
+        ))
+        .await
+        .unwrap();
+    let dirty_wt_path = dirty_thread.worktree_path.clone().unwrap();
+    fs::write(dirty_wt_path.join("uncommitted.txt"), "keep on disk\n").unwrap();
+
+    let dirty_del = services
+        .worktrees
+        .delete_thread(
+            dirty_thread.id,
+            DeleteThreadOptions {
+                remove_worktree: true,
+                force_remove_worktree: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        services.runtime.snapshot(dirty_thread.id).await.is_err(),
+        "thread record must be deleted even when worktree removal requires force"
+    );
+    let dirty_removal = dirty_del
+        .worktree_removal
+        .as_ref()
+        .expect("requires_force outcome must be reported");
+    assert_eq!(
+        dirty_removal.status,
+        RemoveManagedWorktreeStatus::RequiresForce
+    );
+    assert_eq!(
+        dirty_removal.failure_code,
+        Some(CommandFailureCode::WorktreeDirty)
+    );
+    assert!(dirty_wt_path.exists());
+
+    // 2. Corrupting the linked `.git` pointer forces `remove()` to return `Err(NotManaged)` -> `failed`.
+    let broken_thread = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/failed-removal".into()),
+            }),
+            PermissionMode::AutoEdit,
+        ))
+        .await
+        .unwrap();
+    let broken_wt_path = broken_thread.worktree_path.clone().unwrap();
+    fs::write(broken_wt_path.join(".git"), "corrupted pointer").unwrap();
+
+    let broken_del = services
+        .worktrees
+        .delete_thread(
+            broken_thread.id,
+            DeleteThreadOptions {
+                remove_worktree: true,
+                force_remove_worktree: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        services.runtime.snapshot(broken_thread.id).await.is_err(),
+        "thread record must stay deleted when worktree removal fails"
+    );
+    let failed_removal = broken_del
+        .worktree_removal
+        .as_ref()
+        .expect("removal error must surface structured failed outcome instead of None");
+    assert_eq!(failed_removal.status, RemoveManagedWorktreeStatus::Failed);
+    assert_eq!(
+        failed_removal.failure_code,
+        Some(CommandFailureCode::WorktreeNotManaged)
+    );
+    assert!(
+        failed_removal
+            .error_message
+            .as_deref()
+            .is_some_and(|m| !m.is_empty())
+    );
+    assert!(broken_wt_path.exists());
+
+    services.runtime.shutdown().await;
+}
+
+/// Verifies `delete_thread` surfaces `requires_force` and `failed` outcomes across Git and OS directory locks.
+#[tokio::test]
+async fn delete_thread_reports_locked_worktree_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_git_repo(&repo);
+    let managed_root = dir.path().join("managed");
+
+    let (adapter, _) = GatedWorktreeAdapter::new();
+    let services = RuntimeServices::open(
+        &dir.path().join("agent.sqlite3"),
+        [adapter as Arc<dyn ProviderAdapter>],
+    )
+    .unwrap();
+    services
+        .runtime
+        .set_worktree_roots_provider(Arc::new(StaticManagedWorktreeRoots::new([
+            managed_root.clone()
+        ])));
+
+    // 1. Git-locked worktree without force deletes the thread and surfaces `requires_force` (`WorktreeLocked`).
+    let locked_thread = services
+        .worktrees
+        .create_thread(make_thread_input(
+            &repo,
+            Some(ThreadWorktreeStrategy::NewWorktree {
+                operation_id: None,
+                start_ref: None,
+                branch_name: Some("feat/git-locked".into()),
+            }),
+            PermissionMode::AutoEdit,
+        ))
+        .await
+        .unwrap();
+    let locked_wt_path = locked_thread.worktree_path.clone().unwrap();
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "pinned dir",
+            &locked_wt_path.to_string_lossy(),
+        ],
+    );
+    let locked_del = services
+        .worktrees
+        .delete_thread(
+            locked_thread.id,
+            DeleteThreadOptions {
+                remove_worktree: true,
+                force_remove_worktree: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(services.runtime.snapshot(locked_thread.id).await.is_err());
+    let locked_removal = locked_del.worktree_removal.as_ref().unwrap();
+    assert_eq!(
+        locked_removal.status,
+        RemoveManagedWorktreeStatus::RequiresForce
+    );
+    assert_eq!(
+        locked_removal.failure_code,
+        Some(CommandFailureCode::WorktreeLocked)
+    );
+    assert!(locked_removal.locked);
+    assert_eq!(locked_removal.lock_reason.as_deref(), Some("pinned dir"));
+    assert!(locked_wt_path.exists());
+
+    // 2. Active OS handle blocking file/directory deletion surfaces `failed` (`WorktreeRemovalFailed`).
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let held_thread = services
+            .worktrees
+            .create_thread(make_thread_input(
+                &repo,
+                Some(ThreadWorktreeStrategy::NewWorktree {
+                    operation_id: None,
+                    start_ref: None,
+                    branch_name: Some("feat/os-locked".into()),
+                }),
+                PermissionMode::AutoEdit,
+            ))
+            .await
+            .unwrap();
+        let held_wt_path = held_thread.worktree_path.clone().unwrap();
+        let held_file = held_wt_path.join("held.bin");
+        fs::write(&held_file, "locked handle").unwrap();
+        let held_guard = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&held_file)
+            .unwrap();
+
+        let held_del = services
+            .worktrees
+            .delete_thread(
+                held_thread.id,
+                DeleteThreadOptions {
+                    remove_worktree: true,
+                    force_remove_worktree: true,
+                },
+            )
+            .await
+            .unwrap();
+        drop(held_guard);
+
+        assert!(services.runtime.snapshot(held_thread.id).await.is_err());
+        let held_removal = held_del
+            .worktree_removal
+            .as_ref()
+            .expect("OS-locked worktree deletion must surface Failed outcome");
+        assert_eq!(held_removal.status, RemoveManagedWorktreeStatus::Failed);
+        assert_eq!(
+            held_removal.failure_code,
+            Some(CommandFailureCode::WorktreeRemovalFailed)
+        );
+        assert!(
+            held_removal
+                .error_message
+                .as_deref()
+                .is_some_and(|m| !m.is_empty())
+        );
+    }
+
+    services.runtime.shutdown().await;
+}

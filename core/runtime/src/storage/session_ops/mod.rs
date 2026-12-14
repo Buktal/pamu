@@ -14,7 +14,7 @@ use crate::{
     RuntimeError,
     error::RuntimeCoreError,
     model::{ContextUsage, ProviderAccentColor, ProviderSettings, Thread},
-    session_ops::ContextHandoffStrategy,
+    session_ops::{ContextHandoffStrategy, ThreadContextHandoffRecord},
     storage::{Store, advance_thread_seq_preserving_recency},
 };
 
@@ -94,12 +94,12 @@ impl Store {
         )
     }
 
-    /// Atomically updates a thread's provider instance, model/effort, active `native_session`,
-    /// clears stale context usage, and preserves recency while advancing `seq`.
+    /// Atomically updates thread provider binding, supersedes pending handoffs, and records the new handoff.
     pub(crate) fn apply_provider_switch(
         &mut self,
         input: &ApplyProviderSwitchInput<'_>,
-    ) -> Result<Thread, RuntimeError> {
+        handoff: &NewContextHandoffInput<'_>,
+    ) -> Result<(Thread, ThreadContextHandoffRecord), RuntimeError> {
         let tx = self.write_tx()?;
         let sanitized_snapshot = input
             .target_settings
@@ -158,9 +158,12 @@ impl Store {
             return Err(RuntimeError::Core(RuntimeCoreError::ThreadNotFound));
         }
         advance_thread_seq_preserving_recency(&tx, input.thread_id, input.seq)?;
+        handoffs::fail_pending_context_handoffs_in_tx(&tx, input.thread_id, handoff.created_at)?;
+        let handoff_record = handoffs::insert_context_handoff_in_tx(&tx, handoff)?;
         tx.commit()?;
         self.record_write_tx();
-        self.thread(input.thread_id)
+        let thread = self.thread(input.thread_id)?;
+        Ok((thread, handoff_record))
     }
 
     /// Persists the latest context usage snapshot and pending flag on `thread_id` and advances `seq` without moving recency.
