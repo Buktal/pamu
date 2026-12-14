@@ -174,7 +174,7 @@ impl Drop for ManagedProcessGuard {
 }
 
 /// Structured subprocess spawn failure distinguishing capacity rejection from OS launch errors.
-pub(crate) enum ManagedSpawnError {
+pub enum ManagedSpawnError {
     CapReached(String),
     Io(io::Error),
 }
@@ -203,8 +203,8 @@ impl ManagedChild {
         Self::spawn_classified(command).map_err(String::from)
     }
 
-    // Spawns a command under process-wrap ownership while preserving raw io::Error vs cap classification.
-    pub(crate) fn spawn_classified(command: Command) -> Result<Self, ManagedSpawnError> {
+    /// Spawns a command under `process-wrap` ownership while preserving raw `io::Error` vs cap classification.
+    pub fn spawn_classified(command: Command) -> Result<Self, ManagedSpawnError> {
         // Reserve capacity before spawning so overflow never leaves an untracked child process.
         {
             let mut registry = global_registry()

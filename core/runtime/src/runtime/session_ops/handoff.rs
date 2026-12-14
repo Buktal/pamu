@@ -83,7 +83,6 @@ fn cap_utf8_bytes(raw: &str, max_bytes: usize) -> String {
 /// Formatted representation of one eligible historical turn bounded by per-message and per-tool caps.
 struct RenderedTurn {
     user_text: String,
-    assistant_text: String,
     rendered_block: String,
 }
 
@@ -150,7 +149,6 @@ fn render_turn(index: usize, turn: &Turn, budget: HandoffBudget) -> RenderedTurn
     }
     RenderedTurn {
         user_text,
-        assistant_text,
         rendered_block: block,
     }
 }
@@ -289,7 +287,6 @@ pub(crate) fn build_deterministic_handoff(
         )
     };
 
-    let _ = (&rendered[0].assistant_text,);
     BuiltHandoffPayload {
         carried_turn_count,
         omitted_turn_count,

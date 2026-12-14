@@ -17,7 +17,7 @@ use super::{
     },
     version::{
         CachedAgentProbe, LocalVersionProbe, MarketplaceProbeCoordinator, evaluate_version_state,
-        extract_version_token, parse_comparable_semver,
+        extract_version_token, parse_comparable_semver, probe_local_cli_version,
     },
 };
 
@@ -373,5 +373,137 @@ fn build_registry_guidance_strips_pinned_npm_and_uv_versions() {
             .command
             .as_deref(),
         Some("uv tool uninstall my-mcp-agent")
+    );
+}
+
+/// Writes a temporary platform wrapper script invoking `node` on `script_body`.
+fn write_node_wrapper_cli(
+    dir: &std::path::Path,
+    stem: &str,
+    script_body: &str,
+) -> std::path::PathBuf {
+    let node = pamu_adapter_support::process::resolve_executable(
+        "node",
+        None,
+        pamu_adapter_support::process::native_entry,
+    )
+    .expect("node executable required for process-tree test");
+    let js_path = dir.join(format!("{stem}.cjs"));
+    fs::write(&js_path, script_body).unwrap();
+    if cfg!(windows) {
+        let cmd_path = dir.join(format!("{stem}.cmd"));
+        let content = format!(
+            "@echo off\r\n\"{}\" \"%~dp0{stem}.cjs\" %*\r\n",
+            node.display()
+        );
+        fs::write(&cmd_path, content).unwrap();
+        cmd_path
+    } else {
+        let sh_path = dir.join(format!("{stem}.sh"));
+        let content = format!(
+            "#!/bin/sh\nexec \"{}\" \"$(dirname \"$0\")/{stem}.cjs\" \"$@\"\n",
+            node.display()
+        );
+        fs::write(&sh_path, content).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&sh_path).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&sh_path, perms).unwrap();
+        }
+        sh_path
+    }
+}
+
+/// Verifies `probe_local_cli_version` bounds >64 KiB output and reaps hanging child+grandchild trees.
+#[tokio::test]
+async fn probe_local_cli_version_reaps_timed_out_tree_and_bounds_output() {
+    if pamu_adapter_support::process::resolve_executable(
+        "node",
+        None,
+        pamu_adapter_support::process::native_entry,
+    )
+    .is_err()
+    {
+        return;
+    }
+    let dir = tempdir().unwrap();
+
+    // 1. Bounded >64 KiB stdout + >64 KiB stderr must still parse the early semver cleanly.
+    let loud_cli = write_node_wrapper_cli(
+        dir.path(),
+        "loud-version",
+        r#"
+process.stdout.write("cli v2.4.6\n");
+process.stdout.write("x".repeat(96 * 1024));
+process.stderr.write("y".repeat(96 * 1024));
+"#,
+    );
+    let loud_res = probe_local_cli_version(&loud_cli, None, None).await;
+    assert_eq!(loud_res, LocalVersionProbe::FoundSemver("2.4.6".into()));
+
+    // 2. Hanging probe must register in global process table while live and kill child+grandchild on timeout.
+    let child_pid_path = dir.path().join("child.pid");
+    let grand_pid_path = dir.path().join("grand.pid");
+    let child_pid_json = serde_json::to_string(&child_pid_path).unwrap();
+    let grand_pid_json = serde_json::to_string(&grand_pid_path).unwrap();
+    let hang_script = format!(
+        r#"
+const fs = require("node:fs");
+const {{ spawn }} = require("node:child_process");
+const grand = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 15000);"], {{ stdio: "ignore" }});
+fs.writeFileSync({child_pid_json}, String(process.pid));
+fs.writeFileSync({grand_pid_json}, String(grand.pid));
+setTimeout(() => process.exit(0), 15000);
+"#
+    );
+    let hang_cli = write_node_wrapper_cli(dir.path(), "hang-version", &hang_script);
+    let probe_task =
+        tokio::spawn(async move { probe_local_cli_version(&hang_cli, None, None).await });
+
+    let wait_pids = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while (!child_pid_path.exists() || !grand_pid_path.exists())
+        && !probe_task.is_finished()
+        && tokio::time::Instant::now() < wait_pids
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let child_pid: u32 = fs::read_to_string(&child_pid_path)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let grand_pid: u32 = fs::read_to_string(&grand_pid_path)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let owned_while_live = pamu_adapter_support::process::is_pamu_owned_pid(child_pid);
+
+    let hang_res = probe_task.await.unwrap();
+    assert!(
+        matches!(hang_res, LocalVersionProbe::InstalledButBroken(_)),
+        "expected timeout failure, got: {hang_res:?}"
+    );
+    assert!(
+        owned_while_live,
+        "version probe child {child_pid} must be registered in Pamu's managed process table"
+    );
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while (pamu_adapter_support::process::is_process_alive(child_pid)
+        || pamu_adapter_support::process::is_process_alive(grand_pid))
+        && tokio::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        !pamu_adapter_support::process::is_process_alive(child_pid),
+        "version probe child {child_pid} must be terminated on timeout"
+    );
+    assert!(
+        !pamu_adapter_support::process::is_process_alive(grand_pid),
+        "version probe grandchild {grand_pid} must be terminated on timeout"
     );
 }

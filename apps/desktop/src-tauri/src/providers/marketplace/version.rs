@@ -5,7 +5,6 @@
 use std::{
     num::NonZeroUsize,
     path::Path,
-    process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -131,43 +130,16 @@ pub async fn probe_local_cli_version(
         return classify_version_stdout(&cached);
     }
 
-    let mut cmd = process::command(executable);
-    cmd.arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let output = match timeout(
+    let combined = match process::read_version_combined_within(
+        process::command(executable),
+        "CLI",
         Duration::from_millis(MARKETPLACE_LOCAL_PROBE_TIMEOUT_MS),
-        cmd.output(),
     )
     .await
     {
-        Ok(Ok(out)) => out,
-        Ok(Err(err)) => {
-            return LocalVersionProbe::InstalledButBroken(format!("无法启动可执行文件：{err}"));
-        }
-        Err(_) => {
-            return LocalVersionProbe::InstalledButBroken(
-                "执行 --version 超时（超过 5 秒）".into(),
-            );
-        }
+        Ok(output) => output,
+        Err(err) => return LocalVersionProbe::InstalledButBroken(err.message),
     };
-
-    if !output.status.success() {
-        let code = output
-            .status
-            .code()
-            .map(|c| format!("退出码 {c}"))
-            .unwrap_or_else(|| "异常退出".into());
-        return LocalVersionProbe::InstalledButBroken(format!("CLI 执行失败（{code}）"));
-    }
-
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
     let result = classify_version_stdout(&combined);
 
     if builtin == Some(BuiltinDriver::Antigravity)

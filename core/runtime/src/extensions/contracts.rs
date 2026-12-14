@@ -207,6 +207,7 @@ pub enum McpServerStatus {
 #[ts(export_to = CONTRACTS_FILE)]
 pub enum McpFailureKind {
     CommandNotFound,
+    MissingCredentials,
     MissingEnvVar,
     InvalidConfig,
     Timeout,

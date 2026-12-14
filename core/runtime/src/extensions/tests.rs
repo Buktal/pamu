@@ -2,7 +2,7 @@
 //! host-independent memory hydration + global redaction integration.
 
 use pamu_provider_api::{
-    ExternalMcpAuthConfig, ExternalMcpResolver, ExternalMcpServerConfig,
+    ExternalMcpAuthConfig, ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
     ExternalMcpTransportConfig, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
 };
 
@@ -23,9 +23,12 @@ impl ExternalMcpResolver for StubExternalMcpResolver {
         vec![self.config.clone()]
     }
 
-    fn resolve_for_connection(&self, server_id: &str) -> Result<ResolvedExternalMcpServer, String> {
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
         if server_id != self.config.id {
-            return Err("not found".into());
+            return Err(ExternalMcpResolveError::InvalidConfig("not found".into()));
         }
         Ok(ResolvedExternalMcpServer {
             id: self.config.id.clone(),
@@ -276,12 +279,12 @@ mod legacy_sse_and_cache_tests {
         fn resolve_for_connection(
             &self,
             server_id: &str,
-        ) -> Result<ResolvedExternalMcpServer, String> {
-            let url = self
-                .urls
-                .get(server_id)
-                .cloned()
-                .ok_or_else(|| format!("missing server '{server_id}'"))?;
+        ) -> Result<ResolvedExternalMcpServer, pamu_provider_api::ExternalMcpResolveError> {
+            let url = self.urls.get(server_id).cloned().ok_or_else(|| {
+                pamu_provider_api::ExternalMcpResolveError::InvalidConfig(format!(
+                    "missing server '{server_id}'"
+                ))
+            })?;
             Ok(ResolvedExternalMcpServer {
                 id: server_id.to_string(),
                 name: format!("Mock {server_id}"),
@@ -571,5 +574,108 @@ mod legacy_sse_and_cache_tests {
         assert_eq!(snapshots[0].server_id, "shared_user");
 
         ok_task.abort();
+    }
+
+    /// Verifies timed-out stdio MCP probes reap both direct child and spawned grandchildren via process tree.
+    #[tokio::test]
+    async fn probe_stdio_timeout_reaps_child_and_grandchild_tree() {
+        let Ok(node) = pamu_adapter_support::process::resolve_executable(
+            "node",
+            None,
+            pamu_adapter_support::process::native_entry,
+        ) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let child_pid_path = dir.path().join("child.pid");
+        let grand_pid_path = dir.path().join("grand.pid");
+        let script = r#"
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const grand = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 15000);"], { stdio: "ignore" });
+fs.writeFileSync(process.env.PAMU_TEST_CHILD_PID, String(process.pid));
+fs.writeFileSync(process.env.PAMU_TEST_GRAND_PID, String(grand.pid));
+setTimeout(() => process.exit(0), 15000);
+"#;
+        let server = ResolvedExternalMcpServer {
+            id: "hanging-stdio".into(),
+            name: "hanging-stdio".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Stdio {
+                command: node.to_string_lossy().into_owned(),
+                args: vec!["-e".into(), script.into()],
+                cwd: None,
+                env: vec![
+                    (
+                        "PAMU_TEST_CHILD_PID".into(),
+                        child_pid_path.to_string_lossy().into_owned(),
+                    ),
+                    (
+                        "PAMU_TEST_GRAND_PID".into(),
+                        grand_pid_path.to_string_lossy().into_owned(),
+                    ),
+                ],
+            },
+            secret_values: Vec::new(),
+        };
+        let resolver = SseResolver {
+            urls: HashMap::new(),
+        };
+        let dir_path = dir.path().to_path_buf();
+        let probe_handle = tokio::spawn(async move {
+            super::super::mcp_router::probe::probe_server_with_rmcp(
+                &server,
+                Some(dir_path.as_path()),
+                &resolver,
+                std::time::Duration::from_millis(900),
+            )
+            .await
+        });
+
+        let wait_pids = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while (!child_pid_path.exists() || !grand_pid_path.exists())
+            && tokio::time::Instant::now() < wait_pids
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let child_pid: u32 = std::fs::read_to_string(&child_pid_path)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let grand_pid: u32 = std::fs::read_to_string(&grand_pid_path)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let owned_child_while_live = pamu_adapter_support::process::is_pamu_owned_pid(child_pid);
+        let owned_grand_while_live = pamu_adapter_support::process::is_pamu_owned_pid(grand_pid);
+
+        let err = probe_handle.await.unwrap().unwrap_err();
+        assert_eq!(err.kind, McpFailureKind::Timeout);
+        assert!(
+            owned_child_while_live,
+            "stdio probe child {child_pid} must be registered in Pamu's managed process table"
+        );
+        assert!(
+            owned_grand_while_live,
+            "stdio probe grandchild {grand_pid} must be covered by Pamu's process tree"
+        );
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        while (pamu_adapter_support::process::is_process_alive(child_pid)
+            || pamu_adapter_support::process::is_process_alive(grand_pid))
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(
+            !pamu_adapter_support::process::is_process_alive(child_pid),
+            "stdio child {child_pid} must be terminated on timeout"
+        );
+        assert!(
+            !pamu_adapter_support::process::is_process_alive(grand_pid),
+            "stdio grandchild {grand_pid} must be terminated on timeout"
+        );
     }
 }

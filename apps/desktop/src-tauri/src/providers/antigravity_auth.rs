@@ -87,6 +87,20 @@ pub(super) fn resolve_antigravity_settings(
     Ok(resolved.runtime_settings)
 }
 
+/// Maps `resolve_antigravity_settings` failures without masking missing credentials as not-found.
+pub(super) fn map_antigravity_resolve_error(
+    resolver: &dyn ProviderInstanceResolver,
+    instance_id: &str,
+    msg: String,
+) -> HostCommandError {
+    let code = if resolver.exists(instance_id) {
+        CommandFailureCode::ProviderAuthFailed
+    } else {
+        CommandFailureCode::ProviderInstanceNotFound
+    };
+    HostCommandError::host_with_message(code, stage::PROVIDER, "Antigravity 实例解析失败", msg)
+}
+
 /// Starts an in-app Antigravity OAuth login flow, opens validated Google OAuth URLs in the OS browser,
 /// and forwards live lifecycle events to the main window via `pamu://antigravity-auth-event`.
 #[tauri::command]
@@ -99,12 +113,7 @@ pub async fn antigravity_start_login(
     let resolver = app.state::<Arc<DesktopInstanceResolver>>();
     let settings =
         resolve_antigravity_settings(resolver.inner().as_ref(), &instance_id).map_err(|msg| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::ProviderInstanceNotFound,
-                stage::PROVIDER,
-                "Antigravity 实例解析失败",
-                msg,
-            )
+            map_antigravity_resolve_error(resolver.inner().as_ref(), &instance_id, msg)
         })?;
 
     let mut rx = manager
@@ -163,12 +172,7 @@ pub async fn antigravity_logout(
     let resolver = app.state::<Arc<DesktopInstanceResolver>>();
     let settings =
         resolve_antigravity_settings(resolver.inner().as_ref(), &instance_id).map_err(|msg| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::ProviderInstanceNotFound,
-                stage::PROVIDER,
-                "Antigravity 实例解析失败",
-                msg,
-            )
+            map_antigravity_resolve_error(resolver.inner().as_ref(), &instance_id, msg)
         })?;
     let status = manager.controller.logout(&settings).map_err(|msg| {
         HostCommandError::host_with_message(
@@ -199,12 +203,7 @@ pub async fn antigravity_refresh_models(
     let resolver = app.state::<Arc<DesktopInstanceResolver>>();
     let settings =
         resolve_antigravity_settings(resolver.inner().as_ref(), &instance_id).map_err(|msg| {
-            HostCommandError::host_with_message(
-                CommandFailureCode::ProviderInstanceNotFound,
-                stage::PROVIDER,
-                "Antigravity 实例解析失败",
-                msg,
-            )
+            map_antigravity_resolve_error(resolver.inner().as_ref(), &instance_id, msg)
         })?;
     let profile_dir = antigravity::resolve_profile_dir(&settings);
     antigravity::invalidate_model_catalog_cache(&profile_dir);

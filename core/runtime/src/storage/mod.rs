@@ -39,7 +39,6 @@ pub use self::backup::{
     ORPHAN_TEMP_MAX_AGE, StorageFailureKind, StorageOpenFailure, backups_dir_for_data_dir,
     create_database_snapshot_from_conn, prune_backups, sweep_orphan_backup_temps,
 };
-#[allow(dead_code, unused_imports)]
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
 pub use self::drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
 pub(crate) use self::handle::StoreHandle;
@@ -62,10 +61,9 @@ pub use self::search_types::{
     ThreadSearchHit, ThreadSearchMatchKind, ThreadSearchMode, ThreadSearchQuery,
     ThreadSearchResponse,
 };
-#[allow(unused_imports)]
 pub(crate) use self::session_ops::{
-    ApplyProviderSwitchInput, NativeSessionOwnershipMatch, NewContextHandoffInput,
-    PersistForkedThreadInput, PersistImportedThreadInput, PersistImportedThreadOutcome,
+    ApplyProviderSwitchInput, NewContextHandoffInput, PersistForkedThreadInput,
+    PersistImportedThreadInput, PersistImportedThreadOutcome,
 };
 pub(crate) use self::threads::normalize_and_validate_title;
 pub use self::threads::{AUTO_THREAD_TITLE_MAX_CHARS, MAX_THREAD_TITLE_CHARS};

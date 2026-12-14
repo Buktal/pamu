@@ -65,18 +65,34 @@ impl HostInstanceResolver {
     pub(super) fn new(inner: Arc<dyn ProviderInstanceResolver>) -> Self {
         Self { inner }
     }
+
+    /// Maps a failed `resolve` call to `ProviderAuthFailed` when the instance exists, else `not_found_err`.
+    fn classify_resolve_error(
+        &self,
+        instance_id: &str,
+        err: String,
+        not_found_err: impl FnOnce() -> RuntimeError,
+    ) -> RuntimeError {
+        if self.inner.exists(instance_id) {
+            RuntimeError::Core(RuntimeCoreError::ProviderAuthFailed(err))
+        } else {
+            not_found_err()
+        }
+    }
 }
 
 impl RuntimeInstanceResolver for HostInstanceResolver {
-    /// Resolves `instance_id` against the host catalog, mapping lookup failures to `ProviderInstanceNotFound`.
+    /// Resolves `instance_id` against the host catalog, preserving hydration failures for existing instances.
     fn resolve_instance(
         &self,
         instance_id: &str,
     ) -> Result<ResolvedProviderInstance, RuntimeError> {
-        self.inner.resolve(instance_id).map_err(|_| {
-            RuntimeError::Core(RuntimeCoreError::ProviderInstanceNotFound(
-                instance_id.into(),
-            ))
+        self.inner.resolve(instance_id).map_err(|err| {
+            self.classify_resolve_error(instance_id, err, || {
+                RuntimeError::Core(RuntimeCoreError::ProviderInstanceNotFound(
+                    instance_id.into(),
+                ))
+            })
         })
     }
 
@@ -88,6 +104,9 @@ impl RuntimeInstanceResolver for HostInstanceResolver {
         let lookup_id = settings.effective_instance_id();
         match self.inner.resolve(lookup_id) {
             Ok(resolved) => Ok(resolved.runtime_settings),
+            Err(err) if self.inner.exists(lookup_id) => Err(RuntimeError::Core(
+                RuntimeCoreError::ProviderAuthFailed(err),
+            )),
             Err(_) if settings.instance_id.is_some() => Err(RuntimeError::Core(
                 RuntimeCoreError::ProviderInstanceNotFound(lookup_id.into()),
             )),
@@ -104,8 +123,10 @@ impl RuntimeInstanceResolver for HostInstanceResolver {
         let lookup_id = requested_instance_id
             .as_deref()
             .unwrap_or(&input_provider.provider);
-        let resolved = self.inner.resolve(lookup_id).map_err(|_| {
-            RuntimeError::Core(RuntimeCoreError::ProviderInstanceNotFound(lookup_id.into()))
+        let resolved = self.inner.resolve(lookup_id).map_err(|err| {
+            self.classify_resolve_error(lookup_id, err, || {
+                RuntimeError::Core(RuntimeCoreError::ProviderInstanceNotFound(lookup_id.into()))
+            })
         })?;
         if !resolved.enabled {
             return Err(RuntimeError::Core(
@@ -120,14 +141,16 @@ impl RuntimeInstanceResolver for HostInstanceResolver {
         })
     }
 
-    /// Resolves hydrated runtime settings for an existing thread, rejecting deleted or disabled instances.
+    /// Resolves hydrated runtime settings for an existing thread, rejecting deleted, broken, or disabled instances.
     fn resolve_for_turn(&self, record: &Thread) -> Result<ProviderSettings, RuntimeError> {
-        let resolved = self.inner.resolve(&record.instance_id).map_err(|_| {
-            let label = record
-                .instance_display_name
-                .clone()
-                .unwrap_or_else(|| record.instance_id.clone());
-            RuntimeError::Core(RuntimeCoreError::ProviderInstanceDeleted(label))
+        let resolved = self.inner.resolve(&record.instance_id).map_err(|err| {
+            self.classify_resolve_error(&record.instance_id, err, || {
+                let label = record
+                    .instance_display_name
+                    .clone()
+                    .unwrap_or_else(|| record.instance_id.clone());
+                RuntimeError::Core(RuntimeCoreError::ProviderInstanceDeleted(label))
+            })
         })?;
         if !resolved.enabled {
             return Err(RuntimeError::Core(
@@ -137,15 +160,18 @@ impl RuntimeInstanceResolver for HostInstanceResolver {
         Ok(resolved.runtime_settings)
     }
 
-    /// Resolves the target provider instance for a fork segment, mapping missing or disabled
-    /// historical instances to `SessionOpsError::ForkSourceInstanceUnavailable`.
+    /// Resolves the target provider instance for a fork segment, surfacing hydration failures for existing instances.
     fn resolve_for_fork(
         &self,
         target_instance_id: &str,
         _source_thread: &Thread,
     ) -> Result<ResolvedProviderInstance, RuntimeError> {
-        let resolved = self.inner.resolve(target_instance_id).map_err(|_| {
-            RuntimeError::SessionOps(crate::error::SessionOpsError::ForkSourceInstanceUnavailable)
+        let resolved = self.inner.resolve(target_instance_id).map_err(|err| {
+            self.classify_resolve_error(target_instance_id, err, || {
+                RuntimeError::SessionOps(
+                    crate::error::SessionOpsError::ForkSourceInstanceUnavailable,
+                )
+            })
         })?;
         if !resolved.enabled {
             return Err(RuntimeError::SessionOps(

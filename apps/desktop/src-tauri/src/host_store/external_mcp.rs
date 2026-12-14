@@ -4,17 +4,14 @@
 //! Enforces the 64-server upper bound with transactional rollback of newly written `sec_*` files,
 //! strict 1:1 `sec_*` ownership across create/update/clone/delete, and zero plaintext exposure.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 
 use pamu_agent_runtime::{CommandFailureCode, MAX_USER_EXTERNAL_MCP_SERVERS};
 use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpAuthConfig, ExternalMcpHeaderEntry,
-    ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportConfig,
-    HydratedExternalMcpTransport, ResolvedExternalMcpServer, UpdateExternalMcpServerInput,
-    validate_external_mcp_config,
+    ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
+    ExternalMcpTransportConfig, HydratedExternalMcpTransport, ResolvedExternalMcpServer,
+    UpdateExternalMcpServerInput, validate_external_mcp_config,
 };
 use zeroize::Zeroizing;
 
@@ -22,7 +19,7 @@ use super::{
     external_mcp_patches::{
         apply_transport_patch, clone_transport_secrets, generate_server_id, resolve_new_server_id,
     },
-    secrets::{InstanceSecretStore, push_unique_secret},
+    secrets::{InstanceSecretStore, SecretHydrator, push_unique_secret},
     settings::{SettingsError, SettingsStore},
 };
 
@@ -95,13 +92,17 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
     }
 
     /// Hydrates plaintext credentials strictly in memory immediately before opening an upstream connection.
-    fn resolve_for_connection(&self, server_id: &str) -> Result<ResolvedExternalMcpServer, String> {
-        let store = self.store()?;
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+        let store = self
+            .store()
+            .map_err(ExternalMcpResolveError::InvalidConfig)?;
         let current = store.current();
-        let config = current
-            .external_mcp_servers
-            .get(server_id)
-            .ok_or_else(|| format!("找不到外部 MCP 服务：{server_id}"))?;
+        let config = current.external_mcp_servers.get(server_id).ok_or_else(|| {
+            ExternalMcpResolveError::InvalidConfig(format!("找不到外部 MCP 服务：{server_id}"))
+        })?;
         hydrate_server_config(config, &self.secrets)
     }
 
@@ -383,15 +384,15 @@ pub fn delete_user_external_mcp_server(
     Ok(())
 }
 
-/// Hydrates all secret references of `config` into an in-memory `ResolvedExternalMcpServer`.
+/// Hydrates sensitive env/header/auth fields for `config`, failing closed when any `sec_*` ref is missing.
 fn hydrate_server_config(
     config: &ExternalMcpServerConfig,
     secrets: &InstanceSecretStore,
-) -> Result<ResolvedExternalMcpServer, String> {
+) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
     let secret_map = secrets
         .get_many(&config.owned_secret_refs())
-        .map_err(|err| err.summary().to_string())?;
-    let mut secret_values = Vec::new();
+        .map_err(|err| ExternalMcpResolveError::InvalidConfig(err.summary().to_string()))?;
+    let mut hydrator = SecretHydrator::new(&secret_map);
     let transport = match &config.transport {
         ExternalMcpTransportConfig::Stdio {
             command,
@@ -402,13 +403,8 @@ fn hydrate_server_config(
             let mut resolved_env = Vec::with_capacity(env.len());
             for entry in env {
                 if entry.sensitive {
-                    if let Some(secret_ref) = entry.secret_ref.as_deref()
-                        && let Some(val) = secret_map.get(secret_ref)
-                    {
-                        if !val.is_empty() {
-                            secret_values.push((**val).clone());
-                        }
-                        resolved_env.push((entry.name.clone(), (**val).clone()));
+                    if let Some(val) = hydrator.lookup(entry.secret_ref.as_deref(), &entry.name) {
+                        resolved_env.push((entry.name.clone(), val));
                     }
                 } else if let Some(val) = &entry.value {
                     resolved_env.push((entry.name.clone(), val.clone()));
@@ -422,7 +418,7 @@ fn hydrate_server_config(
             }
         }
         ExternalMcpTransportConfig::StreamableHttp { url, headers, auth } => {
-            let remote = hydrate_remote_fields(headers, auth, &secret_map, &mut secret_values)?;
+            let remote = hydrate_remote_fields(headers, auth, &mut hydrator)?;
             HydratedExternalMcpTransport::StreamableHttp {
                 url: url.clone(),
                 headers: remote.headers,
@@ -430,7 +426,7 @@ fn hydrate_server_config(
             }
         }
         ExternalMcpTransportConfig::Sse { url, headers, auth } => {
-            let remote = hydrate_remote_fields(headers, auth, &secret_map, &mut secret_values)?;
+            let remote = hydrate_remote_fields(headers, auth, &mut hydrator)?;
             HydratedExternalMcpTransport::Sse {
                 url: url.clone(),
                 headers: remote.headers,
@@ -438,6 +434,18 @@ fn hydrate_server_config(
             }
         }
     };
+
+    let secret_values = hydrator.finish().map_err(|missing_fields| {
+        let message = format!(
+            "外部 MCP「{}」凭据缺失（{}），请在设置中重新填写凭据",
+            config.name,
+            missing_fields.join("、")
+        );
+        ExternalMcpResolveError::MissingCredentials {
+            missing_fields,
+            message,
+        }
+    })?;
 
     Ok(ResolvedExternalMcpServer {
         id: config.id.clone(),
@@ -458,19 +466,13 @@ struct HydratedRemoteFields {
 fn hydrate_remote_fields(
     headers: &[ExternalMcpHeaderEntry],
     auth: &ExternalMcpAuthConfig,
-    secret_map: &HashMap<String, Zeroizing<String>>,
-    secret_values: &mut Vec<String>,
-) -> Result<HydratedRemoteFields, String> {
+    hydrator: &mut SecretHydrator<'_>,
+) -> Result<HydratedRemoteFields, ExternalMcpResolveError> {
     let mut resolved_headers = Vec::with_capacity(headers.len());
     for entry in headers {
         if entry.sensitive {
-            if let Some(secret_ref) = entry.secret_ref.as_deref()
-                && let Some(val) = secret_map.get(secret_ref)
-            {
-                if !val.is_empty() {
-                    secret_values.push((**val).clone());
-                }
-                resolved_headers.push((entry.name.clone(), (**val).clone()));
+            if let Some(val) = hydrator.lookup(entry.secret_ref.as_deref(), &entry.name) {
+                resolved_headers.push((entry.name.clone(), val));
             }
         } else if let Some(val) = &entry.value {
             resolved_headers.push((entry.name.clone(), val.clone()));
@@ -479,22 +481,16 @@ fn hydrate_remote_fields(
     let bearer_token = match auth {
         ExternalMcpAuthConfig::Bearer {
             token_secret_ref: Some(secret_ref),
-        } => {
-            let val = secret_map.get(secret_ref);
-            if let Some(token) = val
-                && !token.is_empty()
-            {
-                secret_values.push((**token).clone());
-            }
-            val.map(|token| (**token).clone())
-        }
+        } => hydrator.lookup(Some(secret_ref.as_str()), "Bearer Token"),
         ExternalMcpAuthConfig::None
         | ExternalMcpAuthConfig::CustomHeaders
         | ExternalMcpAuthConfig::Bearer {
             token_secret_ref: None,
         } => None,
         ExternalMcpAuthConfig::OAuth2 { .. } => {
-            return Err("当前版本暂不支持外部 MCP OAuth2 认证".into());
+            return Err(ExternalMcpResolveError::InvalidConfig(
+                "当前版本暂不支持外部 MCP OAuth2 认证".into(),
+            ));
         }
     };
     Ok(HydratedRemoteFields {

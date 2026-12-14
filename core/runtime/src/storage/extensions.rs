@@ -44,36 +44,6 @@ impl Store {
         Ok(records)
     }
 
-    /// Evaluates whether `(workspace_id, extension_kind, item_key)` holds a valid trust grant
-    /// matching `expected_digest`. Strictly Fail-Closed: returns `false` on any storage or format error.
-    #[allow(dead_code)]
-    pub fn is_workspace_extension_trusted(
-        &self,
-        workspace_id: Uuid,
-        extension_kind: WorkspaceExtensionKind,
-        item_key: &str,
-        expected_digest: &str,
-    ) -> bool {
-        if item_key.trim().is_empty() || !is_valid_declaration_digest(expected_digest) {
-            return false;
-        }
-        let result: Result<Option<String>, rusqlite::Error> = self
-            .connection
-            .query_row(
-                "SELECT declaration_digest FROM workspace_extension_trust
-                 WHERE workspace_id = ? AND extension_kind = ? AND item_key = ?",
-                params![workspace_id, extension_kind.as_str(), item_key],
-                |row| row.get(0),
-            )
-            .optional();
-        match result {
-            Ok(Some(stored_digest)) => {
-                is_valid_declaration_digest(&stored_digest) && stored_digest == expected_digest
-            }
-            Ok(None) | Err(_) => false,
-        }
-    }
-
     /// Atomically grants or refreshes one or more digest-anchored trust records for `workspace_id`.
     /// Rejects with `ExtensionsError::TrustLimitReached` if new rows would exceed 256 per workspace.
     pub fn grant_workspace_extension_trusts(

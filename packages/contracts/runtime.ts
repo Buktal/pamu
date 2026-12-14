@@ -494,7 +494,7 @@ export type McpFailureDiagnostic = { kind: McpFailureKind, failedStage: McpFailu
 /**
  * Structured machine-readable classification of an external MCP failure.
  */
-export type McpFailureKind = "command_not_found" | "missing_env_var" | "invalid_config" | "timeout" | "protocol_handshake_failed" | "tools_list_failed" | "network_unreachable" | "http_unauthorized" | "process_exited" | "revoked" | "internal_error";
+export type McpFailureKind = "command_not_found" | "missing_credentials" | "missing_env_var" | "invalid_config" | "timeout" | "protocol_handshake_failed" | "tools_list_failed" | "network_unreachable" | "http_unauthorized" | "process_exited" | "revoked" | "internal_error";
 
 /**
  * Execution stage at which an external MCP connection or probe failed.

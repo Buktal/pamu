@@ -28,7 +28,7 @@ use super::instance_patches::{
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
     host_store::{
-        secrets::InstanceSecretStore,
+        secrets::{InstanceSecretStore, SecretHydrator},
         settings::{DesktopSettings, SettingsError, SettingsStore},
     },
 };
@@ -112,51 +112,47 @@ impl DesktopInstanceResolver {
         refs
     }
 
-    /// Hydrates environment entries and driver secret fields from the fetched `secret_map`.
+    /// Hydrates environment entries and driver secrets, failing closed if any `sec_*` ref is missing.
     fn hydrate_instance_secrets(
         instance: &ProviderInstanceConfig,
         secret_map: &std::collections::HashMap<String, zeroize::Zeroizing<String>>,
-    ) -> HydratedInstanceSecrets {
+    ) -> Result<HydratedInstanceSecrets, String> {
+        let mut hydrator = SecretHydrator::new(secret_map);
         let mut environment = Vec::with_capacity(instance.environment.len());
-        let mut secret_values = Vec::new();
         for entry in &instance.environment {
             if entry.sensitive {
-                if let Some(secret_ref) = entry.secret_ref.as_deref()
-                    && let Some(val) = secret_map.get(secret_ref)
-                {
-                    if !val.is_empty() {
-                        secret_values.push(val.to_string());
-                    }
-                    environment.push((entry.name.clone(), val.to_string()));
+                if let Some(val) = hydrator.lookup(entry.secret_ref.as_deref(), &entry.name) {
+                    environment.push((entry.name.clone(), val));
                 }
             } else if let Some(val) = &entry.value {
                 environment.push((entry.name.clone(), val.clone()));
             }
         }
 
-        let mut lookup = |secret_ref: Option<&str>| -> Option<String> {
-            let val = secret_map.get(secret_ref?)?;
-            if !val.is_empty() {
-                secret_values.push(val.to_string());
-            }
-            Some(val.to_string())
-        };
         let api_key = match &instance.config {
-            ProviderDriverConfig::Antigravity(cfg) => lookup(cfg.api_key_secret_ref.as_deref()),
+            ProviderDriverConfig::Antigravity(cfg) => {
+                hydrator.lookup(cfg.api_key_secret_ref.as_deref(), "API Key")
+            }
             _ => None,
         };
         let server_password = match &instance.config {
             ProviderDriverConfig::OpenCode(cfg) => {
-                lookup(cfg.server_password_secret_ref.as_deref())
+                hydrator.lookup(cfg.server_password_secret_ref.as_deref(), "服务器密码")
             }
             _ => None,
         };
-        HydratedInstanceSecrets {
+        let secret_values = hydrator.finish().map_err(|missing_fields| {
+            format!(
+                "实例凭据缺失（{}），请在设置中重新填写凭据",
+                missing_fields.join("、")
+            )
+        })?;
+        Ok(HydratedInstanceSecrets {
             environment,
             secret_values,
             api_key,
             server_password,
-        }
+        })
     }
 }
 
@@ -178,7 +174,7 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
                 .get_many(&secret_refs)
                 .map_err(|err| err.summary().to_string())?
         };
-        let hydrated = Self::hydrate_instance_secrets(instance, &secret_map);
+        let hydrated = Self::hydrate_instance_secrets(instance, &secret_map)?;
 
         let fingerprint =
             compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);

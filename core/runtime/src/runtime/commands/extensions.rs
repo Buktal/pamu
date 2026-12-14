@@ -5,7 +5,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use pamu_provider_api::{
-    ExternalMcpServerConfig, ResolvedExternalMcpServer, compute_external_mcp_fingerprint,
+    ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportKind,
+    ResolvedExternalMcpServer, compute_external_mcp_fingerprint,
 };
 use uuid::Uuid;
 
@@ -17,11 +18,11 @@ use crate::{
         ProbeExternalMcpRequest, ProviderNativeMcpEntry, RevokeWorkspaceExtensionTrustRequest,
         SetWorkspaceExtensionOverrideRequest, SkillEntry, SkillScope, WorkspaceExtensionKind,
         WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
-        WorkspaceExtensionsSnapshot, WorkspaceNativeConfigNotice, compute_untrusted_digest,
-        discover_native_config_notices, discover_project_rules, discover_provider_native_mcps,
-        discover_skills, discover_workspace_mcp_declarations, evaluate_declaration_trust_status,
-        fingerprint_user_mcp_config, fingerprint_workspace_mcp,
-        mcp_router::probe::{expand_resolved_server, resolve_server_for_connect},
+        WorkspaceExtensionsSnapshot, WorkspaceMcpDeclaration, WorkspaceNativeConfigNotice,
+        compute_untrusted_digest, discover_native_config_notices, discover_project_rules,
+        discover_provider_native_mcps, discover_skills, discover_workspace_mcp_declarations,
+        evaluate_declaration_trust_status, fingerprint_user_mcp_config, fingerprint_workspace_mcp,
+        mcp_router::probe::{expand_server_for_connect, resolve_server_for_connect},
         project_workspace_mcp_states, reconcile_conflict_states, resolve_user_home_dir,
     },
     model::Thread,
@@ -565,9 +566,63 @@ impl AgentRuntime {
     }
 }
 
-/// Resolves authorized & enabled external MCP servers (User Pamu > Trusted+Enabled Workspace
-/// `.mcp.json`), hydrates credentials in memory, expands `${env:VAR}`, and returns the server list
-/// paired with its deterministic SHA-256 fingerprint for session reuse & OpenCode pool isolation.
+/// Workspace execution-root coordinates passed into per-server MCP session resolution.
+#[derive(Clone, Copy)]
+struct SessionMcpScope<'a> {
+    workspace_id: Option<Uuid>,
+    execution_root_key: &'a str,
+}
+
+/// Target external MCP server descriptor evaluated during session assembly.
+struct SessionMcpTarget<'a> {
+    server_id: &'a str,
+    server_name: &'a str,
+    transport_kind: ExternalMcpTransportKind,
+    workspace_decl: Option<&'a WorkspaceMcpDeclaration>,
+}
+
+/// Hydrates and env-expands one external MCP server for session injection, isolating failures per server.
+async fn resolve_single_session_mcp(
+    inner: &super::super::state::RuntimeInner,
+    resolver: &dyn ExternalMcpResolver,
+    scope: SessionMcpScope<'_>,
+    target: SessionMcpTarget<'_>,
+) -> Option<ResolvedExternalMcpServer> {
+    let outcome = resolve_server_for_connect(target.server_id, target.workspace_decl, resolver)
+        .and_then(|resolved| expand_server_for_connect(&resolved, resolver));
+    match outcome {
+        Ok(expanded) => {
+            inner
+                .external_mcp_router
+                .clear_stale_resolution_failure(scope.execution_root_key, target.server_id)
+                .await;
+            Some(expanded)
+        }
+        Err(diag) => {
+            log::warn!(
+                target: "pamu::extensions",
+                "Excluding external MCP '{}' ({}) from session injection: {}",
+                target.server_id,
+                diag.error_id,
+                diag.summary
+            );
+            inner
+                .external_mcp_router
+                .record_resolution_failure(
+                    scope.workspace_id,
+                    scope.execution_root_key.to_string(),
+                    target.server_id,
+                    target.server_name,
+                    target.transport_kind,
+                    diag,
+                )
+                .await;
+            None
+        }
+    }
+}
+
+/// Resolves enabled/trusted external MCP servers and computes their deterministic SHA-256 fingerprint.
 pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
     inner: &super::super::state::RuntimeInner,
     record: &Thread,
@@ -598,12 +653,20 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
         None => (Vec::new(), Vec::new()),
     };
 
+    let canonical_exec = dunce::canonicalize(record.execution_root())
+        .unwrap_or_else(|_| record.execution_root().to_path_buf());
+    let execution_root_key =
+        crate::workspace::normalize_identity_key(&canonical_exec.to_string_lossy());
     let exec_root = record.execution_root().to_path_buf();
     let discovered_ws =
         tokio::task::spawn_blocking(move || discover_workspace_mcp_declarations(&exec_root))
             .await
             .unwrap_or_default();
 
+    let scope = SessionMcpScope {
+        workspace_id: record.workspace_id,
+        execution_root_key: &execution_root_key,
+    };
     let mut servers = Vec::new();
     let mut user_names = BTreeSet::new();
 
@@ -616,8 +679,14 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
         if !effective_enabled {
             continue;
         }
-        if let Ok(resolved) = resolve_server_for_connect(&cfg.id, None, resolver.as_ref())
-            && let Ok(expanded) = expand_resolved_server(&resolved)
+        let target = SessionMcpTarget {
+            server_id: &cfg.id,
+            server_name: &cfg.name,
+            transport_kind: cfg.transport.kind(),
+            workspace_decl: None,
+        };
+        if let Some(expanded) =
+            resolve_single_session_mcp(inner, resolver.as_ref(), scope, target).await
         {
             servers.push(expanded);
         }
@@ -643,8 +712,14 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
             continue;
         }
         let server_id = format!("workspace:{}", decl.name);
-        if let Ok(resolved) = resolve_server_for_connect(&server_id, Some(decl), resolver.as_ref())
-            && let Ok(expanded) = expand_resolved_server(&resolved)
+        let target = SessionMcpTarget {
+            server_id: &server_id,
+            server_name: &decl.name,
+            transport_kind: decl.transport_kind,
+            workspace_decl: Some(decl),
+        };
+        if let Some(expanded) =
+            resolve_single_session_mcp(inner, resolver.as_ref(), scope, target).await
         {
             servers.push(expanded);
         }

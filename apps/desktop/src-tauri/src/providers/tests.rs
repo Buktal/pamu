@@ -368,6 +368,280 @@ mod instances_tests {
             Some(pw_secret)
         );
     }
+
+    /// Verifies `DesktopInstanceResolver::resolve` fails closed when `secrets.enc` or a `sec_*` ref is missing.
+    #[test]
+    fn fails_closed_when_secrets_vault_or_single_ref_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
+        let resolver = DesktopInstanceResolver::new_ready(
+            dir.path().to_path_buf(),
+            settings.clone(),
+            secrets.clone(),
+        );
+
+        let oc = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("oc-fail-closed".into()),
+                driver: ProviderDriverKind::OpenCode,
+                display_name: "OpenCode Auth".into(),
+                accent_color: None,
+                enabled: true,
+                environment: vec![ProviderEnvVarPatch {
+                    name: "UPSTREAM_ENV_TOKEN".into(),
+                    sensitive: true,
+                    value: None,
+                    secret: Some(SecretFieldPatch::Set {
+                        value: "secret-env-val-111".into(),
+                    }),
+                }],
+                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig::default()),
+                api_key: None,
+                server_password: Some(SecretFieldPatch::Set {
+                    value: "secret-srv-pass-222".into(),
+                }),
+            },
+        )
+        .unwrap();
+
+        let agy = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("agy-fail-closed".into()),
+                driver: ProviderDriverKind::Antigravity,
+                display_name: "Antigravity Key".into(),
+                accent_color: None,
+                enabled: true,
+                environment: Vec::new(),
+                config: ProviderDriverConfig::Antigravity(AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::GeminiApiKey,
+                    ..AntigravityInstanceConfig::default()
+                }),
+                api_key: Some(SecretFieldPatch::Set {
+                    value: "secret-agy-key-333".into(),
+                }),
+                server_password: None,
+            },
+        )
+        .unwrap();
+
+        // 1. Removing just the API Key secret ref must fail closed on `agy` resolution.
+        let agy_refs = agy.owned_secret_refs();
+        secrets.delete_many(&agy_refs).unwrap();
+        let err_agy = resolver.resolve(&agy.id).unwrap_err();
+        assert!(err_agy.contains("API Key"), "got: {err_agy}");
+        assert!(!err_agy.contains("secret-agy-key-333"));
+
+        // 2. Removing the env secret ref must fail closed on `oc` naming the env var.
+        let env_ref = oc
+            .environment
+            .iter()
+            .find(|e| e.name == "UPSTREAM_ENV_TOKEN")
+            .and_then(|e| e.secret_ref.clone())
+            .unwrap();
+        secrets.delete_many(&[env_ref]).unwrap();
+        let err_oc_single = resolver.resolve(&oc.id).unwrap_err();
+        assert!(
+            err_oc_single.contains("UPSTREAM_ENV_TOKEN"),
+            "got: {err_oc_single}"
+        );
+        assert!(!err_oc_single.contains("secret-env-val-111"));
+
+        // 3. Deleting `secrets.enc` completely must fail closed on remaining server_password ref too.
+        fs::remove_file(dir.path().join("secrets.enc")).unwrap();
+        let err_oc_vault = resolver.resolve(&oc.id).unwrap_err();
+        assert!(
+            err_oc_vault.contains("UPSTREAM_ENV_TOKEN"),
+            "got: {err_oc_vault}"
+        );
+        assert!(err_oc_vault.contains("服务器密码"), "got: {err_oc_vault}");
+        assert!(!err_oc_vault.contains("secret-srv-pass-222"));
+    }
+
+    /// Minimal `ProviderAdapter` stub verifying end-to-end runtime hydration fail-closed semantics.
+    struct NoopOpenCodeAdapter;
+
+    impl pamu_provider_api::ProviderAdapter for NoopOpenCodeAdapter {
+        fn description(&self) -> pamu_provider_api::ProviderDescription {
+            pamu_provider_api::ProviderDescription {
+                id: "opencode",
+                name: "OpenCode Stub",
+                supports_server_url: true,
+                capabilities: Default::default(),
+            }
+        }
+
+        fn probe(
+            &self,
+            _settings: pamu_provider_api::ProviderSettings,
+        ) -> pamu_provider_api::ProviderFuture<pamu_provider_api::ProviderStatus> {
+            Box::pin(async {
+                pamu_provider_api::ProviderStatus::available(
+                    "1.0.0",
+                    None,
+                    pamu_provider_api::ProviderAuthStatus::Unknown { detail: None },
+                )
+            })
+        }
+
+        fn connect(
+            &self,
+            _context: pamu_provider_api::SessionContext,
+        ) -> pamu_provider_api::ProviderFuture<Result<pamu_provider_api::ProviderSession, String>>
+        {
+            Box::pin(async {
+                let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::channel(8);
+                let (ev_tx, ev_rx) = tokio::sync::mpsc::channel(8);
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        if let pamu_provider_api::ProviderCommand::Shutdown = cmd {
+                            break;
+                        }
+                    }
+                    drop(ev_tx);
+                });
+                Ok(pamu_provider_api::ProviderSession {
+                    commands: cmd_tx,
+                    events: ev_rx,
+                })
+            })
+        }
+    }
+
+    /// Opens an isolated `AgentRuntime` + `DesktopInstanceResolver` seeded with one OpenCode instance.
+    async fn setup_e2e_opencode_runtime(
+        dir: &std::path::Path,
+    ) -> (
+        pamu_agent_runtime::AgentRuntime,
+        Arc<InstanceSecretStore>,
+        pamu_provider_api::ProviderInstanceConfig,
+        std::path::PathBuf,
+    ) {
+        let settings = Arc::new(SettingsStore::load(dir).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir,
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
+        let resolver = Arc::new(DesktopInstanceResolver::new_ready(
+            dir.to_path_buf(),
+            settings.clone(),
+            secrets.clone(),
+        ));
+        let oc = create_instance(
+            &settings,
+            &secrets,
+            CreateProviderInstanceInput {
+                id: Some("oc-auth-e2e".into()),
+                driver: ProviderDriverKind::OpenCode,
+                display_name: "OpenCode E2E".into(),
+                accent_color: None,
+                enabled: true,
+                environment: vec![],
+                config: ProviderDriverConfig::OpenCode(OpenCodeInstanceConfig::default()),
+                api_key: None,
+                server_password: Some(SecretFieldPatch::Set {
+                    value: "pw-e2e-secret-999".into(),
+                }),
+            },
+        )
+        .unwrap();
+
+        let ws_dir = dir.join("ws");
+        fs::create_dir_all(&ws_dir).unwrap();
+        let services = pamu_agent_runtime::RuntimeServices::open_with_resolver(
+            &dir.join("agent.sqlite3"),
+            [Arc::new(NoopOpenCodeAdapter) as Arc<dyn pamu_provider_api::ProviderAdapter>],
+            resolver,
+        )
+        .unwrap();
+        let runtime = services.runtime;
+        runtime.register_workspace(ws_dir.clone()).await.unwrap();
+        (runtime, secrets, oc, ws_dir)
+    }
+
+    /// Verifies runtime thread creation, turn dispatch, and probing report `ProviderAuthFailed` on missing secrets.
+    #[tokio::test]
+    async fn runtime_thread_and_turn_surface_provider_auth_failed_on_missing_secret() {
+        use crate::commands::HostCommandError;
+        use pamu_agent_runtime::{CommandFailureCode, model::CreateThread};
+        use pamu_provider_api::{PermissionMode, ProviderSettings, TurnInput};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, secrets, oc, ws_dir) = setup_e2e_opencode_runtime(dir.path()).await;
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws_dir.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderSettings::new("opencode"),
+                instance_id: Some(oc.id.clone()),
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        secrets.delete_many(&oc.owned_secret_refs()).unwrap();
+
+        let create_err = runtime
+            .create_thread(CreateThread {
+                workspace: ws_dir.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderSettings::new("opencode"),
+                instance_id: Some(oc.id.clone()),
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap_err();
+        let create_msg = create_err.to_string();
+        assert!(create_msg.contains("服务器密码"), "got: {create_msg}");
+        assert_eq!(
+            HostCommandError::from(create_err).code(),
+            CommandFailureCode::ProviderAuthFailed
+        );
+
+        let turn_err = runtime
+            .send_turn(
+                thread.id,
+                uuid::Uuid::new_v4(),
+                TurnInput {
+                    prompt: "hello".into(),
+                    references: Vec::new(),
+                    permission_mode: PermissionMode::AutoEdit,
+                    model_id: None,
+                    reasoning_effort: None,
+                    attachments: Vec::new(),
+                },
+            )
+            .await
+            .unwrap_err();
+        let turn_msg = turn_err.to_string();
+        assert!(turn_msg.contains("服务器密码"), "got: {turn_msg}");
+        assert_eq!(
+            HostCommandError::from(turn_err).code(),
+            CommandFailureCode::ProviderAuthFailed
+        );
+
+        let probe_err = runtime.probe_instance(&oc.id).await.unwrap_err();
+        assert_eq!(
+            HostCommandError::from(probe_err).code(),
+            CommandFailureCode::ProviderAuthFailed
+        );
+        runtime.shutdown().await;
+    }
 }
 
 mod antigravity_auth_tests {
@@ -424,6 +698,15 @@ mod antigravity_auth_tests {
         assert!(resolve_antigravity_settings(&resolver, "antigravity").is_ok());
         let err = resolve_antigravity_settings(&resolver, "claude").unwrap_err();
         assert!(err.contains("Google Antigravity"));
+
+        assert_eq!(
+            map_antigravity_resolve_error(&resolver, "antigravity", "missing secret".into()).code(),
+            pamu_agent_runtime::CommandFailureCode::ProviderAuthFailed
+        );
+        assert_eq!(
+            map_antigravity_resolve_error(&resolver, "missing-id", "not found".into()).code(),
+            pamu_agent_runtime::CommandFailureCode::ProviderInstanceNotFound
+        );
     }
 }
 

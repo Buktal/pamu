@@ -1286,4 +1286,104 @@ mod external_mcp_store_tests {
         .unwrap_err();
         assert_eq!(oauth_err.code, CommandFailureCode::ExternalMcpInvalidConfig);
     }
+
+    /// Verifies `DesktopExternalMcpResolver` fails closed when `secrets.enc` or a `sec_*` ref is missing.
+    #[test]
+    fn fails_closed_when_external_mcp_secret_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        ));
+
+        let http = create_user_external_mcp_server(
+            &settings,
+            &secrets,
+            CreateExternalMcpServerInput {
+                id: Some("broken-http".into()),
+                name: "Broken HTTP".into(),
+                enabled: true,
+                transport: ExternalMcpTransportInput::StreamableHttp {
+                    url: "https://mcp.example.com/v1".into(),
+                    headers: vec![ExternalMcpHeaderPatch {
+                        name: "X-Api-Key".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: SecretFieldPatch::Set {
+                            value: "http-hdr-secret-999".into(),
+                        },
+                    }],
+                    auth: ExternalMcpAuthPatch::Bearer {
+                        token: SecretFieldPatch::Set {
+                            value: "http-bearer-secret-888".into(),
+                        },
+                    },
+                },
+            },
+        )
+        .unwrap();
+
+        let stdio = create_user_external_mcp_server(
+            &settings,
+            &secrets,
+            CreateExternalMcpServerInput {
+                id: Some("broken-stdio".into()),
+                name: "Broken Stdio".into(),
+                enabled: true,
+                transport: ExternalMcpTransportInput::Stdio {
+                    command: "npx".into(),
+                    args: vec!["demo-mcp".into()],
+                    cwd: None,
+                    env: vec![ProviderEnvVarPatch {
+                        name: "MCP_ENV_SECRET".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: "stdio-env-secret-777".into(),
+                        }),
+                    }],
+                },
+            },
+        )
+        .unwrap();
+
+        let resolver = DesktopExternalMcpResolver::new_ready(settings.clone(), secrets.clone());
+
+        // 1. Delete one stdio secret entry -> resolve_for_connection must fail closed naming the env var.
+        secrets.delete_many(&stdio.owned_secret_refs()).unwrap();
+        let err_stdio = resolver.resolve_for_connection("broken-stdio").unwrap_err();
+        assert!(matches!(
+            &err_stdio,
+            pamu_provider_api::ExternalMcpResolveError::MissingCredentials { missing_fields, message }
+                if missing_fields == &vec!["MCP_ENV_SECRET".to_string()]
+                    && !message.contains("stdio-env-secret-777")
+        ));
+
+        // 2. Delete only header secret from HTTP MCP -> fail closed naming header.
+        let hdr_ref = match &http.transport {
+            ExternalMcpTransportConfig::StreamableHttp { headers, .. } => {
+                headers[0].secret_ref.clone().unwrap()
+            }
+            _ => unreachable!(),
+        };
+        secrets.delete_many(&[hdr_ref]).unwrap();
+        let err_hdr = resolver.resolve_for_connection("broken-http").unwrap_err();
+        assert!(matches!(
+            &err_hdr,
+            pamu_provider_api::ExternalMcpResolveError::MissingCredentials { missing_fields, message }
+                if missing_fields == &vec!["X-Api-Key".to_string()]
+                    && !message.contains("http-hdr-secret-999")
+        ));
+
+        // 3. Delete entire `secrets.enc` -> fail closed naming both header and Bearer Token.
+        fs::remove_file(dir.path().join("secrets.enc")).unwrap();
+        let err_vault = resolver.resolve_for_connection("broken-http").unwrap_err();
+        assert!(matches!(
+            &err_vault,
+            pamu_provider_api::ExternalMcpResolveError::MissingCredentials { missing_fields, message }
+                if missing_fields == &vec!["X-Api-Key".to_string(), "Bearer Token".to_string()]
+                    && !message.contains("http-bearer-secret-888")
+        ));
+    }
 }

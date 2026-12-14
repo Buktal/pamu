@@ -21,10 +21,9 @@ use tokio::{
     time::timeout,
 };
 
-use crate::process_tree::ManagedSpawnError;
 pub use crate::process_tree::{
-    MAX_MANAGED_PROCESSES, ManagedChild, ManagedProcessGuard, is_pamu_owned_pid, is_process_alive,
-    reclaim_all_managed_processes,
+    MAX_MANAGED_PROCESSES, ManagedChild, ManagedProcessGuard, ManagedSpawnError, is_pamu_owned_pid,
+    is_process_alive, reclaim_all_managed_processes,
 };
 
 // npm/pnpm/scoop `.cmd` wrappers are tiny scripts; cap reads to avoid scanning real binaries.
@@ -462,15 +461,28 @@ pub async fn read_version(command: Command, name: &str) -> Result<String, CliPro
     read_version_within(command, name, Duration::from_secs(6)).await
 }
 
-/// Runs `--version` against a CLI command with a caller-specified timeout budget under
-/// `ManagedChild` process-tree ownership, reaping children/descendants on timeout and classifying
-/// spawn failures as `LaunchFailed`.
-pub async fn read_version_within(
+/// Reads up to `limit` bytes from `reader`, draining any remainder into `sink` to avoid EPIPE.
+async fn read_bounded_stream<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    limit: u64,
+) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    {
+        let mut capped = (&mut reader).take(limit);
+        capped.read_to_end(&mut buf).await?;
+    }
+    let _ = tokio::io::copy(&mut reader, &mut tokio::io::sink()).await?;
+    Ok(buf)
+}
+
+/// Runs `--version` under `ManagedChild` tree ownership with 64 KiB bounded stream capture.
+async fn run_bounded_version_probe(
     mut command: Command,
     name: &str,
     deadline: Duration,
-) -> Result<String, CliProbeError> {
-    const MAX_VERSION_STDOUT_BYTES: u64 = 64 * 1024;
+    capture_stderr: bool,
+) -> Result<(Vec<u8>, Vec<u8>), CliProbeError> {
+    const MAX_VERSION_STREAM_BYTES: u64 = 64 * 1024;
     command
         .arg("--version")
         .stdin(Stdio::null())
@@ -493,23 +505,20 @@ pub async fn read_version_within(
         .ok_or_else(|| CliProbeError::other(format!("{name} 缺少 stderr")))?;
 
     let wait_outcome = timeout(deadline, async {
-        let read_stdout = async {
-            let mut buf = Vec::new();
-            stdout_pipe
-                .take(MAX_VERSION_STDOUT_BYTES)
-                .read_to_end(&mut buf)
-                .await?;
-            Ok::<Vec<u8>, std::io::Error>(buf)
+        let read_stdout = read_bounded_stream(stdout_pipe, MAX_VERSION_STREAM_BYTES);
+        let read_stderr = async {
+            if capture_stderr {
+                read_bounded_stream(&mut stderr_pipe, MAX_VERSION_STREAM_BYTES).await
+            } else {
+                let _ = tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await?;
+                Ok(Vec::new())
+            }
         };
-        let drain_stderr = async {
-            let _ = tokio::io::copy(&mut stderr_pipe, &mut tokio::io::sink()).await?;
-            Ok::<(), std::io::Error>(())
-        };
-        tokio::try_join!(read_stdout, drain_stderr, child.wait())
+        tokio::try_join!(read_stdout, read_stderr, child.wait())
     })
     .await;
 
-    let (stdout_bytes, (), status) = match wait_outcome {
+    let (stdout_bytes, stderr_bytes, status) = match wait_outcome {
         Ok(Ok(parts)) => parts,
         Ok(Err(error)) => {
             let _ = child.kill_tree().await;
@@ -528,12 +537,39 @@ pub async fn read_version_within(
             "{name} 版本探测失败（{status}）"
         )));
     }
+    Ok((stdout_bytes, stderr_bytes))
+}
+
+/// Runs `--version` against a CLI command with a caller-specified timeout budget under
+/// `ManagedChild` process-tree ownership, reaping children/descendants on timeout and classifying
+/// spawn failures as `LaunchFailed`.
+pub async fn read_version_within(
+    command: Command,
+    name: &str,
+    deadline: Duration,
+) -> Result<String, CliProbeError> {
+    let (stdout_bytes, _) = run_bounded_version_probe(command, name, deadline, false).await?;
     let stdout = String::from_utf8_lossy(&stdout_bytes);
     stdout
         .lines()
         .find(|line| !line.trim().is_empty())
         .map(|line| line.trim().into())
         .ok_or_else(|| CliProbeError::other(format!("{name} 未返回版本")))
+}
+
+/// Runs `--version` under `ManagedChild` tree ownership, returning combined stdout/stderr capped at 64 KiB each.
+pub async fn read_version_combined_within(
+    command: Command,
+    name: &str,
+    deadline: Duration,
+) -> Result<String, CliProbeError> {
+    let (stdout_bytes, stderr_bytes) =
+        run_bounded_version_probe(command, name, deadline, true).await?;
+    Ok(format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&stdout_bytes),
+        String::from_utf8_lossy(&stderr_bytes)
+    ))
 }
 
 pub struct JsonProcess {

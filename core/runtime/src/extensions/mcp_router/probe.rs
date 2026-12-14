@@ -13,22 +13,25 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pamu_adapter_support::process::{ManagedChild, ManagedSpawnError};
 use pamu_provider_api::{
-    ExternalMcpResolver, ExternalMcpTransportKind, HydratedExternalMcpTransport,
-    ResolvedExternalMcpServer,
+    ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpTransportKind,
+    HydratedExternalMcpTransport, ResolvedExternalMcpServer,
 };
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::{
     ServiceExt,
     model::Tool,
-    transport::{
-        TokioChildProcess,
-        streamable_http_client::{
-            StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
-        },
+    transport::streamable_http_client::{
+        StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
     },
 };
-use tokio::{io::AsyncReadExt, sync::Mutex, time::timeout};
+use tokio::{
+    io::AsyncReadExt,
+    process::{ChildStdin, ChildStdout},
+    sync::Mutex,
+    time::timeout,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -115,28 +118,32 @@ pub fn resolve_server_for_connect(
         secrets: &[],
         resolver,
     };
-    resolver.resolve_for_connection(server_id).map_err(|err| {
-        ctx.simple(
-            McpFailureKind::InvalidConfig,
-            McpFailureStage::ConfigValidation,
-            err,
-        )
-    })
+    resolver
+        .resolve_for_connection(server_id)
+        .map_err(|err| match err {
+            ExternalMcpResolveError::MissingCredentials { message, .. } => ctx.simple(
+                McpFailureKind::MissingCredentials,
+                McpFailureStage::ConfigValidation,
+                message,
+            ),
+            ExternalMcpResolveError::InvalidConfig(msg) => ctx.simple(
+                McpFailureKind::InvalidConfig,
+                McpFailureStage::ConfigValidation,
+                msg,
+            ),
+        })
 }
 
-/// Probes a local or remote external MCP server using official `rmcp` transports (`initialize` + `tools/list`)
-/// and immediately tears down the session so zero background server processes remain.
-pub(super) async fn probe_server_with_rmcp(
+/// Expands `${env:...}` placeholders in `server`, returning a scrubbed `MissingEnvVar` diagnostic on failure.
+pub fn expand_server_for_connect(
     server: &ResolvedExternalMcpServer,
-    execution_root: Option<&Path>,
     resolver: &dyn ExternalMcpResolver,
-    budget: Duration,
-) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
+) -> Result<ResolvedExternalMcpServer, McpFailureDiagnostic> {
     let ctx = ErrCtx {
         secrets: &server.secret_values,
         resolver,
     };
-    let expanded = expand_resolved_server(server).map_err(|missing| {
+    expand_resolved_server(server).map_err(|missing| {
         ctx.fail(
             McpFailureKind::MissingEnvVar,
             McpFailureStage::EnvExpansion,
@@ -147,7 +154,17 @@ pub(super) async fn probe_server_with_rmcp(
             missing,
             None,
         )
-    })?;
+    })
+}
+
+/// Probes an external MCP server via `rmcp` (`initialize` + `tools/list`) and tears down immediately.
+pub(in crate::extensions) async fn probe_server_with_rmcp(
+    server: &ResolvedExternalMcpServer,
+    execution_root: Option<&Path>,
+    resolver: &dyn ExternalMcpResolver,
+    budget: Duration,
+) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
+    let expanded = expand_server_for_connect(server, resolver)?;
     let ctx = ErrCtx {
         secrets: &expanded.secret_values,
         resolver,
@@ -197,8 +214,7 @@ pub fn is_same_origin(base_url: &str, target_url: &str) -> bool {
         && base.port_or_known_default() == target.port_or_known_default()
 }
 
-/// Probes a local `stdio` MCP server via `rmcp::transport::TokioChildProcess` with 4 KiB redacted
-/// stderr capture and immediate teardown after `list_all_tools`.
+/// Probes a local stdio MCP server via `ManagedChild` and tears down the process tree after `tools/list`.
 #[allow(clippy::too_many_arguments)]
 async fn probe_stdio_rmcp(
     command: &str,
@@ -210,11 +226,12 @@ async fn probe_stdio_rmcp(
     budget: Duration,
 ) -> Result<Vec<McpToolSummary>, McpFailureDiagnostic> {
     let started = Instant::now();
-    let (transport, stderr_ring, stderr_task) =
+    let (mut child, transport, stderr_ring, stderr_task) =
         spawn_stdio_transport(command, args, cwd, env_entries, execution_root, ctx)?;
 
     let service = match timeout(budget, ().serve(transport)).await {
         Err(_) => {
+            let _ = child.kill_tree().await;
             let tail = drain_stderr(stderr_task, &stderr_ring, ctx).await;
             return Err(ctx.fail(
                 McpFailureKind::Timeout,
@@ -228,6 +245,7 @@ async fn probe_stdio_rmcp(
             ));
         }
         Ok(Err(err)) => {
+            let _ = child.kill_tree().await;
             let tail = drain_stderr(stderr_task, &stderr_ring, ctx).await;
             let raw = err.to_string();
             let kind = if tail.is_some()
@@ -255,6 +273,7 @@ async fn probe_stdio_rmcp(
         .max(Duration::from_secs(1));
     let tools_result = timeout(remaining, service.peer().list_all_tools()).await;
     let _ = timeout(Duration::from_secs(2), service.cancel()).await;
+    let _ = child.kill_tree().await;
 
     match tools_result {
         Err(_) => {
@@ -281,7 +300,7 @@ async fn probe_stdio_rmcp(
     }
 }
 
-/// Spawns a `TokioChildProcess` transport paired with a background stderr drain task.
+/// Spawns a `ManagedChild` stdio transport paired with a background stderr drain task.
 #[allow(clippy::type_complexity)]
 fn spawn_stdio_transport(
     command: &str,
@@ -292,7 +311,8 @@ fn spawn_stdio_transport(
     ctx: ErrCtx<'_>,
 ) -> Result<
     (
-        TokioChildProcess,
+        ManagedChild,
+        (ChildStdout, ChildStdin),
         Arc<Mutex<StderrRingBuffer>>,
         Option<tokio::task::JoinHandle<()>>,
     ),
@@ -306,7 +326,10 @@ fn spawn_stdio_transport(
                 format!("Failed to prepare stdio command '{command}': {err}"),
             )
         })?;
-    cmd.args(args);
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     if let Some(dir) = cwd.filter(|s| !s.trim().is_empty()) {
         cmd.current_dir(dir);
     } else if let Some(root) = execution_root {
@@ -316,11 +339,9 @@ fn spawn_stdio_transport(
         cmd.env(k, v);
     }
 
-    let (transport, stderr_opt) = TokioChildProcess::builder(cmd)
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| {
-            let kind = if err.kind() == std::io::ErrorKind::NotFound {
+    let mut child = ManagedChild::spawn_classified(cmd).map_err(|err| match err {
+        ManagedSpawnError::Io(io_err) => {
+            let kind = if io_err.kind() == std::io::ErrorKind::NotFound {
                 McpFailureKind::CommandNotFound
             } else {
                 McpFailureKind::ProcessExited
@@ -328,9 +349,31 @@ fn spawn_stdio_transport(
             ctx.simple(
                 kind,
                 McpFailureStage::ProcessSpawn,
-                format!("Failed to spawn stdio MCP server '{command}': {err}"),
+                format!("Failed to spawn stdio MCP server '{command}': {io_err}"),
             )
-        })?;
+        }
+        ManagedSpawnError::CapReached(msg) => ctx.simple(
+            McpFailureKind::ProcessExited,
+            McpFailureStage::ProcessSpawn,
+            msg,
+        ),
+    })?;
+
+    let stdin = child.take_stdin().ok_or_else(|| {
+        ctx.simple(
+            McpFailureKind::ProcessExited,
+            McpFailureStage::ProcessSpawn,
+            format!("Stdio MCP server '{command}' is missing stdin pipe"),
+        )
+    })?;
+    let stdout = child.take_stdout().ok_or_else(|| {
+        ctx.simple(
+            McpFailureKind::ProcessExited,
+            McpFailureStage::ProcessSpawn,
+            format!("Stdio MCP server '{command}' is missing stdout pipe"),
+        )
+    })?;
+    let stderr_opt = child.take_stderr();
 
     let stderr_ring = Arc::new(Mutex::new(StderrRingBuffer::default()));
     let stderr_task = stderr_opt.map(|mut stderr| {
@@ -345,7 +388,7 @@ fn spawn_stdio_transport(
             }
         })
     });
-    Ok((transport, stderr_ring, stderr_task))
+    Ok((child, (stdout, stdin), stderr_ring, stderr_task))
 }
 
 /// Probes a remote Streamable HTTP or legacy 2024 SSE MCP server via official `rmcp` transport.

@@ -293,6 +293,29 @@ pub fn compute_external_mcp_fingerprint(servers: &[ResolvedExternalMcpServer]) -
         })
 }
 
+/// Typed failure returned by `ExternalMcpResolver::resolve_for_connection` when hydration fails.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExternalMcpResolveError {
+    MissingCredentials {
+        missing_fields: Vec<String>,
+        message: String,
+    },
+    InvalidConfig(String),
+}
+
+impl std::fmt::Display for ExternalMcpResolveError {
+    /// Renders the underlying resolution error message.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingCredentials { message, .. } | Self::InvalidConfig(message) => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
+impl std::error::Error for ExternalMcpResolveError {}
+
 /// Host-injected dependency-inversion port supplying user-level external MCP server definitions
 /// and on-demand in-memory secret hydration without coupling `core/runtime` to desktop storage.
 pub trait ExternalMcpResolver: Send + Sync {
@@ -300,7 +323,10 @@ pub trait ExternalMcpResolver: Send + Sync {
     fn list_configs(&self) -> Vec<ExternalMcpServerConfig>;
 
     /// Hydrates plaintext credentials strictly in memory immediately before opening an upstream connection.
-    fn resolve_for_connection(&self, server_id: &str) -> Result<ResolvedExternalMcpServer, String>;
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError>;
 
     /// Collects active non-empty hydrated secret values so the runtime can scrub logs and stderr.
     fn collect_active_secret_values(&self) -> Vec<String>;
@@ -317,8 +343,13 @@ impl ExternalMcpResolver for DefaultExternalMcpResolver {
     }
 
     /// Always returns not-found in standalone mode without touching disk.
-    fn resolve_for_connection(&self, server_id: &str) -> Result<ResolvedExternalMcpServer, String> {
-        Err(format!("External MCP server '{server_id}' not found"))
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+        Err(ExternalMcpResolveError::InvalidConfig(format!(
+            "External MCP server '{server_id}' not found"
+        )))
     }
 
     /// Returns no secret values in standalone mode.

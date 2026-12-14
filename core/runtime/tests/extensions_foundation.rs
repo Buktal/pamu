@@ -33,12 +33,17 @@ impl ExternalMcpResolver for MemoryExternalMcpResolver {
         self.configs.clone()
     }
 
-    fn resolve_for_connection(&self, server_id: &str) -> Result<ResolvedExternalMcpServer, String> {
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, pamu_provider_api::ExternalMcpResolveError> {
         let cfg = self
             .configs
             .iter()
             .find(|c| c.id == server_id)
-            .ok_or_else(|| "not found".to_string())?;
+            .ok_or_else(|| {
+                pamu_provider_api::ExternalMcpResolveError::InvalidConfig("not found".into())
+            })?;
         Ok(ResolvedExternalMcpServer {
             id: cfg.id.clone(),
             name: cfg.name.clone(),

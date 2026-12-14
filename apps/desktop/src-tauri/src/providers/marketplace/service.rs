@@ -47,12 +47,6 @@ pub struct MarketplaceManager {
 }
 
 impl MarketplaceManager {
-    /// Invalidates cached version probes for one agent (or all agents when `agent_id` is `None`).
-    #[allow(dead_code)]
-    pub fn invalidate_probe_cache(&self, agent_id: Option<&str>) {
-        self.coordinator.invalidate(agent_id);
-    }
-
     /// Fetches the official ACP Registry bytes with a 15-second timeout and strict 1 MiB streaming cap.
     pub async fn fetch_registry_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
         let mut response = pamu_adapter_support::http::shared_http_client()

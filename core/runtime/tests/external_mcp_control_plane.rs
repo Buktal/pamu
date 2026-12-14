@@ -36,7 +36,7 @@ use pamu_agent_runtime::{
     model::CreateThread,
 };
 use pamu_provider_api::{
-    ExternalMcpAuthConfig, ExternalMcpResolver, ExternalMcpServerConfig,
+    ExternalMcpAuthConfig, ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
     ExternalMcpTransportConfig, ExternalMcpTransportKind, HydratedExternalMcpTransport,
     PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
     ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
@@ -83,6 +83,7 @@ process.exit(2);
 struct MemoryMcpResolver {
     configs: Mutex<Vec<ExternalMcpServerConfig>>,
     resolved: Mutex<HashMap<String, ResolvedExternalMcpServer>>,
+    missing_credentials: Mutex<HashMap<String, Vec<String>>>,
     secrets: Mutex<Vec<String>>,
 }
 
@@ -95,8 +96,16 @@ impl MemoryMcpResolver {
         Arc::new(Self {
             configs: Mutex::new(configs),
             resolved: Mutex::new(resolved),
+            missing_credentials: Mutex::new(HashMap::new()),
             secrets: Mutex::new(secrets),
         })
+    }
+
+    fn with_missing_credentials(self: &Arc<Self>, server_id: &str, fields: Vec<String>) {
+        self.missing_credentials
+            .lock()
+            .unwrap()
+            .insert(server_id.to_string(), fields);
     }
 }
 
@@ -105,13 +114,28 @@ impl ExternalMcpResolver for MemoryMcpResolver {
         self.configs.lock().unwrap().clone()
     }
 
-    fn resolve_for_connection(&self, server_id: &str) -> Result<ResolvedExternalMcpServer, String> {
-        self.resolved
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+        if let Some(resolved) = self.resolved.lock().unwrap().get(server_id).cloned() {
+            return Ok(resolved);
+        }
+        if let Some(fields) = self
+            .missing_credentials
             .lock()
             .unwrap()
             .get(server_id)
             .cloned()
-            .ok_or_else(|| format!("not found: {server_id}"))
+        {
+            return Err(ExternalMcpResolveError::MissingCredentials {
+                message: format!("missing credentials for {server_id}: {}", fields.join(", ")),
+                missing_fields: fields,
+            });
+        }
+        Err(ExternalMcpResolveError::InvalidConfig(format!(
+            "not found: {server_id}"
+        )))
     }
 
     fn collect_active_secret_values(&self) -> Vec<String> {
@@ -1010,6 +1034,210 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
     entry.read_to_string(&mut json_text).unwrap();
     assert!(json_text.contains("crash-stderr"));
     assert!(!json_text.contains(UPSTREAM_SECRET_VALUE));
+
+    runtime.shutdown().await;
+}
+
+/// Creates a workspace + resolver fixture with one healthy MCP and two broken MCP servers.
+async fn setup_graded_fail_closed_fixture(
+    root: &std::path::Path,
+) -> (
+    std::path::PathBuf,
+    Arc<MemoryMcpResolver>,
+    Arc<CapturingMcpProvider>,
+    Arc<Mutex<Vec<WorkspaceSessionTrustPolicy>>>,
+) {
+    let ws_dir = root.join("repo");
+    fs::create_dir_all(&ws_dir).unwrap();
+    fs::write(
+        ws_dir.join(".mcp.json"),
+        serde_json::to_string_pretty(&json!({
+            "mcpServers": {
+                "ws-missing-env": {
+                    "command": "node",
+                    "args": ["-e", "0"],
+                    "env": { "API_TOKEN": "${env:PAMU_GRADED_UNSET_ENV_XYZ}" }
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let (http_url, _) = spawn_http_mcp_fixture(Some(UPSTREAM_SECRET_VALUE), Duration::ZERO).await;
+    let healthy_cfg = ExternalMcpServerConfig {
+        id: "healthy-http".into(),
+        name: "healthy-http".into(),
+        enabled: true,
+        transport: ExternalMcpTransportConfig::StreamableHttp {
+            url: http_url.clone(),
+            headers: Vec::new(),
+            auth: ExternalMcpAuthConfig::Bearer {
+                token_secret_ref: Some("sec_healthy_tok".into()),
+            },
+        },
+    };
+    let broken_cfg = ExternalMcpServerConfig {
+        id: "broken-missing-secret".into(),
+        name: "broken-missing-secret".into(),
+        enabled: true,
+        transport: ExternalMcpTransportConfig::StreamableHttp {
+            url: "https://mcp.example.com/v1".into(),
+            headers: Vec::new(),
+            auth: ExternalMcpAuthConfig::Bearer {
+                token_secret_ref: Some("sec_missing_tok".into()),
+            },
+        },
+    };
+    let resolved = HashMap::from([(
+        "healthy-http".into(),
+        ResolvedExternalMcpServer {
+            id: "healthy-http".into(),
+            name: "healthy-http".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::StreamableHttp {
+                url: http_url,
+                headers: Vec::new(),
+                bearer_token: Some(UPSTREAM_SECRET_VALUE.into()),
+            },
+            secret_values: vec![UPSTREAM_SECRET_VALUE.into()],
+        },
+    )]);
+    let resolver = MemoryMcpResolver::new(
+        vec![healthy_cfg, broken_cfg],
+        resolved,
+        vec![UPSTREAM_SECRET_VALUE.into()],
+    );
+    resolver.with_missing_credentials("broken-missing-secret", vec!["Bearer Token".into()]);
+    let (spy_provider, captured_policies) = CapturingMcpProvider::new();
+    (ws_dir, resolver, spy_provider, captured_policies)
+}
+
+/// Verifies broken external MCP servers are excluded per-server while healthy servers stay active.
+#[tokio::test]
+async fn graded_fail_closed_excludes_broken_mcp_and_surfaces_diagnostic() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db_path = tmp.path().join("agent.sqlite3");
+    let (ws_dir, resolver, spy_provider, captured_policies) =
+        setup_graded_fail_closed_fixture(tmp.path()).await;
+
+    let providers: Vec<Arc<dyn ProviderAdapter>> = vec![spy_provider];
+    let runtime = AgentRuntime::open(&db_path, providers).unwrap();
+    runtime.set_external_mcp_resolver(resolver);
+    let ws = runtime.register_workspace(ws_dir.clone()).await.unwrap();
+
+    let initial_snap = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(ws.id),
+            worktree_path: None,
+            provider_instance_id: Some("claude".into()),
+            force_refresh: true,
+        })
+        .await
+        .unwrap();
+    let ws_decl = initial_snap
+        .mcp_servers
+        .iter()
+        .find(|s| s.id == "workspace:ws-missing-env")
+        .unwrap();
+    runtime
+        .grant_workspace_extension_trust(GrantWorkspaceExtensionTrustRequest {
+            workspace_id: ws.id,
+            worktree_path: None,
+            items: vec![TrustWorkspaceExtensionItem {
+                extension_kind: WorkspaceExtensionKind::McpServer,
+                item_key: "ws-missing-env".into(),
+                declaration_digest: ws_decl.declaration_digest.clone().unwrap(),
+            }],
+        })
+        .await
+        .unwrap();
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: ws_dir,
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("claude"),
+            instance_id: Some("claude".into()),
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+    runtime
+        .send_turn(
+            thread.id,
+            Uuid::new_v4(),
+            TurnInput {
+                prompt: "hello".into(),
+                references: Vec::new(),
+                permission_mode: PermissionMode::AutoEdit,
+                model_id: None,
+                reasoning_effort: None,
+                attachments: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+
+    let names: Vec<String> = captured_policies
+        .lock()
+        .unwrap()
+        .last()
+        .expect("policy captured")
+        .external_mcp_servers
+        .iter()
+        .map(|s| s.name.clone())
+        .collect();
+    assert_eq!(names, vec!["healthy-http"]);
+
+    let post_snap = runtime
+        .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+            workspace_id: Some(ws.id),
+            worktree_path: None,
+            provider_instance_id: Some("claude".into()),
+            force_refresh: false,
+        })
+        .await
+        .unwrap();
+    let broken_user = post_snap
+        .mcp_servers
+        .iter()
+        .find(|s| s.id == "broken-missing-secret")
+        .unwrap();
+    assert_eq!(broken_user.status, McpServerStatus::Failed);
+    assert_eq!(
+        broken_user.last_diagnostic.as_ref().unwrap().kind,
+        McpFailureKind::MissingCredentials
+    );
+    let broken_ws = post_snap
+        .mcp_servers
+        .iter()
+        .find(|s| s.id == "workspace:ws-missing-env")
+        .unwrap();
+    assert_eq!(broken_ws.status, McpServerStatus::Failed);
+    assert_eq!(
+        broken_ws.last_diagnostic.as_ref().unwrap().kind,
+        McpFailureKind::MissingEnvVar
+    );
+
+    let manual_probe = runtime
+        .probe_external_mcp(ProbeExternalMcpRequest {
+            server_id: "broken-missing-secret".into(),
+            workspace_id: Some(ws.id),
+            worktree_path: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(manual_probe.status, McpServerStatus::Failed);
+    assert_eq!(
+        manual_probe.diagnostic.as_ref().unwrap().kind,
+        McpFailureKind::MissingCredentials
+    );
 
     runtime.shutdown().await;
 }

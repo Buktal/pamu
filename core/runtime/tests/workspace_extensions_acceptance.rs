@@ -147,11 +147,15 @@ impl ExternalMcpResolver for TestMcpResolver {
         self.configs.clone()
     }
 
-    fn resolve_for_connection(&self, server_id: &str) -> Result<ResolvedExternalMcpServer, String> {
-        self.hydrated
-            .get(server_id)
-            .cloned()
-            .ok_or_else(|| format!("server '{server_id}' not found"))
+    fn resolve_for_connection(
+        &self,
+        server_id: &str,
+    ) -> Result<ResolvedExternalMcpServer, pamu_provider_api::ExternalMcpResolveError> {
+        self.hydrated.get(server_id).cloned().ok_or_else(|| {
+            pamu_provider_api::ExternalMcpResolveError::InvalidConfig(format!(
+                "server '{server_id}' not found"
+            ))
+        })
     }
 
     fn collect_active_secret_values(&self) -> Vec<String> {

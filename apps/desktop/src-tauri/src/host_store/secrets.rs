@@ -464,6 +464,46 @@ pub(crate) fn encode_hex_key(key: &[u8; 32]) -> Zeroizing<String> {
     Zeroizing::new(hex::encode(key))
 }
 
+/// Accumulates hydrated plaintext secrets and missing field labels during fail-closed resolution.
+pub(crate) struct SecretHydrator<'a> {
+    secret_map: &'a HashMap<String, Zeroizing<String>>,
+    secret_values: Vec<String>,
+    missing_fields: Vec<String>,
+}
+
+impl<'a> SecretHydrator<'a> {
+    /// Creates a new fail-closed hydrator over `secret_map`.
+    pub(crate) fn new(secret_map: &'a HashMap<String, Zeroizing<String>>) -> Self {
+        Self {
+            secret_map,
+            secret_values: Vec::new(),
+            missing_fields: Vec::new(),
+        }
+    }
+
+    /// Resolves `secret_ref`, recording `field_label` if the `sec_*` entry is missing.
+    pub(crate) fn lookup(&mut self, secret_ref: Option<&str>, field_label: &str) -> Option<String> {
+        let secret_ref = secret_ref?;
+        let Some(val) = self.secret_map.get(secret_ref) else {
+            self.missing_fields.push(field_label.to_string());
+            return None;
+        };
+        if !val.is_empty() {
+            self.secret_values.push((**val).clone());
+        }
+        Some((**val).clone())
+    }
+
+    /// Completes hydration with collected non-empty secrets or the list of missing field labels.
+    pub(crate) fn finish(self) -> Result<Vec<String>, Vec<String>> {
+        if self.missing_fields.is_empty() {
+            Ok(self.secret_values)
+        } else {
+            Err(self.missing_fields)
+        }
+    }
+}
+
 /// Decodes a 64-character hex master key stored in the OS keyring (`hex`).
 pub(crate) fn decode_hex_key(raw: &str) -> Result<Zeroizing<[u8; 32]>, SecretStoreError> {
     let mut key = Zeroizing::new([0u8; 32]);

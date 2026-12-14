@@ -303,7 +303,7 @@ mod process_tree {
 
     // Serializes tests that interact with the process-wide managed-process registry so bulk
     // reclamation never terminates another concurrent test's live child process.
-    fn global_registry_test_lock() -> &'static tokio::sync::Mutex<()> {
+    pub(super) fn global_registry_test_lock() -> &'static tokio::sync::Mutex<()> {
         static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
     }
@@ -854,6 +854,9 @@ mod shared_base {
     /// Verifies `read_version_within` classifies timeouts cleanly and terminates the child tree.
     #[tokio::test]
     async fn read_version_within_reaps_timed_out_probe_process() {
+        let _registry_lock = super::process_tree::global_registry_test_lock()
+            .lock()
+            .await;
         let cmd = if cfg!(windows) {
             let mut c = crate::process::command(Path::new("cmd.exe"));
             c.args(["/C", "ping -n 10 127.0.0.1 >nul & rem"]);
@@ -875,5 +878,74 @@ mod shared_base {
             "unexpected err: {}",
             err.message
         );
+    }
+
+    /// Verifies `read_version_combined_within` bounds >64 KiB stdout+stderr and terminates timed-out trees.
+    #[tokio::test]
+    async fn read_version_combined_within_bounds_output_and_reaps_tree() {
+        let _registry_lock = super::process_tree::global_registry_test_lock()
+            .lock()
+            .await;
+        let Ok(node) =
+            crate::process::resolve_executable("node", None, crate::process::native_entry)
+        else {
+            return;
+        };
+
+        let mut loud = crate::process::command(&node);
+        loud.args([
+            "-e",
+            "process.stdout.write('v1.2.3\\n'+'a'.repeat(96*1024));process.stderr.write('b'.repeat(96*1024));",
+            "--",
+        ]);
+        let combined = crate::process::read_version_combined_within(
+            loud,
+            "LoudTool",
+            std::time::Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+        assert!(
+            combined.starts_with("v1.2.3"),
+            "got: {:?}",
+            &combined[..combined.len().min(64)]
+        );
+        assert!(combined.len() <= 132 * 1024);
+
+        let dir = tempfile::tempdir().unwrap();
+        let grand_pid_path = dir.path().join("grand.pid");
+        let script_path = dir.path().join("hang.cjs");
+        std::fs::write(
+            &script_path,
+            r#"const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const grand = spawn(process.execPath, ["-e", "setTimeout(() => process.exit(0), 10000);"], { stdio: "ignore" });
+fs.writeFileSync(process.env.PAMU_TEST_GRAND_PID, String(grand.pid));
+setTimeout(() => process.exit(0), 10000);
+"#,
+        )
+        .unwrap();
+        let mut hang = crate::process::command(&node);
+        hang.arg(&script_path)
+            .env("PAMU_TEST_GRAND_PID", &grand_pid_path);
+        let err = crate::process::read_version_combined_within(
+            hang,
+            "SlowTool",
+            std::time::Duration::from_millis(250),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("超时"), "unexpected: {}", err.message);
+        if let Ok(raw) = std::fs::read_to_string(&grand_pid_path)
+            && let Ok(grand_pid) = raw.trim().parse::<u32>()
+        {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+            while crate::process::is_process_alive(grand_pid)
+                && tokio::time::Instant::now() < deadline
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            assert!(!crate::process::is_process_alive(grand_pid));
+        }
     }
 }

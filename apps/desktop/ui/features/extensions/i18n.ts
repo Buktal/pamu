@@ -150,6 +150,8 @@ export const extensionsLocale = defineLocaleBundle({
         failureHint: {
           command_not_found:
             "请确认本地命令已安装并在 PATH 中，或填写可执行文件绝对路径。",
+          missing_credentials:
+            "外部 MCP 引用的加密凭据在本地密钥库中缺失，请在设置中重新填写凭据。",
           missing_env_var:
             "请补充缺失的环境变量，或在服务配置中显式填写对应键值。",
           invalid_config: "请检查命令、URL 或请求头格式是否符合 MCP 规范。",
@@ -403,6 +405,8 @@ export const extensionsLocale = defineLocaleBundle({
         failureHint: {
           command_not_found:
             "Verify the command is installed and on PATH, or enter an absolute executable path.",
+          missing_credentials:
+            "Encrypted credentials referenced by this external MCP server are missing from the local secret store; re-enter them in Settings.",
           missing_env_var:
             "Provide the missing environment variables in your system environment or server configuration.",
           invalid_config:

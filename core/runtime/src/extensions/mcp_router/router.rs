@@ -23,8 +23,8 @@ use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 use crate::extensions::{
-    ExternalMcpExitSummaryProvider, McpFailureDiagnostic, McpProbeResult, McpServerState,
-    McpServerStatus, McpToolSummary, WorkspaceMcpDeclaration,
+    ExternalMcpExitSummaryProvider, McpFailureDiagnostic, McpFailureStage, McpProbeResult,
+    McpServerState, McpServerStatus, McpToolSummary, WorkspaceMcpDeclaration,
 };
 
 use super::probe::{hydrated_transport_kind, probe_server_with_rmcp, resolve_server_for_connect};
@@ -162,11 +162,22 @@ impl ExternalMcpRouter {
             match resolve_server_for_connect(server_id, workspace_decl, resolver.as_ref()) {
                 Ok(server) => server,
                 Err(diag) => {
+                    let (failed_name, failed_transport) = match workspace_decl {
+                        Some(decl) => (decl.name.clone(), decl.transport_kind),
+                        None => resolver
+                            .list_configs()
+                            .into_iter()
+                            .find(|c| c.id == server_id)
+                            .map(|c| (c.name, c.transport.kind()))
+                            .unwrap_or_else(|| {
+                                (server_id.to_string(), ExternalMcpTransportKind::Stdio)
+                            }),
+                    };
                     self.store_failure(
                         key,
                         workspace_id,
-                        server_id,
-                        ExternalMcpTransportKind::Stdio,
+                        &failed_name,
+                        failed_transport,
                         diag.clone(),
                     )
                     .await;
@@ -296,6 +307,45 @@ impl ExternalMcpRouter {
                 last_diagnostic: None,
             },
         );
+    }
+
+    /// Records a connection-time hydration or env-expansion failure diagnostic for overlay display.
+    pub async fn record_resolution_failure(
+        &self,
+        workspace_id: Option<Uuid>,
+        execution_root_key: String,
+        server_id: &str,
+        server_name: &str,
+        transport_kind: ExternalMcpTransportKind,
+        diagnostic: McpFailureDiagnostic,
+    ) {
+        let key = ProbeCacheKey {
+            server_id: server_id.to_string(),
+            execution_root_key,
+        };
+        self.store_failure(key, workspace_id, server_name, transport_kind, diagnostic)
+            .await;
+    }
+
+    /// Removes a cached resolution-stage failure diagnostic once a server later resolves cleanly.
+    pub async fn clear_stale_resolution_failure(&self, execution_root_key: &str, server_id: &str) {
+        let key = ProbeCacheKey {
+            server_id: server_id.to_string(),
+            execution_root_key: execution_root_key.to_string(),
+        };
+        let mut cache = self.cache.lock().await;
+        let is_stale_resolution = cache.peek(&key).is_some_and(|entry| {
+            entry.status == McpServerStatus::Failed
+                && entry.last_diagnostic.as_ref().is_some_and(|diag| {
+                    matches!(
+                        diag.failed_stage,
+                        McpFailureStage::ConfigValidation | McpFailureStage::EnvExpansion
+                    )
+                })
+        });
+        if is_stale_resolution {
+            cache.pop(&key);
+        }
     }
 
     /// Records a redacted probe failure diagnostic in the bounded overlay cache.
