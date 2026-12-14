@@ -173,12 +173,23 @@ export function createThreadProjectionStore(
       ) => ThreadProjection["status"],
       options?: { resetToLatest?: boolean },
     ): Promise<ThreadSnapshot | null> {
-      const fetched = await transport.fetchThreadSnapshot(threadId);
+      let fetched = await transport.fetchThreadSnapshot(threadId);
       if (generation !== expectedGen) return null;
 
+      let prevProjection = get().projections[threadId];
+      let current = prevProjection?.snapshot ?? null;
+      if (
+        options?.resetToLatest &&
+        current !== null &&
+        current.seq > fetched.seq
+      ) {
+        fetched = await transport.fetchThreadSnapshot(threadId);
+        if (generation !== expectedGen) return null;
+        prevProjection = get().projections[threadId];
+        current = prevProjection?.snapshot ?? null;
+      }
+
       // Never overwrite a fresher backend snapshot that arrived while fetchThreadSnapshot was in flight.
-      const prevProjection = get().projections[threadId];
-      const current = prevProjection?.snapshot ?? null;
       const authoritative =
         current !== null && current.seq > fetched.seq
           ? current
@@ -189,6 +200,11 @@ export function createThreadProjectionStore(
                 fetched,
                 prevProjection?.hasNewerHistory ?? false,
               );
+      const replacedDetachedWindow =
+        Boolean(prevProjection?.hasNewerHistory) && authoritative === fetched;
+      const shouldResetTail =
+        (options?.resetToLatest && authoritative === fetched) ||
+        replacedDetachedWindow;
 
       writeProjection(threadId, (prev) =>
         buildProjectionEntry(threadId, prev, {
@@ -196,7 +212,7 @@ export function createThreadProjectionStore(
           status: nextStatus(prev),
           error: null,
           pruneForSnapshot: authoritative,
-          ...(options?.resetToLatest
+          ...(shouldResetTail
             ? {
                 hasNewerHistory: false,
                 newerCursor: null,
@@ -212,54 +228,59 @@ export function createThreadProjectionStore(
       return authoritative;
     }
 
-    // Re-fetches an authoritative snapshot on seq gap without guessing, preserving monotonicity and catching trailing gaps.
+    // Re-fetches an authoritative snapshot on seq gap without guessing, preserving monotonicity across bounded retries.
     async function recoverGap(
       threadId: string,
       expectedGen: number,
       observedSeq: number,
     ): Promise<void> {
+      const MAX_GAP_RECOVERY_ATTEMPTS = 4;
       highestGapSeq = Math.max(highestGapSeq, observedSeq);
       if (recoveringGeneration === expectedGen) return;
       recoveringGeneration = expectedGen;
 
-      writeProjection(threadId, (prev) =>
-        buildProjectionEntry(threadId, prev, {
-          status: "recovering",
-          error: null,
-          gapRecoveries: (prev?.gapRecoveries ?? 0) + 1,
-        }),
-      );
-
-      let followUpSeq = 0;
       try {
-        const authoritative = await fetchAndCommitMonotonicSnapshot(
-          threadId,
-          expectedGen,
-          () => "live",
-        );
-        if (!authoritative) return;
+        for (let attempt = 1; attempt <= MAX_GAP_RECOVERY_ATTEMPTS; attempt++) {
+          if (generation !== expectedGen) return;
+          if (attempt > 2) {
+            await new Promise((resolve) =>
+              setTimeout(resolve, 50 * (attempt - 2)),
+            );
+            if (generation !== expectedGen) return;
+          }
 
-        if (highestGapSeq > authoritative.seq) {
-          followUpSeq = highestGapSeq;
+          writeProjection(threadId, (prev) =>
+            buildProjectionEntry(threadId, prev, {
+              status: "recovering",
+              error: null,
+              gapRecoveries: (prev?.gapRecoveries ?? 0) + 1,
+            }),
+          );
+
+          try {
+            const authoritative = await fetchAndCommitMonotonicSnapshot(
+              threadId,
+              expectedGen,
+              () => "live",
+            );
+            if (!authoritative || generation !== expectedGen) return;
+            if (highestGapSeq <= authoritative.seq) return;
+          } catch (error) {
+            if (generation !== expectedGen) return;
+            writeProjection(threadId, (prev) =>
+              buildProjectionEntry(threadId, prev, {
+                status: "error",
+                error: extractErrorMessage(error),
+                gapRecoveries: prev?.gapRecoveries ?? 1,
+              }),
+            );
+            return;
+          }
         }
-      } catch (error) {
-        if (generation !== expectedGen) return;
-        writeProjection(threadId, (prev) =>
-          buildProjectionEntry(threadId, prev, {
-            status: "error",
-            error: extractErrorMessage(error),
-            gapRecoveries: prev?.gapRecoveries ?? 1,
-          }),
-        );
       } finally {
         if (recoveringGeneration === expectedGen) {
           recoveringGeneration = null;
         }
-      }
-
-      // If newer events arrived while fetching an older snapshot, run one follow-up fetch so no tail is missed.
-      if (followUpSeq > 0 && generation === expectedGen) {
-        await recoverGap(threadId, expectedGen, followUpSeq);
       }
     }
 

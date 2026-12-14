@@ -384,4 +384,57 @@ describe("shortcuts", () => {
       ).toBe("bubble-app-shortcut");
     }
   });
+
+  test("ignores defaultPrevented events and gates default global handlers when modalOpen is true", () => {
+    const registry = createShortcutRegistry();
+    const calls: string[] = [];
+
+    registry.register(
+      "new-task",
+      () => {
+        calls.push("default-global");
+      },
+      { scope: "global" },
+    );
+    registry.register(
+      "quit-app",
+      () => {
+        calls.push("explicit-modal-global");
+      },
+      { scope: "global", allowWhenModalOpen: true },
+    );
+
+    const preventedEvent = keyEvent({
+      key: "n",
+      ctrlKey: true,
+      defaultPrevented: true,
+    });
+    expect(
+      registry.dispatch(preventedEvent, {
+        platform: "windows",
+        modalOpen: false,
+      }),
+    ).toBeNull();
+    expect(calls).toEqual([]);
+
+    const suppressedModalEvent = keyEvent({ key: "n", ctrlKey: true });
+    expect(
+      registry.dispatch(suppressedModalEvent, {
+        platform: "windows",
+        modalOpen: true,
+      }),
+    ).toBeNull();
+    expect(suppressedModalEvent.prevented).toBe(false);
+    expect(calls).toEqual([]);
+
+    const allowedModalEvent = keyEvent({ key: "q", ctrlKey: true });
+    expect(
+      registry.dispatch(allowedModalEvent, {
+        platform: "windows",
+        modalOpen: true,
+      }),
+    ).toBe("quit-app");
+    expect(allowedModalEvent.prevented).toBe(true);
+    expect(calls).toEqual(["explicit-modal-global"]);
+  });
 });

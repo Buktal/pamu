@@ -108,8 +108,41 @@ export function subscribeSettingsThemeSync(): () => void {
   };
 }
 
-// Serializes concurrent settings patch commits so rapid sequential edits never clobber each other.
+// Serializes every settings write (patch commits and provider instance mutations) in strict FIFO order.
 let settingsCommitChain: Promise<void> = Promise.resolve();
+
+function enqueueSettingsMutation<T>(task: () => Promise<T>): Promise<T> {
+  const pending = settingsCommitChain.then(task, task);
+  settingsCommitChain = pending.then(
+    () => {},
+    () => {},
+  );
+  return pending;
+}
+
+// Applies a single settings patch optimistically inside an already-queued slot and restores prior state on error.
+async function runSettingsPatch(
+  get: () => SettingsStoreState,
+  set: (partial: Partial<SettingsStoreState>) => void,
+  patch: DesktopSettingsPatch,
+): Promise<boolean> {
+  const previous = get().settings;
+  const optimistic = applySettingsPatch(previous, patch);
+  applyThemePreference(optimistic.theme);
+  set({ settings: optimistic });
+
+  try {
+    const saved = await updateDesktopSettings(patch);
+    applyThemePreference(saved.theme);
+    set({ settings: saved });
+    return true;
+  } catch (error) {
+    applyThemePreference(previous.theme);
+    set({ settings: previous });
+    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    return false;
+  }
+}
 
 // Applies a settings patch optimistically, persists via IPC in FIFO order, and restores prior state on error.
 function commitSettingsPatch(
@@ -117,30 +150,7 @@ function commitSettingsPatch(
   set: (partial: Partial<SettingsStoreState>) => void,
   patch: DesktopSettingsPatch,
 ): Promise<boolean> {
-  const run = async (): Promise<boolean> => {
-    const previous = get().settings;
-    const optimistic = applySettingsPatch(previous, patch);
-    applyThemePreference(optimistic.theme);
-    set({ settings: optimistic });
-
-    try {
-      const saved = await updateDesktopSettings(patch);
-      applyThemePreference(saved.theme);
-      set({ settings: saved });
-      return true;
-    } catch {
-      applyThemePreference(previous.theme);
-      set({ settings: previous });
-      appToast.errorKey("errors.saveSettingsFailed");
-      return false;
-    }
-  };
-  const pending = settingsCommitChain.then(run, run);
-  settingsCommitChain = pending.then(
-    () => {},
-    () => {},
-  );
-  return pending;
+  return enqueueSettingsMutation(() => runSettingsPatch(get, set, patch));
 }
 
 // Zustand store managing desktop host settings, optimistic persistence, and Provider instance CRUD.
@@ -174,12 +184,14 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     await commitSettingsPatch(get, set, { theme });
   },
 
-  // Cycles through system -> light -> dark from the sidebar footer shortcut.
+  // Cycles through system -> light -> dark from the sidebar footer shortcut inside the queued write chain.
   cycleTheme: async () => {
-    const current = get().settings.theme;
-    const next =
-      THEME_CYCLE[(THEME_CYCLE.indexOf(current) + 1) % THEME_CYCLE.length];
-    await commitSettingsPatch(get, set, { theme: next });
+    await enqueueSettingsMutation(async () => {
+      const current = get().settings.theme;
+      const next =
+        THEME_CYCLE[(THEME_CYCLE.indexOf(current) + 1) % THEME_CYCLE.length];
+      await runSettingsPatch(get, set, { theme: next });
+    });
   },
 
   // Applies and persists a language preference update with rollback on host failure.
@@ -212,26 +224,28 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
     return commitSettingsPatch(get, set, { uiZoomPercent: clamped });
   },
 
-  // Steps UI zoom by deltaPercent (e.g. +10 or -10) clamped to [80, 150].
-  adjustUiZoom: async (deltaPercent) => {
-    const next = Math.min(
-      MAX_UI_ZOOM_PERCENT,
-      Math.max(
-        MIN_UI_ZOOM_PERCENT,
-        Math.round(get().settings.uiZoomPercent + deltaPercent),
-      ),
-    );
-    if (next === get().settings.uiZoomPercent) return true;
-    return commitSettingsPatch(get, set, { uiZoomPercent: next });
-  },
+  // Steps UI zoom by deltaPercent (e.g. +10 or -10) clamped to [80, 150] inside the queued write chain.
+  adjustUiZoom: async (deltaPercent) =>
+    enqueueSettingsMutation(async () => {
+      const currentZoom = get().settings.uiZoomPercent;
+      const next = Math.min(
+        MAX_UI_ZOOM_PERCENT,
+        Math.max(MIN_UI_ZOOM_PERCENT, Math.round(currentZoom + deltaPercent)),
+      );
+      if (next === currentZoom) return true;
+      return runSettingsPatch(get, set, { uiZoomPercent: next });
+    }),
 
-  // Resets UI zoom back to 100%.
-  resetUiZoom: async () => {
-    if (get().settings.uiZoomPercent === DEFAULT_UI_ZOOM_PERCENT) return true;
-    return commitSettingsPatch(get, set, {
-      uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
-    });
-  },
+  // Resets UI zoom back to 100% inside the queued write chain.
+  resetUiZoom: async () =>
+    enqueueSettingsMutation(async () => {
+      if (get().settings.uiZoomPercent === DEFAULT_UI_ZOOM_PERCENT) {
+        return true;
+      }
+      return runSettingsPatch(get, set, {
+        uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
+      });
+    }),
 
   // Persists or clears the preferred external editor command/path.
   setPreferredExternalEditor: async (preferredExternalEditor) =>
@@ -280,99 +294,103 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       },
     }),
 
-  // Persists the user's preferred active provider instance for the workbench composer.
-  setDefaultProviderInstance: async (instanceId) => {
-    const previous = get().settings;
-    const normalized = instanceId?.trim() || null;
-    set({
-      settings: {
-        ...previous,
-        defaultProviderInstanceId: normalized,
-      },
-    });
-
-    try {
-      const saved = await setHostDefaultProviderInstance(normalized);
-      set({ settings: saved });
-      return true;
-    } catch (error) {
-      set({ settings: previous });
-      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-      return false;
-    }
-  },
-
-  // Creates a new named provider instance via host IPC and focuses it in Settings.
-  createProviderInstance: async (input) => {
-    try {
-      const created = await createHostProviderInstance(input);
-      set((state) => ({
+  // Persists the user's preferred active provider instance for the workbench composer in FIFO order.
+  setDefaultProviderInstance: async (instanceId) =>
+    enqueueSettingsMutation(async () => {
+      const previous = get().settings;
+      const normalized = instanceId?.trim() || null;
+      set({
         settings: {
-          ...state.settings,
-          providerInstances: {
-            ...state.settings.providerInstances,
-            [created.id]: created,
-          },
+          ...previous,
+          defaultProviderInstanceId: normalized,
         },
-      }));
-      useNavigationStore.getState().setSelectedSettingsInstanceId(created.id);
-      return created;
-    } catch (error) {
-      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-      return null;
-    }
-  },
+      });
 
-  // Updates an existing provider instance with 3-state secret patch handling via host IPC.
-  updateProviderInstance: async (input) => {
-    try {
-      const updated = await updateHostProviderInstance(input);
-      set((state) => ({
-        settings: {
-          ...state.settings,
-          providerInstances: {
-            ...state.settings.providerInstances,
-            [updated.id]: updated,
-          },
-        },
-      }));
-      return updated;
-    } catch (error) {
-      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-      return null;
-    }
-  },
+      try {
+        const saved = await setHostDefaultProviderInstance(normalized);
+        set({ settings: saved });
+        return true;
+      } catch (error) {
+        set({ settings: previous });
+        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        return false;
+      }
+    }),
 
-  // Deletes a custom provider instance, clears its secret files on the host, and reconciles active selection.
-  deleteProviderInstance: async (instanceId) => {
-    try {
-      await deleteHostProviderInstance(instanceId);
-      let remainingIds: string[] = [];
-      set((state) => {
-        const nextInstances = { ...state.settings.providerInstances };
-        delete nextInstances[instanceId];
-        remainingIds = Object.keys(nextInstances);
-        const nextDefault =
-          state.settings.defaultProviderInstanceId === instanceId
-            ? null
-            : state.settings.defaultProviderInstanceId;
-        return {
+  // Creates a new named provider instance via host IPC inside the queued write chain and focuses it in Settings.
+  createProviderInstance: async (input) =>
+    enqueueSettingsMutation(async () => {
+      try {
+        const created = await createHostProviderInstance(input);
+        set((state) => ({
           settings: {
             ...state.settings,
-            providerInstances: nextInstances,
-            defaultProviderInstanceId: nextDefault,
+            providerInstances: {
+              ...state.settings.providerInstances,
+              [created.id]: created,
+            },
           },
-        };
-      });
-      useNavigationStore
-        .getState()
-        .reconcileDeletedInstance(instanceId, remainingIds);
-      return true;
-    } catch (error) {
-      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
-      return false;
-    }
-  },
+        }));
+        useNavigationStore.getState().setSelectedSettingsInstanceId(created.id);
+        return created;
+      } catch (error) {
+        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        return null;
+      }
+    }),
+
+  // Updates an existing provider instance with 3-state secret patch handling inside the queued write chain.
+  updateProviderInstance: async (input) =>
+    enqueueSettingsMutation(async () => {
+      try {
+        const updated = await updateHostProviderInstance(input);
+        set((state) => ({
+          settings: {
+            ...state.settings,
+            providerInstances: {
+              ...state.settings.providerInstances,
+              [updated.id]: updated,
+            },
+          },
+        }));
+        return updated;
+      } catch (error) {
+        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        return null;
+      }
+    }),
+
+  // Deletes a custom provider instance, clears its secret files, and reconciles active selection inside the queued write chain.
+  deleteProviderInstance: async (instanceId) =>
+    enqueueSettingsMutation(async () => {
+      try {
+        await deleteHostProviderInstance(instanceId);
+        let remainingIds: string[] = [];
+        set((state) => {
+          const nextInstances = { ...state.settings.providerInstances };
+          delete nextInstances[instanceId];
+          remainingIds = Object.keys(nextInstances);
+          const nextDefault =
+            state.settings.defaultProviderInstanceId === instanceId
+              ? null
+              : state.settings.defaultProviderInstanceId;
+          return {
+            settings: {
+              ...state.settings,
+              providerInstances: nextInstances,
+              defaultProviderInstanceId: nextDefault,
+            },
+          };
+        });
+        useNavigationStore
+          .getState()
+          .reconcileDeletedInstance(instanceId, remainingIds);
+        return true;
+      } catch (error) {
+        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        return false;
+      }
+    }),
 
   // Opens Agent Marketplace -> Instance Management, validating optional instanceId against configured instances.
   openProviderSettings: (instanceId) => {
@@ -395,8 +413,8 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
   openLogDir: async () => {
     try {
       await openLocalLogDir();
-    } catch {
-      appToast.errorKey("errors.openLogDirFailed");
+    } catch (error) {
+      appToast.errorFromUnknown(error, "errors.openLogDirFailed");
     }
   },
 }));

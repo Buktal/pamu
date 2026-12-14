@@ -318,6 +318,7 @@ export function createShortcutRegistry(): ShortcutRegistry {
     event: KeyboardEvent,
     context: ShortcutDispatchContext,
   ): ShortcutId | null => {
+    if (event.defaultPrevented) return null;
     const matched = matchAppShortcut(event, context.platform);
     if (!matched) return null;
 
@@ -350,9 +351,7 @@ export function createShortcutRegistry(): ShortcutRegistry {
       const spec = getShortcutSpec(id);
       const scope = options?.scope ?? spec.scope;
       const priority = options?.priority ?? SCOPE_DEFAULT_PRIORITY[scope];
-      const allowWhenModalOpen =
-        options?.allowWhenModalOpen ??
-        (scope === "global" && id !== "close-view");
+      const allowWhenModalOpen = options?.allowWhenModalOpen ?? false;
       nextToken += 1;
       const token = nextToken;
       const entry: RegisteredShortcutEntry = {

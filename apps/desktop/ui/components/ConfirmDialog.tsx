@@ -7,13 +7,14 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 import { AlertTriangle, Info, ShieldAlert, X } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
 import {
   AlertDialog,
   AlertDialogDescription,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Spinner } from "@/components/ui/spinner";
+import { useModalScope } from "@/state";
 import { Button } from "./Button";
 import { AppAlertDialogContent } from "./Overlays";
 
@@ -144,6 +145,9 @@ export function ConfirmDialog({
   initialFocus,
   ...bodyProps
 }: ConfirmDialogProps) {
+  const modalScopeId = React.useId();
+  useModalScope(`confirm-dialog:${modalScopeId}`, open);
+
   // Blocks backdrop and Escape dismissal whenever an irreversible save or shutdown is in progress.
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && locked) return;

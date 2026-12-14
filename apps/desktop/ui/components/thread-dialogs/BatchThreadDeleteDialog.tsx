@@ -12,7 +12,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage } from "@/i18n";
-import { useModalScope } from "@/state";
+import { appToast, useModalScope } from "@/state";
 
 export interface BatchDeleteTarget {
   title: string;
@@ -89,10 +89,15 @@ export function BatchThreadDeleteDialog({
   const handleConfirm = async () => {
     if (!target || deleting || loadingPreview) return;
     setDeleting(true);
-    const ok = await onConfirmDelete(target.threadIds);
-    setDeleting(false);
-    if (ok) {
-      onClose();
+    try {
+      const ok = await onConfirmDelete(target.threadIds);
+      if (ok) {
+        onClose();
+      }
+    } catch (error) {
+      appToast.errorFromUnknown(error, "errors.deleteThreadFailed");
+    } finally {
+      setDeleting(false);
     }
   };
 

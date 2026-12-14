@@ -183,6 +183,6 @@ describe("autoCheckUpdates setting persistence and rollback", () => {
     const failed = await useSettingsStore.getState().setAutoCheckUpdates(true);
     expect(failed).toBe(false);
     expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
-    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
+    expect(getToastSnapshot().latestError).toContain("disk full");
   });
 });

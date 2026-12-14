@@ -1407,3 +1407,217 @@ describe("ThreadProjectionStore", () => {
     expect(withCheckpoint.snapshot.turns[0]?.checkpoint?.totalFiles).toBe(1);
   });
 });
+
+describe("ThreadProjectionStore Wave E3A recovery and concurrency guards", () => {
+  test("jumpToLatestHistory performs one follow-up fetch when first response lags current detached seq and clears detached-tail flags", async () => {
+    let fetchAttempt = 0;
+    const transport: ThreadStreamTransport = {
+      async subscribeThread(threadId, onMessage) {
+        onMessage({
+          type: "snapshot",
+          snapshot: makeSnapshot(
+            threadId,
+            5,
+            [makeTurn("u-live", "latest")],
+            null,
+            null,
+            { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
+          ),
+        });
+        return { subscriptionId: "sub-1", async unsubscribe() {} };
+      },
+      async fetchThreadSnapshot(threadId) {
+        fetchAttempt += 1;
+        if (fetchAttempt === 1) {
+          return makeSnapshot(threadId, 3, [makeTurn("u-stale", "stale")]);
+        }
+        return makeSnapshot(threadId, 8, [makeTurn("u-latest", "latest")]);
+      },
+      async getThreadHistoryPage() {
+        throw new Error("unused");
+      },
+      async getThreadHistoryAroundTurn(params) {
+        return {
+          threadId: params.threadId,
+          seq: 5,
+          turns: [makeTurn("u-old", "old", "1", "completed")],
+          olderCursor: null,
+          hasMoreHistory: false,
+          newerCursor: "c-next",
+          hasNewerHistory: true,
+          totalTurnCount: 10,
+          anchorTurnId: "u-old",
+        };
+      },
+      async getTurnItemDetail() {
+        throw new Error("unused");
+      },
+    };
+
+    const store = createThreadProjectionStore(transport);
+    await store.getState().activateThread("t1");
+    await store.getState().loadHistoryAroundTurn("t1", "u-old");
+    expect(store.getState().projections.t1?.hasNewerHistory).toBe(true);
+    expect(store.getState().projections.t1?.anchoredTurnId).toBe("u-old");
+
+    await store.getState().jumpToLatestHistory("t1");
+    expect(fetchAttempt).toBe(2);
+    const entry = store.getState().projections.t1;
+    expect(entry?.snapshot?.seq).toBe(8);
+    expect(entry?.hasNewerHistory).toBe(false);
+    expect(entry?.newerCursor).toBeNull();
+    expect(entry?.anchoredTurnId).toBeNull();
+  });
+
+  test("recoverGap bounds persistently lagging snapshots at MAX_GAP_RECOVERY_ATTEMPTS (4)", async () => {
+    let fetchCount = 0;
+    const listeners = new Map<string, (message: StreamMessage) => void>();
+
+    const transport: ThreadStreamTransport = {
+      async subscribeThread(threadId, onMessage) {
+        listeners.set(threadId, onMessage);
+        onMessage({
+          type: "snapshot",
+          snapshot: makeSnapshot(threadId, 1, [makeTurn("u1", "hi")]),
+        });
+        return {
+          subscriptionId: "sub-1",
+          async unsubscribe() {
+            listeners.delete(threadId);
+          },
+        };
+      },
+      async fetchThreadSnapshot(threadId) {
+        fetchCount += 1;
+        return makeSnapshot(threadId, 2, [makeTurn("u1", "hi")]);
+      },
+      async getThreadHistoryPage() {
+        throw new Error("unused");
+      },
+      async getThreadHistoryAroundTurn() {
+        throw new Error("unused");
+      },
+      async getTurnItemDetail() {
+        throw new Error("unused");
+      },
+    };
+
+    const store = createThreadProjectionStore(transport);
+    await store.getState().activateThread("t1");
+
+    // Emit gap far ahead of the lagging snapshot endpoint (seq 2 < 20).
+    listeners.get("t1")?.({
+      type: "event",
+      seq: 20,
+      change: {
+        type: "turnState",
+        turnId: "u1",
+        status: "completed",
+        queue: null,
+        error: null,
+        failure: null,
+        completedAt: 2_000,
+      },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(fetchCount).toBe(4);
+    expect(store.getState().projections.t1?.gapRecoveries).toBe(4);
+  });
+
+  test("loadHistoryAroundTurn discards stale responses superseded by jumpToLatestHistory or newer anchor jumps", async () => {
+    let resolveSlowAnchor: ((page: ThreadHistoryPage) => void) | undefined;
+    let anchorCallCount = 0;
+
+    const transport: ThreadStreamTransport = {
+      async subscribeThread(threadId, onMessage) {
+        onMessage({
+          type: "snapshot",
+          snapshot: makeSnapshot(
+            threadId,
+            1,
+            [makeTurn("u-live", "live")],
+            null,
+            null,
+            { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
+          ),
+        });
+        return { subscriptionId: "sub-1", async unsubscribe() {} };
+      },
+      async fetchThreadSnapshot(threadId) {
+        return makeSnapshot(threadId, 2, [makeTurn("u-newest", "newest")]);
+      },
+      async getThreadHistoryPage() {
+        throw new Error("unused");
+      },
+      async getThreadHistoryAroundTurn(params) {
+        anchorCallCount += 1;
+        if (anchorCallCount === 1) {
+          return new Promise<ThreadHistoryPage>((resolve) => {
+            resolveSlowAnchor = resolve;
+          });
+        }
+        return {
+          threadId: params.threadId,
+          seq: 2,
+          turns: [makeTurn(params.turnId, "newer-anchor")],
+          olderCursor: null,
+          hasMoreHistory: false,
+          newerCursor: "c-newer",
+          hasNewerHistory: true,
+          totalTurnCount: 10,
+          anchorTurnId: params.turnId,
+        };
+      },
+      async getTurnItemDetail() {
+        throw new Error("unused");
+      },
+    };
+
+    const store = createThreadProjectionStore(transport);
+    await store.getState().activateThread("t1");
+
+    const stalePromise = store
+      .getState()
+      .loadHistoryAroundTurn("t1", "u-stale-anchor");
+    await store.getState().jumpToLatestHistory("t1");
+    resolveSlowAnchor?.({
+      threadId: "t1",
+      seq: 1,
+      turns: [makeTurn("u-stale-anchor", "old")],
+      olderCursor: null,
+      hasMoreHistory: false,
+      newerCursor: "c-old",
+      hasNewerHistory: true,
+      totalTurnCount: 10,
+      anchorTurnId: "u-stale-anchor",
+    });
+
+    expect(await stalePromise).toBe(false);
+    expect(store.getState().projections.t1?.hasNewerHistory).toBe(false);
+    expect(
+      store.getState().projections.t1?.snapshot?.turns.map((t) => t.id),
+    ).toEqual(["u-newest"]);
+
+    // Second anchor race: fast second call wins over slow first anchor call.
+    anchorCallCount = 0;
+    const firstSlow = store.getState().loadHistoryAroundTurn("t1", "u-first");
+    const secondFast = await store
+      .getState()
+      .loadHistoryAroundTurn("t1", "u-second");
+    expect(secondFast).toBe(true);
+    resolveSlowAnchor?.({
+      threadId: "t1",
+      seq: 2,
+      turns: [makeTurn("u-first", "first")],
+      olderCursor: null,
+      hasMoreHistory: false,
+      newerCursor: "c-first",
+      hasNewerHistory: true,
+      totalTurnCount: 10,
+      anchorTurnId: "u-first",
+    });
+    expect(await firstSlow).toBe(false);
+    expect(store.getState().projections.t1?.anchoredTurnId).toBe("u-second");
+  });
+});

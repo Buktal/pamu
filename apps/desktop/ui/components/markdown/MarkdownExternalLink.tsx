@@ -14,6 +14,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { appToast } from "@/state";
 import { classifyExternalUrl } from "./markdownSafety";
 
 interface MarkdownExternalLinkProps {
@@ -54,7 +55,9 @@ export function MarkdownExternalLink({
         title={classified.url}
         onClick={(event) => {
           event.preventDefault();
-          void openExternalUrl(classified.url);
+          void openExternalUrl(classified.url).catch((error) => {
+            appToast.errorFromUnknown(error, "errors.openDocsFailed");
+          });
         }}
         className={cn(
           "break-words font-medium text-info no-underline decoration-dotted underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

@@ -14,7 +14,7 @@ export function BrandBadge({ className }: { className?: string }) {
         className,
       )}
     >
-      D
+      P
     </span>
   );
 }
@@ -32,12 +32,12 @@ export function BrandWatermark({ className }: { className?: string }) {
       )}
     >
       <path
-        d="M36 28H96C130.242 28 154 51.7584 154 90C154 128.242 130.242 152 96 152H36V28Z"
+        d="M44 28H98C128 28 148 44 148 66C148 88 128 104 98 104H72V152H44V28Z"
         stroke="currentColor"
         strokeWidth="1.5"
       />
       <path
-        d="M66 56H94C113.882 56 126 69.1177 126 90C126 110.882 113.882 124 94 124H66V56Z"
+        d="M72 52H96C112 52 122 57 122 66C122 75 112 80 96 80H72V52Z"
         stroke="currentColor"
         strokeWidth="1.5"
       />

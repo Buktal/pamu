@@ -98,14 +98,13 @@ export function normalizeCodeLanguage(raw?: string): string {
   return SHIKI_LANGUAGE_ALIASES[cleaned] ?? cleaned;
 }
 
-// Computes a fast deterministic 32-bit FNV-1a cache fingerprint for a code string.
-function hashCodeString(value: string): string {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i += 1) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `${value.length}:${hash >>> 0}`;
+// Builds a collision-free cache key bound to resolved theme, canonical language, and full source string.
+function buildHighlightCacheKey(
+  themeMode: CodeThemeMode,
+  language: string,
+  code: string,
+): string {
+  return `${themeMode}\0${language}\0${code}`;
 }
 
 // Schedules worker termination after idle inactivity once all in-flight requests complete.
@@ -271,7 +270,7 @@ export function getCachedCodeTokens(
 ): HighlightedCodeResult | null {
   const language = normalizeCodeLanguage(rawLanguage);
   if (language === "text") return null;
-  const cacheKey = `${themeMode}:${language}:${hashCodeString(code)}`;
+  const cacheKey = buildHighlightCacheKey(themeMode, language, code);
   return highlightCache.get(cacheKey) ?? null;
 }
 
@@ -286,7 +285,7 @@ export async function highlightCodeToTokens(
     return null;
   }
 
-  const cacheKey = `${themeMode}:${language}:${hashCodeString(code)}`;
+  const cacheKey = buildHighlightCacheKey(themeMode, language, code);
   const cached = highlightCache.get(cacheKey);
   if (cached) return cached;
 

@@ -227,7 +227,7 @@ describe("settingsStore.setTerminalShell optimistic update and rollback", () => 
     expect(useSettingsStore.getState().settings.terminalShell).toBe(
       "C:\\Program Files\\Git\\bin\\bash.exe",
     );
-    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
+    expect(getToastSnapshot().latestError).toContain("disk full");
 
     // 3. Clearing back to automatic platform detection persists null
     harness.setUpdateOverride(null);

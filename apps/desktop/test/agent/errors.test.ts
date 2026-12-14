@@ -3,6 +3,7 @@
  * and bilingual (`zh-CN` / `en-US`) error localization + `Pamu 错误编号` formatting.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import type { CommandFailureCode } from "@pamu/contracts";
 import {
   CommandFailure,
   decodeCommandFailure,
@@ -103,7 +104,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
     expect(zhFormatted).toContain("物理磁盘");
     expect(zhFormatted).toContain(`Pamu 错误编号：${errorId}`);
 
-    // Low-level rare errors fall back to the sanitized backend message + Pamu Error ID.
+    // Low-level operational codes resolve via errors.codes.<code> + Pamu Error ID.
     await i18n.changeLanguage("en-US");
     const lowLevel = new CommandFailure({
       code: "io_error",
@@ -111,7 +112,19 @@ describe("CommandFailure single-point decoder and type guards", () => {
       message: "文件系统错误",
     });
     const lowLevelFormatted = extractErrorMessage(lowLevel);
-    expect(lowLevelFormatted).toBe(`文件系统错误\nPamu Error ID: ${errorId}`);
+    expect(lowLevelFormatted).toContain("Local file I/O failed");
+    expect(lowLevelFormatted).toContain(`Pamu Error ID: ${errorId}`);
+    expect(lowLevelFormatted).not.toContain("文件系统错误");
+
+    // Unmapped future runtime codes fall back to the sanitized backend message + Pamu Error ID.
+    const unmapped = new CommandFailure({
+      code: "future_unmapped_code" as unknown as CommandFailureCode,
+      errorId,
+      message: "Sanitized host fallback",
+    });
+    expect(extractErrorMessage(unmapped)).toBe(
+      `Sanitized host fallback\nPamu Error ID: ${errorId}`,
+    );
 
     // Verify high-frequency operational & interactive codes render English copy in en-US without leaking Chinese fallback text.
     const localizedCodes = [

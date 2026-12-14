@@ -79,9 +79,13 @@ export function registerGlobalShellShortcuts(
     registry.register("zoom-reset", () => {
       void useSettingsStore.getState().resetUiZoom();
     }),
-    registry.register("quit-app", () => {
-      void requestExit();
-    }),
+    registry.register(
+      "quit-app",
+      () => {
+        void requestExit();
+      },
+      { scope: "global", allowWhenModalOpen: true },
+    ),
     registry.register(
       "close-view",
       () => {

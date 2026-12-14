@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { appToast } from "@/state";
 import { MarkdownCopyIconButton } from "./MarkdownCopyIconButton";
 import { classifyMarkdownImageSource } from "./markdownSafety";
 
@@ -91,7 +92,11 @@ export function MarkdownExternalImageCard({
           type="button"
           variant="outline"
           size="xs"
-          onClick={() => void openExternalUrl(classified.url)}
+          onClick={() =>
+            void openExternalUrl(classified.url).catch((error) => {
+              appToast.errorFromUnknown(error, "errors.openDocsFailed");
+            })
+          }
           className="gap-1 border-border bg-card text-xs text-foreground hover:bg-surface-hover"
         >
           <ExternalLink className="size-3" />

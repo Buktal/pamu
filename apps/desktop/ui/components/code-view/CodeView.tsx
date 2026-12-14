@@ -154,56 +154,64 @@ export function CodeView(props: CodeViewProps) {
   const diffStyle =
     props.type === "diff" ? (props.diffStyle ?? "unified") : "unified";
 
+  const isFile = props.type === "file";
+  const filePath = isFile ? props.path : "";
+  const fileContent = isFile ? props.content : "";
+  const fileLang = isFile ? props.lang : undefined;
+  const fileLineCount = isFile ? props.lineCount : undefined;
+  const fileDiffs = isFile ? undefined : props.fileDiffs;
+  const fileDiff = isFile ? undefined : props.fileDiff;
+  const diffPatch = isFile ? undefined : props.patch;
+  const diffCacheScope = isFile ? undefined : props.cacheScope;
+
   const resolved = useMemo<{
     items: CodeViewItem<undefined>[];
     fallbackText: string;
     totalLines: number;
     useRawFallback: boolean;
   }>(() => {
-    if (props.type === "file") {
-      const totalLines = props.lineCount ?? countTextLines(props.content);
+    if (isFile) {
+      const totalLines = fileLineCount ?? countTextLines(fileContent);
       return {
         items: [
           buildFileCodeViewItem({
-            path: props.path,
-            content: props.content,
-            lang: props.lang,
+            path: filePath,
+            content: fileContent,
+            lang: fileLang,
           }),
         ],
-        fallbackText: props.content,
+        fallbackText: fileContent,
         totalLines,
         useRawFallback: false,
       };
     }
 
-    if (props.fileDiffs && props.fileDiffs.length > 0) {
-      const totalLines = props.fileDiffs.reduce(
+    if (fileDiffs && fileDiffs.length > 0) {
+      const totalLines = fileDiffs.reduce(
         (sum, entry) => sum + countDiffLines(entry),
         0,
       );
       return {
-        items: props.fileDiffs.map((entry, idx) =>
-          buildDiffCodeViewItem(entry, idx),
-        ),
-        fallbackText: props.patch ?? "",
+        items: fileDiffs.map((entry, idx) => buildDiffCodeViewItem(entry, idx)),
+        fallbackText: diffPatch ?? "",
         totalLines,
         useRawFallback: false,
       };
     }
 
-    if (props.fileDiff) {
+    if (fileDiff) {
       return {
-        items: [buildDiffCodeViewItem(props.fileDiff, 0)],
-        fallbackText: props.patch ?? "",
-        totalLines: countDiffLines(props.fileDiff),
+        items: [buildDiffCodeViewItem(fileDiff, 0)],
+        fallbackText: diffPatch ?? "",
+        totalLines: countDiffLines(fileDiff),
         useRawFallback: false,
       };
     }
 
-    const patchText = props.patch ?? "";
+    const patchText = diffPatch ?? "";
     const parsed = parsePatchForCodeView(
       patchText,
-      props.cacheScope ?? "pamu-diff",
+      diffCacheScope ?? "pamu-diff",
     );
     if (parsed.kind === "raw") {
       return {
@@ -225,7 +233,17 @@ export function CodeView(props: CodeViewProps) {
       totalLines,
       useRawFallback: false,
     };
-  }, [props]);
+  }, [
+    diffCacheScope,
+    diffPatch,
+    fileContent,
+    fileDiff,
+    fileDiffs,
+    fileLang,
+    fileLineCount,
+    filePath,
+    isFile,
+  ]);
 
   const tokenizeMaxLength = resolveCodeViewTokenizeMaxLength(
     resolved.totalLines,

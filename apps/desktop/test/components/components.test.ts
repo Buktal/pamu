@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { BrandBadge, BrandWatermark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
 import { ConfirmDialogBody } from "@/components/ConfirmDialog";
@@ -179,5 +180,15 @@ describe("components/ composition layer", () => {
     expect(tabsHtml).toContain('role="tablist"');
     expect(tabsHtml).toContain('data-testid="closable-tab-1"');
     expect(tabsHtml).toContain('data-testid="closable-tab-close-1"');
+  });
+
+  test("BrandBadge renders P emblem and BrandWatermark renders geometric P paths", () => {
+    const badgeHtml = renderToStaticMarkup(createElement(BrandBadge));
+    expect(badgeHtml).toContain(">P<");
+    expect(badgeHtml).not.toContain(">D<");
+
+    const watermarkHtml = renderToStaticMarkup(createElement(BrandWatermark));
+    expect(watermarkHtml).toContain("M44 28H98");
+    expect(watermarkHtml).toContain("M72 52H96");
   });
 });

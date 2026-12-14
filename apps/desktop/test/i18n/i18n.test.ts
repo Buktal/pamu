@@ -138,4 +138,32 @@ describe("i18n domain locality, parity, and terminology", () => {
 
     expect(conflicts).toEqual([]);
   });
+
+  test("covers newly added CommandFailureCode entries and omits retired workspace_file_too_large", () => {
+    const addedCodes = [
+      "provider_instance_invalid",
+      "provider_auth_failed",
+      "invalid_path",
+      "unexpected_session",
+      "database_error",
+      "io_error",
+      "git_command_failed",
+      "terminal_spawn_failed",
+      "diagnostic_bundle_failed",
+      "invalid_settings",
+      "settings_io_error",
+      "host_open_failed",
+      "dialog_failed",
+      "subscription_conflict",
+      "subscription_state_unavailable",
+      "host_command_failed",
+      "unknown_failure",
+    ];
+    for (const code of addedCodes) {
+      expect(isTranslationKey(`errors.codes.${code}`)).toBe(true);
+    }
+    expect(isTranslationKey("errors.codes.workspace_file_too_large")).toBe(
+      false,
+    );
+  });
 });

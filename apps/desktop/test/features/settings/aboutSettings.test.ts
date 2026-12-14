@@ -178,7 +178,7 @@ describe("settingsStore.setAutoCheckUpdates optimistic update and rollback", () 
     expect(sawOptimisticValue).toBe(true);
     expect(failedOn).toBe(false);
     expect(useSettingsStore.getState().settings.autoCheckUpdates).toBe(false);
-    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
+    expect(getToastSnapshot().latestError).toContain("read-only filesystem");
   });
 });
 

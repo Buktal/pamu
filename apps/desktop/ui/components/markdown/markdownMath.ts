@@ -3,7 +3,7 @@
  * while ordinary currency ranges ($5-$10) and shell environment variables ($HOME ... $PATH) stay plain text.
  */
 
-const MARKDOWN_FENCE_PATTERN = /^(?: {0,3})(`{3,}|~{3,})/;
+const MARKDOWN_FENCE_PATTERN = /^(?: {0,3})(`{3,}|~{3,})(.*)$/;
 const LIKELY_MATH_SYNTAX_PATTERN =
   /[\\{}^_=+\-*/<>|()[\]∇∂∫∑√∞≈≠≤≥±×÷πΠα-ωΑ-Ω]/u;
 const TEX_COMMAND_PATTERN = /\\[A-Za-z]+/;
@@ -16,14 +16,36 @@ const SHELL_ENV_VAR_PATH_PREFIX_PATTERN =
   /^[A-Z_][A-Z0-9_]+(?:[/:\\.-][^\s$]*)?$/;
 const SHELL_ENV_VAR_START_PATTERN = /^[A-Z_][A-Z0-9_]+/;
 
-// Extracts an opening or closing fenced code block marker from a single Markdown line.
-function parseFenceMarker(
+// Parses an opening CommonMark fenced code block line (rejecting backticks inside backtick info strings).
+function parseOpeningFence(
   line: string,
-): { marker: string; length: number } | null {
+): { marker: "`" | "~"; length: number } | null {
   const match = MARKDOWN_FENCE_PATTERN.exec(line);
   if (!match) return null;
   const sequence = match[1] ?? "";
-  return { marker: sequence[0] ?? "", length: sequence.length };
+  const marker = sequence[0] as "`" | "~";
+  const infoString = match[2] ?? "";
+  if (marker === "`" && infoString.includes("`")) {
+    return null;
+  }
+  return { marker, length: sequence.length };
+}
+
+// Reports whether line validly closes activeFence (matching fence marker, >= length, whitespace-only tail).
+function isClosingFence(
+  line: string,
+  activeFence: { marker: "`" | "~"; length: number },
+): boolean {
+  const match = MARKDOWN_FENCE_PATTERN.exec(line);
+  if (!match) return false;
+  const sequence = match[1] ?? "";
+  if (
+    sequence[0] !== activeFence.marker ||
+    sequence.length < activeFence.length
+  ) {
+    return false;
+  }
+  return /^[ \t\r]*$/.test(match[2] ?? "");
 }
 
 // Reports whether the character at index is preceded by an odd number of backslashes.
@@ -137,6 +159,28 @@ function normalizeSingleDollarSegment(text: string): string {
   return output;
 }
 
+// Finds the next contiguous backtick run matching targetLength exactly per CommonMark inline code rules.
+function findExactBacktickRun(
+  text: string,
+  fromIndex: number,
+  targetLength: number,
+): number {
+  let cursor = fromIndex;
+  while (cursor < text.length) {
+    const runStart = text.indexOf("`", cursor);
+    if (runStart === -1) return -1;
+    let runEnd = runStart + 1;
+    while (text[runEnd] === "`") {
+      runEnd += 1;
+    }
+    if (runEnd - runStart === targetLength) {
+      return runStart;
+    }
+    cursor = runEnd;
+  }
+  return -1;
+}
+
 // Applies single-dollar normalization to one line while preserving inline backtick code spans.
 function normalizeLineOutsideInlineCode(line: string): string {
   let output = "";
@@ -155,15 +199,16 @@ function normalizeLineOutsideInlineCode(line: string): string {
     while (line[runEnd] === "`") {
       runEnd += 1;
     }
-    const marker = line.slice(codeStart, runEnd);
-    const closeIndex = line.indexOf(marker, runEnd);
+    const runLength = runEnd - codeStart;
+    const closeIndex = findExactBacktickRun(line, runEnd, runLength);
     if (closeIndex === -1) {
-      output += normalizeSingleDollarSegment(line.slice(codeStart));
-      break;
+      output += line.slice(codeStart, runEnd);
+      cursor = runEnd;
+      continue;
     }
 
-    output += line.slice(codeStart, closeIndex + marker.length);
-    cursor = closeIndex + marker.length;
+    output += line.slice(codeStart, closeIndex + runLength);
+    cursor = closeIndex + runLength;
   }
 
   return output;
@@ -175,28 +220,26 @@ export function normalizeSingleDollarMath(markdown: string): string {
 
   let output = "";
   let cursor = 0;
-  let activeFence: { marker: string; length: number } | null = null;
+  let activeFence: { marker: "`" | "~"; length: number } | null = null;
 
   while (cursor < markdown.length) {
     const newlineIndex = markdown.indexOf("\n", cursor);
     const lineEnd = newlineIndex === -1 ? markdown.length : newlineIndex;
     const line = markdown.slice(cursor, lineEnd);
     const newline = newlineIndex === -1 ? "" : "\n";
-    const fence = parseFenceMarker(line);
 
     if (activeFence) {
       output += line + newline;
-      if (
-        fence &&
-        fence.marker === activeFence.marker &&
-        fence.length >= activeFence.length
-      ) {
+      if (isClosingFence(line, activeFence)) {
         activeFence = null;
       }
     } else {
-      output += normalizeLineOutsideInlineCode(line) + newline;
-      if (fence) {
-        activeFence = fence;
+      const openingFence = parseOpeningFence(line);
+      if (openingFence) {
+        output += line + newline;
+        activeFence = openingFence;
+      } else {
+        output += normalizeLineOutsideInlineCode(line) + newline;
       }
     }
 

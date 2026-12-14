@@ -27,6 +27,7 @@ import {
   computeHorizontalEdgeShadow,
 } from "@/components/markdown/markdownTableUtils";
 import {
+  getCachedCodeTokens,
   highlightCodeToTokens,
   MAX_SHIKI_CACHE_ENTRIES,
   normalizeCodeLanguage,
@@ -612,5 +613,75 @@ describe("markdownFindHighlight", () => {
         },
       }),
     ).toBe(1);
+  });
+});
+
+describe("Wave E3A CommonMark math fence and exact Shiki cache key regressions", () => {
+  test("follows CommonMark rules for backtick info strings, fence headers, non-whitespace closers, and nested backtick runs", () => {
+    // 1. Line starting with ```...``` containing backticks in the rest is inline code, NOT a fence.
+    const inlineTriple = "```$HOME $PATH``` and costs $5-$10 total.";
+    expect(normalizeSingleDollarMath(inlineTriple)).toBe(
+      "```$HOME $PATH``` and costs \\$5-$10 total.",
+    );
+
+    // 2. Opening fence lines with $ syntax are not normalized, and fences require matching markers with whitespace-only closers.
+    const fencedWithBadCloser = [
+      "```ts $HOME $PATH",
+      "const a = $HOME;",
+      "~~~   ",
+      "``` still-in-backtick-block",
+      "const b = $PATH;",
+      "```   ",
+      "Price is $5-$10.",
+    ].join("\n");
+    expect(normalizeSingleDollarMath(fencedWithBadCloser)).toBe(
+      [
+        "```ts $HOME $PATH",
+        "const a = $HOME;",
+        "~~~   ",
+        "``` still-in-backtick-block",
+        "const b = $PATH;",
+        "```   ",
+        "Price is \\$5-$10.",
+      ].join("\n"),
+    );
+
+    const tildeBlock = [
+      "~~~md",
+      "~~~ end",
+      "$HOME $PATH",
+      "~~~   ",
+      "Range $5-$10",
+    ].join("\n");
+    expect(normalizeSingleDollarMath(tildeBlock)).toBe(
+      ["~~~md", "~~~ end", "$HOME $PATH", "~~~   ", "Range \\$5-$10"].join(
+        "\n",
+      ),
+    );
+
+    // 3. Exact-length backtick spans protect inner longer/shorter backtick runs and ignore unmatched openers.
+    expect(normalizeSingleDollarMath("`a ``$HOME $PATH`` b` and $5-$10")).toBe(
+      "`a ``$HOME $PATH`` b` and \\$5-$10",
+    );
+    expect(normalizeSingleDollarMath("`unclosed ``$HOME $PATH`` $5-$10")).toBe(
+      "`unclosed ``$HOME $PATH`` \\$5-$10",
+    );
+  });
+
+  test("shikiHighlighter stores distinct snippets of equal length under collision-free exact keys", async () => {
+    const first = await highlightCodeToTokens("const aaa = 1;", "ts", "dark");
+    const second = await highlightCodeToTokens("const bbb = 2;", "ts", "dark");
+    expect(first).not.toBeNull();
+    expect(second).not.toBeNull();
+    expect(
+      getCachedCodeTokens("const aaa = 1;", "ts", "dark")
+        ?.lines[0]?.tokens.map((token) => token.content)
+        .join(""),
+    ).toBe("const aaa = 1;");
+    expect(
+      getCachedCodeTokens("const bbb = 2;", "ts", "dark")
+        ?.lines[0]?.tokens.map((token) => token.content)
+        .join(""),
+    ).toBe("const bbb = 2;");
   });
 });

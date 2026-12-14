@@ -50,6 +50,27 @@ function isSelectionInsideNode(container: HTMLElement | null): boolean {
   return anchorInside || focusInside;
 }
 
+interface BoundHighlightEntry {
+  code: string;
+  language: string;
+  themeMode: CodeThemeMode;
+  result: HighlightedCodeResult;
+}
+
+function matchesHighlightTarget(
+  entry: BoundHighlightEntry | null,
+  code: string,
+  language: string,
+  themeMode: CodeThemeMode,
+): entry is BoundHighlightEntry {
+  return (
+    entry !== null &&
+    entry.code === code &&
+    entry.language === language &&
+    entry.themeMode === themeMode
+  );
+}
+
 // Loads Shiki tokens on demand and defers committing them while the user is selecting inside preRef.
 function useSelectionSafeHighlight(
   code: string,
@@ -58,10 +79,16 @@ function useSelectionSafeHighlight(
   enabled: boolean,
   preRef: RefObject<HTMLPreElement | null>,
 ): HighlightedCodeResult | null {
-  const [highlighted, setHighlighted] = useState<HighlightedCodeResult | null>(
-    () => (enabled ? getCachedCodeTokens(code, language, themeMode) : null),
+  const [highlighted, setHighlighted] = useState<BoundHighlightEntry | null>(
+    () => {
+      if (!enabled) return null;
+      const cached = getCachedCodeTokens(code, language, themeMode);
+      return cached ? { code, language, themeMode, result: cached } : null;
+    },
   );
-  const pendingRef = useRef<HighlightedCodeResult | null>(null);
+  const pendingRef = useRef<BoundHighlightEntry | null>(null);
+  const targetRef = useRef({ code, language, themeMode, enabled });
+  targetRef.current = { code, language, themeMode, enabled };
 
   useEffect(() => {
     if (!enabled) {
@@ -71,12 +98,23 @@ function useSelectionSafeHighlight(
     }
 
     const commitTokens = (result: HighlightedCodeResult | null) => {
+      if (!result) {
+        pendingRef.current = null;
+        setHighlighted(null);
+        return;
+      }
+      const entry: BoundHighlightEntry = {
+        code,
+        language,
+        themeMode,
+        result,
+      };
       if (isSelectionInsideNode(preRef.current)) {
-        pendingRef.current = result;
+        pendingRef.current = entry;
         return;
       }
       pendingRef.current = null;
-      setHighlighted(result);
+      setHighlighted(entry);
     };
 
     const cached = getCachedCodeTokens(code, language, themeMode);
@@ -97,10 +135,20 @@ function useSelectionSafeHighlight(
   useEffect(() => {
     if (typeof document === "undefined") return;
     const flushWhenUnselected = () => {
-      if (pendingRef.current && !isSelectionInsideNode(preRef.current)) {
-        const next = pendingRef.current;
-        pendingRef.current = null;
-        setHighlighted(next);
+      const pending = pendingRef.current;
+      if (!pending || isSelectionInsideNode(preRef.current)) return;
+      pendingRef.current = null;
+      const current = targetRef.current;
+      if (
+        current.enabled &&
+        matchesHighlightTarget(
+          pending,
+          current.code,
+          current.language,
+          current.themeMode,
+        )
+      ) {
+        setHighlighted(pending);
       }
     };
     document.addEventListener("selectionchange", flushWhenUnselected);
@@ -109,7 +157,11 @@ function useSelectionSafeHighlight(
     };
   }, [preRef]);
 
-  return highlighted;
+  if (!enabled) return null;
+  if (matchesHighlightTarget(highlighted, code, language, themeMode)) {
+    return highlighted.result;
+  }
+  return getCachedCodeTokens(code, language, themeMode);
 }
 
 // Renders tokenized Shiki lines as inline spans separated by exact '\n' characters so manual copy matches plain text.

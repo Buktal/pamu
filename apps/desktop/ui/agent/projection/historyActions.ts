@@ -131,6 +131,7 @@ export function createProjectionHistoryActions(deps: {
     syncActiveThreadSnapshot,
     fetchAndCommitMonotonicSnapshot,
   } = deps;
+  let anchorRequestSeq = 0;
 
   return {
     // Loads the next older history page via cursor and prepends it ahead of currently loaded turns.
@@ -271,12 +272,14 @@ export function createProjectionHistoryActions(deps: {
     // Loads a contiguous history window centered on turnId (or bumps anchorNonce if already loaded for repeat jumps).
     loadHistoryAroundTurn: async (threadId, turnId) => {
       const expectedGen = getGeneration();
+      const requestSeq = ++anchorRequestSeq;
       const existing = getProjection(threadId);
       if (existing?.snapshot?.turns.some((turn) => turn.id === turnId)) {
         writeProjection(threadId, (prev) =>
           buildProjectionEntry(threadId, prev, {
             status: prev?.status ?? "live",
             error: prev?.error ?? null,
+            loadingOlder: false,
             anchoredTurnId: turnId,
             anchorNonce: (prev?.anchorNonce ?? 0) + 1,
             historyError: null,
@@ -296,12 +299,22 @@ export function createProjectionHistoryActions(deps: {
         const baseSnapshot =
           getProjection(threadId)?.snapshot ??
           (await transport.fetchThreadSnapshot(threadId));
-        if (getGeneration() !== expectedGen) return false;
+        if (
+          getGeneration() !== expectedGen ||
+          requestSeq !== anchorRequestSeq
+        ) {
+          return false;
+        }
         const page = await transport.getThreadHistoryAroundTurn({
           threadId,
           turnId,
         });
-        if (getGeneration() !== expectedGen) return false;
+        if (
+          getGeneration() !== expectedGen ||
+          requestSeq !== anchorRequestSeq
+        ) {
+          return false;
+        }
         const latestSnapshot =
           getProjection(threadId)?.snapshot ?? baseSnapshot;
         const anchored = applyAnchoredHistoryPage(latestSnapshot, page);
@@ -323,7 +336,11 @@ export function createProjectionHistoryActions(deps: {
         );
         return true;
       } catch (error) {
-        if (getGeneration() !== expectedGen || !hasProjection(threadId)) {
+        if (
+          getGeneration() !== expectedGen ||
+          requestSeq !== anchorRequestSeq ||
+          !hasProjection(threadId)
+        ) {
           return false;
         }
         writeProjection(threadId, (prev) =>
@@ -341,6 +358,7 @@ export function createProjectionHistoryActions(deps: {
     // Resets an anchored historical window back to the authoritative latest live snapshot.
     jumpToLatestHistory: async (threadId) => {
       const expectedGen = getGeneration();
+      const requestSeq = ++anchorRequestSeq;
       try {
         await fetchAndCommitMonotonicSnapshot(
           threadId,
@@ -350,7 +368,13 @@ export function createProjectionHistoryActions(deps: {
           { resetToLatest: true },
         );
       } catch (error) {
-        if (!hasProjection(threadId)) return;
+        if (
+          getGeneration() !== expectedGen ||
+          requestSeq !== anchorRequestSeq ||
+          !hasProjection(threadId)
+        ) {
+          return;
+        }
         writeProjection(threadId, (prev) =>
           buildProjectionEntry(threadId, prev, {
             status: prev?.status ?? "live",

@@ -29,13 +29,15 @@ export function WindowControls() {
     let unlisten: (() => void) | null = null;
     void subscribeWindowMaximized((next) => {
       if (active) setMaximized(next);
-    }).then((dispose) => {
-      if (active) {
-        unlisten = dispose;
-      } else {
-        dispose();
-      }
-    });
+    })
+      .then((dispose) => {
+        if (active) {
+          unlisten = dispose;
+        } else {
+          dispose();
+        }
+      })
+      .catch(() => {});
     return () => {
       active = false;
       unlisten?.();
@@ -52,7 +54,7 @@ export function WindowControls() {
       <button
         type="button"
         aria-label={t("titlebar.minimize")}
-        onClick={() => void minimizeWindow()}
+        onClick={() => void minimizeWindow().catch(() => {})}
         className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <Minus className="size-3.5" />
@@ -60,7 +62,11 @@ export function WindowControls() {
       <button
         type="button"
         aria-label={maximized ? t("titlebar.restore") : t("titlebar.maximize")}
-        onClick={() => void toggleMaximizeWindow().then(setMaximized)}
+        onClick={() =>
+          void toggleMaximizeWindow()
+            .then(setMaximized)
+            .catch(() => {})
+        }
         className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {maximized ? (
@@ -72,7 +78,7 @@ export function WindowControls() {
       <button
         type="button"
         aria-label={t("titlebar.close")}
-        onClick={() => void closeWindow()}
+        onClick={() => void closeWindow().catch(() => {})}
         className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <X className="size-3.5" />

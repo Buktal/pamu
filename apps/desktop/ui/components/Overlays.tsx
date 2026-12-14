@@ -5,7 +5,7 @@
  */
 
 import { cn } from "cn";
-import type * as React from "react";
+import * as React from "react";
 import { AlertDialogContent as UiAlertDialogContent } from "@/components/ui/alert-dialog";
 import { ContextMenuContent as UiContextMenuContent } from "@/components/ui/context-menu";
 import {
@@ -22,12 +22,15 @@ import {
   DropdownMenuSubTrigger as UiDropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
+import { useModalScope } from "@/state";
 
 // Renders a modal DialogContent styled with DESIGN.md dialog radius, border, and popover surface tokens.
 export function AppDialogContent({
   className,
   ...props
 }: React.ComponentProps<typeof UiDialogContent>) {
+  const modalScopeId = React.useId();
+  useModalScope(`overlay-dialog:${modalScopeId}`, true);
   return (
     <UiDialogContent
       className={cn(
@@ -70,6 +73,8 @@ export function AppAlertDialogContent({
   className,
   ...props
 }: React.ComponentProps<typeof UiAlertDialogContent>) {
+  const modalScopeId = React.useId();
+  useModalScope(`overlay-dialog:${modalScopeId}`, true);
   return (
     <UiAlertDialogContent
       className={cn(

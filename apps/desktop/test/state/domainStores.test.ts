@@ -14,8 +14,10 @@ import { clearThreadUiState } from "@/features/threads";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
 import { MAX_CACHED_THREADS } from "@/lib/utils";
 import {
+  appToast,
   clampSidePaneSize,
   DEFAULT_SIDE_PANE_SIZE,
+  getToastSnapshot,
   MAX_SIDE_PANE_SIZE,
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
@@ -49,6 +51,7 @@ function resetEphemeralStores(): void {
 afterEach(() => {
   resetTestTransports();
   resetEphemeralStores();
+  appToast.dismissAll();
   useSettingsStore.setState({ settings: DEFAULT_DESKTOP_SETTINGS });
 });
 
@@ -331,5 +334,50 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
       "t-clean",
     );
     expect(useQuestionDraftStore.getState().drafts["req-1"]).toBeUndefined();
+  });
+
+  test("serializes concurrent adjustUiZoom and cycleTheme mutations in FIFO order and falls back on empty failure messages", async () => {
+    let persisted: DesktopSettings = DEFAULT_DESKTOP_SETTINGS;
+    const sentZoomPatches: number[] = [];
+    const sentThemes: Array<DesktopSettings["theme"]> = [];
+    let failNextSaveWithEmptyError = false;
+
+    installTestTransports({
+      shell: {
+        updateDesktopSettings: async (patch) => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          if (failNextSaveWithEmptyError) {
+            throw new Error("");
+          }
+          if (patch.uiZoomPercent !== undefined) {
+            sentZoomPatches.push(patch.uiZoomPercent);
+          }
+          if (patch.theme !== undefined) {
+            sentThemes.push(patch.theme);
+          }
+          persisted = applySettingsPatch(persisted, patch);
+          return persisted;
+        },
+      },
+    });
+
+    await Promise.all([
+      useSettingsStore.getState().adjustUiZoom(10),
+      useSettingsStore.getState().adjustUiZoom(10),
+    ]);
+    expect(sentZoomPatches).toEqual([110, 120]);
+    expect(useSettingsStore.getState().settings.uiZoomPercent).toBe(120);
+
+    await Promise.all([
+      useSettingsStore.getState().cycleTheme(),
+      useSettingsStore.getState().cycleTheme(),
+    ]);
+    expect(sentThemes).toEqual(["light", "dark"]);
+    expect(useSettingsStore.getState().settings.theme).toBe("dark");
+
+    failNextSaveWithEmptyError = true;
+    const failed = await useSettingsStore.getState().adjustUiZoom(10);
+    expect(failed).toBe(false);
+    expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
   });
 });

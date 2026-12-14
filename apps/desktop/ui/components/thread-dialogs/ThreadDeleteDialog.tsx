@@ -24,7 +24,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage, type TranslationKey } from "@/i18n";
 import { providerDisplayLabel } from "@/lib/providerLabel";
-import { useModalScope } from "@/state";
+import { appToast, useModalScope } from "@/state";
 
 const BLOCKER_TRANSLATION_KEYS: Record<
   WorktreeRemovalBlocker["kind"],
@@ -475,10 +475,15 @@ export function ThreadDeleteDialog({
       preview?.exclusiveWorktree,
       removeWorktreeChecked,
     );
-    const ok = await onConfirmDelete(thread, options);
-    setDeleting(false);
-    if (ok) {
-      onClose();
+    try {
+      const ok = await onConfirmDelete(thread, options);
+      if (ok) {
+        onClose();
+      }
+    } catch (error) {
+      appToast.errorFromUnknown(error, "errors.deleteThreadFailed");
+    } finally {
+      setDeleting(false);
     }
   };
 
