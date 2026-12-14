@@ -8,10 +8,19 @@ import {
   type CommandFailureCode,
   type CommandFailureEnvelope,
 } from "@pamu/contracts";
+import { z } from "zod";
 
 const COMMAND_FAILURE_CODE_SET: ReadonlySet<string> = new Set(
   COMMAND_FAILURE_CODES,
 );
+
+const CommandFailureCodeSchema = z.enum(COMMAND_FAILURE_CODES);
+
+const CommandFailureEnvelopeSchema = z.object({
+  code: CommandFailureCodeSchema,
+  errorId: z.string(),
+  message: z.string(),
+});
 
 /**
  * Typed error thrown by the `ui/agent/` transport boundary for every rejected host IPC command.
@@ -54,13 +63,7 @@ export function isCommandFailureCode(
 export function isCommandFailureEnvelope(
   value: unknown,
 ): value is CommandFailureEnvelope {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Record<string, unknown>;
-  return (
-    isCommandFailureCode(candidate.code) &&
-    typeof candidate.errorId === "string" &&
-    typeof candidate.message === "string"
-  );
+  return CommandFailureEnvelopeSchema.safeParse(value).success;
 }
 
 // Checks whether an unknown thrown value is already a decoded `CommandFailure`.

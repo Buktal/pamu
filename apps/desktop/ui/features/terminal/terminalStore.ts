@@ -5,6 +5,8 @@
  */
 
 import type { CreateTerminalInput, TerminalSessionInfo } from "@pamu/contracts";
+import { clamp } from "es-toolkit";
+import { z } from "zod";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
 import {
   clearTerminal,
@@ -120,13 +122,14 @@ const defaultTerminalTransport: TerminalStoreTransport = {
   closeTerminal,
 };
 
+const PersistedTerminalDrawerSchema = z.object({
+  size: z.number().optional(),
+});
+
 // Clamps a persisted or dragged bottom drawer percentage height within safe bounds.
 export function clampTerminalDrawerSize(size: number): number {
   if (!Number.isFinite(size)) return DEFAULT_TERMINAL_DRAWER_SIZE;
-  return Math.min(
-    MAX_TERMINAL_DRAWER_SIZE,
-    Math.max(MIN_TERMINAL_DRAWER_SIZE, size),
-  );
+  return clamp(size, MIN_TERMINAL_DRAWER_SIZE, MAX_TERMINAL_DRAWER_SIZE);
 }
 
 // Reads only the persisted drawer height percentage from localStorage; drawer open state is never persisted.
@@ -140,14 +143,11 @@ export function loadPersistedTerminalDrawerSize(): number {
   try {
     const raw = window.localStorage.getItem(TERMINAL_DRAWER_STORAGE_KEY);
     if (!raw) return DEFAULT_TERMINAL_DRAWER_SIZE;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") {
+    const parsed = PersistedTerminalDrawerSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success || parsed.data.size === undefined) {
       return DEFAULT_TERMINAL_DRAWER_SIZE;
     }
-    const record = parsed as Record<string, unknown>;
-    return typeof record.size === "number"
-      ? clampTerminalDrawerSize(record.size)
-      : DEFAULT_TERMINAL_DRAWER_SIZE;
+    return clampTerminalDrawerSize(parsed.data.size);
   } catch {
     return DEFAULT_TERMINAL_DRAWER_SIZE;
   }

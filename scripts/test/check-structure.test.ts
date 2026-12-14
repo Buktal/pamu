@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import {
   checkProviderApiManifest,
   countProductionLines,
+  extractTsImports,
   MAX_DIR_PROD_FILES,
   MAX_FN_LINES,
   MAX_PROD_FILE_LINES,
@@ -599,6 +600,81 @@ describe("check-structure.mjs", () => {
           v.includes("[feature-boundary]") &&
           v.includes('"usage"') &&
           v.includes('"shell"'),
+      ),
+    ).toBe(true);
+  });
+
+  test("extracts static, re-export, dynamic, and CommonJS imports via TypeScript AST while ignoring comments and strings", () => {
+    const source = [
+      '// import { fake1 } from "@/features/ignored";',
+      "/* import { fake2 } from '@/features/ignored-block'; */",
+      'const doc = `import { fake3 } from "@/features/ignored-template";`;',
+      'export { Helper } from "@/features/workspace";',
+      'const modPromise = import("@/features/terminal");',
+      'const cjs = require("../providers/legacy");',
+    ].join("\n");
+
+    expect(extractTsImports(source)).toEqual([
+      { specifier: "@/features/workspace", line: 4 },
+      { specifier: "@/features/terminal", line: 5 },
+      { specifier: "../providers/legacy", line: 6 },
+    ]);
+  });
+
+  test("parses provider-api Cargo.toml via TOML including target subtables, renamed package aliases, and malformed manifests", () => {
+    const targetAndAliasToml = [
+      "[package]",
+      'name = "pamu-provider-api"',
+      "",
+      "[dependencies]",
+      'core_rt = { package = "pamu-agent-runtime", path = ".." }',
+      "",
+      "[target.'cfg(windows)'.dependencies]",
+      'win_host = { package = "pamu", path = "../../apps/desktop/src-tauri" }',
+      "",
+    ].join("\n");
+    const violations = checkProviderApiManifest(
+      targetAndAliasToml,
+      "core/provider-api/Cargo.toml",
+    );
+    expect(violations).toHaveLength(2);
+    expect(violations[0]).toContain("pamu-agent-runtime");
+    expect(violations[1]).toContain("[target.cfg(windows).dependencies]");
+
+    const invalidViolations = checkProviderApiManifest(
+      "[package\nbroken =",
+      "core/provider-api/Cargo.toml",
+    );
+    expect(invalidViolations).toHaveLength(1);
+    expect(invalidViolations[0]).toContain("invalid Cargo.toml");
+  });
+
+  test("rejects oversized arrow and function expressions in multi-file UI index facades", () => {
+    const root = makeTempDir("pamu-struct-index-arrow-");
+    writeFixture(
+      root,
+      "apps/desktop/ui/features/demo/sibling.ts",
+      "export const sibling = 1;\n",
+    );
+    const arrowBody = Array.from(
+      { length: MAX_UI_INDEX_FN_LINES },
+      (_, i) => `  const v${i} = ${i};`,
+    ).join("\n");
+    writeFixture(
+      root,
+      "apps/desktop/ui/features/demo/index.ts",
+      [
+        'export { sibling } from "./sibling";',
+        `export const tooBigArrow = () => {\n${arrowBody}\n};`,
+        "",
+      ].join("\n"),
+    );
+
+    const result = validateStructure(root);
+    expect(result.ok).toBe(false);
+    expect(
+      result.violations.some(
+        (v) => v.includes("[assembly-only-entry]") && v.includes("tooBigArrow"),
       ),
     ).toBe(true);
   });

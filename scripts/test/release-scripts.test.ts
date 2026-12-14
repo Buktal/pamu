@@ -15,7 +15,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-
 import {
   buildUpdateManifest,
   REQUIRED_PLATFORMS,
@@ -32,6 +31,7 @@ import {
   collectDesktopPackage,
   parseBundleFormats,
 } from "../release/collect-desktop-package.mjs";
+import { isValidSemVer } from "../release/release-utils.mjs";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const REPO_TAURI_CONFIG_PATH = join(
@@ -551,6 +551,35 @@ describe("check-release-signing.mjs", () => {
     });
     expect(mismatched.ok).toBe(false);
     expect(mismatched.errors).toHaveLength(2);
+
+    const outOfOrderCargoToml = validateReleaseVersionAlignment({
+      expectedVersion: "0.2.0",
+      rootPackageVersion: "0.2.0",
+      desktopPackageVersion: "0.2.0",
+      tauriConfigVersion: "0.2.0",
+      cargoTomlText: [
+        "[workspace.package]",
+        'version = "9.9.9"',
+        "",
+        "[dependencies]",
+        'serde = "1"',
+        "",
+        "[package]",
+        'name = "pamu"',
+        'version = "0.2.0" # inline TOML comment',
+        "",
+      ].join("\n"),
+    });
+    expect(outOfOrderCargoToml.ok).toBe(true);
+
+    expect(isValidSemVer("0.1.0")).toBe(true);
+    expect(isValidSemVer("0.2.0-preview.1")).toBe(true);
+    expect(isValidSemVer("1.0.0+build.42")).toBe(true);
+    expect(isValidSemVer("v0.1.0")).toBe(false);
+    expect(isValidSemVer("=0.1.0")).toBe(false);
+    expect(isValidSemVer(" 0.1.0 ")).toBe(false);
+    expect(isValidSemVer("01.0.0")).toBe(false);
+    expect(isValidSemVer("0.1")).toBe(false);
 
     const cliFail = spawnSync(
       process.execPath,

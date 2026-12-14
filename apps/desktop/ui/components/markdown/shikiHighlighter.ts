@@ -4,6 +4,8 @@
  * Runs in a dedicated Web Worker in browser/Tauri environments and dynamically imports `shiki/core`
  * only in headless runtimes without `Worker` so Shiki never enters the main-thread entry bundle.
  */
+
+import { LRUCache } from "lru-cache";
 import type { HighlighterCore } from "shiki/core";
 import {
   type CuratedLanguageId,
@@ -12,7 +14,6 @@ import {
   SHARED_CODE_THEMES,
   SHIKI_LANGUAGE_ALIASES,
 } from "@/components/code-view/shikiCatalog";
-import { setBoundedMapEntry } from "@/lib/utils";
 import type { ShikiWorkerRequest, ShikiWorkerResponse } from "./shikiWorker";
 
 export type CodeThemeMode = "light" | "dark";
@@ -45,12 +46,11 @@ const SHIKI_THEMES: Record<CodeThemeMode, CuratedThemeName> =
  * cannot grow renderer memory unboundedly.
  */
 export class ShikiHighlightCache {
-  private readonly maxEntries: number;
-  private readonly entries = new Map<string, HighlightedCodeResult>();
+  private readonly entries: LRUCache<string, HighlightedCodeResult>;
 
   // Creates a bounded Shiki highlight cache retaining at most maxEntries results.
   constructor(maxEntries = MAX_SHIKI_CACHE_ENTRIES) {
-    this.maxEntries = maxEntries;
+    this.entries = new LRUCache({ max: Math.max(1, maxEntries) });
   }
 
   // Returns the number of cached highlight results currently retained.
@@ -60,16 +60,12 @@ export class ShikiHighlightCache {
 
   // Retrieves a cached result and promotes its key to most-recently-used order.
   get(key: string): HighlightedCodeResult | undefined {
-    const existing = this.entries.get(key);
-    if (!existing) return undefined;
-    this.entries.delete(key);
-    this.entries.set(key, existing);
-    return existing;
+    return this.entries.get(key);
   }
 
   // Inserts or refreshes a cached result while evicting the oldest entry if the cap is exceeded.
   set(key: string, value: HighlightedCodeResult): void {
-    setBoundedMapEntry(this.entries, key, value, this.maxEntries);
+    this.entries.set(key, value);
   }
 }
 

@@ -29,6 +29,7 @@ import {
   useSettingsStore,
   utf8ByteLength,
 } from "@/state";
+import { installFakeTauriBridge } from "../support/fakeTauriBridge";
 import {
   installTestTransports,
   resetTestTransports,
@@ -207,6 +208,67 @@ describe("draftStore bounded in-memory drafts (64 LRU / 256 KiB)", () => {
     expect(useDraftStore.getState().threadDraftTruncated["cap-plus-1"]).toBe(
       true,
     );
+  });
+
+  test("validates hydrated composer draft referencesJson via Zod and ignores schema-invalid payloads", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    const responses = new Map<string, string | null>([
+      [
+        "t-invalid-shape",
+        JSON.stringify([{ relativePath: 123, kind: "bogus" }]),
+      ],
+      ["t-malformed", "{bad-json"],
+      [
+        "t-valid",
+        JSON.stringify([
+          { relativePath: "src/main.rs", label: "main.rs", kind: "file" },
+        ]),
+      ],
+    ]);
+    installTestTransports({
+      agent: {
+        getComposerDraft: async (threadId) => ({
+          threadId,
+          text: `body-${threadId}`,
+          richDocJson: '{"root":{}}',
+          referencesJson: responses.get(threadId) ?? null,
+          truncated: false,
+          updatedAt: 1_700_000_000_000,
+        }),
+        upsertComposerDraft: async (input) => ({
+          threadId: input.threadId,
+          text: input.text,
+          richDocJson: input.richDocJson ?? null,
+          referencesJson: input.referencesJson ?? null,
+          truncated: false,
+          updatedAt: 1_700_000_000_000,
+        }),
+        deleteComposerDraft: async () => true,
+      },
+    });
+    try {
+      useDraftStore.getState().reset();
+      await useDraftStore.getState().hydrateThreadDraft("t-invalid-shape");
+      expect(
+        useDraftStore.getState().threadRichDrafts["t-invalid-shape"]
+          ?.references,
+      ).toEqual([]);
+
+      await useDraftStore.getState().hydrateThreadDraft("t-malformed");
+      expect(
+        useDraftStore.getState().threadRichDrafts["t-malformed"]?.references,
+      ).toEqual([]);
+
+      await useDraftStore.getState().hydrateThreadDraft("t-valid");
+      expect(
+        useDraftStore.getState().threadRichDrafts["t-valid"]?.references,
+      ).toEqual([
+        { relativePath: "src/main.rs", label: "main.rs", kind: "file" },
+      ]);
+    } finally {
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
+    }
   });
 });
 

@@ -86,7 +86,10 @@ export const STAGE1_STATIC_STEPS = [
   },
 ];
 
-const STAGE2_CONTRACT_STEPS = [
+const CONTRACTS_CLEAN_SCRIPT =
+  "import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\\n' + dirty); process.exit(1); }";
+
+export const STAGE2_CONTRACT_STEPS = [
   {
     index: 5,
     name: "Build generated TypeScript contracts",
@@ -96,8 +99,8 @@ const STAGE2_CONTRACT_STEPS = [
   {
     index: 6,
     name: "Verify generated TypeScript contracts are clean",
-    command: "git",
-    args: ["diff", "--exit-code", "--", "packages/contracts"],
+    command: "bun",
+    args: ["-e", CONTRACTS_CLEAN_SCRIPT],
   },
 ];
 

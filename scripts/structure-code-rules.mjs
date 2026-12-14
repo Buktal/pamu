@@ -78,6 +78,21 @@ function extractDeclaredName(sf, node) {
 }
 
 // Verifies that multi-file UI barrel files (`index.ts`/`index.tsx`) remain thin assembly and export facades.
+// Unwraps type assertions and parentheses around a variable initializer to inspect the inner expression.
+function unwrapFunctionInitializer(node) {
+  let current = node;
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isTypeAssertionExpression(current))
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
 function checkUiIndexAssembly(relPosixFile, sf, violations) {
   for (const stmt of sf.statements) {
     if (
@@ -102,6 +117,28 @@ function checkUiIndexAssembly(relPosixFile, sf, violations) {
         violations.push(
           `${relPosixFile}:${line} [assembly-only-entry] function "${name}" has ${span} lines in UI index facade (hard cap ${MAX_UI_INDEX_FN_LINES}); move logic into sibling modules`,
         );
+      }
+      continue;
+    }
+    if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        const init = unwrapFunctionInitializer(decl.initializer);
+        if (
+          !init ||
+          (!ts.isArrowFunction(init) && !ts.isFunctionExpression(init))
+        ) {
+          continue;
+        }
+        const declLine = lineOf(sf, decl.getStart(sf));
+        const span = lineOf(sf, decl.getEnd()) - declLine + 1;
+        if (span > MAX_UI_INDEX_FN_LINES) {
+          const name = ts.isIdentifier(decl.name)
+            ? decl.name.text
+            : "<anonymous>";
+          violations.push(
+            `${relPosixFile}:${declLine} [assembly-only-entry] function "${name}" has ${span} lines in UI index facade (hard cap ${MAX_UI_INDEX_FN_LINES}); move logic into sibling modules`,
+          );
+        }
       }
     }
   }

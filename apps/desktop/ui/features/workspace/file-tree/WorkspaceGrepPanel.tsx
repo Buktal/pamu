@@ -9,6 +9,7 @@ import type {
   WorkspaceGrepResponse,
 } from "@pamu/contracts";
 import { cn } from "cn";
+import { debounce } from "es-toolkit";
 import { CaseSensitive, ExternalLink, Regex, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -139,7 +140,7 @@ export function WorkspaceGrepPanel({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    const timer = setTimeout(() => {
+    const runSearch = debounce(() => {
       void grepWorkspaceFiles({
         workspaceId: executionRoot.workspaceId,
         worktreePath: executionRoot.worktreePath,
@@ -162,9 +163,10 @@ export function WorkspaceGrepPanel({
           setLoading(false);
         });
     }, 220);
+    runSearch();
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      runSearch.cancel();
     };
   }, [
     caseSensitive,

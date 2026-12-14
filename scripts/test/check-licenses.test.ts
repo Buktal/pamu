@@ -3,16 +3,43 @@
  * reviewed non-SPDX exception staleness detection, deterministic notice generation,
  * and repository compliance doc existence (`PRIVACY.md` + `THIRD-PARTY-NOTICES.md`).
  */
-import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import {
+  collectJsProductionDeps,
   isAllowedLicenseExpression,
   NOTICES_FILENAME,
   renderThirdPartyNotices,
   validateDependencies,
 } from "../check-licenses.mjs";
+
+const tempDirs: string[] = [];
+
+// Creates an isolated temporary workspace cleaned up after each test.
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 
@@ -133,5 +160,65 @@ describe("check-licenses.mjs", () => {
     expect(privacy).toContain("agent.sqlite3");
     expect(privacy).toContain("THIRD-PARTY-NOTICES.md");
     expect(privacy).toContain("worktrees/");
+  });
+
+  test("traverses installed optionalDependencies while skipping uninstalled platform optional dependencies", () => {
+    const root = makeTempDir("pamu-license-opt-");
+    const appDir = join(root, "apps", "desktop");
+    const nodeModules = join(appDir, "node_modules");
+    mkdirSync(join(nodeModules, "req-pkg"), { recursive: true });
+    mkdirSync(join(nodeModules, "installed-opt"), { recursive: true });
+    mkdirSync(join(nodeModules, "opt-child"), { recursive: true });
+
+    writeFileSync(
+      join(appDir, "package.json"),
+      JSON.stringify({
+        name: "fixture-desktop",
+        dependencies: { "req-pkg": "1.0.0" },
+        optionalDependencies: {
+          "installed-opt": "2.0.0",
+          "uninstalled-darwin-opt": "3.0.0",
+        },
+      }),
+    );
+    writeFileSync(
+      join(nodeModules, "req-pkg", "package.json"),
+      JSON.stringify({ name: "req-pkg", version: "1.0.0", license: "MIT" }),
+    );
+    writeFileSync(
+      join(nodeModules, "installed-opt", "package.json"),
+      JSON.stringify({
+        name: "installed-opt",
+        version: "2.0.0",
+        license: "ISC",
+        dependencies: { "opt-child": "0.1.0" },
+      }),
+    );
+    writeFileSync(
+      join(nodeModules, "opt-child", "package.json"),
+      JSON.stringify({
+        name: "opt-child",
+        version: "0.1.0",
+        license: "Apache-2.0",
+      }),
+    );
+
+    const collected = collectJsProductionDeps(root);
+    expect(collected.map((entry) => entry.name).sort()).toEqual([
+      "installed-opt",
+      "opt-child",
+      "req-pkg",
+    ]);
+
+    // Missing required dependency still fails closed.
+    writeFileSync(
+      join(appDir, "package.json"),
+      JSON.stringify({
+        name: "fixture-desktop",
+        dependencies: { "missing-req-pkg": "1.0.0" },
+        optionalDependencies: { "uninstalled-darwin-opt": "3.0.0" },
+      }),
+    );
+    expect(() => collectJsProductionDeps(root)).toThrow(/missing-req-pkg/);
   });
 });

@@ -3,6 +3,7 @@
  * Mirrors `core/provider-api` default built-in provider instances and
  * `apps/desktop/src-tauri/src/commands/shell.rs` settings patching rules without touching any desktop host transport.
  */
+
 import {
   CURRENT_SETTINGS_VERSION,
   DEFAULT_UI_ZOOM_PERCENT,
@@ -12,6 +13,7 @@ import {
   type ProviderDriverConfig,
   type ProviderInstanceConfig,
 } from "@pamu/contracts";
+import { uniq } from "es-toolkit";
 
 // Constructs a default built-in provider instance record with shared base defaults.
 function makeBuiltinInstance(
@@ -285,12 +287,10 @@ export function applySettingsPatch(
       : current.outboundProxy,
     disabledUserSkills:
       patch.disabledUserSkills !== undefined
-        ? Array.from(
-            new Set(
-              patch.disabledUserSkills
-                .map((entry) => entry.trim())
-                .filter((entry) => entry.length > 0),
-            ),
+        ? uniq(
+            patch.disabledUserSkills
+              .map((entry) => entry.trim())
+              .filter((entry) => entry.length > 0),
           ).sort()
         : current.disabledUserSkills,
   };

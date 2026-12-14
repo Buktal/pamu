@@ -4,14 +4,20 @@
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { parse as parseSemVer } from "semver";
 
 export const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
-export const SEMVER_PATTERN =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
-// Validates a SemVer 2.0.0 version string without a leading "v" prefix.
+// Validates a SemVer 2.0.0 version string without a leading "v" prefix or surrounding whitespace.
 export function isValidSemVer(version) {
-  return typeof version === "string" && SEMVER_PATTERN.test(version);
+  if (
+    typeof version !== "string" ||
+    version !== version.trim() ||
+    /^[v=]/i.test(version)
+  ) {
+    return false;
+  }
+  return parseSemVer(version) !== null;
 }
 
 // Computes the lowercase SHA-256 hex digest for a file stream.

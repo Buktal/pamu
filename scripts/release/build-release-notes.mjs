@@ -6,6 +6,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { isValidSemVer } from "./build-update-manifest.mjs";
 
 const DEFAULT_REPO_URL = "https://github.com/Buktal/pamu";
@@ -298,43 +299,33 @@ export async function writeReleaseNotes({
 
 // Parses CLI flags for the release notes builder entrypoint.
 function parseCliArgs(argv) {
-  const options = {
-    tag: "",
-    version: "",
-    tagNotes: "",
-    tagNotesFile: null,
-    commits: "",
-    commitsFile: null,
-    previousTag: "",
-    repoUrl: DEFAULT_REPO_URL,
-    outputPath: null,
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      tag: { type: "string", default: "" },
+      version: { type: "string", default: "" },
+      "tag-notes": { type: "string", default: "" },
+      "tag-notes-file": { type: "string" },
+      commits: { type: "string", default: "" },
+      "commits-file": { type: "string" },
+      "previous-tag": { type: "string", default: "" },
+      "repo-url": { type: "string", default: DEFAULT_REPO_URL },
+      output: { type: "string" },
+    },
+  });
+  return {
+    tag: values.tag,
+    version: values.version,
+    tagNotes: values["tag-notes"],
+    tagNotesFile: values["tag-notes-file"] ?? null,
+    commits: values.commits,
+    commitsFile: values["commits-file"] ?? null,
+    previousTag: values["previous-tag"],
+    repoUrl: values["repo-url"],
+    outputPath: values.output ?? null,
   };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--tag") {
-      options.tag = argv[++index] ?? "";
-    } else if (arg === "--version") {
-      options.version = argv[++index] ?? "";
-    } else if (arg === "--tag-notes") {
-      options.tagNotes = argv[++index] ?? "";
-    } else if (arg === "--tag-notes-file") {
-      options.tagNotesFile = argv[++index] ?? "";
-    } else if (arg === "--commits") {
-      options.commits = argv[++index] ?? "";
-    } else if (arg === "--commits-file") {
-      options.commitsFile = argv[++index] ?? "";
-    } else if (arg === "--previous-tag") {
-      options.previousTag = argv[++index] ?? "";
-    } else if (arg === "--repo-url") {
-      options.repoUrl = argv[++index] ?? "";
-    } else if (arg === "--output") {
-      options.outputPath = argv[++index] ?? "";
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  return options;
 }
 
 // Executes the release notes builder CLI and writes to `--output` or stdout.

@@ -6,6 +6,7 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import {
   BASE64_PATTERN,
   computeFileSha256,
@@ -356,40 +357,34 @@ export async function writeUpdateManifest({
 
 // Parses CLI arguments for the manifest builder entrypoint.
 function parseCliArgs(argv) {
-  const options = {
-    version: "",
-    notes: "",
-    notesFile: null,
-    pubDate: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-    baseUrl: "",
-    artifactsDir: "",
-    outputPath: "",
-    checksumsOutputPath: null,
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      version: { type: "string", default: "" },
+      notes: { type: "string", default: "" },
+      "notes-file": { type: "string" },
+      "pub-date": {
+        type: "string",
+        default: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+      },
+      "base-url": { type: "string", default: "" },
+      "artifacts-dir": { type: "string", default: "" },
+      output: { type: "string", default: "" },
+      "checksums-output": { type: "string" },
+    },
+  });
+  return {
+    version: values.version,
+    notes: values.notes,
+    notesFile: values["notes-file"] ?? null,
+    pubDate: values["pub-date"],
+    baseUrl: values["base-url"],
+    artifactsDir: values["artifacts-dir"],
+    outputPath: values.output,
+    checksumsOutputPath: values["checksums-output"] ?? null,
   };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--version") {
-      options.version = argv[++index] ?? "";
-    } else if (arg === "--notes") {
-      options.notes = argv[++index] ?? "";
-    } else if (arg === "--notes-file") {
-      options.notesFile = argv[++index] ?? "";
-    } else if (arg === "--pub-date") {
-      options.pubDate = argv[++index] ?? "";
-    } else if (arg === "--base-url") {
-      options.baseUrl = argv[++index] ?? "";
-    } else if (arg === "--artifacts-dir") {
-      options.artifactsDir = argv[++index] ?? "";
-    } else if (arg === "--output") {
-      options.outputPath = argv[++index] ?? "";
-    } else if (arg === "--checksums-output") {
-      options.checksumsOutputPath = argv[++index] ?? "";
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  return options;
 }
 
 // Executes the manifest builder CLI and prints a concise summary.

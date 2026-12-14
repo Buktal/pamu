@@ -3,6 +3,7 @@
  * for the workspace/global thread search dialog.
  */
 import type { ThreadSearchHit } from "@pamu/contracts";
+import { escapeRegExp, uniq } from "es-toolkit";
 
 export type ThreadSearchScope = "current" | "all";
 
@@ -64,9 +65,6 @@ export function stepSearchSelectionIndex(
 }
 
 // Escapes regex metacharacters so arbitrary user punctuation never throws in highlight matching.
-function escapeRegExp(raw: string): string {
-  return raw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 // Splits text into alternating unmatched/matched segments for safe React <mark> rendering.
 export function buildSearchHighlightSegments(
@@ -80,9 +78,7 @@ export function buildSearchHighlightSegments(
 
   // Prefer matching the full trimmed phrase before shorter individual whitespace tokens.
   const rawTerms = [trimmed, ...trimmed.split(/\s+/).filter(Boolean)];
-  const uniqueTerms = Array.from(
-    new Set(rawTerms.map((term) => term.toLowerCase())),
-  )
+  const uniqueTerms = uniq(rawTerms.map((term) => term.toLowerCase()))
     .map(
       (lower) => rawTerms.find((term) => term.toLowerCase() === lower) ?? lower,
     )

@@ -11,6 +11,9 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { parse as parseToml } from "smol-toml";
+import ts from "typescript";
+
 import {
   inspectTsCodeRules,
   MAX_FN_LINES,
@@ -41,9 +44,6 @@ const FORBIDDEN_TS_TEST_FILE =
 const RUST_CFG_TEST_ATTR = /^\s*#\[cfg\((?:test|all\(\s*test\b[^)]*\))\)\]/;
 const INLINE_RUST_TEST_MOD =
   /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[a-zA-Z_][a-zA-Z0-9_]*\s*\{/;
-const CARGO_DEP_SECTION = /(?:^|\.)(?:dev-|build-)?dependencies$/;
-const CARGO_DEP_SUBTABLE =
-  /(?:^|\.)(?:dev-|build-)?dependencies\.([a-zA-Z0-9_-]+)$/;
 
 // Converts an absolute path to a POSIX-style path relative to `rootDir`.
 function toPosixRel(rootDir, fullPath) {
@@ -142,70 +142,51 @@ export function findInlineRustTestModLine(content) {
   return null;
 }
 
-// Replaces JS/TS line and block comments with spaces while preserving string literals and newline positions.
-function stripTsComments(content) {
-  let out = "";
-  let i = 0;
-  while (i < content.length) {
-    const ch = content[i];
-    const next = content[i + 1];
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
-      out += ch;
-      i += 1;
-      while (i < content.length) {
-        const cur = content[i];
-        out += cur;
-        i += 1;
-        if (cur === "\\" && i < content.length) {
-          out += content[i];
-          i += 1;
-          continue;
-        }
-        if (cur === quote) break;
-      }
-      continue;
-    }
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < content.length && content[i] !== "\n") {
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (
-        i < content.length &&
-        !(content[i] === "*" && content[i + 1] === "/")
-      ) {
-        out += content[i] === "\n" ? "\n" : " ";
-        i += 1;
-      }
-      i += 2;
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
-}
-
-// Extracts module import/export specifiers with 1-based line numbers from TypeScript source text.
+// Extracts module import/export specifiers with 1-based line numbers using the TypeScript compiler AST.
 export function extractTsImports(content) {
-  const stripped = stripTsComments(content);
+  const sf = ts.createSourceFile(
+    "module.tsx",
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
   const imports = [];
-  const patterns = [
-    /\bfrom\s*["']([^"']+)["']/g,
-    /(?:^|[\n;])\s*import\s*["']([^"']+)["']/g,
-    /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g,
-  ];
-  for (const pattern of patterns) {
-    for (const match of stripped.matchAll(pattern)) {
-      const line = stripped.slice(0, match.index).split("\n").length;
-      imports.push({ specifier: match[1], line });
+  const visit = (node) => {
+    let specifierNode = null;
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteralLike(node.moduleSpecifier)
+    ) {
+      specifierNode = node.moduleSpecifier;
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference) &&
+      ts.isStringLiteralLike(node.moduleReference.expression)
+    ) {
+      specifierNode = node.moduleReference.expression;
+    } else if (ts.isCallExpression(node) && node.arguments.length >= 1) {
+      const firstArg = node.arguments[0];
+      const isDynamicImport =
+        node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequireCall =
+        ts.isIdentifier(node.expression) && node.expression.text === "require";
+      if (
+        (isDynamicImport || isRequireCall) &&
+        ts.isStringLiteralLike(firstArg)
+      ) {
+        specifierNode = firstArg;
+      }
     }
-  }
+    if (specifierNode) {
+      const line =
+        sf.getLineAndCharacterOfPosition(specifierNode.getStart(sf)).line + 1;
+      imports.push({ specifier: specifierNode.text, line });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
   return imports;
 }
 
@@ -292,48 +273,48 @@ function isForbiddenProviderApiDep(crateName) {
 
 // Validates that `core/provider-api/Cargo.toml` does not depend on runtime, adapter, or desktop crates.
 export function checkProviderApiManifest(manifestContent, relPath) {
+  let manifest;
+  try {
+    manifest = parseToml(manifestContent);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return [`${relPath}:1 [unidirectional-dep] invalid Cargo.toml: ${message}`];
+  }
   const violations = [];
-  const lines = manifestContent.split(/\r?\n/);
-  let inDepSection = false;
-
-  lines.forEach((rawLine, index) => {
-    const lineNo = index + 1;
-    const stripped = rawLine.replace(/#.*$/, "").trim();
-    if (!stripped) return;
-
-    const sectionMatch = stripped.match(/^\[([^\]]+)\]$/);
-    if (sectionMatch) {
-      const section = sectionMatch[1].trim();
-      const subtableMatch = section.match(CARGO_DEP_SUBTABLE);
-      if (subtableMatch) {
-        inDepSection = true;
-        const depName = subtableMatch[1];
-        if (isForbiddenProviderApiDep(depName)) {
-          violations.push(
-            `${relPath}:${lineNo} [unidirectional-dep] core/provider-api must not depend on "${depName}"`,
-          );
-        }
-        return;
+  const checkTable = (table, sectionLabel) => {
+    if (!table || typeof table !== "object" || Array.isArray(table)) return;
+    for (const [depName, spec] of Object.entries(table)) {
+      const targetCrate =
+        spec && typeof spec === "object" && typeof spec.package === "string"
+          ? spec.package
+          : depName;
+      if (
+        isForbiddenProviderApiDep(depName) ||
+        isForbiddenProviderApiDep(targetCrate)
+      ) {
+        violations.push(
+          `${relPath}:1 [unidirectional-dep] ${sectionLabel} cannot depend on "${targetCrate}"`,
+        );
       }
-      inDepSection = CARGO_DEP_SECTION.test(section);
-      return;
     }
-
-    if (!inDepSection) return;
-    const keyMatch = stripped.match(/^["']?([a-zA-Z0-9_-]+)["']?\s*=/);
-    if (keyMatch && isForbiddenProviderApiDep(keyMatch[1])) {
-      violations.push(
-        `${relPath}:${lineNo} [unidirectional-dep] core/provider-api must not depend on "${keyMatch[1]}"`,
+  };
+  checkTable(manifest.dependencies, "[dependencies]");
+  checkTable(manifest["dev-dependencies"], "[dev-dependencies]");
+  checkTable(manifest["build-dependencies"], "[build-dependencies]");
+  if (manifest.target && typeof manifest.target === "object") {
+    for (const [cfg, cfgTable] of Object.entries(manifest.target)) {
+      if (!cfgTable || typeof cfgTable !== "object") continue;
+      checkTable(cfgTable.dependencies, `[target.${cfg}.dependencies]`);
+      checkTable(
+        cfgTable["dev-dependencies"],
+        `[target.${cfg}.dev-dependencies]`,
+      );
+      checkTable(
+        cfgTable["build-dependencies"],
+        `[target.${cfg}.build-dependencies]`,
       );
     }
-    const pkgMatch = stripped.match(/\bpackage\s*=\s*["']([^"']+)["']/);
-    if (pkgMatch && isForbiddenProviderApiDep(pkgMatch[1])) {
-      violations.push(
-        `${relPath}:${lineNo} [unidirectional-dep] core/provider-api must not depend on "${pkgMatch[1]}"`,
-      );
-    }
-  });
-
+  }
   return violations;
 }
 

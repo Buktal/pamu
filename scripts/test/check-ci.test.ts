@@ -8,7 +8,9 @@ import {
   buildRustTestSteps,
   hasCargoNextest,
   resolveCommand,
+  runStepAsync,
   STAGE1_STATIC_STEPS,
+  STAGE2_CONTRACT_STEPS,
   STAGE3_TS_TEST_STEP,
   STAGE3_TYPECHECK_STEPS,
 } from "../check-ci.mjs";
@@ -55,5 +57,20 @@ describe("check-ci.mjs", () => {
     const resolved = resolveCommand("cargo", ["fmt", "--all", "--check"]);
     expect(resolved.executable).toBe("cargo");
     expect(resolved.spawnArgs).toEqual(["fmt", "--all", "--check"]);
+  });
+
+  test("verifies contracts cleanliness with git status --porcelain and runs cleanly under bun", async () => {
+    const verifyStep = STAGE2_CONTRACT_STEPS.find((s) => s.index === 6);
+    expect(verifyStep).toBeDefined();
+    expect(verifyStep?.command).toBe("bun");
+    expect(verifyStep?.args[0]).toBe("-e");
+    expect(verifyStep?.args[1]).toContain("status");
+    expect(verifyStep?.args[1]).toContain("--porcelain");
+    expect(verifyStep?.args[1]).toContain("packages/contracts");
+
+    if (!verifyStep) throw new Error("Expected contract verify step");
+    const result = await runStepAsync(verifyStep);
+    expect(result.ok).toBe(true);
+    expect(result.exitCode).toBe(0);
   });
 });

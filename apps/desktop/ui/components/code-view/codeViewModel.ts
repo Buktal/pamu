@@ -10,6 +10,7 @@ import {
   parsePatchFiles,
   type SupportedLanguages,
 } from "@pierre/diffs";
+import { clamp } from "es-toolkit";
 import type { ResolvedThemeMode } from "@/lib/theme";
 import { SHARED_CODE_THEMES } from "./shikiCatalog";
 
@@ -62,7 +63,7 @@ export function resolveDiffWorkerPoolSize(
     hardwareConcurrency ??
     (typeof navigator === "undefined" ? 4 : navigator.hardwareConcurrency || 4);
   const cores = Math.max(1, Math.floor(rawCores));
-  return Math.max(2, Math.min(6, Math.floor(cores / 2)));
+  return clamp(Math.floor(cores / 2), 2, 6);
 }
 
 // Returns `0` when a file or diff exceeds the high-line threshold so syntax highlighting turns off cleanly.

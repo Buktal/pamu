@@ -5,6 +5,8 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { parse as parseToml } from "smol-toml";
 
 import { BASE64_PATTERN, isValidSemVer } from "./release-utils.mjs";
 
@@ -115,12 +117,17 @@ export function validateTauriPubkey(rawPubkey) {
 
 // Extracts the [package] version string from a Cargo.toml file.
 function extractCargoPackageVersion(cargoTomlText) {
-  const packageSection = cargoTomlText.match(/\[package\][\s\S]*?(?=\n\[|$)/);
-  if (!packageSection) {
+  try {
+    const parsed = parseToml(cargoTomlText);
+    const pkg = parsed?.package;
+    if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) {
+      return null;
+    }
+    const version = pkg.version;
+    return typeof version === "string" ? version.trim() : null;
+  } catch {
     return null;
   }
-  const versionMatch = packageSection[0].match(/^\s*version\s*=\s*"([^"]+)"/m);
-  return versionMatch ? versionMatch[1].trim() : null;
 }
 
 // Verifies that the target release SemVer matches all desktop and workspace manifests.
@@ -313,25 +320,24 @@ export function validateReleaseSigning({
 
 // Parses CLI flags for the signing preflight entrypoint.
 function parseCliArgs(argv) {
-  const options = {
-    mode: "release",
-    tauriConfigPath: "apps/desktop/src-tauri/tauri.conf.json",
-    expectedVersion: null,
+  const { values } = parseArgs({
+    args: argv,
+    strict: true,
+    allowPositionals: false,
+    options: {
+      mode: { type: "string", default: "release" },
+      "tauri-config": {
+        type: "string",
+        default: "apps/desktop/src-tauri/tauri.conf.json",
+      },
+      "expected-version": { type: "string" },
+    },
+  });
+  return {
+    mode: values.mode,
+    tauriConfigPath: values["tauri-config"],
+    expectedVersion: values["expected-version"] ?? null,
   };
-
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--mode") {
-      options.mode = argv[++index] ?? "";
-    } else if (arg === "--tauri-config") {
-      options.tauriConfigPath = argv[++index] ?? "";
-    } else if (arg === "--expected-version") {
-      options.expectedVersion = argv[++index] ?? "";
-    } else {
-      throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-  return options;
 }
 
 // Executes the signing preflight CLI and exits non-zero on any fail-closed check error.

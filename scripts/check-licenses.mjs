@@ -225,19 +225,27 @@ export function collectJsProductionDeps(rootDir) {
     if (!fs.existsSync(manifestPath)) continue;
     const rootPkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     const realRoot = fs.realpathSync(absRoot);
-    const queue = Object.keys(rootPkg.dependencies ?? {}).map((name) => ({
-      name,
-      fromDir: realRoot,
-    }));
+    const enqueueDeps = (depsRecord, optional) =>
+      Object.keys(depsRecord ?? {}).map((name) => ({
+        name,
+        fromDir: realRoot,
+        optional,
+      }));
+    const queue = [
+      ...enqueueDeps(rootPkg.dependencies, false),
+      ...enqueueDeps(rootPkg.optionalDependencies, true),
+    ];
 
     while (queue.length > 0) {
       const item = queue.shift();
       if (!item || item.name.startsWith("@pamu/")) continue;
       const pkgJsonPath = resolveInstalledPackageJson(item.name, item.fromDir);
       if (!pkgJsonPath) {
-        missing.push(
-          `${item.name} (from ${path.relative(rootDir, item.fromDir)})`,
-        );
+        if (!item.optional) {
+          missing.push(
+            `${item.name} (from ${path.relative(rootDir, item.fromDir)})`,
+          );
+        }
         continue;
       }
       const realPkgDir = fs.realpathSync(path.dirname(pkgJsonPath));
@@ -252,7 +260,10 @@ export function collectJsProductionDeps(rootDir) {
         source: readNpmSourceUrl(pkg),
       });
       for (const depName of Object.keys(pkg.dependencies ?? {})) {
-        queue.push({ name: depName, fromDir: realPkgDir });
+        queue.push({ name: depName, fromDir: realPkgDir, optional: false });
+      }
+      for (const optName of Object.keys(pkg.optionalDependencies ?? {})) {
+        queue.push({ name: optName, fromDir: realPkgDir, optional: true });
       }
     }
   }

@@ -3,6 +3,8 @@
  * WebView `localStorage` persistence, and desktop responsive pane-sizing contracts.
  */
 
+import { clamp } from "es-toolkit";
+import { z } from "zod";
 import { create } from "zustand";
 import type { ShellView } from "./navigationStore";
 
@@ -56,7 +58,7 @@ export interface ShellPaneVisibility {
 // Clamps a persisted or dragged side-pane width percentage within safe desktop layout bounds.
 export function clampSidePaneSize(size: number): number {
   if (!Number.isFinite(size)) return DEFAULT_SIDE_PANE_SIZE;
-  return Math.min(MAX_SIDE_PANE_SIZE, Math.max(MIN_SIDE_PANE_SIZE, size));
+  return clamp(size, MIN_SIDE_PANE_SIZE, MAX_SIDE_PANE_SIZE);
 }
 
 // Computes orthogonal side-pane and terminal-drawer visibility so both hide cleanly in Settings and Onboarding.
@@ -79,6 +81,12 @@ export function computeShellPaneVisibility(params: {
   };
 }
 
+const PersistedSidePaneStateSchema = z.object({
+  open: z.boolean().optional(),
+  tab: z.enum(["files", "changes"]).optional(),
+  size: z.number().optional(),
+});
+
 // Safely hydrates side-pane open, tab, and width state from WebView localStorage when available.
 function loadPersistedSidePaneState(): PersistedSidePaneState {
   const fallback: PersistedSidePaneState = {
@@ -95,18 +103,14 @@ function loadPersistedSidePaneState(): PersistedSidePaneState {
   try {
     const raw = window.localStorage.getItem(SIDE_PANE_STORAGE_KEY);
     if (!raw) return fallback;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return fallback;
-    const record = parsed as Record<string, unknown>;
+    const parsed = PersistedSidePaneStateSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return fallback;
     return {
-      open: typeof record.open === "boolean" ? record.open : fallback.open,
-      tab:
-        record.tab === "files" || record.tab === "changes"
-          ? record.tab
-          : fallback.tab,
+      open: parsed.data.open ?? fallback.open,
+      tab: parsed.data.tab ?? fallback.tab,
       size:
-        typeof record.size === "number"
-          ? clampSidePaneSize(record.size)
+        parsed.data.size !== undefined
+          ? clampSidePaneSize(parsed.data.size)
           : fallback.size,
     };
   } catch {

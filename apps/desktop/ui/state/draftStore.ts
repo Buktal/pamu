@@ -11,6 +11,8 @@ import {
   MAX_COMPOSER_DRAFTS,
   type WorkspaceReference,
 } from "@pamu/contracts";
+import { debounce } from "es-toolkit";
+import { z } from "zod";
 import { create } from "zustand";
 import {
   deleteComposerDraft,
@@ -26,11 +28,21 @@ import {
 } from "@/lib/utils";
 import { useNavigationStore } from "./navigationStore";
 
+const WorkspaceReferenceSchema = z.object({
+  relativePath: z.string(),
+  label: z.string(),
+  kind: z.enum(["file", "directory"]),
+});
+const WorkspaceReferenceListSchema = z.array(WorkspaceReferenceSchema);
+
+type DraftPersistTask = (
+  text: string,
+  richDraft: ComposerRichDraft | null | undefined,
+) => void;
+type DebouncedDraftPersister = ReturnType<typeof debounce<DraftPersistTask>>;
+
 const DRAFT_PERSIST_DEBOUNCE_MS = 400;
-const pendingDraftPersistTimers = new Map<
-  string,
-  ReturnType<typeof setTimeout>
->();
+const pendingDraftPersisters = new Map<string, DebouncedDraftPersister>();
 const hydratedDraftThreads = new Set<string>();
 const inFlightDraftHydrations = new Set<string>();
 const draftMutationEpochs = new Map<string, number>();
@@ -67,10 +79,10 @@ function pruneEvictedHydrationKeys(
 
 // Cancels any pending debounced SQLite draft write for `threadId`.
 function cancelPendingDraftPersist(threadId: string): void {
-  const timer = pendingDraftPersistTimers.get(threadId);
-  if (timer !== undefined) {
-    clearTimeout(timer);
-    pendingDraftPersistTimers.delete(threadId);
+  const persister = pendingDraftPersisters.get(threadId);
+  if (persister) {
+    persister.cancel();
+    pendingDraftPersisters.delete(threadId);
   }
 }
 
@@ -81,25 +93,29 @@ function scheduleDraftPersistence(
   richDraft: ComposerRichDraft | null | undefined,
 ): void {
   if (!isDesktopHost()) return;
-  cancelPendingDraftPersist(threadId);
   const hasReferences = Boolean(richDraft && richDraft.references.length > 0);
   if (text.length === 0 && !hasReferences) {
+    cancelPendingDraftPersist(threadId);
     void deleteComposerDraft(threadId).catch(() => {});
     return;
   }
-  const timer = setTimeout(() => {
-    pendingDraftPersistTimers.delete(threadId);
-    void upsertComposerDraft({
-      threadId,
-      text,
-      richDocJson: richDraft?.editorStateJson ?? null,
-      referencesJson:
-        richDraft && richDraft.references.length > 0
-          ? JSON.stringify(richDraft.references)
-          : null,
-    }).catch(() => {});
-  }, DRAFT_PERSIST_DEBOUNCE_MS);
-  pendingDraftPersistTimers.set(threadId, timer);
+  let persister = pendingDraftPersisters.get(threadId);
+  if (!persister) {
+    persister = debounce<DraftPersistTask>((nextText, nextRich) => {
+      pendingDraftPersisters.delete(threadId);
+      void upsertComposerDraft({
+        threadId,
+        text: nextText,
+        richDocJson: nextRich?.editorStateJson ?? null,
+        referencesJson:
+          nextRich && nextRich.references.length > 0
+            ? JSON.stringify(nextRich.references)
+            : null,
+      }).catch(() => {});
+    }, DRAFT_PERSIST_DEBOUNCE_MS);
+    pendingDraftPersisters.set(threadId, persister);
+  }
+  persister(text, richDraft);
 }
 
 export { utf8ByteLength };
@@ -408,8 +424,10 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
     let parsedRefs: WorkspaceReference[] = [];
     if (stored.referencesJson) {
       try {
-        const parsed = JSON.parse(stored.referencesJson);
-        if (Array.isArray(parsed)) parsedRefs = parsed as WorkspaceReference[];
+        const parsed = WorkspaceReferenceListSchema.safeParse(
+          JSON.parse(stored.referencesJson),
+        );
+        if (parsed.success) parsedRefs = parsed.data;
       } catch {
         parsedRefs = [];
       }
@@ -562,10 +580,10 @@ export const useDraftStore = create<DraftStoreState>((set) => ({
 
   // Resets all ephemeral drafts and send errors cleanly (primarily for test isolation).
   reset: () => {
-    for (const timer of pendingDraftPersistTimers.values()) {
-      clearTimeout(timer);
+    for (const persister of pendingDraftPersisters.values()) {
+      persister.cancel();
     }
-    pendingDraftPersistTimers.clear();
+    pendingDraftPersisters.clear();
     hydratedDraftThreads.clear();
     inFlightDraftHydrations.clear();
     draftMutationEpochs.clear();
