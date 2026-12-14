@@ -121,6 +121,89 @@ pub struct ThreadSubscription {
     pub events: broadcast::Receiver<ThreadEvent>,
 }
 
+/// Runs a non-fatal local usage rollup and pruning pass on startup to enforce retention bounds.
+fn run_startup_usage_rollup(
+    store: &StoreHandle,
+    usage: UsagePolicy,
+    pricing: &dyn crate::usage::PricingResolver,
+) {
+    let _ = store.with_writer_sync(|store| {
+        let _ = store.rollup_and_prune_usage(crate::support::now_epoch_millis(), usage, pricing);
+        Ok(())
+    });
+}
+
+/// Constructs the initial mutex-guarded `State` for a newly opened runtime instance.
+fn build_initial_runtime_state(
+    weak_inner: std::sync::Weak<RuntimeInner>,
+    store: StoreHandle,
+    attachments: AttachmentManager,
+    options: RuntimeOptions,
+) -> Mutex<State> {
+    Mutex::new(State {
+        weak_inner,
+        store,
+        attachments,
+        history_page: options.history_page,
+        connections: HashMap::new(),
+        live_turns: HashMap::new(),
+        live_turn_timers: HashMap::new(),
+        write_leases: WriteLeaseRegistry::default(),
+        compactions: CompactionRegistry::default(),
+        pending_handoffs: HashMap::new(),
+        in_flight_handoffs: HashMap::new(),
+        catalog_cache: ProviderCatalogCache::new(options.catalog),
+        extensions_discovery_cache: lru::LruCache::new(
+            std::num::NonZeroUsize::new(
+                commands::extensions::MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES,
+            )
+            .expect("extensions discovery cache cap must be non-zero"),
+        ),
+        thread_seqs: HashMap::new(),
+        subscriptions: HashMap::new(),
+        deleting_threads: HashSet::new(),
+        shutting_down: false,
+    })
+}
+
+/// Spawns background attachment sweeps, idle connection reclamation, usage rollups, and pricing refresh.
+fn spawn_periodic_maintenance_task(inner: &Arc<RuntimeInner>) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let weak = Arc::downgrade(inner);
+    handle.spawn(async move {
+        let mut ticker = tokio::time::interval(PERIODIC_SWEEP_INTERVAL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let Some(inner) = weak.upgrade() else {
+                break;
+            };
+            let attachments = inner.attachments.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
+            })
+            .await;
+            let runtime = AgentRuntime { inner };
+            let _ = runtime
+                .reclaim_idle_connections(std::time::Duration::from_secs(30 * 60))
+                .await;
+            let _ = runtime
+                .run_usage_rollup_now(crate::support::now_epoch_millis())
+                .await;
+            if runtime
+                .inner
+                .pricing_auto_refresh
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                let _ = runtime.sync_model_pricing_mode(false).await;
+            }
+        }
+    });
+}
+
 impl AgentRuntime {
     /// Opens the session store, registers providers, and initializes the runtime with default options.
     pub fn open(
@@ -200,14 +283,7 @@ impl AgentRuntime {
             .unwrap_or_default();
         let (quota_events_tx, _) = tokio::sync::broadcast::channel(32);
         // Run a non-fatal local rollup & pruning pass on startup to enforce the 90d / 200k-row bound.
-        let _ = store.with_writer_sync(|store| {
-            let _ = store.rollup_and_prune_usage(
-                crate::support::now_epoch_millis(),
-                options.usage,
-                initial_pricing_resolver.as_ref(),
-            );
-            Ok(())
-        });
+        run_startup_usage_rollup(&store, options.usage, initial_pricing_resolver.as_ref());
         let default_worktree_roots: Arc<dyn crate::workspace::ManagedWorktreeRootsProvider> =
             Arc::new(crate::workspace::StaticManagedWorktreeRoots::new(
                 database_path
@@ -263,64 +339,9 @@ impl AgentRuntime {
             attachments: attachments.clone(),
             probe_coordinator: Arc::new(ProbePreemptionCoordinator::default()),
             lifecycle_hooks: StdMutex::new(LifecycleHooks::default()),
-            state: Mutex::new(State {
-                weak_inner: weak_inner.clone(),
-                store,
-                attachments,
-                history_page: options.history_page,
-                connections: HashMap::new(),
-                live_turns: HashMap::new(),
-                live_turn_timers: HashMap::new(),
-                write_leases: WriteLeaseRegistry::default(),
-                compactions: CompactionRegistry::default(),
-                pending_handoffs: HashMap::new(),
-                in_flight_handoffs: HashMap::new(),
-                catalog_cache: ProviderCatalogCache::new(options.catalog),
-                extensions_discovery_cache: lru::LruCache::new(
-                    std::num::NonZeroUsize::new(
-                        commands::extensions::MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES,
-                    )
-                    .expect("extensions discovery cache cap must be non-zero"),
-                ),
-                thread_seqs: HashMap::new(),
-                subscriptions: HashMap::new(),
-                deleting_threads: HashSet::new(),
-                shutting_down: false,
-            }),
+            state: build_initial_runtime_state(weak_inner.clone(), store, attachments, options),
         });
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let weak = Arc::downgrade(&inner);
-            handle.spawn(async move {
-                let mut ticker = tokio::time::interval(PERIODIC_SWEEP_INTERVAL);
-                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                ticker.tick().await;
-                loop {
-                    ticker.tick().await;
-                    let Some(inner) = weak.upgrade() else {
-                        break;
-                    };
-                    let attachments = inner.attachments.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        let _ = attachments.sweep_expired(STAGED_PART_TTL, STAGED_FILE_TTL);
-                    })
-                    .await;
-                    let runtime = AgentRuntime { inner };
-                    let _ = runtime
-                        .reclaim_idle_connections(std::time::Duration::from_secs(30 * 60))
-                        .await;
-                    let _ = runtime
-                        .run_usage_rollup_now(crate::support::now_epoch_millis())
-                        .await;
-                    if runtime
-                        .inner
-                        .pricing_auto_refresh
-                        .load(std::sync::atomic::Ordering::Relaxed)
-                    {
-                        let _ = runtime.sync_model_pricing_mode(false).await;
-                    }
-                }
-            });
-        }
+        spawn_periodic_maintenance_task(&inner);
         Ok(Self { inner })
     }
 

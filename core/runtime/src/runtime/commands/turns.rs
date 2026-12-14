@@ -3,12 +3,15 @@
 
 use std::sync::Arc;
 
-use pamu_provider_api::{ProviderCommand, TurnInput, WorkspaceBinding};
+use pamu_provider_api::{
+    ProviderAdapter, ProviderCommand, ProviderSettings, TurnInput, WorkspaceBinding,
+};
 use uuid::Uuid;
 
 use crate::{
     RuntimeError,
-    model::{InteractionReply, ThreadChange, Turn, TurnStatus},
+    model::{InteractionReply, Thread, ThreadChange, Turn, TurnStatus},
+    runtime::state::State,
     support::now_epoch_millis,
     turn::live::LiveTurnState,
     workspace_files::{
@@ -23,7 +26,197 @@ use super::super::{
     write_lease::{LeaseAcquisition, PreDispatchTurnGuard, lease_key_for_thread},
 };
 
+/// Validated turn context passed off-lock for pre-turn checkpointing and provider dispatch.
+struct StartedTurnDispatch {
+    thread_id: Uuid,
+    turn_id: Uuid,
+    record: Thread,
+    runtime_settings: ProviderSettings,
+    provider: Arc<dyn ProviderAdapter>,
+    input: TurnInput,
+}
+
+/// Validates local worktree root availability and file references for a turn before claiming attachments.
+fn validate_turn_execution_inputs(
+    provider: &dyn ProviderAdapter,
+    runtime_settings: &ProviderSettings,
+    record: &Thread,
+    input: &TurnInput,
+) -> Result<(), RuntimeError> {
+    if provider.workspace_binding(runtime_settings) == WorkspaceBinding::Local
+        && record.worktree_path.is_some()
+        && !record.execution_root().is_dir()
+    {
+        return Err(RuntimeError::Core(
+            crate::error::RuntimeCoreError::WorktreeRootUnavailable,
+        ));
+    }
+    if !input.references.is_empty() {
+        match provider.workspace_binding(runtime_settings) {
+            WorkspaceBinding::Local => {
+                let results =
+                    validate_workspace_references_sync(record.execution_root(), &input.references)?;
+                if results.iter().any(|item| !item.valid) {
+                    return Err(RuntimeError::WorkspaceFile(
+                        crate::error::WorkspaceFileError::InvalidReference,
+                    ));
+                }
+            }
+            WorkspaceBinding::Remote => {
+                validate_remote_workspace_references(&input.references)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Acquires any required write lease, persists the turn row, and rolls back lease/queue state on failure.
+fn persist_turn_with_lease_rollback(
+    state: &mut State,
+    thread_id: Uuid,
+    turn_id: Uuid,
+    record: &Thread,
+    input: &TurnInput,
+) -> Result<TurnStatus, RuntimeError> {
+    let now_ms = now_epoch_millis();
+    let lease_result = if input.permission_mode.requires_write_lease() {
+        let identity_key = lease_key_for_thread(record);
+        Some(
+            state
+                .write_leases
+                .acquire_or_enqueue(identity_key, thread_id, turn_id, input.clone()),
+        )
+    } else {
+        None
+    };
+
+    let (initial_status, queue_summary) = match lease_result {
+        Some(LeaseAcquisition::Queued { position, blocker }) => (
+            TurnStatus::Queued,
+            Some(state.build_queue_summary(position, blocker)),
+        ),
+        _ => (TurnStatus::Starting, None),
+    };
+
+    let next_ordinal = state
+        .store
+        .with_reader_sync(|store| store.next_turn_ordinal(thread_id))?;
+    let turn = Turn {
+        id: turn_id,
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: next_ordinal,
+        instance_id: Some(record.instance_id.clone()),
+        provider: Some(record.provider.provider.clone()),
+        model_id: input.model_id.clone(),
+        prompt: input.prompt.clone(),
+        response: String::new(),
+        status: initial_status,
+        permission_mode: input.permission_mode,
+        attachments: input.attachments.clone(),
+        references: input.references.clone(),
+        queue: queue_summary,
+        error: None,
+        items: Vec::new(),
+        failure: None,
+        checkpoint: None,
+        started_at: now_ms,
+        completed_at: None,
+    };
+    let next_seq = state.current_seq(thread_id)? + 1;
+    if let Err(error) = state
+        .store
+        .with_writer_sync(|store| store.insert_turn(thread_id, &turn, next_seq, now_ms))
+    {
+        if initial_status == TurnStatus::Queued {
+            if let Some((_, updates)) = state.write_leases.remove_queued(thread_id, Some(turn_id)) {
+                state.publish_queue_updates(updates);
+            }
+        } else if input.permission_mode.requires_write_lease() {
+            state.release_write_lease_and_promote(thread_id, Some(turn_id));
+        }
+        return Err(error);
+    }
+    state.publish_metadata_update(
+        thread_id,
+        next_seq,
+        ThreadChange::TurnAdded { turn: turn.clone() },
+    );
+    state
+        .live_turns
+        .insert(thread_id, LiveTurnState::new(&turn));
+    Ok(initial_status)
+}
+
 impl AgentRuntime {
+    /// Captures any pre-turn checkpoint baseline and resolves session MCPs off-lock before dispatch.
+    async fn run_started_turn_dispatch(
+        &self,
+        dispatch: StartedTurnDispatch,
+    ) -> Result<(), RuntimeError> {
+        let StartedTurnDispatch {
+            thread_id,
+            turn_id,
+            record,
+            runtime_settings,
+            provider,
+            input,
+        } = dispatch;
+        let should_capture_before = input.permission_mode.requires_write_lease()
+            && provider.workspace_binding(&runtime_settings) == WorkspaceBinding::Local
+            && record.provider.server_url.is_none();
+        let checkpoint_hook = should_capture_before
+            .then(|| self.checkpoint_lifecycle_hook())
+            .flatten();
+        let mut pre_dispatch_guard = PreDispatchTurnGuard::new(
+            Arc::downgrade(&self.inner),
+            thread_id,
+            turn_id,
+            checkpoint_hook.clone(),
+        );
+
+        let captured_before = if let Some(hook) = checkpoint_hook.as_ref() {
+            let workspace_id = record.workspace_id;
+            let execution_root = record.execution_root().to_path_buf();
+            hook.capture_before(thread_id, turn_id, workspace_id, execution_root)
+                .await;
+            pre_dispatch_guard.mark_captured_before();
+            true
+        } else {
+            false
+        };
+        let (external_mcp_servers, external_mcp_fingerprint) =
+            self.prepare_session_mcp_servers(&record).await;
+        let mut state = self.inner.state.lock().await;
+        let still_starting = !state.shutting_down
+            && !state.deleting_threads.contains(&thread_id)
+            && state.live_turns.get(&thread_id).is_some_and(|live| {
+                live.turn_id() == turn_id && live.status() == TurnStatus::Starting
+            });
+        if !still_starting {
+            if state.write_leases.holds_lease(thread_id) {
+                state.release_write_lease_and_promote(thread_id, Some(turn_id));
+            }
+            pre_dispatch_guard.disarm();
+            drop(state);
+            if captured_before && let Some(hook) = checkpoint_hook {
+                hook.abort_before(thread_id, turn_id).await;
+            }
+            return Ok(());
+        }
+        pre_dispatch_guard.disarm();
+        state.dispatch_turn_to_provider(
+            thread_id,
+            turn_id,
+            record,
+            runtime_settings,
+            provider,
+            input,
+            external_mcp_servers,
+            external_mcp_fingerprint,
+        )?;
+        Ok(())
+    }
+
     /// Submits one idempotent user prompt turn using the thread's persisted execution settings.
     pub async fn send(
         &self,
@@ -109,32 +302,7 @@ impl AgentRuntime {
                 crate::error::RuntimeCoreError::TurnInProgress,
             ));
         }
-        if provider.workspace_binding(&runtime_settings) == WorkspaceBinding::Local
-            && record.worktree_path.is_some()
-            && !record.execution_root().is_dir()
-        {
-            return Err(RuntimeError::Core(
-                crate::error::RuntimeCoreError::WorktreeRootUnavailable,
-            ));
-        }
-        if !input.references.is_empty() {
-            match provider.workspace_binding(&runtime_settings) {
-                WorkspaceBinding::Local => {
-                    let results = validate_workspace_references_sync(
-                        record.execution_root(),
-                        &input.references,
-                    )?;
-                    if results.iter().any(|item| !item.valid) {
-                        return Err(RuntimeError::WorkspaceFile(
-                            crate::error::WorkspaceFileError::InvalidReference,
-                        ));
-                    }
-                }
-                WorkspaceBinding::Remote => {
-                    validate_remote_workspace_references(&input.references)?;
-                }
-            }
-        }
+        validate_turn_execution_inputs(provider.as_ref(), &runtime_settings, &record, &input)?;
 
         let effective_caps = state
             .connections
@@ -158,141 +326,32 @@ impl AgentRuntime {
             return Ok(());
         }
 
-        let now_ms = now_epoch_millis();
-        let lease_result = if input.permission_mode.requires_write_lease() {
-            let identity_key = lease_key_for_thread(&record);
-            Some(state.write_leases.acquire_or_enqueue(
-                identity_key,
-                thread_id,
-                turn_id,
-                input.clone(),
-            ))
-        } else {
-            None
-        };
-
-        let (initial_status, queue_summary) = match lease_result {
-            Some(LeaseAcquisition::Queued { position, blocker }) => (
-                TurnStatus::Queued,
-                Some(state.build_queue_summary(position, blocker)),
-            ),
-            _ => (TurnStatus::Starting, None),
-        };
-
-        let next_ordinal = state
-            .store
-            .with_reader_sync(|store| store.next_turn_ordinal(thread_id))?;
-        let turn = Turn {
-            id: turn_id,
-            kind: crate::session_ops::TurnKind::Standard,
-            ordinal: next_ordinal,
-            instance_id: Some(record.instance_id.clone()),
-            provider: Some(record.provider.provider.clone()),
-            model_id: input.model_id.clone(),
-            prompt: input.prompt.clone(),
-            response: String::new(),
-            status: initial_status,
-            permission_mode: input.permission_mode,
-            attachments: input.attachments.clone(),
-            references: input.references.clone(),
-            queue: queue_summary,
-            error: None,
-            items: Vec::new(),
-            failure: None,
-            checkpoint: None,
-            started_at: now_ms,
-            completed_at: None,
-        };
-        let next_seq = state.current_seq(thread_id)? + 1;
-        if let Err(error) = state
-            .store
-            .with_writer_sync(|store| store.insert_turn(thread_id, &turn, next_seq, now_ms))
-        {
-            // Roll back claimed attachment copies and any acquired/queued write lease if SQLite insert failed.
-            state.attachments.rollback_claimed(&claimed_batch);
-            if initial_status == TurnStatus::Queued {
-                if let Some((_, updates)) =
-                    state.write_leases.remove_queued(thread_id, Some(turn_id))
-                {
-                    state.publish_queue_updates(updates);
+        let initial_status =
+            match persist_turn_with_lease_rollback(&mut state, thread_id, turn_id, &record, &input)
+            {
+                Ok(status) => status,
+                Err(error) => {
+                    // Roll back claimed attachment copies if SQLite turn insert failed.
+                    state.attachments.rollback_claimed(&claimed_batch);
+                    return Err(error);
                 }
-            } else if input.permission_mode.requires_write_lease() {
-                state.release_write_lease_and_promote(thread_id, Some(turn_id));
-            }
-            return Err(error);
-        }
-        state.publish_metadata_update(
-            thread_id,
-            next_seq,
-            ThreadChange::TurnAdded { turn: turn.clone() },
-        );
+            };
         state.attachments.commit_claimed(&claimed_batch);
-        state
-            .live_turns
-            .insert(thread_id, LiveTurnState::new(&turn));
+        drop(state);
 
         if initial_status == TurnStatus::Queued {
             return Ok(());
         }
 
-        let should_capture_before = input.permission_mode.requires_write_lease()
-            && provider.workspace_binding(&runtime_settings) == WorkspaceBinding::Local
-            && record.provider.server_url.is_none();
-        let checkpoint_hook = should_capture_before
-            .then(|| self.checkpoint_lifecycle_hook())
-            .flatten();
-        let mut pre_dispatch_guard = PreDispatchTurnGuard::new(
-            Arc::downgrade(&self.inner),
-            thread_id,
-            turn_id,
-            checkpoint_hook.clone(),
-        );
-
-        let captured_before = if let Some(hook) = checkpoint_hook.as_ref() {
-            let workspace_id = record.workspace_id;
-            let execution_root = record.execution_root().to_path_buf();
-            // Release the runtime mutex while running the bounded 5-second baseline snapshot so
-            // concurrent read/interrupt operations remain responsive.
-            drop(state);
-            hook.capture_before(thread_id, turn_id, workspace_id, execution_root)
-                .await;
-            pre_dispatch_guard.mark_captured_before();
-            true
-        } else {
-            drop(state);
-            false
-        };
-        let (external_mcp_servers, external_mcp_fingerprint) =
-            self.prepare_session_mcp_servers(&record).await;
-        let mut state = self.inner.state.lock().await;
-        let still_starting = !state.shutting_down
-            && !state.deleting_threads.contains(&thread_id)
-            && state.live_turns.get(&thread_id).is_some_and(|live| {
-                live.turn_id() == turn_id && live.status() == TurnStatus::Starting
-            });
-        if !still_starting {
-            if state.write_leases.holds_lease(thread_id) {
-                state.release_write_lease_and_promote(thread_id, Some(turn_id));
-            }
-            pre_dispatch_guard.disarm();
-            drop(state);
-            if captured_before && let Some(hook) = checkpoint_hook {
-                hook.abort_before(thread_id, turn_id).await;
-            }
-            return Ok(());
-        }
-        pre_dispatch_guard.disarm();
-        state.dispatch_turn_to_provider(
+        self.run_started_turn_dispatch(StartedTurnDispatch {
             thread_id,
             turn_id,
             record,
             runtime_settings,
             provider,
             input,
-            external_mcp_servers,
-            external_mcp_fingerprint,
-        )?;
-        Ok(())
+        })
+        .await
     }
 
     /// Requests cancellation of an active or queued turn.

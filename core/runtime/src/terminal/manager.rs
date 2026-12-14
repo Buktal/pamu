@@ -71,6 +71,14 @@ impl TerminalExitSummaryProvider for WeakTerminalExitProvider {
     }
 }
 
+/// Trims `value` and maps empty strings to `None`.
+fn normalize_trimmed_option(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|trimmed| !trimmed.is_empty())
+        .map(str::to_string)
+}
+
 /// Host-independent manager coordinating all active and exited terminal sessions in memory.
 #[derive(Clone)]
 pub struct TerminalManager {
@@ -133,6 +141,36 @@ impl TerminalManager {
         }
     }
 
+    /// Spawns the PTY backing `session` on a blocking thread and removes the reservation on error.
+    async fn spawn_terminal_session_pty(
+        &self,
+        terminal_id: Uuid,
+        session: Arc<SessionHandle>,
+        canonical_cwd: PathBuf,
+        effective_shell: String,
+    ) -> Result<TerminalSessionInfo, RuntimeError> {
+        let spawn_result = match tokio::task::spawn_blocking(move || {
+            session.spawn_pty(&canonical_cwd, &effective_shell, false)
+        })
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(RuntimeError::Terminal(
+                crate::error::TerminalError::SpawnFailed("终端启动任务异常中止".into()),
+            )),
+        };
+
+        if let Err(error) = spawn_result {
+            self.inner
+                .sessions
+                .lock()
+                .expect("lock poisoned")
+                .remove(&terminal_id);
+            return Err(error);
+        }
+        spawn_result
+    }
+
     /// Validates `cwd` within the resolved `ExecutionRoot`, enforces concurrency caps
     /// (4/execution-root, 8/global active), resolves the target shell, and spawns a new PTY session.
     pub async fn create(
@@ -169,12 +207,7 @@ impl TerminalManager {
             .clone()
             .unwrap_or_else(|| resolve_terminal_shell(configured_shell.as_deref()).effective_shell);
 
-        let relative_cwd = input
-            .cwd
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        let relative_cwd = normalize_trimmed_option(input.cwd.as_deref());
         let relative_for_validate = relative_cwd.clone();
         let canonical_cwd = tokio::task::spawn_blocking(move || {
             validate_terminal_cwd(&execution_path, relative_for_validate.as_deref())
@@ -188,12 +221,7 @@ impl TerminalManager {
 
         let terminal_id = Uuid::new_v4();
         let workspace_id = input.workspace_id;
-        let requested_label = input
-            .label
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string);
+        let requested_label = normalize_trimmed_option(input.label.as_deref());
 
         // Reserve the execution-root tab and global active PTY slots atomically before spawning OS processes.
         let (session, evicted_exited) = {
@@ -229,31 +257,8 @@ impl TerminalManager {
             evicted.close().await;
         }
 
-        let session_for_spawn = Arc::clone(&session);
-        let cwd_for_spawn = canonical_cwd.clone();
-        let shell_for_spawn = effective_shell.clone();
-        let spawn_result = match tokio::task::spawn_blocking(move || {
-            session_for_spawn.spawn_pty(&cwd_for_spawn, &shell_for_spawn, false)
-        })
-        .await
-        {
-            Ok(result) => result,
-            Err(_) => Err(RuntimeError::Terminal(
-                crate::error::TerminalError::SpawnFailed("终端启动任务异常中止".into()),
-            )),
-        };
-
-        match spawn_result {
-            Ok(info) => Ok(info),
-            Err(error) => {
-                self.inner
-                    .sessions
-                    .lock()
-                    .expect("lock poisoned")
-                    .remove(&terminal_id);
-                Err(error)
-            }
-        }
+        self.spawn_terminal_session_pty(terminal_id, session, canonical_cwd, effective_shell)
+            .await
     }
 
     /// Lists all open terminal sessions across all execution roots (optionally filtered by `workspace_id`).

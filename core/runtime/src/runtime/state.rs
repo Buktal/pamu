@@ -485,6 +485,32 @@ impl State {
         }
     }
 
+    /// Returns `true` when an idle thread connection must be restarted before dispatching the next turn.
+    fn should_restart_connection(
+        conn: &Connection,
+        runtime_settings: &ProviderSettings,
+        workspace_trust: &WorkspaceSessionTrustPolicy,
+        input: &TurnInput,
+    ) -> bool {
+        let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
+            != runtime_settings.runtime.config_fingerprint;
+        let trust_changed = conn.applied_workspace_trust.workspace_extensions_trusted
+            != workspace_trust.workspace_extensions_trusted
+            || conn.applied_workspace_trust.disabled_workspace_mcp_names
+                != workspace_trust.disabled_workspace_mcp_names
+            || conn.applied_workspace_trust.external_mcp_fingerprint
+                != workspace_trust.external_mcp_fingerprint;
+        conn.turn.is_none()
+            && (conn.needs_restart
+                || fingerprint_changed
+                || trust_changed
+                || (!conn.supports_hot_switch_model
+                    && (conn.applied_model_id != input.model_id
+                        || conn.applied_reasoning_effort != input.reasoning_effort))
+                || (!conn.supports_hot_switch_permission
+                    && conn.applied_permission_mode != input.permission_mode))
+    }
+
     /// Sends a `Starting` turn to its thread's provider connection, spawning the connection if needed.
     /// Tears down and reconnects preserving `native_session` whenever an idle connection was marked
     /// dirty, its instance config fingerprint changed, or the adapter does not support hot-switching.
@@ -508,23 +534,7 @@ impl State {
         workspace_trust.external_mcp_fingerprint = external_mcp_fingerprint;
         let should_restart = !self.has_active_subagents(thread_id)
             && self.connections.get(&thread_id).is_some_and(|conn| {
-                let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
-                    != runtime_settings.runtime.config_fingerprint;
-                let trust_changed = conn.applied_workspace_trust.workspace_extensions_trusted
-                    != workspace_trust.workspace_extensions_trusted
-                    || conn.applied_workspace_trust.disabled_workspace_mcp_names
-                        != workspace_trust.disabled_workspace_mcp_names
-                    || conn.applied_workspace_trust.external_mcp_fingerprint
-                        != workspace_trust.external_mcp_fingerprint;
-                conn.turn.is_none()
-                    && (conn.needs_restart
-                        || fingerprint_changed
-                        || trust_changed
-                        || (!conn.supports_hot_switch_model
-                            && (conn.applied_model_id != input.model_id
-                                || conn.applied_reasoning_effort != input.reasoning_effort))
-                        || (!conn.supports_hot_switch_permission
-                            && conn.applied_permission_mode != input.permission_mode))
+                Self::should_restart_connection(conn, &runtime_settings, &workspace_trust, &input)
             });
         if should_restart && let Some(stale) = self.connections.remove(&thread_id) {
             tokio::spawn(teardown_provider_connection(

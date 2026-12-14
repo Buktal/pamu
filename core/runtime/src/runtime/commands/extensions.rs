@@ -12,11 +12,12 @@ use uuid::Uuid;
 use crate::{
     ExecutionRoot, ExtensionsError, RuntimeError,
     extensions::{
-        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest, McpConflictState,
-        McpProbeResult, McpServerSource, McpServerState, McpServerStatus, ProbeExternalMcpRequest,
-        RevokeWorkspaceExtensionTrustRequest, SetWorkspaceExtensionOverrideRequest,
-        WorkspaceExtensionKind, WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord,
-        WorkspaceExtensionTrustStatus, WorkspaceExtensionsSnapshot, compute_untrusted_digest,
+        DiscoveredWorkspaceMcp, GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest,
+        McpConflictState, McpProbeResult, McpServerSource, McpServerState, McpServerStatus,
+        ProbeExternalMcpRequest, ProviderNativeMcpEntry, RevokeWorkspaceExtensionTrustRequest,
+        SetWorkspaceExtensionOverrideRequest, SkillEntry, SkillScope, WorkspaceExtensionKind,
+        WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
+        WorkspaceExtensionsSnapshot, WorkspaceNativeConfigNotice, compute_untrusted_digest,
         discover_native_config_notices, discover_project_rules, discover_provider_native_mcps,
         discover_skills, discover_workspace_mcp_declarations, evaluate_declaration_trust_status,
         fingerprint_user_mcp_config, fingerprint_workspace_mcp,
@@ -32,43 +33,136 @@ use super::super::AgentRuntime;
 /// Maximum cached `(provider_instance_id, execution_root)` rule/skill discovery snapshots retained.
 pub(crate) const MAX_EXTENSIONS_DISCOVERY_CACHE_ENTRIES: usize = 32;
 
+/// Discovers workspace `.mcp.json` declarations, native config notices, and provider native MCPs off-thread.
+async fn discover_workspace_mcp_bundle(
+    exec_path: Option<std::path::PathBuf>,
+    active_driver: Option<&str>,
+    is_remote_opencode: bool,
+) -> Result<
+    (
+        DiscoveredWorkspaceMcp,
+        Vec<WorkspaceNativeConfigNotice>,
+        Vec<ProviderNativeMcpEntry>,
+    ),
+    RuntimeError,
+> {
+    let driver_owned = active_driver.map(str::to_string);
+    tokio::task::spawn_blocking(move || {
+        let home = resolve_user_home_dir();
+        let native_mcps = discover_provider_native_mcps(home.as_deref(), driver_owned.as_deref());
+        match exec_path {
+            Some(path) => {
+                let discovered = discover_workspace_mcp_declarations(&path);
+                let notices = discover_native_config_notices(
+                    &path,
+                    driver_owned.as_deref(),
+                    is_remote_opencode,
+                );
+                (discovered, notices, native_mcps)
+            }
+            None => (Default::default(), Vec::new(), native_mcps),
+        }
+    })
+    .await
+    .map_err(|_| {
+        RuntimeError::Extensions(ExtensionsError::InvalidConfig(
+            "Workspace MCP discovery task interrupted".into(),
+        ))
+    })
+}
+
+/// Projects user and workspace MCP server states, reconciles native conflicts, and computes untrusted counts.
+fn collect_snapshot_mcp_servers(
+    user_configs: Vec<ExternalMcpServerConfig>,
+    workspace_mcp: &DiscoveredWorkspaceMcp,
+    trusts: &[WorkspaceExtensionTrustRecord],
+    overrides: &[WorkspaceExtensionOverride],
+    native_mcps: &[ProviderNativeMcpEntry],
+    active_driver: Option<&str>,
+) -> (Vec<McpServerState>, usize, String) {
+    let mut pamu_fingerprints: HashMap<String, String> = HashMap::new();
+    let user_server_names: BTreeSet<String> = user_configs
+        .iter()
+        .map(|cfg| cfg.name.to_ascii_lowercase())
+        .collect();
+    let mut mcp_servers: Vec<McpServerState> = user_configs
+        .into_iter()
+        .map(|cfg| {
+            pamu_fingerprints.insert(cfg.id.clone(), fingerprint_user_mcp_config(&cfg));
+            project_user_mcp_state(&cfg, overrides)
+        })
+        .collect();
+    for decl in &workspace_mcp.declarations {
+        pamu_fingerprints.insert(
+            format!("workspace:{}", decl.name),
+            fingerprint_workspace_mcp(decl),
+        );
+    }
+    let workspace_states = project_workspace_mcp_states(
+        &workspace_mcp.declarations,
+        trusts,
+        overrides,
+        &user_server_names,
+    );
+    let untrusted_count = workspace_states
+        .iter()
+        .filter(|state| state.trust_status != Some(WorkspaceExtensionTrustStatus::Trusted))
+        .count();
+    let untrusted_digest = compute_untrusted_digest(&workspace_states);
+    mcp_servers.extend(workspace_states);
+    reconcile_conflict_states(
+        &mut mcp_servers,
+        &pamu_fingerprints,
+        native_mcps,
+        active_driver,
+    );
+    (mcp_servers, untrusted_count, untrusted_digest)
+}
+
+/// Marks workspace skills disabled by persisted workspace extension overrides.
+fn apply_disabled_workspace_skills(
+    skills: &mut [SkillEntry],
+    overrides: &[WorkspaceExtensionOverride],
+) {
+    let disabled_workspace_skills: BTreeSet<String> = overrides
+        .iter()
+        .filter(|ov| ov.extension_kind == WorkspaceExtensionKind::Skill && !ov.enabled)
+        .map(|ov| ov.item_key.to_ascii_lowercase())
+        .collect();
+    if disabled_workspace_skills.is_empty() {
+        return;
+    }
+    for skill in skills {
+        if skill.scope == SkillScope::Workspace
+            && disabled_workspace_skills.contains(&skill.name.to_ascii_lowercase())
+        {
+            skill.disabled_in_workspace = true;
+        }
+    }
+}
+
 impl AgentRuntime {
-    /// Returns a passive, secret-free snapshot of workspace rules, skills, external MCP servers,
-    /// and diagnostics. Never spawns untrusted or disabled MCP servers on passive reads and NEVER
-    /// injects project rules into turn prompts.
-    pub async fn get_workspace_extensions(
+    /// Resolves optional workspace root metadata and persisted trust/override policies.
+    async fn resolve_extensions_context(
         &self,
-        request: GetWorkspaceExtensionsRequest,
-    ) -> Result<WorkspaceExtensionsSnapshot, RuntimeError> {
-        let resolved_root = match request.workspace_id {
+        workspace_id: Option<Uuid>,
+        worktree_path: Option<String>,
+    ) -> Result<
+        (
+            Option<crate::workspace::ResolvedExecutionRoot>,
+            Vec<WorkspaceExtensionTrustRecord>,
+            Vec<WorkspaceExtensionOverride>,
+        ),
+        RuntimeError,
+    > {
+        let resolved_root = match workspace_id {
             Some(workspace_id) => Some(
                 self.workspace_roots()
-                    .resolve_execution_root(ExecutionRoot::new(
-                        workspace_id,
-                        request.worktree_path.clone(),
-                    ))
+                    .resolve_execution_root(ExecutionRoot::new(workspace_id, worktree_path))
                     .await?,
             ),
             None => None,
         };
-
-        let (active_driver, is_remote_opencode) = match request.provider_instance_id.as_deref() {
-            Some(instance_id) => match self.inner.instance_resolver.resolve_instance(instance_id) {
-                Ok(resolved) => {
-                    let is_remote_oc = resolved.sanitized_settings.provider == "opencode"
-                        && resolved
-                            .sanitized_settings
-                            .server_url
-                            .as_deref()
-                            .is_some_and(|u| !u.trim().is_empty());
-                    (Some(resolved.sanitized_settings.provider), is_remote_oc)
-                }
-                Err(_) => (Some(instance_id.to_string()), false),
-            },
-            None => (None, false),
-        };
-
-        let user_configs = self.external_mcp_resolver().list_configs();
         let (trusts, overrides) = match &resolved_root {
             Some(root) => {
                 let workspace_id = root.workspace_id;
@@ -84,6 +178,44 @@ impl AgentRuntime {
             }
             None => (Vec::new(), Vec::new()),
         };
+        Ok((resolved_root, trusts, overrides))
+    }
+
+    /// Resolves the provider driver identifier and whether `provider_instance_id` targets remote OpenCode.
+    fn resolve_extension_driver(
+        &self,
+        provider_instance_id: Option<&str>,
+    ) -> (Option<String>, bool) {
+        match provider_instance_id {
+            Some(instance_id) => match self.inner.instance_resolver.resolve_instance(instance_id) {
+                Ok(resolved) => {
+                    let is_remote_oc = resolved.sanitized_settings.provider == "opencode"
+                        && resolved
+                            .sanitized_settings
+                            .server_url
+                            .as_deref()
+                            .is_some_and(|u| !u.trim().is_empty());
+                    (Some(resolved.sanitized_settings.provider), is_remote_oc)
+                }
+                Err(_) => (Some(instance_id.to_string()), false),
+            },
+            None => (None, false),
+        }
+    }
+
+    /// Returns a passive, secret-free snapshot of workspace rules, skills, external MCP servers,
+    /// and diagnostics. Never spawns untrusted or disabled MCP servers on passive reads and NEVER
+    /// injects project rules into turn prompts.
+    pub async fn get_workspace_extensions(
+        &self,
+        request: GetWorkspaceExtensionsRequest,
+    ) -> Result<WorkspaceExtensionsSnapshot, RuntimeError> {
+        let (resolved_root, trusts, overrides) = self
+            .resolve_extensions_context(request.workspace_id, request.worktree_path)
+            .await?;
+        let (active_driver, is_remote_opencode) =
+            self.resolve_extension_driver(request.provider_instance_id.as_deref());
+        let user_configs = self.external_mcp_resolver().list_configs();
 
         let cache_key = (
             request.provider_instance_id.clone().unwrap_or_default(),
@@ -101,77 +233,25 @@ impl AgentRuntime {
                 request.force_refresh,
             )
             .await?;
-
-        let (workspace_mcp, native_config_notices, native_mcps) = {
-            let exec_path = resolved_root.as_ref().map(|r| r.execution_path.clone());
-            let driver_owned = active_driver.clone();
-            tokio::task::spawn_blocking(move || {
-                let home = resolve_user_home_dir();
-                let native_mcps =
-                    discover_provider_native_mcps(home.as_deref(), driver_owned.as_deref());
-                match exec_path {
-                    Some(path) => {
-                        let discovered = discover_workspace_mcp_declarations(&path);
-                        let notices = discover_native_config_notices(
-                            &path,
-                            driver_owned.as_deref(),
-                            is_remote_opencode,
-                        );
-                        (discovered, notices, native_mcps)
-                    }
-                    None => (Default::default(), Vec::new(), native_mcps),
-                }
-            })
-            .await
-            .map_err(|_| {
-                RuntimeError::Extensions(ExtensionsError::InvalidConfig(
-                    "Workspace MCP discovery task interrupted".into(),
-                ))
-            })?
-        };
+        let (workspace_mcp, native_config_notices, native_mcps) = discover_workspace_mcp_bundle(
+            resolved_root.as_ref().map(|r| r.execution_path.clone()),
+            active_driver.as_deref(),
+            is_remote_opencode,
+        )
+        .await?;
 
         let mut diagnostics = rules_res.diagnostics;
         diagnostics.extend(skills_res.diagnostics);
-        diagnostics.extend(workspace_mcp.diagnostics);
+        diagnostics.extend(workspace_mcp.diagnostics.iter().cloned());
 
-        let mut pamu_fingerprints: HashMap<String, String> = HashMap::new();
-        let user_server_names: BTreeSet<String> = user_configs
-            .iter()
-            .map(|cfg| cfg.name.to_ascii_lowercase())
-            .collect();
-        let mut mcp_servers: Vec<McpServerState> = user_configs
-            .into_iter()
-            .map(|cfg| {
-                pamu_fingerprints.insert(cfg.id.clone(), fingerprint_user_mcp_config(&cfg));
-                project_user_mcp_state(&cfg, &overrides)
-            })
-            .collect();
-        for decl in &workspace_mcp.declarations {
-            pamu_fingerprints.insert(
-                format!("workspace:{}", decl.name),
-                fingerprint_workspace_mcp(decl),
-            );
-        }
-        let workspace_states = project_workspace_mcp_states(
-            &workspace_mcp.declarations,
+        let (mut mcp_servers, untrusted_count, untrusted_digest) = collect_snapshot_mcp_servers(
+            user_configs,
+            &workspace_mcp,
             &trusts,
             &overrides,
-            &user_server_names,
-        );
-        let untrusted_count = workspace_states
-            .iter()
-            .filter(|state| state.trust_status != Some(WorkspaceExtensionTrustStatus::Trusted))
-            .count();
-        let untrusted_digest = compute_untrusted_digest(&workspace_states);
-        mcp_servers.extend(workspace_states);
-        reconcile_conflict_states(
-            &mut mcp_servers,
-            &pamu_fingerprints,
             &native_mcps,
             active_driver.as_deref(),
         );
-
-        let workspace_id = resolved_root.as_ref().map(|r| r.workspace_id);
         let root_key = resolved_root
             .as_ref()
             .map(|r| r.execution_root_key.clone())
@@ -185,25 +265,11 @@ impl AgentRuntime {
             .iter()
             .filter(|state| state.status == McpServerStatus::Failed)
             .count();
-
-        let disabled_workspace_skills: BTreeSet<String> = overrides
-            .iter()
-            .filter(|ov| ov.extension_kind == WorkspaceExtensionKind::Skill && !ov.enabled)
-            .map(|ov| ov.item_key.to_ascii_lowercase())
-            .collect();
         let mut skills = skills_res.skills;
-        if !disabled_workspace_skills.is_empty() {
-            for skill in &mut skills {
-                if skill.scope == crate::extensions::SkillScope::Workspace
-                    && disabled_workspace_skills.contains(&skill.name.to_ascii_lowercase())
-                {
-                    skill.disabled_in_workspace = true;
-                }
-            }
-        }
+        apply_disabled_workspace_skills(&mut skills, &overrides);
 
         Ok(WorkspaceExtensionsSnapshot {
-            workspace_id,
+            workspace_id: resolved_root.as_ref().map(|r| r.workspace_id),
             execution_root: resolved_root
                 .as_ref()
                 .map(|r| r.execution_path.to_string_lossy().into_owned()),
@@ -338,31 +404,9 @@ impl AgentRuntime {
                 "External MCP server ID must be non-empty".into(),
             )));
         }
-        let resolved_root = match request.workspace_id {
-            Some(workspace_id) => Some(
-                self.workspace_roots()
-                    .resolve_execution_root(ExecutionRoot::new(
-                        workspace_id,
-                        request.worktree_path.clone(),
-                    ))
-                    .await?,
-            ),
-            None => None,
-        };
-        let (trusts, overrides) = match &resolved_root {
-            Some(root) => {
-                let workspace_id = root.workspace_id;
-                self.inner
-                    .store
-                    .read(move |store| {
-                        let trusts = store.list_workspace_extension_trusts(workspace_id)?;
-                        let overrides = store.list_workspace_extension_overrides(workspace_id)?;
-                        Ok((trusts, overrides))
-                    })
-                    .await?
-            }
-            None => (Vec::new(), Vec::new()),
-        };
+        let (resolved_root, trusts, overrides) = self
+            .resolve_extensions_context(request.workspace_id, request.worktree_path)
+            .await?;
 
         let workspace_id = resolved_root.as_ref().map(|r| r.workspace_id);
         let root_key = resolved_root

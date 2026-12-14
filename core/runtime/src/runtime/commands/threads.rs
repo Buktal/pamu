@@ -1,7 +1,9 @@
 //! Thread creation, listing, full-text search, sequenced snapshots, history pagination,
 //! on-demand turn item detail retrieval, thread export, and live event subscriptions.
 
-use pamu_provider_api::WorkspaceBinding;
+use std::path::PathBuf;
+
+use pamu_provider_api::{ProviderAdapter, ProviderSettings, WorkspaceBinding};
 use tokio::sync::broadcast;
 use uuid::Uuid;
 
@@ -19,9 +21,10 @@ use crate::{
     support::now_epoch_millis,
     turn::live::LiveTurnState,
     workspace::{
-        GitHeadState, canonicalize_local_workspace, is_managed_worktree_layout,
+        CanonicalWorkspace, GitHeadState, canonicalize_local_workspace, is_managed_worktree_layout,
         read_git_head_state, verify_linked_git_worktree,
     },
+    worktrees::RemovalOperationGuard,
 };
 
 use super::super::{
@@ -29,24 +32,98 @@ use super::super::{
     resolver::ResolvedThreadInstance,
 };
 
+/// Trims `value` and maps empty strings to `None`.
+fn normalize_optional_non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|trimmed| !trimmed.is_empty())
+        .map(str::to_string)
+}
+
+/// Validated execution-root bindings and worktree removal guard for `create_thread`.
+struct CreateThreadRootResolution {
+    canonical_workspace: Option<CanonicalWorkspace>,
+    workspace: PathBuf,
+    worktree_path: Option<PathBuf>,
+    worktree_branch: Option<String>,
+    removal_guard: Option<RemovalOperationGuard>,
+}
+
 impl AgentRuntime {
+    /// Resolves local or remote workspace bindings and managed worktree guards for `create_thread`.
+    fn resolve_create_thread_execution_root(
+        &self,
+        adapter: &dyn ProviderAdapter,
+        provider: &ProviderSettings,
+        input: &CreateThread,
+    ) -> Result<CreateThreadRootResolution, RuntimeError> {
+        match adapter.workspace_binding(provider) {
+            WorkspaceBinding::Remote => {
+                if input.worktree_path.is_some() {
+                    return Err(RuntimeError::Core(
+                        crate::error::RuntimeCoreError::InvalidExecutionRoot,
+                    ));
+                }
+                if input.workspace.as_os_str().is_empty() {
+                    return Err(RuntimeError::Core(
+                        crate::error::RuntimeCoreError::WorkspaceNotFound,
+                    ));
+                }
+                Ok(CreateThreadRootResolution {
+                    canonical_workspace: None,
+                    workspace: input.workspace.clone(),
+                    worktree_path: None,
+                    worktree_branch: None,
+                    removal_guard: None,
+                })
+            }
+            WorkspaceBinding::Local => {
+                let canonical = canonicalize_local_workspace(&input.workspace)?;
+                let Some(raw_worktree) = input.worktree_path.as_deref() else {
+                    let path = canonical.path.clone();
+                    return Ok(CreateThreadRootResolution {
+                        canonical_workspace: Some(canonical),
+                        workspace: path,
+                        worktree_path: None,
+                        worktree_branch: None,
+                        removal_guard: None,
+                    });
+                };
+                let managed_roots = self.managed_worktree_roots();
+                let verified = verify_linked_git_worktree(&canonical.path, raw_worktree).ok_or(
+                    RuntimeError::Core(crate::error::RuntimeCoreError::InvalidExecutionRoot),
+                )?;
+                if !is_managed_worktree_layout(&verified.worktree_toplevel, &managed_roots) {
+                    return Err(RuntimeError::Core(
+                        crate::error::RuntimeCoreError::InvalidExecutionRoot,
+                    ));
+                }
+                let removal_guard = self
+                    .worktree_removal_gate()
+                    .enter_operation(&verified.worktree_toplevel)?;
+                let worktree_branch =
+                    normalize_optional_non_empty(input.worktree_branch.as_deref()).or_else(|| {
+                        match read_git_head_state(&verified.git_dir) {
+                            GitHeadState::Branch(branch) => Some(branch),
+                            GitHeadState::Detached { short_oid } => Some(short_oid),
+                            GitHeadState::Unknown => None,
+                        }
+                    });
+                Ok(CreateThreadRootResolution {
+                    canonical_workspace: Some(canonical),
+                    workspace: verified.execution_path,
+                    worktree_path: Some(verified.worktree_toplevel),
+                    worktree_branch,
+                    removal_guard: Some(removal_guard),
+                })
+            }
+        }
+    }
+
     /// Creates and persists a new thread bound to a workspace and provider instance.
     pub async fn create_thread(&self, input: CreateThread) -> Result<Thread, RuntimeError> {
-        let requested_instance_id = input
-            .instance_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string)
-            .or_else(|| {
-                input
-                    .provider
-                    .instance_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_string)
-            });
+        let requested_instance_id = normalize_optional_non_empty(input.instance_id.as_deref())
+            .or_else(|| normalize_optional_non_empty(input.provider.instance_id.as_deref()));
 
         let ResolvedThreadInstance {
             sanitized_settings: raw_provider,
@@ -56,69 +133,20 @@ impl AgentRuntime {
         } = self
             .inner
             .instance_resolver
-            .resolve_for_create_thread(input.provider, requested_instance_id)?;
+            .resolve_for_create_thread(input.provider.clone(), requested_instance_id)?;
 
         // Connection rules belong to each adapter: settings normalization failures surface as an invalid server URL, and the workspace follows local or remote semantics.
         let adapter = self.provider(&raw_provider.provider)?;
         let mut provider = adapter
             .normalize_settings(raw_provider)
             .map_err(|_| RuntimeError::Core(crate::error::RuntimeCoreError::InvalidServerUrl))?;
-        let (canonical_workspace, workspace, worktree_path, worktree_branch, _removal_guard) =
-            match adapter.workspace_binding(&provider) {
-                WorkspaceBinding::Remote => {
-                    if input.worktree_path.is_some() {
-                        return Err(RuntimeError::Core(
-                            crate::error::RuntimeCoreError::InvalidExecutionRoot,
-                        ));
-                    }
-                    if input.workspace.as_os_str().is_empty() {
-                        return Err(RuntimeError::Core(
-                            crate::error::RuntimeCoreError::WorkspaceNotFound,
-                        ));
-                    }
-                    (None, input.workspace, None, None, None)
-                }
-                WorkspaceBinding::Local => {
-                    let canonical = canonicalize_local_workspace(&input.workspace)?;
-                    if let Some(raw_worktree) = input.worktree_path {
-                        let managed_roots = self.managed_worktree_roots();
-                        let verified = verify_linked_git_worktree(&canonical.path, &raw_worktree)
-                            .ok_or(RuntimeError::Core(
-                            crate::error::RuntimeCoreError::InvalidExecutionRoot,
-                        ))?;
-                        if !is_managed_worktree_layout(&verified.worktree_toplevel, &managed_roots)
-                        {
-                            return Err(RuntimeError::Core(
-                                crate::error::RuntimeCoreError::InvalidExecutionRoot,
-                            ));
-                        }
-                        let removal_guard = self
-                            .worktree_removal_gate()
-                            .enter_operation(&verified.worktree_toplevel)?;
-                        let resolved_branch = input
-                            .worktree_branch
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|v| !v.is_empty())
-                            .map(str::to_string)
-                            .or_else(|| match read_git_head_state(&verified.git_dir) {
-                                GitHeadState::Branch(branch) => Some(branch),
-                                GitHeadState::Detached { short_oid } => Some(short_oid),
-                                GitHeadState::Unknown => None,
-                            });
-                        (
-                            Some(canonical),
-                            verified.execution_path,
-                            Some(verified.worktree_toplevel),
-                            resolved_branch,
-                            Some(removal_guard),
-                        )
-                    } else {
-                        let path = canonical.path.clone();
-                        (Some(canonical), path, None, None, None)
-                    }
-                }
-            };
+        let CreateThreadRootResolution {
+            canonical_workspace,
+            workspace,
+            worktree_path,
+            worktree_branch,
+            removal_guard: _removal_guard,
+        } = self.resolve_create_thread_execution_root(adapter.as_ref(), &provider, &input)?;
         if let Some(path) = provider.executable_path.as_mut() {
             if path.as_os_str().is_empty() {
                 provider.executable_path = None;
@@ -152,18 +180,8 @@ impl AgentRuntime {
             context_usage: None,
             context_usage_pending: false,
             permission_mode: input.permission_mode.unwrap_or_default(),
-            model_id: input
-                .model_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string),
-            reasoning_effort: input
-                .reasoning_effort
-                .as_deref()
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string),
+            model_id: normalize_optional_non_empty(input.model_id.as_deref()),
+            reasoning_effort: normalize_optional_non_empty(input.reasoning_effort.as_deref()),
             pinned_at: None,
             archived_at: None,
             created_at: now_ms,
