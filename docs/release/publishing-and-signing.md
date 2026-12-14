@@ -86,7 +86,7 @@ Ubuntu `.deb` 用于包管理器首装，`.AppImage` 用于应用内自动更新
 
 - `https://github.com/Buktal/pamu/releases/latest/download/latest.json` 可匿名返回有效 JSON
 - `https://github.com/Buktal/pamu/releases/latest` 可匿名打开并下载安装包
-- [安装与排障指南](https://github.com/Buktal/pamu/blob/main/docs/user/install.md)、Bug 报告模板与 Discussions `Ideas` 分类均对外可访问
+- [安装与排障指南](https://github.com/Buktal/pamu/blob/main/docs/user/guide.md)、Bug 报告模板与 Discussions `Ideas` 分类均对外可访问
 
 ### 4.3 发布执行步骤
 

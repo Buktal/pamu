@@ -304,7 +304,7 @@ describe("build-release-notes.mjs", () => {
       "https://github.com/Buktal/pamu/compare/v0.1.0...v0.1.1",
     );
     expect(foldedSection).toContain(
-      "[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/install.md) · [Report a Bug](https://github.com/Buktal/pamu/issues/new?template=bug_report.yml)",
+      "[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/guide.md) · [Report a Bug](https://github.com/Buktal/pamu/issues/new?template=bug_report.yml)",
     );
   });
 
@@ -375,7 +375,7 @@ describe("build-release-notes.mjs", () => {
     expect(emptySummary).toContain("Pamu v0.1.0");
     expect(empty).toContain("<details>\n<summary>Full changelog</summary>");
     expect(empty).toContain(
-      "[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/install.md)",
+      "[Install & Troubleshooting Guide](https://github.com/Buktal/pamu/blob/main/docs/user/guide.md)",
     );
   });
 

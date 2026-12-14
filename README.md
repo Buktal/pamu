@@ -26,11 +26,11 @@ It includes native integrations for **Claude Code**, **Codex**, **Google Antigra
 ## Capabilities
 
 - **Local CLI and subscription reuse.** Pamu does not resell tokens or proxy prompts through third-party servers. It runs locally authenticated agent CLIs directly.
-- **Five native integrations and generic ACP.** Auto-detect local CLIs, install or upgrade supported CLIs via their native channels in **Agent Marketplace**, and manage multiple isolated Provider instances (separate accounts, endpoints, and secret stores).
-- **Local-first data ownership.** Workspaces, threads, turns, and settings remain on the local machine (`agent.sqlite3`, versioned `settings.json`, restricted `secrets/`). No cloud account or telemetry backend is required.
-- **Built-in files, Git, and terminal.** Browse and edit workspace files within a unified path boundary, inspect diffs, manage branches, stage and commit locally, create or track pull requests, and run workspace-scoped integrated PTY terminals.
-- **Safe exit and recovery.** Confirm in-flight turns, pending interactions, unsaved buffers, and active host tasks before quitting or updating; cleanly reclaim managed subprocess trees; and reconcile interrupted turns on restart.
-- **Offline redacted diagnostics.** Preview and export a bounded (≤ 10 MiB) redacted **Diagnostic Bundle** (`.zip`) under a strict whitelist that excludes credentials, thread databases, and workspace source code.
+- **Five native integrations and generic ACP.** Auto-detect local CLIs, follow official-channel install and upgrade command guidance in **Agent Marketplace**, and manage multiple isolated Provider instances (separate accounts, endpoints, and secret stores).
+- **Local-first data ownership.** Workspaces, threads, turns, and settings remain on the local machine (`agent.sqlite3`, versioned `settings.json`, OS Keyring + encrypted `secrets.enc`). No cloud account or telemetry backend is required.
+- **Built-in files, Git, and terminal.** Browse, search, and read-only preview workspace files within a unified path boundary (with one-click open in your external editor), inspect diffs, manage branches, stage and commit locally, create or track pull requests, and run workspace-scoped integrated PTY terminals.
+- **Safe exit and recovery.** Confirm in-flight turns, pending interactions, and active host tasks before quitting or updating; cleanly reclaim managed subprocess trees; and reconcile interrupted turns on restart.
+- **Offline redacted diagnostics.** Export a bounded (≤ 10 MiB) redacted **Diagnostic Bundle** (`.zip`) directly offline under a strict whitelist that excludes credentials, thread databases, and workspace source code.
 - **Verified auto-updates.** Check, download, verify (Ed25519), and apply updates inside the app from GitHub Releases.
 
 ## Install
@@ -47,12 +47,12 @@ Download the latest Early Preview installer for your platform from [GitHub Relea
 
 At least one installed and authenticated agent CLI is required (available via first-run onboarding or **Agent Marketplace**):
 
-- **Claude Code**: Install Claude Code (requires local Node.js 24+ for the bundled SDK bridge) and sign in with `claude auth login`.
+- **Claude Code**: Install Claude Code (requires local Node.js 18.14+ for the bundled SDK bridge) and sign in with `claude auth login`.
 - **Codex**: Install Codex CLI and run `codex login`.
 - **Google Antigravity**: Use the `agy` CLI and complete isolated in-app authentication in **Agent Marketplace**.
 - **OpenCode 2.x**: Use a local OpenCode 2.x CLI or connect to a remote OpenCode 2.x server URL.
 - **Pi**: Install Pi and configure provider credentials before starting a thread.
-- **Generic ACP**: Add a local ACP-compatible command or install from the official ACP Registry in **Agent Marketplace**, with capabilities negotiated during the session handshake.
+- **Generic ACP**: Add a local ACP-compatible command or add from the official ACP Registry in **Agent Marketplace**, with capabilities negotiated during the session handshake.
 
 See the Install, Provider Setup & Troubleshooting Guide via [Documentation](#documentation) for `SHA256SUMS` verification, Windows SmartScreen / macOS Gatekeeper first-launch instructions, and update procedures.
 
@@ -63,7 +63,7 @@ See the Install, Provider Setup & Troubleshooting Guide via [Documentation](#doc
 
 ## Development
 
-Requires **Rust** (stable), **Bun**, and **Node.js 24+** (for the Claude SDK bridge).
+Requires **Rust** (stable), **Bun**, and **Node.js 18.14+** (for the Claude SDK bridge).
 
 ```sh
 # Install dependencies and start the desktop app in dev mode

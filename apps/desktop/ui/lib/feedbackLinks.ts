@@ -7,7 +7,7 @@ import type { DesktopUpdatePackagingKind, HostPlatform } from "@pamu/contracts";
 
 /** Canonical Early Preview installation and troubleshooting guide URL. */
 export const PAMU_INSTALL_GUIDE_URL =
-  "https://github.com/Buktal/pamu/blob/main/docs/user/install.md";
+  "https://github.com/Buktal/pamu/blob/main/docs/user/guide.md";
 
 /** Canonical privacy, local data ownership, and execution safety disclosure URL. */
 export const PAMU_PRIVACY_DOC_URL =

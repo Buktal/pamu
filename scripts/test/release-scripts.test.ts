@@ -1126,18 +1126,18 @@ describe("workflows, packaging config, and release docs invariants", () => {
     expect(content).toContain("PAMU_ENABLE_MAC_SIGN");
   });
 
-  test("release operations doc is indexed in docs/README.md with no broken relative links", () => {
+  test("release doc is indexed in docs/README.md with no broken relative links", () => {
     const readmePath = join(REPO_ROOT, "docs", "README.md");
     const docPath = join(
       REPO_ROOT,
       "docs",
-      "operations",
-      "release-and-signing.md",
+      "release",
+      "publishing-and-signing.md",
     );
     expect(existsSync(docPath)).toBe(true);
 
     const readme = readFileSync(readmePath, "utf8");
-    expect(readme).toContain("(operations/release-and-signing.md)");
+    expect(readme).toContain("(release/publishing-and-signing.md)");
 
     const doc = readFileSync(docPath, "utf8");
     const linkPattern = /\[[^\]]+\]\(([^)]+)\)/g;

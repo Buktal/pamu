@@ -138,8 +138,8 @@ describe("Early Preview documentation alignment", () => {
     }
   });
 
-  test("docs/user/install.md exists and covers installers, checksums, OS bypass, Providers, updater, and bug reporting", () => {
-    const installGuidePath = join(REPO_ROOT, "docs", "user", "install.md");
+  test("docs/user/guide.md exists and covers installers, checksums, OS bypass, Providers, updater, and bug reporting", () => {
+    const installGuidePath = join(REPO_ROOT, "docs", "user", "guide.md");
     expect(existsSync(installGuidePath)).toBe(true);
 
     const content = readFileSync(installGuidePath, "utf8");
@@ -152,7 +152,7 @@ describe("Early Preview documentation alignment", () => {
     expect(content).toContain("Gatekeeper");
     expect(content).toContain("xattr -dr com.apple.quarantine");
     expect(content).toContain("Ed25519");
-    expect(content).toContain("Node.js 24+");
+    expect(content).toContain("Node.js 18.14+");
     expect(content).toContain(".deb");
     expect(content).toContain(".AppImage");
     expect(content).toContain("Pamu 错误编号");
@@ -184,12 +184,12 @@ describe("Early Preview documentation alignment", () => {
     }
   });
 
-  test("docs/operations/release-and-signing.md documents 0.x non-prerelease SemVer, <details> release notes, and public latest.json check", () => {
+  test("docs/release/publishing-and-signing.md documents 0.x non-prerelease SemVer, <details> release notes, and public latest.json check", () => {
     const runbookPath = join(
       REPO_ROOT,
       "docs",
-      "operations",
-      "release-and-signing.md",
+      "release",
+      "publishing-and-signing.md",
     );
     const content = readFileSync(runbookPath, "utf8");
 
@@ -202,24 +202,24 @@ describe("Early Preview documentation alignment", () => {
     expect(content).toMatch(/非\s*Prerelease|non-prerelease/i);
     expect(content).toMatch(/公开|Public/);
 
-    const opsDir = join(REPO_ROOT, "docs", "operations");
+    const releaseDir = join(REPO_ROOT, "docs", "release");
     for (const target of extractRelativeMarkdownLinks(content)) {
-      const resolved = resolve(opsDir, target);
+      const resolved = resolve(releaseDir, target);
       expect(existsSync(resolved)).toBe(true);
     }
   });
 
-  test("docs/README.md links docs/user/install.md, preserves tree index order, resolves all links, and ROADMAP keeps Step 17 open", () => {
+  test("docs/README.md links docs/user/guide.md, preserves tree index order, resolves all links, and ROADMAP keeps Step 17 open", () => {
     const docsRoot = join(REPO_ROOT, "docs");
     const docsIndex = readFileSync(join(docsRoot, "README.md"), "utf8");
 
-    expect(docsIndex).toContain("user/install.md");
+    expect(docsIndex).toContain("user/guide.md");
     const archPos = docsIndex.indexOf("## 架构");
     const collabPos = docsIndex.indexOf("## 协作");
-    const opsPos = docsIndex.indexOf("## 运维");
+    const releasePos = docsIndex.indexOf("## 发布");
     expect(archPos).toBeGreaterThan(-1);
     expect(collabPos).toBeGreaterThan(archPos);
-    expect(opsPos).toBeGreaterThan(collabPos);
+    expect(releasePos).toBeGreaterThan(collabPos);
 
     for (const target of extractRelativeMarkdownLinks(docsIndex)) {
       const resolved = resolve(docsRoot, target);

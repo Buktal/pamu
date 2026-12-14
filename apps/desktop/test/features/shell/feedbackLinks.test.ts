@@ -18,7 +18,7 @@ import { classifyExternalUrl } from "@/lib/externalUrl";
 describe("canonical feedback URLs", () => {
   test("exports exact repository URLs and all pass classifyExternalUrl", () => {
     expect(PAMU_INSTALL_GUIDE_URL).toBe(
-      "https://github.com/Buktal/pamu/blob/main/docs/user/install.md",
+      "https://github.com/Buktal/pamu/blob/main/docs/user/guide.md",
     );
     expect(PAMU_BUG_REPORT_BASE_URL).toBe(
       "https://github.com/Buktal/pamu/issues/new",

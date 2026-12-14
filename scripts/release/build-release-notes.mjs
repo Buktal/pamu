@@ -269,7 +269,7 @@ export function buildReleaseNotes({
     "",
     "</details>",
   ].join("\n");
-  const footerLinks = `[Install & Troubleshooting Guide](${normalizedRepoUrl}/blob/main/docs/user/install.md) · [Report a Bug](${normalizedRepoUrl}/issues/new?template=bug_report.yml)`;
+  const footerLinks = `[Install & Troubleshooting Guide](${normalizedRepoUrl}/blob/main/docs/user/guide.md) · [Report a Bug](${normalizedRepoUrl}/issues/new?template=bug_report.yml)`;
 
   return `${[header, highlights, foldedBlock, footerLinks].join("\n\n")}\n`;
 }
