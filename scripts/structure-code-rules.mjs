@@ -77,7 +77,6 @@ function extractDeclaredName(sf, node) {
   return null;
 }
 
-// Verifies that multi-file UI barrel files (`index.ts`/`index.tsx`) remain thin assembly and export facades.
 // Unwraps type assertions and parentheses around a variable initializer to inspect the inner expression.
 function unwrapFunctionInitializer(node) {
   let current = node;
@@ -93,6 +92,7 @@ function unwrapFunctionInitializer(node) {
   return current;
 }
 
+// Verifies that multi-file UI barrel files (`index.ts`/`index.tsx`) remain thin assembly and export facades.
 function checkUiIndexAssembly(relPosixFile, sf, violations) {
   for (const stmt of sf.statements) {
     if (

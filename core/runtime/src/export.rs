@@ -178,11 +178,20 @@ pub(crate) fn sanitize_export_file_name(
         }
     }
     let cleaned = stem.trim_matches(['-', '.', ' ']);
-    if cleaned.is_empty() {
+    let re_sanitized = sanitize_filename::sanitize_with_options(
+        cleaned,
+        sanitize_filename::Options {
+            windows: true,
+            truncate: false,
+            replacement: "",
+        },
+    );
+    let final_stem = re_sanitized.trim_matches(['-', '.', ' ']);
+    if final_stem.is_empty() {
         let short_id = &thread_id.to_string()[..8];
         format!("pamu-thread-{short_id}.{ext}")
     } else {
-        format!("{cleaned}.{ext}")
+        format!("{final_stem}.{ext}")
     }
 }
 

@@ -64,8 +64,6 @@ export function stepSearchSelectionIndex(
   return (current + delta + count) % count;
 }
 
-// Escapes regex metacharacters so arbitrary user punctuation never throws in highlight matching.
-
 // Splits text into alternating unmatched/matched segments for safe React <mark> rendering.
 export function buildSearchHighlightSegments(
   text: string,

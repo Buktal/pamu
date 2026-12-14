@@ -47,11 +47,19 @@ pub fn redact_declaration_url(raw: &str) -> String {
         }
         return serialized;
     }
-    trimmed
-        .split(['?', '#'])
-        .next()
-        .unwrap_or_default()
-        .to_string()
+    let head = trimmed.split(['?', '#']).next().unwrap_or_default();
+    if let Some((scheme, rest)) = head.split_once("://") {
+        let (authority, suffix) = match rest.find('/') {
+            Some(idx) => (&rest[..idx], &rest[idx..]),
+            None => (rest, ""),
+        };
+        let sanitized_authority = authority
+            .rsplit_once('@')
+            .map(|(_, host)| host)
+            .unwrap_or(authority);
+        return format!("{scheme}://{sanitized_authority}{suffix}");
+    }
+    head.to_string()
 }
 
 /// Scrubs text against both active external MCP secrets from `resolver` and global secret patterns.

@@ -332,7 +332,9 @@ fn diagnostic_bundle_errors_map_to_stable_codes_and_sanitized_summaries() {
 fn export_filename_rejects_windows_reserved_device_stems() {
     let thread_id = uuid::Uuid::nil();
     let short_id = &thread_id.to_string()[..8];
-    for reserved in ["CON", "nul.txt", "COM1", "lpt9", "  aux  "] {
+    for reserved in [
+        "CON", "nul.txt", "COM1", "lpt9", "  aux  ", "CON:", "CON/", ".CON", "..nul..-", "LPT1:",
+    ] {
         assert_eq!(
             crate::export::sanitize_export_file_name(
                 Some(reserved),

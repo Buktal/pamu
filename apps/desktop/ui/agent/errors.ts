@@ -10,10 +10,6 @@ import {
 } from "@pamu/contracts";
 import { z } from "zod";
 
-const COMMAND_FAILURE_CODE_SET: ReadonlySet<string> = new Set(
-  COMMAND_FAILURE_CODES,
-);
-
 const CommandFailureCodeSchema = z.enum(COMMAND_FAILURE_CODES);
 
 const CommandFailureEnvelopeSchema = z.object({
@@ -55,7 +51,7 @@ function normalizeErrorId(value: string | null | undefined): string | null {
 export function isCommandFailureCode(
   value: unknown,
 ): value is CommandFailureCode {
-  return typeof value === "string" && COMMAND_FAILURE_CODE_SET.has(value);
+  return CommandFailureCodeSchema.safeParse(value).success;
 }
 
 // Validates that an unknown rejection payload conforms to `CommandFailureEnvelope`,

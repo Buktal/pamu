@@ -71,3 +71,20 @@ async fn scope_semaphores_evicts_idle_scopes_at_upper_bound_and_removes_on_delet
         "expected tracked scope semaphores ({tracked}) <= {MAX_TRACKED_STAGING_SCOPES}"
     );
 }
+
+/// Verifies Windows reserved device names with leading dots or stripped trailing punctuation
+/// fall back safely while ordinary filenames remain unchanged.
+#[test]
+fn sanitize_file_name_blocks_windows_reserved_device_bypass_inputs() {
+    for reserved in [".CON", "CON:", "..NUL.txt", "CON/"] {
+        assert_eq!(
+            encoding::sanitize_file_name(reserved, "attachment"),
+            "attachment",
+            "reserved attachment filename must fall back safely: {reserved}"
+        );
+    }
+    assert_eq!(
+        encoding::sanitize_file_name("report.pdf", "attachment"),
+        "report.pdf"
+    );
+}

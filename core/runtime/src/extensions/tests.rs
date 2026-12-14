@@ -72,6 +72,18 @@ fn redacts_userinfo_query_and_fragment_from_declaration_urls() {
         redact_declaration_url("http://127.0.0.1:4100/mcp"),
         "http://127.0.0.1:4100/mcp"
     );
+    assert_eq!(
+        redact_declaration_url("https://user:pass@${env:HOST}/mcp?token=1#frag"),
+        "https://${env:HOST}/mcp"
+    );
+    assert_eq!(
+        redact_declaration_url("https://a@b:p@ss@${env:HOST}/v1"),
+        "https://${env:HOST}/v1"
+    );
+    assert_eq!(
+        redact_declaration_url("https://${env:HOST}/user@org/mcp"),
+        "https://${env:HOST}/user@org/mcp"
+    );
 }
 
 /// Verifies host-independent runtime hydration and global redaction scrubbing via `ExternalMcpResolver`.

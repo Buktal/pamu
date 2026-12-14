@@ -33,12 +33,7 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
 
 /// Formats an arbitrary byte slice as a lowercase hexadecimal string.
 pub fn format_hex_lower(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
+    hex::encode(bytes)
 }
 
 /// Computes the standard FIPS 180-4 lowercase 64-character SHA-256 hexadecimal digest of `bytes`.

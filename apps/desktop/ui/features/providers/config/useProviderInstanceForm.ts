@@ -49,13 +49,24 @@ export interface ProviderInstanceFormController {
   runWithSavedDraft: (action: () => Promise<void>) => Promise<void>;
 }
 
-// Syncs form draft when switching instances or while clean; preserves unsaved edits on same-instance toggles.
-export function shouldSyncInstanceFormDraft(params: {
-  previousInstanceId: string;
-  nextInstanceId: string;
-  isDirty: boolean;
-}): boolean {
-  return params.previousInstanceId !== params.nextInstanceId || !params.isDirty;
+// Reconciles local draft state against live instance updates: resets on switch or clean toggle,
+// and preserves unsaved field edits while syncing external `enabled` changes so Save never reverts them.
+export function reconcileInstanceFormDraft(params: {
+  previousInstance: ProviderInstanceConfig;
+  nextInstance: ProviderInstanceConfig;
+  currentDraft: ProviderInstanceFormDraft;
+}): ProviderInstanceFormDraft {
+  const { previousInstance, nextInstance, currentDraft } = params;
+  if (previousInstance.id !== nextInstance.id) {
+    return createInstanceFormDraft(nextInstance);
+  }
+  const wasDirty = isInstanceDraftDirty(previousInstance, currentDraft);
+  if (!wasDirty) {
+    return createInstanceFormDraft(nextInstance);
+  }
+  return currentDraft.enabled === nextInstance.enabled
+    ? currentDraft
+    : { ...currentDraft, enabled: nextInstance.enabled };
 }
 
 // Manages editable draft state, dirty detection, validation, and host persistence for one Provider Instance.
@@ -73,20 +84,19 @@ export function useProviderInstanceForm({
     () => isInstanceDraftDirty(instance, draft),
     [instance, draft],
   );
-  const prevInstanceIdRef = useRef(instance.id);
-  const isDirtyRef = useRef(isDirty);
-  isDirtyRef.current = isDirty;
+  const syncedInstanceRef = useRef(instance);
 
   useEffect(() => {
-    const shouldSync = shouldSyncInstanceFormDraft({
-      previousInstanceId: prevInstanceIdRef.current,
-      nextInstanceId: instance.id,
-      isDirty: isDirtyRef.current,
-    });
-    prevInstanceIdRef.current = instance.id;
-    if (shouldSync) {
-      setDraft(createInstanceFormDraft(instance));
-    }
+    const previousInstance = syncedInstanceRef.current;
+    syncedInstanceRef.current = instance;
+    if (previousInstance === instance) return;
+    setDraft((currentDraft) =>
+      reconcileInstanceFormDraft({
+        previousInstance,
+        nextInstance: instance,
+        currentDraft,
+      }),
+    );
   }, [instance]);
 
   const validationError = useMemo(
@@ -103,6 +113,7 @@ export function useProviderInstanceForm({
       const payload = compileUpdateInstanceInput(instance, draft);
       const saved = await onUpdate(payload);
       if (saved) {
+        syncedInstanceRef.current = saved;
         setDraft(createInstanceFormDraft(saved));
         await onRecheck(saved.id);
       }
@@ -127,7 +138,10 @@ export function useProviderInstanceForm({
           existing: instance,
           draft,
           onUpdate,
-          onSaved: (saved) => setDraft(createInstanceFormDraft(saved)),
+          onSaved: (saved) => {
+            syncedInstanceRef.current = saved;
+            setDraft(createInstanceFormDraft(saved));
+          },
         });
       } finally {
         setSaving(false);

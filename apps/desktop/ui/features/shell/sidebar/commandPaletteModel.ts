@@ -1,6 +1,6 @@
 /**
- * Pure command palette entry builders, query parser, multi-token matcher, and unified row
- * ordering for the Mod+K command palette and thread search dialog.
+ * Command palette entry builders, query parser, multi-token matcher, unified row ordering,
+ * and workspace navigation helper for the Mod+K command palette and thread search dialog.
  */
 
 import type {

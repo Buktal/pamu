@@ -5,6 +5,7 @@
  * wrap-around ArrowUp/ArrowDown navigation, and Enter/Tab selection handling.
  */
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
+import { clamp } from "es-toolkit";
 import {
   BLUR_COMMAND,
   COMMAND_PRIORITY_CRITICAL,
@@ -66,7 +67,7 @@ export function resolveSafeSelectedIndex(
   current: number,
   count: number,
 ): number {
-  return count <= 0 ? 0 : Math.min(Math.max(0, current), count - 1);
+  return count <= 0 ? 0 : clamp(current, 0, count - 1);
 }
 
 // Pure keyboard handler controller reading dynamic item counts across async fetches.

@@ -85,10 +85,19 @@ pub(crate) fn sanitize_file_name(raw: &str, fallback: &str) -> String {
     );
     let capped: String = sanitized.chars().take(180).collect();
     let trimmed = capped.trim().trim_matches('.');
-    if trimmed.is_empty() {
+    let re_sanitized = sanitize_filename::sanitize_with_options(
+        trimmed,
+        sanitize_filename::Options {
+            windows: true,
+            truncate: false,
+            replacement: "",
+        },
+    );
+    let final_name = re_sanitized.trim().trim_matches('.');
+    if final_name.is_empty() {
         fallback.to_string()
     } else {
-        trimmed.to_string()
+        final_name.to_string()
     }
 }
 

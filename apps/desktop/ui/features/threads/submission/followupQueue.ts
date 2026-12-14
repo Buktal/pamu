@@ -4,11 +4,12 @@
  * helpers for thread daily-driver workflows.
  */
 
-import type { Turn, WorkspaceReference } from "@pamu/contracts";
-import { type RefObject, useCallback, useEffect, useMemo } from "react";
+import type { ThreadSnapshot, Turn, WorkspaceReference } from "@pamu/contracts";
+import { type RefObject, useCallback, useEffect, useMemo, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { create } from "zustand";
-import { appToast, useDraftStore } from "@/state";
+import { threadProjectionStore } from "@/agent/projection";
+import { appToast, snapshotHasActiveTurn, useDraftStore } from "@/state";
 import type { ComposerEditorHandle } from "../composer-editor/ComposerEditor";
 import { parseCompactSlashCommand } from "../composer-editor/slashCommandHelpers";
 import { readComposerSubmissionSnapshot } from "./turnSubmission";
@@ -27,17 +28,17 @@ export interface QueuedFollowupItem {
 
 const EMPTY_FOLLOWUP_QUEUE: QueuedFollowupItem[] = [];
 
-// Updates one thread's boolean flag map while pruning cleared entries and bounding total keys.
-function setBoundedThreadFlag(
-  current: Readonly<Record<string, boolean>>,
+// Updates one thread-keyed record while pruning cleared (`undefined`) entries and enforcing FIFO bounds.
+function setBoundedThreadEntry<T>(
+  current: Readonly<Record<string, T>>,
   threadId: string,
-  value: boolean,
+  value: NoInfer<T> | undefined,
   maxThreads: number = MAX_QUEUED_THREADS,
-): Record<string, boolean> {
-  const next: Record<string, boolean> = { ...current };
+): Record<string, T> {
+  const next: Record<string, T> = { ...current };
   delete next[threadId];
-  if (value) {
-    next[threadId] = true;
+  if (value !== undefined) {
+    next[threadId] = value;
   }
   const keys = Object.keys(next);
   while (keys.length > maxThreads) {
@@ -56,19 +57,12 @@ export function setThreadFollowupQueue(
   nextQueue: QueuedFollowupItem[],
   maxThreads: number = MAX_QUEUED_THREADS,
 ): Record<string, QueuedFollowupItem[]> {
-  const next: Record<string, QueuedFollowupItem[]> = { ...current };
-  delete next[threadId];
-  if (nextQueue.length > 0) {
-    next[threadId] = nextQueue;
-  }
-  const keys = Object.keys(next);
-  while (keys.length > maxThreads) {
-    const oldest = keys.shift();
-    if (oldest !== undefined) {
-      delete next[oldest];
-    }
-  }
-  return next;
+  return setBoundedThreadEntry(
+    current,
+    threadId,
+    nextQueue.length > 0 ? nextQueue : undefined,
+    maxThreads,
+  );
 }
 
 let nextQueueItemSeq = 1;
@@ -205,10 +199,10 @@ export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
       const currentBusy = Boolean(state.wasBusyByThread[threadId]);
       if (currentBusy === busy) return state;
       return {
-        wasBusyByThread: setBoundedThreadFlag(
+        wasBusyByThread: setBoundedThreadEntry(
           state.wasBusyByThread,
           threadId,
-          busy,
+          busy ? true : undefined,
         ),
       };
     });
@@ -218,7 +212,7 @@ export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
       return false;
     }
     set((state) => ({
-      dispatchingThreads: setBoundedThreadFlag(
+      dispatchingThreads: setBoundedThreadEntry(
         state.dispatchingThreads,
         threadId,
         true,
@@ -230,10 +224,10 @@ export const useFollowupQueueStore = create<FollowupQueueState>((set, get) => ({
     set((state) => {
       if (!state.dispatchingThreads[threadId]) return state;
       return {
-        dispatchingThreads: setBoundedThreadFlag(
+        dispatchingThreads: setBoundedThreadEntry(
           state.dispatchingThreads,
           threadId,
-          false,
+          undefined,
         ),
       };
     });
@@ -386,21 +380,27 @@ export function flushQueuedFollowupOnTransition(params: {
   } = params;
   if (!snapshotHydrated) return;
   const store = useFollowupQueueStore.getState();
+  if (activeTurnRunning) {
+    store.setThreadBusy(threadId, true);
+    return;
+  }
   const wasBusy = Boolean(store.wasBusyByThread[threadId]);
-  store.setThreadBusy(threadId, activeTurnRunning);
-  if (!wasBusy || activeTurnRunning) return;
-  if (
-    isArchived ||
-    exitSettling ||
-    hasPendingRequests ||
-    hasPendingProviderSwitch ||
-    queuedCount === 0
-  ) {
+  if (!wasBusy) return;
+  if (isArchived || queuedCount === 0) {
+    store.setThreadBusy(threadId, false);
+    return;
+  }
+  // Keep `wasBusyByThread` armed across transient blockers so clearing them flushes the queue.
+  if (exitSettling || hasPendingRequests || hasPendingProviderSwitch) {
     return;
   }
   const lastTurn = turns[turns.length - 1];
-  if (lastTurn && lastTurn.status !== "completed") return;
+  if (lastTurn?.status !== "completed") {
+    store.setThreadBusy(threadId, false);
+    return;
+  }
   if (!store.beginDispatch(threadId)) return;
+  store.setThreadBusy(threadId, false);
   const next = store.dequeue(threadId);
   if (!next) {
     store.endDispatch(threadId);
@@ -421,6 +421,42 @@ export function flushQueuedFollowupOnTransition(params: {
     .finally(() => {
       useFollowupQueueStore.getState().endDispatch(threadId);
     });
+}
+
+// Evaluates one hydrated thread projection snapshot and triggers follow-up dispatch if eligible.
+function flushFollowupFromProjectionSnapshot(params: {
+  threadId: string;
+  snapshot: ThreadSnapshot;
+  isArchived: boolean;
+  exitSettling: boolean;
+  hasPendingProviderSwitch: boolean;
+  onSendDirectPrompt: (
+    prompt: string,
+    references?: readonly WorkspaceReference[],
+  ) => Promise<boolean>;
+}): void {
+  const {
+    threadId,
+    snapshot,
+    isArchived,
+    exitSettling,
+    hasPendingProviderSwitch,
+    onSendDirectPrompt,
+  } = params;
+  const queuedCount =
+    useFollowupQueueStore.getState().queuesByThread[threadId]?.length ?? 0;
+  flushQueuedFollowupOnTransition({
+    threadId,
+    turns: snapshot.turns,
+    snapshotHydrated: true,
+    activeTurnRunning: snapshotHasActiveTurn(snapshot),
+    isArchived,
+    exitSettling,
+    hasPendingRequests: snapshot.requests.length > 0,
+    hasPendingProviderSwitch,
+    queuedCount,
+    onSendDirectPrompt,
+  });
 }
 
 // React hook managing per-thread bounded follow-up queue, auto-dispatch on turn completion, and edit-and-resend.
@@ -504,6 +540,36 @@ export function useThreadDailyDriver(params: {
     },
     [composerEditorRef, setThreadDraft, threadId],
   );
+
+  const projectionDriverParamsRef = useRef({
+    isArchived,
+    exitSettling,
+    hasPendingProviderSwitch,
+    onSendDirectPrompt,
+  });
+  projectionDriverParamsRef.current = {
+    isArchived,
+    exitSettling,
+    hasPendingProviderSwitch,
+    onSendDirectPrompt,
+  };
+
+  useEffect(() => {
+    return threadProjectionStore.subscribe((next, prev) => {
+      const entry = next.projections[threadId];
+      if (
+        !entry?.snapshot ||
+        entry.snapshot === prev.projections[threadId]?.snapshot
+      ) {
+        return;
+      }
+      flushFollowupFromProjectionSnapshot({
+        threadId,
+        snapshot: entry.snapshot,
+        ...projectionDriverParamsRef.current,
+      });
+    });
+  }, [threadId]);
 
   useEffect(() => {
     flushQueuedFollowupOnTransition({

@@ -40,7 +40,7 @@ export {
 } from "./providerFormModel";
 export {
   type ProviderInstanceFormController,
-  shouldSyncInstanceFormDraft,
+  reconcileInstanceFormDraft,
   type UseProviderInstanceFormOptions,
   useProviderInstanceForm,
 } from "./useProviderInstanceForm";

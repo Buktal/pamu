@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 base64 = "0.23"
+hex = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }

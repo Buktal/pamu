@@ -227,7 +227,7 @@ class FilePreviewActions {
     target: ExecutionRootTarget & { relativePath: string; targetLine?: number },
   ): Promise<void> => {
     const requestedLine =
-      typeof target.targetLine === "number" &&
+      target.targetLine !== undefined &&
       Number.isInteger(target.targetLine) &&
       target.targetLine > 0
         ? target.targetLine

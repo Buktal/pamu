@@ -5,7 +5,10 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ProviderInstanceConfig } from "@pamu/contracts";
-import { shouldSyncInstanceFormDraft } from "@/features/providers/config";
+import {
+  isInstanceDraftDirty,
+  reconcileInstanceFormDraft,
+} from "@/features/providers/config";
 import {
   compileCreateInstanceInput,
   compileEnvVarPatches,
@@ -193,27 +196,74 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
     ).toBe("provider.invalidServerUrl");
   });
 
-  test("shouldSyncInstanceFormDraft preserves unsaved edits across same-instance enabled/default toggles", () => {
+  test("reconcileInstanceFormDraft syncs clean enabled toggles, preserves dirty edits with external enabled, and resets on instance switch", () => {
+    const baseInstance: ProviderInstanceConfig = {
+      id: "claude-work",
+      driver: "claude",
+      displayName: "Claude Work",
+      accentColor: "amber",
+      enabled: true,
+      builtinDefault: false,
+      environment: [],
+      config: {
+        driver: "claude",
+        binaryPath: null,
+        homePath: null,
+        customModels: [],
+      },
+      lastPermissionMode: null,
+      lastModelId: null,
+      lastReasoningEffort: null,
+    };
+    const toggledOffInstance: ProviderInstanceConfig = {
+      ...baseInstance,
+      enabled: false,
+    };
+    const otherInstance: ProviderInstanceConfig = {
+      ...baseInstance,
+      id: "codex-work",
+      driver: "codex",
+      displayName: "Codex Work",
+      config: {
+        driver: "codex",
+        binaryPath: null,
+        homePath: null,
+        shadowHomePath: null,
+        customModels: [],
+      },
+    };
+
+    // Clean form + same-instance enabled toggle updates draft.enabled without spurious dirty state.
+    const cleanDraft = createInstanceFormDraft(baseInstance);
+    const reconciledClean = reconcileInstanceFormDraft({
+      previousInstance: baseInstance,
+      nextInstance: toggledOffInstance,
+      currentDraft: cleanDraft,
+    });
+    expect(reconciledClean.enabled).toBe(false);
+    expect(isInstanceDraftDirty(toggledOffInstance, reconciledClean)).toBe(
+      false,
+    );
+
+    // Dirty form + same-instance enabled toggle preserves unsaved displayName while syncing enabled.
+    const dirtyDraft = { ...cleanDraft, displayName: "Edited Claude Name" };
+    const reconciledDirty = reconcileInstanceFormDraft({
+      previousInstance: baseInstance,
+      nextInstance: toggledOffInstance,
+      currentDraft: dirtyDraft,
+    });
+    expect(reconciledDirty.displayName).toBe("Edited Claude Name");
+    expect(reconciledDirty.enabled).toBe(false);
     expect(
-      shouldSyncInstanceFormDraft({
-        previousInstanceId: "claude-work",
-        nextInstanceId: "claude-work",
-        isDirty: true,
-      }),
+      compileUpdateInstanceInput(toggledOffInstance, reconciledDirty).enabled,
     ).toBe(false);
-    expect(
-      shouldSyncInstanceFormDraft({
-        previousInstanceId: "claude-work",
-        nextInstanceId: "claude-work",
-        isDirty: false,
-      }),
-    ).toBe(true);
-    expect(
-      shouldSyncInstanceFormDraft({
-        previousInstanceId: "claude-work",
-        nextInstanceId: "codex-work",
-        isDirty: true,
-      }),
-    ).toBe(true);
+
+    // Switching to another instance resets the draft even when dirty.
+    const switchedDraft = reconcileInstanceFormDraft({
+      previousInstance: baseInstance,
+      nextInstance: otherInstance,
+      currentDraft: dirtyDraft,
+    });
+    expect(switchedDraft).toEqual(createInstanceFormDraft(otherInstance));
   });
 });

@@ -3748,6 +3748,7 @@ name = "pamu-provider-api"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "hex",
  "serde",
  "sha2 0.10.9",
  "tokio",

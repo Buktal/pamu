@@ -487,6 +487,116 @@ describe("daily-driver conversation & composer loop", () => {
         useFollowupQueueStore.getState().queuesByThread["t-queue"]?.[0]
           ?.references,
       ).toEqual([ref]);
+
+      // Transient blockers preserve `wasBusyByThread` so clearing them flushes automatically.
+      useFollowupQueueStore.getState().setThreadBusy("t-queue", true);
+      flushQueuedFollowupOnTransition({
+        threadId: "t-queue",
+        turns: [makeTurn("1", "Prev", ["Done"])],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: true,
+        hasPendingProviderSwitch: false,
+        queuedCount: 1,
+        onSendDirectPrompt: async (prompt, refs = []) => {
+          sentCalls.push({ prompt, refs });
+          return true;
+        },
+      });
+      expect(sentCalls).toHaveLength(1);
+      expect(useFollowupQueueStore.getState().wasBusyByThread["t-queue"]).toBe(
+        true,
+      );
+
+      flushQueuedFollowupOnTransition({
+        threadId: "t-queue",
+        turns: [makeTurn("1", "Prev", ["Done"])],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: true,
+        queuedCount: 1,
+        onSendDirectPrompt: async (prompt, refs = []) => {
+          sentCalls.push({ prompt, refs });
+          return true;
+        },
+      });
+      expect(sentCalls).toHaveLength(1);
+      expect(useFollowupQueueStore.getState().wasBusyByThread["t-queue"]).toBe(
+        true,
+      );
+
+      flushQueuedFollowupOnTransition({
+        threadId: "t-queue",
+        turns: [makeTurn("1", "Prev", ["Done"])],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        queuedCount: 1,
+        onSendDirectPrompt: async (prompt, refs = []) => {
+          sentCalls.push({ prompt, refs });
+          return true;
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(sentCalls).toHaveLength(2);
+      expect(
+        useFollowupQueueStore.getState().wasBusyByThread["t-queue"],
+      ).toBeUndefined();
+      expect(
+        useFollowupQueueStore.getState().queuesByThread["t-queue"],
+      ).toBeUndefined();
+
+      // Empty turns or non-completed lastTurn do not dispatch and clear busy state.
+      useFollowupQueueStore.getState().enqueue("t-queue", "Wait for turn");
+      useFollowupQueueStore.getState().setThreadBusy("t-queue", true);
+      flushQueuedFollowupOnTransition({
+        threadId: "t-queue",
+        turns: [],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        queuedCount: 1,
+        onSendDirectPrompt: async (prompt, refs = []) => {
+          sentCalls.push({ prompt, refs });
+          return true;
+        },
+      });
+      expect(sentCalls).toHaveLength(2);
+      expect(
+        useFollowupQueueStore.getState().wasBusyByThread["t-queue"],
+      ).toBeUndefined();
+
+      useFollowupQueueStore.getState().setThreadBusy("t-queue", true);
+      flushQueuedFollowupOnTransition({
+        threadId: "t-queue",
+        turns: [{ ...makeTurn("2", "Prev", []), status: "failed" }],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        queuedCount: 1,
+        onSendDirectPrompt: async (prompt, refs = []) => {
+          sentCalls.push({ prompt, refs });
+          return true;
+        },
+      });
+      expect(sentCalls).toHaveLength(2);
+      expect(
+        useFollowupQueueStore.getState().wasBusyByThread["t-queue"],
+      ).toBeUndefined();
     } finally {
       useFollowupQueueStore.getState().reset();
       useDraftStore.getState().reset();
