@@ -18,6 +18,7 @@ import {
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { Input } from "@/components/ui/input";
 import { SettingsSidebar } from "@/features/settings/SettingsSidebar";
 import { ApprovalInteractionCard } from "@/features/threads/interactions/ApprovalInteractionCard";
 import { ThreadSearchBar } from "@/features/threads/timeline/ThreadSearchBar";
@@ -235,7 +236,9 @@ describe("CJK IME composition protection across WebView2, WKWebView, and WebKitG
     });
     const searchInput = findRenderedElement(
       searchTree,
-      (el) => el.type === "input" && typeof el.props.onKeyDown === "function",
+      (el) =>
+        (el.type === "input" || el.type === Input) &&
+        typeof el.props.onKeyDown === "function",
     );
     expect(searchInput).not.toBeNull();
     const searchKeyDown = searchInput?.props.onKeyDown as (e: unknown) => void;

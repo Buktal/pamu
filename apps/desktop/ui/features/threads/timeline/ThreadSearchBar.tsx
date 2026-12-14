@@ -8,6 +8,7 @@ import { ChevronDown, ChevronUp, History, Search, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
@@ -113,7 +114,7 @@ export function ThreadSearchBar({
     >
       <div className="flex items-center gap-1.5 px-2.5 py-1.5">
         <Search className="size-3.5 shrink-0 text-subtle-foreground" />
-        <input
+        <Input
           ref={inputRef}
           type="text"
           value={query}
@@ -121,7 +122,7 @@ export function ThreadSearchBar({
           onKeyDown={handleKeyDown}
           placeholder={t("thread.searchPlaceholder")}
           aria-label={t("thread.searchLabel")}
-          className="w-48 min-w-0 bg-transparent text-sm text-foreground placeholder:text-subtle-foreground focus:outline-none sm:w-56"
+          className="h-7 w-48 min-w-0 border-0 bg-transparent px-0 text-sm text-foreground shadow-none placeholder:text-subtle-foreground focus-visible:ring-0 sm:w-56 dark:bg-transparent"
         />
 
         <span

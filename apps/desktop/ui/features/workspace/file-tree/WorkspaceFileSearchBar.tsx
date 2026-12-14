@@ -3,6 +3,7 @@
  * keyboard Up/Down/Enter/Escape navigation, and instant tree reveal + preview opening.
  */
 
+import { Popover } from "@base-ui/react/popover";
 import type { WorkspaceFileEntry } from "@pamu/contracts";
 import { cn } from "cn";
 import { debounce } from "es-toolkit";
@@ -145,22 +146,6 @@ export function WorkspaceFileSearchBar({
     query,
   ]);
 
-  // Closes the search dropdown when clicking outside the search container.
-  useEffect(() => {
-    if (!open) return;
-    // Dismisses the search results dropdown when a pointer press occurs outside the search container.
-    const handlePointerDown = (event: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
-      ) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("mousedown", handlePointerDown);
-    return () => window.removeEventListener("mousedown", handlePointerDown);
-  }, [open]);
-
   // Commits a selected search match, revealing its full ancestor path in the tree.
   const handleSelectEntry = useCallback(
     (entry: WorkspaceFileEntry) => {
@@ -202,116 +187,141 @@ export function WorkspaceFileSearchBar({
   };
 
   return (
-    <div ref={containerRef} className="relative min-w-0 flex-1">
-      <AppInputGroup className="h-7 rounded-md">
-        <InputGroupAddon align="inline-start">
-          <Search className="size-3.5 text-subtle-foreground" />
-        </InputGroupAddon>
-        <AppInputGroupInput
-          ref={inputRef}
-          type="text"
-          role="combobox"
-          aria-expanded={open}
-          aria-controls={open ? listboxId : undefined}
-          aria-autocomplete="list"
-          value={query}
-          data-testid="workspace-files-search-input"
-          aria-label={t("files.searchLabel")}
-          placeholder={t("files.searchPlaceholder")}
-          onFocus={() => {
-            if (query.trim().length > 0) setOpen(true);
-          }}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={handleKeyDown}
-        />
-        {query.length > 0 && (
-          <InputGroupAddon align="inline-end">
-            <InputGroupButton
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label={t("files.clearSearch")}
-              onClick={() => {
-                setQuery("");
-                setOpen(false);
-                inputRef.current?.focus();
-              }}
-              className="size-5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-            >
-              <X className="size-3" />
-            </InputGroupButton>
+    <Popover.Root
+      open={open}
+      onOpenChange={(nextOpen, eventDetails) => {
+        if (
+          !nextOpen &&
+          eventDetails.reason === "outside-press" &&
+          containerRef.current?.contains(eventDetails.event.target as Node)
+        ) {
+          eventDetails.cancel();
+          return;
+        }
+        setOpen(nextOpen);
+      }}
+    >
+      <div ref={containerRef} className="relative min-w-0 flex-1">
+        <AppInputGroup className="h-7 rounded-md">
+          <InputGroupAddon align="inline-start">
+            <Search className="size-3.5 text-subtle-foreground" />
           </InputGroupAddon>
-        )}
-      </AppInputGroup>
-
-      {open && (
-        <div
-          id={listboxId}
-          role="listbox"
-          data-testid="workspace-files-search-results"
-          aria-label={t("files.searchResultsLabel")}
-          className="absolute top-full right-0 left-0 z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md"
-        >
-          {loading ? (
-            <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-sm text-muted-foreground">
-              <Spinner className="size-3.5" />
-              <span>{t("files.searching")}</span>
-            </div>
-          ) : searchError ? (
-            <div
-              data-testid="workspace-files-search-error"
-              className="px-2.5 py-3 text-center text-sm text-destructive"
-            >
-              {searchError}
-            </div>
-          ) : results.length === 0 ? (
-            <div className="px-2.5 py-3 text-center text-sm text-muted-foreground">
-              {t("files.searchNoMatches")}
-            </div>
-          ) : (
-            results.map((entry, index) => {
-              const parentDir = parentDirectoryLabel(entry.relativePath);
-              const isActive = index === activeIndex;
-              return (
-                <button
-                  key={entry.relativePath}
-                  type="button"
-                  role="option"
-                  aria-selected={isActive}
-                  data-testid="workspace-files-search-hit"
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                    handleSelectEntry(entry);
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
-                    isActive
-                      ? "bg-selected text-foreground"
-                      : "text-foreground hover:bg-surface-hover",
-                  )}
-                >
-                  <WorkspaceFileIcon
-                    name={entry.label}
-                    kind={entry.kind}
-                    className="size-3.5"
-                  />
-                  <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                    <span className="truncate text-sm font-medium">
-                      {entry.label}
-                    </span>
-                    {parentDir && (
-                      <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
-                        {parentDir}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              );
-            })
+          <AppInputGroupInput
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={open ? listboxId : undefined}
+            aria-autocomplete="list"
+            value={query}
+            data-testid="workspace-files-search-input"
+            aria-label={t("files.searchLabel")}
+            placeholder={t("files.searchPlaceholder")}
+            onFocus={() => {
+              if (query.trim().length > 0) setOpen(true);
+            }}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={handleKeyDown}
+          />
+          {query.length > 0 && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("files.clearSearch")}
+                onClick={() => {
+                  setQuery("");
+                  setOpen(false);
+                  inputRef.current?.focus();
+                }}
+                className="size-5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+              >
+                <X className="size-3" />
+              </InputGroupButton>
+            </InputGroupAddon>
           )}
-        </div>
-      )}
-    </div>
+        </AppInputGroup>
+
+        <Popover.Portal>
+          <Popover.Positioner
+            anchor={containerRef}
+            side="bottom"
+            align="start"
+            sideOffset={4}
+            className="isolate z-50"
+          >
+            <Popover.Popup
+              initialFocus={false}
+              finalFocus={false}
+              id={listboxId}
+              role="listbox"
+              data-testid="workspace-files-search-results"
+              aria-label={t("files.searchResultsLabel")}
+              className="max-h-72 w-[var(--anchor-width)] overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none"
+            >
+              {loading ? (
+                <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-sm text-muted-foreground">
+                  <Spinner className="size-3.5" />
+                  <span>{t("files.searching")}</span>
+                </div>
+              ) : searchError ? (
+                <div
+                  data-testid="workspace-files-search-error"
+                  className="px-2.5 py-3 text-center text-sm text-destructive"
+                >
+                  {searchError}
+                </div>
+              ) : results.length === 0 ? (
+                <div className="px-2.5 py-3 text-center text-sm text-muted-foreground">
+                  {t("files.searchNoMatches")}
+                </div>
+              ) : (
+                results.map((entry, index) => {
+                  const parentDir = parentDirectoryLabel(entry.relativePath);
+                  const isActive = index === activeIndex;
+                  return (
+                    <button
+                      key={entry.relativePath}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      data-testid="workspace-files-search-hit"
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                        handleSelectEntry(entry);
+                      }}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors",
+                        isActive
+                          ? "bg-selected text-foreground"
+                          : "text-foreground hover:bg-surface-hover",
+                      )}
+                    >
+                      <WorkspaceFileIcon
+                        name={entry.label}
+                        kind={entry.kind}
+                        className="size-3.5"
+                      />
+                      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                        <span className="truncate text-sm font-medium">
+                          {entry.label}
+                        </span>
+                        {parentDir && (
+                          <span className="min-w-0 truncate font-mono text-xs text-subtle-foreground">
+                            {parentDir}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </Popover.Popup>
+          </Popover.Positioner>
+        </Popover.Portal>
+      </div>
+    </Popover.Root>
   );
 }

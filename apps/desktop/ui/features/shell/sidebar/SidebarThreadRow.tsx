@@ -39,6 +39,7 @@ import {
   DropdownMenuSub,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import type { ForkAvailability } from "@/features/threads";
 import { validateThreadTitleInput } from "@/features/workspace";
@@ -194,7 +195,7 @@ export function SidebarThreadRow({
   if (editing) {
     return (
       <div className="flex flex-col gap-1 px-1 py-0.5">
-        <input
+        <Input
           ref={inputRef}
           type="text"
           value={draftTitle}
@@ -209,7 +210,7 @@ export function SidebarThreadRow({
           onKeyDown={handleRenameKeyDown}
           onBlur={() => void commitRename(true)}
           className={cn(
-            "h-7 w-full min-w-0 rounded-md border bg-input px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-1",
+            "h-7 w-full min-w-0 rounded-md border bg-input px-2 text-sm text-foreground md:text-sm focus-visible:ring-1",
             renameError
               ? "border-destructive focus-visible:ring-destructive"
               : "border-input-border focus-visible:border-ring focus-visible:ring-ring",

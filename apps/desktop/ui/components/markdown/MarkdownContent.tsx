@@ -16,6 +16,7 @@ import {
   type UrlTransform,
   useIsCodeFenceIncomplete,
 } from "streamdown";
+import { Separator } from "@/components/ui/separator";
 import { useResolvedThemeMode } from "@/lib/theme";
 import { MarkdownCodeBlock } from "./MarkdownCodeBlock";
 import { MarkdownExternalImageCard } from "./MarkdownExternalImageCard";
@@ -317,8 +318,8 @@ const MARKDOWN_COMPONENTS: Components = {
       {...props}
     />
   ),
-  hr: ({ className: c, node: _node, ...props }) => (
-    <hr className={cn("my-4 border-border-subtle", c)} {...props} />
+  hr: ({ className: c }) => (
+    <Separator className={cn("my-4 bg-border-subtle", c)} />
   ),
   code: MarkdownCodeRenderer,
   a: ({ href, children, className: c }) => (

@@ -17,8 +17,10 @@ import { Button } from "@/components/Button";
 import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useModalScope } from "@/state";
 import {
@@ -167,22 +169,25 @@ function KeyValueRowsEditor({
               />
             )}
 
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
+            <div className="inline-flex items-center gap-1.5">
+              <Checkbox
+                id={`sensitive-${row.rowId}`}
                 checked={row.sensitive}
-                onChange={(event) =>
+                onCheckedChange={(checked) =>
                   updateRow(row.rowId, {
-                    sensitive: event.target.checked,
+                    sensitive: Boolean(checked),
                     secretAction:
-                      event.target.checked && row.hasStoredSecret
-                        ? "keep"
-                        : "set",
+                      checked && row.hasStoredSecret ? "keep" : "set",
                   })
                 }
               />
-              <span>{t("extensions.mcp.form.sensitiveToggle")}</span>
-            </label>
+              <Label
+                htmlFor={`sensitive-${row.rowId}`}
+                className="cursor-pointer text-xs font-normal text-muted-foreground"
+              >
+                {t("extensions.mcp.form.sensitiveToggle")}
+              </Label>
+            </div>
 
             <Button
               type="button"

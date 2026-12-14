@@ -18,6 +18,8 @@ import { listManagedWorktrees, listWorktreeStartRefs } from "@/agent/client";
 import { Button } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import { formatWorktreeLabel } from "../worktreeShared";
@@ -265,13 +267,13 @@ function CustomBranchInputFooter({
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-1.5 border-t border-border-subtle px-3 py-2.5">
-      <label
+      <Label
         htmlFor="worktree-custom-branch-input"
         className="text-xs font-medium text-muted-foreground"
       >
         {t("worktreeFlow.customBranchLabel")}
-      </label>
-      <input
+      </Label>
+      <Input
         id="worktree-custom-branch-input"
         data-testid="worktree-custom-branch-input"
         type="text"
@@ -281,7 +283,7 @@ function CustomBranchInputFooter({
         aria-invalid={branchErrorText !== null}
         onChange={(event) => onChangeBranchName(event.target.value)}
         className={cn(
-          "h-7 w-full min-w-0 rounded-md border bg-input px-2 font-mono text-xs text-foreground placeholder:text-subtle-foreground focus-visible:outline-none focus-visible:ring-1",
+          "h-7 w-full min-w-0 rounded-md border bg-input px-2 font-mono text-xs text-foreground placeholder:text-subtle-foreground md:text-xs focus-visible:ring-1",
           branchErrorText
             ? "border-destructive focus-visible:ring-destructive"
             : "border-input-border focus-visible:border-ring focus-visible:ring-ring",

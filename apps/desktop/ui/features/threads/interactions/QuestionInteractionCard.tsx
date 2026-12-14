@@ -18,9 +18,15 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import {
+  AppInputGroup,
+  AppInputGroupInput,
+  InputGroupAddon,
+} from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import { isImeComposing } from "@/lib/shortcuts";
 import {
   areAllQuestionsAnswered,
@@ -308,15 +314,15 @@ export function QuestionInteractionCard({
               </span>
             )}
             {currentQuestion.sensitive ? (
-              <div
+              <AppInputGroup
                 className={cn(
-                  "flex items-center gap-1.5 rounded-xl border bg-surface px-3 py-1.5",
+                  "h-auto rounded-xl bg-surface px-1.5 py-0.5",
                   isTextModeActive && customText.trim().length > 0
                     ? "border-foreground"
                     : "border-border-subtle",
                 )}
               >
-                <input
+                <AppInputGroupInput
                   type={isCurrentRevealed ? "text" : "password"}
                   value={customText}
                   disabled={submitting}
@@ -324,35 +330,37 @@ export function QuestionInteractionCard({
                   onKeyDown={handleInputKeyDown}
                   placeholder={t("thread.questionSensitivePlaceholder")}
                   aria-label={currentQuestion.prompt}
-                  className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-subtle-foreground focus:outline-none"
+                  className="text-sm placeholder:text-subtle-foreground"
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  disabled={submitting}
-                  aria-label={
-                    isCurrentRevealed
-                      ? t("thread.questionHideSecret")
-                      : t("thread.questionShowSecret")
-                  }
-                  onClick={() =>
-                    setRevealedByQuestionId((prev) => ({
-                      ...prev,
-                      [currentQuestion.id]: !isCurrentRevealed,
-                    }))
-                  }
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  {isCurrentRevealed ? (
-                    <EyeOff className="size-3.5" />
-                  ) : (
-                    <Eye className="size-3.5" />
-                  )}
-                </Button>
-              </div>
+                <InputGroupAddon align="inline-end">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={submitting}
+                    aria-label={
+                      isCurrentRevealed
+                        ? t("thread.questionHideSecret")
+                        : t("thread.questionShowSecret")
+                    }
+                    onClick={() =>
+                      setRevealedByQuestionId((prev) => ({
+                        ...prev,
+                        [currentQuestion.id]: !isCurrentRevealed,
+                      }))
+                    }
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    {isCurrentRevealed ? (
+                      <EyeOff className="size-3.5" />
+                    ) : (
+                      <Eye className="size-3.5" />
+                    )}
+                  </Button>
+                </InputGroupAddon>
+              </AppInputGroup>
             ) : (
-              <textarea
+              <Textarea
                 rows={2}
                 value={customText}
                 disabled={submitting}
@@ -361,7 +369,7 @@ export function QuestionInteractionCard({
                 placeholder={t("thread.questionCustomInputPlaceholder")}
                 aria-label={currentQuestion.prompt}
                 className={cn(
-                  "w-full resize-none rounded-xl border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus:border-border-hover focus:outline-none",
+                  "min-h-0 w-full resize-none rounded-xl bg-surface px-3 py-2 text-sm text-foreground placeholder:text-subtle-foreground focus-visible:border-border-hover focus-visible:ring-0 md:text-sm dark:bg-surface",
                   isTextModeActive && customText.trim().length > 0
                     ? "border-foreground"
                     : "border-border-subtle",
