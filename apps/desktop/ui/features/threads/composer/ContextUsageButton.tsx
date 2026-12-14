@@ -15,6 +15,7 @@ import { Button } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
+import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { ThreadUsagePopoverSection } from "./ThreadUsagePopoverSection";
 
@@ -91,12 +92,15 @@ function ringToneClass(tone: ContextUsageRingModel["tone"]): string {
   return "text-info";
 }
 
-// Maps semantic context ring tone to a progress bar fill class from App.css tokens.
-function barToneClass(tone: ContextUsageRingModel["tone"]): string {
-  if (tone === "critical") return "bg-destructive";
-  if (tone === "warning") return "bg-warning";
-  if (tone === "pending") return "bg-subtle-foreground";
-  return "bg-info";
+// Maps semantic context ring tone to a Progress indicator fill class from App.css tokens.
+function barToneIndicatorClass(tone: ContextUsageRingModel["tone"]): string {
+  if (tone === "critical")
+    return "[&_[data-slot=progress-indicator]]:bg-destructive";
+  if (tone === "warning")
+    return "[&_[data-slot=progress-indicator]]:bg-warning";
+  if (tone === "pending")
+    return "[&_[data-slot=progress-indicator]]:bg-subtle-foreground";
+  return "[&_[data-slot=progress-indicator]]:bg-info";
 }
 
 // Renders the 16px circular SVG progress ring representing reported context window occupancy.
@@ -220,15 +224,14 @@ export function ContextUsagePopoverBody({
                 : t("composer.contextUsageTokensOnly", { used: usedLabel })}
             </span>
             {model.ratio !== null && (
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
-                <div
-                  className={cn(
-                    "h-full rounded-full transition-[width]",
-                    barToneClass(model.tone),
-                  )}
-                  style={{ width: `${Math.round(model.ratio * 100)}%` }}
-                />
-              </div>
+              <Progress
+                value={Math.round(model.ratio * 100)}
+                aria-label={t("composer.contextUsageTitle")}
+                className={cn(
+                  "w-full gap-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:transition-[width]",
+                  barToneIndicatorClass(model.tone),
+                )}
+              />
             )}
             {pending && (
               <p className="text-xs leading-snug text-subtle-foreground">

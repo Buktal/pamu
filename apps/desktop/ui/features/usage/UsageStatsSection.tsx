@@ -38,6 +38,7 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   type UsageSettingsTab,
   useModalScope,
@@ -152,39 +153,29 @@ function UsageTabToolbar({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
-      <div
-        className="inline-flex items-center gap-1 rounded-lg bg-surface p-1"
-        role="tablist"
+      <Tabs
+        value={activeTab}
+        onValueChange={(next) => {
+          if (typeof next === "string") {
+            onTabChange(next as UsageSettingsTab);
+          }
+        }}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "app-usage"}
-          onClick={() => onTabChange("app-usage")}
-          className={cn(
-            "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-            activeTab === "app-usage"
-              ? "bg-panel text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {t("usage.tabAppUsage")}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "runtime-status"}
-          onClick={() => onTabChange("runtime-status")}
-          className={cn(
-            "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-            activeTab === "runtime-status"
-              ? "bg-panel text-foreground shadow-xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {t("usage.tabRuntimeStatus")}
-        </button>
-      </div>
+        <TabsList className="h-auto gap-1 rounded-lg bg-surface p-1">
+          <TabsTrigger
+            value="app-usage"
+            className="flex-none rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground data-active:bg-panel data-active:text-foreground data-active:shadow-xs"
+          >
+            {t("usage.tabAppUsage")}
+          </TabsTrigger>
+          <TabsTrigger
+            value="runtime-status"
+            className="flex-none rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground data-active:bg-panel data-active:text-foreground data-active:shadow-xs"
+          >
+            {t("usage.tabRuntimeStatus")}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
 
       {activeTab === "app-usage" && workspaces.length > 0 && (
         <DropdownMenu>

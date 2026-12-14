@@ -7,10 +7,10 @@ import type {
   UsageDateRange,
   UsageSummary,
 } from "@pamu/contracts";
-import { cn } from "cn";
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   formatCompactTokens,
   formatPercent,
@@ -177,32 +177,29 @@ function UsageTrendCard({
         <h2 className="text-base font-medium text-foreground">
           {t("usage.trendTitle")}
         </h2>
-        <div
-          className="inline-flex items-center gap-1 rounded-lg bg-surface p-1"
-          role="tablist"
-          aria-label={t("usage.trendTitle")}
+        <Tabs
+          value={dateRange}
+          onValueChange={(next) => {
+            if (typeof next === "string") {
+              onDateRangeChange(next as UsageDateRange);
+            }
+          }}
         >
-          {DATE_RANGES.map((opt) => {
-            const active = dateRange === opt.value;
-            return (
-              <button
+          <TabsList
+            aria-label={t("usage.trendTitle")}
+            className="h-auto gap-1 rounded-lg bg-surface p-1"
+          >
+            {DATE_RANGES.map((opt) => (
+              <TabsTrigger
                 key={opt.value}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onDateRangeChange(opt.value)}
-                className={cn(
-                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
-                  active
-                    ? "bg-panel text-foreground shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
+                value={opt.value}
+                className="flex-none rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground data-active:bg-panel data-active:text-foreground data-active:shadow-xs"
               >
                 {t(opt.labelKey)}
-              </button>
-            );
-          })}
-        </div>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
       </div>
       <UsageTrendChartSlot points={snapshot.dailySeries} />
     </section>

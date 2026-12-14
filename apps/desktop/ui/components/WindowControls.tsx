@@ -12,6 +12,7 @@ import {
   subscribeWindowMaximized,
   toggleMaximizeWindow,
 } from "@/agent/shell";
+import { Button } from "@/components/Button";
 import { useSettingsStore } from "@/state";
 
 // Renders custom Win/Linux window caption buttons synchronized with native maximize state.
@@ -51,38 +52,44 @@ export function WindowControls() {
       data-testid="window-controls"
       className="ml-1 flex shrink-0 items-center gap-0.5"
     >
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         aria-label={t("titlebar.minimize")}
         onClick={() => void minimizeWindow().catch(() => {})}
-        className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="text-muted-foreground"
       >
         <Minus className="size-3.5" />
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         aria-label={maximized ? t("titlebar.restore") : t("titlebar.maximize")}
         onClick={() =>
           void toggleMaximizeWindow()
             .then(setMaximized)
             .catch(() => {})
         }
-        className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="text-muted-foreground"
       >
         {maximized ? (
           <Copy className="size-3" />
         ) : (
           <Square className="size-3" />
         )}
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         aria-label={t("titlebar.close")}
         onClick={() => void closeWindow().catch(() => {})}
-        className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="text-muted-foreground hover:bg-destructive hover:text-destructive-foreground"
       >
         <X className="size-3.5" />
-      </button>
+      </Button>
     </div>
   );
 }

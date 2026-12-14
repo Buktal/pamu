@@ -27,6 +27,7 @@ import {
   InputGroupButton,
 } from "@/components/FormField";
 import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { TranslationKey } from "@/i18n";
 import { MarketplaceCard } from "./MarketplaceCard";
 import {
@@ -280,36 +281,34 @@ export function MarketplaceStoreView({
 
       {/* Single-row filter pills + right-aligned search bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label={t("marketplace.title")}
-          className="flex flex-wrap items-center gap-1.5"
+        <Tabs
+          value={activeFilter}
+          onValueChange={(next) => {
+            if (typeof next === "string") {
+              onFilterChange(next as MarketplaceFilterKey);
+            }
+          }}
         >
-          {FILTER_PILLS.map((pill) => {
-            const active = activeFilter === pill.key;
-            return (
-              <button
+          <TabsList
+            variant="line"
+            aria-label={t("marketplace.title")}
+            className="h-auto flex-wrap gap-1.5 bg-transparent p-0"
+          >
+            {FILTER_PILLS.map((pill) => (
+              <TabsTrigger
                 key={pill.key}
-                type="button"
-                role="tab"
-                aria-selected={active}
+                value={pill.key}
                 data-testid={`marketplace-filter-${pill.key}`}
-                onClick={() => onFilterChange(pill.key)}
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  active
-                    ? "border-border-hover bg-selected font-medium text-foreground"
-                    : "border-transparent bg-surface text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-                )}
+                className="h-8 flex-none gap-1.5 rounded-lg border border-transparent bg-surface px-3 text-sm font-normal text-muted-foreground after:hidden hover:bg-surface-hover hover:text-foreground data-active:border-border-hover data-active:bg-selected data-active:font-medium data-active:text-foreground"
               >
                 <span>{t(pill.labelKey)}</span>
                 <span className="font-mono text-xs tabular-nums text-subtle-foreground">
                   {counts[pill.key]}
                 </span>
-              </button>
-            );
-          })}
-        </div>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
 
         <AppInputGroup className="w-full max-w-xs border-border bg-panel hover:border-border-hover">
           <InputGroupAddon align="inline-start">

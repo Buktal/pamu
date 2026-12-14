@@ -11,6 +11,7 @@ import type {
 import { USAGE_THREAD_RANKING_LIMIT } from "@pamu/contracts";
 import { cn } from "cn";
 import { useTranslation } from "react-i18next";
+import { Progress } from "@/components/ui/progress";
 import {
   confidenceBadgeClass,
   formatCompactTokens,
@@ -182,12 +183,11 @@ export function ModelBreakdownTable({
                     </td>
                     <td className="py-2.5 px-3">
                       <div className="flex items-center gap-2">
-                        <div className="h-1.5 w-20 overflow-hidden rounded-full bg-surface">
-                          <div
-                            className="h-full rounded-full bg-info"
-                            style={{ width: `${sharePct}%` }}
-                          />
-                        </div>
+                        <Progress
+                          value={sharePct}
+                          aria-label={row.modelId}
+                          className="w-20 gap-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:bg-info"
+                        />
                         <span className="font-mono text-xs tabular-nums text-muted-foreground">
                           {sharePct}%
                         </span>

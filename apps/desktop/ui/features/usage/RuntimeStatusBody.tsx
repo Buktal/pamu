@@ -14,6 +14,7 @@ import { Check, Copy, RefreshCw, Store } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { Progress } from "@/components/ui/progress";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 
@@ -157,12 +158,12 @@ function InstanceQuotaWindows({
             slot.resetAtMs !== null
               ? Math.max(0, slot.resetAtMs - nowMs)
               : null;
-          const barTone =
+          const barToneIndicatorClass =
             clamped !== null && clamped >= 90
-              ? "bg-destructive"
+              ? "[&_[data-slot=progress-indicator]]:bg-destructive"
               : clamped !== null && clamped >= 75
-                ? "bg-warning"
-                : "bg-primary";
+                ? "[&_[data-slot=progress-indicator]]:bg-warning"
+                : "[&_[data-slot=progress-indicator]]:bg-primary";
           return (
             <div
               key={slot.windowId}
@@ -189,12 +190,14 @@ function InstanceQuotaWindows({
                 </div>
               </div>
               {clamped !== null && (
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-border-subtle">
-                  <div
-                    className={cn("h-full rounded-full", barTone)}
-                    style={{ width: `${clamped}%` }}
-                  />
-                </div>
+                <Progress
+                  value={clamped}
+                  aria-label={slot.label}
+                  className={cn(
+                    "w-full gap-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-border-subtle",
+                    barToneIndicatorClass,
+                  )}
+                />
               )}
             </div>
           );

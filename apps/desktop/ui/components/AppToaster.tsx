@@ -7,6 +7,7 @@ import { cn } from "cn";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
 import { extractErrorMessage } from "@/i18n";
 import {
   type AppToastData,
@@ -92,23 +93,31 @@ function AppToastList() {
                   </Toast.Description>
                   {toast.data?.action && (
                     <div className="pt-1">
-                      <button
+                      <Button
                         type="button"
+                        variant="outline"
+                        size="xs"
                         onClick={() => {
                           toast.data?.action?.onClick();
                           appToastManager.close(toast.id);
                         }}
-                        className="inline-flex h-6 items-center rounded-md border border-border bg-surface px-2 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                       >
                         {toast.data.action.label}
-                      </button>
+                      </Button>
                     </div>
                   )}
                 </div>
               </Toast.Content>
               <Toast.Close
-                aria-label={t("errors.dismiss")}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md opacity-75 transition-colors hover:bg-surface-hover hover:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t("errors.dismiss")}
+                    className="shrink-0 opacity-75 hover:opacity-100"
+                  />
+                }
               >
                 <X className="size-3.5" />
               </Toast.Close>
