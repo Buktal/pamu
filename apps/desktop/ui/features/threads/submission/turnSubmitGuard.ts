@@ -2,8 +2,9 @@
  * Idempotent turn submission guard, bounded per-thread guard registry, and shared send dispatcher.
  * Prevents duplicate execution on rapid clicks/Enter and preserves the original turnId across Home-to-Thread retry handoffs.
  */
+import { LRUCache } from "lru-cache";
 import { extractErrorMessage } from "@/i18n";
-import { MAX_CACHED_THREADS, setBoundedMapEntry } from "@/lib/utils";
+import { MAX_CACHED_THREADS } from "@/lib/utils";
 
 export interface PreparedSubmission {
   turnId: string;
@@ -91,22 +92,23 @@ export class TurnSubmitGuard {
  * Bounded LRU registry mapping thread IDs to TurnSubmitGuard instances so failed sends preserve turnId across view transitions.
  */
 export class TurnSubmitRegistry {
-  private readonly guards = new Map<string, TurnSubmitGuard>();
+  private readonly guards: LRUCache<string, TurnSubmitGuard>;
 
   constructor(
-    private readonly maxEntries: number = MAX_CACHED_THREADS,
+    maxEntries: number = MAX_CACHED_THREADS,
     private readonly createTurnId: () => string = () => crypto.randomUUID(),
-  ) {}
+  ) {
+    this.guards = new LRUCache({ max: Math.max(1, maxEntries) });
+  }
 
   // Returns the guard for threadId, creating and caching it within the LRU bound.
   get(threadId: string): TurnSubmitGuard {
     const existing = this.guards.get(threadId);
     if (existing) {
-      setBoundedMapEntry(this.guards, threadId, existing, this.maxEntries);
       return existing;
     }
     const created = new TurnSubmitGuard(this.createTurnId);
-    setBoundedMapEntry(this.guards, threadId, created, this.maxEntries);
+    this.guards.set(threadId, created);
     return created;
   }
 

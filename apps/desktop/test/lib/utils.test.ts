@@ -1,5 +1,5 @@
 /**
- * Guards shared renderer utilities: cn(), extractErrorMessage(), and bounded LRU Map/Record eviction.
+ * Guards shared renderer utilities: cn(), extractErrorMessage(), and immutable LRU Record eviction.
  */
 import { describe, expect, test } from "bun:test";
 import { cn } from "cn";
@@ -7,7 +7,6 @@ import { CommandFailure } from "@/agent/errors";
 import i18n, { extractErrorMessage } from "@/i18n";
 import {
   MAX_CACHED_THREADS,
-  setBoundedMapEntry,
   upsertLruRecord,
   cn as utilsCn,
 } from "@/lib/utils";
@@ -50,14 +49,7 @@ describe("extractErrorMessage and bounded LRU helpers", () => {
     expect(extractErrorMessage(null)).toBeNull();
   });
 
-  test("enforces exact cap and LRU eviction on Maps and records while protecting active key", () => {
-    const map = new Map<string, number>();
-    setBoundedMapEntry(map, "a", 1, 2);
-    setBoundedMapEntry(map, "b", 2, 2);
-    setBoundedMapEntry(map, "a", 10, 2);
-    setBoundedMapEntry(map, "c", 3, 2);
-    expect([...map.keys()]).toEqual(["a", "c"]);
-
+  test("enforces exact cap and LRU eviction on immutable records while protecting active key", () => {
     let record: Record<string, string> = {};
     let order: string[] = [];
     for (let i = 1; i <= MAX_CACHED_THREADS; i += 1) {

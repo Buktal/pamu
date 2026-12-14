@@ -8,6 +8,7 @@ import type { CreateTerminalInput, TerminalSessionInfo } from "@pamu/contracts";
 import { clamp } from "es-toolkit";
 import { z } from "zod";
 import { create, type StoreApi, type UseBoundStore } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 import {
   clearTerminal,
   closeTerminal,
@@ -123,52 +124,13 @@ const defaultTerminalTransport: TerminalStoreTransport = {
 };
 
 const PersistedTerminalDrawerSchema = z.object({
-  size: z.number().optional(),
+  drawerSize: z.number().optional(),
 });
 
 // Clamps a persisted or dragged bottom drawer percentage height within safe bounds.
 export function clampTerminalDrawerSize(size: number): number {
   if (!Number.isFinite(size)) return DEFAULT_TERMINAL_DRAWER_SIZE;
   return clamp(size, MIN_TERMINAL_DRAWER_SIZE, MAX_TERMINAL_DRAWER_SIZE);
-}
-
-// Reads only the persisted drawer height percentage from localStorage; drawer open state is never persisted.
-export function loadPersistedTerminalDrawerSize(): number {
-  if (
-    typeof window === "undefined" ||
-    typeof window.localStorage === "undefined"
-  ) {
-    return DEFAULT_TERMINAL_DRAWER_SIZE;
-  }
-  try {
-    const raw = window.localStorage.getItem(TERMINAL_DRAWER_STORAGE_KEY);
-    if (!raw) return DEFAULT_TERMINAL_DRAWER_SIZE;
-    const parsed = PersistedTerminalDrawerSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success || parsed.data.size === undefined) {
-      return DEFAULT_TERMINAL_DRAWER_SIZE;
-    }
-    return clampTerminalDrawerSize(parsed.data.size);
-  } catch {
-    return DEFAULT_TERMINAL_DRAWER_SIZE;
-  }
-}
-
-// Persists only the bottom terminal drawer height preference to WebView localStorage.
-function savePersistedTerminalDrawerSize(size: number): void {
-  if (
-    typeof window === "undefined" ||
-    typeof window.localStorage === "undefined"
-  ) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(
-      TERMINAL_DRAWER_STORAGE_KEY,
-      JSON.stringify({ size }),
-    );
-  } catch {
-    // Ignore sandbox or storage quota failures cleanly.
-  }
 }
 
 // Allocates the smallest free stable tab label (`<workspace>`, `<workspace> 2`, ...) without renaming existing tabs.
@@ -330,275 +292,296 @@ export function createTerminalStore(
     Pick<TerminalStoreState, "drawerOpen" | "drawerSize" | "byRoot">
   >,
 ): UseBoundStore<StoreApi<TerminalStoreState>> {
-  return create<TerminalStoreState>((set, get) => {
-    // Updates one execution-root slice immutably without disturbing sibling worktrees or workspaces.
-    const updateRoot = (
-      rootKey: string,
-      updater: (
-        current: ExecutionRootTerminalState,
-      ) => ExecutionRootTerminalState,
-    ) => {
-      set((state) => {
-        const current = state.byRoot[rootKey] ?? EMPTY_ROOT_TERMINAL_STATE;
-        return {
-          byRoot: {
-            ...state.byRoot,
-            [rootKey]: updater(current),
-          },
-        };
-      });
-    };
-
-    // Records a classified inline error notice on one execution-root slice.
-    const setErrorNotice = (rootKey: string, error: unknown) => {
-      updateRoot(rootKey, (slice) => ({
-        ...slice,
-        notice: classifyTerminalError(error),
-      }));
-    };
-
-    return {
-      drawerOpen: initialState?.drawerOpen ?? false,
-      drawerSize:
-        initialState?.drawerSize !== undefined
-          ? clampTerminalDrawerSize(initialState.drawerSize)
-          : loadPersistedTerminalDrawerSize(),
-      byRoot: initialState?.byRoot ?? {},
-
-      // Explicitly opens or collapses the bottom terminal drawer without affecting PTYs.
-      setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
-
-      // Clamps and persists the dragged bottom terminal drawer height percentage.
-      setDrawerSize: (size) => {
-        const clamped = clampTerminalDrawerSize(size);
-        savePersistedTerminalDrawerSize(clamped);
-        set({ drawerSize: clamped });
-      },
-
-      // Opens the drawer for an execution root, syncing live host sessions and lazily spawning the first tab.
-      openDrawerForRoot: async (target) => {
-        set({ drawerOpen: true });
-        if (!target) return;
-        const synced = await get().syncTerminalsForRoot(target);
-        const latest = getExecutionRootTerminalState(
-          get().byRoot,
-          target.rootKey,
-        );
-        if (synced.length === 0 && latest.tabs.length === 0) {
-          await get().createTab(target);
-        }
-      },
-
-      // Toggles the bottom terminal drawer open or collapsed for the active execution root.
-      toggleDrawerForRoot: async (target) => {
-        if (get().drawerOpen) {
-          set({ drawerOpen: false });
-          return;
-        }
-        await get().openDrawerForRoot(target);
-      },
-
-      // Pulls authoritative open terminal sessions for one execution root without auto-spawning.
-      syncTerminalsForRoot: async (target) => {
-        try {
-          const rawSessions = await transport.listTerminals(
-            target.workspaceId,
-            target.worktreePath,
-          );
-          const sessions = rawSessions.filter(
-            (session) =>
-              buildExecutionRootKey(
-                session.workspaceId,
-                session.worktreePath,
-              ) === target.rootKey,
-          );
-          updateRoot(target.rootKey, (current) =>
-            reconcileSyncedSlice(current, sessions),
-          );
-          return sessions;
-        } catch {
-          return getExecutionRootTerminalState(get().byRoot, target.rootKey)
-            .tabs;
-        }
-      },
-
-      // Spawns a new stable-labeled terminal tab in `target` and surfaces structured error/retry feedback on failure.
-      createTab: async (target, options) => {
-        const current = getExecutionRootTerminalState(
-          get().byRoot,
-          target.rootKey,
-        );
-        if (current.creating) return null;
-        updateRoot(target.rootKey, (slice) => ({
-          ...slice,
-          creating: true,
-          notice: null,
-          creationError: null,
-        }));
-        try {
-          const latestTabs = getExecutionRootTerminalState(
-            get().byRoot,
-            target.rootKey,
-          ).tabs;
-          const requestedLabel = options?.label?.trim();
-          const label =
-            requestedLabel ||
-            allocateNextTabLabel(
-              target.workspaceName ?? "terminal",
-              latestTabs.map((tab) => tab.label),
-            );
-          const created = await transport.createTerminal({
-            workspaceId: target.workspaceId,
-            worktreePath: target.worktreePath,
-            cwd: null,
-            shell: null,
-            label,
-            cols: null,
-            rows: null,
+  return create<TerminalStoreState>()(
+    persist(
+      (set, get) => {
+        // Updates one execution-root slice immutably without disturbing sibling worktrees or workspaces.
+        const updateRoot = (
+          rootKey: string,
+          updater: (
+            current: ExecutionRootTerminalState,
+          ) => ExecutionRootTerminalState,
+        ) => {
+          set((state) => {
+            const current = state.byRoot[rootKey] ?? EMPTY_ROOT_TERMINAL_STATE;
+            return {
+              byRoot: {
+                ...state.byRoot,
+                [rootKey]: updater(current),
+              },
+            };
           });
-          updateRoot(target.rootKey, (slice) =>
-            applyCreatedTab(slice, created),
-          );
-          return created;
-        } catch (error) {
-          const classified = classifyTerminalError(error);
-          updateRoot(target.rootKey, (slice) =>
-            applyCreateFailure(slice, classified),
-          );
-          return null;
-        }
-      },
+        };
 
-      // Selects one open terminal tab within `rootKey` and clears transient notices.
-      selectTab: (rootKey, terminalId) => {
-        updateRoot(rootKey, (slice) => {
-          if (!slice.tabs.some((tab) => tab.terminalId === terminalId)) {
-            return slice;
-          }
-          return { ...slice, activeTerminalId: terminalId, notice: null };
-        });
-      },
-
-      // Closes a terminal tab on the host, removing it locally if already gone (`terminal_not_found`).
-      closeTab: async (rootKey, terminalId) => {
-        try {
-          await transport.closeTerminal(terminalId);
-        } catch (error) {
-          if (!hasCommandFailureCode(error, "terminal_not_found")) {
-            setErrorNotice(rootKey, error);
-            return;
-          }
-        }
-        get().handleSessionClosed(rootKey, terminalId);
-      },
-
-      // Stops a running terminal session while keeping its tab and scrollback open.
-      stopSession: async (rootKey, terminalId) => {
-        try {
-          const updated = await transport.stopTerminal(terminalId);
-          get().applySessionUpdate(updated);
-          return updated;
-        } catch (error) {
-          setErrorNotice(rootKey, error);
-          return null;
-        }
-      },
-
-      // Restarts an existing terminal session in place and clears previous inline notices on success.
-      restartSession: async (rootKey, terminalId) => {
-        try {
-          const updated = await transport.restartTerminal(terminalId);
+        // Records a classified inline error notice on one execution-root slice.
+        const setErrorNotice = (rootKey: string, error: unknown) => {
           updateRoot(rootKey, (slice) => ({
             ...slice,
-            tabs: slice.tabs.map((tab) =>
-              tab.terminalId === updated.terminalId ? updated : tab,
-            ),
-            notice: null,
+            notice: classifyTerminalError(error),
           }));
-          return updated;
-        } catch (error) {
-          setErrorNotice(rootKey, error);
-          return null;
-        }
-      },
+        };
 
-      // Clears the backend in-memory scrollback buffer for one terminal session.
-      clearSession: async (rootKey, terminalId) => {
-        try {
-          await transport.clearTerminal(terminalId);
-        } catch (error) {
-          setErrorNotice(rootKey, error);
-        }
-      },
+        return {
+          drawerOpen: initialState?.drawerOpen ?? false,
+          drawerSize:
+            initialState?.drawerSize !== undefined
+              ? clampTerminalDrawerSize(initialState.drawerSize)
+              : DEFAULT_TERMINAL_DRAWER_SIZE,
+          byRoot: initialState?.byRoot ?? {},
 
-      // Surfaces a viewport write failure (e.g. > 64 KiB paste rejection) as an inline header notice.
-      reportWriteError: (rootKey, error) => {
-        setErrorNotice(rootKey, error);
-      },
+          // Explicitly opens or collapses the bottom terminal drawer without affecting PTYs.
+          setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
 
-      // Applies a live session metadata update received from the terminal stream to its owning execution root.
-      applySessionUpdate: (session) => {
-        const rootKey = buildExecutionRootKey(
-          session.workspaceId,
-          session.worktreePath ?? null,
-        );
-        updateRoot(rootKey, (slice) => {
-          if (
-            !slice.tabs.some((tab) => tab.terminalId === session.terminalId)
-          ) {
-            return slice;
+          // Clamps and persists the dragged bottom terminal drawer height percentage.
+          setDrawerSize: (size) => {
+            set({ drawerSize: clampTerminalDrawerSize(size) });
+          },
+
+          // Opens the drawer for an execution root, syncing live host sessions and lazily spawning the first tab.
+          openDrawerForRoot: async (target) => {
+            set({ drawerOpen: true });
+            if (!target) return;
+            const synced = await get().syncTerminalsForRoot(target);
+            const latest = getExecutionRootTerminalState(
+              get().byRoot,
+              target.rootKey,
+            );
+            if (synced.length === 0 && latest.tabs.length === 0) {
+              await get().createTab(target);
+            }
+          },
+
+          // Toggles the bottom terminal drawer open or collapsed for the active execution root.
+          toggleDrawerForRoot: async (target) => {
+            if (get().drawerOpen) {
+              set({ drawerOpen: false });
+              return;
+            }
+            await get().openDrawerForRoot(target);
+          },
+
+          // Pulls authoritative open terminal sessions for one execution root without auto-spawning.
+          syncTerminalsForRoot: async (target) => {
+            try {
+              const rawSessions = await transport.listTerminals(
+                target.workspaceId,
+                target.worktreePath,
+              );
+              const sessions = rawSessions.filter(
+                (session) =>
+                  buildExecutionRootKey(
+                    session.workspaceId,
+                    session.worktreePath,
+                  ) === target.rootKey,
+              );
+              updateRoot(target.rootKey, (current) =>
+                reconcileSyncedSlice(current, sessions),
+              );
+              return sessions;
+            } catch {
+              return getExecutionRootTerminalState(get().byRoot, target.rootKey)
+                .tabs;
+            }
+          },
+
+          // Spawns a new stable-labeled terminal tab in `target` and surfaces structured error/retry feedback on failure.
+          createTab: async (target, options) => {
+            const current = getExecutionRootTerminalState(
+              get().byRoot,
+              target.rootKey,
+            );
+            if (current.creating) return null;
+            updateRoot(target.rootKey, (slice) => ({
+              ...slice,
+              creating: true,
+              notice: null,
+              creationError: null,
+            }));
+            try {
+              const latestTabs = getExecutionRootTerminalState(
+                get().byRoot,
+                target.rootKey,
+              ).tabs;
+              const requestedLabel = options?.label?.trim();
+              const label =
+                requestedLabel ||
+                allocateNextTabLabel(
+                  target.workspaceName ?? "terminal",
+                  latestTabs.map((tab) => tab.label),
+                );
+              const created = await transport.createTerminal({
+                workspaceId: target.workspaceId,
+                worktreePath: target.worktreePath,
+                cwd: null,
+                shell: null,
+                label,
+                cols: null,
+                rows: null,
+              });
+              updateRoot(target.rootKey, (slice) =>
+                applyCreatedTab(slice, created),
+              );
+              return created;
+            } catch (error) {
+              const classified = classifyTerminalError(error);
+              updateRoot(target.rootKey, (slice) =>
+                applyCreateFailure(slice, classified),
+              );
+              return null;
+            }
+          },
+
+          // Selects one open terminal tab within `rootKey` and clears transient notices.
+          selectTab: (rootKey, terminalId) => {
+            updateRoot(rootKey, (slice) => {
+              if (!slice.tabs.some((tab) => tab.terminalId === terminalId)) {
+                return slice;
+              }
+              return { ...slice, activeTerminalId: terminalId, notice: null };
+            });
+          },
+
+          // Closes a terminal tab on the host, removing it locally if already gone (`terminal_not_found`).
+          closeTab: async (rootKey, terminalId) => {
+            try {
+              await transport.closeTerminal(terminalId);
+            } catch (error) {
+              if (!hasCommandFailureCode(error, "terminal_not_found")) {
+                setErrorNotice(rootKey, error);
+                return;
+              }
+            }
+            get().handleSessionClosed(rootKey, terminalId);
+          },
+
+          // Stops a running terminal session while keeping its tab and scrollback open.
+          stopSession: async (rootKey, terminalId) => {
+            try {
+              const updated = await transport.stopTerminal(terminalId);
+              get().applySessionUpdate(updated);
+              return updated;
+            } catch (error) {
+              setErrorNotice(rootKey, error);
+              return null;
+            }
+          },
+
+          // Restarts an existing terminal session in place and clears previous inline notices on success.
+          restartSession: async (rootKey, terminalId) => {
+            try {
+              const updated = await transport.restartTerminal(terminalId);
+              updateRoot(rootKey, (slice) => ({
+                ...slice,
+                tabs: slice.tabs.map((tab) =>
+                  tab.terminalId === updated.terminalId ? updated : tab,
+                ),
+                notice: null,
+              }));
+              return updated;
+            } catch (error) {
+              setErrorNotice(rootKey, error);
+              return null;
+            }
+          },
+
+          // Clears the backend in-memory scrollback buffer for one terminal session.
+          clearSession: async (rootKey, terminalId) => {
+            try {
+              await transport.clearTerminal(terminalId);
+            } catch (error) {
+              setErrorNotice(rootKey, error);
+            }
+          },
+
+          // Surfaces a viewport write failure (e.g. > 64 KiB paste rejection) as an inline header notice.
+          reportWriteError: (rootKey, error) => {
+            setErrorNotice(rootKey, error);
+          },
+
+          // Applies a live session metadata update received from the terminal stream to its owning execution root.
+          applySessionUpdate: (session) => {
+            const rootKey = buildExecutionRootKey(
+              session.workspaceId,
+              session.worktreePath ?? null,
+            );
+            updateRoot(rootKey, (slice) => {
+              if (
+                !slice.tabs.some((tab) => tab.terminalId === session.terminalId)
+              ) {
+                return slice;
+              }
+              return {
+                ...slice,
+                tabs: slice.tabs.map((tab) =>
+                  tab.terminalId === session.terminalId ? session : tab,
+                ),
+              };
+            });
+          },
+
+          // Removes a closed terminal tab and collapses the drawer when the root's last tab closes.
+          handleSessionClosed: (rootKey, terminalId) => {
+            set((state) => {
+              const current = state.byRoot[rootKey];
+              if (!current) return state;
+              const transition = computeClosedTabTransition(
+                current,
+                terminalId,
+              );
+              if (!transition) return state;
+              return {
+                drawerOpen: transition.shouldCollapseDrawer
+                  ? false
+                  : state.drawerOpen,
+                byRoot: {
+                  ...state.byRoot,
+                  [rootKey]: transition.nextSlice,
+                },
+              };
+            });
+          },
+
+          // Dismisses any visible inline notice for `rootKey`.
+          dismissNotice: (rootKey) => {
+            updateRoot(rootKey, (slice) => ({ ...slice, notice: null }));
+          },
+
+          // Clears the empty-root creation failure state for `rootKey`.
+          clearCreationError: (rootKey) => {
+            updateRoot(rootKey, (slice) => ({
+              ...slice,
+              creationError: null,
+            }));
+          },
+
+          // Resets in-memory terminal store state cleanly between unit tests.
+          resetForTests: () => {
+            set({
+              drawerOpen: false,
+              drawerSize: DEFAULT_TERMINAL_DRAWER_SIZE,
+              byRoot: {},
+            });
+          },
+        };
+      },
+      {
+        name: TERMINAL_DRAWER_STORAGE_KEY,
+        storage: createJSONStorage(() => window.localStorage),
+        partialize: (state) => ({ drawerSize: state.drawerSize }),
+        merge: (persisted, current) => {
+          if (initialState?.drawerSize !== undefined) return current;
+          const parsed = PersistedTerminalDrawerSchema.safeParse(persisted);
+          if (!parsed.success || parsed.data.drawerSize === undefined) {
+            return current;
           }
           return {
-            ...slice,
-            tabs: slice.tabs.map((tab) =>
-              tab.terminalId === session.terminalId ? session : tab,
-            ),
+            ...current,
+            drawerSize: clampTerminalDrawerSize(parsed.data.drawerSize),
           };
-        });
+        },
       },
-
-      // Removes a closed terminal tab and collapses the drawer when the root's last tab closes.
-      handleSessionClosed: (rootKey, terminalId) => {
-        set((state) => {
-          const current = state.byRoot[rootKey];
-          if (!current) return state;
-          const transition = computeClosedTabTransition(current, terminalId);
-          if (!transition) return state;
-          return {
-            drawerOpen: transition.shouldCollapseDrawer
-              ? false
-              : state.drawerOpen,
-            byRoot: {
-              ...state.byRoot,
-              [rootKey]: transition.nextSlice,
-            },
-          };
-        });
-      },
-
-      // Dismisses any visible inline notice for `rootKey`.
-      dismissNotice: (rootKey) => {
-        updateRoot(rootKey, (slice) => ({ ...slice, notice: null }));
-      },
-
-      // Clears the empty-root creation failure state for `rootKey`.
-      clearCreationError: (rootKey) => {
-        updateRoot(rootKey, (slice) => ({
-          ...slice,
-          creationError: null,
-        }));
-      },
-
-      // Resets in-memory terminal store state cleanly between unit tests.
-      resetForTests: () => {
-        set({
-          drawerOpen: false,
-          drawerSize: DEFAULT_TERMINAL_DRAWER_SIZE,
-          byRoot: {},
-        });
-      },
-    };
-  });
+    ),
+  );
 }
 
 export const useTerminalStore = createTerminalStore();

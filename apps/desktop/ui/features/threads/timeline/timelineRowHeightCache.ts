@@ -2,7 +2,7 @@
  * Bounded LRU row-height cache for the virtualized conversation timeline.
  * Preserves measured row heights for unmounted items across thread switches and re-renders.
  */
-import { setBoundedMapEntry } from "@/lib/utils";
+import { LRUCache } from "lru-cache";
 
 /** Fallback height estimate in pixels before a per-turn timeline row is measured in the DOM. */
 export const DEFAULT_ROW_HEIGHT_ESTIMATE_PX = 180;
@@ -15,11 +15,11 @@ export const MAX_ROW_HEIGHT_CACHE_ENTRIES = 4000;
  * Evicts the least recently updated entry when exceeding MAX_ROW_HEIGHT_CACHE_ENTRIES.
  */
 export class TimelineRowHeightCache {
-  private readonly sizes = new Map<string, number>();
+  private readonly sizes: LRUCache<string, number>;
 
-  constructor(
-    private readonly maxEntries: number = MAX_ROW_HEIGHT_CACHE_ENTRIES,
-  ) {}
+  constructor(maxEntries: number = MAX_ROW_HEIGHT_CACHE_ENTRIES) {
+    this.sizes = new LRUCache({ max: Math.max(1, maxEntries) });
+  }
 
   // Returns the current number of cached row height measurements.
   get size(): number {
@@ -29,12 +29,12 @@ export class TimelineRowHeightCache {
   // Records a measured height for key, refreshing its recency and enforcing the upper bound.
   set(key: string, heightPx: number): void {
     if (!Number.isFinite(heightPx) || heightPx <= 0) return;
-    setBoundedMapEntry(this.sizes, key, heightPx, this.maxEntries);
+    this.sizes.set(key, heightPx);
   }
 
   // Reads a previously measured row height without altering fallback behavior.
   get(key: string): number | undefined {
-    return this.sizes.get(key);
+    return this.sizes.peek(key);
   }
 
   // Returns the measured height for key or falls back to the estimated pixel height.
@@ -43,7 +43,7 @@ export class TimelineRowHeightCache {
     fallbackPx: number = DEFAULT_ROW_HEIGHT_ESTIMATE_PX,
   ): number {
     if (key === undefined) return fallbackPx;
-    return this.sizes.get(key) ?? fallbackPx;
+    return this.sizes.peek(key) ?? fallbackPx;
   }
 
   // Clears all cached measurements when viewport width or font scale changes materially.

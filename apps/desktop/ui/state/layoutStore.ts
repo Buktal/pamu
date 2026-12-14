@@ -6,6 +6,7 @@
 import { clamp } from "es-toolkit";
 import { z } from "zod";
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 import type { ShellView } from "./navigationStore";
 
 export type SidePaneTab = "files" | "changes";
@@ -28,12 +29,6 @@ export const WORKSPACE_LAYOUT_CONSTRAINTS = {
 } as const;
 
 const SIDE_PANE_STORAGE_KEY = "pamu.sidePaneState.v1";
-
-interface PersistedSidePaneState {
-  open: boolean;
-  tab: SidePaneTab;
-  size: number;
-}
 
 export interface LayoutStoreState {
   sidebarOpen: boolean;
@@ -82,126 +77,65 @@ export function computeShellPaneVisibility(params: {
 }
 
 const PersistedSidePaneStateSchema = z.object({
-  open: z.boolean().optional(),
-  tab: z.enum(["files", "changes"]).optional(),
-  size: z.number().optional(),
+  sidePaneOpen: z.boolean().optional(),
+  sidePaneTab: z.enum(["files", "changes"]).optional(),
+  sidePaneSize: z.number().optional(),
 });
 
-// Safely hydrates side-pane open, tab, and width state from WebView localStorage when available.
-function loadPersistedSidePaneState(): PersistedSidePaneState {
-  const fallback: PersistedSidePaneState = {
-    open: false,
-    tab: "files",
-    size: DEFAULT_SIDE_PANE_SIZE,
-  };
-  if (
-    typeof window === "undefined" ||
-    typeof window.localStorage === "undefined"
-  ) {
-    return fallback;
-  }
-  try {
-    const raw = window.localStorage.getItem(SIDE_PANE_STORAGE_KEY);
-    if (!raw) return fallback;
-    const parsed = PersistedSidePaneStateSchema.safeParse(JSON.parse(raw));
-    if (!parsed.success) return fallback;
-    return {
-      open: parsed.data.open ?? fallback.open,
-      tab: parsed.data.tab ?? fallback.tab,
-      size:
-        parsed.data.size !== undefined
-          ? clampSidePaneSize(parsed.data.size)
-          : fallback.size,
-    };
-  } catch {
-    return fallback;
-  }
-}
-
-// Safely writes side-pane layout preferences to WebView localStorage without throwing in private/test environments.
-function savePersistedSidePaneState(state: PersistedSidePaneState): void {
-  if (
-    typeof window === "undefined" ||
-    typeof window.localStorage === "undefined"
-  ) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(SIDE_PANE_STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota or sandbox errors cleanly.
-  }
-}
-
-const INITIAL_SIDE_PANE_STATE = loadPersistedSidePaneState();
-
 // Zustand store managing left sidebar visibility and persisted right sibling workspace side-pane state.
-export const useLayoutStore = create<LayoutStoreState>((set) => ({
-  sidebarOpen: true,
-  sidePaneOpen: INITIAL_SIDE_PANE_STATE.open,
-  sidePaneTab: INITIAL_SIDE_PANE_STATE.tab,
-  sidePaneSize: INITIAL_SIDE_PANE_STATE.size,
+export const useLayoutStore = create<LayoutStoreState>()(
+  persist(
+    (set) => ({
+      sidebarOpen: true,
+      sidePaneOpen: false,
+      sidePaneTab: "files",
+      sidePaneSize: DEFAULT_SIDE_PANE_SIZE,
 
-  // Toggles left sidebar visibility while preserving current search state.
-  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+      // Toggles left sidebar visibility while preserving current search state.
+      toggleSidebar: () =>
+        set((state) => ({ sidebarOpen: !state.sidebarOpen })),
 
-  // Explicitly sets left sidebar visibility.
-  setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
+      // Explicitly sets left sidebar visibility.
+      setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
 
-  // Toggles right sibling workspace side-pane visibility and persists the preference.
-  toggleSidePane: () =>
-    set((state) => {
-      const nextOpen = !state.sidePaneOpen;
-      savePersistedSidePaneState({
-        open: nextOpen,
-        tab: state.sidePaneTab,
-        size: state.sidePaneSize,
-      });
-      return { sidePaneOpen: nextOpen };
+      // Toggles right sibling workspace side-pane visibility and persists the preference.
+      toggleSidePane: () =>
+        set((state) => ({ sidePaneOpen: !state.sidePaneOpen })),
+
+      // Sets right sibling workspace side-pane visibility explicitly and persists the preference.
+      setSidePaneOpen: (sidePaneOpen) => set({ sidePaneOpen }),
+
+      // Switches the active right side-pane tab (`files` or `changes`) and persists the selection.
+      setSidePaneTab: (sidePaneTab) => set({ sidePaneTab }),
+
+      // Opens the right sibling side pane directly on a target tab and persists both flags.
+      openSidePaneTab: (sidePaneTab) =>
+        set({ sidePaneOpen: true, sidePaneTab }),
+
+      // Persists a clamped right sibling side-pane percentage width after user drag resizing.
+      setSidePaneSize: (size) => set({ sidePaneSize: clampSidePaneSize(size) }),
     }),
-
-  // Sets right sibling workspace side-pane visibility explicitly and persists the preference.
-  setSidePaneOpen: (sidePaneOpen) =>
-    set((state) => {
-      savePersistedSidePaneState({
-        open: sidePaneOpen,
-        tab: state.sidePaneTab,
-        size: state.sidePaneSize,
-      });
-      return { sidePaneOpen };
-    }),
-
-  // Switches the active right side-pane tab (`files` or `changes`) and persists the selection.
-  setSidePaneTab: (sidePaneTab) =>
-    set((state) => {
-      savePersistedSidePaneState({
-        open: state.sidePaneOpen,
-        tab: sidePaneTab,
-        size: state.sidePaneSize,
-      });
-      return { sidePaneTab };
-    }),
-
-  // Opens the right sibling side pane directly on a target tab and persists both flags.
-  openSidePaneTab: (sidePaneTab) =>
-    set((state) => {
-      savePersistedSidePaneState({
-        open: true,
-        tab: sidePaneTab,
-        size: state.sidePaneSize,
-      });
-      return { sidePaneOpen: true, sidePaneTab };
-    }),
-
-  // Persists a clamped right sibling side-pane percentage width after user drag resizing.
-  setSidePaneSize: (size) =>
-    set((state) => {
-      const clamped = clampSidePaneSize(size);
-      savePersistedSidePaneState({
-        open: state.sidePaneOpen,
-        tab: state.sidePaneTab,
-        size: clamped,
-      });
-      return { sidePaneSize: clamped };
-    }),
-}));
+    {
+      name: SIDE_PANE_STORAGE_KEY,
+      storage: createJSONStorage(() => window.localStorage),
+      partialize: (state) => ({
+        sidePaneOpen: state.sidePaneOpen,
+        sidePaneTab: state.sidePaneTab,
+        sidePaneSize: state.sidePaneSize,
+      }),
+      merge: (persisted, current) => {
+        const parsed = PersistedSidePaneStateSchema.safeParse(persisted);
+        if (!parsed.success) return current;
+        return {
+          ...current,
+          sidePaneOpen: parsed.data.sidePaneOpen ?? current.sidePaneOpen,
+          sidePaneTab: parsed.data.sidePaneTab ?? current.sidePaneTab,
+          sidePaneSize:
+            parsed.data.sidePaneSize !== undefined
+              ? clampSidePaneSize(parsed.data.sidePaneSize)
+              : current.sidePaneSize,
+        };
+      },
+    },
+  ),
+);

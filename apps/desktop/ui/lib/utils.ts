@@ -1,6 +1,6 @@
 /**
  * Shared renderer utilities: re-exports `cn` for shadcn CLI aliases (`components.json`),
- * UTF-8 byte length measurement, and bounded LRU cache helpers.
+ * UTF-8 byte length measurement, and immutable key-ordered LRU record helper.
  */
 export { cn } from "cn";
 
@@ -12,23 +12,6 @@ const utf8Encoder = new TextEncoder();
 // Returns the exact UTF-8 byte length of a JavaScript string without mutating input.
 export function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).byteLength;
-}
-
-// Writes one key-value pair into a Map with LRU recency refresh and bounded capacity eviction.
-export function setBoundedMapEntry<K, V>(
-  map: Map<K, V>,
-  key: K,
-  value: V,
-  maxEntries: number,
-): void {
-  // Map preserves insertion order; delete-then-set moves key to the most-recent tail.
-  map.delete(key);
-  map.set(key, value);
-  while (map.size > maxEntries) {
-    const oldest = map.keys().next();
-    if (oldest.done) break;
-    map.delete(oldest.value);
-  }
 }
 
 // Updates an immutable key-ordered LRU record while keeping an optional protected key resident.

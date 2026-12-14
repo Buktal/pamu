@@ -10,8 +10,9 @@ import type {
   Question,
   QuestionAnswer,
 } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import { hasCommandFailureCode } from "@/agent/errors";
-import { MAX_CACHED_THREADS, setBoundedMapEntry } from "@/lib/utils";
+import { MAX_CACHED_THREADS } from "@/lib/utils";
 
 /** Upper bound on in-memory multi-question form drafts retained across thread switches. */
 export const MAX_CACHED_INTERACTION_DRAFTS = MAX_CACHED_THREADS;
@@ -376,18 +377,17 @@ export function isStaleInteractionError(error: unknown): boolean {
  * Bounded per-request submission lock preventing duplicate agent_respond IPC calls from rapid clicks.
  */
 export class InteractionResponseGuard {
-  private readonly inFlight = new Map<string, true>();
-  private readonly maxEntries: number;
+  private readonly inFlight: LRUCache<string, true>;
 
   // Initializes the bounded in-flight guard with an explicit upper entry limit.
   constructor(maxEntries: number = MAX_CACHED_INTERACTION_DRAFTS) {
-    this.maxEntries = maxEntries;
+    this.inFlight = new LRUCache({ max: Math.max(1, maxEntries) });
   }
 
   // Acquires the in-flight lock for requestId; returns false if a response is already pending.
   begin(requestId: string): boolean {
     if (this.inFlight.has(requestId)) return false;
-    setBoundedMapEntry(this.inFlight, requestId, true, this.maxEntries);
+    this.inFlight.set(requestId, true);
     return true;
   }
 

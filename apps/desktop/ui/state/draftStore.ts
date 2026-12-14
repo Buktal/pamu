@@ -12,6 +12,7 @@ import {
   type WorkspaceReference,
 } from "@pamu/contracts";
 import { debounce } from "es-toolkit";
+import { LRUCache } from "lru-cache";
 import { z } from "zod";
 import { create } from "zustand";
 import {
@@ -22,7 +23,6 @@ import {
 import { isDesktopHost } from "@/agent/shell";
 import {
   MAX_CACHED_THREADS,
-  setBoundedMapEntry,
   upsertLruRecord,
   utf8ByteLength,
 } from "@/lib/utils";
@@ -43,25 +43,23 @@ type DebouncedDraftPersister = ReturnType<typeof debounce<DraftPersistTask>>;
 
 const DRAFT_PERSIST_DEBOUNCE_MS = 400;
 const pendingDraftPersisters = new Map<string, DebouncedDraftPersister>();
-const hydratedDraftThreads = new Set<string>();
+const hydratedDraftThreads = new LRUCache<string, true>({
+  max: MAX_COMPOSER_DRAFTS,
+});
 const inFlightDraftHydrations = new Set<string>();
-const draftMutationEpochs = new Map<string, number>();
+const draftMutationEpochs = new LRUCache<string, number>({
+  max: MAX_CACHED_THREADS,
+});
 
 // Advances a thread's local mutation epoch so any in-flight SQLite hydration resolves as stale.
 function bumpDraftMutationEpoch(threadId: string): void {
   const next = (draftMutationEpochs.get(threadId) ?? 0) + 1;
-  setBoundedMapEntry(draftMutationEpochs, threadId, next, MAX_CACHED_THREADS);
+  draftMutationEpochs.set(threadId, next);
 }
 
 // Marks `threadId` as hydrated while keeping `hydratedDraftThreads` bounded to `MAX_THREAD_DRAFTS`.
 function markDraftThreadHydrated(threadId: string): void {
-  hydratedDraftThreads.delete(threadId);
-  hydratedDraftThreads.add(threadId);
-  while (hydratedDraftThreads.size > MAX_THREAD_DRAFTS) {
-    const oldest = hydratedDraftThreads.values().next().value;
-    if (oldest === undefined) break;
-    hydratedDraftThreads.delete(oldest);
-  }
+  hydratedDraftThreads.set(threadId, true);
 }
 
 // Removes threads evicted by the in-memory draft LRU so reopening them can re-hydrate from SQLite.

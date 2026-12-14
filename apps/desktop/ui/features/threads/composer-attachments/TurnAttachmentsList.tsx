@@ -4,6 +4,7 @@
  */
 
 import type { TurnAttachmentMeta } from "@pamu/contracts";
+import { LRUCache } from "lru-cache";
 import { FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import { useEffect, useState } from "react";
 import { getAttachmentPreview } from "@/agent/client";
@@ -15,19 +16,9 @@ import {
 
 // Bounded in-memory preview cache for historical turns so switching threads avoids redundant IPC reads.
 const MAX_PREVIEW_CACHE_ENTRIES = 128;
-const previewCache = new Map<string, string | null>();
-
-// Stores one resolved preview URL in the bounded FIFO cache.
-function cachePreview(key: string, value: string | null): void {
-  if (previewCache.has(key)) {
-    previewCache.delete(key);
-  }
-  previewCache.set(key, value);
-  if (previewCache.size > MAX_PREVIEW_CACHE_ENTRIES) {
-    const oldest = previewCache.keys().next().value;
-    if (oldest !== undefined) previewCache.delete(oldest);
-  }
-}
+const previewCache = new LRUCache<string, { url: string | null }>({
+  max: MAX_PREVIEW_CACHE_ENTRIES,
+});
 
 // Renders one historical image thumbnail tile with lazy on-demand preview hydration when needed.
 function HistoryImageAttachment({
@@ -39,7 +30,8 @@ function HistoryImageAttachment({
 }) {
   const cacheKey = `${threadId}:${attachment.id}`;
   const [src, setSrc] = useState<string | null>(
-    () => attachment.thumbnailDataUrl ?? previewCache.get(cacheKey) ?? null,
+    () =>
+      attachment.thumbnailDataUrl ?? previewCache.get(cacheKey)?.url ?? null,
   );
 
   useEffect(() => {
@@ -48,17 +40,17 @@ function HistoryImageAttachment({
       return;
     }
     if (previewCache.has(cacheKey)) {
-      setSrc(previewCache.get(cacheKey) ?? null);
+      setSrc(previewCache.get(cacheKey)?.url ?? null);
       return;
     }
     let active = true;
     void getAttachmentPreview({ threadId, attachmentId: attachment.id })
       .then((resolved) => {
-        cachePreview(cacheKey, resolved);
+        previewCache.set(cacheKey, { url: resolved });
         if (active) setSrc(resolved);
       })
       .catch(() => {
-        cachePreview(cacheKey, null);
+        previewCache.set(cacheKey, { url: null });
       });
     return () => {
       active = false;
