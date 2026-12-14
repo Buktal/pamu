@@ -104,4 +104,4 @@ bun run build
 
 部分设计与工程实践参考了以下开源项目：
 
-[T3Code](https://github.com/pingdotgg/t3code) · [ZCode](https://github.com/zai-org/ZCode) · [LoopForge](https://github.com/Tencent/LoopForge) · [Kettu](https://github.com/kettuAI/kettu)
+[T3Code](https://github.com/pingdotgg/t3code) · [ZCode](https://github.com/zai-org/ZCode) · [LoopForge](https://github.com/Tencent/LoopForge)

@@ -25,6 +25,7 @@ import {
 } from "@/components/FormField";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { Spinner } from "@/components/ui/spinner";
+import { extractErrorMessage } from "@/i18n";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { isImeComposing } from "@/lib/shortcuts";
 
@@ -54,6 +55,7 @@ export function WorkspaceFileSearchBar({
   const listboxId = useId();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<WorkspaceFileEntry[]>([]);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -80,12 +82,14 @@ export function WorkspaceFileSearchBar({
             .then((response) => {
               if (requestIdRef.current !== params.reqId) return;
               setResults(response.entries);
+              setSearchError(null);
               setActiveIndex(0);
               setLoading(false);
             })
-            .catch(() => {
+            .catch((error) => {
               if (requestIdRef.current !== params.reqId) return;
               setResults([]);
+              setSearchError(extractErrorMessage(error));
               setLoading(false);
             });
         },
@@ -104,6 +108,7 @@ export function WorkspaceFileSearchBar({
     requestIdRef.current += 1;
     setQuery("");
     setResults([]);
+    setSearchError(null);
     setLoading(false);
     setOpen(false);
     setActiveIndex(0);
@@ -116,6 +121,7 @@ export function WorkspaceFileSearchBar({
       debouncedSearch.cancel();
       requestIdRef.current += 1;
       setResults([]);
+      setSearchError(null);
       setLoading(false);
       setOpen(false);
       setActiveIndex(0);
@@ -124,6 +130,7 @@ export function WorkspaceFileSearchBar({
 
     setOpen(true);
     setLoading(true);
+    setSearchError(null);
     const reqId = ++requestIdRef.current;
     debouncedSearch({
       workspaceId: executionRoot.workspaceId,
@@ -249,6 +256,13 @@ export function WorkspaceFileSearchBar({
             <div className="flex items-center justify-center gap-2 px-2.5 py-4 text-sm text-muted-foreground">
               <Spinner className="size-3.5" />
               <span>{t("files.searching")}</span>
+            </div>
+          ) : searchError ? (
+            <div
+              data-testid="workspace-files-search-error"
+              className="px-2.5 py-3 text-center text-sm text-destructive"
+            >
+              {searchError}
             </div>
           ) : results.length === 0 ? (
             <div className="px-2.5 py-3 text-center text-sm text-muted-foreground">

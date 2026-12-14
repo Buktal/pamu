@@ -25,6 +25,7 @@ export interface WorkspaceFilePreviewTab {
   viewMode: PreviewViewMode;
   wrapLines: boolean;
   lastUsed: number;
+  targetLine?: { line: number; nonce: number } | null;
   status:
     | { kind: "loading"; token: number }
     | { kind: "ready"; preview: WorkspaceFilePreview; payloadBytes: number }
@@ -46,7 +47,7 @@ export interface WorkspaceFilePreviewStoreState {
   activeRootKey: string | null;
   fileTreeCollapsed: boolean;
   openFileTab: (
-    target: ExecutionRootTarget & { relativePath: string },
+    target: ExecutionRootTarget & { relativePath: string; targetLine?: number },
   ) => Promise<void>;
   selectFileTab: (rootKey: string, relativePath: string) => Promise<void>;
   closeFileTab: (rootKey: string, relativePath: string) => void;
@@ -221,17 +222,37 @@ class FilePreviewActions {
     });
   }
 
-  // Opens or selects one read-only tab and closes the globally oldest tab on overflow.
+  // Opens or selects one read-only tab (optionally jumping to a source line) and closes the oldest tab on overflow.
   openFileTab = async (
-    target: ExecutionRootTarget & { relativePath: string },
+    target: ExecutionRootTarget & { relativePath: string; targetLine?: number },
   ): Promise<void> => {
+    const requestedLine =
+      typeof target.targetLine === "number" &&
+      Number.isInteger(target.targetLine) &&
+      target.targetLine > 0
+        ? target.targetLine
+        : null;
     const existing = this.store
       .get()
       .byRoot[target.rootKey]?.tabs.find(
         (tab) => tab.relativePath === target.relativePath,
       );
-    if (existing)
+    if (existing) {
+      if (requestedLine !== null) {
+        const byRoot = updateTab(
+          this.store.get().byRoot,
+          target.rootKey,
+          target.relativePath,
+          (tab) => ({
+            ...tab,
+            viewMode: "source",
+            targetLine: { line: requestedLine, nonce: ++this.clock },
+          }),
+        );
+        this.store.set({ byRoot });
+      }
       return this.selectFileTab(target.rootKey, target.relativePath);
+    }
     let byRoot = this.store.get().byRoot;
     const allTabs = Object.entries(byRoot).flatMap(([rootKey, root]) =>
       root.tabs.map((tab) => ({ rootKey, tab })),
@@ -259,9 +280,12 @@ class FilePreviewActions {
             ...root.tabs,
             {
               relativePath: target.relativePath,
-              viewMode: "rendered",
+              viewMode: requestedLine !== null ? "source" : "rendered",
               wrapLines: false,
               lastUsed: ++this.clock,
+              ...(requestedLine !== null
+                ? { targetLine: { line: requestedLine, nonce: ++this.clock } }
+                : {}),
               status: { kind: "evicted" },
             },
           ],

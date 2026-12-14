@@ -11,7 +11,10 @@ import {
   applySettingsPatch,
   DEFAULT_DESKTOP_SETTINGS,
 } from "@/agent/desktopSettingsModel";
-import { isValidCustomProxyUrl } from "@/features/settings/OutboundProxySettingRow";
+import {
+  buildOutboundProxySavePayload,
+  isValidCustomProxyUrl,
+} from "@/features/settings/OutboundProxySettingRow";
 import {
   GeneralSettingsSection,
   SettingsView,
@@ -114,5 +117,46 @@ describe("desktop settings extensions", () => {
     );
     expect(appearanceHtml).toContain("ui-zoom-setting-row");
     expect(appearanceHtml).toContain("100%");
+  });
+
+  test("buildOutboundProxySavePayload drops invalid draft customUrl when switching to system or direct", () => {
+    expect(
+      buildOutboundProxySavePayload({
+        nextMode: "system",
+        draftCustomUrl: "http://",
+        draftNoProxy: " localhost ",
+        persistedCustomUrl: "http://127.0.0.1:7890",
+      }),
+    ).toEqual({
+      mode: "system",
+      customUrl: "http://127.0.0.1:7890",
+      noProxy: "localhost",
+    });
+
+    expect(
+      buildOutboundProxySavePayload({
+        nextMode: "direct",
+        draftCustomUrl: "not-a-valid-url",
+        draftNoProxy: "",
+        persistedCustomUrl: null,
+      }),
+    ).toEqual({
+      mode: "direct",
+      customUrl: null,
+      noProxy: null,
+    });
+
+    expect(
+      buildOutboundProxySavePayload({
+        nextMode: "custom",
+        draftCustomUrl: " http://127.0.0.1:8888 ",
+        draftNoProxy: "",
+        persistedCustomUrl: null,
+      }),
+    ).toEqual({
+      mode: "custom",
+      customUrl: "http://127.0.0.1:8888",
+      noProxy: null,
+    });
   });
 });

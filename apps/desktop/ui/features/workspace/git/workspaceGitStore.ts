@@ -223,7 +223,7 @@ export function createWorkspaceGitStore(
       execute: (targetRoot: BoundGitRoot) => Promise<GitStatusSnapshot>,
     ): Promise<boolean> {
       const targetRoot = currentBoundRoot();
-      if (!targetRoot) return false;
+      if (!targetRoot || get().mutating) return false;
 
       if (writeLeaseStore.getState().writeLeaseBusy) {
         set({

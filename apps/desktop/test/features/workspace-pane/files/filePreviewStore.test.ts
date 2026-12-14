@@ -300,3 +300,33 @@ test("PreviewReadQueue caps queued entries at MAX_PENDING_READS and evicts the o
   expect(started).not.toContain("item-1.txt");
   expect(started).toContain(`item-${total - 1}.txt`);
 });
+
+test("openFileTab propagates targetLine to new and existing tabs and switches to source view", async () => {
+  const store = createWorkspaceFilePreviewStore({
+    readPreview: async (request) =>
+      textPreview(request.relativePath, "line 1\nline 2\nline 3"),
+  });
+
+  await store.getState().openFileTab({
+    ...mainRoot,
+    relativePath: "README.md",
+    targetLine: 42,
+  });
+
+  const firstTab = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(firstTab?.viewMode).toBe("source");
+  expect(firstTab?.targetLine?.line).toBe(42);
+  const firstNonce = firstTab?.targetLine?.nonce ?? 0;
+
+  store.getState().setTabViewMode(mainRoot.rootKey, "README.md", "rendered");
+  await store.getState().openFileTab({
+    ...mainRoot,
+    relativePath: "README.md",
+    targetLine: 77,
+  });
+
+  const updatedTab = store.getState().byRoot[mainRoot.rootKey]?.tabs[0];
+  expect(updatedTab?.viewMode).toBe("source");
+  expect(updatedTab?.targetLine?.line).toBe(77);
+  expect((updatedTab?.targetLine?.nonce ?? 0) > firstNonce).toBe(true);
+});

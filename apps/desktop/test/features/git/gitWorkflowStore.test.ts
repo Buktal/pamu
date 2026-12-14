@@ -842,4 +842,111 @@ describe("gitWorkflowStore", () => {
       "git.errorOperationInProgress",
     );
   });
+
+  test("drops concurrent branch switch, branch create, and commit mutations while mutationPending is true", async () => {
+    let switchCalls = 0;
+    let createCalls = 0;
+    let commitCalls = 0;
+    let resolveSwitch!: (result: {
+      ok: true;
+      kind: "ok";
+      branchName: string;
+      created: boolean;
+      didChange: boolean;
+      affectedPaths: string[];
+      message: null;
+      detail: null;
+      summary: GitStatusSnapshot["summary"];
+    }) => void;
+
+    const gitStore = createWorkspaceGitStore({
+      getGitStatus: async () => makeSnapshot("main"),
+      getGitDiff: async () => ({
+        path: "src/a.ts",
+        scope: "staged",
+        patch: "",
+        oldContent: null,
+        newContent: null,
+        isBinary: false,
+        truncated: false,
+        byteLength: 0,
+        limitBytes: 8 * 1024 * 1024,
+      }),
+      stageGitFiles: async () => makeSnapshot("main"),
+      unstageGitFiles: async () => makeSnapshot("main"),
+      discardGitFiles: async () => makeSnapshot("main"),
+      stashPushGitChanges: async () => makeSnapshot("main"),
+      stashPopGitChanges: async () => makeSnapshot("main"),
+      fetchGitRemote: async () => makeSnapshot("main"),
+      pullGitRemote: async () => makeSnapshot("main"),
+    });
+    const workflowStore = createGitWorkflowStore(
+      {
+        listGitBranches: async () => ({
+          currentBranch: "main",
+          detachedHead: false,
+          branches: [],
+        }),
+        switchGitBranch: () => {
+          switchCalls += 1;
+          return new Promise((resolve) => {
+            resolveSwitch = resolve;
+          });
+        },
+        createGitBranch: async () => {
+          createCalls += 1;
+          return {
+            ok: true,
+            kind: "ok",
+            branchName: "feat/x",
+            created: true,
+            didChange: true,
+            affectedPaths: [],
+            message: null,
+            detail: null,
+            summary: makeSnapshot("feat/x").summary,
+          };
+        },
+        commitGitChanges: async () => {
+          commitCalls += 1;
+          return {
+            commitOid: "ddddddd",
+            branch: "main",
+            summary: makeSnapshot("main").summary,
+          };
+        },
+      },
+      gitStore,
+    );
+    await gitStore.getState().bindExecutionRoot(mainRoot("ws-wf-lock"));
+
+    const firstSwitch = workflowStore.getState().requestSwitchBranch("develop");
+    const concurrentSwitch = workflowStore
+      .getState()
+      .requestSwitchBranch("develop");
+    workflowStore.getState().setCreateBranchName("feat/x");
+    const concurrentCreate = workflowStore.getState().submitCreateBranch();
+    workflowStore.getState().setCommitMessage("chore: lock");
+    const concurrentCommit = workflowStore.getState().submitCommit();
+
+    expect(await concurrentSwitch).toBe(false);
+    expect(await concurrentCreate).toBe(false);
+    expect(await concurrentCommit).toBe(false);
+    expect(switchCalls).toBe(1);
+    expect(createCalls).toBe(0);
+    expect(commitCalls).toBe(0);
+
+    resolveSwitch({
+      ok: true,
+      kind: "ok",
+      branchName: "develop",
+      created: false,
+      didChange: false,
+      affectedPaths: [],
+      message: null,
+      detail: null,
+      summary: makeSnapshot("develop").summary,
+    });
+    expect(await firstSwitch).toBe(true);
+  });
 });

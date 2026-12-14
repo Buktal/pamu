@@ -14,6 +14,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -48,6 +49,15 @@ export interface ProviderInstanceFormController {
   runWithSavedDraft: (action: () => Promise<void>) => Promise<void>;
 }
 
+// Syncs form draft when switching instances or while clean; preserves unsaved edits on same-instance toggles.
+export function shouldSyncInstanceFormDraft(params: {
+  previousInstanceId: string;
+  nextInstanceId: string;
+  isDirty: boolean;
+}): boolean {
+  return params.previousInstanceId !== params.nextInstanceId || !params.isDirty;
+}
+
 // Manages editable draft state, dirty detection, validation, and host persistence for one Provider Instance.
 export function useProviderInstanceForm({
   instance,
@@ -59,14 +69,25 @@ export function useProviderInstanceForm({
   );
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    setDraft(createInstanceFormDraft(instance));
-  }, [instance]);
-
   const isDirty = useMemo(
     () => isInstanceDraftDirty(instance, draft),
     [instance, draft],
   );
+  const prevInstanceIdRef = useRef(instance.id);
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    const shouldSync = shouldSyncInstanceFormDraft({
+      previousInstanceId: prevInstanceIdRef.current,
+      nextInstanceId: instance.id,
+      isDirty: isDirtyRef.current,
+    });
+    prevInstanceIdRef.current = instance.id;
+    if (shouldSync) {
+      setDraft(createInstanceFormDraft(instance));
+    }
+  }, [instance]);
 
   const validationError = useMemo(
     () => validateEditInstanceDraft(instance.driver, draft),

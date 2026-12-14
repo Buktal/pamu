@@ -10,7 +10,11 @@ export {
   type RuntimeStatusBodyProps,
 } from "./RuntimeStatusBody";
 export { CostConfidenceBadge } from "./UsageBreakdownTables";
-export { UsageStatsSection } from "./UsageStatsSection";
+export {
+  resolveEffectiveUsageWorkspaceId,
+  shouldShowUsageTabLoading,
+  UsageStatsSection,
+} from "./UsageStatsSection";
 export {
   UsageTrendChartSlot,
   type UsageTrendChartSlotProps,

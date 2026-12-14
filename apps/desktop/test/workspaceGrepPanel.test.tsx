@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
+  GrepMatchGroupCard,
   groupGrepMatchesByFile,
   WorkspaceGrepPanel,
 } from "@/features/workspace/file-tree/WorkspaceGrepPanel";
@@ -27,6 +28,7 @@ describe("cross-file workspace Grep panel", () => {
   });
 
   test("renders WorkspaceGrepPanel input and empty state cleanly", () => {
+    const selected: Array<{ path: string; lineNumber?: number }> = [];
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <WorkspaceGrepPanel
@@ -44,12 +46,39 @@ describe("cross-file workspace Grep panel", () => {
             isGitRepo: true,
             gitBranch: "main",
           }}
-          onSelectFile={() => {}}
+          onSelectFile={(path, lineNumber) =>
+            selected.push({ path, lineNumber })
+          }
           onOpenLineExternal={() => {}}
         />
       </I18nextProvider>,
     );
     expect(html).toContain("workspace-grep-panel");
     expect(html).toContain("workspace-grep-input");
+    expect(selected).toEqual([]);
+
+    const groupHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <GrepMatchGroupCard
+          group={{
+            relativePath: "src/app.ts",
+            fileName: "app.ts",
+            matches: [
+              {
+                relativePath: "src/app.ts",
+                lineNumber: 42,
+                lineText: "const answer = 42;",
+              },
+            ],
+          }}
+          onSelectFile={(path, lineNumber) =>
+            selected.push({ path, lineNumber })
+          }
+          onOpenLineExternal={() => {}}
+        />
+      </I18nextProvider>,
+    );
+    expect(groupHtml).toContain('data-testid="grep-match-line-42"');
+    expect(groupHtml).toContain("const answer = 42;");
   });
 });

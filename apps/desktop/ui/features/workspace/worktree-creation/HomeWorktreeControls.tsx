@@ -549,8 +549,14 @@ function useHomeWorktreeOptions(
     ManagedWorktreeInfo[]
   >([]);
 
+  // Resets cached branches and worktrees immediately when switching workspaces or disabling Worktree mode.
   useEffect(() => {
-    if (!enabled) return;
+    setStartRefs(null);
+    setReusableWorktrees([]);
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     let disposed = false;
     setLoading(true);
     void Promise.all([
@@ -558,10 +564,10 @@ function useHomeWorktreeOptions(
       listManagedWorktrees(workspaceId).catch(() => null),
     ]).then(([refsResult, listResult]) => {
       if (disposed) return;
-      if (refsResult) setStartRefs(refsResult);
-      if (listResult) {
-        setReusableWorktrees(filterReusableWorktrees(listResult.worktrees));
-      }
+      setStartRefs(refsResult);
+      setReusableWorktrees(
+        listResult ? filterReusableWorktrees(listResult.worktrees) : [],
+      );
       setLoading(false);
     });
     return () => {

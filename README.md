@@ -104,4 +104,4 @@ The source code in this repository is licensed under the [MIT License](./LICENSE
 
 Parts of Pamu's design and engineering practices are inspired by:
 
-[T3Code](https://github.com/pingdotgg/t3code) · [ZCode](https://github.com/zai-org/ZCode) · [LoopForge](https://github.com/Tencent/LoopForge) · [Kettu](https://github.com/kettuAI/kettu)
+[T3Code](https://github.com/pingdotgg/t3code) · [ZCode](https://github.com/zai-org/ZCode) · [LoopForge](https://github.com/Tencent/LoopForge)

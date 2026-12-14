@@ -74,9 +74,9 @@ export function WorkspaceFilesPane({
   );
   const hasOpenTabs = previewSlice.tabs.length > 0;
 
-  // Opens or focuses a clicked file inside the persistent per-execution-root multi-file tab store.
+  // Opens or focuses a clicked file (optionally targeting a source line) inside the persistent multi-file tab store.
   const handleSelectFile = useCallback(
-    (relativePath: string) => {
+    (relativePath: string, lineNumber?: number) => {
       if (!executionRoot) return;
       void openFileTab({
         workspaceId: executionRoot.workspaceId,
@@ -87,6 +87,7 @@ export function WorkspaceFilesPane({
         workspacePath: executionRoot.workspacePath,
         executionPath: executionRoot.executionPath,
         relativePath,
+        targetLine: lineNumber,
       });
     },
     [executionRoot, openFileTab],

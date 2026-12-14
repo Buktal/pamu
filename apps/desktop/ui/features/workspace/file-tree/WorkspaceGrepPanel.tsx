@@ -46,8 +46,72 @@ export function groupGrepMatchesByFile(
 
 export interface WorkspaceGrepPanelProps {
   executionRoot: ExecutionRootContext;
-  onSelectFile: (relativePath: string) => void;
+  onSelectFile: (relativePath: string, lineNumber?: number) => void;
   onOpenLineExternal: (relativePath: string, line: number) => void;
+}
+
+// Renders one file group of grep matches with clickable line jump and external editor actions.
+export function GrepMatchGroupCard({
+  group,
+  onSelectFile,
+  onOpenLineExternal,
+}: {
+  group: GrepFileGroup;
+  onSelectFile: (relativePath: string, lineNumber?: number) => void;
+  onOpenLineExternal: (relativePath: string, line: number) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-0.5 rounded-lg border border-border-subtle bg-panel p-1.5">
+      <button
+        type="button"
+        onClick={() => onSelectFile(group.relativePath)}
+        title={group.relativePath}
+        className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs font-medium text-foreground hover:bg-surface-hover"
+      >
+        <WorkspaceFileIcon
+          kind="file"
+          name={group.fileName}
+          className="size-3.5 shrink-0"
+        />
+        <span className="truncate">{group.relativePath}</span>
+        <span className="ml-auto shrink-0 font-mono text-subtle-foreground">
+          {group.matches.length}
+        </span>
+      </button>
+      {group.matches.map((match) => (
+        <div
+          key={`${group.relativePath}:${match.lineNumber}`}
+          className="group/match flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-surface-hover"
+        >
+          <button
+            type="button"
+            data-testid={`grep-match-line-${match.lineNumber}`}
+            onClick={() => onSelectFile(group.relativePath, match.lineNumber)}
+            className="flex min-w-0 flex-1 items-baseline gap-2 text-left font-mono text-xs"
+          >
+            <span className="w-8 shrink-0 text-right tabular-nums text-subtle-foreground">
+              {match.lineNumber}
+            </span>
+            <span className="min-w-0 truncate text-muted-foreground">
+              {match.lineText.trim()}
+            </span>
+          </button>
+          <button
+            type="button"
+            aria-label={t("files.grepOpenLineExternal")}
+            title={t("files.grepOpenLineExternal")}
+            onClick={() =>
+              onOpenLineExternal(group.relativePath, match.lineNumber)
+            }
+            className="shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/match:opacity-100 focus-visible:opacity-100"
+          >
+            <ExternalLink className="size-3" />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 // Debounced cross-file ripgrep search panel with case/regex toggles and file-grouped results.
@@ -211,57 +275,12 @@ export function WorkspaceGrepPanel({
         ) : (
           <div className="flex flex-col gap-2">
             {groups.map((group) => (
-              <div
+              <GrepMatchGroupCard
                 key={group.relativePath}
-                className="flex flex-col gap-0.5 rounded-lg border border-border-subtle bg-panel p-1.5"
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectFile(group.relativePath)}
-                  title={group.relativePath}
-                  className="flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs font-medium text-foreground hover:bg-surface-hover"
-                >
-                  <WorkspaceFileIcon
-                    kind="file"
-                    name={group.fileName}
-                    className="size-3.5 shrink-0"
-                  />
-                  <span className="truncate">{group.relativePath}</span>
-                  <span className="ml-auto shrink-0 font-mono text-subtle-foreground">
-                    {group.matches.length}
-                  </span>
-                </button>
-                {group.matches.map((match) => (
-                  <div
-                    key={`${group.relativePath}:${match.lineNumber}`}
-                    className="group/match flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-surface-hover"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectFile(group.relativePath)}
-                      className="flex min-w-0 flex-1 items-baseline gap-2 text-left font-mono text-xs"
-                    >
-                      <span className="w-8 shrink-0 text-right tabular-nums text-subtle-foreground">
-                        {match.lineNumber}
-                      </span>
-                      <span className="min-w-0 truncate text-muted-foreground">
-                        {match.lineText.trim()}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("files.grepOpenLineExternal")}
-                      title={t("files.grepOpenLineExternal")}
-                      onClick={() =>
-                        onOpenLineExternal(group.relativePath, match.lineNumber)
-                      }
-                      className="shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/match:opacity-100 focus-visible:opacity-100"
-                    >
-                      <ExternalLink className="size-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+                group={group}
+                onSelectFile={onSelectFile}
+                onOpenLineExternal={onOpenLineExternal}
+              />
             ))}
           </div>
         )}

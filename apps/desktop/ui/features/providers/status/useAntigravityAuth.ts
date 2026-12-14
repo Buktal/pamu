@@ -13,6 +13,7 @@ import {
   subscribeAntigravityAuthEvents,
 } from "@/agent/antigravityAuth";
 import { extractErrorMessage } from "@/i18n";
+import { useSafeQueryClient } from "@/lib/queryClient";
 
 export type AntigravityLoginPhase =
   | "idle"
@@ -45,6 +46,7 @@ export function useAntigravityAuth({
   const [refreshedModelCount, setRefreshedModelCount] = useState<number | null>(
     null,
   );
+  const queryClient = useSafeQueryClient();
   const onAuthChangedRef = useRef(onAuthChanged);
   onAuthChangedRef.current = onAuthChanged;
 
@@ -76,6 +78,9 @@ export function useAntigravityAuth({
           setPhase("completed");
           setAuthUrl(null);
           setError(null);
+          void queryClient.invalidateQueries({
+            queryKey: ["provider-catalog"],
+          });
           onAuthChangedRef.current?.(instanceId);
           break;
         case "cancelled":
@@ -100,7 +105,7 @@ export function useAntigravityAuth({
       active = false;
       unlisten?.();
     };
-  }, [enabled, instanceId]);
+  }, [enabled, instanceId, queryClient]);
 
   const startLogin = useCallback(async () => {
     if (!enabled) return;
@@ -139,13 +144,14 @@ export function useAntigravityAuth({
       setPhase("idle");
       setAuthUrl(null);
       setHint(null);
+      void queryClient.invalidateQueries({ queryKey: ["provider-catalog"] });
       onAuthChangedRef.current?.(instanceId);
     } catch (err) {
       setError(extractErrorMessage(err) || "Logout failed");
     } finally {
       setIsLoggingOut(false);
     }
-  }, [enabled, instanceId, isLoggingOut]);
+  }, [enabled, instanceId, isLoggingOut, queryClient]);
 
   const refreshModels = useCallback(async () => {
     if (!enabled || isRefreshingModels) return;
@@ -160,13 +166,14 @@ export function useAntigravityAuth({
         setError(snapshot.error);
       } else {
         setRefreshedModelCount(snapshot.models.length);
+        void queryClient.invalidateQueries({ queryKey: ["provider-catalog"] });
       }
     } catch (err) {
       setError(extractErrorMessage(err) || "Model refresh failed");
     } finally {
       setIsRefreshingModels(false);
     }
-  }, [enabled, instanceId, isRefreshingModels, workspacePath]);
+  }, [enabled, instanceId, isRefreshingModels, queryClient, workspacePath]);
 
   const isLoginInProgress =
     phase === "starting" || phase === "awaiting_browser";

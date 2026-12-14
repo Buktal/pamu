@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ProviderInstanceConfig } from "@pamu/contracts";
+import { shouldSyncInstanceFormDraft } from "@/features/providers/config";
 import {
   compileCreateInstanceInput,
   compileEnvVarPatches,
@@ -190,5 +191,29 @@ describe("Generic ACP literal commandArgs and Add Instance 64-cap validation", (
         5,
       ),
     ).toBe("provider.invalidServerUrl");
+  });
+
+  test("shouldSyncInstanceFormDraft preserves unsaved edits across same-instance enabled/default toggles", () => {
+    expect(
+      shouldSyncInstanceFormDraft({
+        previousInstanceId: "claude-work",
+        nextInstanceId: "claude-work",
+        isDirty: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldSyncInstanceFormDraft({
+        previousInstanceId: "claude-work",
+        nextInstanceId: "claude-work",
+        isDirty: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldSyncInstanceFormDraft({
+        previousInstanceId: "claude-work",
+        nextInstanceId: "codex-work",
+        isDirty: true,
+      }),
+    ).toBe(true);
   });
 });

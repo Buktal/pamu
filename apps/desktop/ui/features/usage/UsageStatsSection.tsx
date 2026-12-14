@@ -17,7 +17,7 @@ import {
 } from "@tanstack/react-query";
 import { cn } from "cn";
 import { Check, ChevronDown, Folder, Globe, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
 import {
@@ -46,6 +46,30 @@ import {
 } from "@/state";
 import { AppUsageBody } from "./AppUsageBody";
 import { RuntimeStatusBody } from "./RuntimeStatusBody";
+
+// Drops deleted workspace IDs from the usage filter so queries and UI revert cleanly to all workspaces.
+export function resolveEffectiveUsageWorkspaceId(
+  selectedWorkspaceId: string | null,
+  workspaces: readonly Pick<Workspace, "id">[],
+): string | null {
+  if (!selectedWorkspaceId) return null;
+  return workspaces.some((ws) => ws.id === selectedWorkspaceId)
+    ? selectedWorkspaceId
+    : null;
+}
+
+// Shows the loading placeholder whenever the currently visible usage tab still lacks data.
+export function shouldShowUsageTabLoading(params: {
+  activeTab: UsageSettingsTab;
+  loading: boolean;
+  hasDashboard: boolean;
+  hasRuntimeStatus: boolean;
+}): boolean {
+  if (!params.loading) return false;
+  return params.activeTab === "app-usage"
+    ? !params.hasDashboard
+    : !params.hasRuntimeStatus;
+}
 
 // Renders the header title, pricing sync button, and sync status pill.
 function UsageStatsHeader({
@@ -240,17 +264,24 @@ export function UsageStatsSection() {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [syncingPricing, setSyncingPricing] = useState(false);
-  const [probingInstanceId, setProbingInstanceId] = useState<string | null>(
-    null,
-  );
+  const [probingInstanceIds, setProbingInstanceIds] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const probingRef = useRef<Set<string>>(new Set());
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+
+  const effectiveWorkspaceId = resolveEffectiveUsageWorkspaceId(
+    workspaceId,
+    workspaces,
+  );
 
   useModalScope("usage-reset-confirm", resetDialogOpen);
 
   const dashboardQuery = useQuery({
-    queryKey: ["usage", "dashboard", dateRange, workspaceId],
-    queryFn: () => getUsageDashboard({ dateRange, workspaceId }),
+    queryKey: ["usage", "dashboard", dateRange, effectiveWorkspaceId],
+    queryFn: () =>
+      getUsageDashboard({ dateRange, workspaceId: effectiveWorkspaceId }),
     placeholderData: keepPreviousData,
   });
   const runtimeStatusQuery = useQuery({
@@ -308,7 +339,9 @@ export function UsageStatsSection() {
   };
 
   const handleReprobe = async (instanceId: string) => {
-    setProbingInstanceId(instanceId);
+    if (probingRef.current.has(instanceId)) return;
+    probingRef.current.add(instanceId);
+    setProbingInstanceIds(new Set(probingRef.current));
     setActionError(null);
     try {
       await probeProviderInstance(instanceId);
@@ -318,7 +351,8 @@ export function UsageStatsSection() {
     } catch {
       setActionError(t("usage.actionError"));
     } finally {
-      setProbingInstanceId(null);
+      probingRef.current.delete(instanceId);
+      setProbingInstanceIds(new Set(probingRef.current));
     }
   };
 
@@ -355,7 +389,7 @@ export function UsageStatsSection() {
         activeTab={activeTab}
         onTabChange={setUsageSettingsTab}
         workspaces={workspaces}
-        selectedWorkspaceId={workspaceId}
+        selectedWorkspaceId={effectiveWorkspaceId}
         onSelectWorkspace={setWorkspaceId}
       />
 
@@ -377,7 +411,12 @@ export function UsageStatsSection() {
             {t("usage.retry")}
           </Button>
         </div>
-      ) : loading && !dashboard && !runtimeStatus ? (
+      ) : shouldShowUsageTabLoading({
+          activeTab,
+          loading,
+          hasDashboard: dashboard !== null,
+          hasRuntimeStatus: runtimeStatus !== null,
+        }) ? (
         <div className="rounded-xl border border-border-subtle bg-panel p-8 text-center text-sm text-muted-foreground">
           {t("usage.loading")}
         </div>
@@ -392,7 +431,7 @@ export function UsageStatsSection() {
       ) : activeTab === "runtime-status" && runtimeStatus ? (
         <RuntimeStatusBody
           snapshot={runtimeStatus}
-          probingInstanceId={probingInstanceId}
+          probingInstanceIds={probingInstanceIds}
           onReprobe={(id) => void handleReprobe(id)}
           onOpenMarketplace={(id) => openProviderSettings(id)}
         />

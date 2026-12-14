@@ -221,6 +221,7 @@ function ActiveFilePreview({ model }: { model: ActivePreviewPaneModel }) {
         classified={classified}
         viewMode={tab.viewMode}
         wrapLines={tab.wrapLines}
+        targetLine={tab.targetLine ?? null}
         imageDimensions={model.imageDimensions}
         onImageDimensionsChange={model.setImageDimensions}
         onRevealInFileManager={reveal}

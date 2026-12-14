@@ -458,4 +458,41 @@ describe("workspaceGitStore", () => {
     expect(store.getState().selectedPath).toBe("src/staged.ts");
     expect(store.getState().activeDiff?.scope).toBe("staged");
   });
+
+  test("drops concurrent status mutations while mutating is already true", async () => {
+    let stageCalls = 0;
+    let resolveStage!: (snap: GitStatusSnapshot) => void;
+    const baseSnapshot = buildGitSnapshot("ws-lock", {
+      unstaged: [makeEntry({ path: "src/a.ts", kind: "modified" })],
+    });
+    installTestTransports({
+      agent: {
+        getGitStatus: async () => baseSnapshot,
+        getGitDiff: async ({ path, scope }) => makeDiff(path, scope),
+        stageGitFiles: () => {
+          stageCalls += 1;
+          return new Promise<GitStatusSnapshot>((resolve) => {
+            resolveStage = resolve;
+          });
+        },
+      },
+    });
+    const store = createWorkspaceGitStore();
+    await store.getState().bindExecutionRoot(mainRoot("ws-lock"));
+
+    const first = store.getState().stageFiles(["src/a.ts"]);
+    const second = store.getState().stageFiles(["src/a.ts"]);
+    expect(await second).toBe(false);
+    expect(stageCalls).toBe(1);
+
+    resolveStage(
+      buildGitSnapshot("ws-lock", {
+        staged: [
+          makeEntry({ path: "src/a.ts", kind: "modified", staged: true }),
+        ],
+      }),
+    );
+    expect(await first).toBe(true);
+    expect(stageCalls).toBe(1);
+  });
 });

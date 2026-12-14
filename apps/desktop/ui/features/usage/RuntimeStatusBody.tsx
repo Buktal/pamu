@@ -19,7 +19,7 @@ import { useCopyFeedback } from "@/lib/useCopyFeedback";
 
 export interface RuntimeStatusBodyProps {
   snapshot: RuntimeStatusSnapshot;
-  probingInstanceId: string | null;
+  probingInstanceIds: ReadonlySet<string>;
   onReprobe: (instanceId: string) => void;
   onOpenMarketplace: (instanceId: string) => void;
   nowMs?: number;
@@ -307,7 +307,7 @@ function InstanceStatusCard({
 // Renders the Runtime Status view listing all configured instances and their latest diagnostic status.
 export function RuntimeStatusBody({
   snapshot,
-  probingInstanceId,
+  probingInstanceIds,
   onReprobe,
   onOpenMarketplace,
   nowMs,
@@ -346,7 +346,7 @@ export function RuntimeStatusBody({
             <InstanceStatusCard
               key={item.instanceId}
               item={item}
-              probing={probingInstanceId === item.instanceId}
+              probing={probingInstanceIds.has(item.instanceId)}
               onReprobe={onReprobe}
               onOpenMarketplace={onOpenMarketplace}
               nowMs={effectiveNowMs}

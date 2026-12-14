@@ -221,7 +221,9 @@ export function createGitWorkflowStore(
       requestSwitchBranch: async (branchName) => {
         const root = activeExecutionRoot();
         const trimmedTarget = branchName.trim();
-        if (!root || !trimmedTarget) return false;
+        if (!root || !trimmedTarget || get().mutationPending || get().pushing) {
+          return false;
+        }
 
         if (gitStore.getState().isWriteLeaseBusy()) {
           callbacks.onErrorFeedback?.("git.errorWriteLeaseBusy", null);
@@ -340,7 +342,7 @@ export function createGitWorkflowStore(
       submitCreateBranch: async () => {
         const root = activeExecutionRoot();
         const trimmedName = get().createBranchName.trim();
-        if (!root) return false;
+        if (!root || get().mutationPending || get().pushing) return false;
         if (!trimmedName) {
           set({
             createBranchErrorKey: "git.errorInvalidBranchName",
@@ -473,7 +475,7 @@ export function createGitWorkflowStore(
           includeUnstaged: state.commitIncludeUnstaged,
           message: state.commitMessageDraft,
           writeLeaseBusy: gitState.isWriteLeaseBusy(),
-          pending: state.mutationPending,
+          pending: state.mutationPending || state.pushing,
         });
         if (!guard.canSubmit) {
           const errorKey = commitBlockReasonToErrorKey(guard.blockReason);

@@ -13,10 +13,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
+import {
+  RuntimeStatusBody,
+  resolveEffectiveUsageWorkspaceId,
+  shouldShowUsageTabLoading,
+  UsageTrendChartSlot,
+} from "@/features/usage";
 import { AppUsageBody } from "@/features/usage/AppUsageBody";
 import { buildHeatmapGrid } from "@/features/usage/format";
-import { RuntimeStatusBody } from "@/features/usage/RuntimeStatusBody";
-import { UsageTrendChartSlot } from "@/features/usage/UsageTrendChartSlot";
 import i18n from "@/i18n";
 import {
   formatCompactTokens,
@@ -440,7 +444,7 @@ describe("AppUsageBody and RuntimeStatusBody presentation", () => {
       "en-US",
       createElement(RuntimeStatusBody, {
         snapshot: status,
-        probingInstanceId: null,
+        probingInstanceIds: new Set(),
         onReprobe: () => {},
         onOpenMarketplace: () => {},
         nowMs: 1_765_000_000_000,
@@ -550,5 +554,52 @@ describe("Settings navigation and sidebar search for Usage Stats", () => {
     await i18n.changeLanguage("en-US");
     const enHits = filterSettingsNavItems("rate limit", (key) => i18n.t(key));
     expect(enHits.some((item) => item.id === "usage")).toBe(true);
+  });
+
+  test("falls back deleted workspace filters to all workspaces, guards per-tab loading, and tracks concurrent reprobes", async () => {
+    expect(
+      resolveEffectiveUsageWorkspaceId("ws-deleted", [
+        { id: "ws-1" },
+        { id: "ws-2" },
+      ]),
+    ).toBeNull();
+    expect(
+      resolveEffectiveUsageWorkspaceId("ws-2", [
+        { id: "ws-1" },
+        { id: "ws-2" },
+      ]),
+    ).toBe("ws-2");
+
+    // Switching to unloaded Runtime Status while App Usage already has cached data still shows loading.
+    expect(
+      shouldShowUsageTabLoading({
+        activeTab: "runtime-status",
+        loading: true,
+        hasDashboard: true,
+        hasRuntimeStatus: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowUsageTabLoading({
+        activeTab: "app-usage",
+        loading: true,
+        hasDashboard: true,
+        hasRuntimeStatus: false,
+      }),
+    ).toBe(false);
+
+    const status = makeRuntimeStatus();
+    const html = await renderInLocale(
+      "en-US",
+      createElement(RuntimeStatusBody, {
+        snapshot: status,
+        probingInstanceIds: new Set(["claude", "codex-work"]),
+        onReprobe: () => {},
+        onOpenMarketplace: () => {},
+        nowMs: 1_765_000_000_000,
+      }),
+    );
+    expect(html.match(/Probing…/g)).toHaveLength(2);
+    expect(html.match(/animate-spin/g)).toHaveLength(2);
   });
 });

@@ -37,6 +37,39 @@ export function isValidCustomProxyUrl(raw: string): boolean {
   }
 }
 
+// Builds a safe outbound proxy update payload, scrubbing invalid custom URLs when switching to system or direct.
+export function buildOutboundProxySavePayload(params: {
+  nextMode: OutboundProxyMode;
+  draftCustomUrl: string;
+  draftNoProxy: string;
+  persistedCustomUrl: string | null;
+}): {
+  mode: OutboundProxyMode;
+  customUrl: string | null;
+  noProxy: string | null;
+} {
+  const noProxy = params.draftNoProxy.trim() || null;
+  if (params.nextMode === "custom") {
+    return {
+      mode: "custom",
+      customUrl: params.draftCustomUrl.trim() || null,
+      noProxy,
+    };
+  }
+  const trimmedDraftUrl = params.draftCustomUrl.trim();
+  const customUrl = isValidCustomProxyUrl(trimmedDraftUrl)
+    ? trimmedDraftUrl
+    : params.persistedCustomUrl &&
+        isValidCustomProxyUrl(params.persistedCustomUrl)
+      ? params.persistedCustomUrl
+      : null;
+  return {
+    mode: params.nextMode,
+    customUrl,
+    noProxy,
+  };
+}
+
 // Settings row allowing immediate outbound proxy policy selection and custom proxy URL persistence.
 export function OutboundProxySettingRow() {
   const { t } = useTranslation();
@@ -59,26 +92,36 @@ export function OutboundProxySettingRow() {
     setNoProxy(proxy.noProxy ?? "");
   }, [proxy.mode, proxy.customUrl, proxy.noProxy]);
 
+  // Persists one validated proxy update and rolls local drafts back to stored settings on rejection.
+  const persistProxyUpdate = async (
+    payload: ReturnType<typeof buildOutboundProxySavePayload>,
+  ) => {
+    setSaving(true);
+    const ok = await setOutboundProxy(payload);
+    setSaving(false);
+    if (ok) {
+      setSavedNotice(true);
+    } else {
+      const persisted = useSettingsStore.getState().settings.outboundProxy;
+      setMode(persisted.mode);
+      setCustomUrl(persisted.customUrl ?? "");
+      setNoProxy(persisted.noProxy ?? "");
+    }
+  };
+
   const handleModeChange = async (nextMode: OutboundProxyMode) => {
     setMode(nextMode);
     setError(null);
     setSavedNotice(false);
     if (nextMode !== "custom") {
-      setSaving(true);
-      const ok = await setOutboundProxy({
-        mode: nextMode,
-        customUrl: customUrl.trim() || null,
-        noProxy: noProxy.trim() || null,
-      });
-      setSaving(false);
-      if (ok) {
-        setSavedNotice(true);
-      } else {
-        const persisted = useSettingsStore.getState().settings.outboundProxy;
-        setMode(persisted.mode);
-        setCustomUrl(persisted.customUrl ?? "");
-        setNoProxy(persisted.noProxy ?? "");
-      }
+      await persistProxyUpdate(
+        buildOutboundProxySavePayload({
+          nextMode,
+          draftCustomUrl: customUrl,
+          draftNoProxy: noProxy,
+          persistedCustomUrl: proxy.customUrl,
+        }),
+      );
     }
   };
 
@@ -89,21 +132,14 @@ export function OutboundProxySettingRow() {
       setError(t("settings.general.outboundProxy.errorInvalidUrl"));
       return;
     }
-    setSaving(true);
-    const ok = await setOutboundProxy({
-      mode,
-      customUrl: customUrl.trim() || null,
-      noProxy: noProxy.trim() || null,
-    });
-    setSaving(false);
-    if (ok) {
-      setSavedNotice(true);
-    } else {
-      const persisted = useSettingsStore.getState().settings.outboundProxy;
-      setMode(persisted.mode);
-      setCustomUrl(persisted.customUrl ?? "");
-      setNoProxy(persisted.noProxy ?? "");
-    }
+    await persistProxyUpdate(
+      buildOutboundProxySavePayload({
+        nextMode: mode,
+        draftCustomUrl: customUrl,
+        draftNoProxy: noProxy,
+        persistedCustomUrl: proxy.customUrl,
+      }),
+    );
   };
 
   const modeOptions = [
