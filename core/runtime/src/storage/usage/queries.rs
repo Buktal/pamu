@@ -54,6 +54,7 @@ impl Store {
             .unwrap_or(policy.thread_ranking_limit);
 
         let mut acc = DashboardAccumulator::default();
+        let _tx = self.read_tx()?;
         self.ingest_raw_usage_range(
             &mut acc,
             query.workspace_id,

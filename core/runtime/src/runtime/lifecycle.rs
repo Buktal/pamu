@@ -288,6 +288,28 @@ impl AgentRuntime {
             }
             state.connections.remove(&thread_id);
         }
+        // Settle any pre-dispatch or promoted `Starting` turns that never attached to a Connection.
+        let unattached_live: Vec<(Uuid, Uuid, TurnStatus)> = state
+            .live_turns
+            .iter()
+            .filter(|(_, live)| !live.status().is_terminal())
+            .map(|(&thread_id, live)| (thread_id, live.turn_id(), live.status()))
+            .collect();
+        for (thread_id, turn_id, status) in unattached_live {
+            let reason = if status == TurnStatus::Starting {
+                INTERRUPTED_UNSTARTED_BY_EXIT_REASON
+            } else {
+                INTERRUPTED_BY_EXIT_REASON
+            };
+            let _ = state.finish(
+                thread_id,
+                turn_id,
+                TurnStatus::Interrupted,
+                Some(reason.into()),
+                None,
+            );
+            forced_turns += 1;
+        }
         state.abort_all_live_turn_timers();
         state.live_turns.clear();
         drop(state);

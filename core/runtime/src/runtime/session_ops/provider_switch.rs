@@ -241,6 +241,7 @@ fn persist_and_stage_handoff(
     let (status, completed_at) = initial_handoff_status(&plan, now_ms);
     let handoff_id = Uuid::new_v4();
     let handoff_record = state.store.with_writer_sync(|store| {
+        store.fail_pending_context_handoffs(updated_thread.id, now_ms)?;
         store.insert_context_handoff(&NewContextHandoffInput {
             id: handoff_id,
             thread_id: updated_thread.id,
@@ -384,6 +385,18 @@ impl AgentRuntime {
 }
 
 impl State {
+    /// Returns whether `thread_id` has an unconfirmed pending/in-flight handoff (checking SQLite after restart).
+    pub(in crate::runtime) fn has_pending_handoff(&self, thread_id: Uuid) -> bool {
+        self.pending_handoffs.contains_key(&thread_id)
+            || self.in_flight_handoffs.contains_key(&thread_id)
+            || self
+                .store
+                .with_reader_sync(|store| store.load_latest_pending_context_handoff(thread_id))
+                .ok()
+                .flatten()
+                .is_some()
+    }
+
     /// Upserts one `TurnItem::Handoff` onto the active live turn, broadcasts `TurnItemUpserted`,
     /// and checkpoints the turn to SQLite.
     fn upsert_and_persist_handoff_item(
@@ -405,8 +418,8 @@ impl State {
         }
     }
 
-    /// Consumes any staged `PendingHandoff` when dispatching a standard user turn, attaching the
-    /// `TurnItem::Handoff` divider and prepending carried context when `carried_text` is non-empty.
+    /// Stages any pending handoff onto a dispatched normal turn (falling back to SQLite `pending`
+    /// rows after restart) and tracks it in-flight until `SessionBound` or `TurnStarted` confirms delivery.
     pub(in crate::runtime) fn consume_pending_handoff_for_dispatch(
         &mut self,
         thread_id: Uuid,
@@ -416,16 +429,66 @@ impl State {
         if self.compactions.is_any_active(thread_id) || self.compactions.has_queued(thread_id) {
             return;
         }
-        let Some(pending) = self.pending_handoffs.remove(&thread_id) else {
+        let pending = self.pending_handoffs.remove(&thread_id).or_else(|| {
+            self.store
+                .with_reader_sync(|store| store.load_latest_pending_context_handoff(thread_id))
+                .ok()
+                .flatten()
+                .map(|record| PendingHandoff {
+                    handoff_id: record.id,
+                    from_instance_id: record.from_instance_id,
+                    from_provider: record.from_provider,
+                    to_instance_id: record.to_instance_id,
+                    to_provider: record.to_provider,
+                    strategy: record.strategy,
+                    carried_turn_count: record.carried_turn_count,
+                    omitted_turn_count: record.omitted_turn_count,
+                    carried_text: record.carried_text,
+                    created_at: record.created_at,
+                })
+        });
+        let Some(pending) = pending else {
             return;
         };
-        let now_ms = now_epoch_millis();
         self.upsert_and_persist_handoff_item(thread_id, Some(turn_id), &pending);
         if pending.strategy == ContextHandoffStrategy::FullSummary
             && !pending.carried_text.is_empty()
         {
             input.prompt = prepend_handoff_to_prompt(&pending.carried_text, &input.prompt);
         }
+        self.in_flight_handoffs
+            .insert(thread_id, (turn_id, pending));
+    }
+
+    /// Removes and returns an in-flight handoff only when it belongs to `turn_id`.
+    fn take_matching_in_flight_handoff(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+    ) -> Option<PendingHandoff> {
+        if self
+            .in_flight_handoffs
+            .get(&thread_id)
+            .is_some_and(|(id, _)| *id == turn_id)
+        {
+            self.in_flight_handoffs
+                .remove(&thread_id)
+                .map(|(_, pending)| pending)
+        } else {
+            None
+        }
+    }
+
+    /// Marks an in-flight handoff `Delivered` once the provider binds a session or starts the turn.
+    pub(in crate::runtime) fn confirm_in_flight_handoff_delivered(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+    ) {
+        let Some(pending) = self.take_matching_in_flight_handoff(thread_id, turn_id) else {
+            return;
+        };
+        let now_ms = now_epoch_millis();
         let _ = self.store.with_writer_sync(|store| {
             store.update_context_handoff_status(
                 thread_id,
@@ -435,5 +498,31 @@ impl State {
                 Some(now_ms),
             )
         });
+    }
+
+    /// Settles an unconfirmed handoff on turn completion or re-stages it for retry if pre-start failed.
+    pub(in crate::runtime) fn settle_in_flight_handoff_on_finish(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        status: crate::model::TurnStatus,
+    ) {
+        let Some(pending) = self.take_matching_in_flight_handoff(thread_id, turn_id) else {
+            return;
+        };
+        if status == crate::model::TurnStatus::Completed {
+            let now_ms = now_epoch_millis();
+            let _ = self.store.with_writer_sync(|store| {
+                store.update_context_handoff_status(
+                    thread_id,
+                    pending.handoff_id,
+                    ContextHandoffStatus::Delivered,
+                    Some(turn_id),
+                    Some(now_ms),
+                )
+            });
+        } else {
+            self.pending_handoffs.entry(thread_id).or_insert(pending);
+        }
     }
 }

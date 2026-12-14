@@ -357,6 +357,22 @@ impl AgentRuntime {
             return Err(RuntimeError::Core(RuntimeCoreError::InvalidExecutionRoot));
         }
 
+        let segment_start = all_turns
+            .iter()
+            .rposition(|turn| {
+                turn.kind != TurnKind::Compaction
+                    && !turn_belongs_to_instance(
+                        turn,
+                        &target_instance_id,
+                        &source_thread.instance_id,
+                    )
+            })
+            .map_or(0, |idx| idx + 1);
+        if request.up_to_turn_id.is_some() && copied_turns.len() <= segment_start {
+            return Err(RuntimeError::SessionOps(
+                SessionOpsError::ForkSourceBindingMissing,
+            ));
+        }
         let count_instance_turns = |slice: &[Turn]| {
             slice
                 .iter()
@@ -365,8 +381,8 @@ impl AgentRuntime {
                 })
                 .count()
         };
-        let binding_total_turns = count_instance_turns(&all_turns);
-        let binding_copied_turns = count_instance_turns(&copied_turns);
+        let binding_total_turns = count_instance_turns(&all_turns[segment_start..]);
+        let binding_copied_turns = count_instance_turns(&copied_turns[segment_start..]);
         let is_earlier_turn =
             request.up_to_turn_id.is_some() && binding_copied_turns < binding_total_turns;
         let up_to_turn_ordinal = is_earlier_turn.then_some(binding_copied_turns.max(1) as u32);
@@ -440,21 +456,34 @@ impl AgentRuntime {
             native_result.title.as_deref(),
             now_ms,
         );
+        let child_thread_id = child_thread.id;
+        let mut copied_turns = plan.copied_turns;
 
         let mut persisted = {
             let state = self.inner.state.lock().await;
             state.ensure_thread_mutable(plan.source_thread.id)?;
+            state.attachments.clone_thread_attachments(
+                plan.source_thread.id,
+                child_thread_id,
+                &mut copied_turns,
+            )?;
 
-            state.store.with_writer_sync(|store| {
+            match state.store.with_writer_sync(|store| {
                 store.persist_forked_thread(
                     PersistForkedThreadInput {
                         child_thread,
-                        copied_turns: plan.copied_turns,
+                        copied_turns,
                         fork_notice,
                     },
                     now_ms,
                 )
-            })?
+            }) {
+                Ok(thread) => thread,
+                Err(err) => {
+                    state.attachments.delete_thread_dir(child_thread_id);
+                    return Err(err);
+                }
+            }
         };
         self.annotate_thread_instance_status(&mut persisted);
 

@@ -476,8 +476,11 @@ describe("Composer Acceptance Matrix — Permissions, Slash, Shortcuts, Narrow C
       references: [],
       queue: {
         position: 1,
-        holderThreadId: "holder-1",
-        holderThreadTitle: "Refactor DB",
+        blocker: {
+          kind: "thread",
+          threadId: "holder-1",
+          threadTitle: "Refactor DB",
+        },
       },
       error: null,
       items: [],

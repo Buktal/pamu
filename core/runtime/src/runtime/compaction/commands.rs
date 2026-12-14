@@ -62,10 +62,9 @@ fn insert_compaction_turn(
     item: TurnItem,
     now_ms: i64,
 ) -> Result<Turn, RuntimeError> {
-    let next_ordinal = (state
+    let next_ordinal = state
         .store
-        .with_reader_sync(|store| store.count_turns(thread_id))? as u32)
-        .saturating_add(1);
+        .with_reader_sync(|store| store.next_turn_ordinal(thread_id))?;
     let turn = Turn {
         id: turn_id,
         kind: TurnKind::Compaction,
@@ -87,10 +86,10 @@ fn insert_compaction_turn(
         started_at: now_ms,
         completed_at: None,
     };
-    let seq = state.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() })?;
+    let next_seq = state.current_seq(thread_id)? + 1;
     state
         .store
-        .with_writer_sync(|store| store.insert_turn(thread_id, &turn, seq, now_ms))?;
+        .with_writer_sync(|store| store.insert_turn(thread_id, &turn, next_seq, now_ms))?;
     let persisted_items = vec![(0_i64, item)];
     let checkpoint = TurnCheckpoint {
         turn_id,
@@ -103,8 +102,13 @@ fn insert_compaction_turn(
         plan: None,
     };
     state.store.with_writer_sync(|store| {
-        store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
+        store.persist_turn_checkpoint(thread_id, &checkpoint, next_seq, now_ms)
     })?;
+    state.publish_metadata_update(
+        thread_id,
+        next_seq,
+        ThreadChange::TurnAdded { turn: turn.clone() },
+    );
     Ok(turn)
 }
 
@@ -232,6 +236,8 @@ impl AgentRuntime {
         };
         let runtime_settings = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_settings.provider)?;
+        let (external_mcp_servers, external_mcp_fingerprint) =
+            self.prepare_session_mcp_servers(&record).await;
 
         let mut state = self.inner.state.lock().await;
         let record = validate_compact_preconditions(&mut state, thread_id)?;
@@ -257,7 +263,7 @@ impl AgentRuntime {
         }
         // Interlock with pending provider switch handoffs (`deferInline`): refuse compacting a
         // brand-new unbound native session before its first turn delivers the handoff payload.
-        if state.pending_handoffs.contains_key(&thread_id) && record.native_session.is_none() {
+        if state.has_pending_handoff(thread_id) && record.native_session.is_none() {
             return Err(RuntimeError::SessionOps(
                 SessionOpsError::CompactionEmptyThread,
             ));
@@ -289,6 +295,8 @@ impl AgentRuntime {
                 record,
                 runtime_settings,
                 provider,
+                external_mcp_servers,
+                external_mcp_fingerprint,
                 trigger: request.trigger,
                 custom_instructions,
                 timeout: self.inner.compaction.timeout,

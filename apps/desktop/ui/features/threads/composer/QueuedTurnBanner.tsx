@@ -26,7 +26,10 @@ export function QueuedTurnBanner({
 }: QueuedTurnBannerProps) {
   const { t } = useTranslation();
   const queue = turn.queue;
-  const holderTitle = queue?.holderThreadTitle?.trim() || null;
+  const holderTitle =
+    queue?.blocker.kind === "thread"
+      ? queue.blocker.threadTitle?.trim() || null
+      : null;
 
   return (
     <div className="shrink-0 px-6 pb-2">

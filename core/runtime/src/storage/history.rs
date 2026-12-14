@@ -108,16 +108,31 @@ fn encoded_turn_bytes(turn: &Turn) -> usize {
         .unwrap_or(0)
 }
 
+/// In-memory live active turn alongside the sequence number captured under the runtime mutex.
+#[derive(Clone, Copy)]
+pub(crate) struct LiveTurnOverlay<'a> {
+    pub turn: &'a Turn,
+    pub mem_seq: Option<i64>,
+}
+
+impl LiveTurnOverlay<'_> {
+    /// Returns true unless persisted SQLite state has already advanced past `mem_seq`.
+    fn allows_overlay(self, db_seq: i64) -> bool {
+        self.mem_seq.is_none_or(|mem_seq| db_seq <= mem_seq)
+    }
+}
+
 impl Store {
-    /// Builds a bounded latest-page snapshot of a thread, overlaying an optional live active turn
-    /// before enforcing the dual 200-turn / 2 MiB page limits.
+    /// Builds a bounded latest-page snapshot of a thread inside one WAL read snapshot, overlaying
+    /// an optional live active turn only when `db_seq <= live.mem_seq` and persisted state is non-terminal.
     pub(crate) fn snapshot_page(
         &self,
         thread_id: Uuid,
         requests: Vec<InteractionRequest>,
-        live_turn: Option<&Turn>,
+        live: Option<LiveTurnOverlay<'_>>,
         policy: HistoryPagePolicy,
     ) -> Result<ThreadSnapshot, RuntimeError> {
+        let _tx = self.read_tx()?;
         let thread = self.thread(thread_id)?;
         let seq = self.thread_seq(thread_id)?;
         let plan = self.thread_plan(thread_id)?;
@@ -126,17 +141,18 @@ impl Store {
         let max_turns = policy.max_turns.max(1);
         let limit = (max_turns + 1) as i64;
         let raw_desc = self.load_raw_turns(thread_id, TurnScanOrder::Desc, None, limit)?;
-        let candidates_desc = self.hydrate_turns_with_ordinal(thread_id, raw_desc, live_turn)?;
+        let candidates_desc = self.hydrate_turns_with_ordinal(thread_id, seq, raw_desc, live)?;
 
         let (selected, has_more_history) = select_bounded_turns(candidates_desc, policy, true);
         let older_cursor = encode_edge_cursor(selected.first(), has_more_history);
 
         let mut turns: Vec<Turn> = selected.into_iter().map(|(_, turn)| turn).collect();
         // If a live turn exists in memory before its SQLite row was queried, append it to keep live state visible.
-        if let Some(live) = live_turn
-            && !turns.iter().any(|turn| turn.id == live.id)
+        if let Some(overlay) = live
+            && overlay.allows_overlay(seq)
+            && !turns.iter().any(|turn| turn.id == overlay.turn.id)
         {
-            turns.push(live.clone());
+            turns.push(overlay.turn.clone());
         }
 
         Ok(ThreadSnapshot {
@@ -152,17 +168,19 @@ impl Store {
         })
     }
 
-    /// Loads one bounded page strictly older or newer than `cursor` for a thread.
+    /// Loads one bounded page strictly older or newer than `cursor` inside a single WAL read snapshot.
     pub(crate) fn history_page(
         &self,
         thread_id: Uuid,
         cursor: &str,
         direction: HistoryPageDirection,
         seq: i64,
-        live_turn: Option<&Turn>,
+        live: Option<LiveTurnOverlay<'_>>,
         policy: HistoryPagePolicy,
     ) -> Result<ThreadHistoryPage, RuntimeError> {
+        let _tx = self.read_tx()?;
         let _ = self.thread(thread_id)?;
+        let db_seq = self.thread_seq(thread_id)?;
         let decoded = decode_history_cursor(cursor)?;
         let boundary = self.resolve_cursor_boundary(thread_id, decoded)?;
         let total_turn_count = self.count_turns(thread_id)?;
@@ -175,7 +193,7 @@ impl Store {
         };
 
         let raw_turns = self.load_raw_turns(thread_id, scan_order, Some(boundary), limit)?;
-        let candidates = self.hydrate_turns_with_ordinal(thread_id, raw_turns, live_turn)?;
+        let candidates = self.hydrate_turns_with_ordinal(thread_id, db_seq, raw_turns, live)?;
         let (selected, has_more_in_scan) = select_bounded_turns(candidates, policy, reverse);
 
         let (older_cursor, has_more_history, newer_cursor, has_newer_history) = match direction {
@@ -215,7 +233,7 @@ impl Store {
 
         Ok(ThreadHistoryPage {
             thread_id,
-            seq,
+            seq: seq.max(db_seq),
             turns: selected.into_iter().map(|(_, turn)| turn).collect(),
             older_cursor,
             has_more_history,
@@ -226,16 +244,18 @@ impl Store {
         })
     }
 
-    /// Loads a contiguous bounded history window centered on `target_turn_id` for cross-page search jumps.
+    /// Loads a contiguous bounded history window centered on `target_turn_id` inside one WAL read snapshot.
     pub(crate) fn history_around_turn(
         &self,
         thread_id: Uuid,
         target_turn_id: Uuid,
         seq: i64,
-        live_turn: Option<&Turn>,
+        live: Option<LiveTurnOverlay<'_>>,
         policy: HistoryPagePolicy,
     ) -> Result<ThreadHistoryPage, RuntimeError> {
+        let _tx = self.read_tx()?;
         let _ = self.thread(thread_id)?;
+        let db_seq = self.thread_seq(thread_id)?;
         let target_sql =
             format!("SELECT ordinal, {TURN_COLUMNS} FROM turns WHERE thread_id = ? AND id = ?");
         let mut target_stmt = self.connection.prepare_cached(&target_sql)?;
@@ -276,7 +296,7 @@ impl Store {
         combined.extend(before_raw);
         combined.extend(after_raw);
 
-        let mut hydrated = self.hydrate_turns_with_ordinal(thread_id, combined, live_turn)?;
+        let mut hydrated = self.hydrate_turns_with_ordinal(thread_id, db_seq, combined, live)?;
         let target = hydrated.remove(0);
         let after_hydrated = hydrated.split_off(before_len);
         let before_hydrated = hydrated;
@@ -289,7 +309,7 @@ impl Store {
 
         Ok(ThreadHistoryPage {
             thread_id,
-            seq,
+            seq: seq.max(db_seq),
             turns: window.into_iter().map(|(_, turn)| turn).collect(),
             older_cursor,
             has_more_history,
@@ -401,17 +421,22 @@ impl Store {
         Ok(found.is_some())
     }
 
-    /// Hydrates only the candidate turn slice's projected `turn_items` and overlays `live_turn` when matched.
+    /// Hydrates only the candidate turn slice's projected `turn_items` and overlays `live` only
+    /// when the persisted row is non-terminal and the database snapshot has not advanced past `live.mem_seq`.
     fn hydrate_turns_with_ordinal(
         &self,
         thread_id: Uuid,
+        db_seq: i64,
         raw_turns: Vec<(i64, Turn)>,
-        live_turn: Option<&Turn>,
+        live: Option<LiveTurnOverlay<'_>>,
     ) -> Result<Vec<(i64, Turn)>, RuntimeError> {
         if raw_turns.is_empty() {
             return Ok(Vec::new());
         }
 
+        let live_turn = live
+            .filter(|overlay| overlay.allows_overlay(db_seq))
+            .map(|overlay| overlay.turn);
         let turn_ids: Vec<Uuid> = raw_turns.iter().map(|(_, turn)| turn.id).collect();
         let mut items_by_turn = self.load_projected_items_for_turns(thread_id, &turn_ids)?;
         let mut checkpoints_by_turn = self.load_turn_checkpoint_summaries(thread_id, &turn_ids)?;
@@ -420,7 +445,8 @@ impl Store {
             .into_iter()
             .map(|(ordinal, mut turn)| {
                 let checkpoint = checkpoints_by_turn.remove(&turn.id).map(Box::new);
-                if let Some(live) = live_turn
+                if !turn.status.is_terminal()
+                    && let Some(live) = live_turn
                     && live.id == turn.id
                 {
                     let mut live_clone = live.clone();

@@ -70,11 +70,12 @@ impl Store {
     }
 
     /// Loads a thread, its execution plan, and every persisted turn/item in chronological order
-    /// without applying UI snapshot pagination or 4 KiB preview truncation.
+    /// inside a single WAL read snapshot without applying UI pagination or 4 KiB truncation.
     pub fn load_full_thread_for_export(
         &self,
         thread_id: Uuid,
     ) -> Result<FullThreadExportRecord, RuntimeError> {
+        let _tx = self.read_tx()?;
         let thread = self.thread(thread_id)?;
         let plan = self.thread_plan(thread_id)?;
 

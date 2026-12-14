@@ -20,7 +20,7 @@ use crate::{
 use super::super::{
     AgentRuntime,
     connection::{stop_watchdog, stop_watchdog_after},
-    write_lease::{LeaseAcquisition, lease_key_for_thread},
+    write_lease::{LeaseAcquisition, PreDispatchTurnGuard, lease_key_for_thread},
 };
 
 impl AgentRuntime {
@@ -172,21 +172,16 @@ impl AgentRuntime {
         };
 
         let (initial_status, queue_summary) = match lease_result {
-            Some(LeaseAcquisition::Queued {
-                position,
-                holder_thread_id,
-            }) => (
+            Some(LeaseAcquisition::Queued { position, blocker }) => (
                 TurnStatus::Queued,
-                Some(state.build_queue_summary(position, holder_thread_id)),
+                Some(state.build_queue_summary(position, blocker)),
             ),
             _ => (TurnStatus::Starting, None),
         };
 
-        let next_ordinal = (state
+        let next_ordinal = state
             .store
-            .with_reader_sync(|store| store.count_turns(thread_id))?
-            as u32)
-            .saturating_add(1);
+            .with_reader_sync(|store| store.next_turn_ordinal(thread_id))?;
         let turn = Turn {
             id: turn_id,
             kind: crate::session_ops::TurnKind::Standard,
@@ -208,11 +203,10 @@ impl AgentRuntime {
             started_at: now_ms,
             completed_at: None,
         };
-        let seq =
-            state.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() })?;
+        let next_seq = state.current_seq(thread_id)? + 1;
         if let Err(error) = state
             .store
-            .with_writer_sync(|store| store.insert_turn(thread_id, &turn, seq, now_ms))
+            .with_writer_sync(|store| store.insert_turn(thread_id, &turn, next_seq, now_ms))
         {
             // Roll back claimed attachment copies and any acquired/queued write lease if SQLite insert failed.
             state.attachments.rollback_claimed(&claimed_batch);
@@ -227,6 +221,11 @@ impl AgentRuntime {
             }
             return Err(error);
         }
+        state.publish_metadata_update(
+            thread_id,
+            next_seq,
+            ThreadChange::TurnAdded { turn: turn.clone() },
+        );
         state.attachments.commit_claimed(&claimed_batch);
         state
             .live_turns
@@ -242,8 +241,14 @@ impl AgentRuntime {
         let checkpoint_hook = should_capture_before
             .then(|| self.checkpoint_lifecycle_hook())
             .flatten();
+        let mut pre_dispatch_guard = PreDispatchTurnGuard::new(
+            Arc::downgrade(&self.inner),
+            thread_id,
+            turn_id,
+            checkpoint_hook.clone(),
+        );
 
-        if let Some(hook) = checkpoint_hook {
+        let captured_before = if let Some(hook) = checkpoint_hook.as_ref() {
             let workspace_id = record.workspace_id;
             let execution_root = record.execution_root().to_path_buf();
             // Release the runtime mutex while running the bounded 5-second baseline snapshot so
@@ -251,33 +256,12 @@ impl AgentRuntime {
             drop(state);
             hook.capture_before(thread_id, turn_id, workspace_id, execution_root)
                 .await;
-            let (external_mcp_servers, external_mcp_fingerprint) =
-                self.prepare_session_mcp_servers(&record).await;
-            let mut state = self.inner.state.lock().await;
-            let still_starting = !state.shutting_down
-                && !state.deleting_threads.contains(&thread_id)
-                && state.live_turns.get(&thread_id).is_some_and(|live| {
-                    live.turn_id() == turn_id && live.status() == TurnStatus::Starting
-                });
-            if !still_starting {
-                drop(state);
-                hook.abort_before(thread_id, turn_id).await;
-                return Ok(());
-            }
-            state.dispatch_turn_to_provider(
-                thread_id,
-                turn_id,
-                record,
-                runtime_settings,
-                provider,
-                input,
-                external_mcp_servers,
-                external_mcp_fingerprint,
-            )?;
-            return Ok(());
-        }
-
-        drop(state);
+            pre_dispatch_guard.mark_captured_before();
+            true
+        } else {
+            drop(state);
+            false
+        };
         let (external_mcp_servers, external_mcp_fingerprint) =
             self.prepare_session_mcp_servers(&record).await;
         let mut state = self.inner.state.lock().await;
@@ -287,8 +271,17 @@ impl AgentRuntime {
                 live.turn_id() == turn_id && live.status() == TurnStatus::Starting
             });
         if !still_starting {
+            if state.write_leases.holds_lease(thread_id) {
+                state.release_write_lease_and_promote(thread_id, Some(turn_id));
+            }
+            pre_dispatch_guard.disarm();
+            drop(state);
+            if captured_before && let Some(hook) = checkpoint_hook {
+                hook.abort_before(thread_id, turn_id).await;
+            }
             return Ok(());
         }
+        pre_dispatch_guard.disarm();
         state.dispatch_turn_to_provider(
             thread_id,
             turn_id,

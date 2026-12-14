@@ -927,9 +927,14 @@ export type TurnItemDetail = { "kind": "reasoning", itemId: string, text: string
 export type TurnKind = "standard" | "compaction" | "imported";
 
 /**
+ * Identifies the active workspace owner blocking a `Queued` mutating turn.
+ */
+export type TurnQueueBlocker = { "kind": "thread", threadId: string, threadTitle: string | null, } | { "kind": "local_git" };
+
+/**
  * Live queue metadata describing a `Queued` turn waiting on a workspace write lease.
  */
-export type TurnQueueSummary = { position: number, holderThreadId: string, holderThreadTitle: string | null, };
+export type TurnQueueSummary = { position: number, blocker: TurnQueueBlocker, };
 
 /**
  * Request payload upserting a per-thread composer draft into SQLite (`composer_drafts`).

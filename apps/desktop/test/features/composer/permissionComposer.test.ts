@@ -57,8 +57,11 @@ function makeTurn(overrides: Partial<Turn> = {}): Turn {
     references: [],
     queue: {
       position: 2,
-      holderThreadId: "holder-thread-1",
-      holderThreadTitle: "Refactor auth",
+      blocker: {
+        kind: "thread",
+        threadId: "holder-thread-1",
+        threadTitle: "Refactor auth",
+      },
     },
     error: null,
     items: [],
@@ -385,6 +388,23 @@ describe("PermissionModeSelector, FullAccessConfirmDialog, and QueuedTurnBanner 
     expect(html).toContain('data-testid="queued-turn-position"');
     expect(html).toContain("Refactor auth");
     expect(html).toContain('data-testid="queued-turn-cancel-button"');
+
+    const localGitHtml = renderToStaticMarkup(
+      createElement(QueuedTurnBanner, {
+        turn: makeTurn({
+          queue: {
+            position: 1,
+            blocker: { kind: "local_git" },
+          },
+        }),
+        cancelling: false,
+        disabled: false,
+        onCancel: () => {},
+      }),
+    );
+    expect(localGitHtml).toContain('data-testid="queued-turn-banner"');
+    expect(localGitHtml).toContain('data-testid="queued-turn-position"');
+    expect(localGitHtml).not.toContain("Refactor auth");
   });
 
   test("keeps FullAccessConfirmDialog confirm button disabled before checkbox acknowledgement", () => {

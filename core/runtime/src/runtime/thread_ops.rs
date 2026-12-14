@@ -246,7 +246,11 @@ impl AgentRuntime {
                 .get(&thread_id)
                 .is_some_and(|conn| conn.turn.is_some() || !conn.requests.is_empty())
                 || state.live_turns.contains_key(&thread_id)
-                || state.write_leases.has_queued_turn(thread_id);
+                || state.write_leases.has_queued_turn(thread_id)
+                || state.compactions.is_any_active(thread_id)
+                || state.compactions.has_queued(thread_id)
+                || state.compactions.has_post_compaction_turns(thread_id)
+                || state.compactions.is_promoting(thread_id);
             if has_live_work {
                 return Err(RuntimeError::Core(
                     crate::error::RuntimeCoreError::ActiveTurnCannotArchive,
@@ -407,6 +411,8 @@ impl AgentRuntime {
                 state.live_turns.remove(&thread_id);
                 state.abort_live_turn_timers(thread_id);
                 state.clear_thread_compactions(thread_id);
+                state.pending_handoffs.remove(&thread_id);
+                state.in_flight_handoffs.remove(&thread_id);
                 if let Some((_, updates)) = state.write_leases.remove_queued(thread_id, None) {
                     state.publish_queue_updates(updates);
                 }
@@ -526,6 +532,8 @@ impl AgentRuntime {
             state.live_turns.remove(&thread_id);
             state.abort_live_turn_timers(thread_id);
             state.clear_thread_compactions(thread_id);
+            state.pending_handoffs.remove(&thread_id);
+            state.in_flight_handoffs.remove(&thread_id);
             let mut stopped_queued = false;
             if let Some((_, updates)) = state.write_leases.remove_queued(thread_id, None) {
                 stopped_queued = true;

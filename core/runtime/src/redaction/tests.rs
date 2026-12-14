@@ -130,6 +130,32 @@ mod secrets {
         assert!(!redacted.contains("npm_1234567890abcdef1234567890abcdef1234"));
         assert!(!redacted.contains("my-vault-value"));
     }
+
+    /// Verifies `Basic` redaction scrubs credential-like tokens while keeping prose phrases intact,
+    /// and multi-line JSON secret fields within the 4 KiB window are scrubbed cleanly.
+    #[test]
+    fn redacts_multiline_json_secrets_and_preserves_basic_prose() {
+        let raw = concat!(
+            "Error: Basic authentication failed for realm; ",
+            "Authorization: Basic dXNlcjpwYXNz and Basic alice:topsecret; ",
+            "{\n  \"token\":\n    \"sk-multiline-secret-987654\"\n}"
+        );
+        let redacted = redact_secrets(raw);
+        assert!(
+            redacted.contains("Basic authentication failed"),
+            "prose must not be misclassified as Basic credentials: {redacted}"
+        );
+        assert!(
+            redacted.contains("Authorization: Basic [REDACTED] and Basic [REDACTED]"),
+            "Basic credential tokens must still be redacted: {redacted}"
+        );
+        assert!(
+            !redacted.contains("dXNlcjpwYXNz")
+                && !redacted.contains("alice:topsecret")
+                && !redacted.contains("sk-multiline-secret-987654"),
+            "credential tokens and multi-line JSON secret leaked: {redacted}"
+        );
+    }
 }
 
 mod paths {
@@ -214,6 +240,18 @@ mod paths {
         assert_eq!(
             redact_absolute_paths("写入 /var/log/pamu/run.log 失败"),
             "写入 [PATH] 失败"
+        );
+        assert_eq!(
+            redact_absolute_paths("spawned process with cwd=/Users/alice/repo right now"),
+            "spawned process with cwd=[PATH] right now"
+        );
+        assert_eq!(
+            redact_absolute_paths("opened file:///Users/alice/repo/main.rs in editor"),
+            "opened [PATH] in editor"
+        );
+        assert_eq!(
+            redact_absolute_paths("opened file:///C:/Users/alice/repo/main.rs in editor"),
+            "opened [PATH] in editor"
         );
 
         // URLs, slash commands, relative fragments, times, and plain prose stay unchanged.

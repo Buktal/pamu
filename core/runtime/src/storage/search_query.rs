@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{Row, params, params_from_iter};
+use rusqlite::{Row, params};
 use uuid::Uuid;
 
 use crate::{RuntimeError, model::TurnItem};
@@ -568,59 +568,59 @@ impl Store {
         })
     }
 
-    /// Batch-loads concatenated `assistant_text` prose for all assistant candidates in 200-ID chunks,
-    /// eliminating per-candidate N+1 SQLite queries.
+    /// Batch-loads concatenated `assistant_text` prose grouped by `thread_id` in 200-ID chunks so
+    /// SQLite seeks the `(thread_id, turn_id, item_id)` clustered primary key cleanly.
     fn batch_load_assistant_bodies(
         &self,
         candidates: &[CandidateDocRow],
     ) -> Result<HashMap<(Uuid, Uuid), String>, RuntimeError> {
         const CHUNK_SIZE: usize = 200;
-        let mut needed: HashSet<(Uuid, Uuid)> = HashSet::new();
-        let mut turn_ids: Vec<Uuid> = Vec::new();
-        let mut seen_turn_ids: HashSet<Uuid> = HashSet::new();
+        let mut seen: HashSet<(Uuid, Uuid)> = HashSet::new();
+        let mut turn_ids_by_thread: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
         for row in candidates {
             if row.doc_kind == DOC_KIND_ASSISTANT
                 && let Some(turn_id) = row.turn_id
+                && seen.insert((row.thread_id, turn_id))
             {
-                needed.insert((row.thread_id, turn_id));
-                if seen_turn_ids.insert(turn_id) {
-                    turn_ids.push(turn_id);
-                }
+                turn_ids_by_thread
+                    .entry(row.thread_id)
+                    .or_default()
+                    .push(turn_id);
             }
         }
-        if turn_ids.is_empty() {
+        if turn_ids_by_thread.is_empty() {
             return Ok(HashMap::new());
         }
 
         let mut parts_by_turn: HashMap<(Uuid, Uuid), Vec<String>> = HashMap::new();
-        for chunk in turn_ids.chunks(CHUNK_SIZE) {
-            let placeholders = vec!["?"; chunk.len()].join(", ");
-            let sql = format!(
-                "SELECT thread_id, turn_id, payload_json FROM turn_items
-                 WHERE kind = 'assistant_text' AND turn_id IN ({placeholders})
-                 ORDER BY ordinal ASC"
-            );
-            let mut stmt = self.connection.prepare(&sql)?;
-            let rows = stmt.query_map(params_from_iter(chunk.iter()), |row| {
-                Ok((
-                    row.get::<_, Uuid>(0)?,
-                    row.get::<_, Uuid>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
-            for item in rows {
-                let (thread_id, turn_id, payload_json) = item?;
-                if !needed.contains(&(thread_id, turn_id)) {
-                    continue;
+        for (thread_id, turn_ids) in turn_ids_by_thread {
+            for chunk in turn_ids.chunks(CHUNK_SIZE) {
+                let placeholders = vec!["?"; chunk.len()].join(", ");
+                let sql = format!(
+                    "SELECT turn_id, payload_json FROM turn_items
+                     WHERE thread_id = ? AND kind = 'assistant_text' AND turn_id IN ({placeholders})
+                     ORDER BY ordinal ASC"
+                );
+                let mut stmt = self.connection.prepare(&sql)?;
+                let mut param_refs: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(chunk.len() + 1);
+                param_refs.push(&thread_id);
+                for turn_id in chunk {
+                    param_refs.push(turn_id);
                 }
-                if let Ok(TurnItem::AssistantText { text, .. }) =
-                    serde_json::from_str::<TurnItem>(&payload_json)
-                    && !text.trim().is_empty()
-                {
-                    parts_by_turn
-                        .entry((thread_id, turn_id))
-                        .or_default()
-                        .push(text);
+                let rows = stmt.query_map(param_refs.as_slice(), |row| {
+                    Ok((row.get::<_, Uuid>(0)?, row.get::<_, String>(1)?))
+                })?;
+                for item in rows {
+                    let (turn_id, payload_json) = item?;
+                    if let Ok(TurnItem::AssistantText { text, .. }) =
+                        serde_json::from_str::<TurnItem>(&payload_json)
+                        && !text.trim().is_empty()
+                    {
+                        parts_by_turn
+                            .entry((thread_id, turn_id))
+                            .or_default()
+                            .push(text);
+                    }
                 }
             }
         }

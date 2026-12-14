@@ -637,3 +637,99 @@ async fn compaction_timeout_and_interrupt_watchdog_settle_hung_provider() {
     runtime.shutdown().await;
     runtime_cancel.shutdown().await;
 }
+
+#[tokio::test]
+async fn post_compaction_queue_enforces_cap_and_blocks_archiving_until_drained() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = Arc::new(CompactionTestAdapter::new(ProviderCapabilities {
+        text_streaming: true,
+        compact: true,
+        compact_custom_instructions: true,
+        context_usage: true,
+        ..ProviderCapabilities::default()
+    }));
+    let runtime = AgentRuntime::open(
+        &dir.path().join("runtime.sqlite3"),
+        [adapter.clone() as Arc<dyn ProviderAdapter>],
+    )
+    .unwrap();
+    let thread_id = create_mock_thread(&runtime, dir.path()).await;
+
+    // Seed one completed turn so compaction can start cleanly.
+    let seed_turn = Uuid::new_v4();
+    runtime
+        .send(thread_id, seed_turn, "seed".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_turn_terminal(&runtime, thread_id, seed_turn).await,
+        TurnStatus::Completed
+    );
+
+    // Hold compaction active so subsequent normal turns enter the bounded post-compaction queue.
+    adapter.hold_compaction.store(true, Ordering::Release);
+    let compact_res = runtime
+        .compact_thread(CompactThreadRequest {
+            thread_id,
+            custom_instructions: None,
+            trigger: CompactionTrigger::Manual,
+        })
+        .await
+        .unwrap();
+    let compact_turn_id = compact_res.turn_id.unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let summary = runtime.exit_summary().await;
+            if summary.active_compactions.iter().any(|c| {
+                c.turn_id == Some(compact_turn_id) && c.status == CompactionStatus::Running
+            }) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Enqueue up to `MAX_POST_COMPACTION_TURNS_PER_THREAD` (16) queued turns cleanly.
+    let mut queued_turn_ids =
+        Vec::with_capacity(pamu_agent_runtime::MAX_POST_COMPACTION_TURNS_PER_THREAD);
+    for idx in 0..pamu_agent_runtime::MAX_POST_COMPACTION_TURNS_PER_THREAD {
+        let turn_id = Uuid::new_v4();
+        runtime
+            .send(thread_id, turn_id, format!("queued-{idx}"))
+            .await
+            .unwrap();
+        queued_turn_ids.push(turn_id);
+    }
+
+    // The 17th post-compaction turn exceeds the explicit bound and rejects cleanly.
+    let overflow_err = runtime
+        .send(thread_id, Uuid::new_v4(), "overflow".into())
+        .await
+        .unwrap_err();
+    assert_eq!(overflow_err.code(), CommandFailureCode::TurnInProgress);
+
+    // Archiving while compaction and queued post-compaction turns exist must fail cleanly.
+    let archive_err = runtime.archive_thread(thread_id).await.unwrap_err();
+    assert_eq!(
+        archive_err.code(),
+        CommandFailureCode::ActiveTurnCannotArchive
+    );
+
+    // Releasing compaction drains all 16 queued turns sequentially to completion.
+    adapter.hold_compaction.store(false, Ordering::Release);
+    adapter.release_compaction.notify_one();
+    assert_eq!(
+        wait_turn_terminal(&runtime, thread_id, compact_turn_id).await,
+        TurnStatus::Completed
+    );
+    for turn_id in queued_turn_ids {
+        assert_eq!(
+            wait_turn_terminal(&runtime, thread_id, turn_id).await,
+            TurnStatus::Completed
+        );
+    }
+
+    runtime.shutdown().await;
+}

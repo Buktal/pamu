@@ -553,14 +553,29 @@ pub enum TurnItemDeltaField {
     ToolOutput,
 }
 
+/// Identifies the active workspace owner blocking a `Queued` mutating turn.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum TurnQueueBlocker {
+    Thread {
+        thread_id: Uuid,
+        thread_title: Option<String>,
+    },
+    LocalGit,
+}
+
 /// Live queue metadata describing a `Queued` turn waiting on a workspace write lease.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct TurnQueueSummary {
     pub position: usize,
-    pub holder_thread_id: Uuid,
-    pub holder_thread_title: Option<String>,
+    pub blocker: TurnQueueBlocker,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

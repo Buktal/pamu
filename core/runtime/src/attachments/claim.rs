@@ -2,6 +2,7 @@
 //! copies files atomically with provider delivery negotiation, and commits or rolls back with SQLite.
 
 use std::{
+    collections::HashMap,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
@@ -12,7 +13,7 @@ use pamu_provider_api::{
 };
 use uuid::Uuid;
 
-use crate::RuntimeError;
+use crate::{RuntimeError, model::Turn, support::fs_atomic::rename_with_retry};
 
 use super::{
     AttachmentManager, MAX_INLINE_THUMBNAIL_BYTES, MAX_TURN_ATTACHMENTS,
@@ -113,6 +114,53 @@ impl AttachmentManager {
             claimed_files,
             consumed_staged_ids,
         })
+    }
+
+    /// Clones claimed thread attachment files from `source_thread_id` to `child_thread_id` and
+    /// rewrites each `TurnAttachmentMeta.claimed_path` on `turns`, rolling back the child directory on failure.
+    pub(crate) fn clone_thread_attachments(
+        &self,
+        source_thread_id: Uuid,
+        child_thread_id: Uuid,
+        turns: &mut [Turn],
+    ) -> Result<(), RuntimeError> {
+        let source_dir = self.thread_dir(source_thread_id);
+        let child_dir = self.thread_dir(child_thread_id);
+        let mut child_dir_created = false;
+        let mut cloned_paths: HashMap<String, String> = HashMap::new();
+
+        for turn in turns.iter_mut() {
+            for att in &mut turn.attachments {
+                if !is_safe_attachment_id(&att.id) {
+                    continue;
+                }
+                if let Some(existing_dest) = cloned_paths.get(&att.id) {
+                    att.claimed_path = Some(existing_dest.clone());
+                    continue;
+                }
+                let src = source_dir.join(&att.id);
+                if !src.is_file() {
+                    continue;
+                }
+                if !child_dir_created {
+                    if let Err(err) = fs::create_dir_all(&child_dir) {
+                        self.delete_thread_dir(child_thread_id);
+                        return Err(RuntimeError::Storage(crate::error::StorageError::Io(err)));
+                    }
+                    child_dir_created = true;
+                }
+                let dest = child_dir.join(&att.id);
+                if let Err(err) = claim_copy_atomic(&src, &dest) {
+                    self.delete_thread_dir(child_thread_id);
+                    return Err(err);
+                }
+                let canonical = dunce::canonicalize(&dest).unwrap_or(dest);
+                let canonical_str = canonical.to_string_lossy().into_owned();
+                cloned_paths.insert(att.id.clone(), canonical_str.clone());
+                att.claimed_path = Some(canonical_str);
+            }
+        }
+        Ok(())
     }
 
     /// Removes staged originals after SQLite turn persistence commits successfully.
@@ -247,7 +295,7 @@ fn claim_copy_atomic(src: &Path, dest: &Path) -> Result<(), RuntimeError> {
         remove_if_exists(&tmp_dest);
         return Err(RuntimeError::Storage(crate::error::StorageError::Io(err)));
     }
-    if let Err(err) = fs::rename(&tmp_dest, dest) {
+    if let Err(err) = rename_with_retry(&tmp_dest, dest) {
         remove_if_exists(&tmp_dest);
         return Err(RuntimeError::Storage(crate::error::StorageError::Io(err)));
     }

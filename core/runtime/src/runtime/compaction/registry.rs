@@ -2,12 +2,14 @@
 //! `State` for manual and mid-turn context compaction orchestration.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
     time::Duration,
 };
 
-use pamu_provider_api::{CompactionTrigger, ProviderAdapter, ProviderSettings, TurnInput};
+use pamu_provider_api::{
+    CompactionTrigger, ProviderAdapter, ProviderSettings, ResolvedExternalMcpServer, TurnInput,
+};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
@@ -33,12 +35,17 @@ impl Default for CompactionPolicy {
     }
 }
 
+/// Maximum normal user turns queued behind a single active dedicated compaction turn per thread.
+pub const MAX_POST_COMPACTION_TURNS_PER_THREAD: usize = 16;
+
 /// Bundled context for dispatching one dedicated `TurnKind::Compaction` turn to a provider.
 pub(in crate::runtime) struct CompactionDispatchContext {
     pub thread_id: Uuid,
     pub record: Thread,
     pub runtime_settings: ProviderSettings,
     pub provider: Arc<dyn ProviderAdapter>,
+    pub external_mcp_servers: Vec<ResolvedExternalMcpServer>,
+    pub external_mcp_fingerprint: String,
     pub trigger: CompactionTrigger,
     pub custom_instructions: Option<String>,
     pub timeout: Duration,
@@ -85,9 +92,21 @@ pub(in crate::runtime) struct CompactionRegistry {
     pub active: HashMap<Uuid, ActiveCompaction>,
     pub queued: HashMap<Uuid, QueuedCompaction>,
     pub post_compaction_turns: HashMap<Uuid, VecDeque<QueuedPostCompactionTurn>>,
+    pub promoting: HashSet<Uuid>,
 }
 
 impl CompactionRegistry {
+    /// Returns whether `thread_id` is currently inside an off-lock compaction or post-compaction promotion task.
+    pub(in crate::runtime) fn is_promoting(&self, thread_id: Uuid) -> bool {
+        self.promoting.contains(&thread_id)
+    }
+
+    /// Returns whether `thread_id` has one or more queued post-compaction normal turns.
+    pub(in crate::runtime) fn has_post_compaction_turns(&self, thread_id: Uuid) -> bool {
+        self.post_compaction_turns
+            .get(&thread_id)
+            .is_some_and(|queue| !queue.is_empty())
+    }
     /// Returns whether `thread_id` currently has a dedicated manual compaction turn running.
     pub(in crate::runtime) fn is_dedicated_compaction_active(&self, thread_id: Uuid) -> bool {
         self.active

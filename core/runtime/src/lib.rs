@@ -98,9 +98,9 @@ pub use redaction::{
 pub use runtime::{
     AgentRuntime, CatalogCachePolicy, CompactionPolicy, DEFAULT_CATALOG_TTL,
     DefaultProviderInstanceResolver, ForkPolicy, INTERRUPT_DEADLINE, ImportPolicy,
-    MAX_CATALOG_WORKSPACES_PER_PROVIDER, RUNTIME_SHUTDOWN_DEADLINE, RuntimeOptions,
-    RuntimeServices, RuntimeServicesOptions, SUBSCRIPTION_BUFFER_CAPACITY, ShutdownOutcome,
-    ThreadSubscription,
+    MAX_CATALOG_WORKSPACES_PER_PROVIDER, MAX_POST_COMPACTION_TURNS_PER_THREAD,
+    RUNTIME_SHUTDOWN_DEADLINE, RuntimeOptions, RuntimeServices, RuntimeServicesOptions,
+    SUBSCRIPTION_BUFFER_CAPACITY, ShutdownOutcome, ThreadSubscription,
 };
 pub use session_ops::{
     CONTEXT_COMPACTION_INTERRUPT_WATCHDOG_MS, CONTEXT_COMPACTION_TIMEOUT_MS,

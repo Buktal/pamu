@@ -326,3 +326,29 @@ fn diagnostic_bundle_errors_map_to_stable_codes_and_sanitized_summaries() {
         CommandFailureCode::DiagnosticBundleBudgetTooSmall
     );
 }
+
+/// Verifies Windows reserved DOS device names fall back to the safe `pamu-thread-...` export stem.
+#[test]
+fn export_filename_rejects_windows_reserved_device_stems() {
+    let thread_id = uuid::Uuid::nil();
+    let short_id = &thread_id.to_string()[..8];
+    for reserved in ["CON", "nul.txt", "COM1", "lpt9", "  aux  "] {
+        assert_eq!(
+            crate::export::sanitize_export_file_name(
+                Some(reserved),
+                thread_id,
+                crate::export::ThreadExportFormat::Markdown
+            ),
+            format!("pamu-thread-{short_id}.md"),
+            "reserved DOS stem must fall back safely: {reserved}"
+        );
+    }
+    assert_eq!(
+        crate::export::sanitize_export_file_name(
+            Some("CON-notes"),
+            thread_id,
+            crate::export::ThreadExportFormat::Json
+        ),
+        "CON-notes.json"
+    );
+}

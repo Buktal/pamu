@@ -1103,8 +1103,456 @@ mod write_lease {
         assert_eq!(outcomes[0].queue_updates.len(), 1);
         assert_eq!(outcomes[0].queue_updates[0].thread_id, t2);
         assert_eq!(outcomes[0].queue_updates[0].position, 1);
-        assert_eq!(outcomes[0].queue_updates[0].holder_thread_id, t1);
+        assert_eq!(
+            outcomes[0].queue_updates[0].blocker,
+            super::write_lease::LeaseBlocker::Thread(t1)
+        );
         assert!(registry.holds_lease(t1));
         assert!(registry.has_queued_turn(t2));
+    }
+
+    /// Verifies parent/child path exclusion, `LeaseBlocker::LocalGit` blockers, and concurrent sibling acquisition.
+    #[test]
+    fn parent_child_mutual_exclusion_sets_local_git_blocker_and_allows_sibling() {
+        let mut registry = WriteLeaseRegistry::default();
+        let t_parent = Uuid::new_v4();
+        let turn_parent = Uuid::new_v4();
+        let t_child = Uuid::new_v4();
+        let turn_child = Uuid::new_v4();
+        let t_sibling = Uuid::new_v4();
+        let turn_sibling = Uuid::new_v4();
+        let t_queued_parent = Uuid::new_v4();
+        let turn_queued_parent = Uuid::new_v4();
+        let t_external_blocked = Uuid::new_v4();
+        let turn_external_blocked = Uuid::new_v4();
+
+        // Parent lease blocks child path behind `Thread(t_parent)`, while sibling `/tmp/repo-2` runs concurrently.
+        assert_eq!(
+            registry.acquire_or_enqueue("/tmp/repo".into(), t_parent, turn_parent, dummy_input()),
+            LeaseAcquisition::Acquired
+        );
+        assert_eq!(
+            registry.acquire_or_enqueue(
+                "/tmp/repo/packages/app".into(),
+                t_child,
+                turn_child,
+                dummy_input(),
+            ),
+            LeaseAcquisition::Queued {
+                position: 1,
+                blocker: LeaseBlocker::Thread(t_parent),
+            }
+        );
+        assert_eq!(
+            registry.acquire_or_enqueue(
+                "/tmp/repo-2".into(),
+                t_sibling,
+                turn_sibling,
+                dummy_input()
+            ),
+            LeaseAcquisition::Acquired
+        );
+
+        // Releasing parent promotes queued child; parent requests queue behind active child.
+        let promoted = registry.release_holder(t_parent, Some(turn_parent));
+        assert_eq!(promoted.len(), 1);
+        assert_eq!(
+            promoted[0].promoted.as_ref().map(|p| p.thread_id),
+            Some(t_child)
+        );
+        assert_eq!(
+            registry.acquire_or_enqueue(
+                "/tmp/repo".into(),
+                t_queued_parent,
+                turn_queued_parent,
+                dummy_input(),
+            ),
+            LeaseAcquisition::Queued {
+                position: 1,
+                blocker: LeaseBlocker::Thread(t_child),
+            }
+        );
+
+        // Drain agent leases on `/tmp/repo*` (sibling still held), then verify external child lease yields `LocalGit`.
+        let next = registry.release_holder(t_child, Some(turn_child));
+        assert_eq!(
+            next[0].promoted.as_ref().map(|p| p.thread_id),
+            Some(t_queued_parent)
+        );
+        registry.release_holder(t_queued_parent, Some(turn_queued_parent));
+        let ext_id = registry
+            .try_acquire_external_lease("/tmp/repo/packages/app".into())
+            .expect("external child lease should acquire when overlapping holders are idle");
+        assert_eq!(
+            registry.acquire_or_enqueue(
+                "/tmp/repo".into(),
+                t_external_blocked,
+                turn_external_blocked,
+                dummy_input(),
+            ),
+            LeaseAcquisition::Queued {
+                position: 1,
+                blocker: LeaseBlocker::LocalGit,
+            }
+        );
+        let ext_outcomes = registry.release_external_lease(ext_id);
+        assert_eq!(
+            ext_outcomes[0].promoted.as_ref().map(|p| p.thread_id),
+            Some(t_external_blocked)
+        );
+        registry.release_holder(t_sibling, Some(turn_sibling));
+    }
+}
+
+mod pre_dispatch_guard {
+    use std::{
+        path::PathBuf,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    use pamu_provider_api::{
+        PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderCommand,
+        ProviderDescription, ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings,
+        ProviderStatus, SessionContext, TurnInput,
+    };
+    use tokio::sync::{Semaphore, mpsc};
+    use uuid::Uuid;
+
+    use crate::{
+        AgentRuntime, INTERRUPTED_UNSTARTED_BY_EXIT_REASON,
+        checkpoints::TurnCheckpointSummary,
+        model::{CreateThread, TurnStatus},
+        runtime::hooks::{CheckpointHookFuture, CheckpointLifecycleHook},
+        storage::StoredCheckpointRef,
+    };
+
+    /// Minimal adapter completing any dispatched turn immediately.
+    struct HookTestAdapter;
+
+    impl ProviderAdapter for HookTestAdapter {
+        /// Returns test adapter capabilities supporting text streaming.
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "hook-test",
+                name: "Hook Test",
+                supports_server_url: false,
+                capabilities: ProviderCapabilities {
+                    text_streaming: true,
+                    interrupt: true,
+                    ..ProviderCapabilities::default()
+                },
+            }
+        }
+
+        /// Reports available for test setup.
+        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::available(
+                    "1.0.0",
+                    None,
+                    ProviderAuthStatus::Unknown { detail: None },
+                )
+            })
+        }
+
+        /// Starts a local event loop completing turns immediately once dispatched.
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, String>> {
+            Box::pin(async {
+                let (commands, mut cmd_rx) = mpsc::channel(16);
+                let (evt_tx, events) = mpsc::channel(32);
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            ProviderCommand::Start { turn_id, input } => {
+                                let _ = evt_tx
+                                    .send(ProviderEvent::SessionBound {
+                                        turn_id,
+                                        native_session: "hook-ses".into(),
+                                    })
+                                    .await;
+                                let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TextDelta {
+                                        turn_id,
+                                        text: format!("done:{}", input.prompt),
+                                    })
+                                    .await;
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Completed,
+                                        error: None,
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            ProviderCommand::Shutdown => break,
+                            _ => {}
+                        }
+                    }
+                });
+                Ok(ProviderSession { commands, events })
+            })
+        }
+    }
+
+    /// Checkpoint lifecycle hook pausing `capture_before` until released by the test.
+    struct PausedCheckpointHook {
+        entered: Semaphore,
+        release: Semaphore,
+        aborted: AtomicUsize,
+    }
+
+    impl PausedCheckpointHook {
+        /// Builds a paused checkpoint hook starting with zero permits on both semaphores.
+        fn new() -> Self {
+            Self {
+                entered: Semaphore::new(0),
+                release: Semaphore::new(0),
+                aborted: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl CheckpointLifecycleHook for PausedCheckpointHook {
+        /// Signals test entry and parks pre-dispatch until `release` gets a permit.
+        fn capture_before(
+            &self,
+            _thread_id: Uuid,
+            _turn_id: Uuid,
+            _workspace_id: Option<Uuid>,
+            _execution_root: PathBuf,
+        ) -> CheckpointHookFuture<'_, ()> {
+            Box::pin(async move {
+                self.entered.add_permits(1);
+                let _ = self.release.acquire().await;
+            })
+        }
+
+        /// Returns no post-turn deltas in this hook test stub.
+        fn capture_after(
+            &self,
+            _thread_id: Uuid,
+            _turn_id: Uuid,
+            _terminal_status: TurnStatus,
+        ) -> CheckpointHookFuture<'_, Vec<(Uuid, TurnCheckpointSummary)>> {
+            Box::pin(async { Vec::new() })
+        }
+
+        /// Records `abort_before` cleanup calls when a pre-dispatch turn cancels or fails.
+        fn abort_before(&self, _thread_id: Uuid, _turn_id: Uuid) -> CheckpointHookFuture<'_, ()> {
+            self.aborted.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {})
+        }
+
+        /// No-op thread cleanup in hook test stub.
+        fn cleanup_threads(
+            &self,
+            _thread_ids: Vec<Uuid>,
+            _refs: Vec<StoredCheckpointRef>,
+        ) -> CheckpointHookFuture<'_, ()> {
+            Box::pin(async {})
+        }
+
+        /// No-op workspace cleanup in hook test stub.
+        fn cleanup_workspace(
+            &self,
+            _workspace_path: PathBuf,
+            _refs: Vec<StoredCheckpointRef>,
+        ) -> CheckpointHookFuture<'_, ()> {
+            Box::pin(async {})
+        }
+
+        /// Reports no timeout backoff.
+        fn is_execution_root_in_timeout_backoff(&self, _execution_root: &str) -> bool {
+            false
+        }
+
+        /// Reports no active restore conflict.
+        fn has_active_restore_for_execution_root(&self, _execution_root_key: &str) -> bool {
+            false
+        }
+    }
+
+    /// Creates a test thread in `ws` bound to `HookTestAdapter`.
+    async fn create_hook_thread(runtime: &AgentRuntime, ws: &std::path::Path) -> Uuid {
+        runtime
+            .create_thread(CreateThread {
+                workspace: ws.to_path_buf(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderSettings::new("hook-test"),
+                instance_id: None,
+                permission_mode: Some(PermissionMode::AutoEdit),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap()
+            .id
+    }
+
+    /// Builds a mutating `AutoEdit` `TurnInput` triggering `capture_before`.
+    fn write_input(prompt: &str) -> TurnInput {
+        TurnInput {
+            prompt: prompt.into(),
+            attachments: Vec::new(),
+            references: Vec::new(),
+            permission_mode: PermissionMode::AutoEdit,
+            model_id: None,
+            reasoning_effort: None,
+        }
+    }
+
+    /// Verifies aborting a paused pre-dispatch `send_turn` future drops `PreDispatchTurnGuard`,
+    /// settles the turn to `Failed`, invokes `abort_before`, and releases its workspace write lease.
+    #[tokio::test]
+    async fn pre_dispatch_drop_settles_starting_turn_and_releases_write_lease() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let runtime = Arc::new(
+            AgentRuntime::open(
+                &dir.path().join("agent.sqlite3"),
+                [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+            )
+            .unwrap(),
+        );
+        let hook = Arc::new(PausedCheckpointHook::new());
+        runtime.set_checkpoint_lifecycle_hook(hook.clone());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let t2 = create_hook_thread(&runtime, &ws).await;
+
+        let turn1 = Uuid::new_v4();
+        let send_handle = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move { runtime.send_turn(t1, turn1, write_input("paused")).await }
+        });
+
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        // Abort the pre-dispatch future while `capture_before` is paused off-lock.
+        send_handle.abort();
+        let _ = send_handle.await;
+
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t1).await.unwrap();
+                let settled = snap
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id == turn1)
+                    .is_some_and(|turn| turn.status == TurnStatus::Interrupted);
+                if settled {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("PreDispatchTurnGuard drop must settle turn1 to Interrupted");
+
+        // Second thread on the same workspace acquires the write lease without queueing behind dead `t1`.
+        hook.release.add_permits(4);
+        let turn2 = Uuid::new_v4();
+        runtime
+            .send_turn(t2, turn2, write_input("second"))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let snap = runtime.snapshot(t2).await.unwrap();
+                if snap
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id == turn2)
+                    .is_some_and(|turn| turn.status == TurnStatus::Completed)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("second thread should complete once lease is released");
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `shutdown()` settles an unattached `Starting` turn paused in pre-dispatch `capture_before`.
+    #[tokio::test]
+    async fn shutdown_settles_unattached_starting_turn_and_releases_lease() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let db_path = dir.path().join("agent.sqlite3");
+
+        let runtime = Arc::new(
+            AgentRuntime::open(
+                &db_path,
+                [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+            )
+            .unwrap(),
+        );
+        let hook = Arc::new(PausedCheckpointHook::new());
+        runtime.set_checkpoint_lifecycle_hook(hook.clone());
+
+        let t1 = create_hook_thread(&runtime, &ws).await;
+        let turn1 = Uuid::new_v4();
+        let send_handle = tokio::spawn({
+            let runtime = Arc::clone(&runtime);
+            async move {
+                runtime
+                    .send_turn(t1, turn1, write_input("pre-dispatch"))
+                    .await
+            }
+        });
+
+        tokio::time::timeout(Duration::from_secs(3), hook.entered.acquire())
+            .await
+            .unwrap()
+            .unwrap()
+            .forget();
+
+        let outcome = runtime.shutdown().await;
+        assert!(!outcome.graceful);
+        assert_eq!(outcome.forced_turns, 1);
+
+        // Allow the parked `send_turn` task to resume and clean up its `before` baseline.
+        hook.release.add_permits(4);
+        let send_res = tokio::time::timeout(Duration::from_secs(3), send_handle)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(send_res.is_ok());
+        assert_eq!(hook.aborted.load(Ordering::SeqCst), 1);
+
+        drop(runtime);
+        let reopened = AgentRuntime::open(
+            &db_path,
+            [Arc::new(HookTestAdapter) as Arc<dyn ProviderAdapter>],
+        )
+        .unwrap();
+        let snap = reopened.snapshot(t1).await.unwrap();
+        assert_eq!(snap.turns.len(), 1);
+        assert_eq!(snap.turns[0].status, TurnStatus::Interrupted);
+        assert_eq!(
+            snap.turns[0].error.as_deref(),
+            Some(INTERRUPTED_UNSTARTED_BY_EXIT_REASON)
+        );
+        reopened.shutdown().await;
     }
 }

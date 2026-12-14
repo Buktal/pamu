@@ -44,7 +44,7 @@ use crate::{
 pub use self::catalog::{
     CatalogCachePolicy, DEFAULT_CATALOG_TTL, MAX_CATALOG_WORKSPACES_PER_PROVIDER,
 };
-pub use self::compaction::CompactionPolicy;
+pub use self::compaction::{CompactionPolicy, MAX_POST_COMPACTION_TURNS_PER_THREAD};
 pub use self::connection::INTERRUPT_DEADLINE;
 pub use self::fork::ForkPolicy;
 pub(crate) use self::fork::ForkWorktreeDestination;
@@ -274,6 +274,7 @@ impl AgentRuntime {
                 write_leases: WriteLeaseRegistry::default(),
                 compactions: CompactionRegistry::default(),
                 pending_handoffs: HashMap::new(),
+                in_flight_handoffs: HashMap::new(),
                 catalog_cache: ProviderCatalogCache::new(options.catalog),
                 extensions_discovery_cache: HashMap::new(),
                 thread_seqs: HashMap::new(),

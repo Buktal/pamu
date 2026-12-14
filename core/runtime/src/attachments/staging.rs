@@ -13,7 +13,10 @@ use pamu_provider_api::TurnAttachmentSource;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{RuntimeError, support::now_epoch_millis};
+use crate::{
+    RuntimeError,
+    support::{fs_atomic::rename_with_retry, now_epoch_millis},
+};
 
 use super::{
     AttachmentManager, MAX_INLINE_THUMBNAIL_BYTES, MAX_TURN_ATTACHMENTS_TOTAL_BYTES, META_SUFFIX,
@@ -49,6 +52,20 @@ struct StagedPartMeta {
     thumbnail_data_url: Option<String>,
 }
 
+/// RAII guard cleaning up `in_flight` staging tracking and idle per-scope semaphores on return, cancel, or panic.
+struct InFlightStageGuard<'a> {
+    manager: &'a AttachmentManager,
+    staged_id: &'a str,
+}
+
+impl Drop for InFlightStageGuard<'_> {
+    /// Clears the in-flight cancellation flag and prunes idle semaphores when leaving `stage`.
+    fn drop(&mut self) {
+        self.manager.clear_in_flight(self.staged_id);
+        self.manager.prune_idle_scope_semaphores();
+    }
+}
+
 impl AttachmentManager {
     /// Stages one attachment asynchronously (max concurrency 2 per scope) via `.part` write and atomic rename.
     /// Automatically retries once on transient I/O errors and cleans up `.part` on cancellation or failure.
@@ -61,15 +78,16 @@ impl AttachmentManager {
         let staged_id = normalize_staged_id(requested_id)?;
         let semaphore = self.scope_semaphore(&scope_key);
         let cancel_flag = self.register_in_flight(&staged_id);
+        let _in_flight_guard = InFlightStageGuard {
+            manager: self,
+            staged_id: &staged_id,
+        };
         let permit = semaphore
             .acquire_owned()
             .await
             .map_err(|_| RuntimeError::Attachment(crate::error::AttachmentError::Cancelled))?;
 
         if cancel_flag.load(Ordering::Acquire) {
-            self.clear_in_flight(&staged_id);
-            drop(permit);
-            self.prune_idle_scope_semaphores();
             return Err(RuntimeError::Attachment(
                 crate::error::AttachmentError::Cancelled,
             ));
@@ -88,9 +106,7 @@ impl AttachmentManager {
             ))
         })?;
 
-        self.clear_in_flight(&staged_id);
         drop(permit);
-        self.prune_idle_scope_semaphores();
         result
     }
 
@@ -219,9 +235,9 @@ fn stage_once(
         ));
     }
 
-    // Replace any previous staged copy of the same ID atomically on rename.
+    // Replace any previous staged copy of the same ID atomically on rename with Windows lock retry.
     remove_if_exists(&final_path);
-    if let Err(err) = fs::rename(&part_path, &final_path) {
+    if let Err(err) = rename_with_retry(&part_path, &final_path) {
         remove_if_exists(&part_path);
         return Err(RuntimeError::Storage(crate::error::StorageError::Io(err)));
     }
@@ -236,6 +252,14 @@ fn stage_once(
     };
     if let Ok(json) = serde_json::to_vec(&sidecar) {
         let _ = fs::write(&sidecar_path, json);
+    }
+
+    if cancel.load(Ordering::Acquire) {
+        remove_if_exists(&final_path);
+        remove_if_exists(&sidecar_path);
+        return Err(RuntimeError::Attachment(
+            crate::error::AttachmentError::Cancelled,
+        ));
     }
 
     Ok(StagedAttachment {

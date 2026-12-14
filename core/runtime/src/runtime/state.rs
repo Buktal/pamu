@@ -27,7 +27,7 @@ use crate::{
     git::LocalGitWriteExitSummaryProvider,
     model::{
         FailureDetail, InteractionRequest, ReconciledTurn, Thread, ThreadChange, ThreadEvent,
-        ThreadSnapshot, TurnQueueSummary, TurnStatus,
+        ThreadSnapshot, TurnQueueBlocker, TurnQueueSummary, TurnStatus,
     },
     pull_requests::GitDeliveryExitSummaryProvider,
     storage::{HistoryPagePolicy, SearchPolicy, StoreHandle, TurnCheckpoint},
@@ -52,7 +52,9 @@ use super::{
     import::ImportPolicy,
     resolver::RuntimeInstanceResolver,
     session_ops::PendingHandoff,
-    write_lease::{QueuePositionUpdate, WriteLeaseRegistry, finish_promoted_turn_dispatch},
+    write_lease::{
+        LeaseBlocker, QueuePositionUpdate, WriteLeaseRegistry, finish_promoted_turn_dispatch,
+    },
 };
 
 /// Cached readiness snapshot captured whenever `probe_instance` or `probe` runs.
@@ -120,6 +122,7 @@ pub(super) struct State {
     pub write_leases: WriteLeaseRegistry,
     pub compactions: CompactionRegistry,
     pub pending_handoffs: HashMap<Uuid, PendingHandoff>,
+    pub in_flight_handoffs: HashMap<Uuid, (Uuid, PendingHandoff)>,
     pub catalog_cache: ProviderCatalogCache,
     pub extensions_discovery_cache:
         HashMap<(String, String), (DiscoveredProjectRules, DiscoveredSkills)>,
@@ -336,8 +339,15 @@ impl State {
             .live_turns
             .get(&thread_id)
             .map(LiveTurnState::to_snapshot_turn);
+        let live_seq = self.thread_seqs.get(&thread_id).copied();
         let mut snapshot = self.store.with_reader_sync(|store| {
-            store.snapshot_page(thread_id, requests, live_turn.as_ref(), self.history_page)
+            let live = live_turn
+                .as_ref()
+                .map(|turn| crate::storage::LiveTurnOverlay {
+                    turn,
+                    mem_seq: live_seq,
+                });
+            store.snapshot_page(thread_id, requests, live, self.history_page)
         })?;
         if let Some(&mem_seq) = self.thread_seqs.get(&thread_id) {
             snapshot.seq = snapshot.seq.max(mem_seq);
@@ -419,36 +429,43 @@ impl State {
         Ok(())
     }
 
-    /// Returns whether `thread_id` already has an executing or queued turn.
+    /// Returns whether `thread_id` already has an executing, promoting, or queued turn.
     pub(super) fn has_active_or_queued_turn(&self, thread_id: Uuid) -> bool {
         self.connections
             .get(&thread_id)
             .is_some_and(|connection| connection.turn.is_some())
+            || self.live_turns.contains_key(&thread_id)
             || self.write_leases.has_queued_turn(thread_id)
+            || self.compactions.is_promoting(thread_id)
     }
 
-    /// Builds a `TurnQueueSummary` enriched with the lease holder's current thread title.
+    /// Builds a `TurnQueueSummary` enriched with the lease blocker identity and thread title when applicable.
     pub(super) fn build_queue_summary(
         &self,
         position: usize,
-        holder_thread_id: Uuid,
+        blocker: LeaseBlocker,
     ) -> TurnQueueSummary {
-        let holder_thread_title = self
-            .store
-            .with_reader_sync(|store| store.thread(holder_thread_id))
-            .ok()
-            .and_then(|thread| thread.title);
-        TurnQueueSummary {
-            position,
-            holder_thread_id,
-            holder_thread_title,
-        }
+        let blocker = match blocker {
+            LeaseBlocker::Thread(thread_id) => {
+                let thread_title = self
+                    .store
+                    .with_reader_sync(|store| store.thread(thread_id))
+                    .ok()
+                    .and_then(|thread| thread.title);
+                TurnQueueBlocker::Thread {
+                    thread_id,
+                    thread_title,
+                }
+            }
+            LeaseBlocker::LocalGit => TurnQueueBlocker::LocalGit,
+        };
+        TurnQueueSummary { position, blocker }
     }
 
-    /// Broadcasts updated queue positions and holder info to still-queued turns after a queue shift.
+    /// Broadcasts updated queue positions and blocker info to still-queued turns after a queue shift.
     pub(super) fn publish_queue_updates(&mut self, updates: Vec<QueuePositionUpdate>) {
         for update in updates {
-            let summary = self.build_queue_summary(update.position, update.holder_thread_id);
+            let summary = self.build_queue_summary(update.position, update.blocker);
             if let Some(live) = self.live_turns.get_mut(&update.thread_id)
                 && live.turn_id() == update.turn_id
             {
@@ -597,33 +614,22 @@ impl State {
     }
 
     /// Releases any write lease held by `thread_id` (optionally matching `turn_id`) and promotes
-    /// the next valid FIFO queued turn in the same physical workspace directory.
+    /// the next valid FIFO queued turns in any unblocked overlapping workspace directory.
     pub(super) fn release_write_lease_and_promote(
         &mut self,
         thread_id: Uuid,
         expected_turn_id: Option<Uuid>,
     ) {
-        let Some(outcome) = self
+        let outcomes = self
             .write_leases
-            .release_holder(thread_id, expected_turn_id)
-        else {
-            return;
-        };
-        self.publish_queue_updates(outcome.queue_updates);
-        if let Some(next) = outcome.promoted {
-            self.promote_queued_turn(next);
-        }
+            .release_holder(thread_id, expected_turn_id);
+        self.apply_release_outcomes(outcomes);
     }
 
     /// Releases a transient external (local Git) write lease and promotes any newly unblocked FIFO waiters.
     pub(super) fn release_external_write_lease_and_promote(&mut self, lease_id: Uuid) {
         let outcomes = self.write_leases.release_external_lease(lease_id);
-        for outcome in outcomes {
-            self.publish_queue_updates(outcome.queue_updates);
-            if let Some(next) = outcome.promoted {
-                self.promote_queued_turn(next);
-            }
-        }
+        self.apply_release_outcomes(outcomes);
     }
 
     /// Validates thread mutability, archive status, and turn-id idempotency.
@@ -656,41 +662,29 @@ impl State {
         Ok(Some(record))
     }
 
-    /// Releases a non-runnable promoted write-lease holder and returns the next promoted waiter, if any.
-    fn release_and_advance_queued_turn(
-        &mut self,
-        next: &super::write_lease::QueuedWriteTurn,
-    ) -> Option<super::write_lease::QueuedWriteTurn> {
-        let outcome = self
-            .write_leases
-            .release_holder(next.thread_id, Some(next.turn_id))?;
-        self.publish_queue_updates(outcome.queue_updates);
-        outcome.promoted
-    }
-
-    /// Transitions a newly promoted queued turn to `Starting` atomically under the write lease,
-    /// advancing past non-runnable waiters, then resolves instance settings outside the runtime mutex.
-    fn promote_queued_turn(&mut self, mut next: super::write_lease::QueuedWriteTurn) {
-        loop {
-            if self.shutting_down || self.deleting_threads.contains(&next.thread_id) {
-                let Some(following) = self.release_and_advance_queued_turn(&next) else {
-                    return;
-                };
-                next = following;
+    /// Publishes queue updates and transitions newly promoted queued turns cleanly, advancing
+    /// past non-runnable waiters without holding recursive state.
+    fn apply_release_outcomes(&mut self, outcomes: Vec<super::write_lease::LeaseReleaseOutcome>) {
+        let mut pending = std::collections::VecDeque::from(outcomes);
+        while let Some(outcome) = pending.pop_front() {
+            self.publish_queue_updates(outcome.queue_updates);
+            let Some(next) = outcome.promoted else {
                 continue;
-            }
-            let record = match self
-                .store
-                .with_reader_sync(|store| store.thread(next.thread_id))
-            {
-                Ok(record) if record.archived_at.is_none() => record,
-                _ => {
-                    let Some(following) = self.release_and_advance_queued_turn(&next) else {
-                        return;
-                    };
-                    next = following;
-                    continue;
-                }
+            };
+            let record = (!self.shutting_down && !self.deleting_threads.contains(&next.thread_id))
+                .then(|| {
+                    self.store
+                        .with_reader_sync(|store| store.thread(next.thread_id))
+                        .ok()
+                        .filter(|r| r.archived_at.is_none())
+                })
+                .flatten();
+            let Some(record) = record else {
+                pending.extend(
+                    self.write_leases
+                        .release_holder(next.thread_id, Some(next.turn_id)),
+                );
+                continue;
             };
             if self
                 .set_status(
@@ -704,10 +698,10 @@ impl State {
                 )
                 .is_err()
             {
-                let Some(following) = self.release_and_advance_queued_turn(&next) else {
-                    return;
-                };
-                next = following;
+                pending.extend(
+                    self.write_leases
+                        .release_holder(next.thread_id, Some(next.turn_id)),
+                );
                 continue;
             }
             tokio::spawn(finish_promoted_turn_dispatch(
@@ -715,7 +709,6 @@ impl State {
                 next,
                 record,
             ));
-            return;
         }
     }
 

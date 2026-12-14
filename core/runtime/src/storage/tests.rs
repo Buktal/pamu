@@ -2268,3 +2268,208 @@ fn verify_required_tables_preserves_sqlite_busy_instead_of_invalid_backup() {
         "locked database during table verification must stay a SQLite lock error, got {err:?}"
     );
 }
+
+/// Verifies `snapshot_page` never overlays a stale `Starting` `live_turn` over a persisted turn
+/// whose `db_seq > live_turn_mem_seq` or whose SQLite status is already terminal.
+#[test]
+fn snapshot_page_skips_stale_live_turn_when_db_advanced_or_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("agent.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/snap-race"),
+        path_str: "/virtual/snap-race".into(),
+        identity_key: "/virtual/snap-race".into(),
+        name: "snap-race".into(),
+    };
+    let mut thread = sample_thread(ws.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread, 100)
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    let initial = Turn {
+        id: turn_id,
+        kind: crate::session_ops::TurnKind::Standard,
+        ordinal: 1,
+        instance_id: Some("codex".into()),
+        provider: Some("codex".into()),
+        model_id: None,
+        prompt: "check snapshot".into(),
+        response: String::new(),
+        status: TurnStatus::Starting,
+        permission_mode: PermissionMode::ReadOnly,
+        attachments: Vec::new(),
+        references: Vec::new(),
+        queue: None,
+        error: None,
+        items: Vec::new(),
+        failure: None,
+        checkpoint: None,
+        started_at: 100,
+        completed_at: None,
+    };
+    store.insert_turn(thread.id, &initial, 1, 100).unwrap();
+
+    let items = vec![(
+        0_i64,
+        TurnItem::AssistantText {
+            id: "msg-final".into(),
+            text: "persisted final reply".into(),
+            created_at: 150,
+        },
+    )];
+    store
+        .persist_turn_checkpoint(
+            thread.id,
+            &TurnCheckpoint {
+                turn_id,
+                response: "persisted final reply",
+                status: TurnStatus::Completed,
+                error: None,
+                failure: None,
+                completed_at: Some(160),
+                items: &items,
+                plan: None,
+            },
+            2,
+            160,
+        )
+        .unwrap();
+
+    // Case 1: stale in-memory live turn from seq 1 while DB is at seq 2.
+    let stale_snap = store
+        .snapshot_page(
+            thread.id,
+            Vec::new(),
+            Some(LiveTurnOverlay {
+                turn: &initial,
+                mem_seq: Some(1),
+            }),
+            HistoryPagePolicy::default(),
+        )
+        .unwrap();
+    assert_eq!(stale_snap.turns.len(), 1);
+    assert_eq!(stale_snap.turns[0].status, TurnStatus::Completed);
+    assert_eq!(stale_snap.turns[0].response, "persisted final reply");
+
+    // Case 2: even at matching seq 2, a stale non-terminal `live_turn` must not overwrite terminal DB state.
+    let terminal_snap = store
+        .snapshot_page(
+            thread.id,
+            Vec::new(),
+            Some(LiveTurnOverlay {
+                turn: &initial,
+                mem_seq: Some(2),
+            }),
+            HistoryPagePolicy::default(),
+        )
+        .unwrap();
+    assert_eq!(terminal_snap.turns.len(), 1);
+    assert_eq!(terminal_snap.turns[0].status, TurnStatus::Completed);
+    assert_eq!(terminal_snap.turns[0].response, "persisted final reply");
+}
+
+/// Verifies `batch_load_assistant_bodies` isolates `(thread_id, turn_id)` lookups across threads
+/// for both FTS5 trigram queries and 1-2 character short scans.
+#[test]
+fn search_assistant_bodies_isolated_by_thread_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, _) = Store::open(&dir.path().join("agent.sqlite3")).unwrap();
+    let ws = CanonicalWorkspace {
+        path: PathBuf::from("/virtual/search-iso"),
+        path_str: "/virtual/search-iso".into(),
+        identity_key: "/virtual/search-iso".into(),
+        name: "search-iso".into(),
+    };
+    let mut thread_a = sample_thread(ws.path.clone(), "codex");
+    let mut thread_b = sample_thread(ws.path.clone(), "codex");
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread_a, 100)
+        .unwrap();
+    store
+        .insert_thread_with_workspace(Some(&ws), &mut thread_b, 200)
+        .unwrap();
+
+    for (thread, body) in [
+        (&thread_a, "QxSeekMarker exclusive-alpha-payload"),
+        (&thread_b, "QxSeekMarker exclusive-beta-payload"),
+    ] {
+        let turn_id = Uuid::new_v4();
+        let turn = Turn {
+            id: turn_id,
+            kind: crate::session_ops::TurnKind::Standard,
+            ordinal: 1,
+            instance_id: Some("codex".into()),
+            provider: Some("codex".into()),
+            model_id: None,
+            prompt: "ask".into(),
+            response: String::new(),
+            status: TurnStatus::Starting,
+            permission_mode: PermissionMode::ReadOnly,
+            attachments: Vec::new(),
+            references: Vec::new(),
+            queue: None,
+            error: None,
+            items: Vec::new(),
+            failure: None,
+            checkpoint: None,
+            started_at: 100,
+            completed_at: None,
+        };
+        store.insert_turn(thread.id, &turn, 1, 100).unwrap();
+        let items = vec![(
+            0_i64,
+            TurnItem::AssistantText {
+                id: format!("asst-{turn_id}"),
+                text: body.into(),
+                created_at: 110,
+            },
+        )];
+        store
+            .persist_turn_checkpoint(
+                thread.id,
+                &TurnCheckpoint {
+                    turn_id,
+                    response: body,
+                    status: TurnStatus::Completed,
+                    error: None,
+                    failure: None,
+                    completed_at: Some(120),
+                    items: &items,
+                    plan: None,
+                },
+                2,
+                120,
+            )
+            .unwrap();
+    }
+
+    for query in ["SeekMarker", "Qx"] {
+        let res = store
+            .search_threads_with_policy(
+                &ThreadSearchQuery {
+                    query: query.into(),
+                    workspace_id: None,
+                    limit: None,
+                    include_archived: false,
+                },
+                SearchPolicy::default(),
+            )
+            .unwrap();
+        assert_eq!(res.hits.len(), 2, "expected 2 hits for `{query}`");
+        let hit_a = res
+            .hits
+            .iter()
+            .find(|h| h.thread_id == thread_a.id)
+            .expect("hit for thread_a");
+        let hit_b = res
+            .hits
+            .iter()
+            .find(|h| h.thread_id == thread_b.id)
+            .expect("hit for thread_b");
+        assert!(hit_a.snippet.contains("exclusive-alpha-payload"));
+        assert!(!hit_a.snippet.contains("exclusive-beta-payload"));
+        assert!(hit_b.snippet.contains("exclusive-beta-payload"));
+        assert!(!hit_b.snippet.contains("exclusive-alpha-payload"));
+    }
+}

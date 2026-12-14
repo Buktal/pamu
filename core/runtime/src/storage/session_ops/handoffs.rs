@@ -180,4 +180,47 @@ impl Store {
                 SessionOpsError::ContextHandoffNotFound,
             ))
     }
+
+    /// Loads the newest still-pending cross-provider handoff for `thread_id`, surviving restarts.
+    pub(crate) fn load_latest_pending_context_handoff(
+        &self,
+        thread_id: Uuid,
+    ) -> Result<Option<ThreadContextHandoffRecord>, RuntimeError> {
+        let sql = format!(
+            "SELECT {HANDOFF_COLUMNS}
+             FROM thread_context_handoffs
+             WHERE thread_id = ? AND status = 'pending'
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT 1"
+        );
+        self.connection
+            .query_row(&sql, [thread_id], read_handoff)
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Marks superseded `pending` handoffs on `thread_id` as `failed` before staging a replacement.
+    pub(crate) fn fail_pending_context_handoffs(
+        &mut self,
+        thread_id: Uuid,
+        completed_at: i64,
+    ) -> Result<(), RuntimeError> {
+        let tx = self.write_tx()?;
+        let changed = tx.execute(
+            "UPDATE thread_context_handoffs
+             SET status = ?, completed_at = COALESCE(completed_at, ?)
+             WHERE thread_id = ? AND status = ?",
+            params![
+                ContextHandoffStatus::Failed.as_str(),
+                completed_at,
+                thread_id,
+                ContextHandoffStatus::Pending.as_str(),
+            ],
+        )?;
+        tx.commit()?;
+        if changed > 0 {
+            self.record_write_tx();
+        }
+        Ok(())
+    }
 }

@@ -52,6 +52,7 @@ struct SwitchMockAdapter {
     last_turn_id: Arc<Mutex<Option<Uuid>>>,
     next_tool_error: Arc<Mutex<Option<String>>>,
     next_response: Arc<Mutex<String>>,
+    fail_before_bind: Arc<Mutex<Option<String>>>,
 }
 
 impl SwitchMockAdapter {
@@ -69,6 +70,7 @@ impl SwitchMockAdapter {
             last_turn_id: Arc::new(Mutex::new(None)),
             next_tool_error: Arc::new(Mutex::new(None)),
             next_response: Arc::new(Mutex::new("ok".into())),
+            fail_before_bind: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -134,6 +136,7 @@ impl ProviderAdapter for SwitchMockAdapter {
         let last_turn_id = self.last_turn_id.clone();
         let next_tool_error = self.next_tool_error.clone();
         let next_response = self.next_response.clone();
+        let fail_before_bind = self.fail_before_bind.clone();
 
         Box::pin(async move {
             seen_native_sessions
@@ -156,6 +159,18 @@ impl ProviderAdapter for SwitchMockAdapter {
                 while let Some(cmd) = cmd_rx.recv().await {
                     match cmd {
                         ProviderCommand::Start { turn_id, input } => {
+                            let fail_err = fail_before_bind.lock().unwrap().take();
+                            if let Some(err) = fail_err {
+                                let _ = ev_tx
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Failed,
+                                        error: Some(err),
+                                        failure: None,
+                                    })
+                                    .await;
+                                continue;
+                            }
                             *last_turn_id.lock().unwrap() = Some(turn_id);
                             observed.lock().unwrap().push(ObservedCommand::Start {
                                 prompt: input.prompt.clone(),
@@ -791,4 +806,301 @@ async fn deterministic_handoff_enforces_64kib_6kib_512b_and_anchoring() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn cross_provider_handoff_survives_restart_and_prepends_on_first_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let claude = Arc::new(SwitchMockAdapter::new("claude", None));
+    let opencode = Arc::new(SwitchMockAdapter::new("opencode", None));
+    let resolver = Arc::new(DynamicResolver::new());
+    resolver.add("claude-a", "claude", "Claude A");
+    resolver.add("opencode-a", "opencode", "OpenCode A");
+
+    let thread_id;
+    let handoff_id;
+    {
+        let runtime = AgentRuntime::open_with_resolver(
+            &db_path,
+            [
+                claude.clone() as Arc<dyn ProviderAdapter>,
+                opencode.clone() as Arc<dyn ProviderAdapter>,
+            ],
+            resolver.clone(),
+        )
+        .unwrap();
+
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws.clone(),
+                provider: ProviderSettings::new("claude"),
+                instance_id: Some("claude-a".into()),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                permission_mode: Some(PermissionMode::default()),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+        thread_id = thread.id;
+        *claude.next_response.lock().unwrap() = "Stored goal context".into();
+        run_turn(&runtime, thread_id, "Persist across restart").await;
+
+        let committed = runtime
+            .commit_provider_switch(CommitProviderSwitchRequest {
+                thread_id,
+                target_instance_id: "opencode-a".into(),
+                target_model_id: None,
+                target_reasoning_effort: None,
+                carry_context: true,
+            })
+            .await
+            .unwrap();
+        let handoff = committed.handoff.unwrap();
+        assert_eq!(handoff.status, ContextHandoffStatus::Pending);
+        handoff_id = handoff.id;
+
+        runtime.shutdown().await;
+    }
+
+    // Reopen runtime cold from SQLite; first OpenCode turn must hydrate and deliver the pending handoff.
+    let reopened = AgentRuntime::open_with_resolver(
+        &db_path,
+        [
+            claude.clone() as Arc<dyn ProviderAdapter>,
+            opencode.clone() as Arc<dyn ProviderAdapter>,
+        ],
+        resolver,
+    )
+    .unwrap();
+    run_turn(&reopened, thread_id, "After restart prompt").await;
+    reopened.shutdown().await;
+
+    let opencode_cmds = opencode.commands();
+    let Some(ObservedCommand::Start { prompt }) = opencode_cmds.last() else {
+        panic!("expected Start on opencode after restart");
+    };
+    assert!(prompt.contains("Persist across restart"));
+    assert!(prompt.contains("After restart prompt"));
+
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let status: String = conn
+        .query_row(
+            "SELECT status FROM thread_context_handoffs WHERE id = ?",
+            rusqlite::params![handoff_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "delivered");
+}
+
+#[tokio::test]
+async fn first_dispatch_failure_before_bind_restages_pending_handoff_for_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let claude = Arc::new(SwitchMockAdapter::new("claude", None));
+    let opencode = Arc::new(SwitchMockAdapter::new("opencode", None));
+    let resolver = Arc::new(DynamicResolver::new());
+    resolver.add("claude-a", "claude", "Claude A");
+    resolver.add("opencode-a", "opencode", "OpenCode A");
+
+    let runtime = AgentRuntime::open_with_resolver(
+        &db_path,
+        [
+            claude.clone() as Arc<dyn ProviderAdapter>,
+            opencode.clone() as Arc<dyn ProviderAdapter>,
+        ],
+        resolver,
+    )
+    .unwrap();
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: ws,
+            provider: ProviderSettings::new("claude"),
+            instance_id: Some("claude-a".into()),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            permission_mode: Some(PermissionMode::default()),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+    *claude.next_response.lock().unwrap() = "Claude diagnosis result".into();
+    run_turn(&runtime, thread.id, "Retry recovery anchor").await;
+
+    let committed = runtime
+        .commit_provider_switch(CommitProviderSwitchRequest {
+            thread_id: thread.id,
+            target_instance_id: "opencode-a".into(),
+            target_model_id: None,
+            target_reasoning_effort: None,
+            carry_context: true,
+        })
+        .await
+        .unwrap();
+    let handoff_id = committed.handoff.unwrap().id;
+
+    // Force first dispatch on OpenCode to fail before emitting SessionBound/TurnStarted.
+    *opencode.fail_before_bind.lock().unwrap() = Some("transient handshake failure".into());
+    let failed_turn = Uuid::new_v4();
+    runtime
+        .send_turn(
+            thread.id,
+            failed_turn,
+            TurnInput {
+                prompt: "First attempt".into(),
+                attachments: Vec::new(),
+                references: Vec::new(),
+                permission_mode: PermissionMode::default(),
+                model_id: None,
+                reasoning_effort: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_turn_terminal(&runtime, thread.id, failed_turn).await,
+        TurnStatus::Failed
+    );
+
+    // Handoff stays `pending` in SQLite so the retry turn receives the carried summary.
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM thread_context_handoffs WHERE id = ?",
+                rusqlite::params![handoff_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "pending");
+    }
+
+    run_turn(&runtime, thread.id, "Retry turn succeeds").await;
+    let opencode_cmds = opencode.commands();
+    assert_eq!(opencode_cmds.len(), 1);
+    let ObservedCommand::Start { prompt } = &opencode_cmds[0];
+    assert!(prompt.contains("Retry recovery anchor"));
+    assert!(prompt.contains("Retry turn succeeds"));
+
+    runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn subsequent_switch_supersedes_unconsumed_pending_handoff_to_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("agent.sqlite3");
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let claude = Arc::new(SwitchMockAdapter::new("claude", None));
+    let opencode = Arc::new(SwitchMockAdapter::new("opencode", None));
+    let resolver = Arc::new(DynamicResolver::new());
+    resolver.add("claude-a", "claude", "Claude A");
+    resolver.add("opencode-a", "opencode", "OpenCode A");
+    resolver.add("claude-b", "claude", "Claude B");
+
+    let runtime = AgentRuntime::open_with_resolver(
+        &db_path,
+        [
+            claude.clone() as Arc<dyn ProviderAdapter>,
+            opencode.clone() as Arc<dyn ProviderAdapter>,
+        ],
+        resolver,
+    )
+    .unwrap();
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: ws,
+            provider: ProviderSettings::new("claude"),
+            instance_id: Some("claude-a".into()),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            permission_mode: Some(PermissionMode::default()),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+    run_turn(&runtime, thread.id, "Original context anchor").await;
+
+    let first_switch = runtime
+        .commit_provider_switch(CommitProviderSwitchRequest {
+            thread_id: thread.id,
+            target_instance_id: "opencode-a".into(),
+            target_model_id: None,
+            target_reasoning_effort: None,
+            carry_context: true,
+        })
+        .await
+        .unwrap();
+    let first_handoff_id = first_switch.handoff.unwrap().id;
+
+    // Switch again immediately without running any turn on `opencode-a`.
+    let second_switch = runtime
+        .commit_provider_switch(CommitProviderSwitchRequest {
+            thread_id: thread.id,
+            target_instance_id: "claude-b".into(),
+            target_model_id: None,
+            target_reasoning_effort: None,
+            carry_context: true,
+        })
+        .await
+        .unwrap();
+    let second_handoff_id = second_switch.handoff.unwrap().id;
+
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        let first_status: String = conn
+            .query_row(
+                "SELECT status FROM thread_context_handoffs WHERE id = ?",
+                rusqlite::params![first_handoff_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let second_status: String = conn
+            .query_row(
+                "SELECT status FROM thread_context_handoffs WHERE id = ?",
+                rusqlite::params![second_handoff_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(first_status, "failed");
+        assert_eq!(second_status, "pending");
+    }
+
+    run_turn(&runtime, thread.id, "Run on Claude B").await;
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let final_first: String = conn
+        .query_row(
+            "SELECT status FROM thread_context_handoffs WHERE id = ?",
+            rusqlite::params![first_handoff_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let final_second: String = conn
+        .query_row(
+            "SELECT status FROM thread_context_handoffs WHERE id = ?",
+            rusqlite::params![second_handoff_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(final_first, "failed");
+    assert_eq!(final_second, "delivered");
+
+    runtime.shutdown().await;
 }

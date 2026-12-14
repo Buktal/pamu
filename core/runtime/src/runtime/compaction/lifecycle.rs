@@ -16,7 +16,7 @@ use crate::{
 };
 
 use super::{
-    QueuedCompaction, QueuedPostCompactionTurn,
+    MAX_POST_COMPACTION_TURNS_PER_THREAD, QueuedCompaction, QueuedPostCompactionTurn,
     promotion::{
         finish_promoted_compaction_dispatch, finish_promoted_post_compaction_turn_dispatch,
     },
@@ -78,8 +78,8 @@ impl State {
         Ok(())
     }
 
-    /// Cleans up active compaction state after `turn_id` settles and promotes either a queued
-    /// compaction or queued post-compaction normal turns.
+    /// Cleans up active compaction state after `turn_id` settles and advances any queued
+    /// compaction or post-compaction normal turns.
     pub(in crate::runtime) fn on_turn_finished_compaction_hooks(
         &mut self,
         thread_id: Uuid,
@@ -93,10 +93,22 @@ impl State {
         {
             self.compactions.active.remove(&thread_id);
         }
-        if self.shutting_down || self.deleting_threads.contains(&thread_id) {
+        self.advance_compaction_or_post_queue(thread_id);
+    }
+
+    /// Synchronously reserves `compactions.promoting` and spawns the next queued compaction or
+    /// post-compaction normal turn when `thread_id` is idle.
+    pub(in crate::runtime) fn advance_compaction_or_post_queue(&mut self, thread_id: Uuid) {
+        if self.shutting_down
+            || self.deleting_threads.contains(&thread_id)
+            || self.compactions.is_promoting(thread_id)
+            || self.has_active_or_queued_turn(thread_id)
+            || self.compactions.is_any_active(thread_id)
+        {
             return;
         }
         if let Some(queued_comp) = self.compactions.queued.remove(&thread_id) {
+            self.compactions.promoting.insert(thread_id);
             tokio::spawn(finish_promoted_compaction_dispatch(
                 self.weak_inner.clone(),
                 thread_id,
@@ -105,6 +117,7 @@ impl State {
             return;
         }
         if let Some(next_turn) = self.compactions.pop_post_compaction_turn(thread_id) {
+            self.compactions.promoting.insert(thread_id);
             tokio::spawn(finish_promoted_post_compaction_turn_dispatch(
                 self.weak_inner.clone(),
                 thread_id,
@@ -121,12 +134,20 @@ impl State {
         record: &Thread,
         input: TurnInput,
     ) -> Result<(), RuntimeError> {
+        if self
+            .compactions
+            .post_compaction_turns
+            .get(&thread_id)
+            .is_some_and(|queue| queue.len() >= MAX_POST_COMPACTION_TURNS_PER_THREAD)
+        {
+            return Err(RuntimeError::Core(
+                crate::error::RuntimeCoreError::TurnInProgress,
+            ));
+        }
         let now_ms = now_epoch_millis();
-        let next_ordinal = (self
+        let next_ordinal = self
             .store
-            .with_reader_sync(|store| store.count_turns(thread_id))?
-            as u32)
-            .saturating_add(1);
+            .with_reader_sync(|store| store.next_turn_ordinal(thread_id))?;
         let turn = Turn {
             id: turn_id,
             kind: TurnKind::Standard,
@@ -148,10 +169,10 @@ impl State {
             started_at: now_ms,
             completed_at: None,
         };
-        let seq =
-            self.broadcast_change(thread_id, ThreadChange::TurnAdded { turn: turn.clone() })?;
+        let next_seq = self.current_seq(thread_id)? + 1;
         self.store
-            .with_writer_sync(|store| store.insert_turn(thread_id, &turn, seq, now_ms))?;
+            .with_writer_sync(|store| store.insert_turn(thread_id, &turn, next_seq, now_ms))?;
+        self.publish_metadata_update(thread_id, next_seq, ThreadChange::TurnAdded { turn });
         self.compactions
             .post_compaction_turns
             .entry(thread_id)
@@ -276,6 +297,7 @@ impl State {
             }
         }
         self.compactions.active.clear();
+        self.compactions.promoting.clear();
     }
 
     /// Drops any queued compactions or post-compaction turns belonging to one deleted thread.
@@ -283,5 +305,6 @@ impl State {
         self.compactions.active.remove(&thread_id);
         self.compactions.queued.remove(&thread_id);
         self.compactions.post_compaction_turns.remove(&thread_id);
+        self.compactions.promoting.remove(&thread_id);
     }
 }

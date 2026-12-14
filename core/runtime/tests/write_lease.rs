@@ -336,8 +336,13 @@ async fn mutating_turns_serialize_fifo_across_path_aliases_and_allow_read_only()
     assert_eq!(t2_added.status, TurnStatus::Queued);
     let q2 = t2_added.queue.expect("expected queue summary on turn 2");
     assert_eq!(q2.position, 1);
-    assert_eq!(q2.holder_thread_id, thread_1);
-    assert_eq!(q2.holder_thread_title.as_deref(), Some("Holder Alpha"));
+    assert_eq!(
+        q2.blocker,
+        pamu_agent_runtime::model::TurnQueueBlocker::Thread {
+            thread_id: thread_1,
+            thread_title: Some("Holder Alpha".into()),
+        }
+    );
 
     runtime
         .send(thread_3, turn_3, "edit 3".into())
@@ -399,7 +404,10 @@ async fn mutating_turns_serialize_fifo_across_path_aliases_and_allow_read_only()
     let snap_3 = runtime.snapshot(thread_3).await.unwrap();
     let q3_after = snap_3.turns[0].queue.as_ref().unwrap();
     assert_eq!(q3_after.position, 1);
-    assert_eq!(q3_after.holder_thread_id, thread_2);
+    assert!(matches!(
+        q3_after.blocker,
+        pamu_agent_runtime::model::TurnQueueBlocker::Thread { thread_id, .. } if thread_id == thread_2
+    ));
 
     // Provider disconnect on holder 2 must still release the lease and wake turn 3.
     adapter.release(turn_2, "disconnect").await;

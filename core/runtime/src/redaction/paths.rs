@@ -43,6 +43,24 @@ pub fn redact_absolute_paths(input: &str) -> String {
 fn match_absolute_path_at(rest: &str, prev: Option<u8>) -> Option<usize> {
     let bytes = rest.as_bytes();
     let enclosing_quote = prev.filter(|byte| matches!(byte, b'"' | b'\''));
+    if bytes.len() >= 8
+        && bytes[..8].eq_ignore_ascii_case(b"file:///")
+        && is_posix_path_boundary(prev)
+    {
+        if let Some(len) = match_posix_path(&rest[7..], enclosing_quote) {
+            return Some(7 + len);
+        }
+        let drive = &rest[8..];
+        let drive_bytes = drive.as_bytes();
+        if drive_bytes.len() >= 3
+            && drive_bytes[0].is_ascii_alphabetic()
+            && drive_bytes[1] == b':'
+            && matches!(drive_bytes[2], b'\\' | b'/')
+            && let Some(len) = match_drive_path(drive, enclosing_quote)
+        {
+            return Some(8 + len);
+        }
+    }
     match bytes[0] {
         // POSIX absolute path (boundary rules also exclude URL path segments).
         b'/' if is_posix_path_boundary(prev) => match_posix_path(rest, enclosing_quote),
@@ -68,7 +86,7 @@ fn match_absolute_path_at(rest: &str, prev: Option<u8>) -> Option<usize> {
 /// Excludes alphanumerics and URL syntax (`scheme:`, `//`, `?`, `&`, `=`) so links stay intact.
 fn is_posix_path_boundary(prev: Option<u8>) -> bool {
     prev.is_none_or(|byte| {
-        !byte.is_ascii_alphanumeric() && !matches!(byte, b'/' | b':' | b'.' | b'?' | b'&' | b'=')
+        !byte.is_ascii_alphanumeric() && !matches!(byte, b'/' | b':' | b'.' | b'?' | b'&')
     })
 }
 

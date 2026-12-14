@@ -867,3 +867,276 @@ async fn fork_in_new_worktree_succeeds_and_atomically_rolls_back_on_timeout_and_
     );
     assert_eq!(fs::read(&dirty_file).unwrap(), dirty_bytes);
 }
+
+#[tokio::test]
+async fn fork_clones_claimed_attachments_surviving_source_thread_deletion() {
+    use pamu_agent_runtime::attachments::StageAttachmentInput;
+    use pamu_provider_api::{TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource};
+
+    const TINY_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+    let temp = tempfile::tempdir().unwrap();
+    let db_path = temp.path().join("agent.sqlite3");
+    let workspace = temp.path().join("ws");
+    fs::create_dir_all(&workspace).unwrap();
+
+    let adapter = Arc::new(MockForkAdapter::new("att-fork", true, true));
+    let services = RuntimeServices::open(&db_path, [adapter as Arc<dyn ProviderAdapter>]).unwrap();
+
+    let source = services
+        .runtime
+        .create_thread(make_create_thread(workspace, "att-fork", None))
+        .await
+        .unwrap();
+
+    let staged = services
+        .attachments
+        .stage(
+            source.id.to_string(),
+            None,
+            StageAttachmentInput::InlineBytes {
+                file_name: "diagram.png".into(),
+                mime_type: Some("image/png".into()),
+                data_base64: TINY_PNG_BASE64.into(),
+                source: TurnAttachmentSource::Paste,
+            },
+        )
+        .await
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    services
+        .runtime
+        .send_turn(
+            source.id,
+            turn_id,
+            TurnInput {
+                prompt: "inspect diagram".into(),
+                attachments: vec![TurnAttachmentMeta {
+                    id: staged.id.clone(),
+                    file_name: staged.file_name.clone(),
+                    mime_type: staged.mime_type.clone(),
+                    size_bytes: staged.size_bytes,
+                    source: staged.source,
+                    delivery: TurnAttachmentDelivery::PathReference,
+                    claimed_path: None,
+                    thumbnail_data_url: staged.thumbnail_data_url.clone(),
+                }],
+                ..TurnInput::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        wait_turn_terminal(&services.runtime, source.id, turn_id).await,
+        TurnStatus::Completed
+    );
+
+    let forked = services
+        .runtime
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: source.id,
+            up_to_turn_id: None,
+            target: ForkThreadTarget::CurrentRoot,
+            worktree_start_head: None,
+            worktree_branch_name: None,
+            title: None,
+        })
+        .await
+        .unwrap();
+
+    // Child snapshot points to cloned file under attachments/<child_id>/ instead of source dir.
+    let child_snap = services.runtime.snapshot(forked.thread.id).await.unwrap();
+    let cloned_meta = &child_snap.turns[0].attachments[0];
+    let cloned_path = cloned_meta
+        .claimed_path
+        .as_deref()
+        .expect("cloned attachment path");
+    assert!(
+        cloned_path.contains(&forked.thread.id.to_string()),
+        "cloned attachment path must belong to child thread: {cloned_path}"
+    );
+    assert!(Path::new(cloned_path).is_file());
+
+    // Delete source thread completely and verify child attachment preview and bytes survive intact.
+    services.runtime.delete_thread(source.id).await.unwrap();
+    assert!(
+        !temp
+            .path()
+            .join("attachments")
+            .join(source.id.to_string())
+            .exists()
+    );
+    let preview = services
+        .attachments
+        .read_preview(Some(forked.thread.id), &cloned_meta.id)
+        .await
+        .unwrap();
+    assert!(
+        preview
+            .as_deref()
+            .is_some_and(|url| url.starts_with("data:image/png;base64,")),
+        "child attachment preview must remain readable after deleting source thread: {preview:?}"
+    );
+    services.runtime.shutdown().await;
+}
+
+#[tokio::test]
+async fn fork_rejects_pre_switch_segment_and_passes_trailing_segment_ordinal_on_a_b_a() {
+    let temp = tempfile::tempdir().unwrap();
+    let db_path = temp.path().join("agent.sqlite3");
+    let workspace = temp.path().join("ws");
+    fs::create_dir_all(&workspace).unwrap();
+
+    let alpha = Arc::new(MockForkAdapter::new("alpha", true, true));
+    let beta = Arc::new(MockForkAdapter::new("beta", true, true));
+    let resolver = Arc::new(DynamicInstanceResolver::new());
+    resolver.insert("inst-alpha", "alpha", true);
+    resolver.insert("inst-beta", "beta", true);
+
+    let thread_id;
+    let alpha_turn_1;
+    {
+        let runtime = AgentRuntime::open_with_resolver(
+            &db_path,
+            [
+                Arc::clone(&alpha) as Arc<dyn ProviderAdapter>,
+                Arc::clone(&beta) as Arc<dyn ProviderAdapter>,
+            ],
+            Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>,
+        )
+        .unwrap();
+        let thread = runtime
+            .create_thread(make_create_thread(
+                workspace.clone(),
+                "alpha",
+                Some("inst-alpha"),
+            ))
+            .await
+            .unwrap();
+        thread_id = thread.id;
+        alpha_turn_1 = run_completed_turn(&runtime, thread_id, "alpha segment 1").await;
+        runtime.shutdown().await;
+    }
+
+    // Seed A(1) -> B(2) -> A(3), A(4), A(5) so `inst-alpha` is active again but segment A(1) was split by B(2).
+    let beta_turn_2 = Uuid::new_v4();
+    let alpha_turn_3 = Uuid::new_v4();
+    let alpha_turn_4 = Uuid::new_v4();
+    let alpha_turn_5 = Uuid::new_v4();
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute(
+            "UPDATE threads
+             SET instance_id = 'inst-alpha', provider = 'alpha',
+                 native_session = 'alpha-returned-session'
+             WHERE id = ?",
+            params![thread_id],
+        )
+        .unwrap();
+        for (turn_id, ordinal, instance_id, provider, prompt, ts) in [
+            (
+                beta_turn_2,
+                2_i64,
+                "inst-beta",
+                "beta",
+                "beta middle 2",
+                2000_i64,
+            ),
+            (
+                alpha_turn_3,
+                3_i64,
+                "inst-alpha",
+                "alpha",
+                "alpha trailing 1",
+                3000_i64,
+            ),
+            (
+                alpha_turn_4,
+                4_i64,
+                "inst-alpha",
+                "alpha",
+                "alpha trailing 2",
+                4000_i64,
+            ),
+            (
+                alpha_turn_5,
+                5_i64,
+                "inst-alpha",
+                "alpha",
+                "alpha trailing 3",
+                5000_i64,
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO turns (
+                     thread_id, id, kind, ordinal, instance_id, provider,
+                     prompt, status, permission_mode, started_at, completed_at
+                 )
+                 VALUES (?, ?, 'standard', ?, ?, ?, ?, 'completed', ?, ?, ?)",
+                params![
+                    thread_id,
+                    turn_id,
+                    ordinal,
+                    instance_id,
+                    provider,
+                    prompt,
+                    PermissionMode::default().as_str(),
+                    ts,
+                    ts + 1
+                ],
+            )
+            .unwrap();
+        }
+    }
+
+    let runtime = AgentRuntime::open_with_resolver(
+        &db_path,
+        [
+            Arc::clone(&alpha) as Arc<dyn ProviderAdapter>,
+            Arc::clone(&beta) as Arc<dyn ProviderAdapter>,
+        ],
+        Arc::clone(&resolver) as Arc<dyn ProviderInstanceResolver>,
+    )
+    .unwrap();
+
+    // Turn 1 belongs to the broken pre-switch `inst-alpha` segment before `beta_turn_2`.
+    let broken_err = runtime
+        .fork_thread(ForkThreadRequest {
+            source_thread_id: thread_id,
+            up_to_turn_id: Some(alpha_turn_1),
+            target: ForkThreadTarget::CurrentRoot,
+            worktree_start_head: None,
+            worktree_branch_name: None,
+            title: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(
+        broken_err.code(),
+        CommandFailureCode::ForkSourceBindingMissing
+    );
+
+    // Forking trailing segment turns passes contiguous trailing ordinals 1, 2 (NOT total alpha count 2/3)
+    // and `None` when forking at the segment tip.
+    for target_turn in [alpha_turn_3, alpha_turn_4, alpha_turn_5] {
+        runtime
+            .fork_thread(ForkThreadRequest {
+                source_thread_id: thread_id,
+                up_to_turn_id: Some(target_turn),
+                target: ForkThreadTarget::CurrentRoot,
+                worktree_start_head: None,
+                worktree_branch_name: None,
+                title: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    let recorded = alpha.forks();
+    assert_eq!(recorded.len(), 3);
+    assert_eq!(recorded[0].up_to_turn_ordinal, Some(1));
+    assert_eq!(recorded[1].up_to_turn_ordinal, Some(2));
+    assert_eq!(recorded[2].up_to_turn_ordinal, None);
+    runtime.shutdown().await;
+}

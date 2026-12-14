@@ -214,7 +214,7 @@ impl AgentRuntime {
                 .live_turns
                 .get(&thread_id)
                 .map(LiveTurnState::to_snapshot_turn);
-            let mem_seq = state.thread_seqs.get(&thread_id).copied();
+            let mem_seq = Some(state.current_seq(thread_id)?);
             let live_plan = state
                 .live_turns
                 .get(&thread_id)
@@ -229,14 +229,28 @@ impl AgentRuntime {
         let mut snapshot = self
             .inner
             .store
-            .read(move |store| store.snapshot_page(thread_id, requests, live_turn.as_ref(), policy))
+            .read(move |store| {
+                let live = live_turn
+                    .as_ref()
+                    .map(|turn| crate::storage::LiveTurnOverlay { turn, mem_seq });
+                store.snapshot_page(thread_id, requests, live, policy)
+            })
             .await?;
+        let db_seq = snapshot.seq;
         if let Some(seq) = mem_seq {
             snapshot.seq = snapshot.seq.max(seq);
         }
-        if let Some(plan) = live_plan {
+        if mem_seq.is_none_or(|seq| db_seq <= seq)
+            && let Some(plan) = live_plan
+        {
             snapshot.plan = Some(plan);
         }
+        snapshot.requests.retain(|req| {
+            snapshot
+                .turns
+                .iter()
+                .any(|turn| turn.id == req.turn_id && !turn.status.is_terminal())
+        });
         if capabilities.is_some() {
             snapshot.capabilities = capabilities;
         }
@@ -266,14 +280,13 @@ impl AgentRuntime {
         self.inner
             .store
             .read(move |store| {
-                store.history_page(
-                    thread_id,
-                    &cursor,
-                    direction,
-                    seq,
-                    live_turn.as_ref(),
-                    policy,
-                )
+                let live = live_turn
+                    .as_ref()
+                    .map(|turn| crate::storage::LiveTurnOverlay {
+                        turn,
+                        mem_seq: Some(seq),
+                    });
+                store.history_page(thread_id, &cursor, direction, seq, live, policy)
             })
             .await
     }
@@ -299,7 +312,13 @@ impl AgentRuntime {
         self.inner
             .store
             .read(move |store| {
-                store.history_around_turn(thread_id, turn_id, seq, live_turn.as_ref(), policy)
+                let live = live_turn
+                    .as_ref()
+                    .map(|turn| crate::storage::LiveTurnOverlay {
+                        turn,
+                        mem_seq: Some(seq),
+                    });
+                store.history_around_turn(thread_id, turn_id, seq, live, policy)
             })
             .await
     }
@@ -358,7 +377,9 @@ impl AgentRuntime {
             .await?;
         if let Some((live_turn, live_plan)) = live_overlay {
             if let Some(slot) = record.turns.iter_mut().find(|turn| turn.id == live_turn.id) {
-                *slot = live_turn;
+                if !slot.status.is_terminal() {
+                    *slot = live_turn;
+                }
             } else {
                 record.turns.push(live_turn);
             }

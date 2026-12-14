@@ -5,7 +5,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    sync::Weak,
+    sync::{Arc, Weak},
 };
 
 use pamu_provider_api::{TurnInput, WorkspaceBinding};
@@ -16,7 +16,7 @@ use crate::{
     workspace::identity_key_for_stored_path,
 };
 
-use super::state::RuntimeInner;
+use super::{hooks::CheckpointLifecycleHook, state::RuntimeInner};
 
 /// Identifies the active thread and turn currently holding a workspace's exclusive write lease.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,13 +33,20 @@ pub(super) struct QueuedWriteTurn {
     pub input: TurnInput,
 }
 
+/// Identifies the active lock blocking queued write turns for a workspace directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum LeaseBlocker {
+    Thread(Uuid),
+    LocalGit,
+}
+
 /// Updated queue metadata broadcast to waiting turns when a lease holder or queue order changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct QueuePositionUpdate {
     pub thread_id: Uuid,
     pub turn_id: Uuid,
     pub position: usize,
-    pub holder_thread_id: Uuid,
+    pub blocker: LeaseBlocker,
 }
 
 /// Outcome returned when a mutating turn requests a workspace's write lease.
@@ -48,7 +55,7 @@ pub(super) enum LeaseAcquisition {
     Acquired,
     Queued {
         position: usize,
-        holder_thread_id: Uuid,
+        blocker: LeaseBlocker,
     },
 }
 
@@ -137,16 +144,34 @@ impl WriteLeaseRegistry {
         self.held_by_thread.contains_key(&thread_id)
     }
 
+    /// Returns the thread ID of any active Agent turn holding a write lease overlapping `scope_key`.
+    pub(super) fn overlapping_agent_holder(&self, scope_key: &str) -> Option<Uuid> {
+        self.slots.iter().find_map(|(key, slot)| {
+            slot.holder
+                .as_ref()
+                .filter(|_| identity_keys_overlap(scope_key, key))
+                .map(|holder| holder.thread_id)
+        })
+    }
+
     /// Returns whether any active Agent turn holds a write lease overlapping `scope_key`.
     pub(super) fn has_overlapping_agent_holder(&self, scope_key: &str) -> bool {
-        self.slots
-            .iter()
-            .any(|(key, slot)| slot.holder.is_some() && identity_keys_overlap(scope_key, key))
+        self.overlapping_agent_holder(scope_key).is_some()
     }
 
     /// Returns whether any active transient external lease overlaps `scope_key`.
     pub(super) fn has_overlapping_external_lease(&self, scope_key: &str) -> bool {
         self.overlapping_external_lease_id(scope_key).is_some()
+    }
+
+    /// Returns the current active blocker (Agent holder or transient external Git lease) overlapping `scope_key`.
+    fn active_blocker_for_key(&self, scope_key: &str) -> Option<LeaseBlocker> {
+        self.overlapping_agent_holder(scope_key)
+            .map(LeaseBlocker::Thread)
+            .or_else(|| {
+                self.has_overlapping_external_lease(scope_key)
+                    .then_some(LeaseBlocker::LocalGit)
+            })
     }
 
     /// Returns the identifier of any active transient external lease overlapping `scope_key`.
@@ -174,14 +199,18 @@ impl WriteLeaseRegistry {
         let Some(released_scope) = self.external_leases.remove(&lease_id) else {
             return Vec::new();
         };
+        self.promote_unblocked_overlapping(&released_scope)
+    }
 
+    /// Promotes waiting FIFO heads across slots overlapping `scope_key` that are now completely unblocked.
+    fn promote_unblocked_overlapping(&mut self, scope_key: &str) -> Vec<LeaseReleaseOutcome> {
         let mut candidate_keys: Vec<String> = self
             .slots
             .iter()
             .filter(|(key, slot)| {
                 slot.holder.is_none()
                     && !slot.queue.is_empty()
-                    && identity_keys_overlap(&released_scope, key)
+                    && identity_keys_overlap(scope_key, key)
             })
             .map(|(key, _)| key.clone())
             .collect();
@@ -189,17 +218,10 @@ impl WriteLeaseRegistry {
 
         let mut outcomes = Vec::new();
         for key in candidate_keys {
-            if self.overlapping_external_lease_id(&key).is_some() {
-                continue;
-            }
-            let Some(slot) = self.slots.get_mut(&key) else {
-                continue;
-            };
-            if slot.holder.is_some() {
-                continue;
-            }
-            let promoted = slot.queue.pop_front();
-            if let Some(next) = &promoted {
+            if self.active_blocker_for_key(&key).is_none()
+                && let Some(slot) = self.slots.get_mut(&key)
+                && let Some(next) = slot.queue.pop_front()
+            {
                 self.queued_by_thread.remove(&next.thread_id);
                 slot.holder = Some(LeaseHolder {
                     thread_id: next.thread_id,
@@ -207,17 +229,23 @@ impl WriteLeaseRegistry {
                 });
                 self.held_by_thread
                     .insert(next.thread_id, (key.clone(), next.turn_id));
-            }
-            let holder_id = slot.holder.as_ref().map(|holder| holder.thread_id);
-            let queue_updates = collect_queue_updates(slot, holder_id);
-            if slot.holder.is_none() && slot.queue.is_empty() {
-                self.slots.remove(&key);
-            }
-            if promoted.is_some() || !queue_updates.is_empty() {
+                let blocker = LeaseBlocker::Thread(next.thread_id);
+                let queue_updates = collect_queue_updates(slot, Some(&blocker));
                 outcomes.push(LeaseReleaseOutcome {
-                    promoted,
+                    promoted: Some(next),
                     queue_updates,
                 });
+                continue;
+            }
+            let current_blocker = self.active_blocker_for_key(&key);
+            if let Some(slot) = self.slots.get(&key) {
+                let queue_updates = collect_queue_updates(slot, current_blocker.as_ref());
+                if !queue_updates.is_empty() {
+                    outcomes.push(LeaseReleaseOutcome {
+                        promoted: None,
+                        queue_updates,
+                    });
+                }
             }
         }
         outcomes
@@ -238,7 +266,7 @@ impl WriteLeaseRegistry {
     }
 
     /// Attempts to acquire the exclusive write lease for `identity_key`, or enqueues in FIFO order
-    /// when held by an active Agent turn or an overlapping transient Git write lease.
+    /// when held by an overlapping Agent turn or transient external Git write lease.
     pub(super) fn acquire_or_enqueue(
         &mut self,
         identity_key: String,
@@ -246,14 +274,9 @@ impl WriteLeaseRegistry {
         turn_id: Uuid,
         input: TurnInput,
     ) -> LeaseAcquisition {
-        let external_holder = self.overlapping_external_lease_id(&identity_key);
+        let blocker = self.active_blocker_for_key(&identity_key);
         let slot = self.slots.entry(identity_key.clone()).or_default();
-        if let Some(holder_thread_id) = slot
-            .holder
-            .as_ref()
-            .map(|holder| holder.thread_id)
-            .or(external_holder)
-        {
+        if let Some(blocker) = blocker {
             slot.queue.push_back(QueuedWriteTurn {
                 thread_id,
                 turn_id,
@@ -261,10 +284,7 @@ impl WriteLeaseRegistry {
             });
             let position = slot.queue.len();
             self.queued_by_thread.insert(thread_id, identity_key);
-            LeaseAcquisition::Queued {
-                position,
-                holder_thread_id,
-            }
+            LeaseAcquisition::Queued { position, blocker }
         } else {
             slot.holder = Some(LeaseHolder { thread_id, turn_id });
             self.held_by_thread
@@ -280,7 +300,7 @@ impl WriteLeaseRegistry {
         expected_turn_id: Option<Uuid>,
     ) -> Option<(QueuedWriteTurn, Vec<QueuePositionUpdate>)> {
         let key = self.queued_by_thread.get(&thread_id)?.clone();
-        let external_holder = self.overlapping_external_lease_id(&key);
+        let blocker = self.active_blocker_for_key(&key);
         let slot = self.slots.get_mut(&key)?;
         let pos = slot.queue.iter().position(|entry| {
             entry.thread_id == thread_id
@@ -288,65 +308,37 @@ impl WriteLeaseRegistry {
         })?;
         let removed = slot.queue.remove(pos)?;
         self.queued_by_thread.remove(&thread_id);
-        let holder_id = slot
-            .holder
-            .as_ref()
-            .map(|holder| holder.thread_id)
-            .or(external_holder);
-        let updates = collect_queue_updates(slot, holder_id);
+        let updates = collect_queue_updates(slot, blocker.as_ref());
         if slot.holder.is_none() && slot.queue.is_empty() {
             self.slots.remove(&key);
         }
         Some((removed, updates))
     }
 
-    /// Releases the write lease held by `thread_id` (optionally matching `turn_id`) and promotes the FIFO head if unblocked.
+    /// Releases the write lease held by `thread_id` (optionally matching `turn_id`) and promotes any unblocked overlapping FIFO heads.
     pub(super) fn release_holder(
         &mut self,
         thread_id: Uuid,
         expected_turn_id: Option<Uuid>,
-    ) -> Option<LeaseReleaseOutcome> {
-        let (key, held_turn_id) = self.held_by_thread.get(&thread_id)?.clone();
+    ) -> Vec<LeaseReleaseOutcome> {
+        let Some((key, held_turn_id)) = self.held_by_thread.get(&thread_id).cloned() else {
+            return Vec::new();
+        };
         if expected_turn_id.is_some_and(|wanted| held_turn_id != wanted) {
-            return None;
+            return Vec::new();
         }
         self.held_by_thread.remove(&thread_id);
-        let external_holder = self.overlapping_external_lease_id(&key);
-        let slot = self.slots.get_mut(&key)?;
-        if slot
-            .holder
-            .as_ref()
-            .is_some_and(|holder| holder.thread_id == thread_id && holder.turn_id == held_turn_id)
-        {
-            slot.holder = None;
+        if let Some(slot) = self.slots.get_mut(&key) {
+            if slot.holder.as_ref().is_some_and(|holder| {
+                holder.thread_id == thread_id && holder.turn_id == held_turn_id
+            }) {
+                slot.holder = None;
+            }
+            if slot.holder.is_none() && slot.queue.is_empty() {
+                self.slots.remove(&key);
+            }
         }
-        let promoted = if external_holder.is_none() {
-            slot.queue.pop_front()
-        } else {
-            None
-        };
-        if let Some(next) = &promoted {
-            self.queued_by_thread.remove(&next.thread_id);
-            slot.holder = Some(LeaseHolder {
-                thread_id: next.thread_id,
-                turn_id: next.turn_id,
-            });
-            self.held_by_thread
-                .insert(next.thread_id, (key.clone(), next.turn_id));
-        }
-        let holder_id = slot
-            .holder
-            .as_ref()
-            .map(|holder| holder.thread_id)
-            .or(external_holder);
-        let queue_updates = collect_queue_updates(slot, holder_id);
-        if slot.holder.is_none() && slot.queue.is_empty() {
-            self.slots.remove(&key);
-        }
-        Some(LeaseReleaseOutcome {
-            promoted,
-            queue_updates,
-        })
+        self.promote_unblocked_overlapping(&key)
     }
 
     /// Drains every queued write turn across all workspaces without promoting any during shutdown.
@@ -370,9 +362,9 @@ impl WriteLeaseRegistry {
 /// Builds updated 1-based queue positions for every waiting turn in a workspace slot.
 fn collect_queue_updates(
     slot: &WorkspaceLeaseSlot,
-    holder_thread_id: Option<Uuid>,
+    blocker: Option<&LeaseBlocker>,
 ) -> Vec<QueuePositionUpdate> {
-    let Some(holder_thread_id) = holder_thread_id else {
+    let Some(blocker) = blocker else {
         return Vec::new();
     };
     slot.queue
@@ -382,9 +374,89 @@ fn collect_queue_updates(
             thread_id: entry.thread_id,
             turn_id: entry.turn_id,
             position: index + 1,
-            holder_thread_id,
+            blocker: blocker.clone(),
         })
         .collect()
+}
+
+/// RAII guard settling a pre-dispatch `Starting` turn (releasing its write lease and aborting any
+/// unfinalized baseline checkpoint) if the async off-lock preparation future is dropped or aborted.
+pub(super) struct PreDispatchTurnGuard {
+    weak_inner: Weak<RuntimeInner>,
+    thread_id: Uuid,
+    turn_id: Uuid,
+    checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
+    captured_before: bool,
+    armed: bool,
+}
+
+impl PreDispatchTurnGuard {
+    /// Creates an armed guard for `(thread_id, turn_id)` covering off-lock pre-dispatch work.
+    pub(super) fn new(
+        weak_inner: Weak<RuntimeInner>,
+        thread_id: Uuid,
+        turn_id: Uuid,
+        checkpoint_hook: Option<Arc<dyn CheckpointLifecycleHook>>,
+    ) -> Self {
+        Self {
+            weak_inner,
+            thread_id,
+            turn_id,
+            checkpoint_hook,
+            captured_before: false,
+            armed: true,
+        }
+    }
+
+    /// Marks that a pre-turn baseline checkpoint was captured and needs `abort_before` on abort.
+    pub(super) fn mark_captured_before(&mut self) {
+        self.captured_before = true;
+    }
+
+    /// Disarms the guard once the turn is explicitly dispatched or settled cleanly.
+    pub(super) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PreDispatchTurnGuard {
+    /// Spawns asynchronous cleanup to release any held write lease and settle `Starting` turns on cancellation.
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let Some(inner) = self.weak_inner.upgrade() else {
+            return;
+        };
+        let thread_id = self.thread_id;
+        let turn_id = self.turn_id;
+        let checkpoint_hook = self.checkpoint_hook.take();
+        let captured_before = self.captured_before;
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                {
+                    let mut state = inner.state.lock().await;
+                    let still_starting = state.live_turns.get(&thread_id).is_some_and(|live| {
+                        live.turn_id() == turn_id && live.status() == TurnStatus::Starting
+                    });
+                    if still_starting {
+                        let _ = state.finish(
+                            thread_id,
+                            turn_id,
+                            TurnStatus::Interrupted,
+                            Some("轮次派发被中止".into()),
+                            None,
+                        );
+                    } else if state.write_leases.holds_lease(thread_id) {
+                        state.release_write_lease_and_promote(thread_id, Some(turn_id));
+                    }
+                }
+                if captured_before && let Some(hook) = checkpoint_hook {
+                    hook.abort_before(thread_id, turn_id).await;
+                }
+            });
+        }
+    }
 }
 
 /// Resolves provider instance settings for a promoted write-lease turn outside the global runtime mutex,
@@ -397,8 +469,14 @@ pub(super) async fn finish_promoted_turn_dispatch(
     let Some(inner) = weak_inner.upgrade() else {
         return;
     };
-    let resolved = inner.instance_resolver.resolve_for_turn(&record);
     let checkpoint_hook = inner.checkpoint_hook.read().expect("lock poisoned").clone();
+    let mut guard = PreDispatchTurnGuard::new(
+        weak_inner,
+        next.thread_id,
+        next.turn_id,
+        checkpoint_hook.clone(),
+    );
+    let resolved = inner.instance_resolver.resolve_for_turn(&record);
     let is_local_workspace = resolved.as_ref().ok().is_some_and(|settings| {
         inner
             .providers
@@ -417,6 +495,7 @@ pub(super) async fn finish_promoted_turn_dispatch(
             record.execution_root().to_path_buf(),
         )
         .await;
+        guard.mark_captured_before();
         true
     } else {
         false
@@ -428,18 +507,23 @@ pub(super) async fn finish_promoted_turn_dispatch(
         Err(_) => (Vec::new(), String::new()),
     };
     let mut state = inner.state.lock().await;
-    if state.shutting_down
-        || state.deleting_threads.contains(&next.thread_id)
-        || !state.live_turns.get(&next.thread_id).is_some_and(|live| {
+    let still_starting = !state.shutting_down
+        && !state.deleting_threads.contains(&next.thread_id)
+        && state.live_turns.get(&next.thread_id).is_some_and(|live| {
             live.turn_id() == next.turn_id && live.status() == TurnStatus::Starting
-        })
-    {
+        });
+    if !still_starting {
+        if state.write_leases.holds_lease(next.thread_id) {
+            state.release_write_lease_and_promote(next.thread_id, Some(next.turn_id));
+        }
+        guard.disarm();
         drop(state);
         if captured_before && let Some(hook) = checkpoint_hook {
             hook.abort_before(next.thread_id, next.turn_id).await;
         }
         return;
     }
+    guard.disarm();
     let runtime_settings = match resolved {
         Ok(settings) => settings,
         Err(error) => {

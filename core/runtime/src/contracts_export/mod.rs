@@ -67,7 +67,8 @@ use crate::{
         PendingInteractionKind, PendingInteractionSummary, ReconciledTurn, RuntimeExitSummary,
         StreamMessage, Thread, ThreadChange, ThreadDeletePreview, ThreadEvent,
         ThreadExecutionSettingsPatch, ThreadHistoryPage, ThreadSnapshot, Turn, TurnItem,
-        TurnItemDeltaField, TurnItemDetail, TurnQueueSummary, UpsertComposerDraftInput, Workspace,
+        TurnItemDeltaField, TurnItemDetail, TurnQueueBlocker, TurnQueueSummary,
+        UpsertComposerDraftInput, Workspace,
     },
     pull_requests::{
         ActiveGitDeliverySummary, BranchPullRequestStatus, BranchPullRequestStatusRequest,
@@ -322,6 +323,7 @@ fn export_secondary_runtime_types(cfg: &Config, names: &mut BTreeSet<String>) {
         TurnItem,
         TurnItemDeltaField,
         TurnItemDetail,
+        TurnQueueBlocker,
         TurnQueueSummary,
         Workspace,
         WorkspaceDirectoriesChangedEvent,

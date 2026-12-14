@@ -31,16 +31,20 @@ use crate::{
 use super::{ActiveCompaction, CompactionDispatchContext};
 
 impl State {
-    /// Ensures a live provider connection matching `runtime_settings` exists for `thread_id`.
+    /// Ensures a live provider connection matching `runtime_settings` and external MCP servers exists for `thread_id`.
     fn ensure_compaction_connection(
         &mut self,
         thread_id: Uuid,
         record: Thread,
         runtime_settings: ProviderSettings,
         provider: Arc<dyn ProviderAdapter>,
+        external_mcp_servers: Vec<pamu_provider_api::ResolvedExternalMcpServer>,
+        external_mcp_fingerprint: String,
     ) -> Uuid {
-        let workspace_trust =
+        let mut workspace_trust =
             self.resolve_workspace_trust_policy(record.workspace_id, record.execution_root());
+        workspace_trust.external_mcp_servers = external_mcp_servers;
+        workspace_trust.external_mcp_fingerprint = external_mcp_fingerprint;
         let should_restart = self.connections.get(&thread_id).is_some_and(|conn| {
             let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
                 != runtime_settings.runtime.config_fingerprint;
@@ -66,7 +70,10 @@ impl State {
             let mut cached_settings = runtime_settings.sanitized();
             cached_settings.runtime.config_fingerprint =
                 runtime_settings.runtime.config_fingerprint.clone();
-            let active_secret_values = runtime_settings.runtime.secret_values.clone();
+            let mut active_secret_values = runtime_settings.runtime.secret_values.clone();
+            for server in &workspace_trust.external_mcp_servers {
+                active_secret_values.extend(server.secret_values.iter().cloned());
+            }
             let workspace = record.execution_root().to_path_buf();
             let context = SessionContext {
                 settings: runtime_settings,
@@ -124,12 +131,20 @@ impl State {
             record,
             runtime_settings,
             provider,
+            external_mcp_servers,
+            external_mcp_fingerprint,
             trigger,
             custom_instructions,
             timeout: timeout_duration,
         } = dispatch;
-        let generation =
-            self.ensure_compaction_connection(thread_id, record, runtime_settings, provider);
+        let generation = self.ensure_compaction_connection(
+            thread_id,
+            record,
+            runtime_settings,
+            provider,
+            external_mcp_servers,
+            external_mcp_fingerprint,
+        );
         if let Some(connection) = self.connections.get_mut(&thread_id) {
             connection.turn = Some(ActiveTurn {
                 id: turn_id,

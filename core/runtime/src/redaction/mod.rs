@@ -193,11 +193,15 @@ fn redact_auth_schemes(input: &str) -> String {
                 .count();
             if ws_len > 0 {
                 let token_start = after_scheme + ws_len;
-                let token_len = input[token_start..]
-                    .bytes()
-                    .take_while(|b| is_token_byte(*b))
-                    .count();
-                if token_len >= 1 {
+                let token_len = auth_scheme_token_len(&input[token_start..]);
+                let token = &input[token_start..token_start + token_len];
+                let looks_like_basic_credential = scheme != "Basic"
+                    || token.bytes().any(|b| {
+                        b.is_ascii_uppercase()
+                            || b.is_ascii_digit()
+                            || matches!(b, b'+' | b'/' | b'=' | b':' | b'_' | b'-')
+                    });
+                if token_len >= 1 && looks_like_basic_credential {
                     out.push_str(&input[idx..token_start]);
                     out.push_str(REDACTED_MARKER);
                     idx = token_start + token_len;
@@ -486,13 +490,14 @@ fn locate_assigned_value(
     Some((val_start, end))
 }
 
-/// Scans a balanced `[...]` or `{...}` JSON container respecting quoted strings and escapes.
+/// Scans a balanced `[...]` or `{...}` JSON container across single or multi-line spans (up to 4 KiB).
 fn scan_balanced_container(bytes: &[u8], start: usize) -> Option<usize> {
+    const MAX_JSON_CONTAINER_SCAN_BYTES: usize = 4096;
     let mut depth: usize = 0;
     let mut idx = start;
     let mut in_quote: Option<u8> = None;
 
-    while idx < bytes.len() {
+    while idx < bytes.len() && idx - start < MAX_JSON_CONTAINER_SCAN_BYTES {
         let b = bytes[idx];
         if let Some(quote) = in_quote {
             if b == b'\\' && idx + 1 < bytes.len() {
@@ -517,7 +522,6 @@ fn scan_balanced_container(bytes: &[u8], start: usize) -> Option<usize> {
                         return Some(idx + 1);
                     }
                 }
-                b'\n' | b'\r' => return None,
                 _ => {}
             }
         }
@@ -579,6 +583,23 @@ fn is_key_start_byte(byte: u8) -> bool {
 /// Returns true for ASCII characters valid inside an identifier/header key.
 fn is_key_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+}
+
+/// Returns the byte length of one `Bearer`/`Basic` token, allowing interior `:` (`user:pass`) while
+/// excluding trailing colons followed by whitespace (`Basic error: ...`).
+fn auth_scheme_token_len(rest: &str) -> usize {
+    let bytes = rest.as_bytes();
+    let mut len = 0usize;
+    while len < bytes.len() {
+        let is_interior_colon =
+            bytes[len] == b':' && len > 0 && len + 1 < bytes.len() && is_token_byte(bytes[len + 1]);
+        if is_token_byte(bytes[len]) || is_interior_colon {
+            len += 1;
+        } else {
+            break;
+        }
+    }
+    len
 }
 
 /// Returns true for ASCII characters valid inside `Bearer`/`Basic` auth scheme credentials.

@@ -141,6 +141,36 @@ pub(crate) fn format_thread_markdown(record: &FullThreadExportRecord, exported_a
     out
 }
 
+/// Returns true if `stem` uses a reserved Windows DOS device name (before the first `.`).
+fn is_windows_reserved_device_stem(stem: &str) -> bool {
+    let base = stem.split('.').next().unwrap_or(stem);
+    matches!(
+        base.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 /// Builds a cross-platform safe filename from an optional thread title and export format.
 pub(crate) fn sanitize_export_file_name(
     title: Option<&str>,
@@ -172,7 +202,7 @@ pub(crate) fn sanitize_export_file_name(
         }
     }
     let cleaned = stem.trim_matches(['-', '.', ' ']);
-    if cleaned.is_empty() {
+    if cleaned.is_empty() || is_windows_reserved_device_stem(cleaned) {
         let short_id = &thread_id.to_string()[..8];
         format!("pamu-thread-{short_id}.{ext}")
     } else {

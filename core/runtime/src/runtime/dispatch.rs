@@ -168,16 +168,18 @@ impl State {
         }
         if let ProviderEvent::ContextUsageUpdated { usage, .. } = event {
             self.compactions.mark_usage_seen(thread_id);
-            let seq = self.broadcast_change(
+            let next_seq = self.current_seq(thread_id)? + 1;
+            self.store.with_writer_sync(|store| {
+                store.update_thread_context_usage(thread_id, Some(&usage), false, next_seq)
+            })?;
+            self.publish_metadata_update(
                 thread_id,
+                next_seq,
                 ThreadChange::ContextUsageUpdated {
                     usage: Some(usage),
                     pending: false,
                 },
-            )?;
-            self.store.with_writer_sync(|store| {
-                store.update_thread_context_usage(thread_id, Some(&usage), false, seq)
-            })?;
+            );
             return Ok(());
         }
         if let ProviderEvent::TurnUsageRecorded { turn_id, usage } = event {
@@ -392,6 +394,7 @@ impl State {
                 turn_id,
                 native_session,
             } if turn_id == turn.id => {
+                self.confirm_in_flight_handoff_delivered(thread_id, turn_id);
                 self.store
                     .with_writer_sync(|store| store.bind_session(thread_id, &native_session))?;
                 if let Ok(updated) = self.store.with_reader_sync(|store| store.thread(thread_id)) {
@@ -411,6 +414,7 @@ impl State {
             ProviderEvent::TurnStarted { turn_id }
                 if turn_id == turn.id && turn.status == TurnStatus::Starting =>
             {
+                self.confirm_in_flight_handoff_delivered(thread_id, turn_id);
                 self.flush_pending_deltas(thread_id)?;
                 self.set_status(
                     thread_id,
@@ -597,6 +601,7 @@ impl State {
         // Always release the workspace write lease synchronously when a turn settles so subscribers
         // observing terminal `TurnState` never race a lingering lease (post-turn checkpoint `after`
         // capture already ran off-lock in `connection.rs` prior to entering `finish`).
+        self.settle_in_flight_handoff_on_finish(thread_id, turn_id, status);
         self.release_write_lease_and_promote(thread_id, Some(turn_id));
         self.on_turn_finished_compaction_hooks(thread_id, turn_id);
 

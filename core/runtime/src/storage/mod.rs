@@ -43,6 +43,7 @@ pub use self::backup::{
 pub(crate) use self::checkpoints::{StoredCheckpointRef, StoredTurnCheckpoint};
 pub use self::drafts::{COMPOSER_DRAFT_MAX_BYTES, MAX_COMPOSER_DRAFTS};
 pub(crate) use self::handle::StoreHandle;
+pub(crate) use self::history::LiveTurnOverlay;
 pub use self::history::{HISTORY_PAGE_MAX_BYTES, HISTORY_PAGE_MAX_TURNS, HistoryPagePolicy};
 pub use self::recovery::{
     MAX_RESTORE_SNAPSHOT_BYTES, PreparedDatabaseRestore, ReplaceDatabaseOutcome,
@@ -253,6 +254,11 @@ impl Store {
         }
         create_database_snapshot_from_conn(&self.connection, target_path)
             .map_err(RuntimeError::Storage)
+    }
+
+    /// Starts a SQLite `BEGIN DEFERRED` read transaction so multi-query reads observe one WAL snapshot.
+    pub(super) fn read_tx(&self) -> Result<Transaction<'_>, rusqlite::Error> {
+        self.connection.unchecked_transaction()
     }
 
     /// Starts a SQLite `BEGIN IMMEDIATE` write transaction so `busy_timeout = 5000`

@@ -483,17 +483,19 @@ impl State {
         thread_id: Uuid,
         now_ms: i64,
     ) -> Result<(), RuntimeError> {
-        let entries: Vec<(Uuid, String)> = self
+        let entries: Vec<(Uuid, String, SubagentStatus)> = self
             .connections
             .get_mut(&thread_id)
             .map(|conn| {
                 conn.subagent_states
                     .drain()
-                    .map(|(native_id, (turn_id, _))| (turn_id, native_id))
+                    .map(|(native_id, (turn_id, tracked_status))| {
+                        (turn_id, native_id, tracked_status)
+                    })
                     .collect()
             })
             .unwrap_or_default();
-        for (turn_id, native_subagent_id) in entries {
+        for (turn_id, native_subagent_id, tracked_status) in entries {
             let (_, item_id) = subagent_item_identity(turn_id, &native_subagent_id);
             let Some(mut item) = self
                 .store
@@ -508,7 +510,11 @@ impl State {
                 if status.is_terminal() {
                     continue;
                 }
-                *status = SubagentStatus::Interrupted;
+                *status = if tracked_status == SubagentStatus::Idle {
+                    SubagentStatus::Completed
+                } else {
+                    SubagentStatus::Interrupted
+                };
                 if ended_at.is_none() {
                     *ended_at = Some(now_ms);
                 }
@@ -554,7 +560,9 @@ impl State {
             })
             .map(|(thread_id, _)| *thread_id)
             .collect();
+        let now_ms = now_epoch_millis();
         for &thread_id in &candidates {
+            let _ = self.settle_connection_subagents(thread_id, now_ms);
             if let Some(stale) = self.connections.remove(&thread_id) {
                 tokio::spawn(teardown_provider_connection(
                     None,

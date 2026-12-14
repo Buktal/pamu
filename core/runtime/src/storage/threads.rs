@@ -275,6 +275,16 @@ impl Store {
         Ok(count.max(0) as u64)
     }
 
+    /// Computes the next monotonic 1-based turn ordinal for `thread_id`.
+    pub fn next_turn_ordinal(&self, thread_id: Uuid) -> Result<u32, RuntimeError> {
+        let max_ord: i64 = self.connection.query_row(
+            "SELECT COALESCE(MAX(ordinal), 0) FROM turns WHERE thread_id = ?",
+            [thread_id],
+            |row| row.get(0),
+        )?;
+        Ok((max_ord.max(0) as u32).saturating_add(1))
+    }
+
     /// Counts completed non-compaction conversation turns belonging to `thread_id`.
     pub fn count_completed_conversation_turns(&self, thread_id: Uuid) -> Result<u64, RuntimeError> {
         let count: i64 = self.connection.query_row(
