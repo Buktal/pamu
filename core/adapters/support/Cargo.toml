@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 dunce = { workspace = true }
+humantime = { workspace = true }
 jiff = { workspace = true }
 pamu-provider-api = { path = "../../provider-api" }
 process-wrap = { workspace = true }

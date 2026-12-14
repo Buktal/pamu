@@ -130,6 +130,32 @@ mod failure {
             extract_rate_limit_timing("Try again in 2m, another 30s later.", None);
         // "another" must not be stripped character-by-character into "other" or corrupt subsequent digits.
         assert_eq!(retry_after_word, Some(120_000));
+
+        // Inline meridiem (`3:45PM`), full month name, `Sept` alias, bare seconds, fractional, and plural abbreviations.
+        let (inline_pm_ms, _) =
+            extract_rate_limit_timing("Try again at Dec 7, 2026, 3:45PM UTC.", None);
+        assert_eq!(inline_pm_ms, Some(1_796_658_300_000));
+
+        let (full_month_ms, _) =
+            extract_rate_limit_timing("Try again at December 7, 2026, 3:45 PM UTC.", None);
+        assert_eq!(full_month_ms, Some(1_796_658_300_000));
+
+        let expected_sept_ms = jiff::tz::TimeZone::UTC
+            .to_timestamp(jiff::civil::date(2026, 9, 7).at(15, 45, 0, 0))
+            .unwrap()
+            .as_millisecond();
+        let (sept_ms, _) =
+            extract_rate_limit_timing("Try again at Sept 7, 2026, 3:45 PM UTC.", None);
+        assert_eq!(sept_ms, Some(expected_sept_ms));
+
+        let (_, bare_secs) = extract_rate_limit_timing("Retry-After: 45", None);
+        assert_eq!(bare_secs, Some(45_000));
+
+        let (_, frac_secs) = extract_rate_limit_timing("Try again in 1.5s", None);
+        assert_eq!(frac_secs, Some(1_500));
+
+        let (_, plural_abbrev) = extract_rate_limit_timing("Try again in 2 mins 30 secs", None);
+        assert_eq!(plural_abbrev, Some(150_000));
     }
 }
 

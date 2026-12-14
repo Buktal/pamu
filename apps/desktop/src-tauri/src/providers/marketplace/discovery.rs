@@ -36,13 +36,7 @@ pub fn discover_primary_binary(
     let path_env = env::var_os("PATH");
     let platform = TargetPlatform::current();
     let extra_dirs = standard_user_bin_dirs(target.builtin, platform);
-    discover_primary_binary_in(
-        target,
-        configured_binary,
-        path_env.as_deref(),
-        &extra_dirs,
-        platform,
-    )
+    discover_primary_binary_in(target, configured_binary, path_env.as_deref(), &extra_dirs)
 }
 
 /// Deterministic, filesystem-injectable primary CLI discovery used by production and tests.
@@ -51,49 +45,32 @@ pub fn discover_primary_binary_in(
     configured_binary: Option<&Path>,
     path_env: Option<&OsStr>,
     extra_dirs: &[PathBuf],
-    platform: TargetPlatform,
 ) -> AgentDiscoveryResult {
     if let Some(explicit) = process::sanitize_configured_path(configured_binary)
-        && is_launchable_file(&explicit)
+        && let Ok(found) = which::which(&explicit)
     {
-        return build_result(&explicit);
+        return build_result(&found);
     }
 
-    let variants: Vec<String> = target
-        .binary_names
-        .iter()
-        .flat_map(|name| executable_variants(name, platform))
+    let search_dirs: Vec<PathBuf> = path_env
+        .map(env::split_paths)
+        .into_iter()
+        .flatten()
+        .chain(extra_dirs.iter().cloned())
+        .filter(|dir| !dir.as_os_str().is_empty() && !process::is_windows_apps_dir(dir))
         .collect();
 
-    if let Some(raw_path) = path_env {
-        for dir in env::split_paths(raw_path) {
-            if let Some(found) = find_in_dir(&dir, &variants) {
-                return found;
+    if let Ok(joined) = env::join_paths(&search_dirs) {
+        for bin_name in &target.binary_names {
+            if let Ok(mut matches) = which::which_in_global(bin_name, Some(&joined))
+                && let Some(found) = matches.next()
+            {
+                return build_result(&found);
             }
         }
     }
 
-    for dir in extra_dirs {
-        if let Some(found) = find_in_dir(dir, &variants) {
-            return found;
-        }
-    }
-
     AgentDiscoveryResult::default()
-}
-
-/// Scans one directory for any launchable variant, skipping empty paths and `WindowsApps` aliases.
-fn find_in_dir(dir: &Path, variants: &[String]) -> Option<AgentDiscoveryResult> {
-    if dir.as_os_str().is_empty() || process::is_windows_apps_dir(dir) {
-        return None;
-    }
-    for variant in variants {
-        let candidate = dir.join(variant);
-        if is_launchable_file(&candidate) {
-            return Some(build_result(&candidate));
-        }
-    }
-    None
 }
 
 /// Builds a normalized discovery result from a verified launchable file path.
@@ -113,34 +90,6 @@ fn resolve_real_target(candidate: &Path) -> String {
         .or_else(|| dunce::canonicalize(candidate).ok())
         .unwrap_or_else(|| candidate.to_path_buf());
     dunce::simplified(&resolved).to_string_lossy().into_owned()
-}
-
-/// Checks whether `path` is an existing executable file on the current OS.
-fn is_launchable_file(path: &Path) -> bool {
-    let Ok(meta) = path.metadata() else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && (meta.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        meta.is_file()
-    }
-}
-
-/// Produces platform-appropriate executable filenames for `bin_name`.
-fn executable_variants(bin_name: &str, platform: TargetPlatform) -> Vec<String> {
-    match platform {
-        TargetPlatform::Windows => vec![
-            format!("{bin_name}.exe"),
-            format!("{bin_name}.cmd"),
-            format!("{bin_name}.bat"),
-        ],
-        TargetPlatform::MacOs | TargetPlatform::Linux => vec![bin_name.to_string()],
-    }
 }
 
 /// Returns standard user-level install directories probed after `PATH` so GUI launches still find

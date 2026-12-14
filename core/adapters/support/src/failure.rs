@@ -335,17 +335,8 @@ pub fn parse_rfc3339_utc_ms(raw: &str) -> Option<i64> {
         .map(jiff::Timestamp::as_millisecond)
 }
 
-/// Converts a civil date/time into Unix epoch milliseconds in UTC (when `explicit_utc`) or host local timezone.
-fn civil_to_epoch_ms(
-    year: i16,
-    month: i8,
-    day: i8,
-    hour: i8,
-    minute: i8,
-    second: i8,
-    explicit_utc: bool,
-) -> Option<i64> {
-    let dt = jiff::civil::DateTime::new(year, month, day, hour, minute, second, 0).ok()?;
+/// Converts a `jiff::civil::DateTime` into Unix epoch milliseconds in UTC (`explicit_utc`) or host local timezone.
+fn civil_to_epoch_ms_dt(dt: jiff::civil::DateTime, explicit_utc: bool) -> Option<i64> {
     let ts = if explicit_utc {
         jiff::tz::TimeZone::UTC.to_timestamp(dt).ok()?
     } else {
@@ -357,6 +348,15 @@ fn civil_to_epoch_ms(
     Some(ts.as_millisecond())
 }
 
+/// Parses `input` against the first matching `jiff::fmt::strtime` civil datetime pattern.
+fn parse_strtime_datetime(input: &str, formats: &[&str]) -> Option<jiff::civil::DateTime> {
+    formats.iter().find_map(|fmt| {
+        jiff::fmt::strtime::parse(fmt, input)
+            .ok()
+            .and_then(|tm| tm.to_datetime().ok())
+    })
+}
+
 /// Returns whether an optional timezone token explicitly denotes UTC/GMT.
 fn is_explicit_utc_token(token: Option<&str>) -> bool {
     let Some(raw) = token else {
@@ -364,26 +364,6 @@ fn is_explicit_utc_token(token: Option<&str>) -> bool {
     };
     let clean = raw.trim_matches(|c: char| !c.is_ascii_alphanumeric());
     matches!(clean.to_ascii_lowercase().as_str(), "utc" | "gmt" | "z")
-}
-
-/// Maps an English month name or 3-letter abbreviation to `1..=12`.
-fn parse_english_month(token: &str) -> Option<i8> {
-    let clean = token.trim_matches(|c: char| !c.is_ascii_alphabetic());
-    match clean.to_ascii_lowercase().as_str() {
-        "jan" | "january" => Some(1),
-        "feb" | "february" => Some(2),
-        "mar" | "march" => Some(3),
-        "apr" | "april" => Some(4),
-        "may" => Some(5),
-        "jun" | "june" => Some(6),
-        "jul" | "july" => Some(7),
-        "aug" | "august" => Some(8),
-        "sep" | "sept" | "september" => Some(9),
-        "oct" | "october" => Some(10),
-        "nov" | "november" => Some(11),
-        "dec" | "december" => Some(12),
-        _ => None,
-    }
 }
 
 /// Parses Codex-style human-readable `Try again at <Mon DD, YYYY, H:MM AM/PM>` or `Try again at <YYYY-MM-DD HH:MM[:SS]>`.
@@ -395,84 +375,61 @@ fn extract_try_again_at_from_text(text: &str) -> Option<i64> {
         .or_else(|| lower.find("resets at "))?;
     let at_rel = lower[pos..].find(" at ")?;
     let tail = text[pos + at_rel + 4..].trim();
-    // Handle `YYYY-MM-DD HH:MM(:SS)? [UTC|GMT]`.
-    if tail.len() >= 16
-        && tail.as_bytes()[0..4].iter().all(u8::is_ascii_digit)
-        && tail.as_bytes()[4] == b'-'
-        && tail.as_bytes()[5..7].iter().all(u8::is_ascii_digit)
-        && tail.as_bytes()[7] == b'-'
-        && tail.as_bytes()[8..10].iter().all(u8::is_ascii_digit)
-        && tail.as_bytes()[11..13].iter().all(u8::is_ascii_digit)
-        && tail.as_bytes()[13] == b':'
-        && tail.as_bytes()[14..16].iter().all(u8::is_ascii_digit)
-    {
-        let year: i16 = tail.get(0..4)?.parse().ok()?;
-        let month: i8 = tail.get(5..7)?.parse().ok()?;
-        let day: i8 = tail.get(8..10)?.parse().ok()?;
-        let hour: i8 = tail.get(11..13)?.parse().ok()?;
-        let minute: i8 = tail.get(14..16)?.parse().ok()?;
-        let (second, rest_offset) = if tail.as_bytes().get(16) == Some(&b':')
-            && tail
-                .as_bytes()
-                .get(17..19)
-                .is_some_and(|s| s.iter().all(u8::is_ascii_digit))
-        {
-            (tail.get(17..19)?.parse().ok()?, 19)
-        } else {
-            (0, 16)
-        };
-        let tz_token = tail
-            .get(rest_offset..)
-            .and_then(|s| s.split_whitespace().next());
-        let explicit_utc = is_explicit_utc_token(tz_token);
-        if let Some(ms) = civil_to_epoch_ms(year, month, day, hour, minute, second, explicit_utc) {
-            return Some(ms);
-        }
-    }
-    // Handle `<Mon> <DD>, <YYYY>[,] <H>:<MM> [AM|PM] [UTC|GMT]` (e.g. `Dec 7, 2026, 3:45 PM`).
     let tokens: Vec<&str> = tail
         .split(|c: char| c.is_whitespace() || c == ',')
         .filter(|t| !t.is_empty())
         .collect();
+
+    // Branch A: `YYYY-MM-DD HH:MM[:SS] [UTC|GMT]`.
+    if tokens.len() >= 2 {
+        let clean_time = tokens[1].trim_end_matches(['.', ';', ')']);
+        let candidate = format!("{} {clean_time}", tokens[0]);
+        if let Some(dt) =
+            parse_strtime_datetime(&candidate, &["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M"])
+        {
+            return civil_to_epoch_ms_dt(dt, is_explicit_utc_token(tokens.get(2).copied()));
+        }
+    }
+
+    // Branch B: `<Mon> <DD>, <YYYY>[,] <H>:<MM>[AM|PM] [AM|PM] [UTC|GMT]`.
     if tokens.len() < 4 {
         return None;
     }
-    let month = parse_english_month(tokens[0])?;
-    let day: i8 = tokens[1]
-        .trim_end_matches(|c: char| !c.is_ascii_digit())
-        .parse()
-        .ok()?;
-    let year: i16 = tokens[2].parse().ok()?;
-    let (h_str, m_str) = tokens[3].split_once(':')?;
-    let mut hour: i8 = h_str.parse().ok()?;
-    let minute: i8 = m_str
-        .trim_end_matches(|c: char| !c.is_ascii_digit())
-        .parse()
-        .ok()?;
-    let inline_meridiem = m_str
-        .trim_start_matches(|c: char| c.is_ascii_digit())
-        .trim_matches('.')
-        .to_ascii_lowercase();
-    let (meridiem, tz_index) = if matches!(inline_meridiem.as_str(), "am" | "pm") {
-        (Some(inline_meridiem), 4)
+    let raw_month = tokens[0].trim_matches(|c: char| !c.is_ascii_alphabetic());
+    let month = if raw_month.eq_ignore_ascii_case("sept") {
+        "Sep"
     } else {
-        let next = tokens
-            .get(4)
-            .map(|s| s.trim_matches('.').to_ascii_lowercase());
-        let tz_index = if matches!(next.as_deref(), Some("am" | "pm")) {
-            5
-        } else {
-            4
-        };
-        (next, tz_index)
+        raw_month
     };
-    match meridiem.as_deref() {
-        Some("pm") if hour < 12 => hour += 12,
-        Some("am") if hour == 12 => hour = 0,
-        _ => {}
-    }
-    let explicit_utc = is_explicit_utc_token(tokens.get(tz_index).copied());
-    civil_to_epoch_ms(year, month, day, hour, minute, 0, explicit_utc)
+    let day = tokens[1].trim_end_matches(|c: char| !c.is_ascii_digit());
+    let year = tokens[2].trim_matches(|c: char| !c.is_ascii_digit());
+    let raw_time = tokens[3].trim_end_matches(['.', ';', ')']);
+    let time_lower = raw_time.to_ascii_lowercase();
+
+    let (dt, tz_idx) = if time_lower.ends_with("am") || time_lower.ends_with("pm") {
+        let candidate = format!("{month} {day} {year} {raw_time}");
+        (
+            parse_strtime_datetime(&candidate, &["%b %d %Y %I:%M%p", "%B %d %Y %I:%M%p"])?,
+            4,
+        )
+    } else if let Some(meridiem) = tokens
+        .get(4)
+        .map(|s| s.trim_matches(['.', ';', ')']))
+        .filter(|s| s.eq_ignore_ascii_case("am") || s.eq_ignore_ascii_case("pm"))
+    {
+        let candidate = format!("{month} {day} {year} {raw_time} {meridiem}");
+        (
+            parse_strtime_datetime(&candidate, &["%b %d %Y %I:%M %p", "%B %d %Y %I:%M %p"])?,
+            5,
+        )
+    } else {
+        let candidate = format!("{month} {day} {year} {raw_time}");
+        (
+            parse_strtime_datetime(&candidate, &["%b %d %Y %H:%M", "%B %d %Y %H:%M"])?,
+            4,
+        )
+    };
+    civil_to_epoch_ms_dt(dt, is_explicit_utc_token(tokens.get(tz_idx).copied()))
 }
 
 /// Scans text for `retry-after`, `try again in`, or `retry in` relative duration expressions.
@@ -495,7 +452,7 @@ fn extract_retry_after_from_text(text: &str) -> Option<u64> {
     None
 }
 
-/// Parses relative durations like `45`, `30s`, `2m 15s`, `1h 5m`, `500ms`, or `2 minutes`.
+/// Parses relative durations like `45`, `30s`, `2m 15s`, `1.5s`, or `2 mins` via `humantime`.
 fn parse_relative_duration_ms(tail: &str) -> Option<u64> {
     let mut total_ms: u64 = 0;
     let mut matched_any = false;
@@ -508,7 +465,8 @@ fn parse_relative_duration_ms(tail: &str) -> Option<u64> {
         if num_len == 0 {
             break;
         }
-        let Ok(value) = rest[..num_len].parse::<f64>() else {
+        let num_str = &rest[..num_len];
+        let Ok(value) = num_str.parse::<f64>() else {
             break;
         };
         if !value.is_finite() || value <= 0.0 {
@@ -516,15 +474,26 @@ fn parse_relative_duration_ms(tail: &str) -> Option<u64> {
         }
         rest = rest[num_len..].trim_start();
         let unit_len = rest.bytes().take_while(|b| b.is_ascii_alphabetic()).count();
-        let unit = &rest[..unit_len];
-        let mult_ms = match unit {
-            "ms" | "millisecond" | "milliseconds" => 1.0,
-            "" | "s" | "sec" | "secs" | "second" | "seconds" => 1_000.0,
-            "m" | "min" | "mins" | "minute" | "minutes" => 60_000.0,
-            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600_000.0,
-            _ => break,
+        let raw_unit = &rest[..unit_len];
+        let unit = match raw_unit {
+            "" => "s",
+            "secs" => "sec",
+            "mins" => "min",
+            "hrs" => "hr",
+            other => other,
         };
-        total_ms = total_ms.saturating_add((value * mult_ms).round() as u64);
+        let part_ms = if num_str.contains('.') {
+            let Ok(unit_dur) = humantime::parse_duration(&format!("1{unit}")) else {
+                break;
+            };
+            (value * unit_dur.as_secs_f64() * 1_000.0).round() as u64
+        } else {
+            let Ok(dur) = humantime::parse_duration(&format!("{num_str}{unit}")) else {
+                break;
+            };
+            dur.as_millis().min(u64::MAX as u128) as u64
+        };
+        total_ms = total_ms.saturating_add(part_ms);
         matched_any = true;
         rest = rest[unit_len..].trim_start_matches([' ', ',']);
         if let Some(after_and) = rest.strip_prefix("and")
@@ -532,7 +501,7 @@ fn parse_relative_duration_ms(tail: &str) -> Option<u64> {
         {
             rest = after_and.trim_start();
         }
-        if unit.is_empty() {
+        if raw_unit.is_empty() {
             break;
         }
     }

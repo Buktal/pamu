@@ -2068,6 +2068,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "humantime"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15cdd26707701c53297e2fa6afb323d55fbc1d0810c3aec078ae3ef0424c3c15"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3551,6 +3557,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+ "which",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
  "zeroize",
@@ -3652,6 +3659,7 @@ dependencies = [
  "pamu-provider-api",
  "pamu-runtime-testing",
  "serde_json",
+ "shlex",
  "tempfile",
  "tokio",
  "uuid",
@@ -3662,6 +3670,7 @@ name = "pamu-adapter-support"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "humantime",
  "jiff 1.0.3",
  "junction",
  "libc",

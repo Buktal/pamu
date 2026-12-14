@@ -252,72 +252,9 @@ fn normalize_builtin_equals_args(tokens: Vec<String>) -> Vec<String> {
     normalized
 }
 
-/// Splits a shell-like CLI argument string into tokens while rejecting unmatched quotes.
+/// Splits a shell-like CLI argument string into tokens via `shlex`, rejecting unmatched quotes.
 fn tokenize_cli_args(raw: &str) -> Result<Vec<String>, String> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut has_token = false;
-    let mut quote: Option<char> = None;
-    let mut chars = raw.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        match quote {
-            Some('\'') => {
-                if ch == '\'' {
-                    quote = None;
-                } else {
-                    current.push(ch);
-                }
-            }
-            Some('"') => {
-                if ch == '"' {
-                    quote = None;
-                } else if ch == '\\' {
-                    if let Some(&next) = chars.peek()
-                        && matches!(next, '"' | '\\' | '$' | '`')
-                    {
-                        current.push(chars.next().unwrap());
-                    } else {
-                        current.push(ch);
-                    }
-                } else {
-                    current.push(ch);
-                }
-            }
-            Some(_) => unreachable!(),
-            None => {
-                if ch.is_whitespace() {
-                    if has_token {
-                        tokens.push(std::mem::take(&mut current));
-                        has_token = false;
-                    }
-                } else if ch == '\'' || ch == '"' {
-                    quote = Some(ch);
-                    has_token = true;
-                } else if ch == '\\' {
-                    has_token = true;
-                    if let Some(&next) = chars.peek()
-                        && (next.is_whitespace() || matches!(next, '\'' | '"'))
-                    {
-                        current.push(chars.next().unwrap());
-                    } else {
-                        current.push(ch);
-                    }
-                } else {
-                    has_token = true;
-                    current.push(ch);
-                }
-            }
-        }
-    }
-
-    if let Some(open) = quote {
-        return Err(format!(
-            "Pi launch arguments contain an unmatched {open} quote."
-        ));
-    }
-    if has_token {
-        tokens.push(current);
-    }
-    Ok(tokens)
+    shlex::split(raw).ok_or_else(|| {
+        "Pi launch arguments contain an unmatched quote or invalid shell escape.".into()
+    })
 }

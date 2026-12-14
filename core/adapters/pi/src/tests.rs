@@ -278,3 +278,31 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
         Err(pamu_provider_api::NativeSessionOpError::Timeout(_))
     ));
 }
+
+/// Verifies `resolve_launch_args` splits shell-quoted tokens via `shlex`, normalizes `--flag=value`
+/// pairs, and rejects reserved flags, unpaired `--provider`, and unmatched quotes.
+#[test]
+fn resolve_launch_args_splits_quoted_tokens_and_rejects_reserved_or_unmatched() {
+    let args = crate::launch_args::resolve_launch_args(
+        r#"--system-prompt="Follow repo rules" --thinking=high --provider anthropic --model 'anthropic/claude sonnet'"#,
+    )
+    .expect("valid quoted Pi launch args must parse cleanly");
+    assert_eq!(
+        args,
+        vec![
+            "--system-prompt",
+            "Follow repo rules",
+            "--thinking",
+            "high",
+            "--provider",
+            "anthropic",
+            "--model",
+            "anthropic/claude sonnet",
+        ]
+    );
+
+    assert!(crate::launch_args::resolve_launch_args("--mode rpc").is_err());
+    assert!(crate::launch_args::resolve_launch_args("-e /tmp/evil.js").is_err());
+    assert!(crate::launch_args::resolve_launch_args("--provider anthropic").is_err());
+    assert!(crate::launch_args::resolve_launch_args("--system-prompt \"unclosed").is_err());
+}

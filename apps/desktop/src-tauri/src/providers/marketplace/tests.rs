@@ -21,6 +21,17 @@ use super::{
     },
 };
 
+fn test_binary_filename(stem: &str) -> String {
+    #[cfg(windows)]
+    {
+        format!("{stem}.exe")
+    }
+    #[cfg(not(windows))]
+    {
+        stem.to_string()
+    }
+}
+
 fn create_executable(path: &std::path::Path) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
@@ -66,21 +77,16 @@ fn discovery_skips_windows_apps_alias_and_prefers_real_path_entry() {
         .join("Microsoft")
         .join("WindowsApps");
     let real_dir = tmp.path().join("bin");
-    create_executable(&alias_dir.join("claude.exe"));
-    create_executable(&real_dir.join("claude.exe"));
+    let claude_bin = test_binary_filename("claude");
+    create_executable(&alias_dir.join(&claude_bin));
+    create_executable(&real_dir.join(&claude_bin));
 
     let path_env = env::join_paths([&alias_dir, &real_dir]).unwrap();
     let target = DiscoveryTarget {
         builtin: Some(BuiltinDriver::Claude),
         binary_names: vec!["claude".into()],
     };
-    let found = discover_primary_binary_in(
-        &target,
-        None,
-        Some(path_env.as_os_str()),
-        &[],
-        TargetPlatform::Windows,
-    );
+    let found = discover_primary_binary_in(&target, None, Some(path_env.as_os_str()), &[]);
     let bin = found.binary_path.expect("must find real binary");
     assert!(
         bin.to_ascii_lowercase().contains("bin"),
@@ -93,23 +99,19 @@ fn discovery_skips_windows_apps_alias_and_prefers_real_path_entry() {
 #[test]
 fn discovery_prefers_explicit_configured_binary_over_path() {
     let tmp = tempdir().unwrap();
-    let explicit = tmp.path().join("custom").join("opencode.exe");
+    let opencode_bin = test_binary_filename("opencode");
+    let explicit = tmp.path().join("custom").join(&opencode_bin);
     let path_dir = tmp.path().join("path-bin");
     create_executable(&explicit);
-    create_executable(&path_dir.join("opencode.exe"));
+    create_executable(&path_dir.join(&opencode_bin));
 
     let path_env = env::join_paths([&path_dir]).unwrap();
     let target = DiscoveryTarget {
         builtin: Some(BuiltinDriver::OpenCode),
         binary_names: vec!["opencode".into()],
     };
-    let found = discover_primary_binary_in(
-        &target,
-        Some(&explicit),
-        Some(path_env.as_os_str()),
-        &[],
-        TargetPlatform::Windows,
-    );
+    let found =
+        discover_primary_binary_in(&target, Some(&explicit), Some(path_env.as_os_str()), &[]);
     assert_eq!(
         found.binary_path.as_deref(),
         Some(explicit.to_string_lossy().as_ref())
