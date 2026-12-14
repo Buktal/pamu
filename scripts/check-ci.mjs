@@ -36,13 +36,13 @@ export function buildRustTestSteps(useNextest) {
   if (useNextest) {
     return [
       {
-        index: 14,
+        index: 15,
         name: "Run Rust workspace tests (cargo-nextest)",
         command: "cargo",
         args: ["nextest", "run", "--locked", "--workspace", "--no-fail-fast"],
       },
       {
-        index: 14,
+        index: 15,
         name: "Run Rust doc tests",
         command: "cargo",
         args: ["test", "--locked", "--workspace", "--exclude", "pamu", "--doc"],
@@ -51,7 +51,7 @@ export function buildRustTestSteps(useNextest) {
   }
   return [
     {
-      index: 14,
+      index: 15,
       name: "Run Rust workspace tests",
       command: "cargo",
       args: ["test", "--locked", "--workspace", "--no-fail-fast"],
@@ -161,7 +161,25 @@ const RUST_CLIPPY_STEP = {
   ],
 };
 
-const TOTAL_LOGICAL_STEPS = 14;
+export const RUST_CLIPPY_PROD_STEP = {
+  index: 14,
+  name: "Check Rust 100-line function limit",
+  command: "cargo",
+  args: [
+    "clippy",
+    "--locked",
+    "--workspace",
+    "--lib",
+    "--bins",
+    "--",
+    "-D",
+    "warnings",
+    "-D",
+    "clippy::too_many_lines",
+  ],
+};
+
+const TOTAL_LOGICAL_STEPS = 15;
 
 // Runs a single CI step asynchronously, optionally buffering output when running in parallel with another track.
 export function runStepAsync(step, { bufferOutput = true } = {}) {
@@ -255,9 +273,28 @@ async function runRustTrack(useNextest, bridgePromise) {
     return { ok: false, results: [clippyResult], failed: clippyResult };
   }
 
+  const clippyProdResult = await runStepAsync(RUST_CLIPPY_PROD_STEP, {
+    bufferOutput: false,
+  });
+  if (clippyProdResult.ok) {
+    console.log(
+      `Passed [${clippyProdResult.step.index}/${TOTAL_LOGICAL_STEPS}] ${clippyProdResult.step.name} (${clippyProdResult.elapsedSec}s)`,
+    );
+  } else {
+    return {
+      ok: false,
+      results: [clippyResult, clippyProdResult],
+      failed: clippyProdResult,
+    };
+  }
+
   const bridgeResult = await bridgePromise;
   if (!bridgeResult.ok) {
-    return { ok: true, results: [clippyResult], failed: null };
+    return {
+      ok: true,
+      results: [clippyResult, clippyProdResult],
+      failed: null,
+    };
   }
 
   const testsOutcome = await runTrackSequential(
@@ -268,7 +305,7 @@ async function runRustTrack(useNextest, bridgePromise) {
   );
   return {
     ok: testsOutcome.ok,
-    results: [clippyResult, ...testsOutcome.results],
+    results: [clippyResult, clippyProdResult, ...testsOutcome.results],
     failed: testsOutcome.failed,
   };
 }

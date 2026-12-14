@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import {
   buildRustTestSteps,
   hasCargoNextest,
+  RUST_CLIPPY_PROD_STEP,
   resolveCommand,
   runStepAsync,
   STAGE1_STATIC_STEPS,
@@ -19,12 +20,14 @@ describe("check-ci.mjs", () => {
   test("selects cargo-nextest plus doc tests when nextest is enabled and falls back to cargo test otherwise", () => {
     const nextestSteps = buildRustTestSteps(true);
     expect(nextestSteps).toHaveLength(2);
+    expect(nextestSteps.every((s) => s.index === 15)).toBe(true);
     expect(nextestSteps[0]?.command).toBe("cargo");
     expect(nextestSteps[0]?.args.slice(0, 2)).toEqual(["nextest", "run"]);
     expect(nextestSteps[1]?.args).toContain("--doc");
 
     const fallbackSteps = buildRustTestSteps(false);
     expect(fallbackSteps).toHaveLength(1);
+    expect(fallbackSteps[0]?.index).toBe(15);
     expect(fallbackSteps[0]?.command).toBe("cargo");
     expect(fallbackSteps[0]?.args).toEqual([
       "test",
@@ -32,6 +35,12 @@ describe("check-ci.mjs", () => {
       "--workspace",
       "--no-fail-fast",
     ]);
+
+    expect(RUST_CLIPPY_PROD_STEP.index).toBe(14);
+    expect(RUST_CLIPPY_PROD_STEP.command).toBe("cargo");
+    expect(RUST_CLIPPY_PROD_STEP.args).toContain("--lib");
+    expect(RUST_CLIPPY_PROD_STEP.args).toContain("--bins");
+    expect(RUST_CLIPPY_PROD_STEP.args).toContain("clippy::too_many_lines");
   });
 
   test("respects PAMU_CI_NO_NEXTEST=1 opt-out", () => {

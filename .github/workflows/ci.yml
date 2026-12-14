@@ -90,6 +90,8 @@ jobs:
           bun run check:licenses
       - name: Check Rust lints
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Check Rust 100-line function limit
+        run: cargo clippy --locked --workspace --lib --bins -- -D warnings -D clippy::too_many_lines
 
   rust-test:
     name: Rust Workspace & Doc Tests
