@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+use pamu_adapter_support::http::{OutboundProxyConfig, OutboundProxyMode, current_outbound_proxy};
 use pamu_agent_runtime::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, AgentRuntime,
     DEFAULT_RELEASES_PAGE_URL, UPDATER_STATE_EVENT,
@@ -40,9 +41,9 @@ use crate::{
 };
 
 use super::policy::{
-    PackagingCapabilities, classify_download_or_verify_error, compute_download_progress,
-    detect_packaging, is_disabled_env_value, now_utc_iso8601, resolve_endpoint_from_raw,
-    sanitize_updater_error, should_emit_progress, validate_https_url,
+    PackagingCapabilities, build_updater_proxy, classify_download_or_verify_error,
+    compute_download_progress, detect_packaging, is_disabled_env_value, now_utc_iso8601,
+    resolve_endpoint_from_raw, sanitize_updater_error, should_emit_progress, validate_https_url,
 };
 
 /// Upper bound on an update artifact downloaded into memory before Ed25519 verification (512 MiB).
@@ -96,6 +97,7 @@ impl DownloadBudget {
 pub(crate) struct UpdaterData {
     pub state: DesktopUpdateState,
     pub discovered: Option<Arc<tauri_plugin_updater::Update>>,
+    pub discovered_proxy: Option<OutboundProxyConfig>,
     verified: Option<(String, Arc<Vec<u8>>)>,
 }
 
@@ -132,6 +134,7 @@ impl UpdaterData {
                 endpoint_overridden,
             },
             discovered: None,
+            discovered_proxy: None,
             verified: None,
         }
     }
@@ -199,6 +202,7 @@ impl UpdaterData {
     pub(crate) fn apply_check_no_update(&mut self, checked_at: String) {
         self.verified = None;
         self.discovered = None;
+        self.discovered_proxy = None;
         self.state.status = Status::UpToDate;
         self.clear_release_fields(true);
         self.state.checked_at = Some(checked_at);
@@ -392,10 +396,11 @@ impl UpdateManager {
         diagnostics::info(stage::UPDATER, "开始检查应用更新");
 
         match self.fetch_official_update(&endpoint).await {
-            Ok(Some((release, update))) => {
+            Ok(Some((release, update, proxy_cfg))) => {
                 diagnostics::info(stage::UPDATER, "发现可用的新版本更新");
                 self.commit_state(|d| {
-                    d.apply_check_available(release, Some(update), now_utc_iso8601())
+                    d.discovered_proxy = Some(proxy_cfg);
+                    d.apply_check_available(release, Some(update), now_utc_iso8601());
                 })
             }
             Ok(None) => {
@@ -411,19 +416,43 @@ impl UpdateManager {
     /// Downloads the discovered update artifact within the 512 MiB ceiling and verifies Ed25519.
     pub async fn download_update(&self) -> DesktopUpdateState {
         let _guard = self.action_lock.lock().await;
-        if self.endpoint.is_none() {
+        let Some(endpoint) = self.endpoint.clone() else {
             return self.get_state();
-        }
-        let update = {
+        };
+        let (update, discovered_proxy) = {
             let guard = self.inner.lock().expect("lock poisoned");
             if guard.state.status != Status::Available || !guard.state.in_app_update_supported {
                 return guard.state.clone();
             }
-            guard.discovered.clone()
+            (guard.discovered.clone(), guard.discovered_proxy.clone())
         };
-        let Some(update) = update else {
+        let Some(mut update) = update else {
             return self.get_state();
         };
+        let current_proxy = current_outbound_proxy();
+        if discovered_proxy.as_ref() != Some(&current_proxy) {
+            match self.fetch_official_update(&endpoint).await {
+                Ok(Some((release, fresh_update, fresh_proxy))) => {
+                    self.commit_state(|d| {
+                        d.discovered_proxy = Some(fresh_proxy);
+                        d.apply_check_available(
+                            release,
+                            Some(Arc::clone(&fresh_update)),
+                            now_utc_iso8601(),
+                        );
+                    });
+                    update = fresh_update;
+                }
+                Ok(None) => {
+                    return self.commit_state(|d| d.apply_check_no_update(now_utc_iso8601()));
+                }
+                Err(raw) => {
+                    return self.fail_and_commit("下载更新包失败", &raw, |d, msg, id| {
+                        d.apply_download_failure(ErrCtx::Download, msg, id)
+                    });
+                }
+            }
+        }
         self.commit_state(UpdaterData::apply_download_start);
         diagnostics::info(stage::UPDATER, "开始下载并校验更新包");
 
@@ -536,7 +565,14 @@ impl UpdateManager {
     async fn fetch_official_update(
         &self,
         endpoint: &Url,
-    ) -> Result<Option<(DiscoveredRelease, Arc<tauri_plugin_updater::Update>)>, String> {
+    ) -> Result<
+        Option<(
+            DiscoveredRelease,
+            Arc<tauri_plugin_updater::Update>,
+            OutboundProxyConfig,
+        )>,
+        String,
+    > {
         let before_exit_host = self.app.clone();
         let mut builder = self
             .app
@@ -551,21 +587,14 @@ impl UpdateManager {
                     .state::<ExitCoordinator>()
                     .mark_ready_to_exit();
             });
-        let proxy_cfg = pamu_adapter_support::http::current_outbound_proxy();
-        let custom_proxy = match proxy_cfg.mode {
-            pamu_adapter_support::http::OutboundProxyMode::Direct => {
-                builder = builder.no_proxy();
-                None
-            }
-            pamu_adapter_support::http::OutboundProxyMode::Custom => {
-                builder = builder.no_proxy();
-                proxy_cfg
-                    .custom_url
-                    .clone()
-                    .map(|url| (url, proxy_cfg.no_proxy.clone()))
-            }
-            pamu_adapter_support::http::OutboundProxyMode::System => None,
-        };
+        let proxy_cfg = current_outbound_proxy();
+        let custom_proxy = build_updater_proxy(&proxy_cfg)?;
+        if matches!(
+            proxy_cfg.mode,
+            OutboundProxyMode::Direct | OutboundProxyMode::Custom
+        ) {
+            builder = builder.no_proxy();
+        }
         builder = builder.configure_client(move |mut client| {
             client = client.redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 10 {
@@ -576,17 +605,8 @@ impl UpdateManager {
                     attempt.follow()
                 }
             }));
-            if let Some((ref raw_url, ref no_proxy_raw)) = custom_proxy
-                && let Ok(mut proxy) = reqwest::Proxy::all(raw_url)
-            {
-                if let Some(bypass) = no_proxy_raw
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|v| !v.is_empty())
-                {
-                    proxy = proxy.no_proxy(reqwest::NoProxy::from_string(bypass));
-                }
-                client = client.proxy(proxy);
+            if let Some(proxy) = &custom_proxy {
+                client = client.proxy(proxy.clone());
             }
             client
         });
@@ -605,7 +625,7 @@ impl UpdateManager {
                 .map(str::to_string),
             download_url: update.download_url.to_string(),
         };
-        Ok(Some((release, Arc::new(update))))
+        Ok(Some((release, Arc::new(update), proxy_cfg)))
     }
 
     async fn download_verified_bytes(

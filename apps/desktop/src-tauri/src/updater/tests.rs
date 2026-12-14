@@ -470,3 +470,49 @@ async fn periodic_check_loop_honors_startup_delay_six_hour_interval_toggle_and_c
         .expect("cancelled periodic loop must exit promptly")
         .unwrap();
 }
+
+// Verifies `build_updater_proxy` fails closed on missing/malformed custom URLs and accepts valid proxy + no_proxy.
+#[test]
+fn build_updater_proxy_fails_closed_on_invalid_custom_config() {
+    use pamu_adapter_support::http::{OutboundProxyConfig, OutboundProxyMode};
+
+    assert!(
+        build_updater_proxy(&OutboundProxyConfig::default())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        build_updater_proxy(&OutboundProxyConfig {
+            mode: OutboundProxyMode::Direct,
+            ..OutboundProxyConfig::default()
+        })
+        .unwrap()
+        .is_none()
+    );
+
+    assert!(
+        build_updater_proxy(&OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("   ".into()),
+            no_proxy: None,
+        })
+        .is_err()
+    );
+    assert!(
+        build_updater_proxy(&OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("://not-a-valid-proxy".into()),
+            no_proxy: None,
+        })
+        .is_err()
+    );
+    assert!(
+        build_updater_proxy(&OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("http://127.0.0.1:8888".into()),
+            no_proxy: Some("localhost,127.0.0.1".into()),
+        })
+        .unwrap()
+        .is_some()
+    );
+}

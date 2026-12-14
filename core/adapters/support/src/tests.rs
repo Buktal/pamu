@@ -699,6 +699,20 @@ mod http {
         configure_outbound_proxy(OutboundProxyConfig::default()).expect("default should restore");
         assert_eq!(current_outbound_proxy(), OutboundProxyConfig::default());
     }
+
+    /// Verifies custom proxy env overrides clear inherited `NO_PROXY`/`no_proxy` when unset.
+    #[test]
+    fn custom_proxy_without_no_proxy_clears_inherited_no_proxy_env() {
+        let cfg = OutboundProxyConfig {
+            mode: OutboundProxyMode::Custom,
+            custom_url: Some("http://127.0.0.1:7890".into()),
+            no_proxy: None,
+        };
+        let overrides = cfg.child_env_overrides();
+        assert!(overrides.contains(&("HTTP_PROXY", Some("http://127.0.0.1:7890".into()))));
+        assert!(overrides.contains(&("NO_PROXY", None)));
+        assert!(overrides.contains(&("no_proxy", None)));
+    }
 }
 
 mod shared_base {

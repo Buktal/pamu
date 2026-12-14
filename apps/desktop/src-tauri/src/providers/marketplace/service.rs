@@ -214,10 +214,12 @@ impl MarketplaceManager {
         .unwrap_or_default();
 
         let now = MarketplaceProbeCoordinator::now_ms();
-        let probe = match self
-            .coordinator
-            .get_fresh(driver.as_str(), force_refresh, now)
-        {
+        let probe = match self.coordinator.get_fresh(
+            driver.as_str(),
+            discovery.binary_path.as_deref(),
+            force_refresh,
+            now,
+        ) {
             Some(cached) => cached,
             None => {
                 let bin_path = discovery.binary_path.clone();
@@ -243,6 +245,7 @@ impl MarketplaceManager {
                         let (local_probe, latest_version) = tokio::join!(local_fut, remote_fut);
                         CachedAgentProbe {
                             probed_at_ms: MarketplaceProbeCoordinator::now_ms(),
+                            binary_path: bin_path,
                             local_probe,
                             latest_version,
                         }
@@ -303,7 +306,12 @@ impl MarketplaceManager {
                 .unwrap_or_default();
 
         let now = MarketplaceProbeCoordinator::now_ms();
-        let local_probe = match self.coordinator.get_fresh(&entry.id, force_refresh, now) {
+        let local_probe = match self.coordinator.get_fresh(
+            &entry.id,
+            discovery.binary_path.as_deref(),
+            force_refresh,
+            now,
+        ) {
             Some(cached) => cached.local_probe,
             None => {
                 let bin_path = discovery.binary_path.clone();
@@ -324,6 +332,7 @@ impl MarketplaceManager {
                     entry.id.clone(),
                     CachedAgentProbe {
                         probed_at_ms: MarketplaceProbeCoordinator::now_ms(),
+                        binary_path: bin_path,
                         local_probe: probed.clone(),
                         latest_version: Some(entry.version.clone()),
                     },

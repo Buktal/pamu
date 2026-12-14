@@ -272,8 +272,14 @@ struct NpmLatestVersion {
     version: Option<String>,
 }
 
+/// Maximum cached marketplace probe entries retained in memory.
+const MAX_MARKETPLACE_PROBE_CACHE_ENTRIES: usize = 256;
+
+/// Maximum npm registry metadata payload read when resolving latest built-in CLI version (512 KiB).
+const MAX_NPM_METADATA_BYTES: usize = 512 * 1024;
+
 /// Queries the official lightweight npm registry metadata for a built-in provider's latest version
-/// under a 10-second per-source timeout; degrades to `None` on any error without blocking cards.
+/// under a strict 10-second total budget and 512 KiB response ceiling; degrades to `None` on error.
 pub async fn fetch_builtin_latest_version(
     client: &reqwest::Client,
     driver: BuiltinDriver,
@@ -281,17 +287,32 @@ pub async fn fetch_builtin_latest_version(
     let pkg = driver.npm_package()?;
     let encoded = pkg.replace('/', "%2f");
     let url = format!("https://registry.npmjs.org/{encoded}/latest");
-    let response = timeout(
+    let body = timeout(
         Duration::from_millis(MARKETPLACE_REMOTE_VERSION_TIMEOUT_MS),
-        client.get(&url).send(),
+        async {
+            let mut response = client.get(&url).send().await.ok()?;
+            if !response.status().is_success() {
+                return None;
+            }
+            if response
+                .content_length()
+                .is_some_and(|len| len > MAX_NPM_METADATA_BYTES as u64)
+            {
+                return None;
+            }
+            let mut buf = Vec::new();
+            while let Some(chunk) = response.chunk().await.ok()? {
+                if buf.len().saturating_add(chunk.len()) > MAX_NPM_METADATA_BYTES {
+                    return None;
+                }
+                buf.extend_from_slice(&chunk);
+            }
+            Some(buf)
+        },
     )
     .await
-    .ok()?
-    .ok()?;
-    if !response.status().is_success() {
-        return None;
-    }
-    let meta: NpmLatestVersion = response.json().await.ok()?;
+    .ok()??;
+    let meta: NpmLatestVersion = serde_json::from_slice(&body).ok()?;
     let ver = meta.version?.trim().to_string();
     parse_comparable_semver(&ver).map(|_| ver)
 }
@@ -300,6 +321,7 @@ pub async fn fetch_builtin_latest_version(
 #[derive(Clone, Debug)]
 pub struct CachedAgentProbe {
     pub probed_at_ms: u64,
+    pub binary_path: Option<String>,
     pub local_probe: LocalVersionProbe,
     pub latest_version: Option<String>,
 }
@@ -328,10 +350,11 @@ impl MarketplaceProbeCoordinator {
         }
     }
 
-    /// Returns a fresh cached probe when present within TTL and `force_refresh` is false.
+    /// Returns a fresh cached probe when present within TTL, matching `binary_path`, and not forced.
     pub fn get_fresh(
         &self,
         agent_id: &str,
+        binary_path: Option<&str>,
         force_refresh: bool,
         now_ms: u64,
     ) -> Option<CachedAgentProbe> {
@@ -341,13 +364,25 @@ impl MarketplaceProbeCoordinator {
         let guard = self.cache.lock().expect("lock poisoned");
         guard
             .get(agent_id)
-            .filter(|entry| now_ms.saturating_sub(entry.probed_at_ms) < self.ttl_ms)
+            .filter(|entry| {
+                entry.binary_path.as_deref() == binary_path
+                    && now_ms.saturating_sub(entry.probed_at_ms) < self.ttl_ms
+            })
             .cloned()
     }
 
-    /// Stores a freshly computed probe outcome into the session cache.
+    /// Stores a freshly computed probe outcome into the bounded session cache.
     pub fn insert(&self, agent_id: String, probe: CachedAgentProbe) {
         let mut guard = self.cache.lock().expect("lock poisoned");
+        if !guard.contains_key(&agent_id)
+            && guard.len() >= MAX_MARKETPLACE_PROBE_CACHE_ENTRIES
+            && let Some(oldest_key) = guard
+                .iter()
+                .min_by_key(|(_, entry)| entry.probed_at_ms)
+                .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        }
         guard.insert(agent_id, probe);
     }
 

@@ -926,6 +926,66 @@ mod secrets_tests {
             & 0o777;
         assert_eq!(file_mode, 0o600);
     }
+
+    /// Verifies `InstanceSecretStore::get_many` reads the keyring master key once per batch.
+    #[test]
+    fn get_many_loads_master_key_once_for_multiple_refs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingKeyProvider {
+            inner: Arc<InMemoryMasterKeyProvider>,
+            loads: AtomicUsize,
+        }
+
+        impl MasterKeyProvider for CountingKeyProvider {
+            fn load_key(&self) -> Result<Option<[u8; 32]>, SecretStoreError> {
+                self.loads.fetch_add(1, Ordering::SeqCst);
+                self.inner.load_key()
+            }
+
+            fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
+                self.inner.store_key(key)
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let writer = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            keyring.clone() as Arc<dyn MasterKeyProvider>,
+        );
+        let r1 = writer.put_new("secret-alpha").unwrap();
+        let r2 = writer.put_new("secret-beta").unwrap();
+        let r3 = writer.put_new("secret-gamma").unwrap();
+
+        let counting = Arc::new(CountingKeyProvider {
+            inner: keyring,
+            loads: AtomicUsize::new(0),
+        });
+        let reader = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            counting.clone() as Arc<dyn MasterKeyProvider>,
+        );
+
+        assert_eq!(
+            reader.get_many(&["invalid-ref".into()]),
+            Err(SecretStoreError::InvalidRef)
+        );
+        assert_eq!(counting.loads.load(Ordering::SeqCst), 0);
+
+        let batch = reader
+            .get_many(&[r1.clone(), r2.clone(), r3.clone()])
+            .unwrap();
+        assert_eq!(batch.len(), 3);
+        assert_eq!(batch[&r1].as_str(), "secret-alpha");
+        assert_eq!(batch[&r2].as_str(), "secret-beta");
+        assert_eq!(batch[&r3].as_str(), "secret-gamma");
+        assert_eq!(
+            counting.loads.load(Ordering::SeqCst),
+            1,
+            "batch secret hydration must hit master key + decrypt once"
+        );
+    }
 }
 
 pub(crate) use self::secrets_tests::InMemoryMasterKeyProvider;

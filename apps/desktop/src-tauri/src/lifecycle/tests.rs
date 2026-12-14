@@ -899,6 +899,39 @@ mod exit_tests {
         ));
     }
 
+    // Verifies OsSleepGuard clears active=false on transient acquire errors so subsequent ticks retry cleanly.
+    #[tokio::test]
+    async fn os_sleep_guard_retries_after_transient_acquire_failure() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        use super::super::keep_awake::OsSleepGuard;
+
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_cb = Arc::clone(&attempts);
+        let mut guard = OsSleepGuard::with_acquire_fn(Box::new(move || {
+            let n = attempts_cb.fetch_add(1, Ordering::SeqCst);
+            if n == 0 { Err(()) } else { Ok(Box::new(())) }
+        }));
+
+        // First acquire attempt fails -> active MUST remain false.
+        guard.set_active(true).await;
+        assert!(!guard.is_active());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        // Next tick retries acquire and succeeds cleanly.
+        guard.set_active(true).await;
+        assert!(guard.is_active());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+
+        // Release transitions back to false, and shutdown cleans up the OS thread.
+        guard.set_active(false).await;
+        assert!(!guard.is_active());
+        guard.shutdown().await;
+    }
+
     // Verifies ExitCoordinator gates exit with Prompt while only worktree creations are in flight.
     #[test]
     fn exit_coordinator_blocks_exit_while_worktree_creation_in_flight() {

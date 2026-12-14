@@ -5,7 +5,7 @@
 //! strict 1:1 `sec_*` ownership across create/update/clone/delete, and zero plaintext exposure.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     sync::{Arc, OnceLock},
 };
 
@@ -16,6 +16,7 @@ use pamu_provider_api::{
     HydratedExternalMcpTransport, ResolvedExternalMcpServer, UpdateExternalMcpServerInput,
     validate_external_mcp_config,
 };
+use zeroize::Zeroizing;
 
 use super::{
     external_mcp_patches::{
@@ -110,16 +111,20 @@ impl ExternalMcpResolver for DesktopExternalMcpResolver {
             return Vec::new();
         };
         let current = store.current();
+        let all_refs: Vec<String> = current
+            .external_mcp_servers
+            .values()
+            .flat_map(ExternalMcpServerConfig::owned_secret_refs)
+            .collect();
+        let Ok(secret_map) = self.secrets.get_many(&all_refs) else {
+            return Vec::new();
+        };
         let mut values = Vec::new();
-        let mut seen = HashSet::new();
-        for server in current.external_mcp_servers.values() {
-            for secret_ref in server.owned_secret_refs() {
-                if let Ok(Some(value)) = self.secrets.get(&secret_ref)
-                    && !value.is_empty()
-                    && seen.insert(value.clone())
-                {
-                    values.push(value);
-                }
+        let mut seen: Vec<Zeroizing<String>> = Vec::new();
+        for value in secret_map.into_values() {
+            if !value.is_empty() && !seen.contains(&value) {
+                values.push(value.to_string());
+                seen.push(value);
             }
         }
         values
@@ -386,6 +391,9 @@ fn hydrate_server_config(
     config: &ExternalMcpServerConfig,
     secrets: &InstanceSecretStore,
 ) -> Result<ResolvedExternalMcpServer, String> {
+    let secret_map = secrets
+        .get_many(&config.owned_secret_refs())
+        .map_err(|err| err.summary().to_string())?;
     let mut secret_values = Vec::new();
     let transport = match &config.transport {
         ExternalMcpTransportConfig::Stdio {
@@ -398,14 +406,12 @@ fn hydrate_server_config(
             for entry in env {
                 if entry.sensitive {
                     if let Some(secret_ref) = entry.secret_ref.as_deref()
-                        && let Some(val) = secrets
-                            .get(secret_ref)
-                            .map_err(|err| err.summary().to_string())?
+                        && let Some(val) = secret_map.get(secret_ref)
                     {
                         if !val.is_empty() {
-                            secret_values.push(val.clone());
+                            secret_values.push((**val).clone());
                         }
-                        resolved_env.push((entry.name.clone(), val));
+                        resolved_env.push((entry.name.clone(), (**val).clone()));
                     }
                 } else if let Some(val) = &entry.value {
                     resolved_env.push((entry.name.clone(), val.clone()));
@@ -419,7 +425,7 @@ fn hydrate_server_config(
             }
         }
         ExternalMcpTransportConfig::StreamableHttp { url, headers, auth } => {
-            let remote = hydrate_remote_fields(headers, auth, secrets, &mut secret_values)?;
+            let remote = hydrate_remote_fields(headers, auth, &secret_map, &mut secret_values)?;
             HydratedExternalMcpTransport::StreamableHttp {
                 url: url.clone(),
                 headers: remote.headers,
@@ -427,7 +433,7 @@ fn hydrate_server_config(
             }
         }
         ExternalMcpTransportConfig::Sse { url, headers, auth } => {
-            let remote = hydrate_remote_fields(headers, auth, secrets, &mut secret_values)?;
+            let remote = hydrate_remote_fields(headers, auth, &secret_map, &mut secret_values)?;
             HydratedExternalMcpTransport::Sse {
                 url: url.clone(),
                 headers: remote.headers,
@@ -455,21 +461,19 @@ struct HydratedRemoteFields {
 fn hydrate_remote_fields(
     headers: &[ExternalMcpHeaderEntry],
     auth: &ExternalMcpAuthConfig,
-    secrets: &InstanceSecretStore,
+    secret_map: &HashMap<String, Zeroizing<String>>,
     secret_values: &mut Vec<String>,
 ) -> Result<HydratedRemoteFields, String> {
     let mut resolved_headers = Vec::with_capacity(headers.len());
     for entry in headers {
         if entry.sensitive {
             if let Some(secret_ref) = entry.secret_ref.as_deref()
-                && let Some(val) = secrets
-                    .get(secret_ref)
-                    .map_err(|err| err.summary().to_string())?
+                && let Some(val) = secret_map.get(secret_ref)
             {
                 if !val.is_empty() {
-                    secret_values.push(val.clone());
+                    secret_values.push((**val).clone());
                 }
-                resolved_headers.push((entry.name.clone(), val));
+                resolved_headers.push((entry.name.clone(), (**val).clone()));
             }
         } else if let Some(val) = &entry.value {
             resolved_headers.push((entry.name.clone(), val.clone()));
@@ -479,15 +483,13 @@ fn hydrate_remote_fields(
         ExternalMcpAuthConfig::Bearer {
             token_secret_ref: Some(secret_ref),
         } => {
-            let val = secrets
-                .get(secret_ref)
-                .map_err(|err| err.summary().to_string())?;
-            if let Some(ref token) = val
+            let val = secret_map.get(secret_ref);
+            if let Some(token) = val
                 && !token.is_empty()
             {
-                secret_values.push(token.clone());
+                secret_values.push((**token).clone());
             }
-            val
+            val.map(|token| (**token).clone())
         }
         ExternalMcpAuthConfig::None
         | ExternalMcpAuthConfig::CustomHeaders

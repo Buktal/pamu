@@ -16,7 +16,8 @@ use super::{
         TargetPlatform, build_builtin_guidance, build_registry_guidance, registry_has_cli_command,
     },
     version::{
-        LocalVersionProbe, evaluate_version_state, extract_version_token, parse_comparable_semver,
+        CachedAgentProbe, LocalVersionProbe, MarketplaceProbeCoordinator, evaluate_version_state,
+        extract_version_token, parse_comparable_semver,
     },
 };
 
@@ -251,4 +252,124 @@ fn version_comparison_classifies_semver_states_honestly() {
         Some("1.2.0"),
     );
     assert_eq!(state, MarketplaceVersionState::UpToDate);
+}
+
+/// Verifies `MarketplaceProbeCoordinator` invalidates cache hits when `binary_path` changes
+/// and enforces the 256-entry upper bound by evicting the oldest entry.
+#[test]
+fn probe_cache_keys_on_binary_path_and_enforces_entry_cap() {
+    let coordinator = MarketplaceProbeCoordinator::new(60_000, 6);
+    coordinator.insert(
+        "claude".into(),
+        CachedAgentProbe {
+            probed_at_ms: 1_000,
+            binary_path: None,
+            local_probe: LocalVersionProbe::NotInstalled,
+            latest_version: Some("2.1.0".into()),
+        },
+    );
+
+    assert!(
+        coordinator
+            .get_fresh("claude", None, false, 2_000)
+            .is_some()
+    );
+    assert!(
+        coordinator
+            .get_fresh("claude", Some("/usr/local/bin/claude"), false, 2_000)
+            .is_none(),
+        "installing binary after NotInstalled probe must immediately miss cache"
+    );
+
+    // Fill 256+ entries cleanly to verify bounded eviction evicts oldest (`agent-0`).
+    for idx in 0..=260u64 {
+        coordinator.insert(
+            format!("agent-{idx}"),
+            CachedAgentProbe {
+                probed_at_ms: 10_000 + idx,
+                binary_path: Some(format!("/bin/agent-{idx}")),
+                local_probe: LocalVersionProbe::FoundSemver("1.0.0".into()),
+                latest_version: None,
+            },
+        );
+    }
+    assert!(
+        coordinator
+            .get_fresh("agent-0", Some("/bin/agent-0"), false, 10_500)
+            .is_none(),
+        "oldest entry must be evicted once cache reaches 256-entry limit"
+    );
+    assert!(
+        coordinator
+            .get_fresh("agent-260", Some("/bin/agent-260"), false, 10_500)
+            .is_some()
+    );
+}
+
+/// Verifies pinned npm and PEP 508 uv package versions are stripped for Upgrade/Uninstall guidance.
+#[test]
+fn build_registry_guidance_strips_pinned_npm_and_uv_versions() {
+    let pinned_npm = sample_registry_entry(
+        "claude-acp",
+        Some(AcpDistributionKind::Npx),
+        AcpRegistryDistribution {
+            npx: Some(AcpRegistryNpxDist {
+                package: "@zed-industries/claude-code-acp@0.12.0".into(),
+                version: None,
+                args: Vec::new(),
+                env: BTreeMap::new(),
+            }),
+            ..AcpRegistryDistribution::default()
+        },
+    );
+    assert_eq!(
+        build_registry_guidance(&pinned_npm, CliGuidanceAction::Install)
+            .command
+            .as_deref(),
+        Some("npm install -g @zed-industries/claude-code-acp@0.12.0")
+    );
+    assert_eq!(
+        build_registry_guidance(&pinned_npm, CliGuidanceAction::Upgrade)
+            .command
+            .as_deref(),
+        Some("npm install -g @zed-industries/claude-code-acp@latest")
+    );
+    assert_eq!(
+        build_registry_guidance(&pinned_npm, CliGuidanceAction::Uninstall)
+            .command
+            .as_deref(),
+        Some("npm uninstall -g @zed-industries/claude-code-acp")
+    );
+
+    let pinned_uv = sample_registry_entry(
+        "uv-acp",
+        Some(AcpDistributionKind::Uvx),
+        AcpRegistryDistribution {
+            uvx: Some(AcpRegistryUvxDist {
+                package: "my-mcp-agent==1.4.0".into(),
+                version: None,
+                args: Vec::new(),
+                env: BTreeMap::new(),
+            }),
+            ..AcpRegistryDistribution::default()
+        },
+    );
+    assert_eq!(
+        build_registry_guidance(&pinned_uv, CliGuidanceAction::Install)
+            .command
+            .as_deref(),
+        Some("uv tool install my-mcp-agent==1.4.0")
+    );
+    assert_eq!(
+        build_registry_guidance(&pinned_uv, CliGuidanceAction::Upgrade)
+            .command
+            .as_deref(),
+        Some("uv tool upgrade my-mcp-agent")
+    );
+    assert_eq!(
+        build_registry_guidance(&pinned_uv, CliGuidanceAction::Uninstall)
+            .command
+            .as_deref(),
+        Some("uv tool uninstall my-mcp-agent")
+    );
 }

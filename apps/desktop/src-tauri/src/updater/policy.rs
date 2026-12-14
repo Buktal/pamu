@@ -139,3 +139,33 @@ pub(crate) fn now_utc_iso8601() -> String {
         .map_or(0, |d| d.as_secs());
     format_utc_iso8601_timestamp(secs)
 }
+
+/// Validates and constructs an optional `reqwest::Proxy` from `OutboundProxyConfig`, failing
+/// closed whenever `Custom` mode specifies an empty or malformed proxy URL.
+pub(crate) fn build_updater_proxy(
+    proxy_cfg: &pamu_adapter_support::http::OutboundProxyConfig,
+) -> Result<Option<reqwest::Proxy>, String> {
+    use pamu_adapter_support::http::OutboundProxyMode;
+    match proxy_cfg.mode {
+        OutboundProxyMode::System | OutboundProxyMode::Direct => Ok(None),
+        OutboundProxyMode::Custom => {
+            let raw_url = proxy_cfg
+                .custom_url
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| "Custom proxy mode requires a non-empty proxy URL".to_string())?;
+            let mut proxy = reqwest::Proxy::all(raw_url)
+                .map_err(|err| format!("Failed to configure custom updater proxy: {err}"))?;
+            if let Some(bypass) = proxy_cfg
+                .no_proxy
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
+                proxy = proxy.no_proxy(reqwest::NoProxy::from_string(bypass));
+            }
+            Ok(Some(proxy))
+        }
+    }
+}

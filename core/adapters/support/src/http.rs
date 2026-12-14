@@ -87,10 +87,9 @@ impl OutboundProxyConfig {
                     .iter()
                     .map(|&key| (key, Some(url.to_string())))
                     .collect();
-                if let Some(no_proxy) = trimmed_non_empty(self.no_proxy.as_deref()) {
-                    overrides.push(("NO_PROXY", Some(no_proxy.to_string())));
-                    overrides.push(("no_proxy", Some(no_proxy.to_string())));
-                }
+                let no_proxy = trimmed_non_empty(self.no_proxy.as_deref()).map(str::to_string);
+                overrides.push(("NO_PROXY", no_proxy.clone()));
+                overrides.push(("no_proxy", no_proxy));
                 overrides
             }
         }

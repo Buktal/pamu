@@ -2,13 +2,13 @@
 //! after the last turn finishes so queued follow-ups or approvals do not lose system responsiveness.
 
 use std::{
-    sync::mpsc::{self, SyncSender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use pamu_agent_runtime::{AgentRuntime, diagnostics, diagnostics::stage};
 use tauri::{AppHandle, Manager};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::APP_IDENTIFIER;
 
@@ -51,47 +51,83 @@ impl KeepAwakeTracker {
 
 /// Control messages sent to the dedicated OS thread owning `keepawake::KeepAwake`.
 enum WorkerCommand {
-    Acquire,
+    Acquire(oneshot::Sender<bool>),
     Release,
     Shutdown,
+}
+
+type SleepAcquireFn = Box<dyn FnMut() -> Result<Box<dyn Send>, ()> + Send>;
+
+/// Builds the default platform `keepawake` assertion backend.
+fn default_acquire_fn() -> SleepAcquireFn {
+    Box::new(|| {
+        keepawake::Builder::default()
+            .idle(true)
+            .reason("Pamu agent turn in progress")
+            .app_name("Pamu")
+            .app_reverse_domain(APP_IDENTIFIER)
+            .create()
+            .map(|handle| Box::new(handle) as Box<dyn Send>)
+            .map_err(|_| ())
+    })
 }
 
 /// Cross-platform sleep-prevention controller pinned to a single dedicated OS thread.
 /// Pinning acquire and drop to one OS thread ensures Windows thread-local `SetThreadExecutionState`
 /// never expires prematurely on worker pool churn or leaks across threads.
 #[derive(Default)]
-struct OsSleepGuard {
+pub(super) struct OsSleepGuard {
     active: bool,
-    tx: Option<SyncSender<WorkerCommand>>,
+    tx: Option<mpsc::Sender<WorkerCommand>>,
     worker: Option<JoinHandle<()>>,
+    acquire_fn: Option<SleepAcquireFn>,
 }
 
 impl OsSleepGuard {
+    /// Creates an `OsSleepGuard` backed by a custom acquire closure for deterministic tests.
+    #[cfg(test)]
+    pub(super) fn with_acquire_fn(acquire: SleepAcquireFn) -> Self {
+        Self {
+            acquire_fn: Some(acquire),
+            ..Self::default()
+        }
+    }
+
+    /// Reports whether this guard currently considers an OS sleep assertion held.
+    #[cfg(test)]
+    pub(super) fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Drops a dead/closed worker handle so subsequent ticks can respawn cleanly.
+    fn reset_closed_worker(&mut self) {
+        self.tx = None;
+        self.active = false;
+        if let Some(join) = self.worker.take() {
+            drop(join);
+        }
+    }
+
     /// Spawns the dedicated keep-awake OS thread on first demand.
-    fn ensure_worker(&mut self) -> Option<&SyncSender<WorkerCommand>> {
+    fn ensure_worker(&mut self) -> Option<&mpsc::Sender<WorkerCommand>> {
         if self.tx.is_none() {
-            let (tx, rx) = mpsc::sync_channel::<WorkerCommand>(4);
+            let (tx, mut rx) = mpsc::channel::<WorkerCommand>(4);
+            let mut acquire = self.acquire_fn.take().unwrap_or_else(default_acquire_fn);
             let handle = thread::Builder::new()
                 .name("pamu-keep-awake".into())
                 .spawn(move || {
-                    let mut held: Option<keepawake::KeepAwake> = None;
+                    let mut held: Option<Box<dyn Send>> = None;
                     let mut logged_failure = false;
-                    while let Ok(cmd) = rx.recv() {
+                    while let Some(cmd) = rx.blocking_recv() {
                         match cmd {
-                            WorkerCommand::Acquire => {
+                            WorkerCommand::Acquire(reply) => {
                                 if held.is_none() {
-                                    match keepawake::Builder::default()
-                                        .idle(true)
-                                        .reason("Pamu agent turn in progress")
-                                        .app_name("Pamu")
-                                        .app_reverse_domain(APP_IDENTIFIER)
-                                        .create()
-                                    {
+                                    match acquire() {
                                         Ok(handle) => {
                                             held = Some(handle);
                                             logged_failure = false;
                                         }
-                                        Err(_) => {
+                                        Err(()) => {
                                             if !logged_failure {
                                                 diagnostics::failure(
                                                     stage::HOST,
@@ -102,6 +138,7 @@ impl OsSleepGuard {
                                         }
                                     }
                                 }
+                                let _ = reply.send(held.is_some());
                             }
                             WorkerCommand::Release => {
                                 held.take();
@@ -128,29 +165,40 @@ impl OsSleepGuard {
         self.tx.as_ref()
     }
 
-    /// Acquires or releases the OS idle-sleep assertion matching `next`.
-    async fn set_active(&mut self, next: bool) {
+    /// Acquires or releases the OS idle-sleep assertion matching `next` without blocking Tokio workers.
+    pub(super) async fn set_active(&mut self, next: bool) {
         if next == self.active {
             return;
         }
         if next {
-            if let Some(tx) = self.ensure_worker()
-                && tx.send(WorkerCommand::Acquire).is_ok()
-            {
-                self.active = true;
+            let Some(tx) = self.ensure_worker().cloned() else {
+                return;
+            };
+            let (reply_tx, reply_rx) = oneshot::channel();
+            if tx.send(WorkerCommand::Acquire(reply_tx)).await.is_err() {
+                self.reset_closed_worker();
+                return;
+            }
+            match reply_rx.await {
+                Ok(true) => self.active = true,
+                Ok(false) => {}
+                Err(_) => self.reset_closed_worker(),
             }
         } else {
-            if let Some(tx) = self.tx.as_ref() {
-                let _ = tx.send(WorkerCommand::Release);
+            if let Some(tx) = self.tx.clone()
+                && tx.send(WorkerCommand::Release).await.is_err()
+            {
+                self.reset_closed_worker();
+                return;
             }
             self.active = false;
         }
     }
 
     /// Releases any active assertion and joins the dedicated OS thread off the async runtime.
-    async fn shutdown(mut self) {
+    pub(super) async fn shutdown(mut self) {
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(WorkerCommand::Shutdown);
+            let _ = tx.send(WorkerCommand::Shutdown).await;
         }
         self.active = false;
         if let Some(join) = self.worker.take() {

@@ -173,6 +173,30 @@ pub fn build_builtin_guidance(
     }
 }
 
+/// Strips any pinned `@version` or `@tag` suffix from an npm package spec, preserving `@scope/`.
+fn strip_npm_package_version(spec: &str) -> &str {
+    let trimmed = spec.trim();
+    let after_scope = trimmed.strip_prefix('@').map_or(trimmed, |rest| {
+        rest.split_once('/').map_or(rest, |(_, pkg)| pkg)
+    });
+    if let Some((pkg_part, _)) = after_scope.split_once('@')
+        && !pkg_part.is_empty()
+    {
+        let cut = trimmed.len() - after_scope.len() + pkg_part.len();
+        return &trimmed[..cut];
+    }
+    trimmed
+}
+
+/// Strips any PEP 508 version specifier or direct `@` reference suffix from a uv package spec.
+fn strip_uv_package_version(spec: &str) -> &str {
+    let trimmed = spec.trim();
+    trimmed
+        .find(['=', '>', '<', '~', '!', '@', ';'])
+        .filter(|&idx| idx > 0)
+        .map_or(trimmed, |idx| trimmed[..idx].trim_end())
+}
+
 /// Builds read-only official-channel command guidance for one validated official ACP Registry entry.
 pub fn build_registry_guidance(
     entry: &AcpRegistryEntry,
@@ -182,18 +206,19 @@ pub fn build_registry_guidance(
     match entry.preferred_distribution {
         Some(AcpDistributionKind::Npx) => {
             if let Some(npx) = &entry.distribution.npx {
-                let pkg = &npx.package;
+                let pkg = npx.package.trim();
+                let base_pkg = strip_npm_package_version(pkg);
                 let (command, note) = match action {
                     CliGuidanceAction::Install => (
                         format!("npm install -g {pkg}"),
                         "通过 npm 全局安装官方 ACP Registry 发布的 Node.js 套件，安装后可一键加入 Pamu。",
                     ),
                     CliGuidanceAction::Upgrade => (
-                        format!("npm install -g {pkg}@latest"),
+                        format!("npm install -g {base_pkg}@latest"),
                         "通过 npm 将该 ACP Agent 升级至最新版本。",
                     ),
                     CliGuidanceAction::Uninstall => (
-                        format!("npm uninstall -g {pkg}"),
+                        format!("npm uninstall -g {base_pkg}"),
                         "在用户终端卸载全局 npm 套件；仅移除 Pamu 实例配置不会卸载本机 CLI。",
                     ),
                 };
@@ -210,18 +235,19 @@ pub fn build_registry_guidance(
         }
         Some(AcpDistributionKind::Uvx) => {
             if let Some(uvx) = &entry.distribution.uvx {
-                let pkg = &uvx.package;
+                let pkg = uvx.package.trim();
+                let base_pkg = strip_uv_package_version(pkg);
                 let (command, note) = match action {
                     CliGuidanceAction::Install => (
                         format!("uv tool install {pkg}"),
                         "通过 uv tool 安装官方 ACP Registry 发布的 Python 工具，安装后系统终端与 Pamu 共享。",
                     ),
                     CliGuidanceAction::Upgrade => (
-                        format!("uv tool upgrade {pkg}"),
+                        format!("uv tool upgrade {base_pkg}"),
                         "通过 uv tool 将该 ACP Agent 升级至最新版本。",
                     ),
                     CliGuidanceAction::Uninstall => (
-                        format!("uv tool uninstall {pkg}"),
+                        format!("uv tool uninstall {base_pkg}"),
                         "在用户终端通过 uv tool 卸载本机 CLI；仅移除 Pamu 实例配置不会卸载本机 CLI。",
                     ),
                 };

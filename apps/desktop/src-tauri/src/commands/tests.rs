@@ -384,6 +384,59 @@ mod shell_tests {
             build_external_editor_args("notepad", path, Some(5)),
             vec!["/repo/src/main.rs"]
         );
+        assert_eq!(
+            build_external_editor_args(r"C:\Apps\Code - Insiders.exe", path, Some(88)),
+            vec!["--goto", "/repo/src/main.rs:88"]
+        );
+        assert_eq!(
+            build_external_editor_args(r"C:\Apps\VSCodium.exe", path, Some(15)),
+            vec!["--goto", "/repo/src/main.rs:15"]
+        );
+        assert_eq!(
+            build_external_editor_args(r"C:\JetBrains\idea64.exe", path, Some(19)),
+            vec!["--line", "19", "/repo/src/main.rs"]
+        );
+        assert_eq!(
+            build_external_editor_args(r"C:\JetBrains\rustrover64.exe", path, Some(21)),
+            vec!["--line", "21", "/repo/src/main.rs"]
+        );
+        assert_eq!(
+            build_external_editor_args("/Applications/Visual Studio Code.app", path, Some(33)),
+            vec!["--goto", "/repo/src/main.rs:33"]
+        );
+        assert_eq!(
+            build_external_editor_args("/Applications/Sublime Text.app", path, Some(44)),
+            vec!["/repo/src/main.rs:44"]
+        );
+        assert_eq!(
+            build_external_editor_args("/Applications/IntelliJ IDEA.app", path, Some(55)),
+            vec!["--line", "55", "/repo/src/main.rs"]
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let vscode_app = dir.path().join("Visual Studio Code.app");
+        let bundled_code = vscode_app
+            .join("Contents")
+            .join("Resources")
+            .join("app")
+            .join("bin")
+            .join("code");
+        std::fs::create_dir_all(bundled_code.parent().unwrap()).unwrap();
+        std::fs::write(&bundled_code, "#!/bin/sh\n").unwrap();
+        assert!(is_macos_app_bundle(&vscode_app));
+        assert_eq!(
+            resolve_macos_app_bundle_cli(&vscode_app).as_deref(),
+            Some(bundled_code.as_path())
+        );
+
+        let zed_app = dir.path().join("Zed.app");
+        let bundled_zed = zed_app.join("Contents").join("MacOS").join("zed");
+        std::fs::create_dir_all(bundled_zed.parent().unwrap()).unwrap();
+        std::fs::write(&bundled_zed, "#!/bin/sh\n").unwrap();
+        assert_eq!(
+            resolve_macos_app_bundle_cli(&zed_app).as_deref(),
+            Some(bundled_zed.as_path())
+        );
     }
 
     /// Verifies external editor resolution fails honestly on missing custom overrides and accepts Windows `.cmd` shims.

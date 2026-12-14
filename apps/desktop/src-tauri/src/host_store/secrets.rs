@@ -6,7 +6,7 @@
 //! existing vault file.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap},
     fmt,
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
@@ -246,6 +246,32 @@ impl InstanceSecretStore {
         Ok(vault.secrets.get(secret_ref).cloned())
     }
 
+    /// Decrypts and returns all found secrets for `refs` using a single keyring read and vault decrypt.
+    pub fn get_many(
+        &self,
+        refs: &[String],
+    ) -> Result<HashMap<String, Zeroizing<String>>, SecretStoreError> {
+        for secret_ref in refs {
+            if !is_valid_secret_ref(secret_ref) {
+                return Err(SecretStoreError::InvalidRef);
+            }
+        }
+        if refs.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        let Some(vault) = self.read_existing_vault()? else {
+            return Ok(HashMap::new());
+        };
+        let mut out = HashMap::with_capacity(refs.len());
+        for secret_ref in refs {
+            if let Some(val) = vault.secrets.get(secret_ref) {
+                out.insert(secret_ref.clone(), Zeroizing::new(val.clone()));
+            }
+        }
+        Ok(out)
+    }
+
     /// Deletes every secret referenced by `refs`, continuing on absent entries.
     pub fn delete_many(&self, refs: &[String]) -> Result<(), SecretStoreError> {
         for secret_ref in refs {
@@ -277,11 +303,13 @@ impl InstanceSecretStore {
         let Ok(Some(mut vault)) = self.read_existing_vault() else {
             return Vec::new();
         };
-        let mut seen = HashSet::new();
+        let mut seen: Vec<Zeroizing<String>> = Vec::new();
         let mut values = Vec::new();
         for value in std::mem::take(&mut vault.secrets).into_values() {
-            if !value.is_empty() && seen.insert(value.clone()) {
-                values.push(value);
+            let z = Zeroizing::new(value);
+            if !z.is_empty() && !seen.contains(&z) {
+                values.push(z.to_string());
+                seen.push(z);
             }
         }
         values
