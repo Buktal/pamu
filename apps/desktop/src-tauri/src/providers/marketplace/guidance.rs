@@ -125,6 +125,30 @@ pub fn build_builtin_guidance(
             None,
             "请参照 Google Antigravity 官方文档执行本机卸载；从 Pamu 移除实例不会卸载本机 CLI。",
         ),
+        (BuiltinDriver::OpenCode | BuiltinDriver::Pi, _, _) => {
+            return build_opencode_pi_guidance(driver, action, platform, docs_url);
+        }
+    };
+
+    CliCommandGuidance {
+        target_id: driver.as_str().to_string(),
+        display_name: driver.display_name().to_string(),
+        action,
+        channel_label: channel_label.to_string(),
+        command,
+        docs_url: Some(docs_url.to_string()),
+        note: note.to_string(),
+    }
+}
+
+/// Builds read-only official-channel command guidance for OpenCode 2.x and Pi drivers.
+fn build_opencode_pi_guidance(
+    driver: BuiltinDriver,
+    action: CliGuidanceAction,
+    platform: TargetPlatform,
+    docs_url: &str,
+) -> CliCommandGuidance {
+    let (channel_label, command, note) = match (driver, action, platform) {
         (BuiltinDriver::OpenCode, CliGuidanceAction::Install, TargetPlatform::Windows) => (
             "Official PowerShell Installer",
             Some("irm https://opencode.ai/install.ps1 | iex".into()),
@@ -160,6 +184,7 @@ pub fn build_builtin_guidance(
             Some("npm uninstall -g @earendil-works/pi-coding-agent".into()),
             "在用户终端运行以卸载全局 npm 版 Pi CLI，此操作不会影响 Pamu 已保存的历史线程。",
         ),
+        _ => unreachable!("only OpenCode and Pi route into build_opencode_pi_guidance"),
     };
 
     CliCommandGuidance {

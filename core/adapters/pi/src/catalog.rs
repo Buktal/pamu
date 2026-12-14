@@ -155,6 +155,105 @@ pub(crate) async fn rpc_request(
         .await
 }
 
+/// Parses one Pi model JSON entry into `(ModelInfo, ReportedModel)` when valid and unique.
+fn parse_model_entry(
+    entry: &Value,
+    active_provider: Option<&str>,
+    active_id: Option<&str>,
+    active_thinking: Option<&str>,
+    seen: &mut HashSet<String>,
+) -> Option<(ModelInfo, ReportedModel)> {
+    let provider = entry
+        .get("provider")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let model_id = entry
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let full_id = format!("{provider}/{model_id}");
+    if !seen.insert(full_id.to_ascii_lowercase()) {
+        return None;
+    }
+    let reported = ReportedModel {
+        provider: provider.to_string(),
+        model_id: model_id.to_string(),
+    };
+    let display_name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| full_id.clone());
+    let description = entry
+        .get("description")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let supports_vision = entry
+        .get("input")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items.iter().any(|item| {
+                item.as_str()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("image"))
+            })
+        })
+        .or_else(|| entry.get("supportsVision").and_then(Value::as_bool))
+        .unwrap_or(false);
+    let effort_levels = supported_thinking_levels(entry);
+    let default_effort = if active_provider == Some(provider) && active_id == Some(model_id) {
+        active_thinking.and_then(|level| clamp_thinking_level(level, &effort_levels))
+    } else {
+        None
+    };
+    let context_window = entry
+        .get("contextWindow")
+        .or_else(|| entry.get("context_window"))
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0);
+    let info = ModelInfo {
+        id: full_id,
+        display_name,
+        description,
+        supports_vision,
+        effort_levels,
+        default_effort,
+        context_window,
+    };
+    Some((info, reported))
+}
+
+/// Appends deduplicated custom model identifiers configured on the Pi instance.
+fn append_custom_models(
+    custom_models: &[String],
+    seen: &mut HashSet<String>,
+    models: &mut Vec<ModelInfo>,
+) {
+    for raw_custom in custom_models {
+        let trimmed = raw_custom.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("default")
+            || !seen.insert(trimmed.to_ascii_lowercase())
+        {
+            continue;
+        }
+        models.push(ModelInfo {
+            id: trimmed.to_string(),
+            display_name: trimmed.to_string(),
+            description: None,
+            supports_vision: false,
+            effort_levels: Vec::new(),
+            default_effort: None,
+            context_window: None,
+        });
+    }
+}
+
 /// Parses `get_available_models` and optional `get_state` payloads into Pamu `ModelInfo` items
 /// plus raw `(provider, model_id)` pairs, appending deduplicated instance `custom_models`.
 pub(crate) fn parse_available_models(
@@ -179,98 +278,19 @@ pub(crate) fn parse_available_models(
 
     if let Some(entries) = data.get("models").and_then(Value::as_array) {
         for entry in entries {
-            let Some(provider) = entry
-                .get("provider")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            let Some(model_id) = entry
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            let full_id = format!("{provider}/{model_id}");
-            if !seen.insert(full_id.to_ascii_lowercase()) {
-                continue;
+            if let Some((info, raw)) = parse_model_entry(
+                entry,
+                active_provider,
+                active_id,
+                active_thinking,
+                &mut seen,
+            ) {
+                models.push(info);
+                reported.push(raw);
             }
-            reported.push(ReportedModel {
-                provider: provider.to_string(),
-                model_id: model_id.to_string(),
-            });
-
-            let display_name = entry
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| full_id.clone());
-            let description = entry
-                .get("description")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let supports_vision = entry
-                .get("input")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items.iter().any(|item| {
-                        item.as_str()
-                            .is_some_and(|v| v.eq_ignore_ascii_case("image"))
-                    })
-                })
-                .or_else(|| entry.get("supportsVision").and_then(Value::as_bool))
-                .unwrap_or(false);
-            let effort_levels = supported_thinking_levels(entry);
-            let default_effort = if active_provider == Some(provider) && active_id == Some(model_id)
-            {
-                active_thinking.and_then(|level| clamp_thinking_level(level, &effort_levels))
-            } else {
-                None
-            };
-
-            let context_window = entry
-                .get("contextWindow")
-                .or_else(|| entry.get("context_window"))
-                .and_then(Value::as_u64)
-                .filter(|value| *value > 0);
-            models.push(ModelInfo {
-                id: full_id,
-                display_name,
-                description,
-                supports_vision,
-                effort_levels,
-                default_effort,
-                context_window,
-            });
         }
     }
-
-    for raw_custom in custom_models {
-        let trimmed = raw_custom.trim();
-        if trimmed.is_empty()
-            || trimmed.eq_ignore_ascii_case("default")
-            || !seen.insert(trimmed.to_ascii_lowercase())
-        {
-            continue;
-        }
-        models.push(ModelInfo {
-            id: trimmed.to_string(),
-            display_name: trimmed.to_string(),
-            description: None,
-            supports_vision: false,
-            effort_levels: Vec::new(),
-            default_effort: None,
-            context_window: None,
-        });
-    }
+    append_custom_models(custom_models, &mut seen, &mut models);
 
     (models, reported)
 }

@@ -174,6 +174,91 @@ pub async fn send_complete(
         .unwrap()
 }
 
+/// Exercises the approval and color-choice interaction flow on an open thread.
+async fn verify_round_trip_interactions(
+    runtime: &AgentRuntime,
+    subscription: &mut ThreadSubscription,
+    thread: Uuid,
+    limit: Duration,
+) {
+    runtime
+        .send(thread, Uuid::new_v4(), "approve".into())
+        .await
+        .unwrap();
+    let ThreadChange::InteractionOpened { request } = next_change(subscription, limit, |event| {
+        matches!(event, ThreadChange::InteractionOpened { .. })
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    let Interaction::Approval { options, .. } = request.interaction else {
+        panic!("Expected the fixture to ask for approval");
+    };
+    runtime
+        .respond(
+            thread,
+            request.id,
+            InteractionReply::Choose {
+                option_id: options[0].id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let ThreadChange::InteractionOpened { request } = next_change(subscription, limit, |event| {
+        matches!(event, ThreadChange::InteractionOpened { .. })
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    // The second interaction is a question in native protocols; ACP carries options on a permission request.
+    let reply = match request.interaction {
+        Interaction::Approval { options, .. } => {
+            let chosen = options
+                .iter()
+                .find(|option| option.label == "Blue")
+                .unwrap();
+            InteractionReply::Choose {
+                option_id: chosen.id.clone(),
+            }
+        }
+        Interaction::Question { questions } => {
+            let question = &questions[0];
+            let chosen = question
+                .options
+                .iter()
+                .find(|option| option.label == "Blue")
+                .unwrap();
+            InteractionReply::Answer {
+                answers: BTreeMap::from([(
+                    question.id.clone(),
+                    QuestionAnswer::Choices {
+                        option_ids: vec![chosen.id.clone()],
+                    },
+                )]),
+            }
+        }
+    };
+    runtime.respond(thread, request.id, reply).await.unwrap();
+    next_change(subscription, limit, |event| {
+        matches!(
+            event,
+            ThreadChange::TurnState {
+                status: TurnStatus::Completed,
+                ..
+            }
+        )
+    })
+    .await;
+    assert_eq!(
+        runtime.snapshot(thread).await.unwrap().turns[0]
+            .response
+            .to_lowercase(),
+        "blue"
+    );
+}
+
 // Full round trip: probe availability, approval and question interactions in two stages, interrupt, and native session resume after restart.
 pub async fn protocol_round_trip(adapter: Arc<dyn ProviderAdapter>, executable: &Path) {
     let folder = tempfile::tempdir().unwrap();
@@ -205,84 +290,7 @@ pub async fn protocol_round_trip(adapter: Arc<dyn ProviderAdapter>, executable: 
         .id;
     let limit = Duration::from_secs(25);
     let mut subscription = runtime.subscribe(thread).await.unwrap();
-    runtime
-        .send(thread, Uuid::new_v4(), "approve".into())
-        .await
-        .unwrap();
-    let ThreadChange::InteractionOpened { request } =
-        next_change(&mut subscription, limit, |event| {
-            matches!(event, ThreadChange::InteractionOpened { .. })
-        })
-        .await
-    else {
-        unreachable!()
-    };
-    let Interaction::Approval { options, .. } = request.interaction else {
-        panic!("Expected the fixture to ask for approval");
-    };
-    runtime
-        .respond(
-            thread,
-            request.id,
-            InteractionReply::Choose {
-                option_id: options[0].id.clone(),
-            },
-        )
-        .await
-        .unwrap();
-    let ThreadChange::InteractionOpened { request } =
-        next_change(&mut subscription, limit, |event| {
-            matches!(event, ThreadChange::InteractionOpened { .. })
-        })
-        .await
-    else {
-        unreachable!()
-    };
-    // The second interaction is a question in native protocols; ACP carries the options on a permission request, so answer by picking options per interaction type.
-    let reply = match request.interaction {
-        Interaction::Approval { options, .. } => {
-            let chosen = options
-                .iter()
-                .find(|option| option.label == "Blue")
-                .unwrap();
-            InteractionReply::Choose {
-                option_id: chosen.id.clone(),
-            }
-        }
-        Interaction::Question { questions } => {
-            let question = &questions[0];
-            let chosen = question
-                .options
-                .iter()
-                .find(|option| option.label == "Blue")
-                .unwrap();
-            InteractionReply::Answer {
-                answers: BTreeMap::from([(
-                    question.id.clone(),
-                    QuestionAnswer::Choices {
-                        option_ids: vec![chosen.id.clone()],
-                    },
-                )]),
-            }
-        }
-    };
-    runtime.respond(thread, request.id, reply).await.unwrap();
-    next_change(&mut subscription, limit, |event| {
-        matches!(
-            event,
-            ThreadChange::TurnState {
-                status: TurnStatus::Completed,
-                ..
-            }
-        )
-    })
-    .await;
-    assert_eq!(
-        runtime.snapshot(thread).await.unwrap().turns[0]
-            .response
-            .to_lowercase(),
-        "blue"
-    );
+    verify_round_trip_interactions(&runtime, &mut subscription, thread, limit).await;
 
     let interrupted = Uuid::new_v4();
     runtime

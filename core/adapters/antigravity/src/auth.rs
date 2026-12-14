@@ -414,6 +414,87 @@ impl AntigravityAuthController {
     }
 }
 
+/// Outcome of supervising one Antigravity login child process.
+enum LoginProcessOutcome {
+    Exited(std::io::Result<std::process::ExitStatus>),
+    Cancelled,
+    TimedOut,
+}
+
+/// Spawns a bounded line-forwarding reader task for a login subprocess stdio pipe.
+fn spawn_login_output_forwarder<R>(pipe: Option<R>, tx: &mpsc::Sender<String>)
+where
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
+    let Some(stream) = pipe else {
+        return;
+    };
+    let sender = tx.clone();
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stream).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if sender.send(line).await.is_err() {
+                break;
+            }
+        }
+    });
+}
+
+/// Emits the final `AntigravityAuthEvent` and cleans up the child tree if cancelled or timed out.
+async fn finalize_login_outcome(
+    instance_id: String,
+    settings: &ProviderSettings,
+    profile_dir: &std::path::Path,
+    child: &mut ManagedChild,
+    outcome: LoginProcessOutcome,
+    last_error_line: Option<String>,
+    events: &mpsc::Sender<AntigravityAuthEvent>,
+) {
+    match outcome {
+        LoginProcessOutcome::Cancelled => {
+            let _ = timeout(Duration::from_secs(3), child.kill_tree()).await;
+            let _ = events
+                .send(AntigravityAuthEvent::Cancelled { instance_id })
+                .await;
+        }
+        LoginProcessOutcome::TimedOut => {
+            let _ = timeout(Duration::from_secs(3), child.kill_tree()).await;
+            let _ = events
+                .send(AntigravityAuthEvent::Failed {
+                    instance_id,
+                    reason: "Antigravity 登录超时，请重试".into(),
+                })
+                .await;
+        }
+        LoginProcessOutcome::Exited(Ok(status)) if status.success() => {
+            invalidate_model_catalog_cache(profile_dir);
+            let auth = inspect_auth_status(settings, profile_dir);
+            let _ = events
+                .send(AntigravityAuthEvent::Completed { instance_id, auth })
+                .await;
+        }
+        LoginProcessOutcome::Exited(Ok(status)) => {
+            let detail = last_error_line
+                .map(|msg| format!("Antigravity 登录失败（{status}）：{msg}"))
+                .unwrap_or_else(|| format!("Antigravity 登录失败（{status}）"));
+            let _ = events
+                .send(AntigravityAuthEvent::Failed {
+                    instance_id,
+                    reason: detail,
+                })
+                .await;
+        }
+        LoginProcessOutcome::Exited(Err(err)) => {
+            let _ = events
+                .send(AntigravityAuthEvent::Failed {
+                    instance_id,
+                    reason: format!("无法等待 Antigravity 登录进程：{err}"),
+                })
+                .await;
+        }
+    }
+}
+
 /// Supervises one `agy acp --login` subprocess, parsing validated Google OAuth URLs, emitting
 /// startup/connectivity hints, enforcing timeout/cancel tree termination, and checking final auth status.
 pub(crate) async fn run_login_task(
@@ -432,28 +513,8 @@ pub(crate) async fn run_login_task(
         .await;
 
     let (line_tx, mut line_rx) = mpsc::channel::<String>(64);
-    if let Some(stdout) = child.take_stdout() {
-        let tx = line_tx.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if tx.send(line).await.is_err() {
-                    break;
-                }
-            }
-        });
-    }
-    if let Some(stderr) = child.take_stderr() {
-        let tx = line_tx.clone();
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if tx.send(line).await.is_err() {
-                    break;
-                }
-            }
-        });
-    }
+    spawn_login_output_forwarder(child.take_stdout(), &line_tx);
+    spawn_login_output_forwarder(child.take_stderr(), &line_tx);
     drop(line_tx);
 
     let now = Instant::now();
@@ -465,17 +526,10 @@ pub(crate) async fn run_login_task(
     let mut lines_open = true;
 
     let mut wait_fut = Box::pin(child.wait());
-
-    enum Outcome {
-        Exited(std::io::Result<std::process::ExitStatus>),
-        Cancelled,
-        TimedOut,
-    }
-
     let outcome = loop {
         tokio::select! {
-            _ = &mut cancel_rx => break Outcome::Cancelled,
-            _ = sleep_until(overall_deadline) => break Outcome::TimedOut,
+            _ = &mut cancel_rx => break LoginProcessOutcome::Cancelled,
+            _ = sleep_until(overall_deadline) => break LoginProcessOutcome::TimedOut,
             _ = async {
                 match connectivity_deadline {
                     Some(dl) => sleep_until(dl).await,
@@ -507,72 +561,38 @@ pub(crate) async fn run_login_task(
             // Guard against busy-spinning once both stdout and stderr pipes close before process exit.
             maybe_line = line_rx.recv(), if lines_open => {
                 match maybe_line {
-                    Some(line) => {
-                        if !emitted_url && let Some(url) = extract_and_validate_oauth_url(&line) {
+                    Some(line) if !emitted_url => {
+                        if let Some(url) = extract_and_validate_oauth_url(&line) {
                             emitted_url = true;
                             startup_deadline = None;
                             let _ = events.send(AntigravityAuthEvent::AuthUrl {
                                 instance_id: instance_id.clone(),
                                 url,
                             }).await;
-                        } else {
-                            let trimmed = line.trim();
-                            if !trimmed.is_empty() {
-                                last_error_line = Some(trimmed.chars().take(200).collect());
-                            }
+                        } else if !line.trim().is_empty() {
+                            last_error_line = Some(line.trim().chars().take(200).collect());
                         }
                     }
-                    None => {
-                        lines_open = false;
+                    Some(line) if !line.trim().is_empty() => {
+                        last_error_line = Some(line.trim().chars().take(200).collect());
                     }
+                    Some(_) => {}
+                    None => lines_open = false,
                 }
             }
-            status = &mut wait_fut => break Outcome::Exited(status),
+            status = &mut wait_fut => break LoginProcessOutcome::Exited(status),
         }
     };
 
     drop(wait_fut);
-    match outcome {
-        Outcome::Cancelled => {
-            let _ = timeout(Duration::from_secs(3), child.kill_tree()).await;
-            let _ = events
-                .send(AntigravityAuthEvent::Cancelled { instance_id })
-                .await;
-        }
-        Outcome::TimedOut => {
-            let _ = timeout(Duration::from_secs(3), child.kill_tree()).await;
-            let _ = events
-                .send(AntigravityAuthEvent::Failed {
-                    instance_id,
-                    reason: "Antigravity 登录超时，请重试".into(),
-                })
-                .await;
-        }
-        Outcome::Exited(Ok(status)) if status.success() => {
-            invalidate_model_catalog_cache(&profile_dir);
-            let auth = inspect_auth_status(&settings, &profile_dir);
-            let _ = events
-                .send(AntigravityAuthEvent::Completed { instance_id, auth })
-                .await;
-        }
-        Outcome::Exited(Ok(status)) => {
-            let detail = last_error_line
-                .map(|msg| format!("Antigravity 登录失败（{status}）：{msg}"))
-                .unwrap_or_else(|| format!("Antigravity 登录失败（{status}）"));
-            let _ = events
-                .send(AntigravityAuthEvent::Failed {
-                    instance_id,
-                    reason: detail,
-                })
-                .await;
-        }
-        Outcome::Exited(Err(err)) => {
-            let _ = events
-                .send(AntigravityAuthEvent::Failed {
-                    instance_id,
-                    reason: format!("无法等待 Antigravity 登录进程：{err}"),
-                })
-                .await;
-        }
-    }
+    finalize_login_outcome(
+        instance_id,
+        &settings,
+        &profile_dir,
+        &mut child,
+        outcome,
+        last_error_line,
+        &events,
+    )
+    .await;
 }

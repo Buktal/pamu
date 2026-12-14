@@ -3,6 +3,7 @@
 //! Turn input dispatch and SSE event translation live in `session/dispatch.rs`.
 
 pub(crate) mod dispatch;
+mod handlers;
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 

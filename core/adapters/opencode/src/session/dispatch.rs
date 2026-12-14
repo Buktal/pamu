@@ -7,19 +7,14 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use pamu_adapter_support::{
-    attachments::prepare_prompt_attachments,
-    turn::{NativeOutcome, ToolCallCompletion, ToolCallStart},
-};
-use pamu_provider_api::{
-    CompactionTrigger, ContextUsage, InteractionRequest, ProviderEvent, TurnInput,
-};
+use pamu_adapter_support::{attachments::prepare_prompt_attachments, turn::NativeOutcome};
+use pamu_provider_api::{CompactionTrigger, ContextUsage, ProviderEvent, TurnInput};
 
 use super::Session;
 use crate::{
     OPENCODE_MAX_INLINE_IMAGE_BYTES, OPENCODE_MAX_INLINE_TOTAL_BYTES, catalog, events,
     http::{self, Endpoint},
-    interaction::{self, PendingRequest},
+    interaction,
     policy::{self, PermissionDecision},
 };
 
@@ -97,127 +92,17 @@ impl Session {
             .as_str()
             .or_else(|| data["form"]["sessionID"].as_str());
         if session != Some(self.id.as_str()) {
-            let Some(turn_id) = self.turn.as_ref().map(|t| t.driver.id()) else {
-                return Ok(());
-            };
-            let Some(child_id) = self.subagents.resolve_child_session(&self.id, kind, data) else {
-                return Ok(());
-            };
-            if kind == "permission.asked" {
-                return self
-                    .handle_permission_asked(&child_id, data, Some((turn_id, &child_id)))
-                    .await;
-            }
-            if kind == "form.created" {
-                if let Some((interaction, pending)) = interaction::decode_form(&child_id, data) {
-                    self.open_interaction(interaction, pending, Some((turn_id, &child_id)))
-                        .await?;
-                }
-                return Ok(());
-            }
-            if matches!(
-                kind,
-                "permission.replied" | "form.replied" | "form.cancelled"
-            ) {
-                return self.close_interaction_by_native_id(data).await;
-            }
-            let events = self
-                .subagents
-                .handle_child_event(turn_id, &child_id, kind, data);
-            for ev in events {
-                self.emit(ev).await?;
-            }
-            return Ok(());
+            return self.receive_child_session_event(kind, data).await;
         }
         if self.turn.is_none() {
             return Ok(());
         }
 
+        if self.receive_session_lifecycle_event(kind, data).await? {
+            return Ok(());
+        }
         match kind {
-            "session.execution.started" => self.started().await?,
-            "session.execution.succeeded" => {
-                self.maybe_emit_context_usage(data).await?;
-                if self
-                    .turn
-                    .as_ref()
-                    .is_some_and(|t| t.is_compaction && !t.compaction_settled)
-                {
-                    self.settle_compaction_completed(data).await?;
-                }
-                self.finish(NativeOutcome::Completed, None).await?;
-            }
-            "session.execution.interrupted" => {
-                self.finish(NativeOutcome::Interrupted, None).await?
-            }
-            "session.execution.failed" => {
-                let (summary, mut failure) = events::parse_execution_failure(data);
-                if let Some(turn) = self.turn.as_ref() {
-                    if failure.reset_at_ms.is_none() {
-                        failure.reset_at_ms = turn.last_retry_reset_at_ms;
-                    }
-                    if failure.retry_after_ms.is_none() {
-                        failure.retry_after_ms = turn.last_retry_after_ms;
-                    }
-                }
-                if self
-                    .turn
-                    .as_ref()
-                    .is_some_and(|t| t.is_compaction && !t.compaction_settled)
-                {
-                    self.settle_compaction_failed(summary.clone()).await?;
-                }
-                self.finish(NativeOutcome::Failed(summary), Some(failure))
-                    .await?;
-            }
-            "session.step.started" => {
-                if let Some(model_id) = events::extract_step_model_id(data)
-                    && let Some(turn) = self.turn.as_mut()
-                {
-                    turn.usage_accum.model_id = Some(model_id);
-                }
-            }
-            "session.step.ended" => {
-                if let Some(step_usage) = events::parse_step_usage(data)
-                    && let Some(turn) = self.turn.as_mut()
-                {
-                    turn.add_step_usage(step_usage);
-                }
-                self.maybe_emit_context_usage(data).await?;
-            }
-            "session.retry.scheduled" => {
-                let (reset_at_ms, retry_after_ms) = events::parse_retry_scheduled_timing(data);
-                if let Some(turn) = self.turn.as_mut() {
-                    if reset_at_ms.is_some() {
-                        turn.last_retry_reset_at_ms = reset_at_ms;
-                    }
-                    if retry_after_ms.is_some() {
-                        turn.last_retry_after_ms = retry_after_ms;
-                    }
-                }
-            }
-            "session.compaction.started" | "session.compacting" => {
-                self.started().await?;
-                let trigger = if self.turn.as_ref().is_some_and(|t| t.is_compaction) {
-                    CompactionTrigger::Manual
-                } else {
-                    CompactionTrigger::Auto
-                };
-                self.mark_compaction_started(trigger).await?;
-            }
-            "session.compaction.completed" | "session.compacted" => {
-                self.started().await?;
-                self.maybe_emit_context_usage(data).await?;
-                self.settle_compaction_completed(data).await?;
-            }
-            "session.compaction.failed" => {
-                self.started().await?;
-                let (summary, _) = events::parse_execution_failure(data);
-                self.settle_compaction_failed(summary).await?;
-            }
-            "session.usage" | "session.tokens.updated" | "session.message.usage" => {
-                self.maybe_emit_context_usage(data).await?;
-            }
-            "session.text.started" => self.started().await?,
+            "session.text.started" | "session.reasoning.started" => self.started().await?,
             "session.text.delta" | "session.text.ended" => {
                 let key = block_key(data);
                 let is_delta = kind == "session.text.delta";
@@ -226,7 +111,6 @@ impl Session {
                     self.push_text(&key, text, is_delta).await?;
                 }
             }
-            "session.reasoning.started" => self.started().await?,
             "session.reasoning.delta" => {
                 let item_id = block_key(data);
                 if let Some(delta) = data["delta"].as_str() {
@@ -260,6 +144,131 @@ impl Session {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Routes SSE events targeting a delegated child OpenCode session onto the active turn.
+    async fn receive_child_session_event(
+        &mut self,
+        kind: &str,
+        data: &Value,
+    ) -> Result<(), String> {
+        let Some(turn_id) = self.turn.as_ref().map(|t| t.driver.id()) else {
+            return Ok(());
+        };
+        let Some(child_id) = self.subagents.resolve_child_session(&self.id, kind, data) else {
+            return Ok(());
+        };
+        if kind == "permission.asked" {
+            return self
+                .handle_permission_asked(&child_id, data, Some((turn_id, &child_id)))
+                .await;
+        }
+        if kind == "form.created" {
+            if let Some((interaction, pending)) = interaction::decode_form(&child_id, data) {
+                self.open_interaction(interaction, pending, Some((turn_id, &child_id)))
+                    .await?;
+            }
+            return Ok(());
+        }
+        if matches!(
+            kind,
+            "permission.replied" | "form.replied" | "form.cancelled"
+        ) {
+            return self.close_interaction_by_native_id(data).await;
+        }
+        let events = self
+            .subagents
+            .handle_child_event(turn_id, &child_id, kind, data);
+        for ev in events {
+            self.emit(ev).await?;
+        }
+        Ok(())
+    }
+
+    /// Returns whether the active turn is an explicit compaction whose completion has not settled.
+    fn has_unsettled_compaction(&self) -> bool {
+        self.turn
+            .as_ref()
+            .is_some_and(|t| t.is_compaction && !t.compaction_settled)
+    }
+
+    /// Handles execution, step, retry, compaction, and token usage events; returns true if matched.
+    async fn receive_session_lifecycle_event(
+        &mut self,
+        kind: &str,
+        data: &Value,
+    ) -> Result<bool, String> {
+        match kind {
+            "session.execution.started" => self.started().await?,
+            "session.execution.succeeded" => {
+                self.maybe_emit_context_usage(data).await?;
+                if self.has_unsettled_compaction() {
+                    self.settle_compaction_completed(data).await?;
+                }
+                self.finish(NativeOutcome::Completed, None).await?;
+            }
+            "session.execution.interrupted" => {
+                self.finish(NativeOutcome::Interrupted, None).await?;
+            }
+            "session.execution.failed" => {
+                let (summary, mut failure) = events::parse_execution_failure(data);
+                if let Some(turn) = self.turn.as_ref() {
+                    failure.reset_at_ms = failure.reset_at_ms.or(turn.last_retry_reset_at_ms);
+                    failure.retry_after_ms = failure.retry_after_ms.or(turn.last_retry_after_ms);
+                }
+                if self.has_unsettled_compaction() {
+                    self.settle_compaction_failed(summary.clone()).await?;
+                }
+                self.finish(NativeOutcome::Failed(summary), Some(failure))
+                    .await?;
+            }
+            "session.step.started" => {
+                if let Some(model_id) = events::extract_step_model_id(data)
+                    && let Some(turn) = self.turn.as_mut()
+                {
+                    turn.usage_accum.model_id = Some(model_id);
+                }
+            }
+            "session.step.ended" => {
+                if let Some(step_usage) = events::parse_step_usage(data)
+                    && let Some(turn) = self.turn.as_mut()
+                {
+                    turn.add_step_usage(step_usage);
+                }
+                self.maybe_emit_context_usage(data).await?;
+            }
+            "session.retry.scheduled" => {
+                let (reset_at_ms, retry_after_ms) = events::parse_retry_scheduled_timing(data);
+                if let Some(turn) = self.turn.as_mut() {
+                    turn.last_retry_reset_at_ms = reset_at_ms.or(turn.last_retry_reset_at_ms);
+                    turn.last_retry_after_ms = retry_after_ms.or(turn.last_retry_after_ms);
+                }
+            }
+            "session.compaction.started" | "session.compacting" => {
+                self.started().await?;
+                let trigger = if self.turn.as_ref().is_some_and(|t| t.is_compaction) {
+                    CompactionTrigger::Manual
+                } else {
+                    CompactionTrigger::Auto
+                };
+                self.mark_compaction_started(trigger).await?;
+            }
+            "session.compaction.completed" | "session.compacted" => {
+                self.started().await?;
+                self.maybe_emit_context_usage(data).await?;
+                self.settle_compaction_completed(data).await?;
+            }
+            "session.compaction.failed" => {
+                self.started().await?;
+                let (summary, _) = events::parse_execution_failure(data);
+                self.settle_compaction_failed(summary).await?;
+            }
+            "session.usage" | "session.tokens.updated" | "session.message.usage" => {
+                self.maybe_emit_context_usage(data).await?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     /// Routes OpenCode 2.x tool lifecycle SSE events (`session.tool.*`) onto the active turn.
@@ -406,249 +415,6 @@ impl Session {
         }
         self.emit(ProviderEvent::InteractionClosed { request_id })
             .await
-    }
-
-    /// Registers a pending interaction on the active turn and emits `InteractionOpened` once per native ID.
-    async fn open_interaction(
-        &mut self,
-        interaction: pamu_provider_api::Interaction,
-        pending: PendingRequest,
-        child_ctx: Option<(Uuid, &str)>,
-    ) -> Result<(), String> {
-        let Some(turn) = self.turn.as_ref() else {
-            return Ok(());
-        };
-        if turn.driver.is_stopping()
-            || turn
-                .driver
-                .find_request_where(|r| r.id == pending.id)
-                .is_some()
-        {
-            return Ok(());
-        }
-        let turn_id = turn.driver.id();
-        let request_id = Uuid::new_v4();
-        let (subagent_origin, waiting_event) = match child_ctx {
-            Some((tid, child_id)) => match self
-                .subagents
-                .begin_child_interaction(tid, child_id, request_id)
-            {
-                Some((origin, ev)) => (Some(origin), Some(ev)),
-                None => (None, None),
-            },
-            None => (None, None),
-        };
-        if let Some(ev) = waiting_event {
-            self.emit(ev).await?;
-        }
-        let request = InteractionRequest {
-            id: request_id,
-            turn_id,
-            interaction,
-            subagent_origin,
-        };
-        if let Some(turn) = self.turn.as_mut() {
-            turn.driver.open_request(request.id, pending);
-        }
-        self.emit(ProviderEvent::InteractionOpened { request })
-            .await
-    }
-
-    /// Emits `ToolCallStarted` on first sighting of a tool call ID and tracks its classification.
-    async fn on_tool_started(&mut self, desc: ToolCallStart) -> Result<(), String> {
-        self.started().await?;
-        let event = self
-            .turn
-            .as_mut()
-            .and_then(|turn| turn.driver.start_tool(desc));
-        if let Some(event) = event {
-            self.emit(event).await?;
-        }
-        Ok(())
-    }
-
-    /// Emits `ToolCallUpdated` with full input/title/command once arguments arrive (or starts if unseen).
-    async fn on_tool_called(&mut self, desc: ToolCallStart) -> Result<(), String> {
-        self.started().await?;
-        let event = self
-            .turn
-            .as_mut()
-            .and_then(|turn| turn.driver.start_or_update_tool(desc));
-        if let Some(event) = event {
-            self.emit(event).await?;
-        }
-        Ok(())
-    }
-
-    /// Emits `ToolCallOutputDelta` for incremental tool progress output.
-    async fn on_tool_progress(&mut self, call_id: &str, chunk: String) -> Result<(), String> {
-        self.started().await?;
-        let event = self
-            .turn
-            .as_mut()
-            .and_then(|turn| turn.driver.push_tool_output_delta(call_id, &chunk));
-        if let Some(event) = event {
-            self.emit(event).await?;
-        }
-        Ok(())
-    }
-
-    /// Emits `ToolCallCompleted` once per tool call ID.
-    async fn on_tool_completed(&mut self, done: ToolCallCompletion) -> Result<(), String> {
-        self.started().await?;
-        let event = self
-            .turn
-            .as_mut()
-            .and_then(|turn| turn.driver.complete_tool(done));
-        if let Some(event) = event {
-            self.emit(event).await?;
-        }
-        Ok(())
-    }
-
-    /// Emits `CompactionStarted` once for the active turn's compaction cycle.
-    pub(super) async fn mark_compaction_started(
-        &mut self,
-        trigger: CompactionTrigger,
-    ) -> Result<(), String> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Ok(());
-        };
-        if turn.compaction_started && !turn.compaction_settled {
-            return Ok(());
-        }
-        turn.compaction_started = true;
-        turn.compaction_settled = false;
-        let turn_id = turn.driver.id();
-        self.emit(ProviderEvent::CompactionStarted { turn_id, trigger })
-            .await
-    }
-
-    /// Emits `CompactionCompleted` once for the active compaction cycle, combining optional summary and usage.
-    async fn settle_compaction_completed(&mut self, data: &Value) -> Result<(), String> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Ok(());
-        };
-        if turn.compaction_settled {
-            return Ok(());
-        }
-        let turn_id = turn.driver.id();
-        let need_start = !turn.compaction_started;
-        let trigger = if turn.is_compaction {
-            CompactionTrigger::Manual
-        } else {
-            CompactionTrigger::Auto
-        };
-        turn.compaction_started = true;
-        turn.compaction_settled = true;
-        let explicit_summary = data["summary"]
-            .as_str()
-            .or_else(|| data["text"].as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let summary = explicit_summary.or_else(|| {
-            let trimmed = turn.compaction_summary.trim();
-            (!trimmed.is_empty()).then(|| trimmed.to_string())
-        });
-        let usage = parse_opencode_context_usage(data).or(turn.last_context_usage);
-        if need_start {
-            self.emit(ProviderEvent::CompactionStarted { turn_id, trigger })
-                .await?;
-        }
-        self.emit(ProviderEvent::CompactionCompleted {
-            turn_id,
-            summary,
-            usage,
-        })
-        .await
-    }
-
-    /// Emits `CompactionFailed` once for the active compaction cycle.
-    async fn settle_compaction_failed(&mut self, message: String) -> Result<(), String> {
-        let Some(turn) = self.turn.as_mut() else {
-            return Ok(());
-        };
-        if turn.compaction_settled {
-            return Ok(());
-        }
-        let turn_id = turn.driver.id();
-        turn.compaction_started = true;
-        turn.compaction_settled = true;
-        self.emit(ProviderEvent::CompactionFailed { turn_id, message })
-            .await
-    }
-
-    /// Parses positive context usage from an OpenCode SSE data object and emits `ContextUsageUpdated`.
-    async fn maybe_emit_context_usage(&mut self, data: &Value) -> Result<(), String> {
-        let Some(usage) = parse_opencode_context_usage(data) else {
-            return Ok(());
-        };
-        let turn_id = self.turn.as_mut().map(|t| {
-            t.last_context_usage = Some(usage);
-            t.driver.id()
-        });
-        self.emit(ProviderEvent::ContextUsageUpdated { turn_id, usage })
-            .await
-    }
-
-    /// Appends or reconciles an assistant text block and forwards `TextDelta`, or captures summary during compaction.
-    async fn push_text(&mut self, key: &str, text: &str, delta: bool) -> Result<(), String> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        self.started().await?;
-        if let Some(turn) = self.turn.as_mut()
-            && turn.is_compaction
-        {
-            if delta {
-                turn.compaction_summary.push_str(text);
-            } else if !text.trim().is_empty() {
-                turn.compaction_summary = text.to_string();
-            }
-            return Ok(());
-        }
-        let event = self
-            .turn
-            .as_mut()
-            .and_then(|turn| turn.driver.push_text(key, text, delta));
-        if let Some(event) = event {
-            self.emit(event).await?;
-        }
-        Ok(())
-    }
-
-    /// Appends or reconciles a reasoning block with a 32 KiB dedup tracking bound and forwards `ReasoningDelta`.
-    async fn push_reasoning(
-        &mut self,
-        item_id: &str,
-        text: &str,
-        delta: bool,
-    ) -> Result<(), String> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        self.started().await?;
-        let event = self
-            .turn
-            .as_mut()
-            .and_then(|turn| turn.driver.push_reasoning(item_id, text, delta));
-        if let Some(event) = event {
-            self.emit(event).await?;
-        }
-        Ok(())
-    }
-
-    /// Emits `ReasoningCompleted` once for a finished reasoning block.
-    async fn complete_reasoning(&mut self, item_id: &str) -> Result<(), String> {
-        let event = self
-            .turn
-            .as_mut()
-            .and_then(|turn| turn.driver.complete_reasoning(item_id));
-        if let Some(event) = event {
-            self.emit(event).await?;
-        }
-        Ok(())
     }
 
     /// Checks whether `name` is advertised by the server's `/api/command` catalog, caching per session.

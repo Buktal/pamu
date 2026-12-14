@@ -15,6 +15,8 @@ mod tests;
 pub(crate) const APP_IDENTIFIER: &str = "win.buktal.pamu";
 
 /// Builds the desktop host with native `tauri::generate_handler![]` and `MainWindow` command extractors.
+// Houses Tauri's single declarative `generate_handler![]` command registry, which cannot be split across calls.
+#[allow(clippy::too_many_lines)]
 pub fn run() {
     let app = tauri::Builder::default()
         .manage(lifecycle::startup::Startup::default())

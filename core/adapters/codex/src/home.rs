@@ -326,63 +326,16 @@ fn append_codex_mcp_server_args(
             args,
             cwd,
             env,
-        } => {
-            let quoted_cmd = format_toml_string(command);
-            launch.args.push("-c".into());
-            launch
-                .args
-                .push(format!("mcp_servers.{key}.command={quoted_cmd}"));
-            if !args.is_empty() {
-                let encoded = format_toml_string_array(args);
-                launch.args.push("-c".into());
-                launch
-                    .args
-                    .push(format!("mcp_servers.{key}.args={encoded}"));
-            }
-            if let Some(dir) = cwd.as_deref().filter(|s| !s.trim().is_empty()) {
-                let quoted_cwd = format_toml_string(dir);
-                launch.args.push("-c".into());
-                launch
-                    .args
-                    .push(format!("mcp_servers.{key}.cwd={quoted_cwd}"));
-            }
-            let mut forwarded_env_vars = Vec::new();
-            for (env_name, env_val) in env {
-                let is_secret = server
-                    .secret_values
-                    .iter()
-                    .any(|s| !s.is_empty() && env_val.contains(s.as_str()));
-                if is_secret {
-                    if is_protected_codex_runtime_env(env_name) {
-                        continue;
-                    }
-                    let norm_key = env_name.to_ascii_uppercase();
-                    if let Some(existing) = forwarded_env_bindings.get(&norm_key) {
-                        if existing != env_val {
-                            continue;
-                        }
-                    } else {
-                        forwarded_env_bindings.insert(norm_key, env_val.clone());
-                        launch.env.push((env_name.clone(), env_val.clone()));
-                    }
-                    forwarded_env_vars.push(env_name.clone());
-                } else {
-                    let ek = format_toml_key(env_name);
-                    let quoted_val = format_toml_string(env_val);
-                    launch.args.push("-c".into());
-                    launch
-                        .args
-                        .push(format!("mcp_servers.{key}.env.{ek}={quoted_val}"));
-                }
-            }
-            if !forwarded_env_vars.is_empty() {
-                let encoded = format_toml_string_array(&forwarded_env_vars);
-                launch.args.push("-c".into());
-                launch
-                    .args
-                    .push(format!("mcp_servers.{key}.env_vars={encoded}"));
-            }
-        }
+        } => append_codex_stdio_mcp_args(
+            &key,
+            command,
+            args,
+            cwd.as_deref(),
+            env,
+            &server.secret_values,
+            launch,
+            forwarded_env_bindings,
+        ),
         HydratedExternalMcpTransport::StreamableHttp {
             url,
             headers,
@@ -392,32 +345,110 @@ fn append_codex_mcp_server_args(
             url,
             headers,
             bearer_token,
-        } => {
-            let quoted_url = format_toml_string(url);
+        } => append_codex_remote_mcp_args(idx, &key, url, headers, bearer_token.as_deref(), launch),
+    }
+}
+
+/// Appends `-c` overrides and forwarded secret env vars for one stdio external MCP server.
+#[allow(clippy::too_many_arguments)]
+fn append_codex_stdio_mcp_args(
+    key: &str,
+    command: &str,
+    args: &[String],
+    cwd: Option<&str>,
+    env: &[(String, String)],
+    secret_values: &[String],
+    launch: &mut CodexTrustLaunch,
+    forwarded_env_bindings: &mut std::collections::HashMap<String, String>,
+) {
+    let quoted_cmd = format_toml_string(command);
+    launch.args.push("-c".into());
+    launch
+        .args
+        .push(format!("mcp_servers.{key}.command={quoted_cmd}"));
+    if !args.is_empty() {
+        let encoded = format_toml_string_array(args);
+        launch.args.push("-c".into());
+        launch
+            .args
+            .push(format!("mcp_servers.{key}.args={encoded}"));
+    }
+    if let Some(dir) = cwd.filter(|s| !s.trim().is_empty()) {
+        let quoted_cwd = format_toml_string(dir);
+        launch.args.push("-c".into());
+        launch
+            .args
+            .push(format!("mcp_servers.{key}.cwd={quoted_cwd}"));
+    }
+    let mut forwarded_env_vars = Vec::new();
+    for (env_name, env_val) in env {
+        let is_secret = secret_values
+            .iter()
+            .any(|s| !s.is_empty() && env_val.contains(s.as_str()));
+        if !is_secret {
+            let ek = format_toml_key(env_name);
+            let quoted_val = format_toml_string(env_val);
             launch.args.push("-c".into());
             launch
                 .args
-                .push(format!("mcp_servers.{key}.url={quoted_url}"));
-            if let Some(token) = bearer_token.as_deref().filter(|t| !t.is_empty()) {
-                let env_var = format!("PAMU_MCP_BEARER_{idx}");
-                launch.env.push((env_var.clone(), token.to_string()));
-                let quoted_var = format_toml_string(&env_var);
-                launch.args.push("-c".into());
-                launch.args.push(format!(
-                    "mcp_servers.{key}.bearer_token_env_var={quoted_var}"
-                ));
-            }
-            for (h_idx, (header_name, header_val)) in headers.iter().enumerate() {
-                let header_key = format_toml_key(header_name);
-                let env_var = format!("PAMU_MCP_HEADER_{idx}_{h_idx}");
-                launch.env.push((env_var.clone(), header_val.clone()));
-                let quoted_var = format_toml_string(&env_var);
-                launch.args.push("-c".into());
-                launch.args.push(format!(
-                    "mcp_servers.{key}.env_http_headers.{header_key}={quoted_var}"
-                ));
-            }
+                .push(format!("mcp_servers.{key}.env.{ek}={quoted_val}"));
+            continue;
         }
+        if is_protected_codex_runtime_env(env_name) {
+            continue;
+        }
+        let norm_key = env_name.to_ascii_uppercase();
+        if let Some(existing) = forwarded_env_bindings.get(&norm_key) {
+            if existing != env_val {
+                continue;
+            }
+        } else {
+            forwarded_env_bindings.insert(norm_key, env_val.clone());
+            launch.env.push((env_name.clone(), env_val.clone()));
+        }
+        forwarded_env_vars.push(env_name.clone());
+    }
+    if !forwarded_env_vars.is_empty() {
+        let encoded = format_toml_string_array(&forwarded_env_vars);
+        launch.args.push("-c".into());
+        launch
+            .args
+            .push(format!("mcp_servers.{key}.env_vars={encoded}"));
+    }
+}
+
+/// Appends `-c` overrides and env-var bearer/header bindings for one remote HTTP/SSE MCP server.
+fn append_codex_remote_mcp_args(
+    idx: usize,
+    key: &str,
+    url: &str,
+    headers: &[(String, String)],
+    bearer_token: Option<&str>,
+    launch: &mut CodexTrustLaunch,
+) {
+    let quoted_url = format_toml_string(url);
+    launch.args.push("-c".into());
+    launch
+        .args
+        .push(format!("mcp_servers.{key}.url={quoted_url}"));
+    if let Some(token) = bearer_token.filter(|t| !t.is_empty()) {
+        let env_var = format!("PAMU_MCP_BEARER_{idx}");
+        launch.env.push((env_var.clone(), token.to_string()));
+        let quoted_var = format_toml_string(&env_var);
+        launch.args.push("-c".into());
+        launch.args.push(format!(
+            "mcp_servers.{key}.bearer_token_env_var={quoted_var}"
+        ));
+    }
+    for (h_idx, (header_name, header_val)) in headers.iter().enumerate() {
+        let header_key = format_toml_key(header_name);
+        let env_var = format!("PAMU_MCP_HEADER_{idx}_{h_idx}");
+        launch.env.push((env_var.clone(), header_val.clone()));
+        let quoted_var = format_toml_string(&env_var);
+        launch.args.push("-c".into());
+        launch.args.push(format!(
+            "mcp_servers.{key}.env_http_headers.{header_key}={quoted_var}"
+        ));
     }
 }
 

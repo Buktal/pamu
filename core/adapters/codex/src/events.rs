@@ -53,115 +53,119 @@ pub(super) fn parse_started_tool(item: &Value) -> Option<ToolCallStart> {
         return None;
     }
     let call_id = item["id"].as_str()?.to_string();
-    match item_type {
-        "commandExecution" => {
-            let command = extract_codex_command(item);
-            let title = command
-                .as_deref()
-                .map(compact_title)
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "Command".into());
-            let input = build_command_input(item, command.as_deref());
-            Some(ToolCallStart {
-                call_id,
-                kind: classify_tool_kind("commandExecution"),
-                tool_name: "commandExecution".into(),
-                title,
-                command,
-                input,
-            })
-        }
+    Some(match item_type {
+        "commandExecution" => parse_started_command_tool(call_id, item),
         "fileChange" => {
             let paths = extract_file_change_paths(item);
-            let title = summarize_file_paths(&paths);
-            let input = format_json_payload(&item["changes"]);
-            Some(ToolCallStart {
+            ToolCallStart {
                 call_id,
                 kind: classify_tool_kind("fileChange"),
                 tool_name: "fileChange".into(),
-                title,
+                title: summarize_file_paths(&paths),
                 command: None,
-                input,
-            })
+                input: format_json_payload(&item["changes"]),
+            }
         }
-        "mcpToolCall" => {
-            let server = item["server"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let tool = item["tool"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let tool_name = match (server, tool) {
-                (Some(s), Some(t)) => format!("mcp__{s}__{t}"),
-                (None, Some(t)) => format!("mcp__{t}"),
-                _ => "mcpToolCall".into(),
-            };
-            let title = match (server, tool) {
-                (Some(s), Some(t)) => compact_title(&format!("{s}/{t}")),
-                (None, Some(t)) => compact_title(t),
-                _ => "MCP tool".into(),
-            };
-            let input = format_json_payload(&item["arguments"]);
-            Some(ToolCallStart {
-                call_id,
-                kind: ToolKind::Mcp,
-                tool_name,
-                title,
-                command: None,
-                input,
-            })
-        }
-        "webSearch" => {
-            let query = item["query"]
-                .as_str()
-                .or_else(|| item["action"]["query"].as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let title = query
-                .map(compact_title)
-                .unwrap_or_else(|| "Web search".into());
-            let input = format_json_payload(&item["action"]).or_else(|| query.map(str::to_string));
-            Some(ToolCallStart {
-                call_id,
-                kind: classify_tool_kind("webSearch"),
-                tool_name: "webSearch".into(),
-                title,
-                command: None,
-                input,
-            })
-        }
-        _ => {
-            let tool_name = item["tool"]
-                .as_str()
-                .or_else(|| item["name"].as_str())
-                .unwrap_or(item_type)
-                .to_string();
-            let kind = classify_tool_kind_with_hint(Some(&tool_name), Some(item_type));
-            let raw_input = if !item["arguments"].is_null() {
-                &item["arguments"]
-            } else {
-                &item["input"]
-            };
-            let command = if kind == ToolKind::Command {
-                extract_command_from_input(raw_input)
-            } else {
-                None
-            };
-            let title = command
-                .as_deref()
-                .map(compact_title)
-                .unwrap_or_else(|| compact_title(&tool_name));
-            Some(ToolCallStart {
-                call_id,
-                kind,
-                tool_name,
-                title,
-                command,
-                input: format_json_payload(raw_input),
-            })
-        }
+        "mcpToolCall" => parse_started_mcp_tool(call_id, item),
+        "webSearch" => parse_started_web_search_tool(call_id, item),
+        _ => parse_started_generic_tool(call_id, item_type, item),
+    })
+}
+
+/// Parses a `commandExecution` start item into a `ToolCallStart`.
+fn parse_started_command_tool(call_id: String, item: &Value) -> ToolCallStart {
+    let command = extract_codex_command(item);
+    let title = command
+        .as_deref()
+        .map(compact_title)
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "Command".into());
+    ToolCallStart {
+        call_id,
+        kind: classify_tool_kind("commandExecution"),
+        tool_name: "commandExecution".into(),
+        title,
+        input: build_command_input(item, command.as_deref()),
+        command,
+    }
+}
+
+/// Parses an `mcpToolCall` start item into a `ToolCallStart`.
+fn parse_started_mcp_tool(call_id: String, item: &Value) -> ToolCallStart {
+    let server = item["server"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tool = item["tool"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tool_name = match (server, tool) {
+        (Some(s), Some(t)) => format!("mcp__{s}__{t}"),
+        (None, Some(t)) => format!("mcp__{t}"),
+        _ => "mcpToolCall".into(),
+    };
+    let title = match (server, tool) {
+        (Some(s), Some(t)) => compact_title(&format!("{s}/{t}")),
+        (None, Some(t)) => compact_title(t),
+        _ => "MCP tool".into(),
+    };
+    ToolCallStart {
+        call_id,
+        kind: ToolKind::Mcp,
+        tool_name,
+        title,
+        command: None,
+        input: format_json_payload(&item["arguments"]),
+    }
+}
+
+/// Parses a `webSearch` start item into a `ToolCallStart`.
+fn parse_started_web_search_tool(call_id: String, item: &Value) -> ToolCallStart {
+    let query = item["query"]
+        .as_str()
+        .or_else(|| item["action"]["query"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    ToolCallStart {
+        call_id,
+        kind: classify_tool_kind("webSearch"),
+        tool_name: "webSearch".into(),
+        title: query
+            .map(compact_title)
+            .unwrap_or_else(|| "Web search".into()),
+        command: None,
+        input: format_json_payload(&item["action"]).or_else(|| query.map(str::to_string)),
+    }
+}
+
+/// Parses a generic Codex tool start item into a `ToolCallStart`.
+fn parse_started_generic_tool(call_id: String, item_type: &str, item: &Value) -> ToolCallStart {
+    let tool_name = item["tool"]
+        .as_str()
+        .or_else(|| item["name"].as_str())
+        .unwrap_or(item_type)
+        .to_string();
+    let kind = classify_tool_kind_with_hint(Some(&tool_name), Some(item_type));
+    let raw_input = if !item["arguments"].is_null() {
+        &item["arguments"]
+    } else {
+        &item["input"]
+    };
+    let command = (kind == ToolKind::Command)
+        .then(|| extract_command_from_input(raw_input))
+        .flatten();
+    let title = command
+        .as_deref()
+        .map(compact_title)
+        .unwrap_or_else(|| compact_title(&tool_name));
+    ToolCallStart {
+        call_id,
+        kind,
+        tool_name,
+        title,
+        command,
+        input: format_json_payload(raw_input),
     }
 }
 
@@ -175,116 +179,103 @@ pub(super) fn parse_completed_tool(item: &Value) -> Option<ToolCallCompletion> {
     let raw_status = item["status"].as_str();
     let error_msg = extract_item_error(item);
 
-    match item_type {
-        "commandExecution" => {
-            let exit_code = item["exitCode"]
-                .as_i64()
-                .or_else(|| item["exit_code"].as_i64())
-                .and_then(|v| i32::try_from(v).ok());
-            let output = item["aggregatedOutput"]
-                .as_str()
-                .or_else(|| item["output"].as_str())
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let mut status = map_tool_status(raw_status);
-            if status == ToolCallStatus::Completed && exit_code.is_some_and(|code| code != 0) {
-                status = ToolCallStatus::Failed;
-            }
-            let error = if status == ToolCallStatus::Failed {
-                error_msg.or_else(|| exit_code.map(|code| format!("命令退出码 {code}")))
-            } else {
-                None
-            };
-            Some(ToolCallCompletion {
-                call_id,
-                status,
-                output,
-                result: None,
-                exit_code,
-                error,
-            })
-        }
+    Some(match item_type {
+        "commandExecution" => parse_completed_command_tool(call_id, item, raw_status, error_msg),
         "fileChange" => {
             let status = map_tool_status(raw_status);
-            let result = if status == ToolCallStatus::Failed {
-                None
-            } else {
-                format_file_change_result(item)
-            };
-            let error = if status == ToolCallStatus::Failed {
-                error_msg.or_else(|| Some("文件修改失败".into()))
-            } else {
-                None
-            };
-            Some(ToolCallCompletion {
+            ToolCallCompletion {
                 call_id,
                 status,
                 output: None,
-                result,
+                result: (status != ToolCallStatus::Failed)
+                    .then(|| format_file_change_result(item))
+                    .flatten(),
                 exit_code: None,
-                error,
-            })
-        }
-        "mcpToolCall" => {
-            let mut status = map_tool_status(raw_status);
-            if error_msg.is_some() && status == ToolCallStatus::Completed {
-                status = ToolCallStatus::Failed;
+                error: (status == ToolCallStatus::Failed)
+                    .then(|| error_msg.unwrap_or_else(|| "文件修改失败".into())),
             }
-            let result = if status == ToolCallStatus::Failed {
-                None
-            } else {
-                format_json_payload(&item["result"])
-            };
-            Some(ToolCallCompletion {
-                call_id,
-                status,
-                output: None,
-                result,
-                exit_code: None,
-                error: if status == ToolCallStatus::Failed {
-                    error_msg.or_else(|| Some("MCP 工具调用失败".into()))
-                } else {
-                    None
-                },
-            })
         }
-        "webSearch" => {
-            let status = map_tool_status(raw_status);
-            let result = format_json_payload(&item["results"])
-                .or_else(|| format_json_payload(&item["action"]));
-            Some(ToolCallCompletion {
-                call_id,
-                status,
-                output: None,
-                result,
-                exit_code: None,
-                error: error_msg,
-            })
-        }
-        _ => {
-            let mut status = map_tool_status(raw_status);
-            if error_msg.is_some() && status == ToolCallStatus::Completed {
-                status = ToolCallStatus::Failed;
-            }
-            let result = if status == ToolCallStatus::Failed {
-                None
-            } else {
-                format_json_payload(&item["result"])
-                    .or_else(|| format_json_payload(&item["output"]))
-            };
-            Some(ToolCallCompletion {
-                call_id,
-                status,
-                output: None,
-                result,
-                exit_code: None,
-                error: if status == ToolCallStatus::Failed {
-                    error_msg
-                } else {
-                    None
-                },
-            })
-        }
+        "mcpToolCall" => parse_completed_result_tool(
+            call_id,
+            raw_status,
+            error_msg,
+            format_json_payload(&item["result"]),
+            Some("MCP 工具调用失败"),
+        ),
+        "webSearch" => ToolCallCompletion {
+            call_id,
+            status: map_tool_status(raw_status),
+            output: None,
+            result: format_json_payload(&item["results"])
+                .or_else(|| format_json_payload(&item["action"])),
+            exit_code: None,
+            error: error_msg,
+        },
+        _ => parse_completed_result_tool(
+            call_id,
+            raw_status,
+            error_msg,
+            format_json_payload(&item["result"]).or_else(|| format_json_payload(&item["output"])),
+            None,
+        ),
+    })
+}
+
+/// Parses a completed `commandExecution` item including exit code and aggregated output.
+fn parse_completed_command_tool(
+    call_id: String,
+    item: &Value,
+    raw_status: Option<&str>,
+    error_msg: Option<String>,
+) -> ToolCallCompletion {
+    let exit_code = item["exitCode"]
+        .as_i64()
+        .or_else(|| item["exit_code"].as_i64())
+        .and_then(|v| i32::try_from(v).ok());
+    let output = item["aggregatedOutput"]
+        .as_str()
+        .or_else(|| item["output"].as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let mut status = map_tool_status(raw_status);
+    if status == ToolCallStatus::Completed && exit_code.is_some_and(|code| code != 0) {
+        status = ToolCallStatus::Failed;
+    }
+    let error = (status == ToolCallStatus::Failed)
+        .then(|| error_msg.or_else(|| exit_code.map(|code| format!("命令退出码 {code}"))))
+        .flatten();
+    ToolCallCompletion {
+        call_id,
+        status,
+        output,
+        result: None,
+        exit_code,
+        error,
+    }
+}
+
+/// Parses a completed result-bearing Codex tool item (`mcpToolCall` or fallback item types).
+fn parse_completed_result_tool(
+    call_id: String,
+    raw_status: Option<&str>,
+    error_msg: Option<String>,
+    result_payload: Option<String>,
+    default_error: Option<&str>,
+) -> ToolCallCompletion {
+    let mut status = map_tool_status(raw_status);
+    if error_msg.is_some() && status == ToolCallStatus::Completed {
+        status = ToolCallStatus::Failed;
+    }
+    let failed = status == ToolCallStatus::Failed;
+    ToolCallCompletion {
+        call_id,
+        status,
+        output: None,
+        result: (!failed).then_some(result_payload).flatten(),
+        exit_code: None,
+        error: failed
+            .then(|| error_msg.or_else(|| default_error.map(str::to_string)))
+            .flatten(),
     }
 }
 

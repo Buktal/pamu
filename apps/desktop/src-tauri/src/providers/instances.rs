@@ -79,46 +79,44 @@ impl DesktopInstanceResolver {
     }
 }
 
-impl ProviderInstanceResolver for DesktopInstanceResolver {
-    /// Resolves `instance_id` into secret-free metadata and in-memory hydrated runtime settings.
-    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
-        let store = self.store()?;
-        let current = store.current();
-        let instance = current
-            .provider_instances
-            .get(instance_id)
-            .ok_or_else(|| format!("找不到 Provider 实例：{instance_id}"))?;
+/// Hydrated in-memory environment variables and credentials resolved for one provider instance.
+struct HydratedInstanceSecrets {
+    environment: Vec<(String, String)>,
+    secret_values: Vec<String>,
+    api_key: Option<String>,
+    server_password: Option<String>,
+}
 
-        let mut secret_refs = Vec::new();
-        for entry in &instance.environment {
-            if entry.sensitive
-                && let Some(secret_ref) = entry.secret_ref.as_deref()
-            {
-                secret_refs.push(secret_ref.to_string());
-            }
-        }
+impl DesktopInstanceResolver {
+    /// Collects all stored secret references referenced by an instance's environment and driver config.
+    fn collect_instance_secret_refs(instance: &ProviderInstanceConfig) -> Vec<String> {
+        let mut refs: Vec<String> = instance
+            .environment
+            .iter()
+            .filter(|entry| entry.sensitive)
+            .filter_map(|entry| entry.secret_ref.clone())
+            .collect();
         match &instance.config {
             ProviderDriverConfig::Antigravity(cfg) => {
-                if let Some(secret_ref) = cfg.api_key_secret_ref.as_deref() {
-                    secret_refs.push(secret_ref.to_string());
+                if let Some(secret_ref) = &cfg.api_key_secret_ref {
+                    refs.push(secret_ref.clone());
                 }
             }
             ProviderDriverConfig::OpenCode(cfg) => {
-                if let Some(secret_ref) = cfg.server_password_secret_ref.as_deref() {
-                    secret_refs.push(secret_ref.to_string());
+                if let Some(secret_ref) = &cfg.server_password_secret_ref {
+                    refs.push(secret_ref.clone());
                 }
             }
             _ => {}
         }
+        refs
+    }
 
-        let secret_map = if secret_refs.is_empty() {
-            std::collections::HashMap::new()
-        } else {
-            self.secrets
-                .get_many(&secret_refs)
-                .map_err(|err| err.summary().to_string())?
-        };
-
+    /// Hydrates environment entries and driver secret fields from the fetched `secret_map`.
+    fn hydrate_instance_secrets(
+        instance: &ProviderInstanceConfig,
+        secret_map: &std::collections::HashMap<String, zeroize::Zeroizing<String>>,
+    ) -> HydratedInstanceSecrets {
         let mut environment = Vec::with_capacity(instance.environment.len());
         let mut secret_values = Vec::new();
         for entry in &instance.environment {
@@ -136,31 +134,51 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             }
         }
 
-        let mut api_key = None;
-        let mut server_password = None;
-        match &instance.config {
-            ProviderDriverConfig::Antigravity(cfg) => {
-                if let Some(secret_ref) = cfg.api_key_secret_ref.as_deref()
-                    && let Some(val) = secret_map.get(secret_ref)
-                {
-                    if !val.is_empty() {
-                        secret_values.push(val.to_string());
-                    }
-                    api_key = Some(val.to_string());
-                }
+        let mut lookup = |secret_ref: Option<&str>| -> Option<String> {
+            let val = secret_map.get(secret_ref?)?;
+            if !val.is_empty() {
+                secret_values.push(val.to_string());
             }
+            Some(val.to_string())
+        };
+        let api_key = match &instance.config {
+            ProviderDriverConfig::Antigravity(cfg) => lookup(cfg.api_key_secret_ref.as_deref()),
+            _ => None,
+        };
+        let server_password = match &instance.config {
             ProviderDriverConfig::OpenCode(cfg) => {
-                if let Some(secret_ref) = cfg.server_password_secret_ref.as_deref()
-                    && let Some(val) = secret_map.get(secret_ref)
-                {
-                    if !val.is_empty() {
-                        secret_values.push(val.to_string());
-                    }
-                    server_password = Some(val.to_string());
-                }
+                lookup(cfg.server_password_secret_ref.as_deref())
             }
-            _ => {}
+            _ => None,
+        };
+        HydratedInstanceSecrets {
+            environment,
+            secret_values,
+            api_key,
+            server_password,
         }
+    }
+}
+
+impl ProviderInstanceResolver for DesktopInstanceResolver {
+    /// Resolves `instance_id` into secret-free metadata and in-memory hydrated runtime settings.
+    fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+        let store = self.store()?;
+        let current = store.current();
+        let instance = current
+            .provider_instances
+            .get(instance_id)
+            .ok_or_else(|| format!("找不到 Provider 实例：{instance_id}"))?;
+
+        let secret_refs = Self::collect_instance_secret_refs(instance);
+        let secret_map = if secret_refs.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            self.secrets
+                .get_many(&secret_refs)
+                .map_err(|err| err.summary().to_string())?
+        };
+        let hydrated = Self::hydrate_instance_secrets(instance, &secret_map);
 
         let fingerprint =
             compute_config_fingerprint(instance.driver, &instance.config, &instance.environment);
@@ -196,12 +214,12 @@ impl ProviderInstanceResolver for DesktopInstanceResolver {
             server_url,
             driver_config: Some(instance.config.clone()),
             runtime: ResolvedRuntimeContext {
-                environment,
-                server_password,
-                api_key,
+                environment: hydrated.environment,
+                server_password: hydrated.server_password,
+                api_key: hydrated.api_key,
                 data_dir: Some(self.data_dir.clone()),
                 config_fingerprint: Some(fingerprint),
-                secret_values,
+                secret_values: hydrated.secret_values,
                 acp_registry_launch,
             },
         };

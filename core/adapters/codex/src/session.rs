@@ -384,10 +384,9 @@ impl Session {
             }
             "thread/compacted" => self.complete_compaction_item(params).await,
             "turn/plan/updated" if self.matches_turn(params["turnId"].as_str()) => {
-                let Some(turn_id) = self.turn.as_ref().map(|t| t.driver.id()) else {
-                    return Ok(());
-                };
-                if let Some(event) = events::parse_plan_update(turn_id, params) {
+                if let Some(turn_id) = self.turn.as_ref().map(|t| t.driver.id())
+                    && let Some(event) = events::parse_plan_update(turn_id, params)
+                {
                     self.emit(event).await?;
                 }
                 Ok(())
@@ -395,47 +394,17 @@ impl Session {
             "item/started" if self.matches_turn(params["turnId"].as_str()) => {
                 self.start_item(&params["item"]).await
             }
-            "item/reasoning/summaryTextDelta" if self.matches_turn(params["turnId"].as_str()) => {
+            "item/reasoning/summaryTextDelta"
+            | "item/reasoning/textDelta"
+            | "item/commandExecution/outputDelta"
+            | "item/fileChange/outputDelta"
+            | "item/agentMessage/delta"
+                if self.matches_turn(params["turnId"].as_str()) =>
+            {
                 if let (Some(item), Some(text)) =
                     (params["itemId"].as_str(), params["delta"].as_str())
                 {
-                    self.push_reasoning(item, text, true, Some(ReasoningChannel::Summary))
-                        .await?;
-                }
-                Ok(())
-            }
-            "item/reasoning/textDelta" if self.matches_turn(params["turnId"].as_str()) => {
-                if let (Some(item), Some(text)) =
-                    (params["itemId"].as_str(), params["delta"].as_str())
-                {
-                    self.push_reasoning(item, text, true, Some(ReasoningChannel::Content))
-                        .await?;
-                }
-                Ok(())
-            }
-            "item/commandExecution/outputDelta" if self.matches_turn(params["turnId"].as_str()) => {
-                if let (Some(item), Some(chunk)) =
-                    (params["itemId"].as_str(), params["delta"].as_str())
-                {
-                    self.push_tool_output(item, chunk, ToolKind::Command, "commandExecution")
-                        .await?;
-                }
-                Ok(())
-            }
-            "item/fileChange/outputDelta" if self.matches_turn(params["turnId"].as_str()) => {
-                if let (Some(item), Some(chunk)) =
-                    (params["itemId"].as_str(), params["delta"].as_str())
-                {
-                    self.push_tool_output(item, chunk, ToolKind::FileChange, "fileChange")
-                        .await?;
-                }
-                Ok(())
-            }
-            "item/agentMessage/delta" if self.matches_turn(params["turnId"].as_str()) => {
-                if let (Some(item), Some(text)) =
-                    (params["itemId"].as_str(), params["delta"].as_str())
-                {
-                    self.push(item, text, true).await?;
+                    self.handle_item_delta(method, item, text).await?;
                 }
                 Ok(())
             }
@@ -455,24 +424,55 @@ impl Session {
                 }
                 Ok(())
             }
-            "serverRequest/resolved" => {
-                let resolved = self.turn.as_mut().and_then(|turn| {
-                    let id = turn
-                        .driver
-                        .find_request_where(|request| request.native_id == params["requestId"])?;
-                    turn.driver.take_request(id).map(|_| (turn.driver.id(), id))
-                });
-                if let Some((turn_id, request_id)) = resolved {
-                    if let Some(ev) = self.subagents.end_child_interaction(turn_id, request_id) {
-                        self.emit(ev).await?;
-                    }
-                    self.emit(ProviderEvent::InteractionClosed { request_id })
-                        .await?;
-                }
-                Ok(())
-            }
+            "serverRequest/resolved" => self.handle_server_request_resolved(params).await,
             _ => Ok(()),
         }
+    }
+
+    /// Routes a streaming Codex item delta notification to reasoning, tool output, or message sinks.
+    async fn handle_item_delta(
+        &mut self,
+        method: &str,
+        item: &str,
+        text: &str,
+    ) -> Result<(), String> {
+        match method {
+            "item/reasoning/summaryTextDelta" => {
+                self.push_reasoning(item, text, true, Some(ReasoningChannel::Summary))
+                    .await
+            }
+            "item/reasoning/textDelta" => {
+                self.push_reasoning(item, text, true, Some(ReasoningChannel::Content))
+                    .await
+            }
+            "item/commandExecution/outputDelta" => {
+                self.push_tool_output(item, text, ToolKind::Command, "commandExecution")
+                    .await
+            }
+            "item/fileChange/outputDelta" => {
+                self.push_tool_output(item, text, ToolKind::FileChange, "fileChange")
+                    .await
+            }
+            _ => self.push(item, text, true).await,
+        }
+    }
+
+    /// Closes an active host interaction when Codex resolves a server request externally.
+    async fn handle_server_request_resolved(&mut self, params: &Value) -> Result<(), String> {
+        let resolved = self.turn.as_mut().and_then(|turn| {
+            let id = turn
+                .driver
+                .find_request_where(|request| request.native_id == params["requestId"])?;
+            turn.driver.take_request(id).map(|_| (turn.driver.id(), id))
+        });
+        if let Some((turn_id, request_id)) = resolved {
+            if let Some(ev) = self.subagents.end_child_interaction(turn_id, request_id) {
+                self.emit(ev).await?;
+            }
+            self.emit(ProviderEvent::InteractionClosed { request_id })
+                .await?;
+        }
+        Ok(())
     }
 
     /// Reconciles final turn items and settles the active Codex turn on `turn/completed`.

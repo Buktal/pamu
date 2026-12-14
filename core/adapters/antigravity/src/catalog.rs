@@ -15,12 +15,14 @@ use agent_client_protocol::{
     },
 };
 use pamu_adapter_support::process;
-use pamu_provider_api::{ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings};
+use pamu_provider_api::{
+    ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, SlashCommandInfo,
+};
 use tokio::time::timeout;
 
 use pamu_adapter_acp::{
     HANDSHAKE,
-    catalog::{extract_catalog_from_config_options, extract_slash_commands},
+    catalog::{AcpConfigCatalog, extract_catalog_from_config_options, extract_slash_commands},
     flavor::{AcpFlavor, build_spawn_command},
     transport,
 };
@@ -41,6 +43,66 @@ const MAX_PROBED_MODELS: usize = 32;
 
 /// Quiet window after `session/new` to collect immediate `available_commands_update` pushes.
 const SETTLE_WINDOW: Duration = Duration::from_millis(250);
+
+/// Collects immediate `available_commands_update` and `config_option_update` pushes within the settle window.
+async fn collect_settle_updates(
+    active: &mut v1::ActiveSession<'_, agent_client_protocol::Agent>,
+    supports_vision: bool,
+    parsed: &mut AcpConfigCatalog,
+) -> Vec<SlashCommandInfo> {
+    let mut slash_commands = Vec::new();
+    let deadline = tokio::time::Instant::now() + SETTLE_WINDOW;
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let Ok(Ok(message)) = timeout(remaining, active.read_update()).await else {
+            break;
+        };
+        if let v1::SessionMessage::Message(dispatch) = message {
+            let _ = agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
+                .if_notification(async |notification: SessionNotification| {
+                    match notification.update {
+                        SessionUpdate::AvailableCommandsUpdate(upd) => {
+                            slash_commands = extract_slash_commands(&upd);
+                        }
+                        SessionUpdate::ConfigOptionUpdate(upd) => {
+                            let updated = extract_catalog_from_config_options(
+                                Some(&upd.config_options),
+                                supports_vision,
+                            );
+                            if !updated.models.is_empty() {
+                                *parsed = updated;
+                            }
+                        }
+                        _ => {}
+                    }
+                    Ok(())
+                })
+                .await
+                .otherwise_ignore();
+        }
+    }
+    slash_commands
+}
+
+/// Persists advertised ACP runtime modes into the profile directory when present.
+fn persist_setup_modes(
+    profile_dir: &std::path::Path,
+    auth_method: pamu_provider_api::AntigravityAuthMethod,
+    modes: Option<&agent_client_protocol::v1::schema::SessionModeState>,
+) {
+    let Some(modes) = modes else {
+        return;
+    };
+    let mode_ids: Vec<String> = modes
+        .available_modes
+        .iter()
+        .map(|m| m.id.to_string())
+        .collect();
+    let _ = save_runtime_modes(profile_dir, auth_method, &mode_ids);
+}
 
 /// Runs an explicit Antigravity model catalog probe by opening one disposable isolated ACP session,
 /// switching through each advertised model to capture its individual `thought_level` options,
@@ -86,58 +148,15 @@ pub(crate) async fn probe_antigravity_catalog(
                 .await
                 .map_err(|_| agent_client_protocol::Error::internal_error())??;
 
-                // Persist observed ACP session modes for this auth method across restarts.
-                if let Some(modes) = setup.response.modes.as_ref() {
-                    let mode_ids: Vec<String> = modes
-                        .available_modes
-                        .iter()
-                        .map(|m| m.id.to_string())
-                        .collect();
-                    let _ = save_runtime_modes(&profile_dir, auth_method, &mode_ids);
-                }
+                persist_setup_modes(&profile_dir, auth_method, setup.response.modes.as_ref());
 
                 let mut parsed = extract_catalog_from_config_options(
                     setup.response.config_options.as_deref(),
                     supports_vision,
                 );
-                let mut slash_commands = Vec::new();
                 let mut active = setup.session;
-
-                // Collect immediate session notifications (slash commands / updated config options).
-                let deadline = tokio::time::Instant::now() + SETTLE_WINDOW;
-                loop {
-                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if remaining.is_zero() {
-                        break;
-                    }
-                    let Ok(Ok(message)) = timeout(remaining, active.read_update()).await else {
-                        break;
-                    };
-                    if let v1::SessionMessage::Message(dispatch) = message {
-                        let _ =
-                            agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
-                                .if_notification(async |notification: SessionNotification| {
-                                    match notification.update {
-                                        SessionUpdate::AvailableCommandsUpdate(upd) => {
-                                            slash_commands = extract_slash_commands(&upd);
-                                        }
-                                        SessionUpdate::ConfigOptionUpdate(upd) => {
-                                            let updated = extract_catalog_from_config_options(
-                                                Some(&upd.config_options),
-                                                supports_vision,
-                                            );
-                                            if !updated.models.is_empty() {
-                                                parsed = updated;
-                                            }
-                                        }
-                                        _ => {}
-                                    }
-                                    Ok(())
-                                })
-                                .await
-                                .otherwise_ignore();
-                    }
-                }
+                let slash_commands =
+                    collect_settle_updates(&mut active, supports_vision, &mut parsed).await;
 
                 // Switch through each advertised model to probe its individual `thought_level` options.
                 let mut refined_models: Vec<ModelInfo> = Vec::with_capacity(parsed.models.len());

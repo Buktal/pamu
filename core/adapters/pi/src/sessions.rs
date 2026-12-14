@@ -341,6 +341,91 @@ fn truncate_to_utf8_byte_budget(text: &str, max_bytes: usize) -> (String, bool) 
     (text[..end].to_string(), true)
 }
 
+/// Decodes one trimmed Pi `.jsonl` line into session metadata or a bounded tree node.
+fn apply_pi_tree_line(line: &str, parsed: &mut ParsedPiTreeFile) {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Ok(record) = serde_json::from_str::<Value>(trimmed) else {
+        return;
+    };
+    let record_type = record.get("type").and_then(Value::as_str).unwrap_or("");
+    if let Some(leaf) = record
+        .get("leafId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        parsed.explicit_leaf = Some(leaf.to_string());
+    }
+    if record_type == "session" {
+        if parsed.workspace_path.is_none() {
+            parsed.workspace_path = record
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
+        if parsed.title.is_none() {
+            parsed.title = record
+                .get("title")
+                .or_else(|| record.get("name"))
+                .and_then(Value::as_str)
+                .and_then(|s| sessions::compact_preview(s, 96));
+        }
+        return;
+    }
+    if record_type == "session_info" {
+        if let Some(name) = record
+            .get("name")
+            .or_else(|| record.get("title"))
+            .and_then(Value::as_str)
+            .and_then(|s| sessions::compact_preview(s, 96))
+        {
+            parsed.title = Some(name);
+        }
+        return;
+    }
+    let entry_id = record
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let parent_id = record
+        .get("parentId")
+        .or_else(|| record.get("parent_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let timestamp_ms = record
+        .get("timestamp")
+        .and_then(sessions::parse_timestamp_ms);
+    let message = extract_pi_message_record(&record).map(|(role, raw_text, tools)| {
+        let (bounded_text, text_truncated) =
+            truncate_to_utf8_byte_budget(&raw_text, MAX_PI_FIELD_BYTES);
+        if text_truncated {
+            parsed.truncated = true;
+        }
+        (role.to_string(), bounded_text, tools)
+    });
+
+    let idx = parsed.records.len();
+    if let Some(id) = entry_id.as_ref() {
+        parsed.by_id.insert(id.clone(), idx);
+        parsed.last_id = Some(id.clone());
+    }
+    parsed.records.push(ParsedPiNode {
+        entry_id,
+        parent_id,
+        timestamp_ms,
+        message,
+    });
+}
+
 /// Streams a Pi `.jsonl` file into lightweight nodes within explicit byte, line, field, and time budgets.
 pub(crate) fn read_pi_tree_records(
     path: &Path,
@@ -379,87 +464,7 @@ pub(crate) fn read_pi_tree_records(
         let Ok(line) = line_res else {
             break;
         };
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(record) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-        let record_type = record.get("type").and_then(Value::as_str).unwrap_or("");
-        if let Some(leaf) = record
-            .get("leafId")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            parsed.explicit_leaf = Some(leaf.to_string());
-        }
-        if record_type == "session" {
-            parsed.workspace_path = parsed.workspace_path.or_else(|| {
-                record
-                    .get("cwd")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            });
-            parsed.title = parsed.title.or_else(|| {
-                record
-                    .get("title")
-                    .or_else(|| record.get("name"))
-                    .and_then(Value::as_str)
-                    .and_then(|s| sessions::compact_preview(s, 96))
-            });
-            continue;
-        }
-        if record_type == "session_info" {
-            if let Some(name) = record
-                .get("name")
-                .or_else(|| record.get("title"))
-                .and_then(Value::as_str)
-                .and_then(|s| sessions::compact_preview(s, 96))
-            {
-                parsed.title = Some(name);
-            }
-            continue;
-        }
-        let entry_id = record
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let parent_id = record
-            .get("parentId")
-            .or_else(|| record.get("parent_id"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
-        let timestamp_ms = record
-            .get("timestamp")
-            .and_then(sessions::parse_timestamp_ms);
-        let message = extract_pi_message_record(&record).map(|(role, raw_text, tools)| {
-            let (bounded_text, text_truncated) =
-                truncate_to_utf8_byte_budget(&raw_text, MAX_PI_FIELD_BYTES);
-            if text_truncated {
-                parsed.truncated = true;
-            }
-            (role.to_string(), bounded_text, tools)
-        });
-
-        let idx = parsed.records.len();
-        if let Some(id) = entry_id.as_ref() {
-            parsed.by_id.insert(id.clone(), idx);
-            parsed.last_id = Some(id.clone());
-        }
-        parsed.records.push(ParsedPiNode {
-            entry_id,
-            parent_id,
-            timestamp_ms,
-            message,
-        });
+        apply_pi_tree_line(&line, &mut parsed);
     }
     Ok(parsed)
 }
