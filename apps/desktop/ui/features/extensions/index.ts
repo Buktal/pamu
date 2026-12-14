@@ -5,6 +5,7 @@
 export { extensionsLocale } from "./i18n";
 export {
   buildCreateExternalMcpInput,
+  buildExternalMcpFormKey,
   buildUpdateExternalMcpInput,
   type ComposerExtensionIndicator,
   ComposerExtensionsButton,
@@ -32,6 +33,7 @@ export {
   type McpFailureDiagnosticBodyProps,
   McpFailureDiagnosticPopover,
   type McpFailureDiagnosticPopoverProps,
+  runMcpBusyMutation,
   type SecretEditAction,
   useExtensionUnreadStore,
   validateExternalMcpDraft,

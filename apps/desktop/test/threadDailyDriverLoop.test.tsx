@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { Turn } from "@pamu/contracts";
+import type { Turn, WorkspaceReference } from "@pamu/contracts";
 import { createEditor } from "lexical";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
@@ -16,8 +16,10 @@ import {
 import {
   buildThreadPromptHistory,
   dequeueFollowup,
+  enqueueComposerFollowup,
   enqueueFollowup,
   extractAssistantTurnMarkdown,
+  flushQueuedFollowupOnTransition,
   MAX_QUEUED_FOLLOWUPS,
   MAX_QUEUED_THREADS,
   type QueuedFollowupItem,
@@ -280,6 +282,213 @@ describe("daily-driver conversation & composer loop", () => {
         "persisted-thread-evicted",
       );
     } finally {
+      useFollowupQueueStore.getState().reset();
+      useDraftStore.getState().reset();
+      restore();
+      fakeBridge.restore();
+    }
+  });
+
+  test("preserves structured references, intercepts /compact, blocks attachments/switch, and gates auto-dequeue on hydrated completion", async () => {
+    const ref: WorkspaceReference = {
+      relativePath: "src/main.rs",
+      label: "main.rs",
+      kind: "file",
+    };
+    const fakeBridge = installFakeTauriBridge();
+    const restore = installTestTransports({
+      agent: {
+        upsertComposerDraft: async (input) => ({
+          threadId: input.threadId,
+          text: input.text,
+          richDocJson: input.richDocJson ?? null,
+          referencesJson: input.referencesJson ?? null,
+          truncated: false,
+          updatedAt: 1_700_000_000_000,
+        }),
+        deleteComposerDraft: async () => true,
+      },
+    });
+    const followupMessages = {
+      providerSwitchBlocked: "thread.followupProviderSwitchBlocked",
+      attachmentsBlocked: "thread.followupAttachmentsBlocked",
+      queueFull: "thread.followupQueueFull",
+    };
+
+    try {
+      useFollowupQueueStore.getState().reset();
+      useDraftStore.getState().reset();
+
+      // Store preserves references through enqueue, dequeue, and requeueFront, and bounds busy flags.
+      const queuedRes = enqueueFollowup(
+        [],
+        "Review file",
+        MAX_QUEUED_FOLLOWUPS,
+        [ref],
+      );
+      expect(queuedRes.added).toBe(true);
+      expect(queuedRes.queue[0]?.references).toEqual([ref]);
+
+      for (let i = 0; i < MAX_QUEUED_THREADS + 2; i += 1) {
+        useFollowupQueueStore.getState().setThreadBusy(`busy-${i}`, true);
+      }
+      expect(
+        Object.keys(useFollowupQueueStore.getState().wasBusyByThread).length,
+      ).toBe(MAX_QUEUED_THREADS);
+      useFollowupQueueStore.getState().reset();
+
+      // `/compact focus` while running delegates to onCompact instead of queueing.
+      const compactCalls: Array<{
+        instructions: string | null | undefined;
+        fromSlash?: boolean;
+      }> = [];
+      let cleared = 0;
+      const makeEditorHandle = (text: string, refs: WorkspaceReference[]) =>
+        ({
+          focus: () => {},
+          clear: () => {
+            cleared += 1;
+          },
+          setText: () => {},
+          insertMentionTrigger: () => {},
+          insertSlashTrigger: () => {},
+          insertWorkspaceReference: () => {},
+          applyReferenceValidations: () => 0,
+          getSnapshot: () => ({
+            text,
+            editorStateJson: "{}",
+            references: refs,
+            hasInvalidReferences: false,
+          }),
+        }) as const;
+
+      enqueueComposerFollowup({
+        threadId: "t-queue",
+        editorHandle: makeEditorHandle("/compact keep tests", []),
+        hasAttachmentsPendingOrReady: false,
+        hasPendingProviderSwitch: false,
+        onCompact: async (instructions, opts) => {
+          compactCalls.push({ instructions, fromSlash: opts?.fromSlash });
+          return true;
+        },
+        messages: followupMessages,
+      });
+      expect(compactCalls).toEqual([
+        { instructions: "keep tests", fromSlash: true },
+      ]);
+      expect(
+        useFollowupQueueStore.getState().queuesByThread["t-queue"],
+      ).toBeUndefined();
+
+      // Attachments and pending provider switches block queuing with error banner.
+      useDraftStore.getState().setThreadDraft("t-queue", "Follow up", null);
+      enqueueComposerFollowup({
+        threadId: "t-queue",
+        editorHandle: makeEditorHandle("Follow up", [ref]),
+        hasAttachmentsPendingOrReady: true,
+        hasPendingProviderSwitch: false,
+        messages: followupMessages,
+      });
+      expect(useDraftStore.getState().threadSendErrors["t-queue"]).toBe(
+        "thread.followupAttachmentsBlocked",
+      );
+      expect(
+        useFollowupQueueStore.getState().queuesByThread["t-queue"],
+      ).toBeUndefined();
+
+      enqueueComposerFollowup({
+        threadId: "t-queue",
+        editorHandle: makeEditorHandle("Follow up", [ref]),
+        hasAttachmentsPendingOrReady: false,
+        hasPendingProviderSwitch: true,
+        messages: followupMessages,
+      });
+      expect(useDraftStore.getState().threadSendErrors["t-queue"]).toBe(
+        "thread.followupProviderSwitchBlocked",
+      );
+
+      // Valid queued message preserves references and clears draft & send error.
+      enqueueComposerFollowup({
+        threadId: "t-queue",
+        editorHandle: makeEditorHandle("Check [main.rs](./src/main.rs)", [ref]),
+        hasAttachmentsPendingOrReady: false,
+        hasPendingProviderSwitch: false,
+        messages: followupMessages,
+      });
+      expect(cleared).toBe(1);
+      expect(
+        useDraftStore.getState().threadSendErrors["t-queue"],
+      ).toBeUndefined();
+      expect(
+        useFollowupQueueStore.getState().queuesByThread["t-queue"]?.[0],
+      ).toMatchObject({
+        text: "Check [main.rs](./src/main.rs)",
+        references: [ref],
+      });
+
+      // Unhydrated render does not clear store `wasBusyByThread` or auto-dispatch.
+      useFollowupQueueStore.getState().setThreadBusy("t-queue", true);
+      const sentCalls: Array<{
+        prompt: string;
+        refs: readonly WorkspaceReference[];
+      }> = [];
+      let resolveFirstSend!: (ok: boolean) => void;
+      flushQueuedFollowupOnTransition({
+        threadId: "t-queue",
+        turns: [],
+        snapshotHydrated: false,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        queuedCount: 1,
+        onSendDirectPrompt: async (prompt, refs = []) => {
+          sentCalls.push({ prompt, refs });
+          return true;
+        },
+      });
+      expect(useFollowupQueueStore.getState().wasBusyByThread["t-queue"]).toBe(
+        true,
+      );
+      expect(sentCalls).toHaveLength(0);
+
+      // Failed hydrated dispatch requeues item at head and releases dispatch lock.
+      flushQueuedFollowupOnTransition({
+        threadId: "t-queue",
+        turns: [makeTurn("1", "Prev", ["Done"])],
+        snapshotHydrated: true,
+        activeTurnRunning: false,
+        isArchived: false,
+        exitSettling: false,
+        hasPendingRequests: false,
+        hasPendingProviderSwitch: false,
+        queuedCount: 1,
+        onSendDirectPrompt: (prompt, refs = []) => {
+          sentCalls.push({ prompt, refs });
+          return new Promise<boolean>((resolve) => {
+            resolveFirstSend = resolve;
+          });
+        },
+      });
+      expect(sentCalls).toEqual([
+        { prompt: "Check [main.rs](./src/main.rs)", refs: [ref] },
+      ]);
+      expect(
+        useFollowupQueueStore.getState().dispatchingThreads["t-queue"],
+      ).toBe(true);
+
+      resolveFirstSend(false);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(
+        useFollowupQueueStore.getState().dispatchingThreads["t-queue"],
+      ).toBeUndefined();
+      expect(
+        useFollowupQueueStore.getState().queuesByThread["t-queue"]?.[0]
+          ?.references,
+      ).toEqual([ref]);
+    } finally {
+      useFollowupQueueStore.getState().reset();
       useDraftStore.getState().reset();
       restore();
       fakeBridge.restore();

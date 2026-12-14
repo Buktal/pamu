@@ -23,8 +23,10 @@ import {
   filterCommandPaletteEntries,
   groupCommandPaletteEntries,
   parsePaletteQuery,
+  selectCommandPaletteWorkspace,
 } from "@/features/shell/sidebar/commandPaletteModel";
 import i18n from "@/i18n";
+import { useNavigationStore } from "@/state";
 
 const SAMPLE_LABELS: CommandPaletteActionLabels = {
   newTask: "New task",
@@ -260,5 +262,19 @@ describe("unified Mod+K Command Palette", () => {
     expect(html).toContain("command-palette-group-files");
     expect(html).toContain("command-palette-file-hit");
     expect(html).toContain("src/app/");
+  });
+
+  test("selectCommandPaletteWorkspace switches to Home via startNewTask and clears activeThreadId", () => {
+    const nav = useNavigationStore.getState();
+    nav.reset();
+    nav.selectThread("thread-old", "ws-alpha");
+    nav.setActiveView("settings");
+
+    selectCommandPaletteWorkspace("ws-beta");
+    const updated = useNavigationStore.getState();
+    expect(updated.activeView).toBe("home");
+    expect(updated.activeWorkspaceId).toBe("ws-beta");
+    expect(updated.activeThreadId).toBeNull();
+    nav.reset();
   });
 });

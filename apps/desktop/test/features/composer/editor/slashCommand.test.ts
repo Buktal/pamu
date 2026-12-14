@@ -28,6 +28,10 @@ import {
   shouldNormalizeLeadingChineseSlash,
 } from "@/features/threads/composer-editor/slashCommandHelpers";
 import {
+  createTokenPopoverKeyController,
+  resolveSafeSelectedIndex,
+} from "@/features/threads/composer-editor/useLexicalTokenPopover";
+import {
   $createWorkspaceReferenceNode,
   $getComposerPromptMarkdown,
   WorkspaceReferenceNode,
@@ -321,5 +325,66 @@ describe("SlashCommandNode headless Lexical serialization & chip rendering", () 
     expect(html).toContain('data-slash-command="init"');
     expect(html).toContain('data-slash-source="native"');
     expect(html).toContain("/init");
+  });
+
+  test("createTokenPopoverKeyController reads dynamic item counts after opening and clamps shrinking lists", () => {
+    let items = 0;
+    let selectedIndex = 0;
+    const commits: number[] = [];
+    let dismissed = false;
+    let prevented = 0;
+    const fakeEvent = {
+      isComposing: false,
+      keyCode: 40,
+      preventDefault: () => {
+        prevented += 1;
+      },
+    } as unknown as KeyboardEvent;
+
+    const controller = createTokenPopoverKeyController({
+      getItemCount: () => items,
+      getSelectedIndex: () => selectedIndex,
+      setSelectedIndex: (next) => {
+        selectedIndex = next;
+      },
+      onCommitIndex: (index) => commits.push(index),
+      onDismiss: () => {
+        dismissed = true;
+      },
+    });
+
+    // While list is initially empty, navigation and commit yield false cleanly.
+    expect(controller.step(fakeEvent, 1)).toBe(false);
+    expect(controller.commit(fakeEvent)).toBe(false);
+
+    // Once async items arrive, live getter reflects 3 entries without re-registering commands.
+    items = 3;
+    expect(controller.step(fakeEvent, 1)).toBe(true);
+    expect(selectedIndex).toBe(1);
+    expect(controller.step(fakeEvent, -1)).toBe(true);
+    expect(selectedIndex).toBe(0);
+    expect(controller.step(fakeEvent, -1)).toBe(true);
+    expect(selectedIndex).toBe(2);
+
+    // Shrinking the list clamps commit index instead of passing out-of-bounds index.
+    items = 1;
+    expect(resolveSafeSelectedIndex(selectedIndex, items)).toBe(0);
+    expect(controller.commit(fakeEvent)).toBe(true);
+    expect(commits).toEqual([0]);
+    expect(prevented).toBe(4);
+
+    // IME composition yields completely without preventing default.
+    const imeEvent = {
+      isComposing: true,
+      keyCode: 229,
+      preventDefault: () => {
+        prevented += 100;
+      },
+    } as unknown as KeyboardEvent;
+    expect(controller.step(imeEvent, 1)).toBe(false);
+    expect(prevented).toBe(4);
+
+    expect(controller.escape(fakeEvent)).toBe(true);
+    expect(dismissed).toBe(true);
   });
 });

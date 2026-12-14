@@ -37,7 +37,7 @@ import {
 export interface UseLexicalTokenPopoverOptions {
   trigger: ComposerTokenTrigger;
   enabled: boolean;
-  itemCount: number;
+  getItemCount: () => number;
   shouldSuppressUpdate?: (tags: Set<string>) => boolean;
   readNextToken: (params: {
     editorState: EditorState;
@@ -61,11 +61,56 @@ export interface UseLexicalTokenPopoverResult {
   clearActiveToken: () => void;
 }
 
+// Clamps a candidate index to the valid bounds of the current candidate list.
+export function resolveSafeSelectedIndex(
+  current: number,
+  count: number,
+): number {
+  return count <= 0 ? 0 : Math.min(Math.max(0, current), count - 1);
+}
+
+// Pure keyboard handler controller reading dynamic item counts across async fetches.
+export function createTokenPopoverKeyController(params: {
+  getItemCount: () => number;
+  getSelectedIndex: () => number;
+  setSelectedIndex: (index: number) => void;
+  onCommitIndex: (index: number) => void;
+  onDismiss: () => void;
+}) {
+  return {
+    step(event: KeyboardEvent | null, delta: 1 | -1): boolean {
+      if (event && isImeComposing(event)) return false;
+      const count = params.getItemCount();
+      if (count <= 0) return false;
+      event?.preventDefault();
+      const base = resolveSafeSelectedIndex(params.getSelectedIndex(), count);
+      params.setSelectedIndex(getWrappedPopoverIndex(base, delta, count));
+      return true;
+    },
+    commit(event: KeyboardEvent | null): boolean {
+      if (event && isImeComposing(event)) return false;
+      const count = params.getItemCount();
+      if (count <= 0) return false;
+      event?.preventDefault();
+      params.onCommitIndex(
+        resolveSafeSelectedIndex(params.getSelectedIndex(), count),
+      );
+      return true;
+    },
+    escape(event: KeyboardEvent | null): boolean {
+      if (event && isImeComposing(event)) return false;
+      event?.preventDefault();
+      params.onDismiss();
+      return true;
+    },
+  };
+}
+
 // Manages Lexical token detection, IME guards, Escape dismissal memory, and keyboard navigation.
 export function useLexicalTokenPopover({
   trigger,
   enabled,
-  itemCount,
+  getItemCount,
   shouldSuppressUpdate,
   readNextToken,
   onCommitIndex,
@@ -79,6 +124,14 @@ export function useLexicalTokenPopover({
   const activeTokenRef = useRef<ActiveComposerTokenSnapshot | null>(null);
   const dismissedSignatureRef = useRef<string | null>(null);
   const composingRef = useRef(false);
+  const getItemCountRef = useRef(getItemCount);
+  getItemCountRef.current = getItemCount;
+  const clampedSelectedIndex = resolveSafeSelectedIndex(
+    selectedIndex,
+    getItemCount(),
+  );
+  const selectedIndexRef = useRef(clampedSelectedIndex);
+  selectedIndexRef.current = clampedSelectedIndex;
   const readNextTokenRef = useRef(readNextToken);
   readNextTokenRef.current = readNextToken;
   const shouldSuppressUpdateRef = useRef(shouldSuppressUpdate);
@@ -89,25 +142,24 @@ export function useLexicalTokenPopover({
   const isOpen =
     enabled && activeToken !== null && activeToken.trigger === trigger;
 
+  // Updates both React state and the mutable selection ref so rapid keystrokes never see stale indices.
+  const updateSelectedIndex = useCallback((nextIndex: number) => {
+    selectedIndexRef.current = nextIndex;
+    setSelectedIndex(nextIndex);
+  }, []);
+
   // Clears the active token and resets selection/dismissal state after commit or external reset.
   const clearActiveToken = useCallback(() => {
     activeTokenRef.current = null;
     dismissedSignatureRef.current = null;
     setActiveToken(null);
-    setSelectedIndex(0);
-  }, []);
+    updateSelectedIndex(0);
+  }, [updateSelectedIndex]);
 
   // Notifies the parent editor whenever popover visibility changes so Enter submit stays coordinated.
   useEffect(() => {
     onOpenChange?.(isOpen);
   }, [isOpen, onOpenChange]);
-
-  // Clamps selectedIndex whenever the candidate list shrinks.
-  useEffect(() => {
-    setSelectedIndex((current) =>
-      itemCount === 0 ? 0 : Math.min(current, itemCount - 1),
-    );
-  }, [itemCount]);
 
   // Tracks IME composition start/end and closes the popover when Lexical loses focus.
   useEffect(() => {
@@ -196,80 +248,57 @@ export function useLexicalTokenPopover({
         activeTokenRef.current = nextToken;
         if (prevSignature !== nextSignature) {
           setActiveToken(nextToken);
-          setSelectedIndex(0);
+          updateSelectedIndex(0);
         }
       },
     );
-  }, [editor, enabled]);
+  }, [editor, enabled, updateSelectedIndex]);
 
   // Handles ArrowUp/Down wrap navigation, Enter/Tab selection, and Escape dismissal while open.
   useEffect(() => {
     if (!isOpen) return;
 
-    const unregisterDown = editor.registerCommand(
-      KEY_ARROW_DOWN_COMMAND,
-      (event) => {
-        if (event && isImeComposing(event)) return false;
-        if (itemCount === 0) return false;
-        event?.preventDefault();
-        setSelectedIndex((current) =>
-          getWrappedPopoverIndex(current, 1, itemCount),
-        );
-        return true;
-      },
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    const unregisterUp = editor.registerCommand(
-      KEY_ARROW_UP_COMMAND,
-      (event) => {
-        if (event && isImeComposing(event)) return false;
-        if (itemCount === 0) return false;
-        event?.preventDefault();
-        setSelectedIndex((current) =>
-          getWrappedPopoverIndex(current, -1, itemCount),
-        );
-        return true;
-      },
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    const unregisterEnter = editor.registerCommand(
-      KEY_ENTER_COMMAND,
-      (event) => {
-        if (event && isImeComposing(event)) return false;
-        if (itemCount === 0) return false;
-        event?.preventDefault();
-        onCommitIndexRef.current(selectedIndex);
-        return true;
-      },
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    const unregisterTab = editor.registerCommand(
-      KEY_TAB_COMMAND,
-      (event) => {
-        if (event && isImeComposing(event)) return false;
-        if (itemCount === 0) return false;
-        event?.preventDefault();
-        onCommitIndexRef.current(selectedIndex);
-        return true;
-      },
-      COMMAND_PRIORITY_CRITICAL,
-    );
-
-    const unregisterEscape = editor.registerCommand(
-      KEY_ESCAPE_COMMAND,
-      (event) => {
-        if (event && isImeComposing(event)) return false;
-        event?.preventDefault();
+    const controller = createTokenPopoverKeyController({
+      getItemCount: () => getItemCountRef.current(),
+      getSelectedIndex: () => selectedIndexRef.current,
+      setSelectedIndex: updateSelectedIndex,
+      onCommitIndex: (index) => onCommitIndexRef.current(index),
+      onDismiss: () => {
         dismissedSignatureRef.current = getComposerTriggerSignature(
           activeTokenRef.current,
         );
         activeTokenRef.current = null;
         setActiveToken(null);
-        return true;
       },
+    });
+
+    const unregisterDown = editor.registerCommand(
+      KEY_ARROW_DOWN_COMMAND,
+      (event) => controller.step(event, 1),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+
+    const unregisterUp = editor.registerCommand(
+      KEY_ARROW_UP_COMMAND,
+      (event) => controller.step(event, -1),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+
+    const unregisterEnter = editor.registerCommand(
+      KEY_ENTER_COMMAND,
+      (event) => controller.commit(event),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+
+    const unregisterTab = editor.registerCommand(
+      KEY_TAB_COMMAND,
+      (event) => controller.commit(event),
+      COMMAND_PRIORITY_CRITICAL,
+    );
+
+    const unregisterEscape = editor.registerCommand(
+      KEY_ESCAPE_COMMAND,
+      (event) => controller.escape(event),
       COMMAND_PRIORITY_CRITICAL,
     );
 
@@ -280,14 +309,14 @@ export function useLexicalTokenPopover({
       unregisterTab();
       unregisterEscape();
     };
-  }, [editor, isOpen, itemCount, selectedIndex]);
+  }, [editor, isOpen, updateSelectedIndex]);
 
   return {
     activeToken,
     activeTokenRef,
     isOpen,
-    selectedIndex,
-    setSelectedIndex,
+    selectedIndex: clampedSelectedIndex,
+    setSelectedIndex: updateSelectedIndex,
     clearActiveToken,
   };
 }

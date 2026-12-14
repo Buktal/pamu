@@ -10,6 +10,7 @@ import type {
   Thread,
   Turn,
   TurnAttachmentMeta,
+  WorkspaceReference,
 } from "@pamu/contracts";
 import {
   type RefObject,
@@ -586,9 +587,12 @@ export function useThreadActions({
     worktreePath,
   ]);
 
-  // Sends one queued plain-text follow-up prompt directly through the shared idempotent submit pipeline.
+  // Sends one queued follow-up prompt and optional references directly through the shared idempotent submit pipeline.
   const handleSendDirectPrompt = useCallback(
-    async (promptText: string): Promise<boolean> => {
+    async (
+      promptText: string,
+      references: readonly WorkspaceReference[] = [],
+    ): Promise<boolean> => {
       const trimmed = promptText.trim();
       if (!trimmed) return false;
       const result = await submitComposerTurn({
@@ -609,8 +613,7 @@ export function useThreadActions({
         readSnapshot: () => ({
           prompt: trimmed,
           richDraft: null,
-          references: [],
-          hasInvalidReferences: false,
+          references: [...references],
         }),
         readReadyAttachments: () => [],
         applyReferenceValidations: () => 0,
@@ -622,7 +625,12 @@ export function useThreadActions({
             dismissRecoveryTurn(pendingRecovery.turnId);
           }
         },
-        onInvalidReferences: () => {},
+        onInvalidReferences: (invalidCount) => {
+          setThreadSendError(
+            threadId,
+            t("composer.invalidReferencesBlocked", { count: invalidCount }),
+          );
+        },
         onFailure: (message) => setThreadSendError(threadId, message),
         fallbackError: t("errors.sendTurnFailed"),
       });

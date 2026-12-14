@@ -8,7 +8,7 @@ import type {
   Workspace,
   WorkspaceFileEntry,
 } from "@pamu/contracts";
-import type { SettingsSection } from "@/state";
+import { type SettingsSection, useNavigationStore } from "@/state";
 
 export type CommandPaletteEntry =
   | {
@@ -406,4 +406,9 @@ export function buildUnifiedPaletteRows(
     rows.push({ kind: "file", entry });
   }
   return rows;
+}
+
+// Navigates cleanly to Home with the selected workspace and reset draft/worktree state.
+export function selectCommandPaletteWorkspace(workspaceId: string): void {
+  useNavigationStore.getState().startNewTask(workspaceId);
 }

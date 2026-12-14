@@ -17,6 +17,7 @@ import type {
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
 import { create } from "zustand";
+import { appToast } from "@/state";
 
 /** Three-state secret field editing mode for sensitive env vars, headers, and Bearer tokens. */
 export type SecretEditAction = "keep" | "set" | "clear";
@@ -386,4 +387,29 @@ export function failureHintKeyForKind(
   kind: McpFailureKind,
 ): `extensions.mcp.failureHint.${McpFailureKind}` {
   return `extensions.mcp.failureHint.${kind}`;
+}
+
+// Computes the React remount key for the MCP form dialog so object-identity re-renders keep active edits.
+export function buildExternalMcpFormKey(
+  open: boolean,
+  editingConfig: Pick<ExternalMcpServerConfig, "id"> | null,
+): string {
+  return `${open}:${editingConfig?.id ?? "new"}`;
+}
+
+// Runs an external MCP mutation while managing busy state and surfacing error toasts on rejection.
+export async function runMcpBusyMutation(
+  setBusy: (busy: boolean) => void,
+  operation: () => Promise<void>,
+): Promise<boolean> {
+  setBusy(true);
+  try {
+    await operation();
+    return true;
+  } catch (error) {
+    appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+    return false;
+  } finally {
+    setBusy(false);
+  }
 }

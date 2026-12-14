@@ -497,7 +497,7 @@ export class TerminalViewportController {
       })
       .finally(() => {
         this.resizeInFlight = false;
-        if (!this.disposed && generation === this.attachGeneration) {
+        if (!this.disposed) {
           this.pumpResizeQueue();
         }
       });

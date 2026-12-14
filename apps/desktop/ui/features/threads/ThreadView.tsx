@@ -440,11 +440,15 @@ export function ThreadView({
   } = useThreadDailyDriver({
     threadId: thread.id,
     turns,
+    snapshotHydrated: snapshot !== null,
     activeTurnRunning: activity.activeTurnRunning,
     isArchived,
     exitSettling,
     hasPendingRequests: pendingRequests.length > 0,
+    hasAttachmentsPendingOrReady: attachments.items.length > 0,
+    hasPendingProviderSwitch: providerSwitch.draft !== null,
     composerEditorRef,
+    onCompact: actions.handleCompact,
     onSendDirectPrompt: actions.handleSendDirectPrompt,
   });
 

@@ -21,6 +21,7 @@ import {
 } from "@/agent/client";
 import { applySettingsPatch, DEFAULT_DESKTOP_SETTINGS } from "@/agent/shell";
 import {
+  cycleReasoningEffortOnDemand,
   ModelPickerContent,
   ModelPickerPopover,
 } from "@/features/threads/composer-catalog/ModelPickerPopover";
@@ -36,6 +37,7 @@ import {
   buildProviderCatalogQueryKey,
   clearRendererCatalogCache,
 } from "@/features/threads/composer-catalog/useProviderCatalog";
+import i18n from "@/i18n";
 import {
   installTestTransports,
   resetTestTransports,
@@ -453,5 +455,95 @@ describe("ModelPickerContent & ModelPickerPopover rendering", () => {
     );
     expect(keyWork).not.toEqual(keyPersonal);
     expect(keyWork).not.toEqual(keyWorkChanged);
+  });
+
+  test("renders persisted reasoningEffort before catalog loads and lazy-loads once on Mod+T", async () => {
+    await i18n.changeLanguage("en-US");
+    const unloadedHtml = renderToStaticMarkup(
+      createElement(ModelPickerPopover, {
+        providerSettings: {
+          provider: "claude",
+          executablePath: null,
+          serverUrl: null,
+        },
+        providerLabel: "Claude Code",
+        workspacePath: "/repo",
+        modelId: "claude-opus-4-6",
+        reasoningEffort: "high",
+        onChange: () => {},
+      }),
+    );
+    expect(unloadedHtml).toContain('data-reasoning-effort="high"');
+    expect(unloadedHtml).toContain("High");
+
+    const updates: Array<{
+      modelId: string | null;
+      reasoningEffort: string | null;
+    }> = [];
+    let ensureCalls = 0;
+    const inFlightRef = { current: false };
+    const mountedRef = { current: true };
+    const latestState = {
+      modelId: "claude-opus-4-6",
+      reasoningEffort: "high",
+      disabled: false,
+      onChange: (next: {
+        modelId: string | null;
+        reasoningEffort: string | null;
+      }) => updates.push(next),
+    };
+
+    let resolveCatalog!: (snap: ProviderCatalogSnapshot) => void;
+    const ensureLoaded = () => {
+      ensureCalls += 1;
+      return new Promise<ProviderCatalogSnapshot>((resolve) => {
+        resolveCatalog = resolve;
+      });
+    };
+
+    expect(
+      cycleReasoningEffortOnDemand({
+        selectedModel: null,
+        modelId: latestState.modelId,
+        reasoningEffort: latestState.reasoningEffort,
+        workspacePath: "/repo",
+        disabled: false,
+        catalogFetchedAt: null,
+        inFlightRef,
+        mountedRef,
+        getLatestState: () => latestState,
+        ensureLoaded,
+      }),
+    ).toBe(true);
+    // Second rapid Mod+T while loading must not fire a duplicate catalog fetch.
+    expect(
+      cycleReasoningEffortOnDemand({
+        selectedModel: null,
+        modelId: latestState.modelId,
+        reasoningEffort: latestState.reasoningEffort,
+        workspacePath: "/repo",
+        disabled: false,
+        catalogFetchedAt: null,
+        inFlightRef,
+        mountedRef,
+        getLatestState: () => latestState,
+        ensureLoaded,
+      }),
+    ).toBe(false);
+    expect(ensureCalls).toBe(1);
+
+    resolveCatalog({
+      models: [...SAMPLE_MODELS],
+      slashCommands: [],
+      fetchedAt: 1_500,
+      stale: false,
+      error: null,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(updates).toEqual([
+      { modelId: "claude-opus-4-6", reasoningEffort: "max" },
+    ]);
+    expect(inFlightRef.current).toBe(false);
+    await i18n.changeLanguage("zh-CN");
   });
 });

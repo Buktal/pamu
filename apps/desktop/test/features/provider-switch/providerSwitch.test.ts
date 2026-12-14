@@ -390,4 +390,96 @@ describe("provider switch & transparent handoff UI", () => {
       true,
     );
   });
+
+  test("commitSwitch blocks concurrent re-entry while first commit IPC is in flight", async () => {
+    let resolveCommit!: (value: CommitProviderSwitchResult) => void;
+    let commitCallCount = 0;
+
+    const restore = installTestTransports({
+      agent: {
+        previewProviderSwitch: async (req) => ({
+          threadId: req.threadId,
+          fromInstanceId: "claude-a",
+          fromProvider: "claude",
+          toInstanceId: req.targetInstanceId,
+          toProvider: "codex",
+          strategy: "full_summary",
+          estimatedCarriedTurns: 2,
+          estimatedOmittedTurns: 0,
+          sameContinuationIdentity: false,
+        }),
+        commitProviderSwitch: async () => {
+          commitCallCount += 1;
+          return new Promise<CommitProviderSwitchResult>((resolve) => {
+            resolveCommit = resolve;
+          });
+        },
+      },
+    });
+
+    try {
+      const store = useProviderSwitchStore.getState();
+      await store.startSwitch("thread-dup", {
+        instanceId: "codex-a",
+        displayName: "Codex Local",
+        provider: "codex",
+      });
+
+      const first = useProviderSwitchStore
+        .getState()
+        .commitSwitch("thread-dup");
+      const second = useProviderSwitchStore
+        .getState()
+        .commitSwitch("thread-dup");
+      expect(await second).toBeNull();
+      expect(commitCallCount).toBe(1);
+
+      resolveCommit({
+        thread: {
+          id: "thread-dup",
+          workspaceId: null,
+          workspace: "/tmp/ws",
+          worktreePath: null,
+          worktreeBranch: null,
+          executionRootAvailable: true,
+          provider: {
+            provider: "codex",
+            instanceId: "codex-a",
+            executablePath: null,
+            serverUrl: null,
+            driverConfig: null,
+          },
+          instanceId: "codex-a",
+          instanceDisplayName: "Codex Local",
+          instanceAccentColor: null,
+          instanceDeleted: false,
+          title: "Switched",
+          titleLocked: false,
+          nativeSession: null,
+          forkedFromThreadId: null,
+          forkedFromTurnId: null,
+          forkedFromTurnOrdinal: null,
+          importedFromNative: false,
+          importSourceProvider: null,
+          importHistoryTruncated: false,
+          importedAt: null,
+          contextUsage: null,
+          contextUsagePending: false,
+          permissionMode: "ask",
+          modelId: null,
+          reasoningEffort: null,
+          pinnedAt: null,
+          archivedAt: null,
+          createdAt: 1,
+          updatedAt: 2,
+        },
+        handoff: null,
+      });
+      const result = await first;
+      expect(result?.thread.id).toBe("thread-dup");
+      expect(commitCallCount).toBe(1);
+    } finally {
+      restore();
+    }
+  });
 });

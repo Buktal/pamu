@@ -9,8 +9,11 @@ import type {
   ManagedWorktreeInfo,
   Thread,
   Workspace,
+  WorkspaceReference,
   WorktreeCreationRecord,
 } from "@pamu/contracts";
+import { executeHomeNewWorktreeSubmission } from "@/features/shell/home/useHomeSubmission";
+import { TurnSubmitGuard } from "@/features/threads/submission/turnSubmitGuard";
 import {
   consumePendingStartInWorktree,
   dispatchOpenManageWorktrees,
@@ -369,5 +372,72 @@ describe("worktreeEvents", () => {
     expect(consumePendingStartInWorktree("ws-2")).toBe(
       "/data/worktrees/bbbbbbbb/repo",
     );
+  });
+
+  test("executeHomeNewWorktreeSubmission blocks double-submit during async reference validation", async () => {
+    const guard = new TurnSubmitGuard(() => "turn-wt-1");
+    let resolveValidation:
+      | ((res: { ok: true; references: WorkspaceReference[] }) => void)
+      | undefined;
+    let validationCalls = 0;
+    let creationCalls = 0;
+    const submittingStates: boolean[] = [];
+    const errors: Array<string | null> = [];
+    const workspace = makeWorkspace();
+    const ref: WorkspaceReference = {
+      relativePath: "src/lib.rs",
+      label: "lib.rs",
+      kind: "file",
+    };
+
+    const runOnce = () =>
+      executeHomeNewWorktreeSubmission({
+        activeWorkspace: workspace,
+        hasDraft: true,
+        draft: "Implement feature",
+        richDraft: { editorStateJson: "{}", references: [ref] },
+        instanceId: "claude",
+        permissionMode: "ask",
+        modelId: null,
+        reasoningEffort: null,
+        worktreeSelection: { branchName: "feat/guard-test", startRef: "main" },
+        guard,
+        editorHandle: null,
+        onStartNewWorktreeCreation: () => {
+          creationCalls += 1;
+        },
+        setComposerError: (err) => errors.push(err),
+        setIsSubmitting: (next) => submittingStates.push(next),
+        messages: {
+          customBranchReserved: "reserved",
+          customBranchTooLong: "too_long",
+          customBranchInvalidChars: "invalid",
+          invalidReferencesBlocked: (count) => `invalid:${count}`,
+        },
+        validateReferences: () => {
+          validationCalls += 1;
+          return new Promise((resolve) => {
+            resolveValidation = resolve;
+          });
+        },
+      });
+
+    const first = runOnce();
+    const second = runOnce();
+    expect(await second).toBe(false);
+    expect(validationCalls).toBe(1);
+    expect(creationCalls).toBe(0);
+
+    resolveValidation?.({ ok: true, references: [ref] });
+    expect(await first).toBe(true);
+    expect(creationCalls).toBe(1);
+    expect(errors).toEqual([null]);
+    expect(submittingStates).toEqual([true, false]);
+
+    // Guard is cleanly released for a subsequent submission.
+    const third = runOnce();
+    resolveValidation?.({ ok: true, references: [ref] });
+    expect(await third).toBe(true);
+    expect(creationCalls).toBe(2);
   });
 });

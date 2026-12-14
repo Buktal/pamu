@@ -117,7 +117,7 @@ export function SkillMentionPlugin({
   const popover = useLexicalTokenPopover({
     trigger: "$",
     enabled: !disabled,
-    itemCount: rankedSkillsRef.current.length,
+    getItemCount: () => rankedSkillsRef.current.length,
     readNextToken,
     onCommitIndex: (index) => commitCandidateRef.current(index),
     onOpenChange,

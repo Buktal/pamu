@@ -38,5 +38,6 @@ export {
   type ContextUsageRingModel,
   deriveContextUsageRingModel,
   formatCompactTokenCount,
+  resolveScopedThreadUsageSummary,
 } from "./ContextUsageButton";
 export { QueuedTurnBanner } from "./QueuedTurnBanner";

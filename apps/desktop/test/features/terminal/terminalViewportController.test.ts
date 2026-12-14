@@ -616,4 +616,71 @@ describe("TerminalViewportController", () => {
       "https://pamu.dev/docs",
     ]);
   });
+
+  test("drains queued resize for a newly attached tab after a prior tab's in-flight resize settles", async () => {
+    const fakeTerm = createFakeXterm();
+    const timers = createManualTimers();
+    const pendingResizes: Array<{
+      terminalId: string;
+      cols: number;
+      rows: number;
+      deferred: ReturnType<typeof createDeferred<TerminalSessionInfo>>;
+    }> = [];
+
+    const transport: TerminalViewportTransport = {
+      async attachTerminal(terminalId, onEvent) {
+        const snapshot: TerminalSnapshot = {
+          session: makeSession({ terminalId }),
+          seq: 1,
+          scrollback: "",
+          truncated: false,
+        };
+        onEvent({ type: "snapshot", snapshot });
+        return {
+          subscriptionId: `sub-${terminalId}`,
+          snapshot,
+          async detach() {},
+        };
+      },
+      async writeTerminal() {},
+      resizeTerminal({ terminalId, cols, rows }) {
+        const deferred = createDeferred<TerminalSessionInfo>();
+        pendingResizes.push({ terminalId, cols, rows, deferred });
+        return deferred.promise;
+      },
+    };
+
+    const controller = new TerminalViewportController({
+      term: fakeTerm.term,
+      transport,
+      timers: timers.driver,
+    });
+
+    await controller.attach("term-1");
+    controller.flushResize({ cols: 90, rows: 30 });
+    expect(pendingResizes.map((r) => [r.terminalId, r.cols, r.rows])).toEqual([
+      ["term-1", 90, 30],
+    ]);
+
+    // Switch to tab 2 while tab 1's resize RPC is still in flight, then queue tab 2 dims.
+    await controller.attach("term-2");
+    controller.flushResize({ cols: 120, rows: 42 });
+    expect(pendingResizes).toHaveLength(1);
+
+    // Resolving tab 1's resize must unlock and pump tab 2's queued dimensions.
+    pendingResizes[0]?.deferred.resolve(
+      makeSession({ terminalId: "term-1", cols: 90, rows: 30 }),
+    );
+    await flushAsyncWork();
+
+    expect(pendingResizes.map((r) => [r.terminalId, r.cols, r.rows])).toEqual([
+      ["term-1", 90, 30],
+      ["term-2", 120, 42],
+    ]);
+    pendingResizes[1]?.deferred.resolve(
+      makeSession({ terminalId: "term-2", cols: 120, rows: 42 }),
+    );
+    await flushAsyncWork();
+    controller.dispose();
+  });
 });

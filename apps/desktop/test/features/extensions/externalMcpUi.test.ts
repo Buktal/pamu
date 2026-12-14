@@ -19,6 +19,7 @@ import { I18nextProvider } from "react-i18next";
 import { Dialog } from "@/components/ui/dialog";
 import {
   buildCreateExternalMcpInput,
+  buildExternalMcpFormKey,
   buildUpdateExternalMcpInput,
   createEmptyExternalMcpDraft,
   draftFromExternalMcpConfig,
@@ -26,10 +27,12 @@ import {
   ExternalMcpSectionBody,
   groupMcpServers,
   McpFailureDiagnosticBody,
+  runMcpBusyMutation,
   validateExternalMcpDraft,
   WorkspaceTrustReviewDialogBody,
 } from "@/features/extensions";
 import i18n from "@/i18n";
+import { getToastSnapshot } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 
 afterEach(() => {
@@ -394,5 +397,45 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       cwd: null,
       env: [],
     });
+  });
+
+  test("keeps MCP form key stable across same-server re-renders and surfaces async rejection toasts", async () => {
+    const serverA1: ExternalMcpServerConfig = {
+      id: "mcp-a",
+      name: "Alpha",
+      enabled: true,
+      transport: {
+        type: "stdio",
+        command: "npx",
+        args: [],
+        cwd: null,
+        env: [],
+      },
+    };
+    const serverA2: ExternalMcpServerConfig = { ...serverA1 };
+    const serverB: ExternalMcpServerConfig = { ...serverA1, id: "mcp-b" };
+
+    expect(buildExternalMcpFormKey(true, serverA1)).toBe(
+      buildExternalMcpFormKey(true, serverA2),
+    );
+    expect(buildExternalMcpFormKey(true, serverA1)).not.toBe(
+      buildExternalMcpFormKey(true, serverB),
+    );
+    expect(buildExternalMcpFormKey(false, serverA1)).not.toBe(
+      buildExternalMcpFormKey(true, serverA1),
+    );
+
+    const busyTransitions: boolean[] = [];
+    const ok = await runMcpBusyMutation(
+      (nextBusy) => busyTransitions.push(nextBusy),
+      async () => {
+        throw new Error("MCP storage write failed");
+      },
+    );
+    expect(ok).toBe(false);
+    expect(busyTransitions).toEqual([true, false]);
+    expect(getToastSnapshot().latestError).toContain(
+      "MCP storage write failed",
+    );
   });
 });

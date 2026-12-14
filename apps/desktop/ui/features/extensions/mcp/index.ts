@@ -28,6 +28,7 @@ export {
 } from "./McpFailureDiagnosticPopover";
 export {
   buildCreateExternalMcpInput,
+  buildExternalMcpFormKey,
   buildUpdateExternalMcpInput,
   type ComposerExtensionIndicator,
   computeComposerExtensionIndicator,
@@ -38,6 +39,7 @@ export {
   failureHintKeyForKind,
   type GroupedExternalMcpServers,
   groupMcpServers,
+  runMcpBusyMutation,
   type SecretEditAction,
   useExtensionUnreadStore,
   validateExternalMcpDraft,

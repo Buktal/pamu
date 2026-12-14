@@ -7,7 +7,7 @@
 
 import type { ContextUsage, ThreadUsageSummary } from "@pamu/contracts";
 import { cn } from "cn";
-import { Minimize2, X } from "lucide-react";
+import { BarChart3, Minimize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadUsageSummary } from "@/agent/usage";
@@ -165,15 +165,17 @@ export function ContextUsagePopoverBody({
   threadUsageLoading = false,
   onOpenFullStats,
 }: Omit<ContextUsageButtonProps, "usage" | "threadId"> & {
-  usage: ContextUsage;
-  model: ContextUsageRingModel;
+  usage: ContextUsage | null;
+  model: ContextUsageRingModel | null;
   threadUsage?: ThreadUsageSummary | null;
   threadUsageLoading?: boolean;
 }) {
   const { t } = useTranslation();
-  const usedLabel = formatCompactTokenCount(usage.usedTokens);
+  const usedLabel = usage ? formatCompactTokenCount(usage.usedTokens) : null;
   const maxLabel =
-    usage.maxTokens !== null ? formatCompactTokenCount(usage.maxTokens) : null;
+    usage && usage.maxTokens !== null
+      ? formatCompactTokenCount(usage.maxTokens)
+      : null;
   const canCompactHistory = hasCompletedTurns || activeTurnRunning;
   const canTriggerCompact =
     compactSupported &&
@@ -187,51 +189,55 @@ export function ContextUsagePopoverBody({
       data-testid="context-usage-popover"
       className="flex w-64 flex-col gap-2.5 p-3"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-foreground">
-          {t("composer.contextUsageTitle")}
-        </span>
-        {pending && (
-          <StatusBadge
-            tone="neutral"
-            data-testid="context-usage-pending-badge"
-            className="font-normal"
-          >
-            {t("composer.contextUsagePendingBadge")}
-          </StatusBadge>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-1.5">
-        <span
-          data-testid="context-usage-summary"
-          className="font-mono text-xs text-muted-foreground tabular-nums"
-        >
-          {maxLabel !== null && model.percent !== null
-            ? t("composer.contextUsageTokensRatio", {
-                used: usedLabel,
-                max: maxLabel,
-                percent: model.percent,
-              })
-            : t("composer.contextUsageTokensOnly", { used: usedLabel })}
-        </span>
-        {model.ratio !== null && (
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
-            <div
-              className={cn(
-                "h-full rounded-full transition-[width]",
-                barToneClass(model.tone),
-              )}
-              style={{ width: `${Math.round(model.ratio * 100)}%` }}
-            />
+      {usage !== null && model !== null && usedLabel !== null && (
+        <>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-foreground">
+              {t("composer.contextUsageTitle")}
+            </span>
+            {pending && (
+              <StatusBadge
+                tone="neutral"
+                data-testid="context-usage-pending-badge"
+                className="font-normal"
+              >
+                {t("composer.contextUsagePendingBadge")}
+              </StatusBadge>
+            )}
           </div>
-        )}
-        {pending && (
-          <p className="text-xs leading-snug text-subtle-foreground">
-            {t("composer.contextUsagePendingHint")}
-          </p>
-        )}
-      </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span
+              data-testid="context-usage-summary"
+              className="font-mono text-xs text-muted-foreground tabular-nums"
+            >
+              {maxLabel !== null && model.percent !== null
+                ? t("composer.contextUsageTokensRatio", {
+                    used: usedLabel,
+                    max: maxLabel,
+                    percent: model.percent,
+                  })
+                : t("composer.contextUsageTokensOnly", { used: usedLabel })}
+            </span>
+            {model.ratio !== null && (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-[width]",
+                    barToneClass(model.tone),
+                  )}
+                  style={{ width: `${Math.round(model.ratio * 100)}%` }}
+                />
+              </div>
+            )}
+            {pending && (
+              <p className="text-xs leading-snug text-subtle-foreground">
+                {t("composer.contextUsagePendingHint")}
+              </p>
+            )}
+          </div>
+        </>
+      )}
 
       {compactSupported && (
         <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
@@ -295,6 +301,14 @@ export function ContextUsagePopoverBody({
   );
 }
 
+// Resolves cached cumulative thread usage only when its tagged threadId matches the active thread.
+export function resolveScopedThreadUsageSummary(
+  state: { threadId: string; summary: ThreadUsageSummary | null } | null,
+  threadId: string | undefined,
+): ThreadUsageSummary | null {
+  return threadId && state?.threadId === threadId ? state.summary : null;
+}
+
 // Renders either the context-usage ring popover, a bare compact icon button, or nothing when unsupported.
 export function ContextUsageButton({
   threadId,
@@ -312,22 +326,28 @@ export function ContextUsageButton({
 }: ContextUsageButtonProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [threadUsage, setThreadUsage] = useState<ThreadUsageSummary | null>(
-    null,
-  );
+  const [threadUsageState, setThreadUsageState] = useState<{
+    threadId: string;
+    summary: ThreadUsageSummary | null;
+  } | null>(null);
   const [threadUsageLoading, setThreadUsageLoading] = useState(false);
 
-  // Lazily loads cumulative thread usage strictly when the popover opens.
+  // Lazily loads cumulative thread usage strictly when the popover opens and tags results by threadId.
   useEffect(() => {
     if (!open || !threadId) return;
     let cancelled = false;
+    const requestedThreadId = threadId;
     setThreadUsageLoading(true);
-    void getThreadUsageSummary(threadId)
+    void getThreadUsageSummary(requestedThreadId)
       .then((summary) => {
-        if (!cancelled) setThreadUsage(summary);
+        if (!cancelled) {
+          setThreadUsageState({ threadId: requestedThreadId, summary });
+        }
       })
       .catch(() => {
-        if (!cancelled) setThreadUsage(null);
+        if (!cancelled) {
+          setThreadUsageState({ threadId: requestedThreadId, summary: null });
+        }
       })
       .finally(() => {
         if (!cancelled) setThreadUsageLoading(false);
@@ -337,11 +357,14 @@ export function ContextUsageButton({
     };
   }, [open, threadId]);
 
-  if (!compactSupported && usage === null) {
+  const canShowStatsPopover = Boolean(
+    threadId && (hasCompletedTurns || onOpenFullStats),
+  );
+  if (!compactSupported && usage === null && !canShowStatsPopover) {
     return null;
   }
 
-  if (usage === null) {
+  if (usage === null && !canShowStatsPopover) {
     const canCompactHistory = hasCompletedTurns || activeTurnRunning;
     const compactDisabled =
       disabled || busy || !canCompactHistory || compactionState !== "idle";
@@ -377,11 +400,17 @@ export function ContextUsageButton({
     );
   }
 
-  const ringModel = deriveContextUsageRingModel(usage, pending);
+  const scopedThreadUsage = resolveScopedThreadUsageSummary(
+    threadUsageState,
+    threadId,
+  );
+  const ringModel = usage ? deriveContextUsageRingModel(usage, pending) : null;
   const triggerLabel =
-    ringModel.percent !== null
-      ? `${t("composer.contextUsageLabel")} (${ringModel.percent}%)`
-      : t("composer.contextUsageLabel");
+    ringModel !== null
+      ? ringModel.percent !== null
+        ? `${t("composer.contextUsageLabel")} (${ringModel.percent}%)`
+        : t("composer.contextUsageLabel")
+      : t("usage.popoverThreadUsageTitle");
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -397,10 +426,16 @@ export function ContextUsageButton({
           />
         }
       >
-        <ContextUsageRingIcon
-          model={ringModel}
-          running={compactionState === "running"}
-        />
+        {ringModel ? (
+          <ContextUsageRingIcon
+            model={ringModel}
+            running={compactionState === "running"}
+          />
+        ) : compactionState === "running" || busy ? (
+          <Spinner className="size-3.5" />
+        ) : (
+          <BarChart3 className="size-3.5" />
+        )}
       </PopoverTrigger>
       <AppPopoverContent align="end" side="top" sideOffset={8} className="p-0">
         <ContextUsagePopoverBody
@@ -425,8 +460,8 @@ export function ContextUsageButton({
                 }
               : undefined
           }
-          threadUsage={threadId ? threadUsage : undefined}
-          threadUsageLoading={threadUsageLoading}
+          threadUsage={threadId ? scopedThreadUsage : undefined}
+          threadUsageLoading={threadUsageLoading && scopedThreadUsage === null}
           onOpenFullStats={
             onOpenFullStats
               ? () => {

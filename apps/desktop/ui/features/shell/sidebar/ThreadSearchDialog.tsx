@@ -73,6 +73,7 @@ import {
   filterCommandPaletteEntries,
   groupCommandPaletteEntries,
   parsePaletteQuery,
+  selectCommandPaletteWorkspace,
 } from "./commandPaletteModel";
 import {
   groupSearchHits,
@@ -401,9 +402,7 @@ export function ThreadSearchDialog() {
           }),
         onSelectWorkspace: (workspaceId: string) =>
           closeAndRun(() => {
-            const nav = useNavigationStore.getState();
-            nav.setActiveView("home");
-            nav.selectWorkspace(workspaceId);
+            selectCommandPaletteWorkspace(workspaceId);
           }),
         onOpenAbout: () =>
           closeAndRun(() => useDialogStore.getState().setAboutOpen(true)),

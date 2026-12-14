@@ -33,6 +33,7 @@ import { useNavigationStore } from "@/state";
 import { EMPTY_EXTENSIONS_SNAPSHOT } from "../useWorkspaceExtensions";
 import {
   computeComposerExtensionIndicator,
+  runMcpBusyMutation,
   useExtensionUnreadStore,
 } from "./mcpHelpers";
 
@@ -325,12 +326,12 @@ export function ComposerExtensionsButton({
         })
       : t("extensions.mcp.composer.buttonLabel");
 
-  const handleToggleServer = async (
-    server: McpServerState,
-    nextEnabled: boolean,
-  ) => {
-    setBusy(true);
-    try {
+  // Runs a composer extension mutation under shared busy state and surfaces toast errors on failure.
+  const runBusyMutation = (operation: () => Promise<void>) =>
+    runMcpBusyMutation(setBusy, operation);
+
+  const handleToggleServer = (server: McpServerState, nextEnabled: boolean) =>
+    runBusyMutation(async () => {
       if (server.source === "user_pamu") {
         await updateExternalMcpServer({ id: server.id, enabled: nextEnabled });
       } else if (server.source === "workspace_declaration" && workspaceId) {
@@ -345,24 +346,18 @@ export function ComposerExtensionsButton({
         });
       }
       await loadSnapshot(true);
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const handleRevokeAll = async () => {
     if (!workspaceId) return;
-    setBusy(true);
-    try {
+    await runBusyMutation(async () => {
       await revokeWorkspaceExtensionTrust({
         workspaceId,
         extensionKind: "mcp_server",
         itemKey: null,
       });
       await loadSnapshot(true);
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   return (

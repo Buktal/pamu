@@ -13,6 +13,7 @@ import {
   deriveContextUsageRingModel,
   formatCompactTokenCount,
   parseCompactSlashCommand,
+  resolveScopedThreadUsageSummary,
 } from "@/features/threads/composer";
 import { mergeSlashCommandCandidates } from "@/features/threads/composer-editor/slashCommandHelpers";
 import i18n from "@/i18n";
@@ -207,6 +208,109 @@ describe("ContextUsageButton and ContextUsagePopoverBody", () => {
     expect(unsupportedCompactHtml).not.toContain(
       'data-testid="context-popover-compact-button"',
     );
+  });
+
+  test("renders stats popover trigger when usage is unreported on a thread with completed turns and isolates cached thread usage", async () => {
+    const statsTriggerHtml = await renderInLocale(
+      "en-US",
+      createElement(ContextUsageButton, {
+        threadId: "thread-codex",
+        usage: null,
+        pending: false,
+        compactSupported: false,
+        hasCompletedTurns: true,
+        activeTurnRunning: false,
+        compactionState: "idle",
+        onCompact: () => {},
+        onOpenFullStats: () => {},
+      }),
+    );
+    expect(statsTriggerHtml).toContain('data-testid="context-usage-trigger"');
+    expect(statsTriggerHtml).not.toContain(
+      'data-testid="composer-compact-button"',
+    );
+
+    const nullUsageBodyHtml = await renderInLocale(
+      "en-US",
+      createElement(ContextUsagePopoverBody, {
+        usage: null,
+        pending: false,
+        model: null,
+        compactSupported: false,
+        hasCompletedTurns: true,
+        activeTurnRunning: false,
+        compactionState: "idle",
+        onCompact: () => {},
+        threadUsage: {
+          threadId: "thread-codex",
+          turns: 2,
+          tokens: {
+            inputTokens: 1_000,
+            outputTokens: 500,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 1_500,
+          },
+          cacheHitRate: null,
+          cost: {
+            confidence: "unknown",
+            knownCostNanodollars: 0,
+            estimatedCostNanodollars: 0,
+            totalPricedCostNanodollars: null,
+            cacheSavingsNanodollars: 0,
+            knownCostTurns: 0,
+            estimatedCostTurns: 0,
+            unknownCostTurns: 2,
+          },
+          latestModelId: null,
+          lastCompletedAt: 1_765_000_000_000,
+        },
+        onOpenFullStats: () => {},
+      }),
+    );
+    expect(nullUsageBodyHtml).toContain(
+      'data-testid="popover-thread-usage-section"',
+    );
+    expect(nullUsageBodyHtml).not.toContain(
+      'data-testid="context-usage-summary"',
+    );
+    expect(nullUsageBodyHtml).toContain(
+      'data-testid="popover-view-full-stats"',
+    );
+
+    const cachedState = {
+      threadId: "thread-a",
+      summary: {
+        threadId: "thread-a",
+        turns: 1,
+        tokens: {
+          inputTokens: 100,
+          outputTokens: 50,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 150,
+        },
+        cacheHitRate: null,
+        cost: {
+          confidence: "unknown" as const,
+          knownCostNanodollars: 0,
+          estimatedCostNanodollars: 0,
+          totalPricedCostNanodollars: null,
+          cacheSavingsNanodollars: 0,
+          knownCostTurns: 0,
+          estimatedCostTurns: 0,
+          unknownCostTurns: 1,
+        },
+        latestModelId: null,
+        lastCompletedAt: 1_000,
+      },
+    };
+    expect(
+      resolveScopedThreadUsageSummary(cachedState, "thread-a")?.turns,
+    ).toBe(1);
+    expect(resolveScopedThreadUsageSummary(cachedState, "thread-b")).toBeNull();
   });
 });
 

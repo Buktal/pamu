@@ -11,7 +11,7 @@ import type {
   UpdateExternalMcpServerInput,
 } from "@pamu/contracts";
 import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { AppDialogContent, AppDialogTitle } from "@/components/Overlays";
@@ -23,6 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useModalScope } from "@/state";
 import {
   buildCreateExternalMcpInput,
+  buildExternalMcpFormKey,
   buildUpdateExternalMcpInput,
   createEmptyExternalMcpDraft,
   draftFromExternalMcpConfig,
@@ -225,11 +226,6 @@ export function ExternalMcpFormDialogBody({
   const { t } = useTranslation();
   const [draft, setDraft] = useState<ExternalMcpFormDraft>(initialDraft);
   const [validationError, setValidationError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setDraft(initialDraft);
-    setValidationError(null);
-  }, [initialDraft]);
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -590,9 +586,13 @@ export function ExternalMcpFormDialog({
   onClose,
 }: ExternalMcpFormDialogProps) {
   useModalScope("external-mcp-form", open);
-  const initialDraft = editingConfig
-    ? draftFromExternalMcpConfig(editingConfig)
-    : createEmptyExternalMcpDraft();
+  const initialDraft = useMemo(
+    () =>
+      editingConfig
+        ? draftFromExternalMcpConfig(editingConfig)
+        : createEmptyExternalMcpDraft(),
+    [editingConfig],
+  );
 
   return (
     <Dialog
@@ -603,6 +603,7 @@ export function ExternalMcpFormDialog({
     >
       <AppDialogContent className="sm:max-w-xl">
         <ExternalMcpFormDialogBody
+          key={buildExternalMcpFormKey(open, editingConfig)}
           mode={editingConfig ? "edit" : "create"}
           initialDraft={initialDraft}
           editingServerId={editingConfig?.id}

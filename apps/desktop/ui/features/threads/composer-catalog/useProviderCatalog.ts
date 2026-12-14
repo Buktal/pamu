@@ -110,6 +110,7 @@ export interface UseProviderCatalogResult {
   isLoading: boolean;
   isRefreshing: boolean;
   refresh: () => Promise<void>;
+  ensureLoaded: () => Promise<ProviderCatalogSnapshot>;
 }
 
 // Loads a provider's models and native slash commands strictly on demand via React Query.
@@ -172,10 +173,26 @@ export function useProviderCatalog({
     }
   }, [query, targetWorkspace]);
 
+  // Ensures catalog data is loaded at least once on demand without forcing a live TTL bypass.
+  const ensureLoaded =
+    useCallback(async (): Promise<ProviderCatalogSnapshot> => {
+      const cached =
+        queryClient.getQueryData<ProviderCatalogSnapshot>(queryKey);
+      if (cached && (cached.models.length > 0 || cached.fetchedAt !== null)) {
+        return cached;
+      }
+      if (!targetWorkspace) {
+        return cached ?? EMPTY_CATALOG_SNAPSHOT;
+      }
+      const result = await query.refetch();
+      return result.data ?? EMPTY_CATALOG_SNAPSHOT;
+    }, [query, queryClient, queryKey, targetWorkspace]);
+
   return {
     snapshot: query.data ?? EMPTY_CATALOG_SNAPSHOT,
     isLoading: query.isFetching && !isRefreshing,
     isRefreshing,
     refresh,
+    ensureLoaded,
   };
 }

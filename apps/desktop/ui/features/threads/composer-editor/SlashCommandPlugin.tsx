@@ -189,7 +189,7 @@ export function SlashCommandPlugin({
   const popover = useLexicalTokenPopover({
     trigger: "/",
     enabled: !disabled && !suppressPopup,
-    itemCount: rankedCandidatesRef.current.length,
+    getItemCount: () => rankedCandidatesRef.current.length,
     shouldSuppressUpdate: isSlashPopupSuppressedByUpdateTags,
     readNextToken,
     onCommitIndex: (index) => commitCandidateRef.current(index),

@@ -61,6 +61,10 @@ export const threadsLocale = defineLocaleBundle({
       queueFollowupLabel: "加入排队队列",
       queuedFollowupsHeading: "待发送队列（{{count}} / {{max}}）",
       followupQueueFull: "待发送队列已满（最多 {{max}} 条）",
+      followupAttachmentsBlocked:
+        "运行中暂不支持将带附件的消息加入队列，请待当前轮次完成后发送",
+      followupProviderSwitchBlocked:
+        "存在待确认的 Provider 切换，请先确认或取消后再发送",
       removeQueuedFollowupAria: "移除排队消息",
       copyMarkdownAction: "复制 Markdown",
       copiedMarkdownAction: "已复制",
@@ -315,6 +319,10 @@ export const threadsLocale = defineLocaleBundle({
       queueFollowupLabel: "Queue follow-up",
       queuedFollowupsHeading: "Queued follow-ups ({{count}} / {{max}})",
       followupQueueFull: "Follow-up queue is full (up to {{max}} messages)",
+      followupAttachmentsBlocked:
+        "Messages with attachments cannot be queued while a turn is running. Send after the current turn finishes.",
+      followupProviderSwitchBlocked:
+        "Confirm or cancel the pending provider switch before queuing a follow-up.",
       removeQueuedFollowupAria: "Remove queued follow-up",
       copyMarkdownAction: "Copy Markdown",
       copiedMarkdownAction: "Copied",

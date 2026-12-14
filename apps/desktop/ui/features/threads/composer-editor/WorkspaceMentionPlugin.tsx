@@ -84,6 +84,8 @@ export function WorkspaceMentionPlugin({
 
   const requestSeqRef = useRef(0);
   const commitEntryRef = useRef<(index: number) => void>(() => {});
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
 
   // Extracts the active `@` token from the current collapsed text selection.
   const readNextToken = useCallback(
@@ -118,7 +120,7 @@ export function WorkspaceMentionPlugin({
   const popover = useLexicalTokenPopover({
     trigger: "@",
     enabled: !disabled && Boolean(workspaceId?.trim()),
-    itemCount: entries.length,
+    getItemCount: () => entriesRef.current.length,
     readNextToken,
     onCommitIndex: (index) => commitEntryRef.current(index),
     onOpenChange,

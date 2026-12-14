@@ -58,6 +58,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  appToast,
   useNavigationStore,
   useSettingsStore,
   useWorkspacesQuery,
@@ -65,7 +66,7 @@ import {
 import { useWorkspaceExtensions } from "../useWorkspaceExtensions";
 import { ExternalMcpFormDialog } from "./ExternalMcpFormDialog";
 import { ExternalMcpRow } from "./ExternalMcpRow";
-import { groupMcpServers } from "./mcpHelpers";
+import { groupMcpServers, runMcpBusyMutation } from "./mcpHelpers";
 import { WorkspaceTrustReviewDialog } from "./WorkspaceTrustReviewDialog";
 
 export interface ExternalMcpSectionBodyProps {
@@ -510,54 +511,45 @@ export function ExternalMcpSection() {
     setFormOpen(true);
   };
 
-  const handleCreate = async (input: CreateExternalMcpServerInput) => {
-    setBusy(true);
-    try {
+  // Runs an MCP mutation under shared busy state and surfaces toast errors on failure.
+  const runBusyMutation = async (
+    operation: () => Promise<void>,
+  ): Promise<void> => {
+    await runMcpBusyMutation(setBusy, operation);
+  };
+
+  const handleCreate = (input: CreateExternalMcpServerInput) =>
+    runBusyMutation(async () => {
       await createExternalMcpServer(input);
       setFormOpen(false);
       await invalidateAll();
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const handleUpdate = async (input: UpdateExternalMcpServerInput) => {
-    setBusy(true);
-    try {
+  const handleUpdate = (input: UpdateExternalMcpServerInput) =>
+    runBusyMutation(async () => {
       await updateExternalMcpServer(input);
       setFormOpen(false);
       setEditingConfig(null);
       await invalidateAll();
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
-  const handleClone = async (server: McpServerState) => {
-    setBusy(true);
-    try {
+  const handleClone = (server: McpServerState) =>
+    runBusyMutation(async () => {
       await cloneExternalMcpServer({ serverId: server.id });
       await invalidateAll();
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const handleConfirmDelete = async () => {
     if (!deletingServer) return;
-    setBusy(true);
-    try {
+    await runBusyMutation(async () => {
       await deleteExternalMcpServer(deletingServer.id);
       setDeletingServer(null);
       await invalidateAll();
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
-  const handleToggle = async (server: McpServerState, nextEnabled: boolean) => {
-    setBusy(true);
-    try {
+  const handleToggle = (server: McpServerState, nextEnabled: boolean) =>
+    runBusyMutation(async () => {
       if (server.source === "user_pamu") {
         await updateExternalMcpServer({
           id: server.id,
@@ -578,10 +570,7 @@ export function ExternalMcpSection() {
         });
       }
       await invalidateAll();
-    } finally {
-      setBusy(false);
-    }
-  };
+    });
 
   const handleProbe = async (server: McpServerState) => {
     setProbingIds((prev) => new Set(prev).add(server.id));
@@ -592,6 +581,8 @@ export function ExternalMcpSection() {
         worktreePath: null,
       });
       await refresh();
+    } catch (error) {
+      appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     } finally {
       setProbingIds((prev) => {
         const next = new Set(prev);
@@ -613,17 +604,14 @@ export function ExternalMcpSection() {
         declarationDigest: srv.declarationDigest as string,
       }));
     if (items.length === 0) return;
-    setBusy(true);
-    try {
+    await runBusyMutation(async () => {
       await grantWorkspaceExtensionTrust({
         workspaceId: validWorkspaceId,
         items,
       });
       setReviewServers(null);
       await refresh();
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const handleRevokeServer = async (server: McpServerState) => {
@@ -631,8 +619,7 @@ export function ExternalMcpSection() {
     const itemKey = server.id.startsWith("workspace:")
       ? server.id.slice("workspace:".length)
       : server.name;
-    setBusy(true);
-    try {
+    await runBusyMutation(async () => {
       await revokeWorkspaceExtensionTrust({
         workspaceId: validWorkspaceId,
         extensionKind: "mcp_server",
@@ -640,15 +627,12 @@ export function ExternalMcpSection() {
       });
       setReviewServers(null);
       await refresh();
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   const handleRevokeAll = async () => {
     if (!validWorkspaceId) return;
-    setBusy(true);
-    try {
+    await runBusyMutation(async () => {
       await revokeWorkspaceExtensionTrust({
         workspaceId: validWorkspaceId,
         extensionKind: "mcp_server",
@@ -656,9 +640,7 @@ export function ExternalMcpSection() {
       });
       setReviewServers(null);
       await refresh();
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
   return (
@@ -671,7 +653,11 @@ export function ExternalMcpSection() {
         isFetching={isFetching}
         probingServerIds={probingIds}
         busy={busy}
-        onRefresh={() => void invalidateAll()}
+        onRefresh={() => {
+          void invalidateAll().catch((error) => {
+            appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+          });
+        }}
         onAddServer={() => {
           setEditingConfig(null);
           setFormOpen(true);

@@ -18,7 +18,11 @@ import {
 import { hasCommandFailureCode } from "@/agent/errors";
 import { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
-import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
+import {
+  type TerminalCommandLaunchRequest,
+  type TerminalExecutionRootRef,
+  useWorkbenchSyncStore,
+} from "@/state";
 
 export type { TerminalExecutionRootRef };
 
@@ -78,6 +82,7 @@ export interface TerminalStoreState {
   ) => Promise<TerminalSessionInfo[]>;
   createTab: (
     target: TerminalExecutionRootRef,
+    options?: { label?: string },
   ) => Promise<TerminalSessionInfo | null>;
   selectTab: (rootKey: string, terminalId: string) => void;
   closeTab: (rootKey: string, terminalId: string) => Promise<void>;
@@ -418,7 +423,7 @@ export function createTerminalStore(
       },
 
       // Spawns a new stable-labeled terminal tab in `target` and surfaces structured error/retry feedback on failure.
-      createTab: async (target) => {
+      createTab: async (target, options) => {
         const current = getExecutionRootTerminalState(
           get().byRoot,
           target.rootKey,
@@ -435,10 +440,13 @@ export function createTerminalStore(
             get().byRoot,
             target.rootKey,
           ).tabs;
-          const label = allocateNextTabLabel(
-            target.workspaceName ?? "terminal",
-            latestTabs.map((tab) => tab.label),
-          );
+          const requestedLabel = options?.label?.trim();
+          const label =
+            requestedLabel ||
+            allocateNextTabLabel(
+              target.workspaceName ?? "terminal",
+              latestTabs.map((tab) => tab.label),
+            );
           const created = await transport.createTerminal({
             workspaceId: target.workspaceId,
             worktreePath: target.worktreePath,
@@ -595,18 +603,34 @@ export function createTerminalStore(
 
 export const useTerminalStore = createTerminalStore();
 
+// Opens the terminal drawer, spawns a labeled session tab, and writes a queued command.
+export async function dispatchPendingTerminalCommand(
+  req: TerminalCommandLaunchRequest,
+  store: Pick<
+    TerminalStoreState,
+    "setDrawerOpen" | "createTab" | "reportWriteError"
+  > = useTerminalStore.getState(),
+  writeCommand: (input: {
+    terminalId: string;
+    data: string;
+  }) => Promise<void> = writeTerminal,
+): Promise<void> {
+  store.setDrawerOpen(true);
+  const tab = await store.createTab(req.root, { label: req.title });
+  if (!tab) return;
+  try {
+    await writeCommand({
+      terminalId: tab.terminalId,
+      data: `${req.command}\n`,
+    });
+  } catch (error) {
+    store.reportWriteError(req.root.rootKey, error);
+  }
+}
+
 useWorkbenchSyncStore.subscribe((state, prev) => {
   const req = state.pendingTerminalCommand;
   if (!req || req === prev.pendingTerminalCommand) return;
   useWorkbenchSyncStore.getState().consumePendingTerminalCommand(req.seq);
-  void (async () => {
-    const store = useTerminalStore.getState();
-    const tab = await store.createTab(req.root);
-    if (!tab) return;
-    store.setDrawerOpen(true);
-    await writeTerminal({
-      terminalId: tab.terminalId,
-      data: `${req.command}\n`,
-    });
-  })();
+  void dispatchPendingTerminalCommand(req);
 });

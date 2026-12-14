@@ -5,8 +5,10 @@
 export {
   buildThreadPromptHistory,
   dequeueFollowup,
+  enqueueComposerFollowup,
   enqueueFollowup,
   extractAssistantTurnMarkdown,
+  flushQueuedFollowupOnTransition,
   MAX_QUEUED_FOLLOWUPS,
   MAX_QUEUED_THREADS,
   type QueuedFollowupItem,

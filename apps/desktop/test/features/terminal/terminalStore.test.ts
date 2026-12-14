@@ -17,6 +17,7 @@ import {
   classifyTerminalError,
   createTerminalStore,
   DEFAULT_TERMINAL_DRAWER_SIZE,
+  dispatchPendingTerminalCommand,
   formatShellDisplayName,
   getExecutionRootTerminalState,
   MAX_TERMINAL_DRAWER_SIZE,
@@ -465,5 +466,51 @@ describe("terminalStore lifecycle & workspace isolation", () => {
       getExecutionRootTerminalState(goneStore.getState().byRoot, root.rootKey)
         .tabs,
     ).toHaveLength(0);
+  });
+
+  test("dispatchPendingTerminalCommand opens drawer before createTab, preserves custom label, and handles write errors", async () => {
+    const backend = createFakeTerminalBackend();
+    const events: string[] = [];
+    const store = createTerminalStore({
+      ...backend.transport,
+      async createTerminal(input) {
+        events.push(
+          `create:${input.label}:drawer=${store.getState().drawerOpen}`,
+        );
+        return backend.transport.createTerminal(input);
+      },
+    });
+    const root = mainRootRef("ws-cmd", "Pamu");
+
+    const customTab = await store
+      .getState()
+      .createTab(root, { label: "Auth Login" });
+    expect(customTab?.label).toBe("Auth Login");
+    events.length = 0;
+    store.getState().setDrawerOpen(false);
+
+    await dispatchPendingTerminalCommand(
+      {
+        seq: 1,
+        root,
+        title: "OpenCode Auth",
+        command: "opencode auth login",
+      },
+      store.getState(),
+      async (input) => {
+        events.push(`write:${input.terminalId}:${input.data}`);
+        throw new Error("PTY pipe closed");
+      },
+    );
+
+    expect(store.getState().drawerOpen).toBe(true);
+    expect(events[0]).toBe("create:OpenCode Auth:drawer=true");
+    expect(events[1]).toContain(":opencode auth login\n");
+    const notice = getExecutionRootTerminalState(
+      store.getState().byRoot,
+      root.rootKey,
+    ).notice;
+    expect(notice?.kind).toBe("error");
+    expect(notice?.message).toContain("PTY pipe closed");
   });
 });

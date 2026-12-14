@@ -210,7 +210,7 @@ export const useProviderSwitchStore = create<ProviderSwitchStoreState>(
     // Atomically commits the staged provider switch via IPC and clears the draft on success.
     async commitSwitch(threadId) {
       const draft = get().draftsByThread[threadId];
-      if (!draft) return null;
+      if (!draft || draft.committing) return null;
       set((state) => {
         const current = state.draftsByThread[threadId];
         if (!current) return state;

@@ -63,6 +63,122 @@ export interface UseHomeSubmissionParams {
   setIsSubmitting: (submitting: boolean) => void;
 }
 
+export interface ExecuteHomeNewWorktreeSubmissionParams {
+  activeWorkspace: Workspace;
+  hasDraft: boolean;
+  draft: string;
+  richDraft: ComposerRichDraftPayload | null;
+  instanceId: string;
+  permissionMode: PermissionMode;
+  modelId: string | null;
+  reasoningEffort: string | null;
+  worktreeSelection: { branchName: string; startRef: string | null };
+  guard: TurnSubmitGuard;
+  editorHandle: ComposerEditorHandle | null;
+  onStartNewWorktreeCreation: (
+    request: StartNewWorktreeCreationRequest,
+  ) => void;
+  setComposerError: (error: string | null) => void;
+  setIsSubmitting: (submitting: boolean) => void;
+  messages: {
+    customBranchReserved: string;
+    customBranchTooLong: string;
+    customBranchInvalidChars: string;
+    invalidReferencesBlocked: (count: number) => string;
+  };
+  validateReferences?: typeof validateReferencesBeforeSubmit;
+}
+
+// Guards and validates a new-worktree Home submission across async `@` reference checks.
+export async function executeHomeNewWorktreeSubmission(
+  params: ExecuteHomeNewWorktreeSubmissionParams,
+): Promise<boolean> {
+  const {
+    activeWorkspace,
+    hasDraft,
+    draft,
+    richDraft,
+    instanceId,
+    permissionMode,
+    modelId,
+    reasoningEffort,
+    worktreeSelection,
+    guard,
+    editorHandle,
+    onStartNewWorktreeCreation,
+    setComposerError,
+    setIsSubmitting,
+    messages,
+    validateReferences = validateReferencesBeforeSubmit,
+  } = params;
+  if (!guard.tryEnterPreparation()) return false;
+  setIsSubmitting(true);
+  try {
+    const validatedBranch = validateWorktreeCustomBranchName(
+      worktreeSelection.branchName,
+    );
+    if (!validatedBranch.ok) {
+      setComposerError(
+        validatedBranch.reason === "reserved"
+          ? messages.customBranchReserved
+          : validatedBranch.reason === "too_long"
+            ? messages.customBranchTooLong
+            : messages.customBranchInvalidChars,
+      );
+      return false;
+    }
+
+    setComposerError(null);
+    const snapshot = readComposerSubmissionSnapshot({
+      editorHandle,
+      fallbackText: draft,
+      fallbackRichDraft: richDraft,
+    });
+    const readyAttachments = toTurnAttachmentMetas(
+      useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ?? [],
+    );
+
+    let validatedReferences = snapshot.references;
+    if (hasDraft && snapshot.references.length > 0) {
+      const refCheck = await validateReferences({
+        workspaceId: activeWorkspace.id,
+        worktreePath: null,
+        references: snapshot.references,
+        applyValidations: (validations) =>
+          editorHandle?.applyReferenceValidations(validations) ?? 0,
+      });
+      if (!refCheck.ok) {
+        setComposerError(
+          messages.invalidReferencesBlocked(refCheck.invalidCount),
+        );
+        return false;
+      }
+      validatedReferences = refCheck.references;
+    }
+
+    onStartNewWorktreeCreation({
+      workspace: activeWorkspace,
+      startRef: worktreeSelection.startRef,
+      branchName: validatedBranch.branchName,
+      promptText: hasDraft ? snapshot.prompt : "",
+      richDraft: hasDraft ? snapshot.richDraft : null,
+      hasDraft,
+      attachments: hasDraft ? readyAttachments : [],
+      references: hasDraft ? validatedReferences : [],
+      execution: {
+        instanceId,
+        permissionMode,
+        modelId,
+        reasoningEffort,
+      },
+    });
+    return true;
+  } finally {
+    guard.leavePreparation();
+    setIsSubmitting(false);
+  }
+}
+
 // Returns the async submit handler supporting workspace root, existing Worktree reuse, and new Worktree creation.
 export function useHomeSubmission(params: UseHomeSubmissionParams) {
   const { t } = useTranslation();
@@ -107,66 +223,27 @@ export function useHomeSubmission(params: UseHomeSubmissionParams) {
     }
 
     if (worktreeSelection.enabled && worktreeSelection.mode === "new") {
-      const validatedBranch = validateWorktreeCustomBranchName(
-        worktreeSelection.branchName,
-      );
-      if (!validatedBranch.ok) {
-        setComposerError(
-          validatedBranch.reason === "reserved"
-            ? t("worktreeFlow.customBranchReserved")
-            : validatedBranch.reason === "too_long"
-              ? t("worktreeFlow.customBranchTooLong")
-              : t("worktreeFlow.customBranchInvalidChars"),
-        );
-        return;
-      }
-
-      setComposerError(null);
-      const snapshot = readComposerSubmissionSnapshot({
-        editorHandle: composerEditorRef.current,
-        fallbackText: draft,
-        fallbackRichDraft: richDraft,
-      });
-      const readyAttachments = toTurnAttachmentMetas(
-        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ??
-          [],
-      );
-
-      let validatedReferences = snapshot.references;
-      if (hasDraft && snapshot.references.length > 0) {
-        const refCheck = await validateReferencesBeforeSubmit({
-          workspaceId: activeWorkspace.id,
-          worktreePath: null,
-          references: snapshot.references,
-          applyValidations: (validations) =>
-            composerEditorRef.current?.applyReferenceValidations(validations) ??
-            0,
-        });
-        if (!refCheck.ok) {
-          setComposerError(
-            t("composer.invalidReferencesBlocked", {
-              count: refCheck.invalidCount,
-            }),
-          );
-          return;
-        }
-        validatedReferences = refCheck.references;
-      }
-
-      onStartNewWorktreeCreation({
-        workspace: activeWorkspace,
-        startRef: worktreeSelection.startRef,
-        branchName: validatedBranch.branchName,
-        promptText: hasDraft ? snapshot.prompt : "",
-        richDraft: hasDraft ? snapshot.richDraft : null,
+      await executeHomeNewWorktreeSubmission({
+        activeWorkspace,
         hasDraft,
-        attachments: hasDraft ? readyAttachments : [],
-        references: hasDraft ? validatedReferences : [],
-        execution: {
-          instanceId,
-          permissionMode,
-          modelId,
-          reasoningEffort,
+        draft,
+        richDraft,
+        instanceId,
+        permissionMode,
+        modelId,
+        reasoningEffort,
+        worktreeSelection,
+        guard: submitGuardRef.current,
+        editorHandle: composerEditorRef.current,
+        onStartNewWorktreeCreation,
+        setComposerError,
+        setIsSubmitting,
+        messages: {
+          customBranchReserved: t("worktreeFlow.customBranchReserved"),
+          customBranchTooLong: t("worktreeFlow.customBranchTooLong"),
+          customBranchInvalidChars: t("worktreeFlow.customBranchInvalidChars"),
+          invalidReferencesBlocked: (count) =>
+            t("composer.invalidReferencesBlocked", { count }),
         },
       });
       return;

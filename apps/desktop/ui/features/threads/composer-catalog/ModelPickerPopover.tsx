@@ -224,6 +224,77 @@ export interface ModelPickerPopoverProps {
   providerSwitcher?: ProviderInstanceSwitchControl;
 }
 
+// Cycles reasoning effort synchronously when the selected model is loaded, or lazily loads the catalog once on demand.
+export function cycleReasoningEffortOnDemand(params: {
+  selectedModel: ModelInfo | null;
+  modelId: string | null;
+  reasoningEffort: string | null;
+  workspacePath: string | null;
+  disabled: boolean;
+  catalogFetchedAt: number | null;
+  inFlightRef: { current: boolean };
+  mountedRef: { current: boolean };
+  getLatestState: () => {
+    modelId: string | null;
+    reasoningEffort: string | null;
+    disabled: boolean;
+    onChange: ModelPickerPopoverProps["onChange"];
+  };
+  ensureLoaded: () => Promise<ProviderCatalogSnapshot>;
+}): boolean {
+  const {
+    selectedModel,
+    modelId,
+    reasoningEffort,
+    workspacePath,
+    disabled,
+    catalogFetchedAt,
+    inFlightRef,
+    mountedRef,
+    getLatestState,
+    ensureLoaded,
+  } = params;
+  if (selectedModel !== null) {
+    const nextEffort = getNextReasoningEffort(selectedModel, reasoningEffort);
+    if (!nextEffort) return false;
+    getLatestState().onChange({ modelId, reasoningEffort: nextEffort });
+    return true;
+  }
+  if (
+    disabled ||
+    !modelId?.trim() ||
+    !workspacePath?.trim() ||
+    catalogFetchedAt !== null ||
+    inFlightRef.current
+  ) {
+    return false;
+  }
+  inFlightRef.current = true;
+  void ensureLoaded()
+    .then((loaded) => {
+      const latest = getLatestState();
+      if (!mountedRef.current || latest.disabled) return;
+      const resolvedModel = findSelectedCatalogModel(
+        loaded.models,
+        latest.modelId,
+      );
+      const nextEffort = getNextReasoningEffort(
+        resolvedModel,
+        latest.reasoningEffort,
+      );
+      if (nextEffort) {
+        latest.onChange({
+          modelId: latest.modelId,
+          reasoningEffort: nextEffort,
+        });
+      }
+    })
+    .finally(() => {
+      inFlightRef.current = false;
+    });
+  return true;
+}
+
 // Composer bottom-right model & reasoning effort Popover with on-demand catalog fetching and Mod+M / Mod+T shortcuts.
 export function ModelPickerPopover({
   providerSettings,
@@ -256,12 +327,34 @@ export function ModelPickerPopover({
     [controlledOpen, onOpenChange],
   );
 
-  // Strictly on demand: fetch catalog only when the popover opens or user clicks Refresh.
-  const { snapshot, isLoading, isRefreshing, refresh } = useProviderCatalog({
-    settings: providerSettings,
-    workspacePath,
-    enabled: isOpen,
+  // Strictly on demand: fetch catalog only when the popover opens, refreshes, or Mod+T needs model effort metadata.
+  const { snapshot, isLoading, isRefreshing, refresh, ensureLoaded } =
+    useProviderCatalog({
+      settings: providerSettings,
+      workspacePath,
+      enabled: isOpen,
+    });
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const ensureLoadedInFlightRef = useRef(false);
+  const latestShortcutStateRef = useRef({
+    modelId,
+    reasoningEffort,
+    disabled,
+    onChange,
   });
+  latestShortcutStateRef.current = {
+    modelId,
+    reasoningEffort,
+    disabled,
+    onChange,
+  };
 
   useEffect(() => {
     onCatalogChange?.(snapshot);
@@ -271,10 +364,12 @@ export function ModelPickerPopover({
     () => findSelectedCatalogModel(snapshot.models, modelId),
     [modelId, snapshot.models],
   );
-  const activeEffort = useMemo(
-    () => resolveEffectiveReasoningEffort(selectedModel, reasoningEffort),
-    [reasoningEffort, selectedModel],
-  );
+  const activeEffort = useMemo(() => {
+    if (selectedModel !== null) {
+      return resolveEffectiveReasoningEffort(selectedModel, reasoningEffort);
+    }
+    return reasoningEffort?.trim() || null;
+  }, [reasoningEffort, selectedModel]);
   const activeEffortLabel = useMemo(() => {
     if (!activeEffort) return null;
     const key = effortLevelLabelKey(activeEffort);
@@ -305,12 +400,19 @@ export function ModelPickerPopover({
   );
   useShortcut(
     "cycle-reasoning-effort",
-    () => {
-      const nextEffort = getNextReasoningEffort(selectedModel, reasoningEffort);
-      if (!nextEffort) return false;
-      onChange({ modelId, reasoningEffort: nextEffort });
-      return true;
-    },
+    () =>
+      cycleReasoningEffortOnDemand({
+        selectedModel,
+        modelId,
+        reasoningEffort,
+        workspacePath,
+        disabled,
+        catalogFetchedAt: snapshot.fetchedAt,
+        inFlightRef: ensureLoadedInFlightRef,
+        mountedRef,
+        getLatestState: () => latestShortcutStateRef.current,
+        ensureLoaded,
+      }),
     {
       scope: "composer",
       enabled: shortcutEnabled && !disabled,
