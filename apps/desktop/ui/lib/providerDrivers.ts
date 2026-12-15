@@ -3,14 +3,18 @@
  * ProviderSettings projection shared across threads, workspace, and providers without
  * importing business features or i18n.
  */
-import type {
-  ProviderAccentColor,
-  ProviderCapabilities,
-  ProviderDriverKind,
-  ProviderInstanceConfig,
-  ProviderSettings,
+import {
+  DEFAULT_DRIVER_ACCENT_COLOR,
+  DEFAULT_DRIVER_CAPABILITIES,
+  type ProviderAccentColor,
+  type ProviderCapabilities,
+  type ProviderDriverKind,
+  type ProviderInstanceConfig,
+  type ProviderSettings,
 } from "@pamu/contracts";
 import { getInstanceExecutablePath } from "@/agent/shell";
+
+export { DEFAULT_DRIVER_ACCENT_COLOR, DEFAULT_DRIVER_CAPABILITIES };
 
 /** Static Tailwind background utility classes for each ProviderAccentColor preset. */
 export const PROVIDER_ACCENT_DOT_CLASS: Readonly<
@@ -26,181 +30,13 @@ export const PROVIDER_ACCENT_DOT_CLASS: Readonly<
   slate: "bg-provider-accent-slate",
 };
 
-/** Default semantic accent color per driver kind. */
-export const DEFAULT_DRIVER_ACCENT_COLOR: Readonly<
-  Record<ProviderDriverKind, ProviderAccentColor>
-> = {
-  claude: "orange",
-  codex: "emerald",
-  antigravity: "blue",
-  opencode: "violet",
-  pi: "cyan",
-  acp: "slate",
-};
-
-/** Authoritative fallback capability baselines mirroring the 6 Rust adapters in `core/adapters/`. */
-export const DEFAULT_DRIVER_CAPABILITIES: Readonly<
-  Record<ProviderDriverKind, ProviderCapabilities>
-> = {
-  claude: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    imageInline: true,
-    pdfInline: true,
-    maxInlineAttachmentBytes: 28 * 1024 * 1024,
-    maxInlineTotalBytes: 28 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: true,
-    hotSwitchModel: true,
-    hotSwitchPermission: true,
-    compact: true,
-    compactCustomInstructions: true,
-    forkSession: true,
-    forkAtTurn: true,
-    listNativeSessions: true,
-    subagents: true,
-    subagentCancel: true,
-    contextUsage: true,
-    dynamicCapabilities: false,
-  },
-  codex: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    imageInline: true,
-    pdfInline: false,
-    maxInlineAttachmentBytes: 20 * 1024 * 1024,
-    maxInlineTotalBytes: 50 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: false,
-    hotSwitchModel: true,
-    hotSwitchPermission: true,
-    compact: true,
-    compactCustomInstructions: false,
-    forkSession: true,
-    forkAtTurn: true,
-    listNativeSessions: true,
-    subagents: true,
-    subagentCancel: true,
-    contextUsage: true,
-    dynamicCapabilities: false,
-  },
-  antigravity: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: false,
-    resume: true,
-    imageInline: true,
-    pdfInline: false,
-    maxInlineAttachmentBytes: 20 * 1024 * 1024,
-    maxInlineTotalBytes: 50 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: true,
-    hotSwitchModel: true,
-    hotSwitchPermission: true,
-    compact: false,
-    compactCustomInstructions: false,
-    forkSession: false,
-    forkAtTurn: false,
-    listNativeSessions: false,
-    subagents: false,
-    subagentCancel: false,
-    contextUsage: false,
-    dynamicCapabilities: true,
-  },
-  opencode: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    imageInline: true,
-    pdfInline: false,
-    maxInlineAttachmentBytes: 10 * 1024 * 1024,
-    maxInlineTotalBytes: 20 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: true,
-    hotSwitchModel: true,
-    hotSwitchPermission: true,
-    compact: true,
-    compactCustomInstructions: false,
-    forkSession: true,
-    forkAtTurn: true,
-    listNativeSessions: true,
-    subagents: true,
-    subagentCancel: false,
-    contextUsage: true,
-    dynamicCapabilities: false,
-  },
-  pi: {
-    textStreaming: true,
-    toolProgress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    imageInline: true,
-    pdfInline: false,
-    maxInlineAttachmentBytes: 10 * 1024 * 1024,
-    maxInlineTotalBytes: 20 * 1024 * 1024,
-    modelCatalog: true,
-    slashCommands: true,
-    hotSwitchModel: true,
-    hotSwitchPermission: false,
-    compact: true,
-    compactCustomInstructions: true,
-    forkSession: true,
-    forkAtTurn: true,
-    listNativeSessions: true,
-    subagents: true,
-    subagentCancel: false,
-    contextUsage: true,
-    dynamicCapabilities: false,
-  },
-  acp: {
-    textStreaming: true,
-    toolProgress: false,
-    interrupt: true,
-    approval: true,
-    question: false,
-    resume: false,
-    imageInline: false,
-    pdfInline: false,
-    maxInlineAttachmentBytes: null,
-    maxInlineTotalBytes: null,
-    modelCatalog: false,
-    slashCommands: false,
-    hotSwitchModel: false,
-    hotSwitchPermission: false,
-    compact: false,
-    compactCustomInstructions: false,
-    forkSession: false,
-    forkAtTurn: false,
-    listNativeSessions: false,
-    subagents: false,
-    subagentCancel: false,
-    contextUsage: false,
-    dynamicCapabilities: true,
-  },
-};
-
 /** Narrow provider instance summary shape passed from shell to threads/session-import without importing provider internals. */
 export interface ProviderInstanceSummary {
   instance: ProviderInstanceConfig;
   capabilities: ProviderCapabilities;
 }
 
-// Returns the authoritative default capability baseline for any provider driver ID (falling back conservatively to ACP).
+// Returns the authoritative Rust-exported baseline capabilities for any driver ID (falling back to ACP).
 export function getDefaultDriverCapabilities(
   providerId: string,
 ): ProviderCapabilities {

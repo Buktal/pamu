@@ -19,15 +19,13 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_adapter_support::process::{self, CliProbeError};
 use pamu_provider_api::{
-    PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderFuture, ProviderSettings,
-    ProviderStatus,
+    PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderDriverKind, ProviderFuture,
+    ProviderSettings, ProviderStatus,
 };
 
 use pamu_adapter_acp::{
     AcpAdapter,
-    flavor::{
-        ACP_MAX_INLINE_IMAGE_BYTES, ACP_MAX_INLINE_TOTAL_BYTES, AcpFlavor, ResolvedAcpCommand,
-    },
+    flavor::{AcpFlavor, ResolvedAcpCommand},
     policy::pick_read_only_mode_id,
 };
 
@@ -43,31 +41,8 @@ pub use version_cache::invalidate_version_cache;
 const ANTIGRAVITY_VERSION_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Baseline capabilities declared for the curated Google Antigravity built-in flavor.
-const ANTIGRAVITY_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
-    text_streaming: true,
-    tool_progress: true,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: true,
-    image_inline: true,
-    pdf_inline: false,
-    max_inline_attachment_bytes: Some(ACP_MAX_INLINE_IMAGE_BYTES),
-    max_inline_total_bytes: Some(ACP_MAX_INLINE_TOTAL_BYTES),
-    model_catalog: true,
-    slash_commands: true,
-    hot_switch_model: true,
-    hot_switch_permission: true,
-    compact: false,
-    compact_custom_instructions: false,
-    fork_session: false,
-    fork_at_turn: false,
-    list_native_sessions: false,
-    subagents: false,
-    subagent_cancel: false,
-    context_usage: false,
-    dynamic_capabilities: true,
-};
+const ANTIGRAVITY_CAPABILITIES: ProviderCapabilities =
+    ProviderDriverKind::Antigravity.baseline_capabilities();
 
 /// Dedicated ACP flavor for Google Antigravity (`agy acp`).
 pub struct AntigravityFlavor;

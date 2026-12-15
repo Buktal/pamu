@@ -25,7 +25,10 @@ import {
   type TimelineSearchMatch,
 } from "../timeline/timelineModel";
 import { CompactionDivider } from "./CompactionDivider";
-import { SubagentSummaryRow } from "./SubagentSummaryRow";
+import {
+  type SubagentRowControls,
+  SubagentSummaryRow,
+} from "./SubagentSummaryRow";
 import { TOOL_KIND_LABEL_KEYS, ToolCallRow, ToolKindIcon } from "./ToolCallRow";
 import {
   type CompletedWorkFold,
@@ -361,6 +364,7 @@ interface TurnSegmentsListProps {
   activeMatchIndex?: number;
   cancellingCompaction?: boolean;
   onCancelCompaction?: () => void;
+  subagentControls?: SubagentRowControls;
   onJumpToParentThread?: (
     sourceThreadId: string,
     sourceTurnId: string | null,
@@ -377,6 +381,7 @@ export function TurnSegmentsList({
   activeMatchIndex,
   cancellingCompaction = false,
   onCancelCompaction,
+  subagentControls,
   onJumpToParentThread,
 }: TurnSegmentsListProps) {
   return (
@@ -461,7 +466,20 @@ export function TurnSegmentsList({
           );
         }
         if (segment.kind === "subagent_summary") {
-          return <SubagentSummaryRow key={segment.id} item={segment.item} />;
+          const nativeId = segment.item.nativeSubagentId;
+          return (
+            <SubagentSummaryRow
+              key={segment.id}
+              item={segment.item}
+              canCancel={subagentControls?.canCancel}
+              cancelling={subagentControls?.cancellingIds.has(nativeId)}
+              onCancel={
+                subagentControls
+                  ? () => subagentControls.onCancel(nativeId)
+                  : undefined
+              }
+            />
+          );
         }
         return <PlanUpdateWorkRow key={segment.id} item={segment.item} />;
       })}
@@ -477,6 +495,7 @@ interface CompletedWorkFoldRowProps {
   fold: CompletedWorkFold;
   matches?: readonly TimelineSearchMatch[];
   activeMatchIndex?: number;
+  subagentControls?: SubagentRowControls;
 }
 
 // Renders Level-2 completed-turn "Worked for Xs >" disclosure row hiding pre-final intermediate work by default.
@@ -488,6 +507,7 @@ export function CompletedWorkFoldRow({
   fold,
   matches,
   activeMatchIndex,
+  subagentControls,
 }: CompletedWorkFoldRowProps) {
   const { t } = useTranslation();
   const [expanded, toggleExpanded] = useThreadDisclosure(threadId, fold.id);
@@ -528,6 +548,7 @@ export function CompletedWorkFoldRow({
             streaming={false}
             matches={matches}
             activeMatchIndex={activeMatchIndex}
+            subagentControls={subagentControls}
           />
         </div>
       )}

@@ -486,4 +486,75 @@ impl AgentRuntime {
             })?;
         state.close_request(thread_id, request_id)
     }
+
+    /// Cancels one active native subagent on `thread_id` without interrupting the parent turn.
+    pub async fn cancel_subagent(
+        &self,
+        thread_id: Uuid,
+        native_subagent_id: &str,
+    ) -> Result<(), RuntimeError> {
+        let target_id = native_subagent_id.trim();
+        let (commands, target_id) = {
+            let state = self.inner.state.lock().await;
+            state.ensure_thread_mutable(thread_id)?;
+            if state
+                .store
+                .with_reader_sync(|store| store.thread(thread_id))?
+                .archived_at
+                .is_some()
+            {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ArchivedThreadReadOnly,
+                ));
+            }
+            if target_id.is_empty() {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::SubagentNotActive,
+                ));
+            }
+            let connection = state.connections.get(&thread_id).ok_or(RuntimeError::Core(
+                crate::error::RuntimeCoreError::SubagentNotActive,
+            ))?;
+            let tracked = connection
+                .subagent_states
+                .get(target_id)
+                .ok_or(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::SubagentNotActive,
+                ))?;
+            if !tracked.status.is_active() {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::SubagentNotActive,
+                ));
+            }
+            let supports_subagent_cancel = connection
+                .negotiated_capabilities
+                .as_ref()
+                .map(|caps| caps.subagent_cancel)
+                .or_else(|| {
+                    self.inner
+                        .providers
+                        .get(connection.provider_settings.provider.as_str())
+                        .map(|provider| provider.description().capabilities.subagent_cancel)
+                })
+                .unwrap_or(false);
+            if !tracked.can_cancel || !supports_subagent_cancel {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::SubagentCancelUnsupported,
+                ));
+            }
+            if connection.commands.is_closed() {
+                return Err(RuntimeError::Core(
+                    crate::error::RuntimeCoreError::ConnectionUnavailable,
+                ));
+            }
+            (connection.commands.clone(), target_id.to_string())
+        };
+
+        commands
+            .send(ProviderCommand::CancelSubagent {
+                native_subagent_id: target_id,
+            })
+            .await
+            .map_err(|_| RuntimeError::Core(crate::error::RuntimeCoreError::ConnectionUnavailable))
+    }
 }

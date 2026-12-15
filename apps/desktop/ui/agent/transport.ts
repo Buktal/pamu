@@ -285,6 +285,10 @@ export interface AgentTransport {
     reply: InteractionReply;
   }): Promise<void>;
   interruptTurn(params: { threadId: string; turnId: string }): Promise<void>;
+  cancelSubagent(params: {
+    threadId: string;
+    nativeSubagentId: string;
+  }): Promise<void>;
   fetchThreadSnapshot(threadId: string): Promise<ThreadSnapshot>;
   getThreadHistoryPage(params: {
     threadId: string;

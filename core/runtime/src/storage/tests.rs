@@ -1876,6 +1876,7 @@ fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
                     task_title: Some("Inspect".into()),
                     prompt_preview: None,
                     status: SubagentStatus::Completed,
+                    can_cancel: false,
                     summary: Some("Done".into()),
                     error: None,
                     started_at: 110,
@@ -1893,6 +1894,7 @@ fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
                     task_title: Some("Run checks".into()),
                     prompt_preview: Some("Inspect tests".into()),
                     status: SubagentStatus::Running,
+                    can_cancel: true,
                     summary: Some("Scanning".into()),
                     error: None,
                     started_at: 160,
@@ -1941,11 +1943,13 @@ fn subagent_summary_turn_items_reconcile_to_interrupted_on_reopen() {
         TurnItem::SubagentSummary {
             subagent_id,
             status,
+            can_cancel,
             ended_at,
             ..
         } => {
             assert_eq!(*subagent_id, running_id);
             assert_eq!(*status, SubagentStatus::Interrupted);
+            assert!(!*can_cancel);
             assert!(ended_at.is_some());
         }
         other => panic!("expected SubagentSummary, got {other:?}"),
@@ -2068,6 +2072,7 @@ fn session_ops_turn_items_and_context_usage_roundtrip() {
                 task_title: Some("Map contracts".into()),
                 prompt_preview: Some("Inspect bindings".into()),
                 status: SubagentStatus::Completed,
+                can_cancel: false,
                 summary: Some("Finished".into()),
                 error: None,
                 started_at: 380,

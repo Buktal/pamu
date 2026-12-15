@@ -101,3 +101,37 @@ fn config_fingerprint_distinguishes_distinct_configs() {
     let fp2 = compute_config_fingerprint(ProviderDriverKind::Claude, &cfg2, &[]);
     assert_ne!(fp1, fp2);
 }
+
+/// Verifies every driver in `ALL_DRIVER_KINDS` has a deterministic accent color and baseline capabilities.
+#[test]
+fn driver_baseline_capabilities_and_accents_cover_all_six_drivers() {
+    assert_eq!(ALL_DRIVER_KINDS.len(), 6);
+    for &driver in ALL_DRIVER_KINDS {
+        let caps = driver.baseline_capabilities();
+        assert!(caps.text_streaming, "{driver:?} must stream text");
+        assert!(caps.interrupt, "{driver:?} must support interrupt");
+        assert!(caps.approval, "{driver:?} must support approval");
+        let _ = driver.default_accent_color();
+    }
+
+    assert_eq!(
+        ProviderDriverKind::Pi.default_accent_color(),
+        ProviderAccentColor::Amber
+    );
+    assert!(
+        ProviderDriverKind::OpenCode
+            .baseline_capabilities()
+            .subagent_cancel
+    );
+    assert!(
+        ProviderDriverKind::Antigravity
+            .baseline_capabilities()
+            .question
+    );
+    assert!(ProviderDriverKind::Acp.baseline_capabilities().question);
+    assert!(
+        !ProviderDriverKind::Pi
+            .baseline_capabilities()
+            .subagent_cancel
+    );
+}

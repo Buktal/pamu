@@ -6,9 +6,11 @@
 
 import type { SubagentStatus, TurnItem } from "@pamu/contracts";
 import { cn } from "cn";
-import { Bot, ChevronRight } from "lucide-react";
+import { Bot, ChevronRight, Square } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 
 export type SubagentSummaryRowItem = Extract<
@@ -16,8 +18,17 @@ export type SubagentSummaryRowItem = Extract<
   { kind: "subagent_summary" }
 >;
 
+export interface SubagentRowControls {
+  canCancel: boolean;
+  cancellingIds: ReadonlySet<string>;
+  onCancel: (nativeSubagentId: string) => void;
+}
+
 export interface SubagentSummaryRowProps {
   item: SubagentSummaryRowItem;
+  canCancel?: boolean;
+  cancelling?: boolean;
+  onCancel?: () => void;
 }
 
 const STATUS_DOT_CLASSES: Record<SubagentStatus, string> = {
@@ -76,13 +87,20 @@ export function SubagentStatusAvatar({
 }
 
 // Renders one collapsible single-line subagent summary card inline in the parent thread timeline.
-export function SubagentSummaryRow({ item }: SubagentSummaryRowProps) {
+export function SubagentSummaryRow({
+  item,
+  canCancel = false,
+  cancelling = false,
+  onCancel,
+}: SubagentSummaryRowProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
 
   const isActive = isSubagentActiveStatus(item.status);
   const statusLabel = t(STATUS_LABEL_KEYS[item.status]);
   const hasDetails = Boolean(item.promptPreview || item.summary || item.error);
+  const showCancelButton =
+    isActive && item.canCancel && Boolean(canCancel && onCancel);
 
   return (
     <div
@@ -91,47 +109,73 @@ export function SubagentSummaryRow({ item }: SubagentSummaryRowProps) {
       data-subagent-status={item.status}
       className="flex flex-col gap-1"
     >
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        aria-label={`${item.name} ${item.taskTitle ?? ""} ${statusLabel}`.trim()}
-        className="group/subagent flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <SubagentStatusAvatar status={item.status} />
-        <span className="shrink-0 font-medium text-info">{item.name}</span>
-        {item.role && (
-          <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0 text-xs text-muted-foreground">
-            {item.role}
-          </span>
-        )}
-        {item.taskTitle && (
-          <span className="min-w-0 truncate text-muted-foreground">
-            {item.taskTitle}
-          </span>
-        )}
-        {isActive && item.summary && item.summary !== item.taskTitle && (
-          <span
-            data-testid="subagent-live-step"
-            className="min-w-0 truncate text-sm text-subtle-foreground pamu-shimmer-text"
-          >
-            · {item.summary}
-          </span>
-        )}
-        {!isActive && (
-          <span className="ml-auto shrink-0 text-xs text-subtle-foreground">
-            {statusLabel}
-          </span>
-        )}
-        <ChevronRight
-          className={cn(
-            "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
-            expanded
-              ? "rotate-90 opacity-100"
-              : "opacity-0 group-hover/subagent:opacity-100 group-focus-visible/subagent:opacity-100",
+      <div className="flex min-w-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          aria-label={`${item.name} ${item.taskTitle ?? ""} ${statusLabel}`.trim()}
+          className="group/subagent flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <SubagentStatusAvatar status={item.status} />
+          <span className="shrink-0 font-medium text-info">{item.name}</span>
+          {item.role && (
+            <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0 text-xs text-muted-foreground">
+              {item.role}
+            </span>
           )}
-        />
-      </button>
+          {item.taskTitle && (
+            <span className="min-w-0 truncate text-muted-foreground">
+              {item.taskTitle}
+            </span>
+          )}
+          {isActive && item.summary && item.summary !== item.taskTitle && (
+            <span
+              data-testid="subagent-live-step"
+              className="min-w-0 truncate text-sm text-subtle-foreground pamu-shimmer-text"
+            >
+              · {item.summary}
+            </span>
+          )}
+          {!isActive && (
+            <span className="ml-auto shrink-0 text-xs text-subtle-foreground">
+              {statusLabel}
+            </span>
+          )}
+          <ChevronRight
+            className={cn(
+              "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
+              expanded
+                ? "rotate-90 opacity-100"
+                : "opacity-0 group-hover/subagent:opacity-100 group-focus-visible/subagent:opacity-100",
+            )}
+          />
+        </button>
+
+        {showCancelButton && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid={`subagent-cancel-${item.nativeSubagentId}`}
+            aria-label={t("subagents.stopActionAria", { name: item.name })}
+            disabled={cancelling}
+            onClick={onCancel}
+            className="shrink-0 gap-1 text-muted-foreground hover:text-foreground"
+          >
+            {cancelling ? (
+              <Spinner className="size-3" />
+            ) : (
+              <Square className="size-2.5 fill-current" />
+            )}
+            <span>
+              {cancelling
+                ? t("subagents.stoppingStatus")
+                : t("subagents.stopAction")}
+            </span>
+          </Button>
+        )}
+      </div>
 
       {expanded && (
         <div

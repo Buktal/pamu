@@ -6,9 +6,17 @@ import { describe, expect, test } from "bun:test";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
-import type { ExecutionPlan, FailureDetail, TurnItem } from "@pamu/contracts";
+import type {
+  ExecutionPlan,
+  FailureDetail,
+  Turn,
+  TurnItem,
+} from "@pamu/contracts";
+import { cancelSubagent } from "@/agent/client";
+import { CommandFailure } from "@/agent/errors";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SubagentOriginBadge } from "@/features/threads/interactions/SubagentOriginBadge";
+import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import {
   ThreadHistoryBottomBar,
   ThreadHistoryTopBar,
@@ -20,6 +28,9 @@ import { SubagentSummaryRow } from "@/features/threads/turn/SubagentSummaryRow";
 import { ToolCallRow } from "@/features/threads/turn/ToolCallRow";
 import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
+import { executeSubagentCancellation } from "@/features/threads/useThreadActions";
+import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
+import { installTestTransports } from "../../../support/transportHarness";
 
 // Wraps rendered test trees in TooltipProvider so Base UI Tooltip primitives render identically to App.tsx.
 function renderWithTooltip(node: ReactElement): string {
@@ -414,6 +425,7 @@ describe("History Paging & Mod+F Scope UI", () => {
       role: "Code Scout",
       taskTitle: "Inspect auth middleware",
       status: "running",
+      canCancel: true,
       summary: "Reading auth.ts",
       promptPreview: "Find all JWT checks",
       error: null,
@@ -433,6 +445,7 @@ describe("History Paging & Mod+F Scope UI", () => {
     const failedItem: Extract<TurnItem, { kind: "subagent_summary" }> = {
       ...runningItem,
       status: "failed",
+      canCancel: false,
       summary: "Stopped",
       error: "Permission denied",
       endedAt: 2_000,
@@ -454,5 +467,288 @@ describe("History Paging & Mod+F Scope UI", () => {
     );
     expect(badgeHtml).toContain('data-testid="subagent-origin-badge"');
     expect(badgeHtml).toContain("Researcher");
+  });
+
+  test("renders inline subagent Stop button strictly for active cancellable items on supported providers and wires cancelSubagent", async () => {
+    const runningCancellable: Extract<TurnItem, { kind: "subagent_summary" }> =
+      {
+        kind: "subagent_summary",
+        id: "subagent-sa-stop",
+        subagentId: "uuid-sa-stop",
+        nativeSubagentId: "sa-stop",
+        name: "Implementer",
+        role: "Worker",
+        taskTitle: "Patch endpoint",
+        status: "running",
+        canCancel: true,
+        summary: "Editing handler",
+        promptPreview: null,
+        error: null,
+        startedAt: 1_000,
+        endedAt: null,
+      };
+
+    // Supported provider + active cancellable card -> renders sibling inline Stop button.
+    const supportedHtml = renderWithTooltip(
+      createElement(SubagentSummaryRow, {
+        item: runningCancellable,
+        canCancel: DEFAULT_DRIVER_CAPABILITIES.claude.subagentCancel,
+        onCancel: () => {},
+      }),
+    );
+    expect(supportedHtml).toContain('data-testid="subagent-cancel-sa-stop"');
+    expect(supportedHtml).not.toContain(
+      'data-testid="subagent-cancel-sa-stop"[^>]*disabled=""',
+    );
+
+    // In-flight stopping state renders disabled button with spinner.
+    const stoppingHtml = renderWithTooltip(
+      createElement(SubagentSummaryRow, {
+        item: runningCancellable,
+        canCancel: true,
+        cancelling: true,
+        onCancel: () => {},
+      }),
+    );
+    expect(stoppingHtml).toMatch(
+      /data-testid="subagent-cancel-sa-stop"[^>]*disabled=""|disabled=""[^>]*data-testid="subagent-cancel-sa-stop"/,
+    );
+
+    // Unsupported providers (Pi, ACP, Antigravity) stay strictly read-only.
+    for (const driver of ["pi", "acp", "antigravity"] as const) {
+      const roHtml = renderWithTooltip(
+        createElement(SubagentSummaryRow, {
+          item: runningCancellable,
+          canCancel: DEFAULT_DRIVER_CAPABILITIES[driver].subagentCancel,
+          onCancel: () => {},
+        }),
+      );
+      expect(roHtml).not.toContain('data-testid="subagent-cancel-sa-stop"');
+    }
+
+    // Non-cancellable item (`canCancel: false`), idle, and terminal statuses never render Stop.
+    for (const variant of [
+      { ...runningCancellable, canCancel: false },
+      { ...runningCancellable, status: "idle" as const, canCancel: true },
+      { ...runningCancellable, status: "completed" as const, canCancel: false },
+      { ...runningCancellable, status: "cancelled" as const, canCancel: false },
+    ]) {
+      const hiddenHtml = renderWithTooltip(
+        createElement(SubagentSummaryRow, {
+          item: variant,
+          canCancel: true,
+          onCancel: () => {},
+        }),
+      );
+      expect(hiddenHtml).not.toContain('data-testid="subagent-cancel-sa-stop"');
+    }
+
+    // AssistantMessageRow plumbs `subagentControls` down to SubagentSummaryRow.
+    const activeTurn: Turn = {
+      id: "turn-sub",
+      kind: "standard",
+      ordinal: 1,
+      instanceId: null,
+      provider: null,
+      prompt: "run parallel subagents",
+      response: "",
+      status: "running",
+      permissionMode: "read_only",
+      attachments: [],
+      references: [],
+      queue: null,
+      error: null,
+      items: [runningCancellable],
+      failure: null,
+      startedAt: 1_000,
+      completedAt: null,
+    };
+    const assistantHtml = renderWithTooltip(
+      createElement(AssistantMessageRow, {
+        threadId: "thread-sub",
+        turn: activeTurn,
+        hasPendingInteraction: false,
+        canRetry: false,
+        retryDisabled: true,
+        onRetryTurn: () => {},
+        matches: [],
+        activeMatchIndex: -1,
+        subagentControls: {
+          canCancel: DEFAULT_DRIVER_CAPABILITIES.opencode.subagentCancel,
+          cancellingIds: new Set(["sa-stop"]),
+          onCancel: () => {},
+        },
+      }),
+    );
+    expect(assistantHtml).toMatch(
+      /data-testid="subagent-cancel-sa-stop"[^>]*disabled=""|disabled=""[^>]*data-testid="subagent-cancel-sa-stop"/,
+    );
+
+    // CompletedWorkFoldRow plumbs subagentControls for resumed background subagents inside folded segments.
+    const foldedTurn: Turn = {
+      ...activeTurn,
+      id: "turn-folded-sub",
+      status: "completed",
+      response: "Initial answer ready.",
+      items: [runningCancellable],
+      completedAt: 2_000,
+    };
+    const foldKey = "fold-sub-1";
+    threadViewMemory.setDisclosureExpanded("thread-folded-sub", foldKey, true);
+    const foldedHtml = renderWithTooltip(
+      createElement(AssistantMessageRow, {
+        threadId: "thread-folded-sub",
+        turn: foldedTurn,
+        presentation: {
+          workFold: {
+            id: foldKey,
+            durationMs: 1_000,
+            segments: [
+              {
+                kind: "subagent_summary",
+                id: runningCancellable.id,
+                item: runningCancellable,
+              },
+            ],
+            workItemCount: 1,
+          },
+          segments: [
+            { kind: "assistant_text", id: "msg-final", text: "Done." },
+          ],
+          hasActiveRunningWork: false,
+          contentLength: 5,
+        },
+        hasPendingInteraction: false,
+        canRetry: false,
+        retryDisabled: true,
+        onRetryTurn: () => {},
+        matches: [],
+        activeMatchIndex: -1,
+        subagentControls: {
+          canCancel: true,
+          cancellingIds: new Set<string>(),
+          onCancel: () => {},
+        },
+      }),
+    );
+    expect(foldedHtml).toContain('data-testid="completed-work-fold"');
+    expect(foldedHtml).toContain('data-testid="subagent-cancel-sa-stop"');
+    threadViewMemory.clearThread("thread-folded-sub");
+
+    // Client transport plumbing & executeSubagentCancellation dedup/error convergence.
+    const calls: Array<{ threadId: string; nativeSubagentId: string }> = [];
+    let releasePending!: () => void;
+    let mode: "resolve" | "not_active" | "error" | "hold" = "hold";
+    const errors: Array<{ threadId: string; message: string }> = [];
+    const syncCalls: string[] = [];
+    const inFlight = new Map<string, Set<string>>();
+
+    const restore = installTestTransports({
+      agent: {
+        cancelSubagent: async (params) => {
+          calls.push(params);
+          if (mode === "hold") {
+            await new Promise<void>((resolve) => {
+              releasePending = resolve;
+            });
+          } else if (mode === "not_active") {
+            throw new CommandFailure({
+              code: "subagent_not_active",
+              message: "already finished",
+            });
+          } else if (mode === "error") {
+            throw new CommandFailure({
+              code: "subagent_cancel_unsupported",
+              message: "unsupported",
+            });
+          }
+        },
+      },
+    });
+    try {
+      await executeSubagentCancellation({
+        threadId: "thread-sub",
+        nativeSubagentId: "sa-blocked",
+        canCancel: false,
+        exitSettling: false,
+        inFlightByThread: inFlight,
+        onSyncCancelling: (tid) => syncCalls.push(tid),
+        onError: (tid, message) => errors.push({ threadId: tid, message }),
+        fallbackError: "fallback",
+      });
+      expect(calls).toHaveLength(0);
+
+      // Concurrent click while in-flight deduplicates to a single transport call.
+      const firstCancel = executeSubagentCancellation({
+        threadId: "thread-sub",
+        nativeSubagentId: "sa-stop",
+        canCancel: true,
+        exitSettling: false,
+        inFlightByThread: inFlight,
+        onSyncCancelling: (tid) => syncCalls.push(tid),
+        onError: (tid, message) => errors.push({ threadId: tid, message }),
+        fallbackError: "fallback",
+      });
+      const dupCancel = await executeSubagentCancellation({
+        threadId: "thread-sub",
+        nativeSubagentId: "sa-stop",
+        canCancel: true,
+        exitSettling: false,
+        inFlightByThread: inFlight,
+        onSyncCancelling: (tid) => syncCalls.push(tid),
+        onError: (tid, message) => errors.push({ threadId: tid, message }),
+        fallbackError: "fallback",
+      });
+      expect(dupCancel).toBe(false);
+      expect(inFlight.get("thread-sub")?.has("sa-stop")).toBe(true);
+      releasePending();
+      expect(await firstCancel).toBe(true);
+      expect(inFlight.has("thread-sub")).toBe(false);
+      expect(calls).toEqual([
+        { threadId: "thread-sub", nativeSubagentId: "sa-stop" },
+      ]);
+
+      // Benign `subagent_not_active` race does not emit an error notice.
+      mode = "not_active";
+      await executeSubagentCancellation({
+        threadId: "thread-sub",
+        nativeSubagentId: "sa-race",
+        canCancel: true,
+        exitSettling: false,
+        inFlightByThread: inFlight,
+        onSyncCancelling: () => {},
+        onError: (tid, message) => errors.push({ threadId: tid, message }),
+        fallbackError: "fallback",
+      });
+      expect(errors).toHaveLength(0);
+
+      // Non-benign failure surfaces error message and clears inflight lock.
+      mode = "error";
+      await executeSubagentCancellation({
+        threadId: "thread-sub",
+        nativeSubagentId: "sa-err",
+        canCancel: true,
+        exitSettling: false,
+        inFlightByThread: inFlight,
+        onSyncCancelling: () => {},
+        onError: (tid, message) => errors.push({ threadId: tid, message }),
+        fallbackError: "fallback",
+      });
+      expect(errors).toHaveLength(1);
+      expect(inFlight.has("thread-sub")).toBe(false);
+
+      // Direct transport check
+      mode = "resolve";
+      await cancelSubagent({
+        threadId: "thread-direct",
+        nativeSubagentId: "sa-2",
+      });
+      expect(calls[calls.length - 1]).toEqual({
+        threadId: "thread-direct",
+        nativeSubagentId: "sa-2",
+      });
+    } finally {
+      restore();
+    }
   });
 });

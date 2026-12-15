@@ -497,7 +497,10 @@ impl LiveTurnState {
                     updated.push(item.clone());
                 }
                 TurnItem::SubagentSummary {
-                    status, ended_at, ..
+                    status,
+                    can_cancel,
+                    ended_at,
+                    ..
                 } if (*status != SubagentStatus::Idle && !status.is_terminal())
                     || (*status == SubagentStatus::Idle
                         && terminal_status != TurnStatus::Completed) =>
@@ -507,6 +510,7 @@ impl LiveTurnState {
                     } else {
                         SubagentStatus::Interrupted
                     };
+                    *can_cancel = false;
                     if ended_at.is_none() {
                         *ended_at = Some(now_ms);
                     }

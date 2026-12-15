@@ -417,12 +417,15 @@ describe("multi-instance onboarding, grouping, labeling, and active selection", 
 });
 
 describe("honest Capability Matrix derivation", () => {
-  test("reflects verified built-in capabilities accurately (Claude PDF, Pi no hot-switch permission, Antigravity no question)", () => {
+  test("reflects verified built-in capabilities accurately (Claude PDF, Pi no hot-switch permission/subagentCancel, Antigravity question without subagents)", () => {
     const claudeMatrix = buildCapabilityMatrix({ driver: "claude" });
     expect(claudeMatrix.awaitingAcpNegotiation).toBe(false);
     expect(claudeMatrix.items.find((i) => i.key === "pdfInline")?.state).toBe(
       "supported",
     );
+    expect(
+      claudeMatrix.items.find((i) => i.key === "subagentCancel")?.state,
+    ).toBe("supported");
 
     const piMatrix = buildCapabilityMatrix({ driver: "pi" });
     expect(
@@ -431,9 +434,15 @@ describe("honest Capability Matrix derivation", () => {
     expect(piMatrix.items.find((i) => i.key === "hotSwitchModel")?.state).toBe(
       "supported",
     );
+    expect(piMatrix.items.find((i) => i.key === "subagentCancel")?.state).toBe(
+      "unsupported",
+    );
 
     const agyMatrix = buildCapabilityMatrix({ driver: "antigravity" });
     expect(agyMatrix.items.find((i) => i.key === "question")?.state).toBe(
+      "supported",
+    );
+    expect(agyMatrix.items.find((i) => i.key === "subagents")?.state).toBe(
       "unsupported",
     );
   });

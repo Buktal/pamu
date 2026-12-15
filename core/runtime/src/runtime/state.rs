@@ -140,6 +140,14 @@ pub(super) struct QuotaPushThrottle {
     pub generation: u64,
 }
 
+/// Tracks live native subagent ownership and individual-cancel support on a provider connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::runtime) struct TrackedSubagentState {
+    pub turn_id: Uuid,
+    pub status: SubagentStatus,
+    pub can_cancel: bool,
+}
+
 /// Active provider connection bookkeeping for one thread.
 pub(super) struct Connection {
     pub generation: Uuid,
@@ -160,7 +168,7 @@ pub(super) struct Connection {
     pub applied_workspace_trust: WorkspaceSessionTrustPolicy,
     pub needs_restart: bool,
     pub last_activity_at: std::time::Instant,
-    pub subagent_states: HashMap<String, (Uuid, SubagentStatus)>,
+    pub subagent_states: HashMap<String, TrackedSubagentState>,
 }
 
 /// Bounded two-slot abort handle tracker for one thread's active streaming batch and checkpoint timers.

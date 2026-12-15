@@ -6,6 +6,7 @@
 
 import {
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_DRIVER_ACCENT_COLOR,
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
   type DesktopSettingsPatch,
@@ -44,24 +45,36 @@ export function createDefaultBuiltinInstances(): Record<
   ProviderInstanceConfig
 > {
   return {
-    claude: makeBuiltinInstance("claude", "claude", "Claude Code", "orange", {
-      driver: "claude",
-      binaryPath: null,
-      homePath: null,
-      customModels: [],
-    }),
-    codex: makeBuiltinInstance("codex", "codex", "Codex", "emerald", {
-      driver: "codex",
-      binaryPath: null,
-      homePath: null,
-      shadowHomePath: null,
-      customModels: [],
-    }),
+    claude: makeBuiltinInstance(
+      "claude",
+      "claude",
+      "Claude Code",
+      DEFAULT_DRIVER_ACCENT_COLOR.claude,
+      {
+        driver: "claude",
+        binaryPath: null,
+        homePath: null,
+        customModels: [],
+      },
+    ),
+    codex: makeBuiltinInstance(
+      "codex",
+      "codex",
+      "Codex",
+      DEFAULT_DRIVER_ACCENT_COLOR.codex,
+      {
+        driver: "codex",
+        binaryPath: null,
+        homePath: null,
+        shadowHomePath: null,
+        customModels: [],
+      },
+    ),
     antigravity: makeBuiltinInstance(
       "antigravity",
       "antigravity",
       "Google Antigravity",
-      "blue",
+      DEFAULT_DRIVER_ACCENT_COLOR.antigravity,
       {
         driver: "antigravity",
         binaryPath: null,
@@ -76,7 +89,7 @@ export function createDefaultBuiltinInstances(): Record<
       "opencode",
       "opencode",
       "OpenCode",
-      "violet",
+      DEFAULT_DRIVER_ACCENT_COLOR.opencode,
       {
         driver: "opencode",
         binaryPath: null,
@@ -85,7 +98,7 @@ export function createDefaultBuiltinInstances(): Record<
         customModels: [],
       },
     ),
-    pi: makeBuiltinInstance("pi", "pi", "Pi", "cyan", {
+    pi: makeBuiltinInstance("pi", "pi", "Pi", DEFAULT_DRIVER_ACCENT_COLOR.pi, {
       driver: "pi",
       binaryPath: null,
       launchArgs: null,

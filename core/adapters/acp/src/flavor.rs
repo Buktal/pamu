@@ -21,8 +21,8 @@ use tokio::time::timeout;
 use pamu_adapter_support::process::{self, CliProbeError};
 use pamu_provider_api::{
     AcpAuthMethodInfo, AcpAuthMethodKind, AcpSourceKind, PermissionMode, ProviderAuthStatus,
-    ProviderCapabilities, ProviderCatalog, ProviderDriverConfig, ProviderFuture, ProviderSettings,
-    ProviderStatus, ProviderUnavailableKind, SlashCommandInfo,
+    ProviderCapabilities, ProviderCatalog, ProviderDriverConfig, ProviderDriverKind,
+    ProviderFuture, ProviderSettings, ProviderStatus, ProviderUnavailableKind, SlashCommandInfo,
 };
 
 use crate::{HANDSHAKE, transport};
@@ -238,31 +238,8 @@ pub fn build_spawn_command(
 }
 
 /// Conservative baseline capabilities for generic ACP local instances prior to `initialize` handshake.
-pub const GENERIC_ACP_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
-    text_streaming: true,
-    tool_progress: false,
-    interrupt: true,
-    approval: true,
-    question: true,
-    resume: false,
-    image_inline: false,
-    pdf_inline: false,
-    max_inline_attachment_bytes: None,
-    max_inline_total_bytes: None,
-    model_catalog: false,
-    slash_commands: false,
-    hot_switch_model: false,
-    hot_switch_permission: false,
-    compact: false,
-    compact_custom_instructions: false,
-    fork_session: false,
-    fork_at_turn: false,
-    list_native_sessions: false,
-    subagents: false,
-    subagent_cancel: false,
-    context_usage: false,
-    dynamic_capabilities: true,
-};
+pub const GENERIC_ACP_BASELINE_CAPABILITIES: ProviderCapabilities =
+    ProviderDriverKind::Acp.baseline_capabilities();
 
 /// Generic ACP flavor executing arbitrary user-configured `local` commands with literal argument arrays.
 /// Official registry entries (`AcpSourceKind::Registry`) are dispatched by the registry flavor.

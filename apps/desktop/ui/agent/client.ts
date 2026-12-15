@@ -267,6 +267,13 @@ export const interruptTurn = bindCommand("interruptTurn", async (params) => {
   });
 });
 
+export const cancelSubagent = bindCommand("cancelSubagent", async (params) => {
+  await invokeCommand("agent_cancel_subagent", {
+    threadId: params.threadId,
+    nativeSubagentId: params.nativeSubagentId,
+  });
+});
+
 export const fetchThreadSnapshot = bindCommand(
   "fetchThreadSnapshot",
   (threadId) => invokeCommand<ThreadSnapshot>("agent_snapshot", { threadId }),

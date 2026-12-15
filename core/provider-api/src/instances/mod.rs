@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{CONTRACTS_FILE, PermissionMode};
+use crate::{CONTRACTS_FILE, PermissionMode, ProviderCapabilities};
 
 pub use configs::{
     AcpInstanceConfig, AntigravityInstanceConfig, ClaudeInstanceConfig, CodexInstanceConfig,
@@ -62,6 +62,16 @@ pub const BUILTIN_DRIVER_KINDS: &[ProviderDriverKind] = &[
     ProviderDriverKind::Antigravity,
     ProviderDriverKind::OpenCode,
     ProviderDriverKind::Pi,
+];
+
+/// Exhaustive ordered list of all supported provider driver kinds (5 built-in + generic ACP).
+pub const ALL_DRIVER_KINDS: &[ProviderDriverKind] = &[
+    ProviderDriverKind::Claude,
+    ProviderDriverKind::Codex,
+    ProviderDriverKind::Antigravity,
+    ProviderDriverKind::OpenCode,
+    ProviderDriverKind::Pi,
+    ProviderDriverKind::Acp,
 ];
 
 /// Supported provider driver kinds converged to 5 built-in first-class drivers + 1 generic ACP driver.
@@ -142,6 +152,178 @@ impl ProviderDriverKind {
             Self::OpenCode => ProviderAccentColor::Violet,
             Self::Pi => ProviderAccentColor::Amber,
             Self::Acp => ProviderAccentColor::Slate,
+        }
+    }
+}
+
+const MIB: u64 = 1024 * 1024;
+
+const CLAUDE_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
+    text_streaming: true,
+    tool_progress: true,
+    interrupt: true,
+    approval: true,
+    question: true,
+    resume: true,
+    image_inline: true,
+    pdf_inline: true,
+    max_inline_attachment_bytes: Some(28 * MIB),
+    max_inline_total_bytes: Some(28 * MIB),
+    model_catalog: true,
+    slash_commands: true,
+    hot_switch_model: true,
+    hot_switch_permission: true,
+    compact: true,
+    compact_custom_instructions: true,
+    fork_session: true,
+    fork_at_turn: true,
+    list_native_sessions: true,
+    subagents: true,
+    subagent_cancel: true,
+    context_usage: true,
+    dynamic_capabilities: false,
+};
+
+const CODEX_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
+    text_streaming: true,
+    tool_progress: true,
+    interrupt: true,
+    approval: true,
+    question: true,
+    resume: true,
+    image_inline: true,
+    pdf_inline: false,
+    max_inline_attachment_bytes: Some(20 * MIB),
+    max_inline_total_bytes: Some(50 * MIB),
+    model_catalog: true,
+    slash_commands: false,
+    hot_switch_model: true,
+    hot_switch_permission: true,
+    compact: true,
+    compact_custom_instructions: false,
+    fork_session: true,
+    fork_at_turn: true,
+    list_native_sessions: true,
+    subagents: true,
+    subagent_cancel: true,
+    context_usage: true,
+    dynamic_capabilities: false,
+};
+
+const ANTIGRAVITY_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
+    text_streaming: true,
+    tool_progress: true,
+    interrupt: true,
+    approval: true,
+    question: true,
+    resume: true,
+    image_inline: true,
+    pdf_inline: false,
+    max_inline_attachment_bytes: Some(20 * MIB),
+    max_inline_total_bytes: Some(50 * MIB),
+    model_catalog: true,
+    slash_commands: true,
+    hot_switch_model: true,
+    hot_switch_permission: true,
+    compact: false,
+    compact_custom_instructions: false,
+    fork_session: false,
+    fork_at_turn: false,
+    list_native_sessions: false,
+    subagents: false,
+    subagent_cancel: false,
+    context_usage: false,
+    dynamic_capabilities: true,
+};
+
+const OPENCODE_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
+    text_streaming: true,
+    tool_progress: true,
+    interrupt: true,
+    approval: true,
+    question: true,
+    resume: true,
+    image_inline: true,
+    pdf_inline: false,
+    max_inline_attachment_bytes: Some(10 * MIB),
+    max_inline_total_bytes: Some(20 * MIB),
+    model_catalog: true,
+    slash_commands: true,
+    hot_switch_model: true,
+    hot_switch_permission: true,
+    compact: true,
+    compact_custom_instructions: false,
+    fork_session: true,
+    fork_at_turn: true,
+    list_native_sessions: true,
+    subagents: true,
+    subagent_cancel: true,
+    context_usage: true,
+    dynamic_capabilities: false,
+};
+
+const PI_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
+    text_streaming: true,
+    tool_progress: true,
+    interrupt: true,
+    approval: true,
+    question: true,
+    resume: true,
+    image_inline: true,
+    pdf_inline: false,
+    max_inline_attachment_bytes: Some(10 * MIB),
+    max_inline_total_bytes: Some(20 * MIB),
+    model_catalog: true,
+    slash_commands: true,
+    hot_switch_model: true,
+    hot_switch_permission: false,
+    compact: true,
+    compact_custom_instructions: true,
+    fork_session: true,
+    fork_at_turn: true,
+    list_native_sessions: true,
+    subagents: true,
+    subagent_cancel: false,
+    context_usage: true,
+    dynamic_capabilities: false,
+};
+
+const ACP_BASELINE_CAPABILITIES: ProviderCapabilities = ProviderCapabilities {
+    text_streaming: true,
+    tool_progress: false,
+    interrupt: true,
+    approval: true,
+    question: true,
+    resume: false,
+    image_inline: false,
+    pdf_inline: false,
+    max_inline_attachment_bytes: None,
+    max_inline_total_bytes: None,
+    model_catalog: false,
+    slash_commands: false,
+    hot_switch_model: false,
+    hot_switch_permission: false,
+    compact: false,
+    compact_custom_instructions: false,
+    fork_session: false,
+    fork_at_turn: false,
+    list_native_sessions: false,
+    subagents: false,
+    subagent_cancel: false,
+    context_usage: false,
+    dynamic_capabilities: true,
+};
+
+impl ProviderDriverKind {
+    /// Returns the authoritative static capability baseline for this driver kind before live handshake refinement.
+    pub const fn baseline_capabilities(self) -> ProviderCapabilities {
+        match self {
+            Self::Claude => CLAUDE_BASELINE_CAPABILITIES,
+            Self::Codex => CODEX_BASELINE_CAPABILITIES,
+            Self::Antigravity => ANTIGRAVITY_BASELINE_CAPABILITIES,
+            Self::OpenCode => OPENCODE_BASELINE_CAPABILITIES,
+            Self::Pi => PI_BASELINE_CAPABILITIES,
+            Self::Acp => ACP_BASELINE_CAPABILITIES,
         }
     }
 

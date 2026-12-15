@@ -194,6 +194,7 @@ pub fn run() {
             commands::runtime::turns::agent_get_turn_item_detail,
             commands::runtime::turns::agent_send,
             commands::runtime::turns::agent_interrupt,
+            commands::runtime::turns::agent_cancel_subagent,
             commands::runtime::turns::agent_respond,
             commands::runtime::turns::agent_subscribe,
             commands::runtime::turns::agent_unsubscribe,

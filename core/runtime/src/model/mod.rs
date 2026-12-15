@@ -433,6 +433,8 @@ pub enum TurnItem {
         #[serde(default)]
         prompt_preview: Option<String>,
         status: SubagentStatus,
+        #[serde(default)]
+        can_cancel: bool,
         summary: Option<String>,
         #[serde(default)]
         error: Option<String>,

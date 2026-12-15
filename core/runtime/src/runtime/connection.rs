@@ -30,7 +30,7 @@ use crate::{
 
 use super::{
     AgentRuntime,
-    state::{ActiveTurn, RuntimeInner, State},
+    state::{ActiveTurn, RuntimeInner, State, TrackedSubagentState},
 };
 
 /// Maximum wait for the provider to acknowledge an interrupt before forced settlement.
@@ -393,8 +393,14 @@ impl State {
             if update.status.is_terminal() {
                 conn.subagent_states.remove(&update.native_subagent_id);
             } else {
-                conn.subagent_states
-                    .insert(update.native_subagent_id.clone(), (turn_id, update.status));
+                conn.subagent_states.insert(
+                    update.native_subagent_id.clone(),
+                    TrackedSubagentState {
+                        turn_id,
+                        status: update.status,
+                        can_cancel: update.status.is_active() && update.can_cancel,
+                    },
+                );
             }
         }
         if let Some(live) = self
@@ -434,7 +440,11 @@ impl State {
         if let Some(conn) = self.connections.get_mut(&thread_id) {
             conn.subagent_states
                 .entry(delta.native_subagent_id.clone())
-                .or_insert((turn_id, SubagentStatus::Running));
+                .or_insert(TrackedSubagentState {
+                    turn_id,
+                    status: SubagentStatus::Running,
+                    can_cancel: false,
+                });
         }
         if let Some(live) = self
             .live_turns
@@ -470,9 +480,10 @@ impl State {
         terminal_status: TurnStatus,
     ) {
         if let Some(conn) = self.connections.get_mut(&thread_id) {
-            conn.subagent_states.retain(|_, (sub_turn, status)| {
-                *sub_turn != turn_id
-                    || (*status == SubagentStatus::Idle && terminal_status == TurnStatus::Completed)
+            conn.subagent_states.retain(|_, state| {
+                state.turn_id != turn_id
+                    || (state.status == SubagentStatus::Idle
+                        && terminal_status == TurnStatus::Completed)
             });
         }
     }
@@ -489,9 +500,7 @@ impl State {
             .map(|conn| {
                 conn.subagent_states
                     .drain()
-                    .map(|(native_id, (turn_id, tracked_status))| {
-                        (turn_id, native_id, tracked_status)
-                    })
+                    .map(|(native_id, state)| (state.turn_id, native_id, state.status))
                     .collect()
             })
             .unwrap_or_default();
@@ -504,7 +513,10 @@ impl State {
                 continue;
             };
             if let crate::model::TurnItem::SubagentSummary {
-                status, ended_at, ..
+                status,
+                can_cancel,
+                ended_at,
+                ..
             } = &mut item
             {
                 if status.is_terminal() {
@@ -515,6 +527,7 @@ impl State {
                 } else {
                     SubagentStatus::Interrupted
                 };
+                *can_cancel = false;
                 if ended_at.is_none() {
                     *ended_at = Some(now_ms);
                 }
@@ -538,7 +551,7 @@ impl State {
         self.connections.get(&thread_id).is_some_and(|conn| {
             conn.subagent_states
                 .values()
-                .any(|(_, status)| status.is_active())
+                .any(|state| state.status.is_active())
         })
     }
 

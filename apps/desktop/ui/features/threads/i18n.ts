@@ -260,6 +260,9 @@ export const threadsLocale = defineLocaleBundle({
       promptLabel: "任务指令",
       failureLabel: "执行失败",
       noDetailsHint: "暂无更多过程摘要。",
+      stopAction: "停止",
+      stopActionAria: "停止子 Agent：{{name}}",
+      stoppingStatus: "停止中",
     },
   },
   "en-US": {
@@ -529,6 +532,9 @@ export const threadsLocale = defineLocaleBundle({
       promptLabel: "Task Prompt",
       failureLabel: "Failure",
       noDetailsHint: "No additional summary recorded.",
+      stopAction: "Stop",
+      stopActionAria: "Stop subagent: {{name}}",
+      stoppingStatus: "Stopping",
     },
   },
 });

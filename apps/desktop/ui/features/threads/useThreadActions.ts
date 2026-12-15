@@ -22,6 +22,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  cancelSubagent,
   cancelThreadCompaction,
   compactThread,
   interruptTurn,
@@ -49,6 +50,7 @@ import {
   submitRetryTurn,
 } from "./submission/turnSubmission";
 import { threadSubmitRegistry } from "./submission/turnSubmitGuard";
+import type { SubagentRowControls } from "./turn/SubagentSummaryRow";
 
 export interface EscapeStopContext {
   defaultPrevented: boolean;
@@ -119,6 +121,7 @@ interface UseThreadActionsParams {
   attachmentsCanSubmit: boolean;
   hasAttachmentsPendingOrReady?: boolean;
   compactSupported?: boolean;
+  subagentCancelSupported?: boolean;
   hasCompletedTurns?: boolean;
   readReadyAttachments: () => TurnAttachmentMeta[];
   onClearSubmittedAttachments: () => void;
@@ -126,6 +129,107 @@ interface UseThreadActionsParams {
   composerEditorRef?: RefObject<ComposerEditorHandle | null>;
   dismissRecoveryTurn: (turnId: string) => void;
   onRestoreThread?: (threadId: string) => Promise<Thread | null>;
+}
+
+const EMPTY_CANCELLING_IDS: ReadonlySet<string> = new Set();
+
+// Dispatches one single-flight subagent cancel command with per-thread dedup and benign-race handling.
+export async function executeSubagentCancellation(params: {
+  threadId: string;
+  nativeSubagentId: string;
+  canCancel: boolean;
+  exitSettling: boolean;
+  inFlightByThread: Map<string, Set<string>>;
+  onSyncCancelling: (targetThreadId: string) => void;
+  onError: (targetThreadId: string, message: string) => void;
+  fallbackError: string;
+}): Promise<boolean> {
+  const {
+    threadId,
+    nativeSubagentId,
+    canCancel,
+    exitSettling,
+    inFlightByThread,
+    onSyncCancelling,
+    onError,
+    fallbackError,
+  } = params;
+  if (exitSettling || !canCancel) return false;
+  const activeSet = inFlightByThread.get(threadId) ?? new Set<string>();
+  if (activeSet.has(nativeSubagentId)) return false;
+  activeSet.add(nativeSubagentId);
+  inFlightByThread.set(threadId, activeSet);
+  onSyncCancelling(threadId);
+  try {
+    await cancelSubagent({ threadId, nativeSubagentId });
+    return true;
+  } catch (error) {
+    if (!hasCommandFailureCode(error, "subagent_not_active")) {
+      onError(threadId, extractErrorMessage(error) || fallbackError);
+    }
+    return false;
+  } finally {
+    const targetSet = inFlightByThread.get(threadId);
+    targetSet?.delete(nativeSubagentId);
+    if (targetSet && targetSet.size === 0) {
+      inFlightByThread.delete(threadId);
+    }
+    onSyncCancelling(threadId);
+  }
+}
+
+// Coordinates per-subagent inline cancellation state with single-flight dedup per thread.
+function useSubagentCancellation({
+  threadId,
+  canCancel,
+  exitSettling,
+  setThreadSendError,
+}: {
+  threadId: string;
+  canCancel: boolean;
+  exitSettling: boolean;
+  setThreadSendError: (threadId: string, message: string | null) => void;
+}): SubagentRowControls {
+  const { t } = useTranslation();
+  const inFlightByThreadRef = useRef<Map<string, Set<string>>>(new Map());
+  const [cancellingState, setCancellingState] = useState<{
+    threadId: string;
+    ids: ReadonlySet<string>;
+  }>(() => ({ threadId, ids: EMPTY_CANCELLING_IDS }));
+
+  const cancellingIds = useMemo(() => {
+    if (cancellingState.threadId !== threadId) {
+      return EMPTY_CANCELLING_IDS;
+    }
+    return cancellingState.ids;
+  }, [cancellingState, threadId]);
+
+  const onCancel = useCallback(
+    (nativeSubagentId: string) => {
+      void executeSubagentCancellation({
+        threadId,
+        nativeSubagentId,
+        canCancel,
+        exitSettling,
+        inFlightByThread: inFlightByThreadRef.current,
+        onSyncCancelling: (targetThreadId) => {
+          const ids = inFlightByThreadRef.current.get(targetThreadId);
+          setCancellingState({
+            threadId: targetThreadId,
+            ids: ids && ids.size > 0 ? new Set(ids) : EMPTY_CANCELLING_IDS,
+          });
+        },
+        onError: setThreadSendError,
+        fallbackError: t("errors.cancelSubagentFailed"),
+      });
+    },
+    [canCancel, exitSettling, setThreadSendError, t, threadId],
+  );
+
+  return useMemo(
+    () => ({ canCancel, cancellingIds, onCancel }),
+    [canCancel, cancellingIds, onCancel],
+  );
 }
 
 // Coordinates single-source thread activity derivation and turn/thread action handlers.
@@ -151,6 +255,7 @@ export function useThreadActions({
   attachmentsCanSubmit,
   hasAttachmentsPendingOrReady = false,
   compactSupported = false,
+  subagentCancelSupported = false,
   hasCompletedTurns = false,
   readReadyAttachments,
   onClearSubmittedAttachments,
@@ -180,6 +285,13 @@ export function useThreadActions({
   const interruptInFlightRef = useRef<string | null>(null);
   const compactInFlightRef = useRef(false);
   const cancelCompactionInFlightRef = useRef(false);
+
+  const subagentControls = useSubagentCancellation({
+    threadId,
+    canCancel: subagentCancelSupported && !isArchived && !isInstanceDeleted,
+    exitSettling,
+    setThreadSendError,
+  });
 
   const submitGuard = threadSubmitRegistry.get(threadId);
   const execution = useMemo(
@@ -670,6 +782,7 @@ export function useThreadActions({
     isCompacting,
     isCancellingCompaction,
     retriedFailedTurnId,
+    subagentControls,
     handleInterrupt,
     handleRestoreArchived,
     handleChangePermissionMode,

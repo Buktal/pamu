@@ -29,8 +29,8 @@ use pamu_adapter_support::{
 };
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCapabilities,
-    ProviderCatalog, ProviderCommand, ProviderDescription, ProviderEvent, ProviderFuture,
+    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
+    ProviderCommand, ProviderDescription, ProviderDriverKind, ProviderEvent, ProviderFuture,
     ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
 };
 
@@ -45,31 +45,7 @@ impl ProviderAdapter for CodexAdapter {
             id: "codex",
             name: "Codex",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                tool_progress: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                image_inline: true,
-                pdf_inline: false,
-                max_inline_attachment_bytes: Some(20 * 1024 * 1024),
-                max_inline_total_bytes: Some(50 * 1024 * 1024),
-                model_catalog: true,
-                slash_commands: false,
-                hot_switch_model: true,
-                hot_switch_permission: true,
-                compact: true,
-                compact_custom_instructions: false,
-                fork_session: true,
-                fork_at_turn: true,
-                list_native_sessions: true,
-                subagents: true,
-                subagent_cancel: true,
-                context_usage: true,
-                dynamic_capabilities: false,
-            },
+            capabilities: ProviderDriverKind::Codex.baseline_capabilities(),
         }
     }
 

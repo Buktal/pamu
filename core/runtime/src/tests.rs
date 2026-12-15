@@ -229,6 +229,14 @@ fn runtime_core_provider_and_turn_errors_map_to_stable_codes_and_sanitized_summa
             CommandFailureCode::TurnNotActive,
         ),
         (
+            RuntimeCoreError::SubagentNotActive.into(),
+            CommandFailureCode::SubagentNotActive,
+        ),
+        (
+            RuntimeCoreError::SubagentCancelUnsupported.into(),
+            CommandFailureCode::SubagentCancelUnsupported,
+        ),
+        (
             RuntimeCoreError::TurnNotFound.into(),
             CommandFailureCode::TurnNotFound,
         ),

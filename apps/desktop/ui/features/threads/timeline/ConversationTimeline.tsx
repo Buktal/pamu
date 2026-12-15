@@ -20,6 +20,7 @@ import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import { isImeComposing } from "@/lib/shortcuts";
 import type { ThreadForkContext } from "../fork";
 import { threadViewMemory } from "../threadViewMemory";
+import type { SubagentRowControls } from "../turn/SubagentSummaryRow";
 import { AssistantMessageRow, UserMessageRow } from "../turn/TurnMessageRows";
 import {
   ThreadHistoryBottomBar,
@@ -70,6 +71,7 @@ interface ConversationTimelineProps {
   checkpointRestoreContext?: CheckpointRestoreContext;
   cancellingCompaction?: boolean;
   onCancelCompaction?: () => void;
+  subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
   onEditAndResend?: (prompt: string) => void;
 }
@@ -128,6 +130,7 @@ export function ConversationTimeline({
   checkpointRestoreContext,
   cancellingCompaction = false,
   onCancelCompaction,
+  subagentControls,
   forkContext,
   onEditAndResend,
 }: ConversationTimelineProps) {
@@ -361,6 +364,7 @@ export function ConversationTimeline({
           checkpointRestoreContext={checkpointRestoreContext}
           cancellingCompaction={cancellingCompaction}
           onCancelCompaction={onCancelCompaction}
+          subagentControls={subagentControls}
           forkContext={forkContext}
         />
       </div>

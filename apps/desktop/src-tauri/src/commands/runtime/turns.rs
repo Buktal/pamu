@@ -54,6 +54,20 @@ pub async fn agent_interrupt(
         .map_err(HostCommandError::from)
 }
 
+/// Cancels one active native subagent on `thread_id` without interrupting the parent turn.
+#[tauri::command]
+pub async fn agent_cancel_subagent(
+    _main: MainWindow,
+    runtime: State<'_, AgentRuntime>,
+    thread_id: Uuid,
+    native_subagent_id: String,
+) -> HostResult<()> {
+    runtime
+        .cancel_subagent(thread_id, &native_subagent_id)
+        .await
+        .map_err(HostCommandError::from)
+}
+
 /// Delivers a user reply to a pending blocking interaction request on `thread_id`.
 #[tauri::command]
 pub async fn agent_respond(

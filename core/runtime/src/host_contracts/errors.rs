@@ -53,6 +53,8 @@ define_command_failure_codes!(
     ThreadNotFound => "thread_not_found",
     TurnInProgress => "turn_in_progress",
     TurnNotActive => "turn_not_active",
+    SubagentNotActive => "subagent_not_active",
+    SubagentCancelUnsupported => "subagent_cancel_unsupported",
     TurnNotFound => "turn_not_found",
     TurnItemNotFound => "turn_item_not_found",
     RequestClosed => "request_closed",

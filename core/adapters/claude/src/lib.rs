@@ -30,7 +30,7 @@ use pamu_adapter_support::{
 use pamu_provider_api::{
     ExternalSessionLockStatus, ForkNativeSessionRequest, ForkNativeSessionResult,
     NativeSessionHistory, NativeSessionListPage, NativeSessionListRequest, NativeSessionOpError,
-    ProviderAdapter, ProviderCapabilities, ProviderCatalog, ProviderCommand, ProviderDescription,
+    ProviderAdapter, ProviderCatalog, ProviderCommand, ProviderDescription, ProviderDriverKind,
     ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus,
     SessionContext, WorkspaceSessionTrustPolicy,
 };
@@ -56,31 +56,7 @@ impl ProviderAdapter for ClaudeAdapter {
             id: "claude",
             name: "Claude Code",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                tool_progress: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                image_inline: true,
-                pdf_inline: true,
-                max_inline_attachment_bytes: Some(28 * 1024 * 1024),
-                max_inline_total_bytes: Some(28 * 1024 * 1024),
-                model_catalog: true,
-                slash_commands: true,
-                hot_switch_model: true,
-                hot_switch_permission: true,
-                compact: true,
-                compact_custom_instructions: true,
-                fork_session: true,
-                fork_at_turn: true,
-                list_native_sessions: true,
-                subagents: true,
-                subagent_cancel: true,
-                context_usage: true,
-                dynamic_capabilities: false,
-            },
+            capabilities: ProviderDriverKind::Claude.baseline_capabilities(),
         }
     }
 

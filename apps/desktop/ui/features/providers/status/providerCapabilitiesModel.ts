@@ -1,10 +1,11 @@
 /**
  * Pure capability matrix model translating Rust-declared and live-negotiated ProviderCapabilities
- * into the 11 honest capability rows rendered in Settings -> Providers and enforced in the composer.
+ * into all 23 honest capability rows rendered in Settings -> Providers and enforced in the composer.
  * Re-exports authoritative baseline capability tables from `@/lib/providerDrivers`.
  */
 import type { ProviderCapabilities, ProviderDriverKind } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
+import { formatByteSize } from "@/lib/format";
 import {
   DEFAULT_DRIVER_CAPABILITIES,
   getDefaultDriverCapabilities,
@@ -18,69 +19,80 @@ export type CapabilitySupportState =
   | "negotiated-pending";
 
 export interface CapabilityMatrixItem {
-  key: keyof Pick<
-    ProviderCapabilities,
-    | "textStreaming"
-    | "toolProgress"
-    | "approval"
-    | "question"
-    | "resume"
-    | "imageInline"
-    | "pdfInline"
-    | "modelCatalog"
-    | "slashCommands"
-    | "hotSwitchModel"
-    | "hotSwitchPermission"
-  >;
+  key: keyof ProviderCapabilities;
   labelKey: TranslationKey;
   state: CapabilitySupportState;
+  valueLabel: string | null;
 }
 
-const CAPABILITY_ROWS: readonly {
-  key: CapabilityMatrixItem["key"];
+interface CapabilityRowMeta {
   labelKey: TranslationKey;
   acpDynamic: boolean;
-}[] = [
-  {
-    key: "textStreaming",
-    labelKey: "provider.capTextStreaming",
-    acpDynamic: false,
-  },
-  {
-    key: "toolProgress",
-    labelKey: "provider.capToolProgress",
+}
+
+const CAPABILITY_METADATA: Readonly<
+  Record<keyof ProviderCapabilities, CapabilityRowMeta>
+> = {
+  textStreaming: { labelKey: "provider.capTextStreaming", acpDynamic: false },
+  toolProgress: { labelKey: "provider.capToolProgress", acpDynamic: true },
+  interrupt: { labelKey: "provider.capInterrupt", acpDynamic: false },
+  approval: { labelKey: "provider.capApproval", acpDynamic: false },
+  question: { labelKey: "provider.capQuestion", acpDynamic: false },
+  resume: { labelKey: "provider.capResume", acpDynamic: true },
+  imageInline: { labelKey: "provider.capImageInline", acpDynamic: true },
+  pdfInline: { labelKey: "provider.capPdfInline", acpDynamic: false },
+  maxInlineAttachmentBytes: {
+    labelKey: "provider.capMaxInlineAttachmentBytes",
     acpDynamic: true,
   },
-  { key: "approval", labelKey: "provider.capApproval", acpDynamic: false },
-  { key: "question", labelKey: "provider.capQuestion", acpDynamic: false },
-  { key: "resume", labelKey: "provider.capResume", acpDynamic: true },
-  {
-    key: "imageInline",
-    labelKey: "provider.capImageInline",
+  maxInlineTotalBytes: {
+    labelKey: "provider.capMaxInlineTotalBytes",
     acpDynamic: true,
   },
-  { key: "pdfInline", labelKey: "provider.capPdfInline", acpDynamic: false },
-  {
-    key: "modelCatalog",
-    labelKey: "provider.capModelCatalog",
-    acpDynamic: true,
-  },
-  {
-    key: "slashCommands",
-    labelKey: "provider.capSlashCommands",
-    acpDynamic: true,
-  },
-  {
-    key: "hotSwitchModel",
-    labelKey: "provider.capHotSwitchModel",
-    acpDynamic: true,
-  },
-  {
-    key: "hotSwitchPermission",
+  modelCatalog: { labelKey: "provider.capModelCatalog", acpDynamic: true },
+  slashCommands: { labelKey: "provider.capSlashCommands", acpDynamic: true },
+  hotSwitchModel: { labelKey: "provider.capHotSwitchModel", acpDynamic: true },
+  hotSwitchPermission: {
     labelKey: "provider.capHotSwitchPermission",
     acpDynamic: true,
   },
-];
+  compact: { labelKey: "provider.capCompact", acpDynamic: true },
+  compactCustomInstructions: {
+    labelKey: "provider.capCompactCustomInstructions",
+    acpDynamic: true,
+  },
+  forkSession: { labelKey: "provider.capForkSession", acpDynamic: true },
+  forkAtTurn: { labelKey: "provider.capForkAtTurn", acpDynamic: false },
+  listNativeSessions: {
+    labelKey: "provider.capListNativeSessions",
+    acpDynamic: true,
+  },
+  subagents: { labelKey: "provider.capSubagents", acpDynamic: true },
+  subagentCancel: { labelKey: "provider.capSubagentCancel", acpDynamic: false },
+  contextUsage: { labelKey: "provider.capContextUsage", acpDynamic: false },
+  dynamicCapabilities: {
+    labelKey: "provider.capDynamicCapabilities",
+    acpDynamic: false,
+  },
+};
+
+const CAPABILITY_ROWS: readonly (CapabilityRowMeta & {
+  key: keyof ProviderCapabilities;
+})[] = (Object.keys(CAPABILITY_METADATA) as (keyof ProviderCapabilities)[]).map(
+  (key) => ({
+    key,
+    ...CAPABILITY_METADATA[key],
+  }),
+);
+
+// Formats optional byte-limit capability values without fractional noise on whole MiB bounds.
+function formatCapabilityByteLimit(bytes: number): string {
+  const isWholeMib = bytes % (1024 * 1024) === 0;
+  return formatByteSize(bytes, {
+    standard: "jedec",
+    decimals: { B: 0, K: 0, M: isWholeMib ? 0 : 1 },
+  });
+}
 
 // Resolves effective capabilities preferring live negotiated capabilities over static driver baselines.
 export function resolveEffectiveCapabilities(params: {
@@ -98,7 +110,7 @@ export function resolveEffectiveCapabilities(params: {
   };
 }
 
-// Builds the 11 honest capability matrix rows, labeling un-negotiated ACP dynamic fields accurately.
+// Builds all 23 honest capability matrix rows, labeling un-negotiated ACP dynamic fields accurately.
 export function buildCapabilityMatrix(params: {
   driver: ProviderDriverKind;
   negotiated?: ProviderCapabilities | null;
@@ -108,7 +120,9 @@ export function buildCapabilityMatrix(params: {
   const awaitingAcpNegotiation = params.driver === "acp" && !isNegotiated;
 
   const items: CapabilityMatrixItem[] = CAPABILITY_ROWS.map((row) => {
-    const enabled = Boolean(capabilities[row.key]);
+    const rawValue = capabilities[row.key];
+    const isNumeric = typeof rawValue === "number";
+    const enabled = isNumeric ? rawValue > 0 : Boolean(rawValue);
     let state: CapabilitySupportState;
     if (enabled) {
       state = "supported";
@@ -121,6 +135,8 @@ export function buildCapabilityMatrix(params: {
       key: row.key,
       labelKey: row.labelKey,
       state,
+      valueLabel:
+        enabled && isNumeric ? formatCapabilityByteLimit(rawValue) : null,
     };
   });
 

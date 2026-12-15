@@ -29,8 +29,8 @@ use pamu_adapter_support::{
 };
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCapabilities,
-    ProviderCatalog, ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
+    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
+    ProviderDescription, ProviderDiagnosticItem, ProviderDiagnosticSeverity, ProviderDriverKind,
     ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, ProviderUnavailableKind,
     SessionContext,
 };
@@ -65,32 +65,7 @@ impl ProviderAdapter for PiAdapter {
             id: "pi",
             name: "Pi",
             supports_server_url: false,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                tool_progress: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                image_inline: true,
-                pdf_inline: false,
-                max_inline_attachment_bytes: Some(PI_MAX_INLINE_IMAGE_BYTES),
-                max_inline_total_bytes: Some(PI_MAX_INLINE_TOTAL_BYTES),
-                model_catalog: true,
-                slash_commands: true,
-                hot_switch_model: true,
-                // Permission mode is bound at process launch so the embedded extension enforces an immutable policy.
-                hot_switch_permission: false,
-                compact: true,
-                compact_custom_instructions: true,
-                fork_session: true,
-                fork_at_turn: true,
-                list_native_sessions: true,
-                subagents: true,
-                subagent_cancel: false,
-                context_usage: true,
-                dynamic_capabilities: false,
-            },
+            capabilities: ProviderDriverKind::Pi.baseline_capabilities(),
         }
     }
 

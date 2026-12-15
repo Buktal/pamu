@@ -747,8 +747,306 @@ async fn subagent_summary_truncates_large_previews_and_reconciles_on_restart() {
         crash_card,
         TurnItem::SubagentSummary {
             status: SubagentStatus::Interrupted,
+            can_cancel: false,
             ended_at: Some(_),
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn individual_subagent_cancel_dispatches_cancel_command_and_converges_without_interrupting_parent_turn()
+ {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("ws");
+    std::fs::create_dir_all(&workspace).unwrap();
+
+    let adapter = Arc::new(SubagentMockAdapter::new("mock-cancel-ok", true));
+    let runtime = AgentRuntime::open(
+        &temp.path().join("db.sqlite3"),
+        [adapter.clone() as Arc<dyn ProviderAdapter>],
+    )
+    .unwrap();
+    let thread_id = create_test_thread(&runtime, workspace, "mock-cancel-ok").await;
+
+    let turn_id = Uuid::new_v4();
+    runtime
+        .send_turn(thread_id, turn_id, text_turn_input("parallel research"))
+        .await
+        .unwrap();
+    assert_eq!(adapter.wait_for_turn_id().await, turn_id);
+
+    adapter
+        .emit(ProviderEvent::SubagentLifecycle {
+            turn_id,
+            update: lifecycle(
+                "sa-worker",
+                "Worker",
+                SubagentStatus::Running,
+                true,
+                Some("Scanning files"),
+            ),
+        })
+        .await;
+    adapter
+        .emit(ProviderEvent::SubagentLifecycle {
+            turn_id,
+            update: lifecycle(
+                "sa-keep",
+                "Reviewer",
+                SubagentStatus::Running,
+                true,
+                Some("Checking diff"),
+            ),
+        })
+        .await;
+
+    let mut worker_ready = false;
+    for _ in 0..50 {
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        if let Some(TurnItem::SubagentSummary {
+            can_cancel: true,
+            status: SubagentStatus::Running,
+            ..
+        }) = snap
+            .turns
+            .last()
+            .and_then(|t| t.items.iter().find(|i| matches!(i, TurnItem::SubagentSummary { native_subagent_id, .. } if native_subagent_id == "sa-worker")))
+        {
+            worker_ready = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert!(worker_ready, "sa-worker must project with can_cancel=true");
+
+    runtime
+        .cancel_subagent(thread_id, "sa-worker")
+        .await
+        .unwrap();
+
+    // Verify ProviderCommand::CancelSubagent reached the adapter while parent turn was never interrupted.
+    let mut saw_cancel_cmd = false;
+    for _ in 0..50 {
+        let matched = {
+            let commands = adapter.recorded_commands.lock().unwrap();
+            assert!(
+                !commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, ProviderCommand::Interrupt { .. }))
+            );
+            commands.iter().any(|cmd| matches!(
+                cmd,
+                ProviderCommand::CancelSubagent { native_subagent_id } if native_subagent_id == "sa-worker"
+            ))
+        };
+        if matched {
+            saw_cancel_cmd = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        saw_cancel_cmd,
+        "adapter must receive ProviderCommand::CancelSubagent"
+    );
+
+    // Adapter now emits the authoritative Cancelled update; parent turn must stay Running.
+    adapter
+        .emit(ProviderEvent::SubagentLifecycle {
+            turn_id,
+            update: lifecycle(
+                "sa-worker",
+                "Worker",
+                SubagentStatus::Cancelled,
+                false,
+                Some("Stopped"),
+            ),
+        })
+        .await;
+
+    let mut converged = false;
+    for _ in 0..50 {
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        let worker = snap
+            .turns
+            .last()
+            .and_then(|t| t.items.iter().find(|i| matches!(i, TurnItem::SubagentSummary { native_subagent_id, .. } if native_subagent_id == "sa-worker")));
+        if matches!(
+            worker,
+            Some(TurnItem::SubagentSummary {
+                status: SubagentStatus::Cancelled,
+                can_cancel: false,
+                ended_at: Some(_),
+                ..
+            })
+        ) {
+            assert_eq!(snap.turns.last().unwrap().status, TurnStatus::Running);
+            converged = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    assert!(
+        converged,
+        "sa-worker must converge to Cancelled while parent turn keeps running"
+    );
+
+    // Re-cancelling a settled subagent or cancelling an unknown ID fails with SubagentNotActive.
+    let already_settled = runtime.cancel_subagent(thread_id, "sa-worker").await;
+    assert_eq!(
+        already_settled.unwrap_err().code(),
+        pamu_agent_runtime::CommandFailureCode::SubagentNotActive
+    );
+    let missing = runtime.cancel_subagent(thread_id, "sa-unknown").await;
+    assert_eq!(
+        missing.unwrap_err().code(),
+        pamu_agent_runtime::CommandFailureCode::SubagentNotActive
+    );
+
+    adapter
+        .emit(ProviderEvent::SubagentLifecycle {
+            turn_id,
+            update: lifecycle(
+                "sa-keep",
+                "Reviewer",
+                SubagentStatus::Completed,
+                false,
+                Some("Approved"),
+            ),
+        })
+        .await;
+    adapter
+        .emit(ProviderEvent::TurnFinished {
+            turn_id,
+            status: TurnStatus::Completed,
+            error: None,
+            failure: None,
+        })
+        .await;
+
+    for _ in 0..50 {
+        let snap = runtime.snapshot(thread_id).await.unwrap();
+        if snap.turns.last().unwrap().status == TurnStatus::Completed {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    panic!("parent turn did not complete cleanly after individual subagent cancel");
+}
+
+#[tokio::test]
+async fn individual_subagent_cancel_rejects_unsupported_provider_and_non_cancellable_cards() {
+    let temp = tempfile::tempdir().unwrap();
+    let ws1 = temp.path().join("ws1");
+    let ws2 = temp.path().join("ws2");
+    std::fs::create_dir_all(&ws1).unwrap();
+    std::fs::create_dir_all(&ws2).unwrap();
+
+    // Case 1: Provider declares `subagent_cancel: false`.
+    let unsupported_adapter = Arc::new(SubagentMockAdapter::new("mock-no-cancel", false));
+    let cancellable_adapter = Arc::new(SubagentMockAdapter::new("mock-mixed-cancel", true));
+    let runtime = AgentRuntime::open(
+        &temp.path().join("db.sqlite3"),
+        [
+            unsupported_adapter.clone() as Arc<dyn ProviderAdapter>,
+            cancellable_adapter.clone() as Arc<dyn ProviderAdapter>,
+        ],
+    )
+    .unwrap();
+
+    let t1 = create_test_thread(&runtime, ws1, "mock-no-cancel").await;
+    let turn1 = Uuid::new_v4();
+    runtime
+        .send_turn(t1, turn1, text_turn_input("spawn ro"))
+        .await
+        .unwrap();
+    assert_eq!(unsupported_adapter.wait_for_turn_id().await, turn1);
+    unsupported_adapter
+        .emit(ProviderEvent::SubagentLifecycle {
+            turn_id: turn1,
+            update: lifecycle(
+                "sa-ro",
+                "ReadOnlyWorker",
+                SubagentStatus::Running,
+                false,
+                None,
+            ),
+        })
+        .await;
+    for _ in 0..50 {
+        let snap = runtime.snapshot(t1).await.unwrap();
+        if snap
+            .turns
+            .last()
+            .unwrap()
+            .items
+            .iter()
+            .any(|i| matches!(i, TurnItem::SubagentSummary { .. }))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    let err1 = runtime.cancel_subagent(t1, "sa-ro").await.unwrap_err();
+    assert_eq!(
+        err1.code(),
+        pamu_agent_runtime::CommandFailureCode::SubagentCancelUnsupported
+    );
+    assert!(
+        !unsupported_adapter
+            .recorded_commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|cmd| matches!(cmd, ProviderCommand::CancelSubagent { .. }))
+    );
+
+    // Case 2: Provider supports cancel, but card itself reports `can_cancel: false`.
+    let t2 = create_test_thread(&runtime, ws2, "mock-mixed-cancel").await;
+    let turn2 = Uuid::new_v4();
+    runtime
+        .send_turn(t2, turn2, text_turn_input("spawn locked"))
+        .await
+        .unwrap();
+    assert_eq!(cancellable_adapter.wait_for_turn_id().await, turn2);
+    cancellable_adapter
+        .emit(ProviderEvent::SubagentLifecycle {
+            turn_id: turn2,
+            update: lifecycle(
+                "sa-locked",
+                "LockedWorker",
+                SubagentStatus::Running,
+                false,
+                None,
+            ),
+        })
+        .await;
+    for _ in 0..50 {
+        let snap = runtime.snapshot(t2).await.unwrap();
+        if snap
+            .turns
+            .last()
+            .unwrap()
+            .items
+            .iter()
+            .any(|i| matches!(i, TurnItem::SubagentSummary { .. }))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    let err2 = runtime.cancel_subagent(t2, "sa-locked").await.unwrap_err();
+    assert_eq!(
+        err2.code(),
+        pamu_agent_runtime::CommandFailureCode::SubagentCancelUnsupported
+    );
+    assert!(
+        !cancellable_adapter
+            .recorded_commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|cmd| matches!(cmd, ProviderCommand::CancelSubagent { .. }))
+    );
 }

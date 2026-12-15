@@ -7,6 +7,7 @@
 import {
   ACP_REGISTRY_ICON_PREFIX,
   type CreateProviderInstanceInput,
+  DEFAULT_DRIVER_ACCENT_COLOR,
   type MarketplaceAgentEntry,
   type MarketplaceVersionState,
   type ProviderInstanceConfig,
@@ -240,7 +241,7 @@ export function buildMarketplaceInstanceInput(
   return {
     driver: "acp",
     displayName: entry.name,
-    accentColor: "slate",
+    accentColor: DEFAULT_DRIVER_ACCENT_COLOR.acp,
     enabled: true,
     environment: [],
     config: {

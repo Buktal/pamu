@@ -1,5 +1,5 @@
 /**
- * Honest read-only Capability Matrix displaying all 11 verified runtime capabilities
+ * Honest read-only Capability Matrix displaying all 23 verified runtime capabilities
  * for a Provider Instance, clearly distinguishing negotiated ACP capabilities from static baselines.
  */
 
@@ -15,7 +15,7 @@ export interface ProviderCapabilityMatrixProps {
   isNegotiated: boolean;
 }
 
-// Renders the 11-item honest capability matrix grid for one provider instance.
+// Renders the 23-item honest capability matrix grid for one provider instance.
 export function ProviderCapabilityMatrix({
   driver,
   capabilities,
@@ -77,7 +77,7 @@ export function ProviderCapabilityMatrix({
             {item.state === "supported" ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground">
                 <Check className="size-3" />
-                <span>{t("provider.capSupported")}</span>
+                <span>{item.valueLabel ?? t("provider.capSupported")}</span>
               </span>
             ) : item.state === "negotiated-pending" ? (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-xs text-muted-foreground">

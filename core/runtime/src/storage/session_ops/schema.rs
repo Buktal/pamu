@@ -39,10 +39,14 @@ pub(crate) fn reconcile_interrupted_subagents(tx: &Transaction<'_>) -> Result<()
         let mut item: TurnItem = serde_json::from_str(&payload_json)
             .map_err(|_| rusqlite::types::FromSqlError::InvalidType)?;
         if let TurnItem::SubagentSummary {
-            status, ended_at, ..
+            status,
+            can_cancel,
+            ended_at,
+            ..
         } = &mut item
         {
             *status = SubagentStatus::Interrupted;
+            *can_cancel = false;
             if ended_at.is_none() {
                 *ended_at = Some(now_ms);
             }

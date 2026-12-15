@@ -22,8 +22,8 @@ use std::{path::PathBuf, sync::Arc};
 use pamu_adapter_support::session as support_session;
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
-    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCapabilities,
-    ProviderCatalog, ProviderDescription, ProviderDriverConfig, ProviderEvent, ProviderFuture,
+    NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
+    ProviderDescription, ProviderDriverConfig, ProviderDriverKind, ProviderEvent, ProviderFuture,
     ProviderSession, ProviderSettings, ProviderStatus, SessionContext, WorkspaceBinding,
 };
 
@@ -47,31 +47,7 @@ impl ProviderAdapter for OpenCodeAdapter {
             id: "opencode",
             name: "OpenCode",
             supports_server_url: true,
-            capabilities: ProviderCapabilities {
-                text_streaming: true,
-                tool_progress: true,
-                interrupt: true,
-                approval: true,
-                question: true,
-                resume: true,
-                image_inline: true,
-                pdf_inline: false,
-                max_inline_attachment_bytes: Some(OPENCODE_MAX_INLINE_IMAGE_BYTES),
-                max_inline_total_bytes: Some(OPENCODE_MAX_INLINE_TOTAL_BYTES),
-                model_catalog: true,
-                slash_commands: true,
-                hot_switch_model: true,
-                hot_switch_permission: true,
-                compact: true,
-                compact_custom_instructions: false,
-                fork_session: true,
-                fork_at_turn: true,
-                list_native_sessions: true,
-                subagents: true,
-                subagent_cancel: true,
-                context_usage: true,
-                dynamic_capabilities: false,
-            },
+            capabilities: ProviderDriverKind::OpenCode.baseline_capabilities(),
         }
     }
 

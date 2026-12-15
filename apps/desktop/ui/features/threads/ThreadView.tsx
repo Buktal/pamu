@@ -360,6 +360,7 @@ export function ThreadView({
     attachmentsCanSubmit: attachments.guard.canSubmit,
     hasAttachmentsPendingOrReady: attachments.items.length > 0,
     compactSupported: resolvedCapabilities.compact,
+    subagentCancelSupported: resolvedCapabilities.subagentCancel,
     hasCompletedTurns,
     readReadyAttachments,
     onClearSubmittedAttachments: attachments.clearSubmittedAttachments,
@@ -645,6 +646,7 @@ export function ThreadView({
           checkpointRestoreContext={checkpointRestoreContext}
           cancellingCompaction={actions.isCancellingCompaction}
           onCancelCompaction={() => void actions.handleCancelCompaction()}
+          subagentControls={actions.subagentControls}
           forkContext={forkContext}
           onEditAndResend={
             activity.composerEditable ? handleEditAndResend : undefined

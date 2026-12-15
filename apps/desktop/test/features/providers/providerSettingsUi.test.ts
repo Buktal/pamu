@@ -8,22 +8,23 @@
  * 3. Secret & sensitive env var zero-plaintext-echo redaction (keep/set/clear) and honest Capability Matrix.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import {
+  type AntigravityAuthEvent,
+  type CliCommandGuidance,
+  DEFAULT_DRIVER_ACCENT_COLOR as CONTRACT_DEFAULT_ACCENT_COLOR,
+  DEFAULT_DRIVER_CAPABILITIES as CONTRACT_DEFAULT_CAPABILITIES,
+  type CreateProviderInstanceInput,
+  type ProviderAuthChangedEvent,
+  type ProviderCapabilities,
+  type ProviderDriverConfig,
+  type ProviderEnvVarEntry,
+  type ProviderEnvVarPatch,
+  type ProviderInstanceConfig,
+  type SecretFieldPatch,
+  type UpdateProviderInstanceInput,
+} from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import "@/i18n";
-import type {
-  AntigravityAuthEvent,
-  CliCommandGuidance,
-  CreateProviderInstanceInput,
-  ProviderAuthChangedEvent,
-  ProviderCapabilities,
-  ProviderDriverConfig,
-  ProviderEnvVarEntry,
-  ProviderEnvVarPatch,
-  ProviderInstanceConfig,
-  SecretFieldPatch,
-  UpdateProviderInstanceInput,
-} from "@pamu/contracts";
 import {
   logoutAntigravity,
   refreshAntigravityModels,
@@ -32,6 +33,7 @@ import {
 } from "@/agent/antigravityAuth";
 import {
   createDefaultBuiltinInstances,
+  DEFAULT_DESKTOP_SETTINGS,
   subscribeProviderAuthChanged,
 } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
@@ -46,8 +48,11 @@ import {
 } from "@/features/providers/config/providerFormModel";
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import { DeleteProviderInstanceDialogBody } from "@/features/providers/dialogs/DeleteProviderInstanceDialog";
+import { buildMarketplaceInstanceInput } from "@/features/providers/marketplace";
 import { ProviderSetupPanelView } from "@/features/providers/ProviderSetupPanel";
 import {
+  ALL_DRIVER_IDS,
+  BUILTIN_DRIVER_IDS,
   groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
   PROVIDER_DRIVER_CATALOG,
@@ -55,9 +60,13 @@ import {
 import { ProviderAuthSection } from "@/features/providers/status/ProviderAuthSection";
 import { ProviderCapabilityMatrix } from "@/features/providers/status/ProviderCapabilityMatrix";
 import { ProviderStatusInstallSection } from "@/features/providers/status/ProviderStatusInstallSection";
-import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
+import {
+  buildCapabilityMatrix,
+  DEFAULT_DRIVER_CAPABILITIES,
+} from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
+import { DEFAULT_DRIVER_ACCENT_COLOR } from "@/lib/providerDrivers";
 import { getToastSnapshot, useSettingsStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import {
@@ -955,5 +964,139 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     });
     expect(received).toEqual(["codex:codex-work"]);
     unlisten();
+  });
+
+  test("single-sources all 6 driver accent colors and capability baselines directly from Rust contracts", () => {
+    expect(DEFAULT_DRIVER_ACCENT_COLOR).toBe(CONTRACT_DEFAULT_ACCENT_COLOR);
+    expect(DEFAULT_DRIVER_CAPABILITIES).toBe(CONTRACT_DEFAULT_CAPABILITIES);
+    const builtinDefaults = createDefaultBuiltinInstances();
+    for (const driver of BUILTIN_DRIVER_IDS) {
+      expect(builtinDefaults[driver]?.accentColor).toBe(
+        CONTRACT_DEFAULT_ACCENT_COLOR[driver],
+      );
+      expect(
+        DEFAULT_DESKTOP_SETTINGS.providerInstances[driver]?.accentColor,
+      ).toBe(CONTRACT_DEFAULT_ACCENT_COLOR[driver]);
+    }
+    for (const driver of ALL_DRIVER_IDS) {
+      expect(PROVIDER_DRIVER_CATALOG[driver].defaultAccentColor).toBe(
+        CONTRACT_DEFAULT_ACCENT_COLOR[driver],
+      );
+      expect(DEFAULT_DRIVER_CAPABILITIES[driver]).toEqual(
+        CONTRACT_DEFAULT_CAPABILITIES[driver],
+      );
+      expect(Object.keys(DEFAULT_DRIVER_CAPABILITIES[driver])).toHaveLength(23);
+    }
+    expect(DEFAULT_DRIVER_ACCENT_COLOR.pi).toBe("amber");
+    expect(DEFAULT_DRIVER_CAPABILITIES.opencode.subagentCancel).toBe(true);
+    expect(DEFAULT_DRIVER_CAPABILITIES.antigravity.question).toBe(true);
+    expect(DEFAULT_DRIVER_CAPABILITIES.acp.question).toBe(true);
+    expect(DEFAULT_DRIVER_CAPABILITIES.pi.subagentCancel).toBe(false);
+    const marketplaceInput = buildMarketplaceInstanceInput({
+      id: "ext-acp-demo",
+      name: "Demo ACP",
+      driver: "acp",
+      origin: "acp_registry",
+      description: "",
+      authors: [],
+      license: null,
+      website: null,
+      repository: null,
+      icon: null,
+      preferredDistribution: "binary",
+      distribution: { npx: null, uvx: null, binary: null },
+      versionState: "not_installed",
+      localVersion: null,
+      latestVersion: "1.0.0",
+      binaryPath: "/usr/bin/demo-acp",
+      resolvedPath: "/usr/bin/demo-acp",
+      hasCliCommand: true,
+      brokenReason: null,
+      configuredInstanceIds: [],
+    });
+    expect(marketplaceInput.accentColor).toBe(
+      CONTRACT_DEFAULT_ACCENT_COLOR.acp,
+    );
+  });
+
+  test("renders all 23 ProviderCapabilities rows and dynamic states inside ProviderCapabilityMatrix", () => {
+    const claudeMatrix = buildCapabilityMatrix({
+      driver: "claude",
+      driverBaseline: DEFAULT_DRIVER_CAPABILITIES.claude,
+    });
+    expect(claudeMatrix.items).toHaveLength(23);
+    expect(claudeMatrix.items.map((item) => item.key)).toEqual(
+      Object.keys(
+        DEFAULT_DRIVER_CAPABILITIES.claude,
+      ) as (keyof ProviderCapabilities)[],
+    );
+
+    const claudeHtml = renderToStaticMarkup(
+      createElement(ProviderCapabilityMatrix, {
+        driver: "claude",
+        capabilities: DEFAULT_DRIVER_CAPABILITIES.claude,
+        isNegotiated: false,
+      }),
+    );
+    for (const item of claudeMatrix.items) {
+      expect(claudeHtml).toContain(`data-testid="capability-row-${item.key}"`);
+    }
+    expect(claudeHtml).toContain(
+      'data-testid="capability-row-maxInlineAttachmentBytes" data-capability-state="supported"',
+    );
+    expect(claudeHtml).toContain("28 MB");
+    expect(claudeHtml).toContain(
+      'data-testid="capability-row-subagentCancel" data-capability-state="supported"',
+    );
+    expect(claudeHtml).toContain(
+      'data-testid="capability-row-contextUsage" data-capability-state="supported"',
+    );
+    expect(claudeHtml).toContain(
+      'data-testid="capability-row-dynamicCapabilities" data-capability-state="unsupported"',
+    );
+
+    const openCodeHtml = renderToStaticMarkup(
+      createElement(ProviderCapabilityMatrix, {
+        driver: "opencode",
+        capabilities: DEFAULT_DRIVER_CAPABILITIES.opencode,
+        isNegotiated: false,
+      }),
+    );
+    expect(openCodeHtml).toContain(
+      'data-testid="capability-row-subagentCancel" data-capability-state="supported"',
+    );
+
+    const piHtml = renderToStaticMarkup(
+      createElement(ProviderCapabilityMatrix, {
+        driver: "pi",
+        capabilities: DEFAULT_DRIVER_CAPABILITIES.pi,
+        isNegotiated: false,
+      }),
+    );
+    expect(piHtml).toContain(
+      'data-testid="capability-row-subagentCancel" data-capability-state="unsupported"',
+    );
+
+    const acpPendingHtml = renderToStaticMarkup(
+      createElement(ProviderCapabilityMatrix, {
+        driver: "acp",
+        capabilities: DEFAULT_DRIVER_CAPABILITIES.acp,
+        isNegotiated: false,
+      }),
+    );
+    for (const item of claudeMatrix.items) {
+      expect(acpPendingHtml).toContain(
+        `data-testid="capability-row-${item.key}"`,
+      );
+    }
+    expect(acpPendingHtml).toContain(
+      'data-testid="capability-row-subagents" data-capability-state="negotiated-pending"',
+    );
+    expect(acpPendingHtml).toContain(
+      'data-testid="capability-row-maxInlineAttachmentBytes" data-capability-state="negotiated-pending"',
+    );
+    expect(acpPendingHtml).toContain(
+      'data-testid="capability-row-dynamicCapabilities" data-capability-state="supported"',
+    );
   });
 });

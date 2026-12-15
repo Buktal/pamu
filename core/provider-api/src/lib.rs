@@ -44,7 +44,7 @@ pub use external_mcp::{
     is_valid_header_name, validate_external_mcp_config,
 };
 pub use instances::{
-    AcpDistributionKind, AcpInstanceConfig, AcpRegistryLaunchHint, AcpSourceKind,
+    ALL_DRIVER_KINDS, AcpDistributionKind, AcpInstanceConfig, AcpRegistryLaunchHint, AcpSourceKind,
     AntigravityAuthMethod, AntigravityInstanceConfig, BUILTIN_DRIVER_KINDS, ClaudeInstanceConfig,
     CodexInstanceConfig, CreateProviderInstanceInput, MAX_ACP_COMMAND_ARGS, MAX_CONFIG_PATH_LEN,
     MAX_CUSTOM_MODELS_PER_INSTANCE, MAX_DISPLAY_NAME_CHARS, MAX_ENV_VAR_NAME_LEN,

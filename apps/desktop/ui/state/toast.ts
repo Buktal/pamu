@@ -22,6 +22,7 @@ export type NoticeErrorKey =
   | "errors.sendTurnFailed"
   | "errors.respondInteractionFailed"
   | "errors.interruptTurnFailed"
+  | "errors.cancelSubagentFailed"
   | "errors.loadSettingsFailed"
   | "errors.saveSettingsFailed"
   | "errors.loadDraftFailed"

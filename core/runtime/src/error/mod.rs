@@ -257,6 +257,10 @@ pub enum RuntimeCoreError {
     TurnInProgress,
     #[error("轮次已经结束或不存在")]
     TurnNotActive,
+    #[error("该子 Agent 已结束或不存在")]
+    SubagentNotActive,
+    #[error("当前 Provider 或该子 Agent 暂不支持单独停止")]
+    SubagentCancelUnsupported,
     #[error("轮次不存在")]
     TurnNotFound,
     #[error("轮次项不存在或不包含按需详情")]
@@ -313,6 +317,8 @@ impl RuntimeCoreError {
             Self::ThreadNotFound => CommandFailureCode::ThreadNotFound,
             Self::TurnInProgress => CommandFailureCode::TurnInProgress,
             Self::TurnNotActive => CommandFailureCode::TurnNotActive,
+            Self::SubagentNotActive => CommandFailureCode::SubagentNotActive,
+            Self::SubagentCancelUnsupported => CommandFailureCode::SubagentCancelUnsupported,
             Self::TurnNotFound => CommandFailureCode::TurnNotFound,
             Self::TurnItemNotFound => CommandFailureCode::TurnItemNotFound,
             Self::RequestClosed => CommandFailureCode::RequestClosed,
@@ -350,6 +356,8 @@ impl RuntimeCoreError {
             Self::ThreadNotFound => "会话不存在",
             Self::TurnInProgress => "会话已有正在执行的轮次",
             Self::TurnNotActive => "轮次已经结束或不存在",
+            Self::SubagentNotActive => "该子 Agent 已结束或不存在",
+            Self::SubagentCancelUnsupported => "当前 Provider 或该子 Agent 暂不支持单独停止",
             Self::TurnNotFound => "轮次不存在",
             Self::TurnItemNotFound => "轮次项不存在或不包含按需详情",
             Self::RequestClosed => "交互请求已经关闭或不存在",

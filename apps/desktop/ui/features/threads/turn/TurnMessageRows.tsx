@@ -39,6 +39,7 @@ import {
   CompactionDivider,
   resolveTurnCompactionItem,
 } from "./CompactionDivider";
+import type { SubagentRowControls } from "./SubagentSummaryRow";
 import { TurnFailureCard } from "./TurnFailureCard";
 import { CompletedWorkFoldRow, TurnSegmentsList } from "./TurnWorkSection";
 import { resolveTurnFailure } from "./turnFailureModel";
@@ -265,6 +266,7 @@ interface AssistantMessageRowProps {
   checkpointRestoreContext?: CheckpointRestoreContext;
   cancellingCompaction?: boolean;
   onCancelCompaction?: () => void;
+  subagentControls?: SubagentRowControls;
   forkContext?: ThreadForkContext;
 }
 
@@ -283,6 +285,7 @@ export function AssistantMessageRow({
   checkpointRestoreContext,
   cancellingCompaction = false,
   onCancelCompaction,
+  subagentControls,
   forkContext,
 }: AssistantMessageRowProps) {
   const { t } = useTranslation();
@@ -369,6 +372,7 @@ export function AssistantMessageRow({
           fold={presentation.workFold}
           matches={matches}
           activeMatchIndex={activeMatchIndex}
+          subagentControls={subagentControls}
         />
       )}
 
@@ -382,6 +386,7 @@ export function AssistantMessageRow({
           activeMatchIndex={activeMatchIndex}
           cancellingCompaction={cancellingCompaction}
           onCancelCompaction={onCancelCompaction}
+          subagentControls={subagentControls}
           onJumpToParentThread={forkContext?.onJumpToParentThread}
         />
       )}

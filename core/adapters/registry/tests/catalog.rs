@@ -7,7 +7,7 @@ use std::{path::Path, path::PathBuf, sync::Arc};
 use pamu_adapter_acp::AcpAdapter;
 use pamu_adapters::{ALL_DRIVERS, BUILTIN_DRIVERS, builtin_adapters};
 use pamu_agent_runtime::AgentRuntime;
-use pamu_provider_api::ProviderAdapter;
+use pamu_provider_api::{ProviderAdapter, ProviderDriverKind};
 use pamu_runtime_testing::protocol_round_trip;
 
 /// Verifies `builtin_adapters` exposes exactly the 5 built-ins + 1 generic `acp` driver without conflicts.
@@ -31,6 +31,19 @@ fn catalog_converges_to_five_builtins_and_one_generic_acp_driver() {
         assert!(
             !ids.contains(&removed),
             "legacy ACP vendor {removed} must be removed"
+        );
+    }
+
+    // Verify every compiled adapter reports the exact capability baseline defined in `pamu-provider-api`.
+    for adapter in &adapters {
+        let desc = adapter.description();
+        let driver = ProviderDriverKind::parse(desc.id)
+            .unwrap_or_else(|| panic!("unknown driver id {}", desc.id));
+        assert_eq!(
+            desc.capabilities,
+            driver.baseline_capabilities(),
+            "adapter capability baseline drifted for {}",
+            desc.id
         );
     }
 }

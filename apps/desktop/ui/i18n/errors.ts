@@ -109,6 +109,8 @@ const zhErrorCodes = {
   thread_not_found: "会话不存在。",
   turn_in_progress: "会话已有正在执行的轮次。",
   turn_not_active: "轮次已经结束或不存在。",
+  subagent_not_active: "该子 Agent 已结束或不存在。",
+  subagent_cancel_unsupported: "当前 Provider 或该子 Agent 暂不支持单独停止。",
   turn_not_found: "轮次不存在。",
   turn_item_not_found: "轮次项不存在或不包含按需详情。",
   request_closed: "交互请求已经关闭或不存在。",
@@ -369,6 +371,9 @@ const enErrorCodes = {
   thread_not_found: "Session not found.",
   turn_in_progress: "This session already has a turn in progress.",
   turn_not_active: "This turn has already ended or does not exist.",
+  subagent_not_active: "This subagent is no longer active or does not exist.",
+  subagent_cancel_unsupported:
+    "Individual cancellation is not supported for this provider or subagent.",
   turn_not_found: "Turn not found.",
   turn_item_not_found:
     "The turn item does not exist or has no on-demand detail.",
@@ -533,6 +538,7 @@ export const errorsLocale = defineLocaleBundle({
       sendTurnFailed: "发送消息失败，草稿已保留，请重试。",
       respondInteractionFailed: "提交交互响应失败，请重试。",
       interruptTurnFailed: "停止当前轮次失败，请重试。",
+      cancelSubagentFailed: "停止子 Agent 失败，请重试。",
       loadSettingsFailed: "无法读取桌面设置，当前使用默认配置。",
       saveSettingsFailed: "无法保存设置更改，请检查用户数据目录权限后重试。",
       loadDraftFailed: "无法从本地数据库加载该会话的未发送草稿。",
@@ -575,6 +581,7 @@ export const errorsLocale = defineLocaleBundle({
       respondInteractionFailed:
         "Could not submit the interaction response. Please try again.",
       interruptTurnFailed: "Could not interrupt the active turn.",
+      cancelSubagentFailed: "Could not stop the subagent. Please try again.",
       loadSettingsFailed:
         "Could not read desktop settings; using defaults for now.",
       saveSettingsFailed:

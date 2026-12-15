@@ -15,6 +15,7 @@ import {
 import type { TranslationKey } from "@/i18n";
 import {
   buildInstanceProviderSettings,
+  DEFAULT_DRIVER_ACCENT_COLOR,
   PROVIDER_ACCENT_DOT_CLASS,
   resolveAccentDotClass,
 } from "@/lib/providerDrivers";
@@ -132,7 +133,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.claudePathWindows",
     pathPlaceholderUnixKey: "provider.claudePathUnix",
     authUnknownHintKey: "provider.authUnknownHint",
-    defaultAccentColor: "orange",
+    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.claude,
     supportsInstaller: true,
     supportsDocs: true,
     installCommands: {
@@ -164,7 +165,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.codexPathWindows",
     pathPlaceholderUnixKey: "provider.codexPathUnix",
     authUnknownHintKey: "provider.authUnknownHint",
-    defaultAccentColor: "emerald",
+    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.codex,
     supportsInstaller: true,
     supportsDocs: true,
     installCommands: {
@@ -193,7 +194,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.antigravityPathWindows",
     pathPlaceholderUnixKey: "provider.antigravityPathUnix",
     authUnknownHintKey: "provider.antigravityAuthUnknownHint",
-    defaultAccentColor: "blue",
+    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.antigravity,
     supportsInstaller: true,
     supportsDocs: true,
     installCommands: {
@@ -221,7 +222,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.opencodePathWindows",
     pathPlaceholderUnixKey: "provider.opencodePathUnix",
     authUnknownHintKey: "provider.opencodeAuthUnknownHint",
-    defaultAccentColor: "violet",
+    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.opencode,
     supportsInstaller: true,
     supportsDocs: true,
     installCommands: {
@@ -249,7 +250,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.piPathWindows",
     pathPlaceholderUnixKey: "provider.piPathUnix",
     authUnknownHintKey: "provider.piAuthUnknownHint",
-    defaultAccentColor: "cyan",
+    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.pi,
     supportsInstaller: true,
     supportsDocs: true,
     installCommands: {
@@ -272,7 +273,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderWindowsKey: "provider.acpPathWindows",
     pathPlaceholderUnixKey: "provider.acpPathUnix",
     authUnknownHintKey: "provider.acpAuthUnknownHint",
-    defaultAccentColor: "slate",
+    defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.acp,
     supportsInstaller: false,
     supportsDocs: false,
     installCommands: {
