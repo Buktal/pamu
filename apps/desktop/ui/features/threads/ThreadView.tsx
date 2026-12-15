@@ -111,6 +111,8 @@ interface ThreadViewProps {
   writeLeaseBusy?: boolean;
   /** Optional composer-adjacent Git changes pill rendered inside the execution-plan dock. */
   composerGitSlot?: ReactNode;
+  /** Optional forward-linked pull requests panel rendered in the thread detail view. */
+  threadPullRequestsSlot?: ReactNode;
   /** Optional render callback for the extensions popover trigger inside the composer toolbar. */
   renderComposerExtensions?: (
     params: ComposerExtensionsRenderParams,
@@ -168,6 +170,7 @@ export function ThreadView({
   archivedBannerExtraActions,
   writeLeaseBusy = false,
   composerGitSlot = null,
+  threadPullRequestsSlot = null,
   renderComposerExtensions,
   onRebuildWorktree,
   renderMissingWorktreeBanner,
@@ -582,6 +585,8 @@ export function ThreadView({
       />
 
       <ProviderNoticeBanner threadId={thread.id} notices={snapshot?.notices} />
+
+      {threadPullRequestsSlot}
 
       {streamConnecting ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-8 text-muted-foreground">

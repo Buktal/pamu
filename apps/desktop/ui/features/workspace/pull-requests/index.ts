@@ -48,11 +48,21 @@ export {
   createPullRequestStore,
   type ExecutionRootPullRequestSlice,
   getExecutionRootPullRequestSlice,
+  getThreadPullRequestLinksSlice,
   isPullRequestDialogOpen,
+  MAX_CACHED_PR_THREADS,
   type PullRequestStoreDeps,
   type PullRequestStoreState,
   type PullRequestStoreTransport,
   pullRequestStore,
   type SyncExecutionRootParams,
+  type ThreadPullRequestLinksSlice,
   usePullRequestStore,
 } from "./pullRequestStore";
+export {
+  isMatchingActiveBranchPullRequest,
+  ThreadPullRequestsPanel,
+  ThreadPullRequestsPanelBody,
+  type ThreadPullRequestsPanelBodyProps,
+  type ThreadPullRequestsPanelProps,
+} from "./ThreadPullRequestsPanel";

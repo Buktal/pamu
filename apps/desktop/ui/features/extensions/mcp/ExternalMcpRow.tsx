@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  Download,
   Pencil,
   PlugZap,
   ShieldAlert,
@@ -84,6 +85,7 @@ export interface ExternalMcpRowProps {
   onEdit?: (server: McpServerState) => void;
   onClone?: (server: McpServerState) => void;
   onDelete?: (server: McpServerState) => void;
+  onImport?: (server: McpServerState) => void;
 }
 
 // Maps structured MCP lifecycle status to its DESIGN.md semantic status dot class.
@@ -131,6 +133,7 @@ export function ExternalMcpRow({
   onEdit,
   onClone,
   onDelete,
+  onImport,
 }: ExternalMcpRowProps) {
   const { t } = useTranslation();
   const [toolsExpanded, setToolsExpanded] = useState(false);
@@ -308,6 +311,21 @@ export function ExternalMcpRow({
                   ? t("extensions.mcp.testingConnection")
                   : t("extensions.mcp.testConnection")}
               </span>
+            </Button>
+          )}
+
+          {isNative && server.nativeImportPreview && onImport && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={disabledActions}
+              data-testid={`mcp-import-btn-${server.id}`}
+              onClick={() => onImport(server)}
+              className="gap-1.5"
+            >
+              <Download className="size-3.5" />
+              <span>{t("extensions.mcp.importToPamu")}</span>
             </Button>
           )}
 

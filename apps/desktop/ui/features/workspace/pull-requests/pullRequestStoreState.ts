@@ -12,10 +12,14 @@ import type {
   PullRequestLinkedThread,
   PullRequestLinkedThreadsRequest,
   PullRequestSnapshot,
+  ThreadPullRequestLink,
 } from "@pamu/contracts";
 
 /** Maximum cached execution-root PR slices kept in memory (LRU eviction). */
 export const MAX_CACHED_PR_ROOTS = 32;
+
+/** Maximum cached per-thread linked PR lists kept in memory (LRU eviction). */
+export const MAX_CACHED_PR_THREADS = 64;
 
 export interface PullRequestStoreTransport {
   getBranchPullRequestStatus: (
@@ -27,6 +31,9 @@ export interface PullRequestStoreTransport {
   createPullRequest: (
     request: CreatePullRequestRequest,
   ) => Promise<CreatePullRequestResult>;
+  listThreadPullRequests: (
+    threadId: string,
+  ) => Promise<ThreadPullRequestLink[]>;
   listPullRequestLinkedThreads: (
     request: PullRequestLinkedThreadsRequest,
   ) => Promise<PullRequestLinkedThread[]>;
@@ -51,6 +58,13 @@ export interface ExecutionRootPullRequestSlice {
   linkedThreadsError: string | null;
 }
 
+export interface ThreadPullRequestLinksSlice {
+  items: ThreadPullRequestLink[];
+  loading: boolean;
+  error: string | null;
+  loaded: boolean;
+}
+
 export interface SyncExecutionRootParams {
   workspaceId: string | null;
   worktreePath?: string | null;
@@ -73,6 +87,8 @@ export interface PullRequestStoreState {
   detachedHead: boolean;
   byRoot: Record<string, ExecutionRootPullRequestSlice>;
   rootOrder: string[];
+  threadLinksByThreadId: Record<string, ThreadPullRequestLinksSlice>;
+  threadLinksOrder: string[];
 
   dialogOpen: boolean;
   statusPopoverOpen: boolean;
@@ -100,6 +116,10 @@ export interface PullRequestStoreState {
   loadLinkedThreads: (
     pr?: PullRequestSnapshot | null,
   ) => Promise<PullRequestLinkedThread[]>;
+  loadThreadPullRequests: (
+    threadId: string,
+    options?: { silent?: boolean },
+  ) => Promise<ThreadPullRequestLink[]>;
   openCreatePullRequestDialog: () => Promise<void>;
   recheckPreparePullRequest: () => Promise<void>;
   closePullRequestDialog: () => void;
@@ -123,6 +143,13 @@ export const EMPTY_ROOT_SLICE: ExecutionRootPullRequestSlice = {
   linkedThreadsKey: null,
   linkedThreadsLoading: false,
   linkedThreadsError: null,
+};
+
+export const EMPTY_THREAD_LINKS_SLICE: ThreadPullRequestLinksSlice = {
+  items: [],
+  loading: false,
+  error: null,
+  loaded: false,
 };
 
 export const EMPTY_DIALOG_STATE = {
@@ -153,6 +180,8 @@ export const INITIAL_PR_DATA_STATE = {
   detachedHead: false,
   byRoot: {} as Record<string, ExecutionRootPullRequestSlice>,
   rootOrder: [] as string[],
+  threadLinksByThreadId: {} as Record<string, ThreadPullRequestLinksSlice>,
+  threadLinksOrder: [] as string[],
   statusPopoverOpen: false,
   ...EMPTY_DIALOG_STATE,
 };
@@ -164,6 +193,15 @@ export function getExecutionRootPullRequestSlice(
 ): ExecutionRootPullRequestSlice {
   if (!rootKey) return EMPTY_ROOT_SLICE;
   return byRoot[rootKey] ?? EMPTY_ROOT_SLICE;
+}
+
+// Returns the forward-linked PR slice for `threadId`, falling back to an immutable empty slice.
+export function getThreadPullRequestLinksSlice(
+  byThreadId: Record<string, ThreadPullRequestLinksSlice>,
+  threadId: string | null,
+): ThreadPullRequestLinksSlice {
+  if (!threadId) return EMPTY_THREAD_LINKS_SLICE;
+  return byThreadId[threadId] ?? EMPTY_THREAD_LINKS_SLICE;
 }
 
 // Builds a stable identity key for one pull request's reverse linked-threads query.

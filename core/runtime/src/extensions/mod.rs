@@ -14,9 +14,11 @@ mod tests;
 
 pub use contracts::{
     ExtensionDiscoveryDiagnostic, ExternalMcpExitSummaryProvider, GetWorkspaceExtensionsRequest,
-    GrantWorkspaceExtensionTrustRequest, McpConflictState, McpFailureDiagnostic, McpFailureKind,
-    McpFailureStage, McpProbeResult, McpServerSource, McpServerState, McpServerStatus,
-    McpToolSummary, ProbeExternalMcpRequest, ProjectRuleEffectiveness, ProjectRuleEntry,
+    GrantWorkspaceExtensionTrustRequest, ImportNativeMcpServerRequest, ImportNativeMcpServerResult,
+    McpConflictState, McpFailureDiagnostic, McpFailureKind, McpFailureStage, McpProbeResult,
+    McpServerSource, McpServerState, McpServerStatus, McpToolSummary,
+    NativeMcpImportConflictStrategy, NativeMcpImportPreview, NativeMcpKeyValueEntry,
+    NativeMcpSecretFill, ProbeExternalMcpRequest, ProjectRuleEffectiveness, ProjectRuleEntry,
     ProjectRuleScope, RevokeWorkspaceExtensionTrustRequest, SetWorkspaceExtensionOverrideRequest,
     SkillEntry, SkillScope, TrustWorkspaceExtensionItem, WorkspaceExtensionKind,
     WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
@@ -31,6 +33,10 @@ pub use mcp_router::{
     native_discovery::{
         ProviderNativeMcpEntry, discover_provider_native_mcps, fingerprint_user_mcp_config,
         fingerprint_workspace_mcp, reconcile_conflict_states,
+    },
+    native_import::{
+        build_native_import_preview, build_native_mcp_import_input, is_safe_env_reference_value,
+        resolve_native_mcp_import_input,
     },
     probe::is_same_origin,
     stderr_ring::StderrRingBuffer,
@@ -48,5 +54,5 @@ pub(crate) use workspace_mcp::resolve_store_workspace_trust_policy;
 pub use workspace_mcp::{
     DiscoveredWorkspaceMcp, WorkspaceMcpDeclaration, compute_untrusted_digest,
     discover_workspace_mcp_declarations, evaluate_declaration_trust_status,
-    evaluate_workspace_session_trust_policy, project_workspace_mcp_states,
+    evaluate_workspace_session_trust_policy, project_user_mcp_state, project_workspace_mcp_states,
 };

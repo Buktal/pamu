@@ -91,6 +91,7 @@ pub fn run() {
             commands::extensions::shell_update_external_mcp_server,
             commands::extensions::shell_clone_external_mcp_server,
             commands::extensions::shell_delete_external_mcp_server,
+            commands::extensions::shell_import_native_mcp_server,
             commands::extensions::agent_get_workspace_extensions,
             commands::extensions::agent_grant_workspace_extension_trust,
             commands::extensions::agent_revoke_workspace_extension_trust,

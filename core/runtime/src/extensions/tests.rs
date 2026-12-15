@@ -517,6 +517,7 @@ mod legacy_sse_and_cache_tests {
             tool_count: None,
             tools: Vec::new(),
             last_diagnostic: None,
+            native_import_preview: None,
         }
     }
 

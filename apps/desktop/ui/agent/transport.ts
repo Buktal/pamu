@@ -61,6 +61,8 @@ import type {
   GrantWorkspaceExtensionTrustRequest,
   HistoryPageDirection,
   HostInfo,
+  ImportNativeMcpServerRequest,
+  ImportNativeMcpServerResult,
   ImportNativeSessionsRequest,
   ImportNativeSessionsResult,
   InteractionReply,
@@ -526,6 +528,9 @@ export interface ShellTransport {
     newName?: string | null;
   }): Promise<ExternalMcpServerConfig>;
   deleteExternalMcpServer(serverId: string): Promise<void>;
+  importNativeMcpServer(
+    request: ImportNativeMcpServerRequest,
+  ): Promise<ImportNativeMcpServerResult>;
   startAntigravityLogin(
     instanceId: string,
   ): Promise<AntigravityLoginStartResult>;

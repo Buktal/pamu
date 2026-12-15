@@ -83,6 +83,11 @@ export const extensionsLocale = defineLocaleBundle({
         sectionNativeTitle: "Provider 原有配置（只读）",
         sectionNativeEmpty:
           "未在各家 Provider 配置文件中发现只读原生 MCP 配置。",
+        importToPamu: "导入到 Pamu",
+        importSuccessNotice: "已将「{{name}}」导入 Pamu 外部 MCP 清单",
+        importOverwrittenNotice: "已使用原生配置覆盖更新「{{name}}」",
+        importRedactedReminderNotice:
+          "已导入「{{name}}」，部分脱敏凭据仍为空，可随时在编辑中补填",
         workspaceTruncatedHint:
           "工作区 .mcp.json 声明数量超过上限（64 个），其余条目已省略。",
         worktreeSharedTrustBanner:
@@ -190,6 +195,32 @@ export const extensionsLocale = defineLocaleBundle({
           revokeSingle: "撤销此项授权",
           revokeAll: "撤销工作区全部授权",
           close: "关闭",
+        },
+        importDialog: {
+          title: "确认导入原生外部 MCP",
+          description:
+            "以只读方式将外部 Provider 配置导入 Pamu 托管清单；绝不会修改原始外部配置文件。",
+          targetNameLabel: "导入后的服务名称",
+          preservedEnvLabel: `保留的环境变量（含 \${env:VAR} 引用）`,
+          preservedHeadersLabel: `保留的请求头（含 \${env:VAR} 引用）`,
+          conflictTitle: "Pamu 中已存在同名外部 MCP「{{name}}」",
+          conflictDescription:
+            "可修改上方名称以避免冲突，或勾选下方选项显式覆盖现有配置。",
+          overwriteCheckboxLabel: "明确覆盖现有 Pamu 配置「{{name}}」",
+          useSuggestedName: "改用「{{name}}」",
+          relationOverridesNative:
+            "同名导入后，当前 Provider（{{source}}）支持按名称优先使用 Pamu 托管配置覆盖原配。",
+          relationCoexistsWithNative:
+            "同名导入后，Pamu 托管配置可能与原有配置（{{source}}）并存；如需去重可改名或在外部配置中手动调整。",
+          relationShadowsWorkspace:
+            "导入后，该用户级配置将优先于当前工作区 .mcp.json 中的同名声明生效。",
+          redactedTitle: "检测到明文凭据，已脱敏留空",
+          redactedDescription: `为防止明文泄露，以下字段已清空。可直接在此补填（加密存入 Pamu 密钥库）或改填 \${env:VAR} 引用，也可先留空导入后再编辑补填。`,
+          redactedUrlOrArgsHint:
+            "原始 URL 或启动参数中的敏感凭据已自动剥离，导入后如需认证请在编辑弹窗中核对。",
+          secretFillPlaceholder: `补填凭据（加密入库）或输入 \${env:VAR}，留空可稍后补充`,
+          confirmImportAction: "确认导入",
+          confirmOverwriteAction: "确认覆盖并导入",
         },
         form: {
           nameLabel: "服务名称",
@@ -345,6 +376,13 @@ export const extensionsLocale = defineLocaleBundle({
         sectionNativeTitle: "Provider Native MCP (Read-only)",
         sectionNativeEmpty:
           "No native MCP servers discovered in provider configuration files.",
+        importToPamu: "Import to Pamu",
+        importSuccessNotice:
+          'Imported "{{name}}" into Pamu external MCP servers',
+        importOverwrittenNotice:
+          'Updated "{{name}}" with native MCP configuration',
+        importRedactedReminderNotice:
+          'Imported "{{name}}". Redacted credentials remain blank and can be filled anytime via Edit.',
         workspaceTruncatedHint:
           "Workspace .mcp.json declarations exceeded the 64-entry limit; remaining entries were omitted.",
         worktreeSharedTrustBanner:
@@ -456,6 +494,34 @@ export const extensionsLocale = defineLocaleBundle({
           revokeSingle: "Revoke Trust",
           revokeAll: "Revoke All Workspace Trust",
           close: "Close",
+        },
+        importDialog: {
+          title: "Import Native External MCP",
+          description:
+            "Imports this read-only provider configuration into Pamu's managed list. The original external config file is never modified.",
+          targetNameLabel: "Imported server name",
+          preservedEnvLabel: `Preserved environment variables (including \${env:VAR})`,
+          preservedHeadersLabel: `Preserved headers (including \${env:VAR})`,
+          conflictTitle:
+            'An external MCP server named "{{name}}" already exists',
+          conflictDescription:
+            "Rename the server above to avoid a conflict, or explicitly opt in to overwrite the existing Pamu entry.",
+          overwriteCheckboxLabel:
+            'Explicitly overwrite existing Pamu server "{{name}}"',
+          useSuggestedName: 'Use "{{name}}"',
+          relationOverridesNative:
+            "Importing with the same name overrides the native entry on {{source}}.",
+          relationCoexistsWithNative:
+            "Importing with the same name may coexist with the native entry in {{source}}. Rename here or adjust the external config manually if needed.",
+          relationShadowsWorkspace:
+            "This user-level entry will take precedence over the same-named workspace .mcp.json declaration.",
+          redactedTitle: "Plaintext credentials detected and redacted",
+          redactedDescription: `Literal secrets were cleared for safety. Fill them below (encrypted in Pamu's secret store), enter \${env:VAR}, or leave blank and fill later.`,
+          redactedUrlOrArgsHint:
+            "Embedded credentials in the original URL or command arguments were stripped. Review authentication in Edit after import if needed.",
+          secretFillPlaceholder: `Enter secret (stored encrypted) or \${env:VAR}; leave blank for later`,
+          confirmImportAction: "Confirm Import",
+          confirmOverwriteAction: "Overwrite & Import",
         },
         form: {
           nameLabel: "Server Name",

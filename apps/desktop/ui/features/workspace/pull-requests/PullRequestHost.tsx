@@ -146,6 +146,13 @@ export function PullRequestHost() {
     worktreePath,
   ]);
 
+  // Loads forward-linked pull requests once whenever the active thread changes.
+  useEffect(() => {
+    if (activeThreadId) {
+      void pullRequestStore.getState().loadThreadPullRequests(activeThreadId);
+    }
+  }, [activeThreadId]);
+
   // Wires localized PR creation notices into the shell notice store.
   useEffect(() => {
     pullRequestStore.getState().setCallbacks({

@@ -12,12 +12,15 @@ import {
   type PreparePullRequestResult,
   type PullRequestLinkedThread,
   type PullRequestSnapshot,
+  type ThreadPullRequestLink,
 } from "@pamu/contracts";
 import { CommandFailure } from "@/agent/errors";
 import {
   createPullRequestStore,
   getExecutionRootPullRequestSlice,
+  getThreadPullRequestLinksSlice,
   isPullRequestDialogOpen,
+  MAX_CACHED_PR_THREADS,
   type PullRequestStoreTransport,
   pullRequestStore,
 } from "@/features/workspace/pull-requests";
@@ -124,6 +127,7 @@ function makeTransport(
       outcome: "created",
       pullRequest: makePr(),
     }),
+    listThreadPullRequests: async () => [],
     listPullRequestLinkedThreads: async () => [],
     ...overrides,
   };
@@ -435,5 +439,105 @@ describe("createPullRequestStore", () => {
     expect(isPullRequestDialogOpen()).toBe(true);
     resetPullRequestStoreForTests();
     expect(isPullRequestDialogOpen()).toBe(false);
+  });
+
+  test("loads forward thread PR links, discards stale responses, bounds cache at MAX_CACHED_PR_THREADS, and auto-refreshes after PR creation", async () => {
+    const makeLink = (
+      threadId: string,
+      prNumber: number,
+    ): ThreadPullRequestLink => ({
+      threadId,
+      host: "github.com",
+      repositoryKey: "Buktal/pamu",
+      prNumber,
+      url: `https://github.com/Buktal/pamu/pull/${prNumber}`,
+      title: `feat: PR #${prNumber}`,
+      state: "open",
+      headBranch: `feat/pr-${prNumber}`,
+      baseBranch: "main",
+      reviewDecision: "approved",
+      checksState: "passing",
+      mergeability: "mergeable",
+      source: "created",
+      linkedAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_001_000,
+    });
+
+    const slowFirst = createDeferred<ThreadPullRequestLink[]>();
+    let callCount = 0;
+    const store = createPullRequestStore(
+      makeTransport({
+        preparePullRequest: async () => makePrepare(),
+        createPullRequest: async () => ({
+          outcome: "created",
+          pullRequest: makePr({ number: 701 }),
+        }),
+        listThreadPullRequests: async (threadId) => {
+          callCount += 1;
+          if (threadId === "t-race" && callCount === 1) {
+            return slowFirst.promise;
+          }
+          if (threadId === "t-err") {
+            throw new Error("SQLite read failed");
+          }
+          if (threadId === "t-create") {
+            return [makeLink("t-create", 701)];
+          }
+          return [makeLink(threadId, 42)];
+        },
+      }),
+    );
+
+    // Stale in-flight response for `t-race` must not overwrite newer result.
+    const firstReq = store.getState().loadThreadPullRequests("t-race");
+    const secondReq = store.getState().loadThreadPullRequests("t-race");
+    await secondReq;
+    slowFirst.resolve([makeLink("t-race", 999)]);
+    await firstReq;
+    expect(
+      getThreadPullRequestLinksSlice(
+        store.getState().threadLinksByThreadId,
+        "t-race",
+      ).items.map((item) => item.prNumber),
+    ).toEqual([42]);
+
+    // Errors are surfaced on the thread slice without throwing.
+    await store.getState().loadThreadPullRequests("t-err");
+    expect(
+      getThreadPullRequestLinksSlice(
+        store.getState().threadLinksByThreadId,
+        "t-err",
+      ).error,
+    ).toContain("SQLite read failed");
+
+    // Creating a PR automatically refreshes forward thread links for the active thread.
+    const rootKey = buildExecutionRootKey("ws-1", null);
+    store.getState().syncExecutionRoot({
+      workspaceId: "ws-1",
+      worktreePath: null,
+      rootKey,
+      branchName: "feat/pr-panel",
+      threadId: "t-create",
+      gitAvailable: true,
+      hasRemotes: true,
+      detachedHead: false,
+    });
+    await store.getState().openCreatePullRequestDialog();
+    expect(await store.getState().submitCreatePullRequest()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(
+      getThreadPullRequestLinksSlice(
+        store.getState().threadLinksByThreadId,
+        "t-create",
+      ).items.map((item) => item.prNumber),
+    ).toEqual([701]);
+
+    // Enforces explicit 64-thread LRU eviction bound.
+    for (let i = 0; i < MAX_CACHED_PR_THREADS + 5; i += 1) {
+      await store.getState().loadThreadPullRequests(`t-bound-${i}`);
+    }
+    expect(
+      Object.keys(store.getState().threadLinksByThreadId).length,
+    ).toBeLessThanOrEqual(MAX_CACHED_PR_THREADS);
   });
 });

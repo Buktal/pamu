@@ -1,7 +1,9 @@
 //! Cross-layer DTO contracts for project rules, skills, workspace extension trust & overrides,
 //! and external MCP server status, conflict governance, and probe diagnostics.
 
-use pamu_provider_api::ExternalMcpTransportKind;
+use std::fmt;
+
+use pamu_provider_api::{ExternalMcpServerConfig, ExternalMcpTransportKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -270,6 +272,105 @@ pub struct McpToolSummary {
     pub description: Option<String>,
 }
 
+/// One extracted key-value entry (env var or HTTP header) from a provider-native MCP config.
+/// Preserves `${env:VAR}` references and blanks detected literal credentials (`redacted = true`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct NativeMcpKeyValueEntry {
+    pub name: String,
+    pub value: Option<String>,
+    pub sensitive: bool,
+    pub redacted: bool,
+}
+
+/// Secret-free extracted configuration preview for one read-only provider-native MCP entry.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct NativeMcpImportPreview {
+    pub provider: String,
+    pub source_name: String,
+    pub source_label: String,
+    pub source_path: String,
+    pub transport_kind: ExternalMcpTransportKind,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub url: Option<String>,
+    pub env: Vec<NativeMcpKeyValueEntry>,
+    pub headers: Vec<NativeMcpKeyValueEntry>,
+    pub redacted_fields: Vec<String>,
+    pub overrides_native_on_same_name: bool,
+}
+
+/// Conflict resolution strategy when importing a provider-native MCP server into Pamu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum NativeMcpImportConflictStrategy {
+    #[default]
+    FailOnConflict,
+    OverwriteExisting,
+}
+
+/// Explicit user-provided credential or `${env:VAR}` value supplied during native MCP import.
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct NativeMcpSecretFill {
+    pub name: String,
+    pub value: String,
+    #[serde(default = "default_import_true")]
+    pub sensitive: bool,
+}
+
+impl fmt::Debug for NativeMcpSecretFill {
+    /// Redacts secret fill values in debug formatting so credentials never reach logs.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NativeMcpSecretFill")
+            .field("name", &self.name)
+            .field("value", &"[REDACTED]")
+            .field("sensitive", &self.sensitive)
+            .finish()
+    }
+}
+
+/// Serde default returning `true` for enabled/sensitive import flags.
+const fn default_import_true() -> bool {
+    true
+}
+
+/// Request payload for `shell_import_native_mcp_server` one-click native MCP import.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct ImportNativeMcpServerRequest {
+    pub provider: String,
+    pub source_name: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub target_name: Option<String>,
+    #[serde(default = "default_import_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub conflict_strategy: NativeMcpImportConflictStrategy,
+    #[serde(default)]
+    pub env_fills: Vec<NativeMcpSecretFill>,
+    #[serde(default)]
+    pub header_fills: Vec<NativeMcpSecretFill>,
+}
+
+/// Outcome returned by `shell_import_native_mcp_server`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub struct ImportNativeMcpServerResult {
+    pub server: ExternalMcpServerConfig,
+    pub overwritten_existing: bool,
+    pub redacted_fields_remaining: Vec<String>,
+}
+
 /// Passive, secret-free status snapshot for one external MCP server.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -290,6 +391,9 @@ pub struct McpServerState {
     pub tool_count: Option<usize>,
     pub tools: Vec<McpToolSummary>,
     pub last_diagnostic: Option<McpFailureDiagnostic>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub native_import_preview: Option<NativeMcpImportPreview>,
 }
 
 /// Result returned by an explicit `agent_probe_external_mcp` request.

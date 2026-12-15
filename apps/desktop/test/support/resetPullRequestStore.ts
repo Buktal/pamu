@@ -29,6 +29,8 @@ export function resetPullRequestStoreForTests(): void {
     detachedHead: false,
     byRoot: {},
     rootOrder: [],
+    threadLinksByThreadId: {},
+    threadLinksOrder: [],
     statusPopoverOpen: false,
     dialogOpen: false,
     preparing: false,

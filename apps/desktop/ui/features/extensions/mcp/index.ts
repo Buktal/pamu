@@ -20,11 +20,11 @@ export {
   McpToolsListPanel,
   type McpToolsListPanelProps,
 } from "./ExternalMcpRow";
+export { ExternalMcpSection } from "./ExternalMcpSection";
 export {
-  ExternalMcpSection,
   ExternalMcpSectionBody,
   type ExternalMcpSectionBodyProps,
-} from "./ExternalMcpSection";
+} from "./ExternalMcpSectionBody";
 export {
   McpFailureDiagnosticBody,
   type McpFailureDiagnosticBodyProps,
@@ -49,6 +49,16 @@ export {
   useExtensionUnreadStore,
   validateExternalMcpDraft,
 } from "./mcpHelpers";
+export {
+  buildNativeImportRequest,
+  deriveNativeImportConflictContext,
+  type NativeImportConflictContext,
+  NativeMcpImportDialog,
+  NativeMcpImportDialogBody,
+  type NativeMcpImportDialogBodyProps,
+  type NativeMcpImportDialogProps,
+  suggestUniqueNativeImportName,
+} from "./NativeMcpImportDialog";
 export {
   WorkspaceTrustReviewDialog,
   WorkspaceTrustReviewDialogBody,

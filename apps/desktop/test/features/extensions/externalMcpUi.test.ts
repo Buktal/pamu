@@ -10,6 +10,7 @@ import type {
   ExternalMcpServerConfig,
   McpFailureDiagnostic,
   McpServerState,
+  NativeMcpImportPreview,
   Workspace,
   WorkspaceExtensionsSnapshot,
 } from "@pamu/contracts";
@@ -21,15 +22,19 @@ import { Dialog } from "@/components/ui/dialog";
 import {
   buildCreateExternalMcpInput,
   buildExternalMcpFormKey,
+  buildNativeImportRequest,
   buildUpdateExternalMcpInput,
   createEmptyExternalMcpDraft,
+  deriveNativeImportConflictContext,
   draftFromExternalMcpConfig,
   ExternalMcpFormDialogBody,
   ExternalMcpSectionBody,
   groupMcpServers,
   McpFailureDiagnosticBody,
   McpToolsListPanel,
+  NativeMcpImportDialogBody,
   runMcpBusyMutation,
+  suggestUniqueNativeImportName,
   validateExternalMcpDraft,
   WorkspaceTrustReviewDialogBody,
 } from "@/features/extensions";
@@ -479,6 +484,159 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(busyTransitions).toEqual([true, false]);
     expect(getToastSnapshot().latestError).toContain(
       "MCP storage write failed",
+    );
+  });
+
+  test("renders Native MCP one-click import trigger, conflict rename/overwrite dialog, and redacted secret prompts", async () => {
+    const preview: NativeMcpImportPreview = {
+      provider: "claude",
+      sourceName: "github",
+      sourceLabel: "Claude (~/.claude.json)",
+      sourcePath: "~/.claude.json",
+      transportKind: "stdio",
+      command: "npx",
+      args: ["-y", "@modelcontextprotocol/server-github"],
+      cwd: "/repo/app",
+      url: null,
+      env: [
+        {
+          name: "GITHUB_TOKEN",
+          value: `\${env:GITHUB_TOKEN}`,
+          sensitive: false,
+          redacted: false,
+        },
+        {
+          name: "LITERAL_SECRET",
+          value: null,
+          sensitive: true,
+          redacted: true,
+        },
+      ],
+      headers: [],
+      redactedFields: ["LITERAL_SECRET"],
+      overridesNativeOnSameName: false,
+    };
+
+    const snapshotWithPreview: WorkspaceExtensionsSnapshot = {
+      ...SAMPLE_SNAPSHOT,
+      mcpServers: SAMPLE_SNAPSHOT.mcpServers.map((srv) =>
+        srv.source === "provider_native"
+          ? { ...srv, nativeImportPreview: preview }
+          : srv,
+      ),
+    };
+
+    // Section 3 renders the one-click Import button on native rows while keeping toggle/edit/probe absent.
+    const sectionHtml = renderHtml(
+      createElement(ExternalMcpSectionBody, {
+        workspaces: SAMPLE_WORKSPACES,
+        selectedWorkspaceId: "ws-1",
+        onSelectWorkspace: NOOP,
+        snapshot: snapshotWithPreview,
+        onRefresh: NOOP,
+        onAddServer: NOOP,
+        onEditServer: NOOP,
+        onCloneServer: NOOP,
+        onDeleteServer: NOOP,
+        onToggleServer: NOOP,
+        onProbeServer: NOOP,
+        onOpenReview: NOOP,
+        onRevokeServer: NOOP,
+        onRevokeAllWorkspace: NOOP,
+        onImportNativeServer: NOOP,
+      }),
+    );
+    expect(sectionHtml).toContain(
+      'data-testid="mcp-import-btn-native:claude:github"',
+    );
+
+    // Pure conflict & request builders handle rename suggestions, shadowing, and explicit overwrite cleanly.
+    expect(
+      suggestUniqueNativeImportName(
+        "github",
+        new Set(["github", "github-imported"]),
+      ),
+    ).toBe("github-imported-2");
+
+    const conflictCtx = deriveNativeImportConflictContext({
+      preview,
+      targetName: "GitHub",
+      existingUserServers: [{ id: "user-gh", name: "github" }],
+      workspaceServers: [{ name: "github" }],
+    });
+    expect(conflictCtx.matchingUserServer?.id).toBe("user-gh");
+    expect(conflictCtx.shadowsWorkspaceServer).toBe(true);
+    expect(conflictCtx.sameNameAsNative).toBe(true);
+    expect(conflictCtx.suggestedUniqueName).toBe("github-imported");
+
+    const builtReq = buildNativeImportRequest({
+      preview,
+      targetName: "github-imported",
+      enabled: true,
+      overwriteExisting: false,
+      envFillValues: { LITERAL_SECRET: "  new-secret-val  ", EMPTY: "   " },
+      headerFillValues: {},
+    });
+    expect(builtReq).toEqual({
+      provider: "claude",
+      sourceName: "github",
+      targetName: "github-imported",
+      enabled: true,
+      conflictStrategy: "fail_on_conflict",
+      envFills: [
+        { name: "LITERAL_SECRET", value: "new-secret-val", sensitive: true },
+      ],
+      headerFills: [],
+    });
+
+    // Dialog renders extracted config, preserved `${env:VAR}`, conflict warning, rename suggestion, overwrite checkbox, and secret input.
+    await i18n.changeLanguage("zh-CN");
+    const zhDialogHtml = renderHtml(
+      createElement(NativeMcpImportDialogBody, {
+        preview,
+        existingUserServers: [{ id: "user-gh", name: "github" }],
+        workspaceServers: [{ name: "github" }],
+        onSubmitImport: NOOP,
+        onCancel: NOOP,
+      }),
+    );
+    expect(zhDialogHtml).toContain(
+      'data-testid="native-mcp-import-dialog-body"',
+    );
+    expect(zhDialogHtml).toContain(`\${env:GITHUB_TOKEN}`);
+    expect(zhDialogHtml).toContain(
+      'data-testid="native-import-conflict-alert"',
+    );
+    expect(zhDialogHtml).toContain(
+      'data-testid="native-import-rename-suggestion"',
+    );
+    expect(zhDialogHtml).toContain(
+      'data-testid="native-import-overwrite-checkbox"',
+    );
+    expect(zhDialogHtml).toContain(
+      'data-testid="native-import-relation-notice"',
+    );
+    expect(zhDialogHtml).toContain(
+      'data-testid="native-import-redacted-section"',
+    );
+    expect(zhDialogHtml).toContain(
+      'data-testid="native-import-env-fill-LITERAL_SECRET"',
+    );
+    expect(zhDialogHtml).not.toContain("线程");
+
+    await i18n.changeLanguage("en-US");
+    const enDialogHtml = renderHtml(
+      createElement(NativeMcpImportDialogBody, {
+        preview,
+        existingUserServers: [{ id: "user-gh", name: "github" }],
+        workspaceServers: [],
+        onSubmitImport: NOOP,
+        onCancel: NOOP,
+      }),
+    );
+    expect(enDialogHtml).toContain("Import Native External MCP");
+    expect(enDialogHtml).toContain(
+      "Plaintext credentials detected and redacted",
     );
   });
 });

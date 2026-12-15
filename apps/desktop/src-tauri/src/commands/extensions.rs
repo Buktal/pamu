@@ -7,7 +7,8 @@ use pamu_agent_runtime::{
     AgentRuntime,
     diagnostics::stage,
     extensions::{
-        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest, McpProbeResult,
+        GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest,
+        ImportNativeMcpServerRequest, ImportNativeMcpServerResult, McpProbeResult,
         ProbeExternalMcpRequest, RevokeWorkspaceExtensionTrustRequest,
         SetWorkspaceExtensionOverrideRequest, WorkspaceExtensionOverride,
         WorkspaceExtensionTrustRecord, WorkspaceExtensionsSnapshot,
@@ -23,8 +24,8 @@ use crate::{
     host_store::{
         external_mcp::{
             clone_user_external_mcp_server, create_user_external_mcp_server,
-            delete_user_external_mcp_server, list_user_external_mcp_servers,
-            update_user_external_mcp_server,
+            delete_user_external_mcp_server, import_user_external_mcp_server,
+            list_user_external_mcp_servers, update_user_external_mcp_server,
         },
         secrets::InstanceSecretStore,
         settings::SettingsStore,
@@ -132,6 +133,46 @@ pub async fn shell_delete_external_mcp_server(
         runtime.notify_user_external_mcp_changed(&server_id).await;
     }
     Ok(())
+}
+
+/// Imports one read-only provider-native MCP server into Pamu's managed user external MCP list
+/// without modifying the original external provider config file.
+#[tauri::command]
+pub async fn shell_import_native_mcp_server(
+    main: MainWindow,
+    request: ImportNativeMcpServerRequest,
+) -> HostResult<ImportNativeMcpServerResult> {
+    let app = main.app_handle();
+    let runtime = app.state::<AgentRuntime>();
+    let settings = app.state::<Arc<SettingsStore>>();
+    let secrets = app.state::<Arc<InstanceSecretStore>>();
+    let conflict_strategy = request.conflict_strategy;
+    let (prepared_input, redacted_fields_remaining) = runtime
+        .prepare_native_mcp_import(request)
+        .await
+        .map_err(HostCommandError::from)?;
+    let (server, overwritten_existing) = import_user_external_mcp_server(
+        settings.inner(),
+        secrets.inner(),
+        prepared_input,
+        conflict_strategy,
+    )
+    .map_err(|err| {
+        HostCommandError::host_with_message(
+            err.code,
+            stage::STORAGE,
+            "导入原生外部 MCP 服务失败",
+            err.message,
+        )
+    })?;
+    if overwritten_existing {
+        runtime.notify_user_external_mcp_changed(&server.id).await;
+    }
+    Ok(ImportNativeMcpServerResult {
+        server,
+        overwritten_existing,
+        redacted_fields_remaining,
+    })
 }
 
 /// Returns a passive, secret-free snapshot of workspace rules, skills, external MCP servers, and diagnostics.

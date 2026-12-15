@@ -1386,4 +1386,126 @@ mod external_mcp_store_tests {
                     && !message.contains("http-bearer-secret-888")
         ));
     }
+
+    /// Verifies `import_user_external_mcp_server` handles clean creation, `FailOnConflict`,
+    /// rename coexistence, and `OverwriteExisting` with atomic 1:1 `sec_*` rotation & cleanup.
+    #[test]
+    fn native_mcp_import_enforces_conflict_policy_and_rotates_encrypted_secrets() {
+        use pamu_agent_runtime::{CommandFailureCode, extensions::NativeMcpImportConflictStrategy};
+        use pamu_provider_api::{
+            CreateExternalMcpServerInput, ExternalMcpTransportConfig, ExternalMcpTransportInput,
+            ProviderEnvVarPatch, SecretFieldPatch,
+        };
+
+        use super::super::external_mcp::import_user_external_mcp_server;
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(dir.path()).unwrap();
+        let secrets = InstanceSecretStore::with_key_provider(
+            dir.path(),
+            InMemoryMasterKeyProvider::new_arc(),
+        );
+
+        let make_input = |name: &str, secret_val: &str| CreateExternalMcpServerInput {
+            id: None,
+            name: name.into(),
+            enabled: true,
+            transport: ExternalMcpTransportInput::Stdio {
+                command: "npx".into(),
+                args: vec!["-y".into(), "@mcp/demo".into()],
+                cwd: None,
+                env: vec![
+                    ProviderEnvVarPatch {
+                        name: "ENV_REF".into(),
+                        sensitive: false,
+                        value: Some("${env:HOST_REF}".into()),
+                        secret: None,
+                    },
+                    ProviderEnvVarPatch {
+                        name: "API_SECRET".into(),
+                        sensitive: true,
+                        value: None,
+                        secret: Some(SecretFieldPatch::Set {
+                            value: secret_val.into(),
+                        }),
+                    },
+                ],
+            },
+        };
+
+        // 1. Clean import creates server and encrypts filled secret behind 1:1 `sec_*`.
+        let (created, overwritten) = import_user_external_mcp_server(
+            &settings,
+            &secrets,
+            make_input("github", "secret-v1"),
+            NativeMcpImportConflictStrategy::FailOnConflict,
+        )
+        .unwrap();
+        assert!(!overwritten);
+        assert_eq!(created.name, "github");
+        let old_refs = created.owned_secret_refs();
+        assert_eq!(old_refs.len(), 1);
+        assert_eq!(
+            secrets.get(&old_refs[0]).unwrap().as_deref(),
+            Some("secret-v1")
+        );
+
+        // 2. Same-name conflict with `FailOnConflict` rejects cleanly without overwriting.
+        let conflict_err = import_user_external_mcp_server(
+            &settings,
+            &secrets,
+            make_input("GitHub", "secret-should-not-stick"),
+            NativeMcpImportConflictStrategy::FailOnConflict,
+        )
+        .unwrap_err();
+        assert_eq!(
+            conflict_err.code,
+            CommandFailureCode::ExternalMcpInvalidConfig
+        );
+        assert_eq!(
+            secrets.get(&old_refs[0]).unwrap().as_deref(),
+            Some("secret-v1")
+        );
+
+        // 3. Same-name conflict with `OverwriteExisting` updates in place and cleans old `sec_*`.
+        let (updated, was_overwritten) = import_user_external_mcp_server(
+            &settings,
+            &secrets,
+            make_input("github", "secret-v2"),
+            NativeMcpImportConflictStrategy::OverwriteExisting,
+        )
+        .unwrap();
+        assert!(was_overwritten);
+        assert_eq!(updated.id, created.id);
+        let new_refs = updated.owned_secret_refs();
+        assert_eq!(new_refs.len(), 1);
+        assert_ne!(new_refs[0], old_refs[0]);
+        assert_eq!(secrets.get(&old_refs[0]).unwrap(), None);
+        assert_eq!(
+            secrets.get(&new_refs[0]).unwrap().as_deref(),
+            Some("secret-v2")
+        );
+
+        // 4. Renamed import succeeds alongside the existing server.
+        let (renamed, renamed_overwritten) = import_user_external_mcp_server(
+            &settings,
+            &secrets,
+            make_input("github-imported", "secret-v3"),
+            NativeMcpImportConflictStrategy::FailOnConflict,
+        )
+        .unwrap();
+        assert!(!renamed_overwritten);
+        assert_ne!(renamed.id, created.id);
+        match &renamed.transport {
+            ExternalMcpTransportConfig::Stdio { env, .. } => {
+                assert_eq!(env[0].value.as_deref(), Some("${env:HOST_REF}"));
+                assert_eq!(env[1].value, None);
+                assert!(env[1].secret_ref.is_some());
+            }
+            _ => panic!("expected stdio transport"),
+        }
+        let raw_settings = fs::read_to_string(dir.path().join("settings.json")).unwrap();
+        assert!(!raw_settings.contains("secret-v2"));
+        assert!(!raw_settings.contains("secret-v3"));
+    }
 }

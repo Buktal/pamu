@@ -906,6 +906,7 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 tool_count: None,
                 tools: Vec::new(),
                 last_diagnostic: None,
+                native_import_preview: None,
             },
             pamu_agent_runtime::extensions::McpServerState {
                 id: "diff-srv".into(),
@@ -923,6 +924,7 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 tool_count: None,
                 tools: Vec::new(),
                 last_diagnostic: None,
+                native_import_preview: None,
             },
             pamu_agent_runtime::extensions::McpServerState {
                 id: "workspace:diff-srv".into(),
@@ -940,6 +942,7 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
                 tool_count: None,
                 tools: Vec::new(),
                 last_diagnostic: None,
+                native_import_preview: None,
             },
         ]
     };
@@ -950,6 +953,12 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             source_label: "Claude (~/.claude.json)".into(),
             source_path: "~/.claude.json".into(),
             transport_kind: ExternalMcpTransportKind::StreamableHttp,
+            command: None,
+            args: Vec::new(),
+            cwd: None,
+            url: Some("https://mcp.example.com/same".into()),
+            env: Default::default(),
+            headers: Default::default(),
             fingerprint: same_fp,
         },
         ProviderNativeMcpEntry {
@@ -958,6 +967,12 @@ async fn diagnostics_concurrency_cap_same_origin_sse_honest_conflicts_and_redact
             source_label: "Claude (~/.claude.json)".into(),
             source_path: "~/.claude.json".into(),
             transport_kind: ExternalMcpTransportKind::StreamableHttp,
+            command: None,
+            args: Vec::new(),
+            cwd: None,
+            url: Some("https://mcp.example.com/diff".into()),
+            env: Default::default(),
+            headers: Default::default(),
             fingerprint: "different-native-fingerprint".into(),
         },
     ];
@@ -1240,4 +1255,340 @@ async fn graded_fail_closed_excludes_broken_mcp_and_surfaces_diagnostic() {
     );
 
     runtime.shutdown().await;
+}
+
+/// Verifies read-only native MCP extraction across Claude, Codex, OpenCode, and Antigravity:
+/// preserves `${env:VAR}` (normalizing OpenCode `{env:VAR}`), redacts literal secrets across
+/// env vars, HTTP headers, URLs, and CLI args, merges user secret fills, and NEVER modifies
+/// any external provider config file on disk.
+#[test]
+fn native_mcp_extraction_preserves_env_refs_redacts_literals_and_leaves_files_untouched() {
+    use pamu_agent_runtime::extensions::{
+        ImportNativeMcpServerRequest, NativeMcpImportConflictStrategy, NativeMcpSecretFill,
+        build_native_import_preview, discover_provider_native_mcps,
+        resolve_native_mcp_import_input,
+    };
+    use pamu_provider_api::{ExternalMcpAuthPatch, ExternalMcpTransportInput, SecretFieldPatch};
+
+    let home = tempfile::tempdir().unwrap();
+    let claude_path = home.path().join(".claude.json");
+    let claude_raw = serde_json::json!({
+        "mcpServers": {
+            "github": {
+                "command": "npx",
+                "args": ["-y", "@modelcontextprotocol/server-github", "--token=ghp_literal_arg_secret_999"],
+                "cwd": "/repo/tools",
+                "env": {
+                    "GITHUB_TOKEN": "${env:GITHUB_TOKEN}",
+                    "LITERAL_API_KEY": "sk-proj-secret1234567890123456",
+                    "NODE_ENV": "production"
+                }
+            },
+            "remote-auth": {
+                "type": "http",
+                "url": "https://user:superpass@mcp.example.com/v1?api_key=leak123",
+                "headers": {
+                    "Authorization": "Bearer ${env:REMOTE_BEARER}",
+                    "X-Api-Key": "literal-header-secret",
+                    "X-Tenant": "acme"
+                }
+            }
+        }
+    })
+    .to_string();
+    fs::write(&claude_path, &claude_raw).unwrap();
+
+    fs::create_dir_all(home.path().join(".codex")).unwrap();
+    let codex_path = home.path().join(".codex").join("config.toml");
+    let codex_raw = r#"
+[mcp_servers.docs]
+url = "https://docs.example.com/mcp"
+bearer_token_env_var = "DOCS_TOKEN"
+startup_timeout_sec = 30
+
+[mcp_servers.docs.http_headers]
+X-Custom = "plain-val"
+x-env-header = "hardcoded-overridden-by-env-header"
+X-Secret-Key = "hardcoded-codex-secret"
+
+[mcp_servers.docs.env_http_headers]
+X-Env-Header = "HOST_HEADER_VAR"
+
+[mcp_servers.local_tool]
+command = "uvx"
+args = ["mcp-local"]
+env_vars = ["OPENAI_API_KEY"]
+
+[mcp_servers.local_tool.env]
+PORT = 8080
+MODE = "strict"
+"#;
+    fs::write(&codex_path, codex_raw).unwrap();
+
+    fs::create_dir_all(home.path().join(".config").join("opencode")).unwrap();
+    let opencode_path = home
+        .path()
+        .join(".config")
+        .join("opencode")
+        .join("opencode.json");
+    let opencode_raw = serde_json::json!({
+        "mcp": {
+            "oc-fs": {
+                "command": ["{env:NODE_BIN}", "-y", "@mcp/fs"],
+                "cwd": "{env:WORKSPACE_DIR}/sub",
+                "environment": {
+                    "FS_TOKEN": "{env:OC_FS_TOKEN}",
+                    "PLAIN_MODE": "readonly"
+                }
+            }
+        }
+    })
+    .to_string();
+    fs::write(&opencode_path, &opencode_raw).unwrap();
+
+    let entries = discover_provider_native_mcps(Some(home.path()), None);
+    let claude_gh = entries
+        .iter()
+        .find(|e| e.provider == "claude" && e.name == "github")
+        .expect("discover claude github");
+    // Custom Debug redacts raw native secrets/args/env/headers so they never reach logs.
+    let debug_entry = format!("{claude_gh:?}");
+    assert!(!debug_entry.contains("sk-proj-secret1234567890123456"));
+    assert!(!debug_entry.contains("ghp_literal_arg_secret_999"));
+
+    let gh_preview = build_native_import_preview(claude_gh);
+    assert_eq!(gh_preview.command.as_deref(), Some("npx"));
+    assert_eq!(gh_preview.cwd.as_deref(), Some("/repo/tools"));
+    assert_eq!(
+        gh_preview.args,
+        vec![
+            "-y".to_string(),
+            "@modelcontextprotocol/server-github".to_string(),
+            "--token=${env:PAMU_IMPORT_ARG_TOKEN}".to_string()
+        ]
+    );
+    assert!(
+        gh_preview
+            .redacted_fields
+            .contains(&"PAMU_IMPORT_ARG_TOKEN".to_string())
+    );
+    assert!(
+        gh_preview
+            .redacted_fields
+            .contains(&"LITERAL_API_KEY".to_string())
+    );
+    let env_gh = gh_preview
+        .env
+        .iter()
+        .find(|e| e.name == "GITHUB_TOKEN")
+        .unwrap();
+    assert_eq!(env_gh.value.as_deref(), Some("${env:GITHUB_TOKEN}"));
+    assert!(!env_gh.redacted && !env_gh.sensitive);
+    let env_secret = gh_preview
+        .env
+        .iter()
+        .find(|e| e.name == "LITERAL_API_KEY")
+        .unwrap();
+    assert_eq!(env_secret.value, None);
+    assert!(env_secret.redacted && env_secret.sensitive);
+    let env_arg_secret = gh_preview
+        .env
+        .iter()
+        .find(|e| e.name == "PAMU_IMPORT_ARG_TOKEN")
+        .unwrap();
+    assert_eq!(env_arg_secret.value, None);
+    assert!(env_arg_secret.redacted && env_arg_secret.sensitive);
+    let env_plain = gh_preview
+        .env
+        .iter()
+        .find(|e| e.name == "NODE_ENV")
+        .unwrap();
+    assert_eq!(env_plain.value.as_deref(), Some("production"));
+    assert!(!env_plain.redacted);
+
+    let claude_remote = entries
+        .iter()
+        .find(|e| e.provider == "claude" && e.name == "remote-auth")
+        .expect("discover claude remote-auth");
+    let remote_preview = build_native_import_preview(claude_remote);
+    assert_eq!(
+        remote_preview.url.as_deref(),
+        Some("https://mcp.example.com/v1")
+    );
+    assert!(remote_preview.redacted_fields.contains(&"url".to_string()));
+    assert!(
+        remote_preview
+            .redacted_fields
+            .contains(&"X-Api-Key".to_string())
+    );
+    let auth_hdr = remote_preview
+        .headers
+        .iter()
+        .find(|h| h.name == "Authorization")
+        .unwrap();
+    assert_eq!(
+        auth_hdr.value.as_deref(),
+        Some("Bearer ${env:REMOTE_BEARER}")
+    );
+    assert!(!auth_hdr.redacted);
+
+    // Codex TOML tolerates non-string fields, deduplicates headers case-insensitively, and preserves env refs.
+    let codex_docs = entries
+        .iter()
+        .find(|e| e.provider == "codex" && e.name == "docs")
+        .expect("discover codex docs");
+    let codex_preview = build_native_import_preview(codex_docs);
+    assert!(codex_preview.overrides_native_on_same_name);
+    assert_eq!(
+        codex_preview
+            .headers
+            .iter()
+            .filter(|h| h.name.eq_ignore_ascii_case("x-env-header"))
+            .count(),
+        1
+    );
+    assert_eq!(
+        codex_preview
+            .headers
+            .iter()
+            .find(|h| h.name == "Authorization")
+            .and_then(|h| h.value.as_deref()),
+        Some("Bearer ${env:DOCS_TOKEN}")
+    );
+    assert_eq!(
+        codex_preview
+            .headers
+            .iter()
+            .find(|h| h.name == "X-Env-Header")
+            .and_then(|h| h.value.as_deref()),
+        Some("${env:HOST_HEADER_VAR}")
+    );
+    assert!(
+        codex_preview
+            .headers
+            .iter()
+            .find(|h| h.name == "X-Secret-Key")
+            .is_some_and(|h| h.redacted && h.value.is_none())
+    );
+    let codex_local = entries
+        .iter()
+        .find(|e| e.provider == "codex" && e.name == "local_tool")
+        .expect("discover codex local_tool despite integer env entry");
+    let codex_local_preview = build_native_import_preview(codex_local);
+    assert_eq!(
+        codex_local_preview
+            .env
+            .iter()
+            .find(|e| e.name == "MODE")
+            .and_then(|e| e.value.as_deref()),
+        Some("strict")
+    );
+
+    // OpenCode array command and `{env:VAR}` normalization across command, cwd, and env work seamlessly.
+    let oc_fs = entries
+        .iter()
+        .find(|e| e.provider == "opencode" && e.name == "oc-fs")
+        .expect("discover opencode oc-fs");
+    let oc_preview = build_native_import_preview(oc_fs);
+    assert_eq!(oc_preview.command.as_deref(), Some("${env:NODE_BIN}"));
+    assert_eq!(oc_preview.cwd.as_deref(), Some("${env:WORKSPACE_DIR}/sub"));
+    assert_eq!(oc_preview.args, vec!["-y", "@mcp/fs"]);
+    assert_eq!(
+        oc_preview
+            .env
+            .iter()
+            .find(|e| e.name == "FS_TOKEN")
+            .and_then(|e| e.value.as_deref()),
+        Some("${env:OC_FS_TOKEN}")
+    );
+
+    // `resolve_native_mcp_import_input` merges explicit secret fills (including synthesized arg slots) and redacts Debug.
+    let fill_item = NativeMcpSecretFill {
+        name: "LITERAL_API_KEY".into(),
+        value: "filled-secret-value-123".into(),
+        sensitive: true,
+    };
+    assert!(!format!("{fill_item:?}").contains("filled-secret-value-123"));
+
+    let (prepared_stdio, remaining_stdio) = resolve_native_mcp_import_input(
+        Some(home.path()),
+        &ImportNativeMcpServerRequest {
+            provider: "claude".into(),
+            source_name: "github".into(),
+            target_name: Some("github-imported".into()),
+            enabled: true,
+            conflict_strategy: NativeMcpImportConflictStrategy::FailOnConflict,
+            env_fills: vec![
+                fill_item,
+                NativeMcpSecretFill {
+                    name: "PAMU_IMPORT_ARG_TOKEN".into(),
+                    value: "${env:HOST_PREFIX} raw-extra-literal".into(),
+                    sensitive: true,
+                },
+            ],
+            header_fills: Vec::new(),
+        },
+    )
+    .unwrap();
+    assert_eq!(prepared_stdio.name, "github-imported");
+    assert!(remaining_stdio.is_empty());
+    match prepared_stdio.transport {
+        ExternalMcpTransportInput::Stdio { env, .. } => {
+            let filled = env.iter().find(|e| e.name == "LITERAL_API_KEY").unwrap();
+            assert!(filled.sensitive);
+            assert_eq!(
+                filled.secret,
+                Some(SecretFieldPatch::Set {
+                    value: "filled-secret-value-123".into()
+                })
+            );
+            // Mixed `${env:...}` + literal secret on a sensitive fill stays encrypted, never plaintext.
+            let arg_filled = env
+                .iter()
+                .find(|e| e.name == "PAMU_IMPORT_ARG_TOKEN")
+                .unwrap();
+            assert!(arg_filled.sensitive);
+            assert_eq!(arg_filled.value, None);
+            assert_eq!(
+                arg_filled.secret,
+                Some(SecretFieldPatch::Set {
+                    value: "${env:HOST_PREFIX} raw-extra-literal".into()
+                })
+            );
+        }
+        _ => panic!("expected stdio transport"),
+    }
+
+    let (prepared_remote, remaining_remote) = resolve_native_mcp_import_input(
+        Some(home.path()),
+        &ImportNativeMcpServerRequest {
+            provider: "claude".into(),
+            source_name: "remote-auth".into(),
+            target_name: None,
+            enabled: true,
+            conflict_strategy: NativeMcpImportConflictStrategy::OverwriteExisting,
+            env_fills: Vec::new(),
+            header_fills: vec![NativeMcpSecretFill {
+                name: "X-Api-Key".into(),
+                value: "${env:MY_HEADER_KEY}".into(),
+                sensitive: true,
+            }],
+        },
+    )
+    .unwrap();
+    assert_eq!(remaining_remote, vec!["url".to_string()]);
+    match prepared_remote.transport {
+        ExternalMcpTransportInput::StreamableHttp { headers, auth, .. } => {
+            assert_eq!(auth, ExternalMcpAuthPatch::CustomHeaders);
+            let hdr = headers.iter().find(|h| h.name == "X-Api-Key").unwrap();
+            assert!(!hdr.sensitive);
+            assert_eq!(hdr.value.as_deref(), Some("${env:MY_HEADER_KEY}"));
+        }
+        _ => panic!("expected streamable_http transport"),
+    }
+
+    // Strict ADR 0015 invariant: original external provider config files on disk are byte-for-byte untouched.
+    assert_eq!(fs::read_to_string(&claude_path).unwrap(), claude_raw);
+    assert_eq!(fs::read_to_string(&codex_path).unwrap(), codex_raw);
+    assert_eq!(fs::read_to_string(&opencode_path).unwrap(), opencode_raw);
 }

@@ -6,7 +6,9 @@
 
 use std::sync::{Arc, OnceLock};
 
-use pamu_agent_runtime::{CommandFailureCode, MAX_USER_EXTERNAL_MCP_SERVERS};
+use pamu_agent_runtime::{
+    CommandFailureCode, MAX_USER_EXTERNAL_MCP_SERVERS, extensions::NativeMcpImportConflictStrategy,
+};
 use pamu_provider_api::{
     CreateExternalMcpServerInput, ExternalMcpAuthConfig, ExternalMcpHeaderEntry,
     ExternalMcpResolveError, ExternalMcpResolver, ExternalMcpServerConfig,
@@ -146,6 +148,15 @@ pub fn create_user_external_mcp_server(
     input: CreateExternalMcpServerInput,
 ) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
     let _mutation_guard = settings.lock_mutation();
+    create_user_external_mcp_server_locked(settings, secrets, input)
+}
+
+/// Inner create helper executed while the caller already holds `settings.lock_mutation()`.
+fn create_user_external_mcp_server_locked(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    input: CreateExternalMcpServerInput,
+) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
     let snapshot = settings.current();
     let name = input.name.trim().to_string();
     let id = resolve_new_server_id(input.id.as_deref(), &name, &snapshot.external_mcp_servers)?;
@@ -213,6 +224,15 @@ pub fn update_user_external_mcp_server(
     input: UpdateExternalMcpServerInput,
 ) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
     let _mutation_guard = settings.lock_mutation();
+    update_user_external_mcp_server_locked(settings, secrets, input)
+}
+
+/// Inner update helper executed while the caller already holds `settings.lock_mutation()`.
+fn update_user_external_mcp_server_locked(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    input: UpdateExternalMcpServerInput,
+) -> Result<ExternalMcpServerConfig, ExternalMcpStoreError> {
     let existing = settings
         .current()
         .external_mcp_servers
@@ -281,6 +301,50 @@ pub fn update_user_external_mcp_server(
         Err(error) => {
             let _ = secrets.delete_many(&newly_written);
             Err(error)
+        }
+    }
+}
+
+/// Imports a prepared native MCP server into user-level external MCP storage atomically under
+/// `settings.lock_mutation()`, handling same-name conflicts via `FailOnConflict` or `OverwriteExisting`.
+pub fn import_user_external_mcp_server(
+    settings: &SettingsStore,
+    secrets: &InstanceSecretStore,
+    input: CreateExternalMcpServerInput,
+    conflict_strategy: NativeMcpImportConflictStrategy,
+) -> Result<(ExternalMcpServerConfig, bool), ExternalMcpStoreError> {
+    let _mutation_guard = settings.lock_mutation();
+    let target_name = input.name.trim().to_string();
+    let snapshot = settings.current();
+    let existing_same_name = snapshot
+        .external_mcp_servers
+        .values()
+        .find(|srv| srv.name.eq_ignore_ascii_case(&target_name))
+        .cloned();
+
+    match existing_same_name {
+        Some(existing) => match conflict_strategy {
+            NativeMcpImportConflictStrategy::FailOnConflict => Err(ExternalMcpStoreError::new(
+                CommandFailureCode::ExternalMcpInvalidConfig,
+                format!("已存在同名外部 MCP 服务「{target_name}」，请重命名或选择覆盖已有配置"),
+            )),
+            NativeMcpImportConflictStrategy::OverwriteExisting => {
+                let updated = update_user_external_mcp_server_locked(
+                    settings,
+                    secrets,
+                    UpdateExternalMcpServerInput {
+                        id: existing.id,
+                        name: Some(target_name),
+                        enabled: Some(input.enabled),
+                        transport: Some(input.transport),
+                    },
+                )?;
+                Ok((updated, true))
+            }
+        },
+        None => {
+            let created = create_user_external_mcp_server_locked(settings, secrets, input)?;
+            Ok((created, false))
         }
     }
 }

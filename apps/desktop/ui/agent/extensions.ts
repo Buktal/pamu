@@ -4,6 +4,7 @@
  */
 import type {
   ExternalMcpServerConfig,
+  ImportNativeMcpServerResult,
   McpProbeResult,
   WorkspaceExtensionOverride,
   WorkspaceExtensionsSnapshot,
@@ -47,6 +48,15 @@ export const deleteExternalMcpServer = bindCommand(
   "deleteExternalMcpServer",
   (serverId) =>
     invokeCommand<void>("shell_delete_external_mcp_server", { serverId }),
+);
+
+export const importNativeMcpServer = bindCommand(
+  "importNativeMcpServer",
+  (request) =>
+    invokeCommand<ImportNativeMcpServerResult>(
+      "shell_import_native_mcp_server",
+      { request },
+    ),
 );
 
 export const getWorkspaceExtensions = bindCommand(

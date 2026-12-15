@@ -5,8 +5,8 @@
 use std::collections::{BTreeSet, HashMap};
 
 use pamu_provider_api::{
-    ExternalMcpResolver, ExternalMcpServerConfig, ExternalMcpTransportKind,
-    ResolvedExternalMcpServer, compute_external_mcp_fingerprint,
+    CreateExternalMcpServerInput, ExternalMcpResolver, ExternalMcpServerConfig,
+    ExternalMcpTransportKind, ResolvedExternalMcpServer, compute_external_mcp_fingerprint,
 };
 use uuid::Uuid;
 
@@ -14,7 +14,7 @@ use crate::{
     ExecutionRoot, ExtensionsError, RuntimeError,
     extensions::{
         DiscoveredWorkspaceMcp, GetWorkspaceExtensionsRequest, GrantWorkspaceExtensionTrustRequest,
-        McpConflictState, McpProbeResult, McpServerSource, McpServerState, McpServerStatus,
+        ImportNativeMcpServerRequest, McpProbeResult, McpServerState, McpServerStatus,
         ProbeExternalMcpRequest, ProviderNativeMcpEntry, RevokeWorkspaceExtensionTrustRequest,
         SetWorkspaceExtensionOverrideRequest, SkillEntry, SkillScope, WorkspaceExtensionKind,
         WorkspaceExtensionOverride, WorkspaceExtensionTrustRecord, WorkspaceExtensionTrustStatus,
@@ -23,7 +23,8 @@ use crate::{
         discover_provider_native_mcps, discover_skills, discover_workspace_mcp_declarations,
         evaluate_declaration_trust_status, fingerprint_user_mcp_config, fingerprint_workspace_mcp,
         mcp_router::probe::{expand_server_for_connect, resolve_server_for_connect},
-        project_workspace_mcp_states, reconcile_conflict_states, resolve_user_home_dir,
+        project_user_mcp_state, project_workspace_mcp_states, reconcile_conflict_states,
+        resolve_native_mcp_import_input, resolve_user_home_dir,
     },
     model::Thread,
     support::now_epoch_millis,
@@ -474,6 +475,26 @@ impl AgentRuntime {
             .await)
     }
 
+    /// Resolves and sanitizes one read-only native provider MCP entry into a secret-safe
+    /// `CreateExternalMcpServerInput` without modifying any external provider config file.
+    pub async fn prepare_native_mcp_import(
+        &self,
+        request: ImportNativeMcpServerRequest,
+    ) -> Result<(CreateExternalMcpServerInput, Vec<String>), RuntimeError> {
+        self.ensure_not_shutting_down().await?;
+        tokio::task::spawn_blocking(move || {
+            let home = resolve_user_home_dir();
+            resolve_native_mcp_import_input(home.as_deref(), &request)
+                .map_err(RuntimeError::Extensions)
+        })
+        .await
+        .map_err(|_| {
+            RuntimeError::Extensions(ExtensionsError::InvalidConfig(
+                "Native MCP import task interrupted".into(),
+            ))
+        })?
+    }
+
     /// Resolves authorized, hydrated, and env-expanded external MCP servers plus their SHA-256
     /// fingerprint for direct native pass-through into a provider session.
     pub(in crate::runtime) async fn prepare_session_mcp_servers(
@@ -714,41 +735,6 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
 
     let fingerprint = compute_external_mcp_fingerprint(&servers);
     (servers, fingerprint)
-}
-
-/// Projects one persisted secret-free user external MCP server into a passive `McpServerState`.
-fn project_user_mcp_state(
-    config: &ExternalMcpServerConfig,
-    overrides: &[WorkspaceExtensionOverride],
-) -> McpServerState {
-    let effective_enabled = overrides
-        .iter()
-        .find(|entry| {
-            entry.extension_kind == WorkspaceExtensionKind::McpServer && entry.item_key == config.id
-        })
-        .map_or(config.enabled, |entry| entry.enabled);
-    let status = if effective_enabled {
-        McpServerStatus::Disconnected
-    } else {
-        McpServerStatus::Disabled
-    };
-    McpServerState {
-        id: config.id.clone(),
-        name: config.name.clone(),
-        source: McpServerSource::UserPamu,
-        source_label: "Pamu".to_string(),
-        source_path: None,
-        transport_kind: config.transport.kind(),
-        enabled: effective_enabled,
-        status,
-        trust_status: None,
-        declaration_digest: None,
-        redacted_declaration_json: None,
-        conflict_state: McpConflictState::None,
-        tool_count: None,
-        tools: Vec::new(),
-        last_diagnostic: None,
-    }
 }
 
 impl super::super::state::State {

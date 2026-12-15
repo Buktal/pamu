@@ -10,6 +10,7 @@ import {
   createPullRequest,
   getBranchPullRequestStatus,
   listPullRequestLinkedThreads,
+  listThreadPullRequests,
   preparePullRequest,
 } from "@/agent/client";
 import { gitWorkflowStore } from "@/features/workspace/git";
@@ -23,28 +24,35 @@ import {
   buildStatusFromSnapshot,
   EMPTY_DIALOG_STATE,
   EMPTY_ROOT_SLICE,
+  EMPTY_THREAD_LINKS_SLICE,
   type ExecutionRootPullRequestSlice,
   getExecutionRootPullRequestSlice,
   INITIAL_PR_DATA_STATE,
   MAX_CACHED_PR_ROOTS,
+  MAX_CACHED_PR_THREADS,
   type PullRequestStoreDeps,
   type PullRequestStoreState,
   type PullRequestStoreTransport,
+  type ThreadPullRequestLinksSlice,
 } from "./pullRequestStoreState";
 
 export {
   type ExecutionRootPullRequestSlice,
   getExecutionRootPullRequestSlice,
+  getThreadPullRequestLinksSlice,
+  MAX_CACHED_PR_THREADS,
   type PullRequestStoreDeps,
   type PullRequestStoreState,
   type PullRequestStoreTransport,
   type SyncExecutionRootParams,
+  type ThreadPullRequestLinksSlice,
 } from "./pullRequestStoreState";
 
 const defaultTransport: PullRequestStoreTransport = {
   getBranchPullRequestStatus,
   preparePullRequest,
   createPullRequest,
+  listThreadPullRequests,
   listPullRequestLinkedThreads,
 };
 
@@ -75,8 +83,54 @@ export function createPullRequestStore(
   let prepareGen = 0;
   const statusGenByRoot = new Map<string, number>();
   const linkedThreadsGenByRoot = new Map<string, number>();
+  const threadLinksGenByThread = new Map<string, number>();
 
   return createStore<PullRequestStoreState>((set, get) => {
+    // Prunes generation-counter entries evicted from a bounded LRU cache map while protecting `activeKey`.
+    function pruneGenMap(
+      genMap: Map<string, number>,
+      retained: Readonly<Record<string, unknown>>,
+      activeKey: string | null,
+    ): void {
+      for (const key of genMap.keys()) {
+        if (key !== activeKey && retained[key] === undefined) {
+          genMap.delete(key);
+        }
+      }
+    }
+
+    // Updates one per-thread linked-PR slice inside the bounded 64-thread LRU map.
+    function patchThreadLinksSlice(
+      threadId: string,
+      updater: (
+        prev: ThreadPullRequestLinksSlice,
+      ) => ThreadPullRequestLinksSlice,
+    ): ThreadPullRequestLinksSlice {
+      const prev =
+        get().threadLinksByThreadId[threadId] ?? EMPTY_THREAD_LINKS_SLICE;
+      const next = updater(prev);
+      set((state) => {
+        const updated = upsertLruRecord(
+          state.threadLinksByThreadId,
+          state.threadLinksOrder,
+          threadId,
+          next,
+          state.activeThreadId,
+          MAX_CACHED_PR_THREADS,
+        );
+        pruneGenMap(
+          threadLinksGenByThread,
+          updated.record,
+          state.activeThreadId,
+        );
+        return {
+          threadLinksByThreadId: updated.record,
+          threadLinksOrder: updated.order,
+        };
+      });
+      return next;
+    }
+
     // Updates one execution-root slice inside the bounded LRU map.
     function patchRootSlice(
       rootKey: string,
@@ -94,6 +148,12 @@ export function createPullRequestStore(
           next,
           state.activeRootKey,
           MAX_CACHED_PR_ROOTS,
+        );
+        pruneGenMap(statusGenByRoot, updated.record, state.activeRootKey);
+        pruneGenMap(
+          linkedThreadsGenByRoot,
+          updated.record,
+          state.activeRootKey,
         );
         return {
           byRoot: updated.record,
@@ -180,6 +240,11 @@ export function createPullRequestStore(
           }));
           notifyActivePr?.(existingPr);
           void get().loadLinkedThreads(existingPr);
+          if (state.activeThreadId) {
+            void get().loadThreadPullRequests(state.activeThreadId, {
+              silent: true,
+            });
+          }
         }
       } catch (error) {
         if (
@@ -356,6 +421,11 @@ export function createPullRequestStore(
             if (result.pullRequest && latest.statusPopoverOpen) {
               void get().loadLinkedThreads(result.pullRequest);
             }
+            if (result.pullRequest && state.activeThreadId) {
+              void get().loadThreadPullRequests(state.activeThreadId, {
+                silent: true,
+              });
+            }
           }
           return result;
         } catch (error) {
@@ -419,6 +489,48 @@ export function createPullRequestStore(
             ...prev,
             linkedThreadsLoading: false,
             linkedThreadsError: parts.message,
+          }));
+          return [];
+        }
+      },
+
+      // Lists all persisted pull requests associated with one local thread (`pr_list_thread_links`).
+      loadThreadPullRequests: async (threadId, options) => {
+        const trimmed = threadId.trim();
+        if (!trimmed) return [];
+        const nextGen = (threadLinksGenByThread.get(trimmed) ?? 0) + 1;
+        threadLinksGenByThread.set(trimmed, nextGen);
+
+        if (!options?.silent) {
+          patchThreadLinksSlice(trimmed, (prev) => ({
+            ...prev,
+            loading: true,
+            error: null,
+          }));
+        }
+
+        try {
+          const items = await transport.listThreadPullRequests(trimmed);
+          if (threadLinksGenByThread.get(trimmed) !== nextGen) {
+            return [];
+          }
+          patchThreadLinksSlice(trimmed, () => ({
+            items,
+            loading: false,
+            error: null,
+            loaded: true,
+          }));
+          return items;
+        } catch (error) {
+          if (threadLinksGenByThread.get(trimmed) !== nextGen) {
+            return [];
+          }
+          const parts = formatCommandFailureParts(error);
+          patchThreadLinksSlice(trimmed, (prev) => ({
+            ...prev,
+            loading: false,
+            error: parts.message,
+            loaded: true,
           }));
           return [];
         }
@@ -569,6 +681,11 @@ export function createPullRequestStore(
           notifyActivePr?.(pr);
           onPullRequestCreated?.(result);
           await get().loadLinkedThreads(pr);
+          if (state.activeThreadId) {
+            void get().loadThreadPullRequests(state.activeThreadId, {
+              silent: true,
+            });
+          }
           return true;
         } catch (error) {
           if (

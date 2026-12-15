@@ -36,6 +36,7 @@ import {
   useWorkspaceGitStore,
   useWriteLeaseBusy,
 } from "@/features/workspace/git";
+import { ThreadPullRequestsPanel } from "@/features/workspace/pull-requests";
 import {
   MissingWorktreeBanner,
   rebuildMissingThreadWorktree,
@@ -159,6 +160,9 @@ function App() {
       onRequestDeleteThread={setPendingBannerDelete}
       writeLeaseBusy={writeLeaseBusy}
       composerGitSlot={composerGitSlot}
+      threadPullRequestsSlot={
+        <ThreadPullRequestsPanel threadId={stage.activeThread.id} />
+      }
       renderComposerExtensions={(params) => (
         <ComposerExtensionsButton {...params} />
       )}

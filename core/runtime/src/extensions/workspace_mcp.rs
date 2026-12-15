@@ -14,7 +14,8 @@ use std::{
 };
 
 use pamu_provider_api::{
-    ExternalMcpTransportKind, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS, WorkspaceSessionTrustPolicy,
+    ExternalMcpServerConfig, ExternalMcpTransportKind, MAX_WORKSPACE_EXTERNAL_MCP_SERVERS,
+    WorkspaceSessionTrustPolicy,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -237,6 +238,42 @@ pub fn evaluate_declaration_trust_status(
     }
 }
 
+/// Projects one persisted secret-free user external MCP server into a passive `McpServerState`.
+pub fn project_user_mcp_state(
+    config: &ExternalMcpServerConfig,
+    overrides: &[WorkspaceExtensionOverride],
+) -> McpServerState {
+    let effective_enabled = overrides
+        .iter()
+        .find(|entry| {
+            entry.extension_kind == WorkspaceExtensionKind::McpServer && entry.item_key == config.id
+        })
+        .map_or(config.enabled, |entry| entry.enabled);
+    let status = if effective_enabled {
+        McpServerStatus::Disconnected
+    } else {
+        McpServerStatus::Disabled
+    };
+    McpServerState {
+        id: config.id.clone(),
+        name: config.name.clone(),
+        source: McpServerSource::UserPamu,
+        source_label: "Pamu".to_string(),
+        source_path: None,
+        transport_kind: config.transport.kind(),
+        enabled: effective_enabled,
+        status,
+        trust_status: None,
+        declaration_digest: None,
+        redacted_declaration_json: None,
+        conflict_state: McpConflictState::None,
+        tool_count: None,
+        tools: Vec::new(),
+        last_diagnostic: None,
+        native_import_preview: None,
+    }
+}
+
 /// Projects discovered workspace `.mcp.json` entries into passive `McpServerState` records.
 pub fn project_workspace_mcp_states(
     declarations: &[WorkspaceMcpDeclaration],
@@ -288,6 +325,7 @@ pub fn project_workspace_mcp_states(
                 tool_count: None,
                 tools: Vec::new(),
                 last_diagnostic: None,
+                native_import_preview: None,
             }
         })
         .collect()
