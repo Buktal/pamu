@@ -4,7 +4,7 @@
  * Keeps `App.tsx` focused strictly on layout composition and view mounting.
  */
 
-import type { Thread, Workspace } from "@pamu/contracts";
+import type { ProviderCapabilities, Thread, Workspace } from "@pamu/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useThreadProjection } from "@/agent/projection";
 import {
@@ -37,8 +37,9 @@ import { useShellRuntime } from "./lifecycle";
 function useShellOnboardingState(
   hydrated: boolean,
   onboardingDismissed: boolean,
+  orderedConfigs: ReturnType<typeof useProviderInstances>["orderedConfigs"],
+  readinessMap: ReturnType<typeof useProviderInstances>["readinessMap"],
 ) {
-  const { orderedConfigs, readinessMap } = useProviderInstances();
   const [onboardingEngaged, setOnboardingEngaged] = useState(false);
 
   const initialProbing = isInitialOnboardingProbing({
@@ -65,7 +66,11 @@ function useShellOnboardingState(
   const showOnboarding =
     !onboardingDismissed && (needsOnboarding || onboardingEngaged);
 
-  return { initialProbing, onboardingEngaged, showOnboarding };
+  return {
+    initialProbing,
+    onboardingEngaged,
+    showOnboarding,
+  };
 }
 
 // Synchronizes the single active runtime thread projection with the currently visible stage.
@@ -124,8 +129,24 @@ export function useAppShellStage() {
   const activeThread = useActiveThread(threads, archivedThreads);
   useActiveWorkspaceSync(workspaces);
 
+  const { instances, orderedConfigs, readinessMap } = useProviderInstances();
+  const providerCapabilitiesByInstance = useMemo<
+    Readonly<Record<string, ProviderCapabilities>>
+  >(() => {
+    const map: Record<string, ProviderCapabilities> = {};
+    for (const entry of instances) {
+      map[entry.instance.id] = entry.capabilities;
+    }
+    return map;
+  }, [instances]);
+
   const { initialProbing, onboardingEngaged, showOnboarding } =
-    useShellOnboardingState(hydrated, onboardingDismissed);
+    useShellOnboardingState(
+      hydrated,
+      onboardingDismissed,
+      orderedConfigs,
+      readinessMap,
+    );
   const { canShowSidePane, showRightSidePane, showTerminalDrawer } =
     computeShellPaneVisibility({
       activeView,
@@ -187,6 +208,7 @@ export function useAppShellStage() {
     initialProbing,
     onboardingEngaged,
     showOnboarding,
+    providerCapabilitiesByInstance,
     canShowSidePane,
     showRightSidePane,
     showTerminalDrawer,

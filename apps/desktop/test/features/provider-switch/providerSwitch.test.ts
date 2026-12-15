@@ -1,14 +1,21 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type {
   CommitProviderSwitchResult,
+  ProviderCapabilities,
   ProviderCatalogSnapshot,
   ProviderSwitchPreview,
+  Thread,
   ThreadContextHandoffRecord,
+  ThreadSnapshot,
   Turn,
 } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import {
+  type ComposerAttachmentItem,
+  evaluateProviderAttachmentWarnings,
+} from "@/features/threads/composer-attachments";
 import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import {
   HandoffDividerBody,
@@ -17,8 +24,10 @@ import {
   SwitchStrip,
   useProviderSwitchStore,
 } from "@/features/threads/provider-switch";
+import { resolveThreadComposerCapabilities } from "@/features/threads/ThreadView";
 import { buildTurnWorkPresentation } from "@/features/threads/turn/turnWorkModel";
 import i18n from "@/i18n";
+import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
 import { installTestTransports } from "../../support/transportHarness";
 
 function renderWithI18n(node: ReturnType<typeof createElement>): string {
@@ -481,5 +490,167 @@ describe("provider switch & transparent handoff UI", () => {
     } finally {
       restore();
     }
+  });
+
+  test("resolves target instance live capabilities during a staged switch so attachment inline limits and PDF hints update immediately", () => {
+    const claudeThread: Thread = {
+      id: "thread-cap-switch",
+      workspaceId: "ws-1",
+      workspace: "/tmp/ws",
+      worktreePath: null,
+      worktreeBranch: null,
+      executionRootAvailable: true,
+      provider: {
+        provider: "claude",
+        instanceId: "claude",
+        executablePath: null,
+        serverUrl: null,
+        driverConfig: null,
+      },
+      instanceId: "claude",
+      instanceDisplayName: "Claude",
+      instanceAccentColor: null,
+      instanceDeleted: false,
+      title: "Switch capabilities",
+      titleLocked: false,
+      nativeSession: null,
+      forkedFromThreadId: null,
+      forkedFromTurnId: null,
+      forkedFromTurnOrdinal: null,
+      importedFromNative: false,
+      importSourceProvider: null,
+      importHistoryTruncated: false,
+      importedAt: null,
+      contextUsage: null,
+      contextUsagePending: false,
+      permissionMode: "ask",
+      modelId: null,
+      reasoningEffort: null,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    const frozenClaudeCaps: ProviderCapabilities = {
+      ...DEFAULT_DRIVER_CAPABILITIES.claude,
+      imageInline: true,
+      pdfInline: true,
+      maxInlineAttachmentBytes: 50 * 1024 * 1024,
+      maxInlineTotalBytes: 50 * 1024 * 1024,
+    };
+    const strictAcpCaps: ProviderCapabilities = {
+      ...DEFAULT_DRIVER_CAPABILITIES.acp,
+      imageInline: false,
+      pdfInline: false,
+      maxInlineAttachmentBytes: 2 * 1024 * 1024,
+      maxInlineTotalBytes: 2 * 1024 * 1024,
+    };
+    const tightInlineCaps: ProviderCapabilities = {
+      ...DEFAULT_DRIVER_CAPABILITIES.codex,
+      imageInline: true,
+      pdfInline: true,
+      maxInlineAttachmentBytes: 2 * 1024 * 1024,
+      maxInlineTotalBytes: 2 * 1024 * 1024,
+    };
+
+    const snapshot: ThreadSnapshot = {
+      thread: claudeThread,
+      seq: 1,
+      turns: [],
+      requests: [],
+      plan: null,
+      notices: [],
+      capabilities: frozenClaudeCaps,
+      olderCursor: null,
+      totalTurnCount: 0,
+      hasMoreHistory: false,
+    };
+
+    const instanceCaps: Record<string, ProviderCapabilities> = {
+      claude: frozenClaudeCaps,
+      "acp-strict": strictAcpCaps,
+      "codex-tight": tightInlineCaps,
+    };
+
+    const sampleAttachments: ComposerAttachmentItem[] = [
+      {
+        id: "img-1",
+        stagedId: "s-1",
+        fileName: "screen.png",
+        mimeType: "image/png",
+        sizeBytes: 5 * 1024 * 1024,
+        source: "picker",
+        status: "ready",
+        error: null,
+        thumbnailDataUrl: null,
+        retryInput: {
+          kind: "localFile",
+          path: "/tmp/screen.png",
+          source: "picker",
+        },
+        order: 1,
+      },
+      {
+        id: "pdf-1",
+        stagedId: "s-2",
+        fileName: "spec.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 1 * 1024 * 1024,
+        source: "picker",
+        status: "ready",
+        error: null,
+        thumbnailDataUrl: null,
+        retryInput: {
+          kind: "localFile",
+          path: "/tmp/spec.pdf",
+          source: "picker",
+        },
+        order: 2,
+      },
+    ];
+
+    // Before staging switch: bound Claude capabilities permit 5 MiB image + PDF inline cleanly.
+    const beforeCaps = resolveThreadComposerCapabilities(
+      claudeThread,
+      snapshot,
+      null,
+      instanceCaps,
+    );
+    expect(beforeCaps).toEqual(frozenClaudeCaps);
+    expect(
+      evaluateProviderAttachmentWarnings(sampleAttachments, beforeCaps),
+    ).toEqual([]);
+
+    // During staged switch to `acp-strict`: live target capabilities immediately supersede frozen Claude caps.
+    const stagedStrictCaps = resolveThreadComposerCapabilities(
+      claudeThread,
+      snapshot,
+      { targetInstanceId: "acp-strict", targetProvider: "acp" },
+      instanceCaps,
+    );
+    expect(stagedStrictCaps).toEqual(strictAcpCaps);
+    const strictWarnings = evaluateProviderAttachmentWarnings(
+      sampleAttachments,
+      stagedStrictCaps,
+    );
+    expect(strictWarnings.map((w) => w.kind)).toContain("image_path_fallback");
+    expect(strictWarnings.map((w) => w.kind)).toContain("pdf_path_fallback");
+
+    // During staged switch to `codex-tight`: live inline byte limits immediately trigger oversized fallback warning.
+    const stagedTightCaps = resolveThreadComposerCapabilities(
+      claudeThread,
+      snapshot,
+      { targetInstanceId: "codex-tight", targetProvider: "codex" },
+      instanceCaps,
+    );
+    expect(stagedTightCaps).toEqual(tightInlineCaps);
+    const tightWarnings = evaluateProviderAttachmentWarnings(
+      sampleAttachments,
+      stagedTightCaps,
+    );
+    expect(tightWarnings).toEqual([
+      { kind: "oversized_inline_fallback", limitBytes: 2 * 1024 * 1024 },
+    ]);
   });
 });

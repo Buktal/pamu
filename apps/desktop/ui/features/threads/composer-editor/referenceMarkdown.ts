@@ -10,6 +10,9 @@ import type {
 } from "@pamu/contracts";
 import type { TranslationKey } from "@/i18n";
 
+/** Shared Lexical update tag suppressing user-edit feedback loops on programmatic draft loads. */
+export const PROGRAMMATIC_UPDATE_TAG = "pamu-composer-programmatic";
+
 // Escapes Markdown link-label metacharacters without altering readable display text.
 function escapeMarkdownLabel(label: string): string {
   return label

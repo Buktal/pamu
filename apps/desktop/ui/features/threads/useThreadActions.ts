@@ -39,13 +39,17 @@ import { extractErrorMessage } from "@/i18n";
 import { useDraftStore } from "@/state";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
 import {
+  type DirectPromptSendExtras,
+  type DirectPromptSendOutcome,
+  submitDirectFollowupTurn,
+  submitThreadComposerTurn,
+} from "./submission/submissionRecovery";
+import {
   deriveThreadActivity,
   type ThreadActivityState,
 } from "./submission/threadActivityModel";
 import {
   ensureLatestHistoryTail,
-  readComposerSubmissionSnapshot,
-  submitComposerTurn,
   submitRecoveryContinuation,
   submitRetryTurn,
 } from "./submission/turnSubmission";
@@ -630,84 +634,59 @@ export function useThreadActions({
   }, [exitSettling, projectedThreadId, setThreadSendError, t, threadId]);
 
   // Validates structured `@` workspace references, intercepts `/compact`, and dispatches normal turns via the shared pipeline.
-  const handleSend = useCallback(async () => {
-    const readSnapshot = () => {
-      const drafts = useDraftStore.getState();
-      return readComposerSubmissionSnapshot({
-        editorHandle: composerEditorRef?.current,
-        fallbackText: drafts.threadDrafts[threadId] ?? "",
-        fallbackRichDraft: drafts.threadRichDrafts[threadId] ?? null,
-      });
-    };
-    const parsedCompact = parseCompactSlashCommand(readSnapshot().prompt);
-    if (parsedCompact !== null) {
-      await handleCompact(parsedCompact.customInstructions, {
-        fromSlash: true,
-      });
-      return;
-    }
-
-    await submitComposerTurn({
-      canSubmit: activity.canAcceptTurnSubmission,
-      guard: submitGuard,
-      workspacePath,
-      workspaceId,
-      worktreePath,
+  const handleSend = useCallback(
+    async () =>
+      submitThreadComposerTurn({
+        canSubmit: activity.canAcceptTurnSubmission,
+        guard: submitGuard,
+        threadId,
+        workspacePath,
+        workspaceId,
+        worktreePath,
+        execution,
+        getEditorHandle: () => composerEditorRef?.current ?? null,
+        readReadyAttachments,
+        pendingRecoveryTurnId: pendingRecovery?.turnId ?? null,
+        onSubmittingChange: setIsSubmitting,
+        onClearSubmittedAttachments,
+        onDismissRecovery: dismissRecoveryTurn,
+        onCompact: handleCompact,
+        parseCompactCommand: parseCompactSlashCommand,
+        invalidReferencesMessage: (count) =>
+          t("composer.invalidReferencesBlocked", { count }),
+        formatToastMessage: (message) =>
+          t("thread.sendFailedPreservedDraftToast", { message }),
+        copyActionLabel: t("thread.copyFailedMessageAction"),
+        formatAttachmentsLabel: (names) =>
+          t("thread.failedMessageAttachmentsSuffix", { names }),
+        fallbackError: t("errors.sendTurnFailed"),
+      }),
+    [
+      activity.canAcceptTurnSubmission,
+      composerEditorRef,
+      dismissRecoveryTurn,
       execution,
-      readSnapshot,
+      handleCompact,
+      onClearSubmittedAttachments,
+      pendingRecovery,
       readReadyAttachments,
-      applyReferenceValidations: (validations) =>
-        composerEditorRef?.current?.applyReferenceValidations(validations) ?? 0,
-      resolveTargetThreadId: async () => threadId,
-      onSubmittingChange: setIsSubmitting,
-      onBeforeSend: () => setThreadSendError(threadId, null),
-      onSuccess: (_sentThreadId, hasAttachments) => {
-        setThreadDraft(threadId, "", null);
-        composerEditorRef?.current?.clear();
-        if (hasAttachments) {
-          onClearSubmittedAttachments();
-        }
-        if (pendingRecovery) {
-          dismissRecoveryTurn(pendingRecovery.turnId);
-        }
-      },
-      onInvalidReferences: (invalidCount) => {
-        setThreadSendError(
-          threadId,
-          t("composer.invalidReferencesBlocked", { count: invalidCount }),
-        );
-      },
-      onFailure: (message) => setThreadSendError(threadId, message),
-      fallbackError: t("errors.sendTurnFailed"),
-    });
-  }, [
-    activity.canAcceptTurnSubmission,
-    composerEditorRef,
-    dismissRecoveryTurn,
-    execution,
-    handleCompact,
-    onClearSubmittedAttachments,
-    pendingRecovery,
-    readReadyAttachments,
-    setThreadDraft,
-    setThreadSendError,
-    submitGuard,
-    t,
-    threadId,
-    workspaceId,
-    workspacePath,
-    worktreePath,
-  ]);
+      submitGuard,
+      t,
+      threadId,
+      workspaceId,
+      workspacePath,
+      worktreePath,
+    ],
+  );
 
-  // Sends one queued follow-up prompt and optional references directly through the shared idempotent submit pipeline.
+  // Sends one queued follow-up prompt, references, and attachments through the shared idempotent submit pipeline.
   const handleSendDirectPrompt = useCallback(
     async (
       promptText: string,
       references: readonly WorkspaceReference[] = [],
-    ): Promise<boolean> => {
-      const trimmed = promptText.trim();
-      if (!trimmed) return false;
-      const result = await submitComposerTurn({
+      extras?: DirectPromptSendExtras,
+    ): Promise<DirectPromptSendOutcome> =>
+      submitDirectFollowupTurn({
         canSubmit:
           !isArchived &&
           !isInstanceDeleted &&
@@ -718,38 +697,30 @@ export function useThreadActions({
           activeTurn === null &&
           !isSubmitting,
         guard: submitGuard,
+        threadId,
         workspacePath,
         workspaceId,
         worktreePath,
         execution,
-        readSnapshot: () => ({
-          prompt: trimmed,
-          richDraft: null,
-          references: [...references],
-        }),
-        readReadyAttachments: () => [],
-        applyReferenceValidations: () => 0,
-        resolveTargetThreadId: async () => threadId,
+        promptText,
+        references,
+        extras,
+        getEditorHandle: () => composerEditorRef?.current ?? null,
+        pendingRecoveryTurnId: pendingRecovery?.turnId ?? null,
         onSubmittingChange: setIsSubmitting,
-        onBeforeSend: () => setThreadSendError(threadId, null),
-        onSuccess: () => {
-          if (pendingRecovery) {
-            dismissRecoveryTurn(pendingRecovery.turnId);
-          }
-        },
-        onInvalidReferences: (invalidCount) => {
-          setThreadSendError(
-            threadId,
-            t("composer.invalidReferencesBlocked", { count: invalidCount }),
-          );
-        },
-        onFailure: (message) => setThreadSendError(threadId, message),
+        onDismissRecovery: dismissRecoveryTurn,
+        invalidReferencesMessage: (count) =>
+          t("composer.invalidReferencesBlocked", { count }),
+        formatToastMessage: (message) =>
+          t("thread.sendFailedPreservedDraftToast", { message }),
+        copyActionLabel: t("thread.copyFailedMessageAction"),
+        formatAttachmentsLabel: (names) =>
+          t("thread.failedMessageAttachmentsSuffix", { names }),
         fallbackError: t("errors.sendTurnFailed"),
-      });
-      return result.status === "sent";
-    },
+      }),
     [
       activeTurn,
+      composerEditorRef,
       dismissRecoveryTurn,
       execution,
       exitSettling,
@@ -758,7 +729,6 @@ export function useThreadActions({
       isInstanceDeleted,
       isSubmitting,
       pendingRecovery,
-      setThreadSendError,
       submitGuard,
       t,
       threadId,

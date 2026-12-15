@@ -109,7 +109,7 @@ describe("deriveThreadActivity", () => {
     expect(streaming.phase).toBe("streaming");
     expect(streaming.activeTurnInterruptible).toBe(true);
     expect(streaming.canInterrupt).toBe(true);
-    expect(streaming.attachmentsDisabled).toBe(true);
+    expect(streaming.attachmentsDisabled).toBe(false);
 
     const stopping = deriveThreadActivity(
       makeInput({ activeTurn: makeTurn("stopping") }),

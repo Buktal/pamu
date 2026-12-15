@@ -45,22 +45,25 @@ import {
   useState,
 } from "react";
 import { isImeComposing } from "@/lib/shortcuts";
-import { stepPromptHistory } from "../submission/followupQueue";
+import { stepPromptHistory } from "../submission/followupQueueStore";
 import { ComposerClipboardPlugin } from "./ComposerClipboardPlugin";
-import { buildInvalidReferenceIssueMap } from "./referenceMarkdown";
+import {
+  buildInvalidReferenceIssueMap,
+  PROGRAMMATIC_UPDATE_TAG,
+} from "./referenceMarkdown";
 import { SkillMentionPlugin } from "./SkillMentionPlugin";
 import { shouldSubmitComposerEnter } from "./tokenTriggers";
 import { WorkspaceMentionPlugin } from "./WorkspaceMentionPlugin";
 import {
   $applyWorkspaceReferenceIssues,
-  $collectWorkspaceReferenceNodes,
-  $collectWorkspaceReferences,
   $createWorkspaceReferenceNode,
-  $getComposerPromptMarkdown,
+  type ComposerLoadedSnapshot,
+  type ComposerLoadPayload,
+  loadComposerPayloadIntoEditor,
+  readEditorLexicalSnapshot,
+  setEditorPlainTextParagraphs,
   WorkspaceReferenceNode,
 } from "./WorkspaceReferenceNode";
-
-const PROGRAMMATIC_UPDATE_TAG = "pamu-composer-programmatic";
 
 export interface ComposerRichDraftPayload {
   editorStateJson: string;
@@ -78,6 +81,7 @@ export interface ComposerEditorHandle {
   focus: () => void;
   clear: () => void;
   setText: (text: string) => void;
+  loadDraft: (payload: ComposerLoadPayload) => ComposerLoadedSnapshot | null;
   insertMentionTrigger: () => void;
   insertSlashTrigger: () => void;
   insertWorkspaceReference: (reference: WorkspaceReference) => void;
@@ -113,22 +117,7 @@ export function replaceEditorWithPlainText(
   editor: LexicalEditor,
   text: string,
 ): void {
-  editor.update(
-    () => {
-      const root = $getRoot();
-      root.clear();
-      const lines = text.split("\n");
-      for (const line of lines) {
-        const paragraph = $createParagraphNode();
-        if (line.length > 0) {
-          paragraph.append($createTextNode(line));
-        }
-        root.append(paragraph);
-      }
-      root.selectEnd();
-    },
-    { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
-  );
+  setEditorPlainTextParagraphs(editor, text);
 }
 
 const ASCII_EMAIL_LOCAL_CHAR = /[A-Za-z0-9._%+-]/;
@@ -225,23 +214,7 @@ export function insertSlashTriggerInEditor(editor: LexicalEditor): void {
 export function readEditorSnapshot(
   editor: LexicalEditor,
 ): ComposerEditorChange {
-  const editorState = editor.getEditorState();
-  let text = "";
-  let references: WorkspaceReference[] = [];
-  let hasInvalidReferences = false;
-  editorState.read(() => {
-    text = $getComposerPromptMarkdown();
-    references = $collectWorkspaceReferences();
-    hasInvalidReferences = $collectWorkspaceReferenceNodes().some(
-      (node) => node.getInvalidIssue() !== null,
-    );
-  });
-  return {
-    text,
-    editorStateJson: JSON.stringify(editorState.toJSON()),
-    references,
-    hasInvalidReferences,
-  };
+  return readEditorLexicalSnapshot(editor);
 }
 
 interface ComposerInnerBridgeProps {
@@ -311,46 +284,33 @@ function ComposerInnerBridge({
     };
   }, [editor]);
 
-  // Hydrates editor state when switching threads/keys (restoring rich JSON tokens if available).
+  // Hydrates editor state when switching threads/keys (restoring rich JSON or reconstructing reference chips).
   useEffect(() => {
     if (lastHydratedKeyRef.current === editorKey) {
       return;
     }
     lastHydratedKeyRef.current = editorKey;
     historyCursorRef.current = null;
-    if (richDraft?.editorStateJson) {
-      try {
-        const parsed = editor.parseEditorState(richDraft.editorStateJson);
-        editor.setEditorState(parsed, { tag: PROGRAMMATIC_UPDATE_TAG });
-        editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-        lastEmittedTextRef.current = readEditorSnapshot(editor).text;
-        return;
-      } catch {
-        // Fall back cleanly to plain-text draft hydration if serialized state is incompatible.
-      }
-    }
-    replaceEditorWithPlainText(editor, value);
+    const { snapshot } = loadComposerPayloadIntoEditor(editor, {
+      text: value,
+      richDraft,
+      references: richDraft?.references,
+    });
     editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-    lastEmittedTextRef.current = value;
+    lastEmittedTextRef.current = snapshot.text;
   }, [editor, editorKey, richDraft, value]);
 
-  // Synchronizes external draft updates (send clear, starter pills, 256 KiB truncation, or Home->Thread failure handoff).
+  // Synchronizes external draft updates (send clear, starter pills, 256 KiB truncation, or failure handoff).
   useEffect(() => {
     if (value === lastEmittedTextRef.current) {
       return;
     }
-    if (richDraft?.editorStateJson) {
-      try {
-        const parsed = editor.parseEditorState(richDraft.editorStateJson);
-        editor.setEditorState(parsed, { tag: PROGRAMMATIC_UPDATE_TAG });
-        lastEmittedTextRef.current = readEditorSnapshot(editor).text;
-        return;
-      } catch {
-        // Fall back to plain-text replacement if rich draft state cannot be parsed.
-      }
-    }
-    replaceEditorWithPlainText(editor, value);
-    lastEmittedTextRef.current = value;
+    const { snapshot } = loadComposerPayloadIntoEditor(editor, {
+      text: value,
+      richDraft,
+      references: richDraft?.references,
+    });
+    lastEmittedTextRef.current = snapshot.text;
   }, [editor, richDraft, value]);
 
   // Emits structured text + rich JSON + workspace references on every user-driven update.
@@ -476,6 +436,11 @@ function ComposerInnerBridge({
         lastEmittedTextRef.current = nextText;
         onChangeRef.current(readEditorSnapshot(editor));
       },
+      loadDraft: (payload: ComposerLoadPayload) => {
+        const { snapshot } = loadComposerPayloadIntoEditor(editor, payload);
+        lastEmittedTextRef.current = snapshot.text;
+        return snapshot;
+      },
       insertMentionTrigger: () => {
         const run = () => {
           editor.focus();
@@ -589,6 +554,8 @@ export const ComposerEditor = forwardRef<
       focus: () => innerHandleRef.current?.focus(),
       clear: () => innerHandleRef.current?.clear(),
       setText: (text) => innerHandleRef.current?.setText(text),
+      loadDraft: (payload) =>
+        innerHandleRef.current?.loadDraft(payload) ?? null,
       insertMentionTrigger: () =>
         innerHandleRef.current?.insertMentionTrigger(),
       insertSlashTrigger: () => innerHandleRef.current?.insertSlashTrigger(),

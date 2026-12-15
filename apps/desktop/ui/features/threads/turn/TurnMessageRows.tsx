@@ -26,7 +26,7 @@ import {
 import { TurnAttachmentsList } from "@/features/threads/composer";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { ForkDestinationMenu, type ThreadForkContext } from "../fork";
-import { extractAssistantTurnMarkdown } from "../submission/followupQueue";
+import { extractAssistantTurnMarkdown } from "../submission/followupQueueStore";
 import { interruptedReasonKey } from "../submission/recoveryModel";
 import {
   isSyntheticForkNoticeTurn,

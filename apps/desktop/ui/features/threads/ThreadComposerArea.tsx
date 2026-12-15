@@ -14,24 +14,35 @@ import {
   AlertTriangle,
   Archive,
   ArrowUp,
+  Check,
   FolderGit2,
   ListPlus,
   RotateCcw,
   Square,
   X,
 } from "lucide-react";
-import { type ReactNode, type RefObject, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import {
+  CONTEXT_COMPACTION_REMINDER_THRESHOLD,
   type ComposerCompactionState,
   type ComposerEditorChange,
   type ComposerEditorHandle,
   type ComposerRichDraftPayload,
   ComposerTray,
   type ComposerTrayAttachments,
+  ContextCompactionReminderBanner,
   ContextUsageButton,
+  deriveContextCompactionReminder,
+  QueuedFollowupsStrip,
 } from "@/features/threads/composer";
 import {
   SwitchStrip,
@@ -40,8 +51,8 @@ import {
 import type { ThreadDraftError } from "@/state";
 import {
   MAX_QUEUED_FOLLOWUPS,
-  type QueuedFollowupItem,
-} from "./submission/followupQueue";
+  type ThreadFollowupQueueControls,
+} from "./submission/followupQueueStore";
 import type { ThreadActivityState } from "./submission/threadActivityModel";
 import { ThreadExportMenu } from "./ThreadExportMenu";
 import {
@@ -99,9 +110,11 @@ export interface ThreadComposerAreaProps {
   onOpenFullUsageStats?: () => void;
   extensionsControl?: ReactNode;
   promptHistory?: readonly string[];
-  queuedFollowups?: readonly QueuedFollowupItem[];
-  onEnqueueFollowup?: () => void;
-  onRemoveQueuedFollowup?: (id: string) => void;
+  followupQueue?: ThreadFollowupQueueControls;
+  hasPendingInteraction?: boolean;
+  workspaceMissing?: boolean;
+  hasPendingRecovery?: boolean;
+  isConfirmingRecovery?: boolean;
 }
 
 // Renders the active thread's bottom footer in archived, deleted-instance, interactive mode.
@@ -152,14 +165,42 @@ export function ThreadComposerArea({
   onOpenFullUsageStats,
   extensionsControl,
   promptHistory,
-  queuedFollowups = [],
-  onEnqueueFollowup,
-  onRemoveQueuedFollowup,
+  followupQueue,
+  hasPendingInteraction = false,
+  workspaceMissing = false,
+  hasPendingRecovery = false,
+  isConfirmingRecovery = false,
 }: ThreadComposerAreaProps) {
   const { t } = useTranslation();
   const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
     string[]
   >([]);
+  const [dismissedReminderThreadId, setDismissedReminderThreadId] = useState<
+    string | null
+  >(null);
+  const contextUsageRatio =
+    thread.contextUsage &&
+    thread.contextUsage.maxTokens !== null &&
+    thread.contextUsage.maxTokens > 0
+      ? thread.contextUsage.usedTokens / thread.contextUsage.maxTokens
+      : null;
+
+  // Re-arms the ~85% reminder automatically after compaction refreshes context below the threshold.
+  useEffect(() => {
+    if (
+      dismissedReminderThreadId === thread.id &&
+      (thread.contextUsagePending ||
+        contextUsageRatio === null ||
+        contextUsageRatio < CONTEXT_COMPACTION_REMINDER_THRESHOLD)
+    ) {
+      setDismissedReminderThreadId(null);
+    }
+  }, [
+    contextUsageRatio,
+    dismissedReminderThreadId,
+    thread.contextUsagePending,
+    thread.id,
+  ]);
   const dismissedFailureSet = useMemo(
     () => new Set(dismissedFailureTurnIds),
     [dismissedFailureTurnIds],
@@ -194,6 +235,72 @@ export function ThreadComposerArea({
     : t("thread.stopLabel");
   const isHiddenByInteraction =
     activity.composerMode === "hidden_by_interaction";
+  const editingQueuedFollowup = followupQueue?.editingSession ?? null;
+  const queuedFollowups = followupQueue?.items ?? [];
+  const hasQueueableContent =
+    draft.trim().length > 0 ||
+    (richDraft?.references.length ?? 0) > 0 ||
+    (attachments?.readyMetas?.length ?? 0) > 0;
+  const renderStopButton = (isPrimary: boolean) => (
+    <Button
+      type="button"
+      variant={isPrimary ? undefined : "outline"}
+      size="icon-sm"
+      aria-label={stopActionLabel}
+      title={stopActionLabel}
+      disabled={!activity.canInterrupt}
+      onClick={onInterrupt}
+      className={cn(
+        "size-7 shrink-0 rounded-full",
+        isPrimary &&
+          "bg-primary text-primary-foreground hover:bg-primary-hover",
+      )}
+    >
+      {activity.isStopping ? (
+        <Spinner className="size-3.5" />
+      ) : (
+        <Square className="size-2.5 fill-current" />
+      )}
+    </Button>
+  );
+  const compactionReminder = useMemo(
+    () =>
+      deriveContextCompactionReminder({
+        usage: thread.contextUsage,
+        pending: thread.contextUsagePending,
+        compactSupported: Boolean(providerCapabilities?.compact),
+        hasCompletedTurns,
+        activeTurnRunning: activity.activeTurnRunning,
+        compactionState,
+        composerEditable: activity.composerEditable,
+        workspaceMissing,
+        hasPendingRecovery,
+        isConfirmingRecovery,
+        hasPendingProviderSwitch: pendingSwitchDraft !== null,
+        hasPendingInteraction,
+        exitSettling,
+        isSubmitting,
+        dismissed: dismissedReminderThreadId === thread.id,
+      }),
+    [
+      activity.activeTurnRunning,
+      activity.composerEditable,
+      compactionState,
+      dismissedReminderThreadId,
+      exitSettling,
+      hasCompletedTurns,
+      hasPendingInteraction,
+      hasPendingRecovery,
+      isConfirmingRecovery,
+      isSubmitting,
+      pendingSwitchDraft,
+      providerCapabilities?.compact,
+      thread.contextUsage,
+      thread.contextUsagePending,
+      thread.id,
+      workspaceMissing,
+    ],
+  );
 
   return (
     <div
@@ -353,44 +460,19 @@ export function ThreadComposerArea({
               onUndo={onUndoSwitch}
             />
           )}
-          {queuedFollowups.length > 0 && (
-            <div
-              data-testid="queued-followups-strip"
-              className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5"
-            >
-              <div className="text-xs font-medium text-muted-foreground">
-                {t("thread.queuedFollowupsHeading", {
-                  count: queuedFollowups.length,
-                  max: MAX_QUEUED_FOLLOWUPS,
-                })}
-              </div>
-              <div className="flex flex-col gap-1">
-                {queuedFollowups.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    data-testid="queued-followup-item"
-                    className="flex items-center justify-between gap-2 rounded-lg bg-surface px-2.5 py-1 text-xs text-foreground"
-                  >
-                    <span className="min-w-0 truncate">
-                      <span className="mr-1.5 font-mono text-subtle-foreground">
-                        {idx + 1}.
-                      </span>
-                      {item.text}
-                    </span>
-                    {onRemoveQueuedFollowup && (
-                      <button
-                        type="button"
-                        aria-label={t("thread.removeQueuedFollowupAria")}
-                        onClick={() => onRemoveQueuedFollowup(item.id)}
-                        className="shrink-0 rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+          {compactionReminder && onCompact && (
+            <ContextCompactionReminderBanner
+              reminder={compactionReminder}
+              busy={compactionBusy}
+              onCompact={onCompact}
+              onDismiss={() => setDismissedReminderThreadId(thread.id)}
+            />
+          )}
+          {followupQueue && (
+            <QueuedFollowupsStrip
+              controls={followupQueue}
+              disabled={exitSettling}
+            />
           )}
           <ComposerTray
             editorKey={thread.id}
@@ -484,9 +566,11 @@ export function ThreadComposerArea({
             onDismissError={onDismissSendError}
             onDraftChange={onDraftChange}
             onSubmit={
-              activity.activeTurnRunning && onEnqueueFollowup
-                ? onEnqueueFollowup
-                : onSend
+              editingQueuedFollowup && followupQueue
+                ? followupQueue.onSaveEdit
+                : activity.activeTurnRunning && followupQueue
+                  ? followupQueue.onEnqueue
+                  : onSend
             }
             promptHistory={promptHistory}
             onPermissionModeChange={onPermissionModeChange}
@@ -516,10 +600,26 @@ export function ThreadComposerArea({
               ) : undefined
             }
             submitControl={
-              activity.activeTurnRunning ? (
+              editingQueuedFollowup && followupQueue ? (
                 <div className="flex items-center gap-1.5">
-                  {onEnqueueFollowup &&
-                    draft.trim().length > 0 &&
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    data-testid="composer-save-queued-edit-button"
+                    aria-label={t("thread.saveQueuedFollowupAction")}
+                    title={t("thread.saveQueuedFollowupAction")}
+                    disabled={exitSettling}
+                    onClick={followupQueue.onSaveEdit}
+                    className="size-7 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
+                  >
+                    <Check className="size-3.5" />
+                  </Button>
+                  {activity.activeTurnRunning && renderStopButton(false)}
+                </div>
+              ) : activity.activeTurnRunning ? (
+                <div className="flex items-center gap-1.5">
+                  {followupQueue &&
+                    hasQueueableContent &&
                     queuedFollowups.length < MAX_QUEUED_FOLLOWUPS && (
                       <Button
                         type="button"
@@ -529,27 +629,13 @@ export function ThreadComposerArea({
                         aria-label={t("thread.queueFollowupLabel")}
                         title={t("thread.queueFollowupLabel")}
                         disabled={exitSettling}
-                        onClick={onEnqueueFollowup}
+                        onClick={followupQueue.onEnqueue}
                         className="size-7 shrink-0 rounded-full"
                       >
                         <ListPlus className="size-3.5" />
                       </Button>
                     )}
-                  <Button
-                    type="button"
-                    size="icon-sm"
-                    aria-label={stopActionLabel}
-                    title={stopActionLabel}
-                    disabled={!activity.canInterrupt}
-                    onClick={onInterrupt}
-                    className="size-7 shrink-0 rounded-full bg-primary text-primary-foreground hover:bg-primary-hover"
-                  >
-                    {activity.isStopping ? (
-                      <Spinner className="size-3.5" />
-                    ) : (
-                      <Square className="size-2.5 fill-current" />
-                    )}
-                  </Button>
+                  {renderStopButton(true)}
                 </div>
               ) : (
                 <Button

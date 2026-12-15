@@ -2,6 +2,7 @@
  * Barrel exports for composer attachment models, store, hook, drop overlay, strip, and turn history chips.
  */
 export { AttachmentStrip } from "./AttachmentStrip";
+export { useProviderCapabilitiesMap } from "./attachmentInputHelpers";
 export {
   type AttachmentSubmissionGuard,
   basenameFromPath,

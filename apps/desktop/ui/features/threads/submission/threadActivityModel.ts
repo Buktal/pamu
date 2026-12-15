@@ -106,14 +106,13 @@ export function isThreadComposerAttachmentsDisabled(params: {
   isArchived: boolean;
   isInstanceDeleted: boolean;
   worktreeMissing?: boolean;
-  activeTurnRunning: boolean;
+  activeTurnRunning?: boolean;
   exitSettling: boolean;
 }): boolean {
   return (
     params.isArchived ||
     params.isInstanceDeleted ||
     Boolean(params.worktreeMissing) ||
-    params.activeTurnRunning ||
     params.exitSettling
   );
 }
@@ -163,8 +162,7 @@ export function deriveThreadActivity(
       !worktreeMissing &&
       !input.exitSettling &&
       !input.hasPendingInteraction,
-    composerPlusDisabled:
-      activeTurnRunning || input.exitSettling || worktreeMissing,
+    composerPlusDisabled: input.exitSettling || worktreeMissing,
     attachmentsDisabled: isThreadComposerAttachmentsDisabled({
       isArchived: input.isArchived,
       isInstanceDeleted: input.isInstanceDeleted,

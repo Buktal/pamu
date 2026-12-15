@@ -9,15 +9,19 @@ import type {
   WorkspaceReference,
   WorkspaceReferenceIssue,
   WorkspaceReferenceKind,
+  WorkspaceReferenceValidation,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
   $applyNodeReplacement,
+  $createParagraphNode,
+  $createTextNode,
   $getNodeByKey,
   $getRoot,
   $isElementNode,
   $isLineBreakNode,
   DecoratorNode,
+  type LexicalEditor,
   type LexicalNode,
   type NodeKey,
   type SerializedLexicalNode,
@@ -27,9 +31,11 @@ import { AlertCircle, FileText, Folder, X } from "lucide-react";
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  buildInvalidReferenceIssueMap,
   buildWorkspaceReferenceMarkdown,
   deduplicateWorkspaceReferences,
   normalizeWorkspaceRelativePath,
+  PROGRAMMATIC_UPDATE_TAG,
   workspaceReferenceIssueMessageKey,
   workspaceReferenceLabelFromPath,
 } from "./referenceMarkdown";
@@ -353,4 +359,186 @@ export function $applyWorkspaceReferenceIssues(
     }
   }
   return invalidCount;
+}
+
+export interface ComposerRichPayloadState {
+  editorStateJson: string;
+  references: WorkspaceReference[];
+}
+
+export interface ComposerLoadPayload {
+  text: string;
+  richDraft?: ComposerRichPayloadState | null;
+  references?: readonly WorkspaceReference[];
+  validations?: readonly WorkspaceReferenceValidation[];
+}
+
+export interface ComposerLoadedSnapshot {
+  text: string;
+  editorStateJson: string;
+  references: WorkspaceReference[];
+  hasInvalidReferences: boolean;
+}
+
+// Replaces editor contents with plain text paragraphs synchronously without triggering user-edit loops.
+export function setEditorPlainTextParagraphs(
+  editor: LexicalEditor,
+  text: string,
+): void {
+  editor.update(
+    () => {
+      const root = $getRoot();
+      root.clear();
+      for (const line of text.split("\n")) {
+        const paragraph = $createParagraphNode();
+        if (line.length > 0) {
+          paragraph.append($createTextNode(line));
+        }
+        root.append(paragraph);
+      }
+      root.selectEnd();
+    },
+    { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
+  );
+}
+
+// Reads the current prompt Markdown, serialized JSON, structured references, and invalid-token flag.
+export function readEditorLexicalSnapshot(
+  editor: LexicalEditor,
+): ComposerLoadedSnapshot {
+  const editorState = editor.getEditorState();
+  let text = "";
+  let references: WorkspaceReference[] = [];
+  let hasInvalidReferences = false;
+  editorState.read(() => {
+    text = $getComposerPromptMarkdown();
+    references = $collectWorkspaceReferences();
+    hasInvalidReferences = $collectWorkspaceReferenceNodes().some(
+      (node) => node.getInvalidIssue() !== null,
+    );
+  });
+  return {
+    text,
+    editorStateJson: JSON.stringify(editorState.toJSON()),
+    references,
+    hasInvalidReferences,
+  };
+}
+
+// Reconstructs paragraphs containing inline WorkspaceReferenceNode chips matched from Markdown tokens.
+function setEditorParagraphsWithReferences(
+  editor: LexicalEditor,
+  text: string,
+  references: readonly WorkspaceReference[],
+): void {
+  const tokenMap = new Map<string, WorkspaceReference>();
+  for (const ref of references) {
+    tokenMap.set(buildWorkspaceReferenceMarkdown(ref), ref);
+  }
+  const tokens = Array.from(tokenMap.keys()).sort(
+    (a, b) => b.length - a.length,
+  );
+  const usedPaths = new Set<string>();
+
+  editor.update(
+    () => {
+      const root = $getRoot();
+      root.clear();
+      for (const line of text.split("\n")) {
+        const paragraph = $createParagraphNode();
+        let cursor = 0;
+        while (cursor < line.length) {
+          let bestIdx = -1;
+          let bestToken = "";
+          for (const token of tokens) {
+            const idx = line.indexOf(token, cursor);
+            if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+              bestIdx = idx;
+              bestToken = token;
+            }
+          }
+          if (bestIdx === -1) {
+            paragraph.append($createTextNode(line.slice(cursor)));
+            break;
+          }
+          if (bestIdx > cursor) {
+            paragraph.append($createTextNode(line.slice(cursor, bestIdx)));
+          }
+          const matchedRef = tokenMap.get(bestToken);
+          if (matchedRef) {
+            paragraph.append($createWorkspaceReferenceNode(matchedRef));
+            usedPaths.add(
+              normalizeWorkspaceRelativePath(matchedRef.relativePath),
+            );
+          }
+          cursor = bestIdx + bestToken.length;
+        }
+        root.append(paragraph);
+      }
+
+      const missingRefs = references.filter(
+        (ref) =>
+          !usedPaths.has(normalizeWorkspaceRelativePath(ref.relativePath)),
+      );
+      if (missingRefs.length > 0) {
+        const last = root.getLastChild();
+        const targetParagraph = $isElementNode(last)
+          ? last
+          : (() => {
+              const p = $createParagraphNode();
+              root.append(p);
+              return p;
+            })();
+        for (const ref of missingRefs) {
+          if (targetParagraph.getChildrenSize() > 0) {
+            targetParagraph.append($createTextNode(" "));
+          }
+          targetParagraph.append($createWorkspaceReferenceNode(ref));
+        }
+      }
+      root.selectEnd();
+    },
+    { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
+  );
+}
+
+// Loads a saved text/richDraft/reference payload synchronously and marks any invalid `@` tokens red.
+export function loadComposerPayloadIntoEditor(
+  editor: LexicalEditor,
+  payload: ComposerLoadPayload,
+): { snapshot: ComposerLoadedSnapshot; invalidCount: number } {
+  let loadedFromRich = false;
+  if (payload.richDraft?.editorStateJson) {
+    try {
+      const parsed = editor.parseEditorState(payload.richDraft.editorStateJson);
+      editor.setEditorState(parsed, { tag: PROGRAMMATIC_UPDATE_TAG });
+      loadedFromRich = true;
+    } catch {
+      loadedFromRich = false;
+    }
+  }
+  if (!loadedFromRich) {
+    const refs = payload.references ?? payload.richDraft?.references ?? [];
+    if (refs.length > 0) {
+      setEditorParagraphsWithReferences(editor, payload.text, refs);
+    } else {
+      setEditorPlainTextParagraphs(editor, payload.text);
+    }
+  }
+
+  let invalidCount = 0;
+  if (payload.validations && payload.validations.length > 0) {
+    const issues = buildInvalidReferenceIssueMap(payload.validations);
+    editor.update(
+      () => {
+        invalidCount = $applyWorkspaceReferenceIssues(issues);
+      },
+      { discrete: true, tag: PROGRAMMATIC_UPDATE_TAG },
+    );
+  }
+
+  return {
+    snapshot: readEditorLexicalSnapshot(editor),
+    invalidCount,
+  };
 }

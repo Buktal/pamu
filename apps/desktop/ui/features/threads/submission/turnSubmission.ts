@@ -71,7 +71,11 @@ export type SubmitComposerTurnResult =
   | { status: "blocked" }
   | { status: "empty" }
   | { status: "in_flight" }
-  | { status: "invalid_references"; invalidCount: number }
+  | {
+      status: "invalid_references";
+      invalidCount: number;
+      validations: WorkspaceReferenceValidation[];
+    }
   | { status: "thread_not_created" }
   | { status: "sent"; threadId: string }
   | { status: "failed"; message: string };
@@ -92,7 +96,10 @@ export interface SubmitComposerTurnParams {
   onSubmittingChange: (submitting: boolean) => void;
   onBeforeSend: (threadId: string) => void;
   onSuccess: (threadId: string, hasAttachments: boolean) => void;
-  onInvalidReferences: (invalidCount: number) => void;
+  onInvalidReferences: (
+    invalidCount: number,
+    validations: readonly WorkspaceReferenceValidation[],
+  ) => void;
   onFailure: (
     message: string,
     context: {
@@ -237,7 +244,11 @@ async function validateSubmissionReferences(
   references: WorkspaceReference[],
 ): Promise<
   | { ok: true; references: WorkspaceReference[] }
-  | { ok: false; invalidCount: number }
+  | {
+      ok: false;
+      invalidCount: number;
+      validations: WorkspaceReferenceValidation[];
+    }
 > {
   if (references.length === 0) return { ok: true, references: [] };
   const validation = await transport.validateReferences({
@@ -247,8 +258,12 @@ async function validateSubmissionReferences(
     applyValidations: params.applyReferenceValidations,
   });
   if (!validation.ok) {
-    params.onInvalidReferences(validation.invalidCount);
-    return { ok: false, invalidCount: validation.invalidCount };
+    params.onInvalidReferences(validation.invalidCount, validation.validations);
+    return {
+      ok: false,
+      invalidCount: validation.invalidCount,
+      validations: validation.validations,
+    };
   }
   return { ok: true, references: validation.references };
 }
@@ -299,6 +314,7 @@ export async function submitComposerTurn(
       return {
         status: "invalid_references",
         invalidCount: validated.invalidCount,
+        validations: validated.validations,
       };
     }
 

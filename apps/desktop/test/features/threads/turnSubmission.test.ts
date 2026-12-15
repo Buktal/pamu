@@ -220,7 +220,11 @@ describe("submitComposerTurn", () => {
       },
     });
 
-    expect(result).toEqual({ status: "invalid_references", invalidCount: 1 });
+    expect(result).toEqual({
+      status: "invalid_references",
+      invalidCount: 1,
+      validations: [],
+    });
     expect(invalidCountSeen).toBe(1);
     expect(threadCreated).toBe(false);
     expect(sendCalled).toBe(false);

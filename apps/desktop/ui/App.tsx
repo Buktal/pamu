@@ -153,6 +153,7 @@ function App() {
       key={stage.activeThread.id}
       thread={stage.activeThread}
       workspace={stage.activeThreadWorkspace}
+      providerCapabilitiesByInstance={stage.providerCapabilitiesByInstance}
       onRelocateWorkspace={relocateWorkspaceWithPicker}
       onRestoreThread={restoreWorkspaceThread}
       onRequestDeleteThread={setPendingBannerDelete}

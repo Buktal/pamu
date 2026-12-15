@@ -13,6 +13,9 @@ export const TOAST_DEFAULT_TIMEOUT_MS = 5_000;
 /** Auto-dismiss duration (ms) for recoverable error toasts. */
 export const TOAST_ERROR_TIMEOUT_MS = 8_000;
 
+/** Persistent timeout value (`0`) keeping critical error toasts visible until manually dismissed. */
+export const TOAST_PERSISTENT_TIMEOUT_MS = 0;
+
 /** Upper bound on buffered toasts emitted before `<AppToaster>` mounts (FIFO drop-oldest). */
 export const MAX_STARTUP_TOAST_QUEUE = 16;
 
@@ -169,17 +172,18 @@ function emitTonedToast(
 ): void {
   const trimmed = message.trim();
   if (!trimmed) return;
+  const defaultTimeout =
+    tone === "error" ? TOAST_ERROR_TIMEOUT_MS : TOAST_DEFAULT_TIMEOUT_MS;
+  const timeout = options?.timeout ?? defaultTimeout;
   if (tone === "error") {
     latestError = trimmed;
     latestErrorKey = null;
   } else {
     latestNotice = trimmed;
   }
-  const defaultTimeout =
-    tone === "error" ? TOAST_ERROR_TIMEOUT_MS : TOAST_DEFAULT_TIMEOUT_MS;
   enqueueOrEmit({
     description: trimmed,
-    timeout: options?.timeout ?? defaultTimeout,
+    timeout,
     data: { tone, action: options?.action },
   });
 }

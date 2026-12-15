@@ -126,6 +126,9 @@ export const composerLocale = defineLocaleBundle({
         "执行 /compact 压缩上下文时不能携带附件，请先移除附件后再重试。",
       contextCompactEmptyBlocked: "当前会话尚无已完成对话，无需压缩上下文。",
       contextCompactUnsupported: "当前 Provider 不支持原生上下文压缩。",
+      contextCompactReminderMessage:
+        "当前会话上下文已占用 {{percent}}%（{{used}} / {{max}}），建议压缩上下文以保持响应稳定。",
+      contextCompactReminderAction: "一键压缩上下文",
       plusMenuLabel: "添加附件或插入快捷引用",
       plusAddAttachments: "添加附件",
       plusInsertMention: "插入 @ 工作区引用",
@@ -272,6 +275,9 @@ export const composerLocale = defineLocaleBundle({
         "This session has no completed conversation turns to compact yet.",
       contextCompactUnsupported:
         "This Provider does not support native context compaction.",
+      contextCompactReminderMessage:
+        "Context usage has reached {{percent}}% ({{used}} / {{max}}). Consider compacting to keep responses steady.",
+      contextCompactReminderAction: "Compact now",
       plusMenuLabel: "Add attachments or insert trigger",
       plusAddAttachments: "Add attachments",
       plusInsertMention: "Insert @ workspace reference",

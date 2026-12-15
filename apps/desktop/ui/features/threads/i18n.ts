@@ -62,10 +62,23 @@ export const threadsLocale = defineLocaleBundle({
       queuedFollowupsHeading: "待发送队列（{{count}} / {{max}}）",
       followupQueueFull: "待发送队列已满（最多 {{max}} 条）",
       followupAttachmentsBlocked:
-        "运行中暂不支持将带附件的消息加入队列，请待当前轮次完成后发送",
+        "请等待附件准备完成或移除失败/超限附件后再操作",
       followupProviderSwitchBlocked:
         "存在待确认的 Provider 切换，请先确认或取消后再发送",
       removeQueuedFollowupAria: "移除排队消息",
+      editQueuedFollowupAria: "编辑排队消息",
+      moveQueuedFollowupUpAria: "上移排队消息",
+      moveQueuedFollowupDownAria: "下移排队消息",
+      editingQueuedFollowupNotice: "正在编辑第 {{index}} 条排队消息",
+      editingQueuedFollowupPreservedNotice:
+        "正在编辑第 {{index}} 条排队消息，当前未发送草稿已暂存",
+      saveQueuedFollowupAction: "保存修改",
+      cancelQueuedFollowupAction: "取消编辑",
+      queuedFollowupAttachmentsOnly: "包含 {{count}} 个附件",
+      sendFailedPreservedDraftToast:
+        "消息发送失败（{{message}}），已保留当前输入框新草稿",
+      copyFailedMessageAction: "复制完整消息",
+      failedMessageAttachmentsSuffix: "[附件：{{names}}]",
       copyMarkdownAction: "复制 Markdown",
       copiedMarkdownAction: "已复制",
       editAndResendAction: "编辑并重发",
@@ -348,10 +361,23 @@ export const threadsLocale = defineLocaleBundle({
       queuedFollowupsHeading: "Queued follow-ups ({{count}} / {{max}})",
       followupQueueFull: "Follow-up queue is full (up to {{max}} messages)",
       followupAttachmentsBlocked:
-        "Messages with attachments cannot be queued while a turn is running. Send after the current turn finishes.",
+        "Wait for attachments to finish staging or remove failed/oversized items first.",
       followupProviderSwitchBlocked:
         "Confirm or cancel the pending provider switch before queuing a follow-up.",
       removeQueuedFollowupAria: "Remove queued follow-up",
+      editQueuedFollowupAria: "Edit queued follow-up",
+      moveQueuedFollowupUpAria: "Move queued follow-up up",
+      moveQueuedFollowupDownAria: "Move queued follow-up down",
+      editingQueuedFollowupNotice: "Editing queued follow-up #{{index}}",
+      editingQueuedFollowupPreservedNotice:
+        "Editing queued follow-up #{{index}} — your unsent draft is safely preserved",
+      saveQueuedFollowupAction: "Save edit",
+      cancelQueuedFollowupAction: "Cancel",
+      queuedFollowupAttachmentsOnly: "{{count}} attachment(s)",
+      sendFailedPreservedDraftToast:
+        "Message failed to send ({{message}}). Your current draft was preserved.",
+      copyFailedMessageAction: "Copy full message",
+      failedMessageAttachmentsSuffix: "[Attachments: {{names}}]",
       copyMarkdownAction: "Copy Markdown",
       copiedMarkdownAction: "Copied",
       editAndResendAction: "Edit & resend",

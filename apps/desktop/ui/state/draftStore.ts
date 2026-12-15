@@ -359,11 +359,11 @@ export function upsertBoundedDraft(
   const nextRichDrafts: Record<string, ComposerRichDraft> = {
     ...(state.richDrafts ?? {}),
   };
-  // Only retain serialized Lexical JSON when the draft stayed within the 256 KiB UTF-8 budget.
+  // Retain serialized Lexical JSON (or structured references for remount reconstruction) within the 256 KiB UTF-8 budget.
   if (
     !truncated &&
     richDraft &&
-    richDraft.editorStateJson.length > 0 &&
+    (richDraft.editorStateJson.length > 0 || richDraft.references.length > 0) &&
     utf8ByteLength(richDraft.editorStateJson) <= maxBytes
   ) {
     nextRichDrafts[threadId] = {

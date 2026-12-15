@@ -1,12 +1,21 @@
 /**
- * Docked recovery card shown when a thread's latest turn was interrupted by Pamu exit or restart,
- * plus the subtle provenance strip shown on read-only imported native CLI sessions.
- * Explains expired approvals and native session status, requiring explicit user confirmation before resuming.
+ * Thread status and recovery banners: post-restart recovery confirmation card, read-only imported
+ * session provenance strip, and top alerts for deleted instances, missing workspaces, and stream errors.
  */
-import type { Thread } from "@pamu/contracts";
-import { Download, History, Play, X } from "lucide-react";
+import type { Thread, Workspace } from "@pamu/contracts";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Download,
+  History,
+  Play,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import { providerDisplayLabel } from "@/lib/providerLabel";
@@ -140,5 +149,118 @@ export function ImportedThreadOriginBanner({
         </span>
       </div>
     </div>
+  );
+}
+
+export interface ThreadTopStatusAlertsProps {
+  isInstanceDeleted: boolean;
+  providerLabel: string;
+  canStartRepairSwitch: boolean;
+  onStartRepairSwitch: () => void;
+  workspaceMissing: boolean;
+  workspace: Workspace | null;
+  onRelocateWorkspace: (workspaceId: string) => void;
+  missingWorktreeBanner?: ReactNode;
+  streamError: string | null;
+  onRetryStream: () => void;
+}
+
+// Renders top-of-thread alerts for deleted provider instances, missing workspaces, worktrees, and stream errors.
+export function ThreadTopStatusAlerts({
+  isInstanceDeleted,
+  providerLabel,
+  canStartRepairSwitch,
+  onStartRepairSwitch,
+  workspaceMissing,
+  workspace,
+  onRelocateWorkspace,
+  missingWorktreeBanner,
+  streamError,
+  onRetryStream,
+}: ThreadTopStatusAlertsProps) {
+  const { t } = useTranslation();
+
+  return (
+    <>
+      {isInstanceDeleted && (
+        <div className="shrink-0 px-6 pt-4">
+          <StatusAlert
+            tone="warning"
+            icon={<AlertTriangle />}
+            title={t("thread.instanceDeletedTitle")}
+            description={t("thread.instanceDeletedDescription", {
+              instance: providerLabel,
+            })}
+            action={
+              canStartRepairSwitch ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="deleted-instance-banner-switch-cta"
+                  onClick={onStartRepairSwitch}
+                  className="border-warning bg-card text-foreground"
+                >
+                  {t("providerSwitch.switchInstanceRepairCta")}
+                </Button>
+              ) : undefined
+            }
+            className="rounded-xl px-4 py-3"
+          />
+        </div>
+      )}
+
+      {workspaceMissing && workspace && (
+        <div className="shrink-0 px-6 pt-4">
+          <StatusAlert
+            tone="warning"
+            icon={<AlertTriangle />}
+            title={t("thread.workspaceMissingTitle")}
+            description={t("thread.workspaceMissingDescription", {
+              path: workspace.path,
+            })}
+            className="rounded-xl px-4 py-3"
+            action={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onRelocateWorkspace(workspace.id)}
+                className="gap-1.5 border-warning bg-card text-foreground"
+              >
+                <RefreshCw />
+                <span>{t("thread.relocateAction")}</span>
+              </Button>
+            }
+          />
+        </div>
+      )}
+
+      {missingWorktreeBanner}
+
+      {streamError !== null && (
+        <div className="shrink-0 px-6 pt-3">
+          <StatusAlert
+            tone="destructive"
+            icon={<AlertCircle />}
+            title={t("thread.streamErrorTitle")}
+            description={streamError.length > 0 ? streamError : undefined}
+            className="rounded-xl px-4 py-3"
+            action={
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onRetryStream}
+                className="gap-1.5 border-destructive bg-card text-foreground"
+              >
+                <RefreshCw />
+                <span>{t("thread.streamRetryAction")}</span>
+              </Button>
+            }
+          />
+        </div>
+      )}
+    </>
   );
 }

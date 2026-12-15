@@ -10,6 +10,7 @@ export {
   toTurnAttachmentMetas,
   useComposerAttachmentStore,
   useComposerAttachments,
+  useProviderCapabilitiesMap,
 } from "../composer-attachments";
 export type {
   ProviderInstanceSwitchControl,
@@ -31,14 +32,24 @@ export {
   type ComposerTrayProps,
 } from "./ComposerTray";
 export {
+  CONTEXT_COMPACTION_REMINDER_THRESHOLD,
   type ComposerCompactionState,
+  ContextCompactionReminderBanner,
+  type ContextCompactionReminderBannerProps,
+  type ContextCompactionReminderModel,
+  type ContextCompactionReminderParams,
   ContextUsageButton,
   type ContextUsageButtonProps,
   ContextUsagePopoverBody,
   type ContextUsageRingModel,
+  deriveContextCompactionReminder,
   deriveContextUsageRingModel,
   formatCompactTokenCount,
   resolveScopedThreadUsageSummary,
 } from "./ContextUsageButton";
 export { getPermissionModeSpec } from "./permissionModes";
+export {
+  QueuedFollowupsStrip,
+  type QueuedFollowupsStripProps,
+} from "./QueuedFollowupsStrip";
 export { QueuedTurnBanner } from "./QueuedTurnBanner";

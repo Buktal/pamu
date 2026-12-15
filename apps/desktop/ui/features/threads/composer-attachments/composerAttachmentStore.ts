@@ -46,6 +46,11 @@ interface ComposerAttachmentStoreState {
   removeAttachment: (scopeKey: string, id: string) => void;
   retryAttachment: (scopeKey: string, id: string) => void;
   clearScope: (scopeKey: string, options?: { cancelRemote?: boolean }) => void;
+  replaceScopeItems: (
+    scopeKey: string,
+    items: readonly ComposerAttachmentItem[],
+    options?: { protectExistingStagedIds?: boolean },
+  ) => void;
   handoffScope: (fromScope: string, toScope: string) => void;
   setScopeError: (scopeKey: string, error: TranslationKey | null) => void;
   resetAll: () => void;
@@ -55,6 +60,7 @@ let nextAttachmentOrder = 1;
 const activeStagingByScope = new Map<string, Set<string>>();
 const itemScopeMap = new Map<string, string>();
 const cancelledItemIds = new Set<string>();
+const protectedStagedIdsByScope = new Map<string, Set<string>>();
 
 // Returns the active in-flight item ID set for one scope.
 function activeSetForScope(scopeKey: string): Set<string> {
@@ -511,7 +517,11 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
         scopeKey,
         target.status === "staging",
       );
-      void cancelStagedAttachment(target.stagedId).catch(() => {});
+      const isProtected =
+        protectedStagedIdsByScope.get(scopeKey)?.has(target.stagedId) ?? false;
+      if (!isProtected) {
+        void cancelStagedAttachment(target.stagedId).catch(() => {});
+      }
 
       commitScopeWrite((state) => {
         const remaining = (state.scopes[scopeKey] ?? []).filter(
@@ -558,6 +568,7 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
     // Clears one scope's attachments (optionally deleting unsubmitted staged files on disk).
     clearScope: (scopeKey, options) => {
       const existing = get().scopes[scopeKey] ?? [];
+      protectedStagedIdsByScope.delete(scopeKey);
       for (const item of existing) {
         retireItemTracking(item.id, scopeKey, item.status === "staging");
         if (options?.cancelRemote) {
@@ -574,6 +585,36 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
           scopeErrors: nextErrors,
         };
       });
+    },
+
+    // Swaps staged attachment entries for a scope in memory without deleting staged files on disk.
+    replaceScopeItems: (scopeKey, items, options) => {
+      const existing = get().scopes[scopeKey] ?? [];
+      const cloned = items.map((item) => ({ ...item }));
+      if (options?.protectExistingStagedIds) {
+        protectedStagedIdsByScope.set(
+          scopeKey,
+          new Set(cloned.map((item) => item.stagedId)),
+        );
+      } else {
+        protectedStagedIdsByScope.delete(scopeKey);
+      }
+      const preservedIds = new Set(cloned.map((item) => item.id));
+      for (const item of existing) {
+        if (preservedIds.has(item.id)) continue;
+        retireItemTracking(item.id, scopeKey, item.status === "staging");
+      }
+      for (const item of cloned) {
+        if (item.status === "staging" || item.status === "queued") {
+          itemScopeMap.set(item.id, scopeKey);
+        }
+      }
+      commitScopeWrite((state) => ({
+        scopeKey,
+        items: cloned,
+        nextError: state.scopeErrors[scopeKey] ?? null,
+      }));
+      pumpScopeQueue(scopeKey);
     },
 
     // Transfers staged attachments cleanly from one scope to another, rebinding in-flight callbacks and pumping queues.
@@ -635,6 +676,7 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
       activeStagingByScope.clear();
       itemScopeMap.clear();
       cancelledItemIds.clear();
+      protectedStagedIdsByScope.clear();
       set({ scopes: {}, scopeOrder: [], scopeErrors: {} });
     },
   }),

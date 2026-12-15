@@ -3,20 +3,25 @@
  * dynamic `/compact` capability gating, and `/compact [instructions]` slash parsing.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { ContextUsage, SlashCommandInfo } from "@pamu/contracts";
+import type { ContextUsage, SlashCommandInfo, Thread } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
+  ContextCompactionReminderBanner,
   ContextUsageButton,
   ContextUsagePopoverBody,
+  deriveContextCompactionReminder,
   deriveContextUsageRingModel,
   formatCompactTokenCount,
   parseCompactSlashCommand,
   resolveScopedThreadUsageSummary,
 } from "@/features/threads/composer";
 import { mergeSlashCommandCandidates } from "@/features/threads/composer-editor/slashCommandHelpers";
+import { deriveThreadActivity } from "@/features/threads/submission";
+import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import i18n from "@/i18n";
+import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
 
 const LOCAL_DESCRIPTIONS = {
   model: "Switch model",
@@ -390,5 +395,211 @@ describe("dynamic /compact slash command gating and parsing", () => {
     });
     expect(parseCompactSlashCommand("/compaction foo")).toBeNull();
     expect(parseCompactSlashCommand("please run /compact")).toBeNull();
+  });
+
+  test("triggers gentle ~85% context compaction reminder only in safe interactive states and renders in both locales", async () => {
+    const baseParams = {
+      usage: { usedTokens: 170_000, maxTokens: 200_000 } as ContextUsage,
+      pending: false,
+      compactSupported: true,
+      hasCompletedTurns: true,
+      activeTurnRunning: false,
+      compactionState: "idle" as const,
+      composerEditable: true,
+      hasPendingProviderSwitch: false,
+      hasPendingInteraction: false,
+      exitSettling: false,
+      isSubmitting: false,
+      dismissed: false,
+    };
+
+    // 84% stays quiet; exact 85% triggers gentle reminder.
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        usage: { usedTokens: 168_000, maxTokens: 200_000 },
+      }),
+    ).toBeNull();
+    const reminder = deriveContextCompactionReminder(baseParams);
+    expect(reminder).toEqual({
+      percent: 85,
+      usedLabel: "170k",
+      maxLabel: "200k",
+    });
+
+    // Unsafe or redundant states suppress the reminder cleanly.
+    expect(
+      deriveContextCompactionReminder({ ...baseParams, pending: true }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        compactSupported: false,
+      }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        activeTurnRunning: true,
+      }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        compactionState: "running",
+      }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        hasPendingProviderSwitch: true,
+      }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        hasPendingInteraction: true,
+      }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        workspaceMissing: true,
+      }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        hasPendingRecovery: true,
+      }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({
+        ...baseParams,
+        isConfirmingRecovery: true,
+      }),
+    ).toBeNull();
+    expect(
+      deriveContextCompactionReminder({ ...baseParams, dismissed: true }),
+    ).toBeNull();
+
+    if (!reminder) throw new Error("expected reminder at 85%");
+    const zhHtml = await renderInLocale(
+      "zh-CN",
+      createElement(ContextCompactionReminderBanner, {
+        reminder,
+        onCompact: () => {},
+        onDismiss: () => {},
+      }),
+    );
+    expect(zhHtml).toContain('data-testid="context-compaction-reminder"');
+    expect(zhHtml).toContain(
+      'data-testid="context-compaction-reminder-action"',
+    );
+    expect(zhHtml).toContain(
+      'data-testid="context-compaction-reminder-dismiss"',
+    );
+    expect(zhHtml).toContain("85%");
+    expect(zhHtml).toContain("会话");
+    expect(zhHtml).not.toContain("线程");
+
+    const enHtml = await renderInLocale(
+      "en-US",
+      createElement(ContextCompactionReminderBanner, {
+        reminder,
+        onCompact: () => {},
+        onDismiss: () => {},
+      }),
+    );
+    expect(enHtml).toContain("85%");
+    expect(enHtml).toContain("Compact now");
+
+    // Verify ThreadComposerArea surfaces the reminder at 86% confirmed usage and hides it when pending.
+    const highUsageThread: Thread = {
+      id: "t-high-ctx",
+      workspaceId: "ws-1",
+      workspace: "/repo/app",
+      worktreePath: null,
+      worktreeBranch: null,
+      executionRootAvailable: true,
+      provider: {
+        provider: "claude",
+        instanceId: "claude",
+        executablePath: null,
+        serverUrl: null,
+        driverConfig: null,
+      },
+      instanceId: "claude",
+      instanceDisplayName: "Claude",
+      instanceAccentColor: null,
+      instanceDeleted: false,
+      title: "High Context",
+      titleLocked: false,
+      nativeSession: null,
+      forkedFromThreadId: null,
+      forkedFromTurnId: null,
+      forkedFromTurnOrdinal: null,
+      importedFromNative: false,
+      importSourceProvider: null,
+      importHistoryTruncated: false,
+      importedAt: null,
+      contextUsage: { usedTokens: 172_000, maxTokens: 200_000 },
+      contextUsagePending: false,
+      permissionMode: "ask",
+      modelId: null,
+      reasoningEffort: null,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 2,
+    };
+    const idleActivity = deriveThreadActivity({
+      isArchived: false,
+      isInstanceDeleted: false,
+      activeTurn: null,
+      hasPendingInteraction: false,
+      hasPendingRecovery: false,
+      workspaceMissing: false,
+      exitSettling: false,
+      isSubmitting: false,
+      isConfirmingRecovery: false,
+      isInterrupting: false,
+      latestTurnId: "turn-1",
+      retriedFailedTurnId: null,
+      hasSubmitContent: false,
+      attachmentsCanSubmit: true,
+    });
+    const composerHtml = await renderInLocale(
+      "zh-CN",
+      createElement(ThreadComposerArea, {
+        thread: highUsageThread,
+        workspacePath: "/repo/app",
+        providerLabel: "Claude",
+        providerCapabilities: {
+          ...DEFAULT_DRIVER_CAPABILITIES.claude,
+          compact: true,
+        },
+        activity: idleActivity,
+        isRestoringArchive: false,
+        exitSettling: false,
+        isSubmitting: false,
+        permissionModeUpdating: false,
+        draft: "",
+        draftTruncated: false,
+        sendError: null,
+        canRestoreArchived: false,
+        hasCompletedTurns: true,
+        onRestoreArchived: () => {},
+        onPermissionModeChange: () => {},
+        onDraftChange: () => {},
+        onDismissDraftTruncated: () => {},
+        onDismissSendError: () => {},
+        onInterrupt: () => {},
+        onSend: () => {},
+        onCompact: () => {},
+      }),
+    );
+    expect(composerHtml).toContain('data-testid="context-compaction-reminder"');
+    expect(composerHtml).toContain("86%");
   });
 });
