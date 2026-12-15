@@ -162,6 +162,7 @@ impl Store {
             requests,
             plan,
             capabilities: None,
+            notices: Vec::new(),
             older_cursor,
             has_more_history,
             total_turn_count,

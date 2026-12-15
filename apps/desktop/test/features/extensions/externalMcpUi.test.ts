@@ -204,6 +204,8 @@ describe("Settings -> Extensions -> External MCP UI", () => {
 
     expect(html).toContain('data-testid="mcp-scope-selector"');
     expect(html).toContain("pamu-demo");
+    expect(html).toContain('data-testid="pi-mcp-unsupported-notice"');
+    expect(html).toContain("Pi 1.0");
     expect(html).toContain('data-testid="mcp-worktree-shared-banner"');
     expect(html).toContain('data-testid="mcp-native-config-notices"');
     expect(html).toContain(".gemini/settings.json");

@@ -8,6 +8,7 @@ mod lifecycle;
 mod promotion;
 mod registry;
 
+pub(in crate::runtime) use self::dispatch::ConnectionExecution;
 pub(in crate::runtime) use self::registry::{
     ActiveCompaction, CompactionDispatchContext, CompactionRegistry, QueuedCompaction,
     QueuedPostCompactionTurn,

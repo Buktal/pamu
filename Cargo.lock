@@ -3619,6 +3619,7 @@ name = "pamu-adapter-codex"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-provider-api",
@@ -3654,6 +3655,7 @@ name = "pamu-adapter-pi"
 version = "0.1.0"
 dependencies = [
  "dunce",
+ "log",
  "pamu-adapter-support",
  "pamu-agent-runtime",
  "pamu-provider-api",

@@ -5,6 +5,8 @@
  */
 import {
   AUTO_THREAD_TITLE_MAX_CHARS,
+  MAX_CONNECTION_NOTICES,
+  type ProviderNotice,
   type StreamMessage,
   type ThreadChange,
   type ThreadHistoryPage,
@@ -537,6 +539,36 @@ function applyThreadMetadataPatch(
   };
 }
 
+// Computes a stable identity key for deduplicating runtime provider notices.
+export function providerNoticeKey(notice: ProviderNotice): string {
+  switch (notice.kind) {
+    case "permission_downgraded":
+      return `permission_downgraded:${notice.requestedMode}:${notice.effectiveMode}`;
+    case "external_mcp_env_collision":
+      return `external_mcp_env_collision:${notice.serverName}:${notice.envName}:${notice.protectedVar}`;
+    case "model_catalog_refresh_failed":
+      return `model_catalog_refresh_failed:${notice.detail}`;
+  }
+}
+
+// Appends a unique runtime provider notice onto the snapshot while keeping the queue bounded.
+function applyProviderNotice(
+  current: ThreadSnapshot,
+  nextSeq: number,
+  notice: ProviderNotice,
+): ThreadSnapshot {
+  const key = providerNoticeKey(notice);
+  if (current.notices.some((existing) => providerNoticeKey(existing) === key)) {
+    return { ...current, seq: nextSeq };
+  }
+  const nextNotices = [...current.notices, notice];
+  const boundedNotices =
+    nextNotices.length > MAX_CONNECTION_NOTICES
+      ? nextNotices.slice(nextNotices.length - MAX_CONNECTION_NOTICES)
+      : nextNotices;
+  return { ...current, seq: nextSeq, notices: boundedNotices };
+}
+
 // Appends an interactionOpened request onto the snapshot when its ID is not already present.
 function applyInteractionOpened(
   current: ThreadSnapshot,
@@ -705,6 +737,8 @@ export function applyThreadChangeAtSeq(
       };
     case "capabilitiesUpdated":
       return { ...current, seq: nextSeq, capabilities: change.capabilities };
+    case "providerNotice":
+      return applyProviderNotice(current, nextSeq, change.notice);
     case "contextUsageUpdated":
       return {
         ...current,

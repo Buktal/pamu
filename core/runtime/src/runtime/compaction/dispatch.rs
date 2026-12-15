@@ -7,7 +7,8 @@ use std::{
 };
 
 use pamu_provider_api::{
-    CompactionTrigger, ProviderAdapter, ProviderCommand, ProviderSettings, SessionContext,
+    CompactionTrigger, PermissionMode, ProviderAdapter, ProviderCommand, ProviderSettings,
+    SessionContext, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -30,39 +31,32 @@ use crate::{
 
 use super::{ActiveCompaction, CompactionDispatchContext};
 
+/// Per-turn execution configuration applied when spawning or updating a provider connection.
+pub(in crate::runtime) struct ConnectionExecution {
+    pub permission_mode: PermissionMode,
+    pub model_id: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
 impl State {
-    /// Ensures a live provider connection matching `runtime_settings` and external MCP servers exists for `thread_id`.
-    fn ensure_compaction_connection(
+    /// Ensures a live provider connection matching `execution`, `runtime_settings`, and `workspace_trust` exists,
+    /// spawning a fresh connection preserving `native_session` if absent and updating applied execution tracking.
+    pub(in crate::runtime) fn ensure_provider_connection(
         &mut self,
         thread_id: Uuid,
-        record: Thread,
+        record: &Thread,
+        execution: ConnectionExecution,
         runtime_settings: ProviderSettings,
         provider: Arc<dyn ProviderAdapter>,
-        external_mcp_servers: Vec<pamu_provider_api::ResolvedExternalMcpServer>,
-        external_mcp_fingerprint: String,
-    ) -> Uuid {
-        let mut workspace_trust =
-            self.resolve_workspace_trust_policy(record.workspace_id, record.execution_root());
-        workspace_trust.external_mcp_servers = external_mcp_servers;
-        workspace_trust.external_mcp_fingerprint = external_mcp_fingerprint;
-        let should_restart = self.connections.get(&thread_id).is_some_and(|conn| {
-            let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
-                != runtime_settings.runtime.config_fingerprint;
-            conn.turn.is_none()
-                && (conn.needs_restart
-                    || fingerprint_changed
-                    || conn.applied_workspace_trust != workspace_trust)
-        });
-        if should_restart && let Some(stale) = self.connections.remove(&thread_id) {
-            tokio::spawn(teardown_provider_connection(
-                None,
-                stale.commands,
-                stale.closed,
-            ));
-        }
-
+        workspace_trust: WorkspaceSessionTrustPolicy,
+    ) -> &mut Connection {
         let weak_inner = self.weak_inner.clone();
         let capabilities = provider.description().capabilities;
+        let ConnectionExecution {
+            permission_mode,
+            model_id,
+            reasoning_effort,
+        } = execution;
         let connection = self.connections.entry(thread_id).or_insert_with(|| {
             let generation = Uuid::new_v4();
             let (commands, rx) = mpsc::channel(64);
@@ -78,10 +72,10 @@ impl State {
             let context = SessionContext {
                 settings: runtime_settings,
                 workspace: workspace.clone(),
-                native_session: record.native_session,
-                permission_mode: record.permission_mode,
-                model_id: record.model_id.clone(),
-                reasoning_effort: record.reasoning_effort.clone(),
+                native_session: record.native_session.clone(),
+                permission_mode,
+                model_id: model_id.clone(),
+                reasoning_effort: reasoning_effort.clone(),
                 workspace_trust: workspace_trust.clone(),
             };
             tokio::spawn(run_connection(ConnectionTask {
@@ -105,18 +99,73 @@ impl State {
                 active_secret_values,
                 supports_hot_switch_model: capabilities.hot_switch_model,
                 supports_hot_switch_permission: capabilities.hot_switch_permission,
-                applied_permission_mode: record.permission_mode,
-                applied_model_id: record.model_id.clone(),
-                applied_reasoning_effort: record.reasoning_effort.clone(),
+                applied_permission_mode: permission_mode,
+                applied_model_id: model_id.clone(),
+                applied_reasoning_effort: reasoning_effort.clone(),
                 applied_workspace_trust: workspace_trust,
                 needs_restart: false,
                 last_activity_at: std::time::Instant::now(),
                 subagent_states: HashMap::new(),
+                notices: Vec::new(),
             }
         });
+        connection.applied_permission_mode = permission_mode;
+        connection.applied_model_id = model_id;
+        connection.applied_reasoning_effort = reasoning_effort;
         connection.needs_restart = false;
         connection.last_activity_at = std::time::Instant::now();
-        connection.generation
+        connection
+    }
+
+    /// Ensures a live provider connection matching `runtime_settings`, current execution settings, and external MCP servers exists for `thread_id`.
+    fn ensure_compaction_connection(
+        &mut self,
+        thread_id: Uuid,
+        record: Thread,
+        runtime_settings: ProviderSettings,
+        provider: Arc<dyn ProviderAdapter>,
+        external_mcp_servers: Vec<pamu_provider_api::ResolvedExternalMcpServer>,
+        external_mcp_fingerprint: String,
+    ) -> Uuid {
+        let mut workspace_trust =
+            self.resolve_workspace_trust_policy(record.workspace_id, record.execution_root());
+        workspace_trust.external_mcp_servers = external_mcp_servers;
+        workspace_trust.external_mcp_fingerprint = external_mcp_fingerprint;
+        let should_restart = !self.has_active_subagents(thread_id)
+            && self.connections.get(&thread_id).is_some_and(|conn| {
+                let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
+                    != runtime_settings.runtime.config_fingerprint;
+                let execution_changed = conn.applied_permission_mode != record.permission_mode
+                    || conn.applied_model_id != record.model_id
+                    || conn.applied_reasoning_effort != record.reasoning_effort;
+                conn.turn.is_none()
+                    && (conn.needs_restart
+                        || fingerprint_changed
+                        || conn.workspace_trust_differs(&workspace_trust)
+                        || execution_changed)
+            });
+        if should_restart && let Some(stale) = self.connections.remove(&thread_id) {
+            tokio::spawn(teardown_provider_connection(
+                None,
+                stale.commands,
+                stale.closed,
+            ));
+        }
+
+        let execution = ConnectionExecution {
+            permission_mode: record.permission_mode,
+            model_id: record.model_id.clone(),
+            reasoning_effort: record.reasoning_effort.clone(),
+        };
+        self.ensure_provider_connection(
+            thread_id,
+            &record,
+            execution,
+            runtime_settings,
+            provider,
+            workspace_trust,
+        )
+        .generation
     }
 
     /// Dispatches a dedicated `TurnKind::Compaction` turn to the thread's provider connection

@@ -13,9 +13,11 @@ use pamu_agent_runtime::{
     },
 };
 use pamu_provider_api::{
-    CompactionTrigger, ContextUsage, FailureCategory, PermissionMode, PlanStepStatus,
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderSettings, SessionContext,
-    ToolCallStatus, ToolKind, TurnStatus,
+    CompactionTrigger, ContextUsage, ExternalMcpResolveError, ExternalMcpResolver,
+    ExternalMcpServerConfig, ExternalMcpTransportConfig, FailureCategory,
+    HydratedExternalMcpTransport, PermissionMode, PlanStepStatus, ProviderAdapter, ProviderCommand,
+    ProviderEvent, ProviderNotice, ProviderSettings, ResolvedExternalMcpServer, SessionContext,
+    ToolCallStatus, ToolKind, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use pamu_runtime_testing::{protocol_round_trip, send_complete};
 use uuid::Uuid;
@@ -675,4 +677,327 @@ async fn codex_handles_threadless_rate_limits_and_early_interrupt_with_late_rpc_
         )),
         "expected Cancelled TurnFinished, got {events:?}"
     );
+}
+
+/// Verifies Codex invokes `thread/resume` whenever explicit `model_id` or `reasoning_effort`
+/// resets back to `None` (`Default`) so prior per-turn overrides never stay sticky across turns.
+#[tokio::test]
+async fn codex_resumes_session_when_explicit_model_or_effort_resets_to_none() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(CodexAdapter);
+    let services = RuntimeServices::open(&database, [adapter]).unwrap();
+    let runtime = services.runtime;
+    let limit = Duration::from_secs(25);
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "codex".into(),
+                executable_path: Some(peer),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: Some("gpt-5.4".into()),
+            reasoning_effort: Some("high".into()),
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let first = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(first.status, TurnStatus::Completed, "{:?}", first.error);
+    let first_json: serde_json::Value = serde_json::from_str(&first.response).unwrap();
+    assert_eq!(first_json["model"], "gpt-5.4");
+    assert_eq!(first_json["effort"], "high");
+    assert_eq!(first_json["resumeCount"], 0);
+
+    // Clear explicit model back to default (`None`) -> must resume to drop sticky session override.
+    runtime
+        .set_thread_execution_settings(thread, None, Some(None), None)
+        .await
+        .unwrap();
+    let second = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(second.status, TurnStatus::Completed, "{:?}", second.error);
+    let second_json: serde_json::Value = serde_json::from_str(&second.response).unwrap();
+    assert!(second_json["model"].is_null());
+    assert_eq!(second_json["effort"], "high");
+    assert_eq!(second_json["resumeCount"], 1);
+
+    // Updating effort to another explicit value does not force an unnecessary extra resume.
+    runtime
+        .set_thread_execution_settings(thread, None, None, Some(Some("low".into())))
+        .await
+        .unwrap();
+    let third = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(third.status, TurnStatus::Completed, "{:?}", third.error);
+    let third_json: serde_json::Value = serde_json::from_str(&third.response).unwrap();
+    assert!(third_json["model"].is_null());
+    assert_eq!(third_json["effort"], "low");
+    assert_eq!(third_json["resumeCount"], 1);
+
+    // Clearing explicit reasoning effort back to `None` must also resume to drop sticky effort.
+    runtime
+        .set_thread_execution_settings(thread, None, None, Some(None))
+        .await
+        .unwrap();
+    let fourth = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(fourth.status, TurnStatus::Completed, "{:?}", fourth.error);
+    let fourth_json: serde_json::Value = serde_json::from_str(&fourth.response).unwrap();
+    assert!(fourth_json["model"].is_null());
+    assert!(fourth_json["effort"].is_null());
+    assert_eq!(fourth_json["resumeCount"], 2);
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Codex emits structured `ExternalMcpEnvCollision` notices (redacting secret values)
+/// when external stdio MCP servers attempt to set protected runtime vars or collide on env keys.
+#[tokio::test]
+async fn codex_emits_external_mcp_env_collision_notices_without_leaking_secrets() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let workspace = tempfile::tempdir().unwrap();
+    let trust = WorkspaceSessionTrustPolicy {
+        workspace_extensions_trusted: true,
+        external_mcp_servers: vec![
+            ResolvedExternalMcpServer {
+                id: "srv-a".into(),
+                name: "server_a".into(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::Stdio {
+                    command: "node".into(),
+                    args: vec!["a.js".into()],
+                    cwd: None,
+                    env: vec![
+                        ("CODEX_HOME".into(), "hijack-home-secret".into()),
+                        ("SHARED_SECRET".into(), "secret-alpha".into()),
+                    ],
+                },
+                secret_values: vec!["hijack-home-secret".into(), "secret-alpha".into()],
+            },
+            ResolvedExternalMcpServer {
+                id: "srv-b".into(),
+                name: "server_b".into(),
+                enabled: true,
+                transport: HydratedExternalMcpTransport::Stdio {
+                    command: "node".into(),
+                    args: vec!["b.js".into()],
+                    cwd: None,
+                    env: vec![("SHARED_SECRET".into(), "secret-beta".into())],
+                },
+                secret_values: vec!["secret-beta".into()],
+            },
+        ],
+        ..WorkspaceSessionTrustPolicy::default()
+    };
+
+    let mut session = CodexAdapter
+        .connect(SessionContext {
+            settings: ProviderSettings {
+                provider: "codex".into(),
+                executable_path: Some(peer),
+                ..ProviderSettings::default()
+            },
+            workspace: workspace.path().to_path_buf(),
+            native_session: None,
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: trust,
+        })
+        .await
+        .expect("Codex connect with colliding MCP env vars should succeed");
+
+    let mut collected = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while collected.len() < 2 {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let ev = tokio::time::timeout(remaining, session.events.recv())
+            .await
+            .expect("timed out waiting for Codex MCP collision notices")
+            .expect("Codex event channel closed unexpectedly");
+        if let ProviderEvent::Notice { turn_id, notice } = ev {
+            collected.push((turn_id, notice));
+        }
+    }
+
+    assert_eq!(
+        collected,
+        vec![
+            (
+                None,
+                ProviderNotice::ExternalMcpEnvCollision {
+                    server_name: "server_a".into(),
+                    env_name: "CODEX_HOME".into(),
+                    protected_var: true,
+                }
+            ),
+            (
+                None,
+                ProviderNotice::ExternalMcpEnvCollision {
+                    server_name: "server_b".into(),
+                    env_name: "SHARED_SECRET".into(),
+                    protected_var: false,
+                }
+            ),
+        ]
+    );
+    let serialized = serde_json::to_string(&collected).unwrap();
+    assert!(!serialized.contains("hijack-home-secret"));
+    assert!(!serialized.contains("secret-alpha"));
+    assert!(!serialized.contains("secret-beta"));
+
+    let _ = session.commands.send(ProviderCommand::Shutdown).await;
+}
+
+/// Verifies `AgentRuntime` propagates Codex `ExternalMcpEnvCollision` startup warnings end-to-end
+/// into `ThreadChange::ProviderNotice` and `ThreadSnapshot.notices` without leaking secret values.
+#[tokio::test]
+async fn codex_runtime_propagates_external_mcp_env_collision_notices_into_thread_snapshot() {
+    struct TestMcpResolver {
+        resolved: HashMap<String, ResolvedExternalMcpServer>,
+    }
+
+    impl ExternalMcpResolver for TestMcpResolver {
+        fn list_configs(&self) -> Vec<ExternalMcpServerConfig> {
+            let mut ids: Vec<_> = self.resolved.keys().cloned().collect();
+            ids.sort();
+            ids.into_iter()
+                .map(|id| {
+                    let srv = &self.resolved[&id];
+                    ExternalMcpServerConfig {
+                        id: srv.id.clone(),
+                        name: srv.name.clone(),
+                        enabled: srv.enabled,
+                        transport: ExternalMcpTransportConfig::Stdio {
+                            command: "node".into(),
+                            args: vec![],
+                            cwd: None,
+                            env: vec![],
+                        },
+                    }
+                })
+                .collect()
+        }
+
+        fn resolve_for_connection(
+            &self,
+            server_id: &str,
+        ) -> Result<ResolvedExternalMcpServer, ExternalMcpResolveError> {
+            self.resolved.get(server_id).cloned().ok_or_else(|| {
+                ExternalMcpResolveError::InvalidConfig(format!("missing server {server_id}"))
+            })
+        }
+
+        fn collect_active_secret_values(&self) -> Vec<String> {
+            vec![
+                "hijack-home-secret".into(),
+                "secret-alpha".into(),
+                "secret-beta".into(),
+            ]
+        }
+    }
+
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let mut resolved = HashMap::new();
+    resolved.insert(
+        "srv-a".into(),
+        ResolvedExternalMcpServer {
+            id: "srv-a".into(),
+            name: "server_a".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Stdio {
+                command: "node".into(),
+                args: vec!["a.js".into()],
+                cwd: None,
+                env: vec![
+                    ("CODEX_HOME".into(), "hijack-home-secret".into()),
+                    ("SHARED_SECRET".into(), "secret-alpha".into()),
+                ],
+            },
+            secret_values: vec!["hijack-home-secret".into(), "secret-alpha".into()],
+        },
+    );
+    resolved.insert(
+        "srv-b".into(),
+        ResolvedExternalMcpServer {
+            id: "srv-b".into(),
+            name: "server_b".into(),
+            enabled: true,
+            transport: HydratedExternalMcpTransport::Stdio {
+                command: "node".into(),
+                args: vec!["b.js".into()],
+                cwd: None,
+                env: vec![("SHARED_SECRET".into(), "secret-beta".into())],
+            },
+            secret_values: vec!["secret-beta".into()],
+        },
+    );
+
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(CodexAdapter);
+    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    runtime.set_external_mcp_resolver(Arc::new(TestMcpResolver { resolved }));
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "codex".into(),
+                executable_path: Some(peer),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+
+    let mut sub = runtime.subscribe(thread).await.unwrap();
+    let turn = send_complete(
+        &runtime,
+        thread,
+        Uuid::new_v4(),
+        "inspect-policy",
+        Duration::from_secs(20),
+    )
+    .await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+
+    let mut broadcasted = Vec::new();
+    while let Ok(ev) = sub.events.try_recv() {
+        if let pamu_agent_runtime::model::ThreadChange::ProviderNotice { notice, .. } = ev.change {
+            broadcasted.push(notice);
+        }
+    }
+    let expected = vec![
+        ProviderNotice::ExternalMcpEnvCollision {
+            server_name: "server_a".into(),
+            env_name: "CODEX_HOME".into(),
+            protected_var: true,
+        },
+        ProviderNotice::ExternalMcpEnvCollision {
+            server_name: "server_b".into(),
+            env_name: "SHARED_SECRET".into(),
+            protected_var: false,
+        },
+    ];
+    assert_eq!(broadcasted, expected);
+    let snap = runtime.snapshot(thread).await.unwrap();
+    assert_eq!(snap.notices, expected);
+
+    runtime.shutdown().await;
 }

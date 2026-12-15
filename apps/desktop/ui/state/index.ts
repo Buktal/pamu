@@ -48,7 +48,9 @@ export {
 } from "./layoutStore";
 export {
   type ExitActionOverrides,
+  MAX_DISMISSED_PROVIDER_NOTICE_KEYS,
   MAX_DISMISSED_RECOVERY_IDS,
+  providerNoticeDismissKey,
   useLifecycleStore,
 } from "./lifecycleStore";
 export {

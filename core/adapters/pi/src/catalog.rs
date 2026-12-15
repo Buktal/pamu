@@ -295,15 +295,17 @@ pub(crate) fn parse_available_models(
     (models, reported)
 }
 
-/// Resolves a Pamu model slug (`{provider}/{modelId}`) into `(provider, modelId)` by matching
-/// exact reported pairs first so slashes inside either provider or model ID stay intact.
-pub(crate) fn resolve_model_slug(
+/// Resolves a Pamu model slug (`{provider}/{modelId}`) into `(provider, modelId)` using exact
+/// `get_available_models` pairs first so multi-slash identifiers stay intact, and refusing to
+/// guess ambiguous multi-slash splits when the live catalog has not been refreshed.
+pub(crate) fn resolve_model_slug_checked(
     slug: &str,
     reported: &[ReportedModel],
-) -> Option<(String, String)> {
+    catalog_refreshed: bool,
+) -> Result<(String, String), String> {
     let trimmed = slug.trim();
     if trimmed.is_empty() {
-        return None;
+        return Err(format!("Pi 模型标识 '{slug}' 必须为 provider/model 格式"));
     }
     for candidate in reported {
         if trimmed.len() == candidate.provider.len() + 1 + candidate.model_id.len()
@@ -311,14 +313,21 @@ pub(crate) fn resolve_model_slug(
             && trimmed.as_bytes().get(candidate.provider.len()) == Some(&b'/')
             && trimmed.ends_with(&candidate.model_id)
         {
-            return Some((candidate.provider.clone(), candidate.model_id.clone()));
+            return Ok((candidate.provider.clone(), candidate.model_id.clone()));
         }
     }
-    let (provider, model_id) = trimmed.split_once('/')?;
-    if provider.is_empty() || model_id.is_empty() {
-        return None;
+    if !catalog_refreshed && trimmed.matches('/').count() > 1 {
+        return Err(format!(
+            "Pi 模型目录未刷新，无法安全拆分多斜杠模型 '{slug}'"
+        ));
     }
-    Some((provider.to_string(), model_id.to_string()))
+    let Some((provider, model_id)) = trimmed.split_once('/') else {
+        return Err(format!("Pi 模型标识 '{slug}' 必须为 provider/model 格式"));
+    };
+    if provider.is_empty() || model_id.is_empty() {
+        return Err(format!("Pi 模型标识 '{slug}' 必须为 provider/model 格式"));
+    }
+    Ok((provider.to_string(), model_id.to_string()))
 }
 
 /// Parses Pi `get_commands` output, filtering out `source == "skill"` and prepending `/compact`.

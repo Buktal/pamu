@@ -35,11 +35,11 @@ pub use pamu_provider_api::{
     ProviderCatalogSnapshot, ProviderDescription, ProviderDiagnosticItem,
     ProviderDiagnosticSeverity, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
     ProviderEnvVarPatch, ProviderFailure, ProviderInstanceConfig, ProviderInstanceResolver,
-    ProviderSettings, ProviderStatus, Question, QuestionAnswer, ResolvedProviderInstance,
-    ResolvedRuntimeContext, SECRET_REF_PREFIX, SecretFieldPatch, SlashCommandInfo,
-    SlashCommandSource, SubagentItemKind, SubagentOrigin, SubagentStatus, ToolCallStatus, ToolKind,
-    TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
-    UpdateProviderInstanceInput, WorkspaceReference, WorkspaceReferenceKind,
+    ProviderNotice, ProviderSettings, ProviderStatus, Question, QuestionAnswer,
+    ResolvedProviderInstance, ResolvedRuntimeContext, SECRET_REF_PREFIX, SecretFieldPatch,
+    SlashCommandInfo, SlashCommandSource, SubagentItemKind, SubagentOrigin, SubagentStatus,
+    ToolCallStatus, ToolKind, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
+    TurnInput, TurnStatus, UpdateProviderInstanceInput, WorkspaceReference, WorkspaceReferenceKind,
     compute_config_fingerprint, default_builtin_instances, is_valid_env_var_name,
     is_valid_instance_id, is_valid_secret_ref, validate_provider_instance_config,
 };
@@ -628,6 +628,8 @@ pub struct ThreadSnapshot {
     pub plan: Option<ExecutionPlan>,
     #[serde(default)]
     pub capabilities: Option<ProviderCapabilities>,
+    #[serde(default)]
+    pub notices: Vec<ProviderNotice>,
     pub older_cursor: Option<String>,
     pub has_more_history: bool,
     #[ts(type = "number")]
@@ -724,6 +726,11 @@ pub enum ThreadChange {
     },
     CapabilitiesUpdated {
         capabilities: ProviderCapabilities,
+    },
+    ProviderNotice {
+        #[serde(default)]
+        turn_id: Option<Uuid>,
+        notice: ProviderNotice,
     },
     TurnCheckpointUpdated {
         turn_id: Uuid,

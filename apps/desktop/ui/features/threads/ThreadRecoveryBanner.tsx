@@ -1,12 +1,15 @@
 /**
- * Docked recovery card shown when a thread's latest turn was interrupted by Pamu exit or restart.
+ * Docked recovery card shown when a thread's latest turn was interrupted by Pamu exit or restart,
+ * plus the subtle provenance strip shown on read-only imported native CLI sessions.
  * Explains expired approvals and native session status, requiring explicit user confirmation before resuming.
  */
-import { History, Play, X } from "lucide-react";
+import type { Thread } from "@pamu/contracts";
+import { Download, History, Play, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
+import { providerDisplayLabel } from "@/lib/providerLabel";
 import type { ThreadRecoveryBannerModel } from "./submission/recoveryModel";
 
 interface ThreadRecoveryBannerProps {
@@ -103,6 +106,38 @@ export function ThreadRecoveryBanner({
             )}
           </Button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+// Quiet provenance strip indicating when a thread was imported read-only from a native CLI session.
+export function ImportedThreadOriginBanner({
+  thread,
+  providerLabel,
+}: {
+  thread: Thread;
+  providerLabel: string;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <div
+      data-testid="imported-thread-origin-banner"
+      className="shrink-0 border-b border-border-subtle bg-surface px-6 py-2 text-xs text-muted-foreground"
+    >
+      <div className="mx-auto flex max-w-3xl items-center gap-2">
+        <Download className="size-3.5 shrink-0 text-subtle-foreground" />
+        <span>
+          {t("sessionImport.threadOriginBanner", {
+            provider: thread.importSourceProvider
+              ? providerDisplayLabel(thread.importSourceProvider)
+              : providerLabel,
+          })}
+          {thread.importHistoryTruncated
+            ? ` ${t("sessionImport.threadOriginTruncatedHint")}`
+            : ""}
+        </span>
       </div>
     </div>
   );

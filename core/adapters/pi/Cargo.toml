@@ -8,6 +8,7 @@ publish = false
 pamu-adapter-support = { path = "../support" }
 pamu-provider-api = { path = "../../provider-api" }
 dunce = { workspace = true }
+log = { workspace = true }
 serde_json = { workspace = true }
 shlex = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt", "sync", "time"] }

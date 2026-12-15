@@ -176,6 +176,7 @@ const reportedModels = [
 
 let activeModel = { provider: "anthropic", id: "claude-sonnet-4" };
 let activeThinking = "medium";
+let catalogCallCount = 0;
 
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
@@ -194,6 +195,22 @@ async function handleCommand(command) {
       return;
     }
     case "get_available_models": {
+      catalogCallCount += 1;
+      const failAfterRaw = process.env.PAMU_PI_FAIL_MODEL_CATALOG_AFTER;
+      const failAfter = failAfterRaw ? Number.parseInt(failAfterRaw, 10) : Number.NaN;
+      if (
+        process.env.PAMU_PI_FAIL_MODEL_CATALOG === "1" ||
+        (!Number.isNaN(failAfter) && catalogCallCount > failAfter)
+      ) {
+        emit({
+          type: "response",
+          command: type,
+          id,
+          success: false,
+          error: "catalog RPC unavailable",
+        });
+        return;
+      }
       emit({
         type: "response",
         command: type,
@@ -331,9 +348,10 @@ async function handleCommand(command) {
         return;
       }
 
-      if (message.startsWith("inspect-images")) {
+      if (message.startsWith("inspect-images") || message.startsWith("/compact inspect-images")) {
         finishText(
           JSON.stringify({
+            rpcType: "prompt",
             message,
             images: command.images ?? [],
           }),

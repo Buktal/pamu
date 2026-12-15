@@ -205,6 +205,14 @@ fn session_ops_protocol_commands_events_and_interaction_origin_construct_cleanly
         },
     };
 
+    let _notice = ProviderEvent::Notice {
+        turn_id: Some(turn_id),
+        notice: crate::ProviderNotice::PermissionDowngraded {
+            requested_mode: crate::PermissionMode::FullAccess,
+            effective_mode: crate::PermissionMode::AutoEdit,
+        },
+    };
+
     let req = InteractionRequest {
         id: Uuid::new_v4(),
         turn_id,

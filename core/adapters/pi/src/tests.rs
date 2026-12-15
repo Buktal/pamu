@@ -306,3 +306,36 @@ fn resolve_launch_args_splits_quoted_tokens_and_rejects_reserved_or_unmatched() 
     assert!(crate::launch_args::resolve_launch_args("--provider anthropic").is_err());
     assert!(crate::launch_args::resolve_launch_args("--system-prompt \"unclosed").is_err());
 }
+
+/// Verifies `resolve_model_slug_checked` keeps exact multi-slash pairs when refreshed, rejects
+/// unrefreshed multi-slash ambiguity, and preserves single-slash fallback for custom models.
+#[test]
+fn resolve_model_slug_checked_guards_unrefreshed_multi_slash_ids() {
+    use crate::catalog::{ReportedModel, resolve_model_slug_checked};
+
+    let reported = vec![ReportedModel {
+        provider: "openrouter".into(),
+        model_id: "anthropic/claude-3.7-sonnet".into(),
+    }];
+
+    // Exact match in reported models always succeeds regardless of slash count.
+    assert_eq!(
+        resolve_model_slug_checked("openrouter/anthropic/claude-3.7-sonnet", &reported, true)
+            .unwrap(),
+        ("openrouter".into(), "anthropic/claude-3.7-sonnet".into())
+    );
+
+    // Multi-slash slug not present in reported models must fail when catalog failed to refresh.
+    let err = resolve_model_slug_checked("corp/proxy/google/gemini-2.5-pro", &reported, false)
+        .unwrap_err();
+    assert!(
+        err.contains("多斜杠模型"),
+        "expected unrefreshed multi-slash rejection, got: {err}"
+    );
+
+    // Single-slash custom fallback stays allowed even if refresh failed.
+    assert_eq!(
+        resolve_model_slug_checked("anthropic/claude-sonnet-4", &[], false).unwrap(),
+        ("anthropic".into(), "claude-sonnet-4".into())
+    );
+}

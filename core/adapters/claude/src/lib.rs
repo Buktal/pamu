@@ -162,17 +162,20 @@ impl ProviderAdapter for ClaudeAdapter {
                 command.arg(session);
             }
             let mut bridge = JsonProcess::spawn(command)?;
+            let mut init_frame = serde_json::json!({
+                "type": "initSession",
+                "permissionMode": context.permission_mode,
+                "modelId": context.model_id,
+                "reasoningEffort": context.reasoning_effort,
+            });
             if let Some(mcp_servers) =
                 trust::build_claude_mcp_servers_value(&context.workspace_trust)
             {
-                let init_frame = serde_json::json!({
-                    "type": "initMcpServers",
-                    "mcpServers": mcp_servers,
-                });
-                if let Err(err) = bridge.send(&init_frame).await {
-                    bridge.close().await;
-                    return Err(err);
-                }
+                init_frame["mcpServers"] = mcp_servers;
+            }
+            if let Err(err) = bridge.send(&init_frame).await {
+                bridge.close().await;
+                return Err(err);
             }
             let (session, input, output) = session::session_channels();
             tokio::spawn(run_bridge(bridge, input, output, trust_guard));

@@ -364,7 +364,10 @@ if (process.argv.includes("--version")) {
             leakedElectron: process.env.ELECTRON_RUN_AS_NODE ?? null,
           }),
         );
-      } else if (text === "inspect-policy") {
+      } else if (
+        text === "inspect-policy" ||
+        text.startsWith("/compact inspect-policy")
+      ) {
         result(inspectObservedPolicy());
       } else if (text.startsWith("/inspect-attachments")) {
         result(

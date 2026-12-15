@@ -11,10 +11,12 @@ use pamu_agent_runtime::{
         CreateThread, Interaction, InteractionReply, ThreadChange, TurnAttachmentDelivery,
         TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnItem,
     },
+    session_ops::CompactThreadRequest,
 };
 use pamu_provider_api::{
-    FailureCategory, PermissionMode, PlanStepStatus, ProviderAdapter, ProviderSettings,
-    SubagentStatus, ToolCallStatus, ToolKind, TurnStatus,
+    CompactionTrigger, FailureCategory, PermissionMode, PlanStepStatus, ProviderAdapter,
+    ProviderCommand, ProviderEvent, ProviderNotice, ProviderSettings, SessionContext,
+    SubagentStatus, ToolCallStatus, ToolKind, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 use pamu_runtime_testing::{new_thread, protocol_round_trip, reopen_runtime, send_complete};
 use tokio::time::timeout;
@@ -348,6 +350,7 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
         .await
         .unwrap()
         .id;
+    let mut restricted_sub = runtime.subscribe(restricted_thread).await.unwrap();
     let downgraded = send_complete(
         &runtime,
         restricted_thread,
@@ -365,6 +368,29 @@ async fn claude_enforces_permission_modes_restart_resume_and_bypass_fail_closed(
     let downgraded_policy: serde_json::Value = serde_json::from_str(&downgraded.response).unwrap();
     assert_ne!(downgraded_policy["permissionMode"], "bypassPermissions");
     assert_eq!(downgraded_policy["dangerouslySkipPermissions"], false);
+
+    let expected_notice = ProviderNotice::PermissionDowngraded {
+        requested_mode: PermissionMode::FullAccess,
+        effective_mode: PermissionMode::AutoEdit,
+    };
+    let mut saw_notice_event = false;
+    while let Ok(ev) = restricted_sub.events.try_recv() {
+        if let ThreadChange::ProviderNotice { notice, .. } = ev.change
+            && notice == expected_notice
+        {
+            saw_notice_event = true;
+        }
+    }
+    assert!(
+        saw_notice_event,
+        "expected ThreadChange::ProviderNotice for bypass downgrade"
+    );
+    let restricted_snap = runtime.snapshot(restricted_thread).await.unwrap();
+    assert!(
+        restricted_snap.notices.contains(&expected_notice),
+        "expected snapshot.notices to retain PermissionDowngraded, got {:?}",
+        restricted_snap.notices
+    );
 
     runtime.shutdown().await;
 }
@@ -1118,4 +1144,262 @@ async fn claude_live_session_isolates_config_dir_and_env() {
     assert!(observed["leakedElectron"].is_null());
 
     runtime.shutdown().await;
+}
+
+/// Verifies a cold-start or reconnected Claude connection whose very first command is `Compact`
+/// receives `permissionMode`/`modelId`/`reasoningEffort` via `initSession` and surfaces bypass downgrade notices.
+#[tokio::test]
+async fn claude_cold_start_compact_uses_session_execution_settings_and_emits_downgrade_notice() {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let fixture = crate_root.join("tests/fixtures/claude-cli.js");
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(workspace.path().join(".claude")).unwrap();
+    std::fs::write(
+        workspace.path().join(".claude/settings.json"),
+        r#"{"permissions":{"disableBypassPermissionsMode":"disable"}}"#,
+    )
+    .unwrap();
+
+    let adapter = ClaudeAdapter::new(bridge);
+    let mut session = adapter
+        .connect(SessionContext {
+            settings: ProviderSettings {
+                provider: "claude".into(),
+                executable_path: Some(fixture),
+                ..ProviderSettings::default()
+            },
+            workspace: workspace.path().to_path_buf(),
+            native_session: Some("cold-sess-1".into()),
+            permission_mode: PermissionMode::FullAccess,
+            model_id: Some("claude-opus-4-6".into()),
+            reasoning_effort: Some("high".into()),
+            workspace_trust: WorkspaceSessionTrustPolicy::default(),
+        })
+        .await
+        .expect("cold-start connect should succeed");
+
+    let turn_id = Uuid::new_v4();
+    session
+        .commands
+        .send(ProviderCommand::Compact {
+            turn_id,
+            custom_instructions: Some("inspect-policy".into()),
+        })
+        .await
+        .unwrap();
+
+    let mut summary_json = None;
+    let mut notices = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let ev = timeout(
+            deadline.saturating_duration_since(tokio::time::Instant::now()),
+            session.events.recv(),
+        )
+        .await
+        .expect("timed out waiting for cold-start Claude compact")
+        .expect("Claude event stream ended unexpectedly");
+        match ev {
+            ProviderEvent::Notice {
+                turn_id: notice_turn_id,
+                notice,
+            } => notices.push((notice_turn_id, notice)),
+            ProviderEvent::CompactionCompleted { summary, .. } => summary_json = summary,
+            ProviderEvent::TurnFinished { status, error, .. } => {
+                assert_eq!(status, TurnStatus::Completed, "{error:?}");
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    let policy: serde_json::Value = serde_json::from_str(
+        summary_json
+            .as_deref()
+            .expect("expected compact policy JSON"),
+    )
+    .unwrap();
+    assert_eq!(policy["permissionMode"], "acceptEdits");
+    assert_eq!(policy["dangerouslySkipPermissions"], false);
+    assert_eq!(policy["model"], "claude-opus-4-6");
+    assert_eq!(policy["effort"], "high");
+    assert_eq!(policy["resume"], "cold-sess-1");
+    assert_eq!(
+        notices,
+        vec![(
+            Some(turn_id),
+            ProviderNotice::PermissionDowngraded {
+                requested_mode: PermissionMode::FullAccess,
+                effective_mode: PermissionMode::AutoEdit,
+            }
+        )]
+    );
+
+    let _ = session.commands.send(ProviderCommand::Shutdown).await;
+}
+
+/// Verifies `AgentRuntime::compact_thread` restarts an idle live Claude connection when execution
+/// settings changed (so updated permission/model/effort and bypass downgrade apply to `/compact`),
+/// and preserves persisted settings on cold reopen before any standard turn runs.
+#[tokio::test]
+async fn claude_idle_settings_change_and_reopen_apply_updated_policy_on_compact_and_emit_downgrade_notice()
+ {
+    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bridge = dunce::canonicalize(crate_root.join("bridge/dist/claude-bridge.mjs")).unwrap();
+    let fixture = crate_root.join("tests/fixtures/claude-cli.js");
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(workspace.path().join(".claude")).unwrap();
+    std::fs::write(
+        workspace.path().join(".claude/settings.json"),
+        r#"{"permissions":{"disableBypassPermissionsMode":"disable"}}"#,
+    )
+    .unwrap();
+    let db_dir = tempfile::tempdir().unwrap();
+    let db = db_dir.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(ClaudeAdapter::new(bridge));
+    let runtime = pamu_agent_runtime::AgentRuntime::open(&db, [adapter.clone()]).unwrap();
+    let limit = Duration::from_secs(25);
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: workspace.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings {
+                provider: "claude".into(),
+                executable_path: Some(fixture),
+                ..ProviderSettings::default()
+            },
+            instance_id: None,
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: Some("claude-sonnet-4-6".into()),
+            reasoning_effort: Some("low".into()),
+        })
+        .await
+        .unwrap()
+        .id;
+
+    // 1. Run Turn 1 with read_only + sonnet + low so an active live bridge sits idle afterward.
+    let initial = send_complete(&runtime, thread, Uuid::new_v4(), "inspect-policy", limit).await;
+    assert_eq!(initial.status, TurnStatus::Completed, "{:?}", initial.error);
+    let initial_policy: serde_json::Value = serde_json::from_str(&initial.response).unwrap();
+    assert_eq!(initial_policy["model"], "claude-sonnet-4-6");
+    assert_eq!(initial_policy["effort"], "low");
+
+    // 2. Switch permission mode + model + effort while idle, then invoke compact_thread immediately.
+    runtime
+        .set_thread_permission_mode(thread, PermissionMode::FullAccess)
+        .await
+        .unwrap();
+    runtime
+        .set_thread_execution_settings(
+            thread,
+            None,
+            Some(Some("claude-opus-4-6".into())),
+            Some(Some("high".into())),
+        )
+        .await
+        .unwrap();
+
+    let mut sub = runtime.subscribe(thread).await.unwrap();
+    let compact_res = runtime
+        .compact_thread(CompactThreadRequest {
+            thread_id: thread,
+            custom_instructions: Some("inspect-policy".into()),
+            trigger: CompactionTrigger::Manual,
+        })
+        .await
+        .unwrap();
+    let compact_turn_id = compact_res
+        .turn_id
+        .expect("expected immediate compact turn_id");
+    pamu_runtime_testing::next_change(&mut sub, limit, |c| {
+        matches!(
+            c,
+            ThreadChange::TurnState { turn_id, status, .. }
+                if *turn_id == compact_turn_id && status.is_terminal()
+        )
+    })
+    .await;
+
+    let snap = runtime.snapshot(thread).await.unwrap();
+    let summary_json = snap
+        .turns
+        .iter()
+        .find(|t| t.id == compact_turn_id)
+        .and_then(|t| {
+            t.items.iter().find_map(|item| match item {
+                TurnItem::Compaction { summary, .. } => summary.clone(),
+                _ => None,
+            })
+        })
+        .expect("expected Compaction item summary");
+    let compact_policy: serde_json::Value = serde_json::from_str(&summary_json).unwrap();
+    assert_eq!(compact_policy["permissionMode"], "acceptEdits");
+    assert_eq!(compact_policy["dangerouslySkipPermissions"], false);
+    assert_eq!(compact_policy["model"], "claude-opus-4-6");
+    assert_eq!(compact_policy["effort"], "high");
+    let expected_notice = ProviderNotice::PermissionDowngraded {
+        requested_mode: PermissionMode::FullAccess,
+        effective_mode: PermissionMode::AutoEdit,
+    };
+    assert!(
+        snap.notices.contains(&expected_notice),
+        "{:?}",
+        snap.notices
+    );
+
+    // 3. Reopen runtime cold and call compact_thread first (no prior send_turn).
+    runtime.shutdown().await;
+    drop(runtime);
+    let reopened = reopen_runtime(&db, adapter).await;
+    let cold_res = reopened
+        .compact_thread(CompactThreadRequest {
+            thread_id: thread,
+            custom_instructions: Some("inspect-policy".into()),
+            trigger: CompactionTrigger::Manual,
+        })
+        .await
+        .unwrap();
+    let cold_turn_id = cold_res.turn_id.expect("expected cold compact turn_id");
+    let mut cold_sub = reopened.subscribe(thread).await.unwrap();
+    let deadline = tokio::time::Instant::now() + limit;
+    while reopened
+        .snapshot(thread)
+        .await
+        .unwrap()
+        .turns
+        .iter()
+        .find(|t| t.id == cold_turn_id)
+        .is_none_or(|t| !t.status.is_terminal())
+    {
+        pamu_runtime_testing::next_change(
+            &mut cold_sub,
+            deadline.saturating_duration_since(tokio::time::Instant::now()),
+            |c| matches!(c, ThreadChange::TurnState { turn_id, .. } if *turn_id == cold_turn_id),
+        )
+        .await;
+    }
+
+    let cold_snap = reopened.snapshot(thread).await.unwrap();
+    let cold_summary = cold_snap
+        .turns
+        .iter()
+        .find(|t| t.id == cold_turn_id)
+        .and_then(|t| {
+            t.items.iter().find_map(|item| match item {
+                TurnItem::Compaction { summary, .. } => summary.clone(),
+                _ => None,
+            })
+        })
+        .expect("expected cold Compaction summary");
+    let cold_policy: serde_json::Value = serde_json::from_str(&cold_summary).unwrap();
+    assert_eq!(cold_policy["permissionMode"], "acceptEdits");
+    assert_eq!(cold_policy["model"], "claude-opus-4-6");
+    assert_eq!(cold_policy["effort"], "high");
+    assert!(cold_snap.notices.contains(&expected_notice));
+
+    reopened.shutdown().await;
 }

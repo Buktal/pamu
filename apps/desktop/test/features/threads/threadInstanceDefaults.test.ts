@@ -278,6 +278,7 @@ describe("Thread instance-bound execution defaults & pre-connect capability fall
       hasMoreHistory: false,
       requests: [],
       plan: null,
+      notices: [],
       capabilities: {
         ...fallbackCaps,
         modelCatalog: true,

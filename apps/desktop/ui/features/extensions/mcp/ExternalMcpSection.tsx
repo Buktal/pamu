@@ -22,6 +22,7 @@ import {
   Folder,
   GitBranch,
   Globe,
+  Info,
   Plus,
   RefreshCw,
   Search,
@@ -52,6 +53,7 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { StatusAlert } from "@/components/StatusAlert";
 import {
   DropdownMenu,
   DropdownMenuGroup,
@@ -261,6 +263,15 @@ export function ExternalMcpSectionBody({
           <span>{t("extensions.refresh")}</span>
         </Button>
       </div>
+
+      <StatusAlert
+        tone="neutral"
+        density="compact"
+        icon={<Info />}
+        title={t("extensions.mcp.piUnsupportedTitle")}
+        description={t("extensions.mcp.piUnsupportedDescription")}
+        data-testid="pi-mcp-unsupported-notice"
+      />
 
       {snapshot.isManagedWorktree && (
         <div

@@ -4,16 +4,17 @@
  * on-demand item detail caching, gap recovery, 20-thread LRU eviction, and active subscription lifecycle.
  */
 import { describe, expect, test } from "bun:test";
-import type {
-  ExecutionPlan,
-  HistoryPageDirection,
-  StreamMessage,
-  ThreadHistoryPage,
-  ThreadSnapshot,
-  Turn,
-  TurnItem,
-  TurnItemDetail,
-  TurnStatus,
+import {
+  type ExecutionPlan,
+  type HistoryPageDirection,
+  MAX_CONNECTION_NOTICES,
+  type StreamMessage,
+  type ThreadHistoryPage,
+  type ThreadSnapshot,
+  type Turn,
+  type TurnItem,
+  type TurnItemDetail,
+  type TurnStatus,
 } from "@pamu/contracts";
 import {
   appendHistoryPage,
@@ -83,6 +84,7 @@ function makeSnapshot(
     requests: [],
     plan,
     capabilities: null,
+    notices: [],
     olderCursor: paging?.olderCursor ?? null,
     hasMoreHistory: paging?.hasMoreHistory ?? false,
     totalTurnCount: paging?.totalTurnCount ?? turns.length,
@@ -2533,5 +2535,90 @@ describe("Streaming delta batching and frame coalescing", () => {
     manual.flushNextFrame();
     expect(notifyCount).toBe(2);
     expect(manual.pendingCount()).toBe(0);
+  });
+
+  test("applies, deduplicates, and bounds providerNotice events at MAX_CONNECTION_NOTICES", () => {
+    let snapshot = makeSnapshot("t-notices", 1, []);
+    const duplicateNotice = {
+      kind: "permission_downgraded" as const,
+      requestedMode: "full_access" as const,
+      effectiveMode: "auto_edit" as const,
+    };
+
+    const first = applyStreamMessage(snapshot, {
+      type: "event",
+      seq: 2,
+      change: { type: "providerNotice", turnId: null, notice: duplicateNotice },
+    });
+    expect(first.kind).toBe("applied");
+    if (first.kind !== "applied") return;
+    snapshot = first.snapshot;
+    expect(snapshot.notices).toEqual([duplicateNotice]);
+
+    // Duplicate notice advances seq without duplicating entries.
+    const dup = applyStreamMessage(snapshot, {
+      type: "event",
+      seq: 3,
+      change: { type: "providerNotice", turnId: null, notice: duplicateNotice },
+    });
+    expect(dup.kind).toBe("applied");
+    if (dup.kind !== "applied") return;
+    snapshot = dup.snapshot;
+    expect(snapshot.seq).toBe(3);
+    expect(snapshot.notices).toHaveLength(1);
+
+    // Fill up to exact MAX_CONNECTION_NOTICES bound.
+    for (let i = 1; i < MAX_CONNECTION_NOTICES; i += 1) {
+      const next = applyStreamMessage(snapshot, {
+        type: "event",
+        seq: snapshot.seq + 1,
+        change: {
+          type: "providerNotice",
+          turnId: null,
+          notice: {
+            kind: "model_catalog_refresh_failed",
+            detail: `err-${i}`,
+          },
+        },
+      });
+      expect(next.kind).toBe("applied");
+      if (next.kind !== "applied") return;
+      snapshot = next.snapshot;
+    }
+    expect(snapshot.notices).toHaveLength(MAX_CONNECTION_NOTICES);
+    expect(snapshot.notices[0]).toEqual(duplicateNotice);
+
+    // Overflow evicts the oldest notice and keeps MAX_CONNECTION_NOTICES items.
+    const newest = {
+      kind: "external_mcp_env_collision" as const,
+      serverName: "srv-overflow",
+      envName: "TOKEN",
+      protectedVar: false,
+    };
+    const overflow = applyStreamMessage(snapshot, {
+      type: "event",
+      seq: snapshot.seq + 1,
+      change: { type: "providerNotice", turnId: null, notice: newest },
+    });
+    expect(overflow.kind).toBe("applied");
+    if (overflow.kind !== "applied") return;
+    expect(overflow.snapshot.notices).toHaveLength(MAX_CONNECTION_NOTICES);
+    expect(overflow.snapshot.notices[0]).toEqual({
+      kind: "model_catalog_refresh_failed",
+      detail: "err-1",
+    });
+    expect(
+      overflow.snapshot.notices[overflow.snapshot.notices.length - 1],
+    ).toEqual(newest);
+
+    // Authoritative snapshot replacement clears stale runtime notices on reset/reconnect.
+    const cleared = applyStreamMessage(overflow.snapshot, {
+      type: "snapshot",
+      snapshot: makeSnapshot("t-notices", overflow.snapshot.seq + 1, []),
+    });
+    expect(cleared.kind).toBe("replaced");
+    if (cleared.kind === "replaced") {
+      expect(cleared.snapshot.notices).toEqual([]);
+    }
   });
 });

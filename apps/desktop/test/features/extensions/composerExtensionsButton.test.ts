@@ -226,6 +226,27 @@ describe("Composer Extensions compact button & popover", () => {
     expect(html).toContain('data-testid="composer-ext-revoke-all"');
     expect(html).toContain('data-testid="composer-ext-open-mcp-settings"');
     expect(html).toContain('data-testid="composer-ext-open-rules-settings"');
+    expect(html).not.toContain('data-testid="pi-mcp-unsupported-notice"');
+
+    const piHtml = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(ComposerExtensionsPopoverBody, {
+          snapshot: { ...BASE_SNAPSHOT, providerInstanceId: "pi-work" },
+          workspaceId: "ws-1",
+          providerDriver: "pi",
+          dismissedDigest: null,
+          onDismissUntrusted: NOOP,
+          onToggleServer: NOOP,
+          onRevokeAllWorkspace: NOOP,
+          onOpenMcpSettings: NOOP,
+          onOpenRulesSettings: NOOP,
+        }),
+      ),
+    );
+    expect(piHtml).toContain('data-testid="pi-mcp-unsupported-notice"');
+    expect(piHtml).toContain("Pi 1.0");
   });
 
   test("navigation store openExtensionsSettings jumps directly to External MCP or Rules & Skills scoped to workspace", () => {

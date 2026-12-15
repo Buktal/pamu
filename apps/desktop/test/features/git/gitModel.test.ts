@@ -189,6 +189,7 @@ function makeProjection(params: {
         contextUsage: false,
         dynamicCapabilities: false,
       },
+      notices: [],
       olderCursor: null,
       hasMoreHistory: false,
       totalTurnCount: 1,

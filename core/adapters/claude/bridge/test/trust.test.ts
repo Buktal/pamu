@@ -69,12 +69,21 @@ describe("Claude bridge untrusted workspace settingSources", () => {
     });
   });
 
-  test("hydrates mcpServers via initMcpServers command without touching process.env", async () => {
-    const previous = runtime.mcpServers;
+  test("hydrates execution settings and mcpServers via initSession command without touching process.env", async () => {
+    const previousMcp = runtime.mcpServers;
+    const previousMode = runtime.activePermissionMode;
+    const previousModel = runtime.activeModelId;
+    const previousEffort = runtime.activeReasoningEffort;
     runtime.mcpServers = undefined;
+    runtime.activePermissionMode = "read_only";
+    runtime.activeModelId = null;
+    runtime.activeReasoningEffort = null;
     try {
       await handleBridgeCommand({
-        type: "initMcpServers",
+        type: "initSession",
+        permissionMode: "auto_edit",
+        modelId: "claude-opus-4-6",
+        reasoningEffort: "high",
         mcpServers: {
           local: {
             type: "stdio",
@@ -84,6 +93,9 @@ describe("Claude bridge untrusted workspace settingSources", () => {
           },
         },
       });
+      expect(runtime.activePermissionMode).toBe("auto_edit");
+      expect(runtime.activeModelId).toBe("claude-opus-4-6");
+      expect(runtime.activeReasoningEffort).toBe("high");
       expect(runtime.mcpServers).toEqual({
         local: {
           type: "stdio",
@@ -93,7 +105,10 @@ describe("Claude bridge untrusted workspace settingSources", () => {
         },
       });
     } finally {
-      runtime.mcpServers = previous;
+      runtime.mcpServers = previousMcp;
+      runtime.activePermissionMode = previousMode;
+      runtime.activeModelId = previousModel;
+      runtime.activeReasoningEffort = previousEffort;
     }
   });
 });

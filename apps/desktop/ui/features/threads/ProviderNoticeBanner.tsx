@@ -1,0 +1,137 @@
+/**
+ * Dismissible warning banner stack surfacing non-fatal runtime `ProviderNotice`
+ * events above the conversation timeline, persisting per-thread dismissals in `useLifecycleStore`.
+ */
+import type { ProviderNotice } from "@pamu/contracts";
+import type { TFunction } from "i18next";
+import { AlertTriangle, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { providerNoticeKey } from "@/agent/projection";
+import { Button } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
+import { providerNoticeDismissKey, useLifecycleStore } from "@/state";
+import { getPermissionModeSpec } from "./composer";
+
+interface ProviderNoticeBannerProps {
+  threadId: string;
+  notices: readonly ProviderNotice[] | undefined;
+}
+
+// Formats a single ProviderNotice variant into localized alert title and body text.
+function formatProviderNotice(
+  notice: ProviderNotice,
+  t: TFunction,
+): { title: string; description: string } {
+  switch (notice.kind) {
+    case "permission_downgraded":
+      return {
+        title: t("thread.providerNoticePermissionDowngradedTitle"),
+        description: t("thread.providerNoticePermissionDowngradedDescription", {
+          requested: t(getPermissionModeSpec(notice.requestedMode).titleKey),
+          effective: t(getPermissionModeSpec(notice.effectiveMode).titleKey),
+        }),
+      };
+    case "external_mcp_env_collision":
+      return notice.protectedVar
+        ? {
+            title: t("thread.providerNoticeExternalMcpProtectedEnvTitle"),
+            description: t(
+              "thread.providerNoticeExternalMcpProtectedEnvDescription",
+              {
+                serverName: notice.serverName,
+                envName: notice.envName,
+              },
+            ),
+          }
+        : {
+            title: t("thread.providerNoticeExternalMcpEnvCollisionTitle"),
+            description: t(
+              "thread.providerNoticeExternalMcpEnvCollisionDescription",
+              {
+                serverName: notice.serverName,
+                envName: notice.envName,
+              },
+            ),
+          };
+    case "model_catalog_refresh_failed":
+      return {
+        title: t("thread.providerNoticeModelCatalogRefreshFailedTitle"),
+        description: t(
+          "thread.providerNoticeModelCatalogRefreshFailedDescription",
+          {
+            detail: notice.detail,
+          },
+        ),
+      };
+  }
+}
+
+// Filters out notices already dismissed for `threadId` in persisted lifecycle state.
+export function filterVisibleProviderNotices(
+  threadId: string,
+  notices: readonly ProviderNotice[] | undefined,
+  dismissedNoticeKeys: Record<string, true>,
+): ProviderNotice[] {
+  if (!notices || notices.length === 0) return [];
+  return notices.filter(
+    (notice) =>
+      !dismissedNoticeKeys[
+        providerNoticeDismissKey(threadId, providerNoticeKey(notice))
+      ],
+  );
+}
+
+// Renders dismissible warning alerts for non-fatal provider notices on the active thread.
+export function ProviderNoticeBanner({
+  threadId,
+  notices,
+}: ProviderNoticeBannerProps) {
+  const { t } = useTranslation();
+  const dismissedNoticeKeys = useLifecycleStore(
+    (state) => state.dismissedProviderNoticeKeys,
+  );
+  const dismissProviderNotice = useLifecycleStore(
+    (state) => state.dismissProviderNotice,
+  );
+
+  const visibleNotices = filterVisibleProviderNotices(
+    threadId,
+    notices,
+    dismissedNoticeKeys,
+  );
+  if (visibleNotices.length === 0) return null;
+
+  return (
+    <div
+      className="flex shrink-0 flex-col gap-2 px-6 pt-3"
+      data-testid="provider-notice-banner"
+    >
+      {visibleNotices.map((notice) => {
+        const key = providerNoticeKey(notice);
+        const { title, description } = formatProviderNotice(notice, t);
+        return (
+          <StatusAlert
+            key={key}
+            tone="warning"
+            density="compact"
+            icon={<AlertTriangle />}
+            title={title}
+            description={description}
+            data-testid={`provider-notice-${notice.kind}`}
+            action={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("thread.providerNoticeDismissAction")}
+                onClick={() => dismissProviderNotice(threadId, key)}
+              >
+                <X />
+              </Button>
+            }
+          />
+        );
+      })}
+    </div>
+  );
+}

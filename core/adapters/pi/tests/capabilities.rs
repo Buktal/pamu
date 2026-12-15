@@ -1173,3 +1173,300 @@ async fn pi_round_trips_rpc_and_resumes_the_session_file() {
     protocol_round_trip(Arc::new(PiAdapter), &fixture).await;
     crash_scenarios(Arc::new(PiAdapter), &fixture).await;
 }
+
+/// Verifies `/compact` prompts carrying attachments stay on the standard `prompt` RPC path
+/// instead of silently dropping attachments onto a bare `compact` command.
+#[tokio::test]
+async fn pi_compact_with_attachment_sends_prompt_preserving_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+    let services = pamu_agent_runtime::RuntimeServices::open(&db, [adapter]).unwrap();
+    let runtime = services.runtime;
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: pi_settings(None, vec![], vec![]),
+            instance_id: Some("pi-test".into()),
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+
+    let tiny_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    let staged_img = services
+        .attachments
+        .stage(
+            thread.id.to_string(),
+            None,
+            pamu_agent_runtime::attachments::StageAttachmentInput::InlineBytes {
+                file_name: "pixel.png".into(),
+                mime_type: Some("image/png".into()),
+                data_base64: tiny_png_b64.into(),
+                source: pamu_provider_api::TurnAttachmentSource::Paste,
+            },
+        )
+        .await
+        .unwrap();
+
+    let turn_id = Uuid::new_v4();
+    let mut sub = runtime.subscribe(thread.id).await.unwrap();
+    runtime
+        .send_turn(
+            thread.id,
+            turn_id,
+            pamu_provider_api::TurnInput {
+                prompt: "/compact inspect-images".into(),
+                attachments: vec![pamu_provider_api::TurnAttachmentMeta {
+                    id: staged_img.id,
+                    file_name: staged_img.file_name,
+                    mime_type: staged_img.mime_type,
+                    size_bytes: staged_img.size_bytes,
+                    source: staged_img.source,
+                    delivery: pamu_provider_api::TurnAttachmentDelivery::InlineImage,
+                    claimed_path: None,
+                    thumbnail_data_url: None,
+                }],
+                permission_mode: PermissionMode::ReadOnly,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+    pamu_runtime_testing::next_change(&mut sub, Duration::from_secs(15), |change| {
+        matches!(
+            change,
+            pamu_agent_runtime::model::ThreadChange::TurnState { turn_id: id, status, .. }
+                if *id == turn_id && status.is_terminal()
+        )
+    })
+    .await;
+
+    let turn = runtime
+        .snapshot(thread.id)
+        .await
+        .unwrap()
+        .turns
+        .into_iter()
+        .find(|t| t.id == turn_id)
+        .unwrap();
+    assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    let payload: Value = serde_json::from_str(&turn.response).unwrap();
+    assert_eq!(payload["rpcType"].as_str(), Some("prompt"));
+    let msg = payload["message"].as_str().unwrap_or("");
+    assert!(
+        msg.starts_with("/compact inspect-images"),
+        "expected /compact prompt prefix, got: {msg}"
+    );
+    assert!(
+        msg.contains("pixel.png"),
+        "expected attached file reference in message, got: {msg}"
+    );
+    assert_eq!(
+        payload["images"].as_array().map(Vec::len),
+        Some(1),
+        "expected inline image attachment to stay attached on /compact prompt"
+    );
+
+    runtime.shutdown().await;
+}
+
+/// Verifies Pi emits `ModelCatalogRefreshFailed` when live `get_available_models` fails and
+/// refuses ambiguous multi-slash model slugs instead of mis-splitting provider vs model ID.
+#[tokio::test]
+async fn pi_model_catalog_refresh_failure_emits_notice_and_rejects_ambiguous_multi_slash_slug() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("runtime.sqlite3");
+    let settings = pi_settings(None, vec![], vec![("PAMU_PI_FAIL_MODEL_CATALOG", "1")]);
+    let resolver = Arc::new(pamu_runtime_testing::MapInstanceResolver::single(
+        pamu_provider_api::ResolvedProviderInstance {
+            instance_id: "pi-test".into(),
+            display_name: "Pi Test".into(),
+            accent_color: None,
+            enabled: true,
+            sanitized_settings: settings.sanitized(),
+            runtime_settings: settings,
+        },
+    ));
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+    let runtime =
+        pamu_agent_runtime::AgentRuntime::open_with_resolver(&db, [adapter], resolver).unwrap();
+
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("pi"),
+            instance_id: Some("pi-test".into()),
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: Some("openrouter/anthropic/claude-3.7-sonnet".into()),
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+
+    let mut sub = runtime.subscribe(thread.id).await.unwrap();
+    let turn_id = Uuid::new_v4();
+    let turn = send_complete(
+        &runtime,
+        thread.id,
+        turn_id,
+        "hello",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(turn.status, TurnStatus::Failed);
+    let err = turn.error.as_deref().unwrap_or("");
+    assert!(
+        err.contains("多斜杠模型"),
+        "expected explicit unrefreshed multi-slash refusal, got: {err}"
+    );
+
+    let mut saw_notice_event = false;
+    while let Ok(ev) = sub.events.try_recv() {
+        if let pamu_agent_runtime::model::ThreadChange::ProviderNotice {
+            notice: pamu_provider_api::ProviderNotice::ModelCatalogRefreshFailed { detail },
+            ..
+        } = ev.change
+            && detail.contains("catalog RPC unavailable")
+        {
+            saw_notice_event = true;
+        }
+    }
+    assert!(
+        saw_notice_event,
+        "expected ThreadChange::ProviderNotice(ModelCatalogRefreshFailed)"
+    );
+    let snap = runtime.snapshot(thread.id).await.unwrap();
+    assert!(
+        snap.notices.iter().any(|n| matches!(
+            n,
+            pamu_provider_api::ProviderNotice::ModelCatalogRefreshFailed { detail }
+                if detail.contains("catalog RPC unavailable")
+        )),
+        "expected snapshot.notices to keep ModelCatalogRefreshFailed, got {:?}",
+        snap.notices
+    );
+
+    runtime.shutdown().await;
+}
+
+/// Verifies a prior successful catalog refresh never masks a later refresh failure on an
+/// unlisted multi-slash slug, while still allowing safe single-slash custom fallbacks.
+#[tokio::test]
+async fn pi_turn2_catalog_failure_refuses_unlisted_multi_slash_even_after_prior_success_and_allows_single_slash()
+ {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("runtime.sqlite3");
+    let settings = pi_settings(
+        None,
+        vec![],
+        vec![("PAMU_PI_FAIL_MODEL_CATALOG_AFTER", "1")],
+    );
+    let resolver = Arc::new(pamu_runtime_testing::MapInstanceResolver::single(
+        pamu_provider_api::ResolvedProviderInstance {
+            instance_id: "pi-test".into(),
+            display_name: "Pi Test".into(),
+            accent_color: None,
+            enabled: true,
+            sanitized_settings: settings.sanitized(),
+            runtime_settings: settings,
+        },
+    ));
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PiAdapter);
+    let runtime =
+        pamu_agent_runtime::AgentRuntime::open_with_resolver(&db, [adapter], resolver).unwrap();
+
+    // Turn 1: live catalog refresh succeeds for a known multi-slash model.
+    let thread = runtime
+        .create_thread(CreateThread {
+            workspace: dir.path().to_path_buf(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: ProviderSettings::new("pi"),
+            instance_id: Some("pi-test".into()),
+            permission_mode: Some(PermissionMode::ReadOnly),
+            model_id: Some("openrouter/anthropic/claude-3.7-sonnet".into()),
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap();
+    let t1 = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "inspect-model",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(t1.status, TurnStatus::Completed, "{:?}", t1.error);
+
+    // Turn 2: switching to an unlisted multi-slash slug triggers a fresh lookup that fails -> must refuse.
+    runtime
+        .set_thread_execution_settings(
+            thread.id,
+            None,
+            Some(Some("unlisted/proxy/model-x".into())),
+            None,
+        )
+        .await
+        .unwrap();
+    let t2 = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "hello",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(t2.status, TurnStatus::Failed);
+    assert!(
+        t2.error.as_deref().unwrap_or("").contains("多斜杠模型"),
+        "expected unrefreshed multi-slash refusal on Turn 2, got: {:?}",
+        t2.error
+    );
+
+    // Turn 3: switching to a single-slash custom slug still fails catalog refresh (notice) but falls back safely.
+    runtime
+        .set_thread_execution_settings(
+            thread.id,
+            None,
+            Some(Some("custom/local-coder".into())),
+            None,
+        )
+        .await
+        .unwrap();
+    let t3 = send_complete(
+        &runtime,
+        thread.id,
+        Uuid::new_v4(),
+        "inspect-model",
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(t3.status, TurnStatus::Completed, "{:?}", t3.error);
+    let m3: Value = serde_json::from_str(&t3.response).unwrap();
+    assert_eq!(m3["provider"].as_str(), Some("custom"));
+    assert_eq!(m3["modelId"].as_str(), Some("local-coder"));
+
+    let snap = runtime.snapshot(thread.id).await.unwrap();
+    assert!(
+        snap.notices.iter().any(|n| matches!(
+            n,
+            pamu_provider_api::ProviderNotice::ModelCatalogRefreshFailed { .. }
+        )),
+        "expected ModelCatalogRefreshFailed notice on snapshot"
+    );
+
+    runtime.shutdown().await;
+}

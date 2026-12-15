@@ -341,6 +341,7 @@ describe("managedWorktreesDialogStore lifecycle, removal guards, and prune", () 
       },
       turns: [],
       capabilities: null,
+      notices: [],
       olderCursor: null,
       hasMoreHistory: false,
       totalTurnCount: 0,

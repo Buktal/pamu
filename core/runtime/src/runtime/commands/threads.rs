@@ -219,7 +219,7 @@ impl AgentRuntime {
 
     /// Returns a sequenced snapshot merging SQLite history with any live in-memory active turn state.
     pub async fn snapshot(&self, thread_id: Uuid) -> Result<ThreadSnapshot, RuntimeError> {
-        let (requests, live_turn, mem_seq, live_plan, capabilities) = {
+        let (requests, live_turn, mem_seq, live_plan, capabilities, notices) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_visible(thread_id)?;
             state.flush_pending_deltas(thread_id)?;
@@ -241,7 +241,19 @@ impl AgentRuntime {
                 .connections
                 .get(&thread_id)
                 .and_then(|connection| connection.negotiated_capabilities);
-            (requests, live_turn, mem_seq, live_plan, capabilities)
+            let notices = state
+                .connections
+                .get(&thread_id)
+                .map(|connection| connection.notices.clone())
+                .unwrap_or_default();
+            (
+                requests,
+                live_turn,
+                mem_seq,
+                live_plan,
+                capabilities,
+                notices,
+            )
         };
         let policy = self.inner.history_page;
         let mut snapshot = self
@@ -272,6 +284,7 @@ impl AgentRuntime {
         if capabilities.is_some() {
             snapshot.capabilities = capabilities;
         }
+        snapshot.notices = notices;
         self.annotate_thread_instance_status(&mut snapshot.thread);
         Ok(snapshot)
     }

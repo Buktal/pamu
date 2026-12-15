@@ -242,7 +242,11 @@ export const extensionsLocale = defineLocaleBundle({
           revokeWorkspaceTrust: "撤销工作区授权",
           openMcpSettings: "管理外部 MCP",
           openRulesSettings: "查看规则与技能",
+          piUnsupportedNotice: "Pi 1.0 暂不支持外部 MCP",
         },
+        piUnsupportedTitle: "Pi 1.0 暂不支持外部 MCP",
+        piUnsupportedDescription:
+          "Pi 当前仅启用内置受控工具能力；以下外部 MCP 配置仅在使用支持外部 MCP 的 Provider 时生效。",
       },
       folderTrust: {
         title: "信任此文件夹吗？",
@@ -501,7 +505,11 @@ export const extensionsLocale = defineLocaleBundle({
           revokeWorkspaceTrust: "Revoke Workspace Trust",
           openMcpSettings: "Manage External MCP",
           openRulesSettings: "Rules & Skills",
+          piUnsupportedNotice: "Pi 1.0 does not support external MCP",
         },
+        piUnsupportedTitle: "Pi 1.0 does not support external MCP",
+        piUnsupportedDescription:
+          "Pi uses built-in controlled tools only in 1.0; these external MCP servers apply only to providers with MCP support.",
       },
       folderTrust: {
         title: "Trust this folder?",

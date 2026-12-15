@@ -9,9 +9,34 @@ use crate::{
     adapter::{ModelInfo, ProviderCapabilities, SlashCommandInfo},
     interactions::{InteractionReply, InteractionRequest},
     session_ops::{CompactionTrigger, ContextUsage, SubagentItemDelta, SubagentLifecycleUpdate},
-    turn::{PlanStep, ProviderFailure, ToolCallStatus, ToolKind, TurnInput, TurnStatus},
+    turn::{
+        PermissionMode, PlanStep, ProviderFailure, ToolCallStatus, ToolKind, TurnInput, TurnStatus,
+    },
     usage::TurnUsageReport,
 };
+
+/// Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum ProviderNotice {
+    PermissionDowngraded {
+        requested_mode: PermissionMode,
+        effective_mode: PermissionMode,
+    },
+    ExternalMcpEnvCollision {
+        server_name: String,
+        env_name: String,
+        protected_var: bool,
+    },
+    ModelCatalogRefreshFailed {
+        detail: String,
+    },
+}
 
 // Commands sent from the orchestration runtime to an open native provider session.
 #[derive(Debug, Serialize, TS)]
@@ -153,6 +178,11 @@ pub enum ProviderEvent {
     },
     CapabilitiesUpdated {
         capabilities: ProviderCapabilities,
+    },
+    Notice {
+        #[serde(default)]
+        turn_id: Option<Uuid>,
+        notice: ProviderNotice,
     },
     CompactionStarted {
         turn_id: Uuid,

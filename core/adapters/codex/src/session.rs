@@ -81,6 +81,8 @@ pub(crate) struct Session {
     workspace: PathBuf,
     pub(super) native_session: String,
     last_permission_mode: Option<PermissionMode>,
+    last_model_id: Option<String>,
+    last_reasoning_effort: Option<String>,
     pub(super) turn: Option<Turn>,
     last_native_turn: Option<String>,
     pub(super) last_total_usage: Option<events::CodexTokenBreakdown>,
@@ -101,6 +103,8 @@ impl Session {
             workspace,
             native_session,
             last_permission_mode: None,
+            last_model_id: None,
+            last_reasoning_effort: None,
             turn: None,
             last_native_turn: None,
             last_total_usage: None,
@@ -138,11 +142,26 @@ impl Session {
         if self.turn.is_some() {
             return Err("Codex 已有正在执行的轮次".into());
         }
-        // Invalidate session-level cached approvals whenever permission mode changes between turns.
-        if self
+        let requested_model = input
+            .model_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .map(str::to_string);
+        let requested_effort = input
+            .reasoning_effort
+            .as_deref()
+            .map(str::trim)
+            .filter(|e| !e.is_empty())
+            .map(str::to_string);
+        // Invalidate session approvals and sticky model/effort overrides whenever permissions change
+        // or when explicit model/reasoning overrides reset back to default (`None`).
+        let should_resume = self
             .last_permission_mode
             .is_some_and(|prev| prev != input.permission_mode)
-        {
+            || (self.last_model_id.is_some() && requested_model.is_none())
+            || (self.last_reasoning_effort.is_some() && requested_effort.is_none());
+        if should_resume {
             self.peer
                 .call(
                     "thread/resume",
@@ -154,6 +173,8 @@ impl Session {
                 .await?;
         }
         self.last_permission_mode = Some(input.permission_mode);
+        self.last_model_id = requested_model.clone();
+        self.last_reasoning_effort = requested_effort.clone();
         self.emit(ProviderEvent::SessionBound {
             turn_id,
             native_session: self.native_session.clone(),
@@ -167,23 +188,13 @@ impl Session {
             "approvalPolicy": approval_policy,
             "sandboxPolicy": sandbox_policy,
         });
-        if let Some(model_id) = input.model_id.as_deref().filter(|v| !v.trim().is_empty()) {
+        if let Some(model_id) = requested_model.as_deref() {
             params["model"] = json!(model_id);
         }
-        if let Some(effort) = input
-            .reasoning_effort
-            .as_deref()
-            .filter(|v| !v.trim().is_empty())
-        {
+        if let Some(effort) = requested_effort.as_deref() {
             params["effort"] = json!(effort);
         }
         let start_request = self.peer.send("turn/start", params).await?;
-        let requested_model = input
-            .model_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .map(str::to_string);
         self.turn = Some(Turn::new(
             TurnDriver::new(turn_id),
             start_request,

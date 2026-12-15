@@ -2,8 +2,14 @@
  * Wire-protocol command handlers and standalone CLI mode runners for the Claude Code SDK bridge.
  * Keeps `index.ts` restricted to process entry-point assembly and lifecycle shutdown.
  */
-import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { ProviderCommand as Command } from "@pamu/contracts";
+import type {
+  SDKUserMessage,
+  PermissionMode as SdkPermissionMode,
+} from "@anthropic-ai/claude-agent-sdk";
+import type {
+  ProviderCommand as Command,
+  PermissionMode,
+} from "@pamu/contracts";
 import { buildClaudeUserContent } from "./attachments";
 import { probeStandaloneClaudeCatalog } from "./catalog";
 import { buildProviderFailure } from "./classify";
@@ -13,7 +19,7 @@ import {
   type ClaudeForkInput,
   runClaudeForkSession,
 } from "./fork";
-import { resolveClaudeQueryPolicy } from "./policy";
+import { type ClaudeQueryPolicy, resolveClaudeQueryPolicy } from "./policy";
 import {
   closeIdleQuery,
   openQuery,
@@ -36,6 +42,40 @@ import {
 } from "./state";
 import { createTurn, finish } from "./turns";
 
+// Maps an effective Claude SDK permission mode back to Pamu's canonical PermissionMode.
+function sdkPermissionModeToPamuMode(
+  sdkMode: SdkPermissionMode,
+): PermissionMode {
+  switch (sdkMode) {
+    case "bypassPermissions":
+      return "full_access";
+    case "acceptEdits":
+      return "auto_edit";
+    case "plan":
+      return "read_only";
+    default:
+      return "ask";
+  }
+}
+
+// Emits a structured notice whenever local/enterprise policy downgrades bypass mode.
+function emitPermissionDowngradeNotice(
+  turnId: string,
+  requestedMode: PermissionMode,
+  policy: ClaudeQueryPolicy,
+) {
+  if (!policy.downgradedFromBypass) return;
+  emit({
+    type: "notice",
+    turnId,
+    notice: {
+      kind: "permission_downgraded",
+      requestedMode,
+      effectiveMode: sdkPermissionModeToPamuMode(policy.sdkPermissionMode),
+    },
+  });
+}
+
 // Dispatches one native `/compact` command onto the active Claude SDK query.
 async function handleCompactCommand(
   command: Extract<Command, { type: "compact" }>,
@@ -57,23 +97,32 @@ async function handleCompactCommand(
   }
   try {
     const compactPrompt = buildClaudeCompactPrompt(command.customInstructions);
-    const run =
-      runtime.current ??
-      openQuery(
-        await resolveClaudeQueryPolicy(
-          {
-            prompt: compactPrompt,
-            permissionMode: runtime.activePermissionMode,
-            modelId: null,
-            reasoningEffort: null,
-            attachments: [],
-            references: [],
-          },
-          process.cwd(),
-        ),
+    const requestedMode = runtime.activePermissionMode;
+    let resolvedPolicy: ClaudeQueryPolicy | undefined;
+    let run = runtime.current;
+    if (!run) {
+      resolvedPolicy = await resolveClaudeQueryPolicy(
+        {
+          prompt: compactPrompt,
+          permissionMode: requestedMode,
+          modelId: runtime.activeModelId,
+          reasoningEffort: runtime.activeReasoningEffort,
+          attachments: [],
+          references: [],
+        },
+        process.cwd(),
       );
+      run = openQuery(resolvedPolicy);
+    }
     runtime.active = createTurn(command.turnId, true);
     runtime.compaction.beginTurn(command.turnId, true);
+    if (resolvedPolicy) {
+      emitPermissionDowngradeNotice(
+        command.turnId,
+        requestedMode,
+        resolvedPolicy,
+      );
+    }
     run.prompts.write({
       type: "user",
       message: { role: "user", content: compactPrompt },
@@ -132,6 +181,13 @@ async function handleStartCommand(
     runtime.active = createTurn(command.turnId);
     runtime.compaction.beginTurn(command.turnId, false);
     runtime.activePermissionMode = policy.mode;
+    runtime.activeModelId = command.input.modelId ?? null;
+    runtime.activeReasoningEffort = command.input.reasoningEffort ?? null;
+    emitPermissionDowngradeNotice(
+      command.turnId,
+      command.input.permissionMode,
+      policy,
+    );
     const userContent = await buildClaudeUserContent(
       command.input,
       runtime.pdfBudget,
@@ -159,12 +215,27 @@ async function handleStartCommand(
 
 export type BridgeControlCommand =
   | Command
-  | { type: "initMcpServers"; mcpServers: unknown };
+  | {
+      type: "initSession";
+      permissionMode?: PermissionMode;
+      modelId?: string | null;
+      reasoningEffort?: string | null;
+      mcpServers?: unknown;
+    };
 
 // Dispatches one wire-protocol command to the shared Claude bridge runtime.
 export async function handleBridgeCommand(command: BridgeControlCommand) {
   switch (command.type) {
-    case "initMcpServers":
+    case "initSession":
+      if (command.permissionMode !== undefined) {
+        runtime.activePermissionMode = command.permissionMode;
+      }
+      if (command.modelId !== undefined) {
+        runtime.activeModelId = command.modelId ?? null;
+      }
+      if (command.reasoningEffort !== undefined) {
+        runtime.activeReasoningEffort = command.reasoningEffort ?? null;
+      }
       runtime.mcpServers = parseBridgeMcpServersObject(command.mcpServers);
       break;
     case "start":

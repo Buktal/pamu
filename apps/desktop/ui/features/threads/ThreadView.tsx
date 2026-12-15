@@ -9,7 +9,7 @@ import type {
   ThreadSnapshot,
   Workspace,
 } from "@pamu/contracts";
-import { AlertCircle, AlertTriangle, Download, RefreshCw } from "lucide-react";
+import { AlertCircle, AlertTriangle, RefreshCw } from "lucide-react";
 import {
   type ReactNode,
   useCallback,
@@ -60,11 +60,15 @@ import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
 import { InteractionDock } from "./interactions/InteractionDock";
+import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
 import { useThreadDailyDriver } from "./submission/followupQueue";
 import { findPendingThreadRecovery } from "./submission/recoveryModel";
 import { isThreadComposerAttachmentsDisabled } from "./submission/threadActivityModel";
 import { ThreadComposerArea } from "./ThreadComposerArea";
-import { ThreadRecoveryBanner } from "./ThreadRecoveryBanner";
+import {
+  ImportedThreadOriginBanner,
+  ThreadRecoveryBanner,
+} from "./ThreadRecoveryBanner";
 import { ConversationTimeline } from "./timeline/ConversationTimeline";
 import { ThreadSearchBar } from "./timeline/ThreadSearchBar";
 import { buildTimelineRows } from "./timeline/timelineModel";
@@ -83,6 +87,7 @@ export interface ComposerExtensionsRenderParams {
   workspaceId: string | null;
   worktreePath: string | null;
   providerInstanceId: string;
+  providerDriver: string;
   disabled: boolean;
 }
 
@@ -502,24 +507,10 @@ export function ThreadView({
       )}
 
       {projectedThread.importedFromNative && (
-        <div
-          data-testid="imported-thread-origin-banner"
-          className="shrink-0 border-b border-border-subtle bg-surface px-6 py-2 text-xs text-muted-foreground"
-        >
-          <div className="mx-auto flex max-w-3xl items-center gap-2">
-            <Download className="size-3.5 shrink-0 text-subtle-foreground" />
-            <span>
-              {t("sessionImport.threadOriginBanner", {
-                provider: projectedThread.importSourceProvider
-                  ? providerDisplayLabel(projectedThread.importSourceProvider)
-                  : providerLabel,
-              })}
-              {projectedThread.importHistoryTruncated
-                ? ` ${t("sessionImport.threadOriginTruncatedHint")}`
-                : ""}
-            </span>
-          </div>
-        </div>
+        <ImportedThreadOriginBanner
+          thread={projectedThread}
+          providerLabel={providerLabel}
+        />
       )}
 
       {isInstanceDeleted && (
@@ -611,6 +602,8 @@ export function ThreadView({
           />
         </div>
       )}
+
+      <ProviderNoticeBanner threadId={thread.id} notices={snapshot?.notices} />
 
       {streamConnecting ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2.5 px-6 py-8 text-muted-foreground">
@@ -790,6 +783,7 @@ export function ThreadView({
             ? providerSwitch.effectiveInstanceId
             : (projectedThread.provider.instanceId ??
               projectedThread.provider.provider),
+          providerDriver: providerSwitch.effectiveProviderSettings.provider,
           disabled: activity.composerPlusDisabled,
         })}
       />

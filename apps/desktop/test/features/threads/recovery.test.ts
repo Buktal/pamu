@@ -78,6 +78,7 @@ function makeSnapshot(overrides: Partial<ThreadSnapshot> = {}): ThreadSnapshot {
     requests: [],
     plan: null,
     capabilities: null,
+    notices: [],
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: 1,

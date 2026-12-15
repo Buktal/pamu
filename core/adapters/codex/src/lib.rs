@@ -31,7 +31,7 @@ use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderCatalog,
     ProviderCommand, ProviderDescription, ProviderDriverKind, ProviderEvent, ProviderFuture,
-    ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
+    ProviderNotice, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
 };
 
 use self::session::Session;
@@ -115,7 +115,7 @@ impl ProviderAdapter for CodexAdapter {
             home::apply_codex_env(&mut command, &context.settings, &resolved_home);
             let process = JsonProcess::spawn(command)?;
             let (session, input, output) = support_session::session_channels();
-            tokio::spawn(run(process, context, input, output));
+            tokio::spawn(run(process, context, trust_launch.warnings, input, output));
             Ok(session)
         })
     }
@@ -260,6 +260,7 @@ pub(crate) fn unpack(frame: Value) -> Result<Value, String> {
 async fn run(
     process: JsonProcess,
     context: SessionContext,
+    startup_notices: Vec<ProviderNotice>,
     input: mpsc::Receiver<ProviderCommand>,
     events: mpsc::Sender<ProviderEvent>,
 ) {
@@ -269,6 +270,19 @@ async fn run(
     let reason = match result {
         Ok(native_session) => {
             let mut session = Session::new(peer, workspace, native_session, events.clone());
+            for notice in startup_notices {
+                if events
+                    .send(ProviderEvent::Notice {
+                        turn_id: None,
+                        notice,
+                    })
+                    .await
+                    .is_err()
+                {
+                    session.peer.close().await;
+                    return;
+                }
+            }
             let result = session.run(input).await;
             session.peer.close().await;
             result.err().unwrap_or_else(|| "Codex 会话已关闭".into())

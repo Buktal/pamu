@@ -2,20 +2,26 @@
  * End-to-end static render tests for turn UI components:
  * ANSI output box, compact tool call rows, two-level work folding, execution plan capsule, and turn failure cards.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import type {
   ExecutionPlan,
   FailureDetail,
+  ProviderNotice,
   Turn,
   TurnItem,
 } from "@pamu/contracts";
 import { cancelSubagent } from "@/agent/client";
 import { CommandFailure } from "@/agent/errors";
+import { providerNoticeKey } from "@/agent/projection";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { SubagentOriginBadge } from "@/features/threads/interactions/SubagentOriginBadge";
+import {
+  filterVisibleProviderNotices,
+  ProviderNoticeBanner,
+} from "@/features/threads/ProviderNoticeBanner";
 import { threadViewMemory } from "@/features/threads/threadViewMemory";
 import {
   ThreadHistoryBottomBar,
@@ -30,7 +36,13 @@ import { TurnFailureCard } from "@/features/threads/turn/TurnFailureCard";
 import { AssistantMessageRow } from "@/features/threads/turn/TurnMessageRows";
 import { executeSubagentCancellation } from "@/features/threads/useThreadActions";
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/lib/providerDrivers";
+import { MAX_DISMISSED_PROVIDER_NOTICE_KEYS, useLifecycleStore } from "@/state";
+import { resetAppStateForTests } from "../../../support/resetAppState";
 import { installTestTransports } from "../../../support/transportHarness";
+
+afterEach(() => {
+  resetAppStateForTests();
+});
 
 // Wraps rendered test trees in TooltipProvider so Base UI Tooltip primitives render identically to App.tsx.
 function renderWithTooltip(node: ReactElement): string {
@@ -750,5 +762,127 @@ describe("History Paging & Mod+F Scope UI", () => {
     } finally {
       restore();
     }
+  });
+});
+
+describe("ProviderNoticeBanner", () => {
+  test("renders empty output when notices are missing or empty", () => {
+    expect(
+      renderToStaticMarkup(
+        createElement(ProviderNoticeBanner, {
+          threadId: "t-1",
+          notices: undefined,
+        }),
+      ),
+    ).toBe("");
+    expect(
+      renderToStaticMarkup(
+        createElement(ProviderNoticeBanner, { threadId: "t-1", notices: [] }),
+      ),
+    ).toBe("");
+  });
+
+  test("renders all structured ProviderNotice variants with localized copy", () => {
+    const notices: ProviderNotice[] = [
+      {
+        kind: "permission_downgraded",
+        requestedMode: "full_access",
+        effectiveMode: "auto_edit",
+      },
+      {
+        kind: "external_mcp_env_collision",
+        serverName: "github-ext",
+        envName: "PATH",
+        protectedVar: true,
+      },
+      {
+        kind: "external_mcp_env_collision",
+        serverName: "slack-ext",
+        envName: "SHARED_TOKEN",
+        protectedVar: false,
+      },
+      {
+        kind: "model_catalog_refresh_failed",
+        detail: "get_available_models timed out",
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      createElement(ProviderNoticeBanner, { threadId: "t-1", notices }),
+    );
+    expect(html).toContain('data-testid="provider-notice-banner"');
+    expect(html).toContain(
+      'data-testid="provider-notice-permission_downgraded"',
+    );
+    expect(html).toContain(
+      'data-testid="provider-notice-external_mcp_env_collision"',
+    );
+    expect(html).toContain(
+      'data-testid="provider-notice-model_catalog_refresh_failed"',
+    );
+    expect(html).toContain("github-ext");
+    expect(html).toContain("PATH");
+    expect(html).toContain("slack-ext");
+    expect(html).toContain("SHARED_TOKEN");
+    expect(html).toContain("get_available_models timed out");
+  });
+
+  test("persists per-thread notice dismissals across remounts and bounds stored keys at MAX_DISMISSED_PROVIDER_NOTICE_KEYS", () => {
+    const notice: ProviderNotice = {
+      kind: "permission_downgraded",
+      requestedMode: "full_access",
+      effectiveMode: "auto_edit",
+    };
+    const key = providerNoticeKey(notice);
+
+    // Dismissing on thread t-1 persists in store across thread switches while t-2 stays visible.
+    useLifecycleStore.getState().dismissProviderNotice("t-1", key);
+    const dismissedKeys =
+      useLifecycleStore.getState().dismissedProviderNoticeKeys;
+    expect(
+      filterVisibleProviderNotices("t-1", [notice], dismissedKeys),
+    ).toEqual([]);
+    expect(
+      filterVisibleProviderNotices("t-2", [notice], dismissedKeys),
+    ).toEqual([notice]);
+    expect(
+      renderToStaticMarkup(
+        createElement(ProviderNoticeBanner, {
+          threadId: "t-2",
+          notices: [notice],
+        }),
+      ),
+    ).toContain('data-testid="provider-notice-permission_downgraded"');
+
+    // Fill store up to exact bound + overflow to verify oldest dismissal eviction.
+    resetAppStateForTests();
+    for (let i = 0; i < MAX_DISMISSED_PROVIDER_NOTICE_KEYS; i += 1) {
+      useLifecycleStore
+        .getState()
+        .dismissProviderNotice(`thread-${i}`, `notice-${i}`);
+    }
+    expect(
+      useLifecycleStore.getState().dismissedProviderNoticeOrder,
+    ).toHaveLength(MAX_DISMISSED_PROVIDER_NOTICE_KEYS);
+    expect(useLifecycleStore.getState().dismissedProviderNoticeOrder[0]).toBe(
+      "thread-0\0notice-0",
+    );
+
+    useLifecycleStore
+      .getState()
+      .dismissProviderNotice("thread-overflow", "notice-overflow");
+    expect(
+      useLifecycleStore.getState().dismissedProviderNoticeOrder,
+    ).toHaveLength(MAX_DISMISSED_PROVIDER_NOTICE_KEYS);
+    expect(
+      useLifecycleStore.getState().dismissedProviderNoticeKeys[
+        "thread-0\0notice-0"
+      ],
+    ).toBeUndefined();
+    expect(
+      useLifecycleStore.getState().dismissedProviderNoticeKeys[
+        "thread-overflow\0notice-overflow"
+      ],
+    ).toBe(true);
   });
 });

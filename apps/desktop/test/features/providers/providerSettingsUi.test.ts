@@ -25,6 +25,7 @@ import {
 } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
 import {
   logoutAntigravity,
   refreshAntigravityModels,
@@ -37,6 +38,7 @@ import {
   subscribeProviderAuthChanged,
 } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
 import {
   compileCreateInstanceInput,
@@ -49,6 +51,7 @@ import {
 import { AddProviderInstanceDialogBody } from "@/features/providers/dialogs/AddProviderInstanceDialog";
 import { DeleteProviderInstanceDialogBody } from "@/features/providers/dialogs/DeleteProviderInstanceDialog";
 import { buildMarketplaceInstanceInput } from "@/features/providers/marketplace";
+import { ProviderDetailSection } from "@/features/providers/ProviderDetailSection";
 import { ProviderSetupPanelView } from "@/features/providers/ProviderSetupPanel";
 import {
   ALL_DRIVER_IDS,
@@ -66,6 +69,7 @@ import {
 } from "@/features/providers/status/providerCapabilitiesModel";
 import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
 import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
+import i18n from "@/i18n";
 import { DEFAULT_DRIVER_ACCENT_COLOR } from "@/lib/providerDrivers";
 import { getToastSnapshot, useSettingsStore } from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
@@ -891,6 +895,45 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     );
     expect(acpNegotiatedHtml).toContain(
       'data-testid="capability-row-slashCommands" data-capability-state="unsupported"',
+    );
+  });
+
+  test("renders Pi 1.0 external MCP unsupported notice strictly on Pi provider detail panels", () => {
+    const builtins = createDefaultBuiltinInstances();
+    if (!builtins.pi || !builtins.claude) {
+      throw new Error("expected builtin pi and claude instances");
+    }
+    const renderDetail = (entry: ProviderInstanceState) =>
+      renderToStaticMarkup(
+        createElement(
+          I18nextProvider,
+          { i18n },
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(ProviderDetailSection, {
+              active: entry,
+              hostActionsAvailable: false,
+              onRecheck: async () => {},
+              onUpdate: async () => null,
+              onToggleEnabled: async () => undefined,
+              onSetDefault: async () => {},
+              onRequestDelete: () => {},
+              onBrowseExecutable: async () => null,
+              onBrowseDirectory: async () => null,
+              onOpenDocs: async () => {},
+            }),
+          ),
+        ),
+      );
+
+    const piDetailHtml = renderDetail(makeInstanceState(builtins.pi));
+    expect(piDetailHtml).toContain('data-testid="pi-mcp-unsupported-notice"');
+    expect(piDetailHtml).toContain("Pi 1.0");
+
+    const claudeDetailHtml = renderDetail(makeInstanceState(builtins.claude));
+    expect(claudeDetailHtml).not.toContain(
+      'data-testid="pi-mcp-unsupported-notice"',
     );
   });
 

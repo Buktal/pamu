@@ -18,6 +18,7 @@ import {
   useDialogStore,
   useDraftStore,
   useLayoutStore,
+  useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
   useThreadNavigationStore,
@@ -52,4 +53,10 @@ export function resetAppStateForTests(): void {
   useFolderTrustStore.getState().reset();
   useExtensionUnreadStore.getState().reset();
   useFollowupQueueStore.getState().reset();
+  useLifecycleStore.setState({
+    dismissedRecoveryOrder: [],
+    dismissedRecoveryTurnIds: {},
+    dismissedProviderNoticeOrder: [],
+    dismissedProviderNoticeKeys: {},
+  });
 }

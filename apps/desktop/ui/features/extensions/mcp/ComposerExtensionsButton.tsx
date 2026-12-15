@@ -12,6 +12,7 @@ import { cn } from "cn";
 import {
   Blocks,
   FileText,
+  Info,
   Settings2,
   ShieldAlert,
   ShieldOff,
@@ -27,6 +28,7 @@ import {
 } from "@/agent/extensions";
 import { Button } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
+import { StatusAlert } from "@/components/StatusAlert";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useNavigationStore } from "@/state";
@@ -40,6 +42,7 @@ import {
 export interface ComposerExtensionsPopoverBodyProps {
   snapshot: WorkspaceExtensionsSnapshot;
   workspaceId: string | null;
+  providerDriver?: string | null;
   dismissedDigest: string | null;
   busy?: boolean;
   onDismissUntrusted: () => void;
@@ -53,6 +56,7 @@ export interface ComposerExtensionsButtonProps {
   workspaceId: string | null;
   worktreePath?: string | null;
   providerInstanceId?: string | null;
+  providerDriver?: string | null;
   disabled?: boolean;
 }
 
@@ -60,6 +64,7 @@ export interface ComposerExtensionsButtonProps {
 export function ComposerExtensionsPopoverBody({
   snapshot,
   workspaceId,
+  providerDriver = null,
   dismissedDigest,
   busy = false,
   onDismissUntrusted,
@@ -154,6 +159,15 @@ export function ComposerExtensionsPopoverBody({
         <span className="font-medium text-muted-foreground">
           {t("extensions.mcp.composer.mcpSectionTitle")}
         </span>
+        {providerDriver === "pi" && (
+          <StatusAlert
+            tone="neutral"
+            density="compact"
+            icon={<Info />}
+            title={t("extensions.mcp.composer.piUnsupportedNotice")}
+            data-testid="pi-mcp-unsupported-notice"
+          />
+        )}
         {snapshot.mcpServers.length === 0 ? (
           <p className="py-1 text-subtle-foreground">
             {t("extensions.mcp.composer.mcpEmpty")}
@@ -270,6 +284,7 @@ export function ComposerExtensionsButton({
   workspaceId,
   worktreePath = null,
   providerInstanceId = null,
+  providerDriver = null,
   disabled = false,
 }: ComposerExtensionsButtonProps) {
   const { t } = useTranslation();
@@ -413,6 +428,7 @@ export function ComposerExtensionsButton({
         <ComposerExtensionsPopoverBody
           snapshot={snapshot}
           workspaceId={workspaceId}
+          providerDriver={providerDriver}
           dismissedDigest={dismissedDigest}
           busy={busy}
           onDismissUntrusted={() =>

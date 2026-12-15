@@ -100,6 +100,7 @@ function makeSnapshot(
     requests,
     plan: null,
     capabilities: null,
+    notices: [],
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: 1,

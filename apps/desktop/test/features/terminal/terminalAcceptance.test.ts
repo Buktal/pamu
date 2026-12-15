@@ -392,6 +392,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
       requests: [],
       plan: null,
       capabilities: null,
+      notices: [],
       olderCursor: null,
       hasMoreHistory: false,
       totalTurnCount: 0,

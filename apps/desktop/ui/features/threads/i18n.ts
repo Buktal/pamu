@@ -100,6 +100,19 @@ export const threadsLocale = defineLocaleBundle({
       streamErrorTitle: "会话订阅已中断",
       streamErrorFallback: "无法连接到会话流，请点击重新连接。",
       streamRetryAction: "重新连接",
+      providerNoticeDismissAction: "关闭提示",
+      providerNoticePermissionDowngradedTitle: "已按策略降级权限模式",
+      providerNoticePermissionDowngradedDescription:
+        "当前策略禁止绕过权限检查，已将{{requested}}调整为{{effective}}。",
+      providerNoticeExternalMcpProtectedEnvTitle: "已跳过受保护的 MCP 环境变量",
+      providerNoticeExternalMcpProtectedEnvDescription:
+        "外部 MCP 服务「{{serverName}}」声明的 {{envName}} 为受保护运行时变量，已被安全忽略。",
+      providerNoticeExternalMcpEnvCollisionTitle: "外部 MCP 环境变量冲突",
+      providerNoticeExternalMcpEnvCollisionDescription:
+        "外部 MCP 服务「{{serverName}}」声明的 {{envName}} 与另一服务值冲突，已保留先注册的值。",
+      providerNoticeModelCatalogRefreshFailedTitle: "模型目录刷新失败",
+      providerNoticeModelCatalogRefreshFailedDescription:
+        "未能从运行时获取最新模型列表，部分自定义模型可能需要完整 provider/model 名称（{{detail}}）。",
       statusQueued: "排队中",
       statusStarting: "启动中",
       statusRunning: "输出中",
@@ -364,6 +377,23 @@ export const threadsLocale = defineLocaleBundle({
       streamErrorFallback:
         "Could not subscribe to this thread stream. Click Reconnect to try again.",
       streamRetryAction: "Reconnect",
+      providerNoticeDismissAction: "Dismiss notice",
+      providerNoticePermissionDowngradedTitle:
+        "Permission mode downgraded by policy",
+      providerNoticePermissionDowngradedDescription:
+        "Policy disallowed bypass mode, so {{requested}} was adjusted to {{effective}}.",
+      providerNoticeExternalMcpProtectedEnvTitle:
+        "Protected MCP environment variable skipped",
+      providerNoticeExternalMcpProtectedEnvDescription:
+        'External MCP server "{{serverName}}" declared protected runtime variable {{envName}}, which was ignored.',
+      providerNoticeExternalMcpEnvCollisionTitle:
+        "External MCP environment variable conflict",
+      providerNoticeExternalMcpEnvCollisionDescription:
+        'External MCP server "{{serverName}}" conflicts on {{envName}} with an earlier server; the first value was kept.',
+      providerNoticeModelCatalogRefreshFailedTitle:
+        "Model catalog refresh failed",
+      providerNoticeModelCatalogRefreshFailedDescription:
+        "Failed to refresh the live model catalog from runtime; custom models may need explicit provider/model names ({{detail}}).",
       statusQueued: "Queued",
       statusStarting: "Starting",
       statusRunning: "Streaming",

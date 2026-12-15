@@ -275,6 +275,9 @@ export const providersLocale = defineLocaleBundle({
       capSupported: "支持",
       capUnsupported: "不支持",
       capNegotiatedPending: "握手后协商",
+      piMcpUnsupportedTitle: "Pi 1.0 暂不支持外部 MCP",
+      piMcpUnsupportedDescription:
+        "Pi 当前版本仅开放内置受控工具能力，外部 MCP 服务暂不注入 Pi 会话。",
       guideTitle: "安装与登录指引",
       guideSubtitle:
         "在系统终端完成安装或登录后，回到此处点击「重新检测」即可。",
@@ -576,6 +579,9 @@ export const providersLocale = defineLocaleBundle({
       capSupported: "Supported",
       capUnsupported: "Unsupported",
       capNegotiatedPending: "Negotiated on init",
+      piMcpUnsupportedTitle: "Pi 1.0 does not support external MCP",
+      piMcpUnsupportedDescription:
+        "This version of Pi supports built-in controlled tools only; external MCP servers are not injected into Pi sessions yet.",
       guideTitle: "Install & Sign-in Guide",
       guideSubtitle:
         "Run these commands in your terminal, then click Re-check above.",

@@ -127,6 +127,7 @@ function makeSnapshot(turns: Turn[]): ThreadSnapshot {
     requests: [],
     plan: null,
     capabilities: null,
+    notices: [],
     olderCursor: null,
     hasMoreHistory: false,
     totalTurnCount: turns.length,

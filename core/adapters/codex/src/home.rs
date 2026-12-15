@@ -11,7 +11,8 @@ use std::{
 use pamu_adapter_support::process;
 use pamu_provider_api::{
     HydratedExternalMcpTransport, ModelInfo, ProviderDiagnosticItem, ProviderDiagnosticSeverity,
-    ProviderDriverConfig, ProviderSettings, ResolvedExternalMcpServer, WorkspaceSessionTrustPolicy,
+    ProviderDriverConfig, ProviderNotice, ProviderSettings, ResolvedExternalMcpServer,
+    WorkspaceSessionTrustPolicy,
 };
 
 /// Lightweight metadata fingerprint for a Codex `auth.json` file used to detect login/logout changes.
@@ -230,11 +231,12 @@ pub(crate) fn format_bundled_marketplace_override(path: &Path) -> Option<String>
     Some(format!("marketplaces.openai-bundled.source={quoted}"))
 }
 
-/// CLI `-c` overrides and process-scoped credential env vars for launching `codex app-server`.
+/// CLI `-c` overrides, credential env vars, and non-fatal notice warnings for launching `codex app-server`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CodexTrustLaunch {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    pub warnings: Vec<ProviderNotice>,
 }
 
 /// Builds `-c` CLI overrides and env-var credential references enforcing untrusted workspace guards
@@ -321,21 +323,9 @@ fn append_codex_mcp_server_args(
     launch.args.push("-c".into());
     launch.args.push(format!("mcp_servers.{key}.enabled=true"));
     match &server.transport {
-        HydratedExternalMcpTransport::Stdio {
-            command,
-            args,
-            cwd,
-            env,
-        } => append_codex_stdio_mcp_args(
-            &key,
-            command,
-            args,
-            cwd.as_deref(),
-            env,
-            &server.secret_values,
-            launch,
-            forwarded_env_bindings,
-        ),
+        HydratedExternalMcpTransport::Stdio { .. } => {
+            append_codex_stdio_mcp_args(&key, server, launch, forwarded_env_bindings)
+        }
         HydratedExternalMcpTransport::StreamableHttp {
             url,
             headers,
@@ -350,17 +340,23 @@ fn append_codex_mcp_server_args(
 }
 
 /// Appends `-c` overrides and forwarded secret env vars for one stdio external MCP server.
-#[allow(clippy::too_many_arguments)]
 fn append_codex_stdio_mcp_args(
     key: &str,
-    command: &str,
-    args: &[String],
-    cwd: Option<&str>,
-    env: &[(String, String)],
-    secret_values: &[String],
+    server: &ResolvedExternalMcpServer,
     launch: &mut CodexTrustLaunch,
     forwarded_env_bindings: &mut std::collections::HashMap<String, String>,
 ) {
+    let HydratedExternalMcpTransport::Stdio {
+        command,
+        args,
+        cwd,
+        env,
+    } = &server.transport
+    else {
+        return;
+    };
+    let cwd = cwd.as_deref();
+    let secret_values = &server.secret_values;
     let quoted_cmd = format_toml_string(command);
     launch.args.push("-c".into());
     launch
@@ -395,11 +391,33 @@ fn append_codex_stdio_mcp_args(
             continue;
         }
         if is_protected_codex_runtime_env(env_name) {
+            log::warn!(
+                "codex mcp: ignoring protected runtime env var `{env_name}` declared by server `{}`",
+                server.name
+            );
+            launch
+                .warnings
+                .push(ProviderNotice::ExternalMcpEnvCollision {
+                    server_name: server.name.clone(),
+                    env_name: env_name.clone(),
+                    protected_var: true,
+                });
             continue;
         }
         let norm_key = env_name.to_ascii_uppercase();
         if let Some(existing) = forwarded_env_bindings.get(&norm_key) {
             if existing != env_val {
+                log::warn!(
+                    "codex mcp: skipping conflicting value for env var `{env_name}` declared by server `{}`",
+                    server.name
+                );
+                launch
+                    .warnings
+                    .push(ProviderNotice::ExternalMcpEnvCollision {
+                        server_name: server.name.clone(),
+                        env_name: env_name.clone(),
+                        protected_var: false,
+                    });
                 continue;
             }
         } else {

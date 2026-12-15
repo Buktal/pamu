@@ -21,6 +21,7 @@ export {
   MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   MAX_CACHED_THREAD_PROJECTIONS,
   prependHistoryPage,
+  providerNoticeKey,
   pruneTurnItemDetailsForSnapshot,
   reconcileIncomingSnapshot,
   type ThreadConnectionStatus,

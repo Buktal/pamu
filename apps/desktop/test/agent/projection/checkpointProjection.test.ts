@@ -137,6 +137,7 @@ function makeSnapshot(
     requests: [],
     plan: null,
     capabilities: null,
+    notices: [],
     olderCursor: options?.olderCursor ?? null,
     hasMoreHistory: options?.hasMoreHistory ?? false,
     totalTurnCount: options?.totalTurnCount ?? turns.length,

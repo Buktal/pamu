@@ -54,6 +54,7 @@ pub(crate) use self::hooks::{
 pub use self::import::ImportPolicy;
 pub use self::resolver::DefaultProviderInstanceResolver;
 pub use self::services::{RuntimeServices, RuntimeServicesOptions};
+pub use self::state::MAX_CONNECTION_NOTICES;
 use self::{
     catalog::ProviderCatalogCache,
     compaction::CompactionRegistry,

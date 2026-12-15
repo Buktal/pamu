@@ -1556,3 +1556,96 @@ mod pre_dispatch_guard {
         reopened.shutdown().await;
     }
 }
+
+mod connection_notices {
+    use std::{collections::HashMap, path::PathBuf};
+
+    use pamu_provider_api::{
+        PermissionMode, ProviderNotice, ProviderSettings, WorkspaceSessionTrustPolicy,
+    };
+    use tokio::sync::{mpsc, watch};
+    use uuid::Uuid;
+
+    use crate::runtime::state::{Connection, MAX_CONNECTION_NOTICES};
+
+    /// Verifies `MAX_CONNECTION_NOTICES` deduplicates identical notices, accepts exact 16 entries, and evicts the oldest at 17.
+    #[test]
+    fn connection_notices_deduplicate_and_bound_at_max_connection_notices() {
+        let (commands, _cmd_rx) = mpsc::channel(1);
+        let (_close_tx, closed) = watch::channel(());
+        let mut conn = Connection {
+            generation: Uuid::new_v4(),
+            commands,
+            closed,
+            turn: None,
+            requests: Vec::new(),
+            provider_settings: ProviderSettings::new("claude"),
+            workspace: PathBuf::from("/tmp/ws"),
+            negotiated_capabilities: None,
+            active_secret_values: Vec::new(),
+            supports_hot_switch_model: true,
+            supports_hot_switch_permission: true,
+            applied_permission_mode: PermissionMode::ReadOnly,
+            applied_model_id: None,
+            applied_reasoning_effort: None,
+            applied_workspace_trust: WorkspaceSessionTrustPolicy::default(),
+            needs_restart: false,
+            last_activity_at: std::time::Instant::now(),
+            subagent_states: HashMap::new(),
+            notices: Vec::new(),
+        };
+
+        for idx in 0..MAX_CONNECTION_NOTICES {
+            conn.record_notice(ProviderNotice::ModelCatalogRefreshFailed {
+                detail: format!("err-{idx}"),
+            });
+        }
+        assert_eq!(conn.notices.len(), MAX_CONNECTION_NOTICES);
+
+        // Recording a duplicate does not displace any existing entry.
+        conn.record_notice(ProviderNotice::ModelCatalogRefreshFailed {
+            detail: "err-0".into(),
+        });
+        assert_eq!(conn.notices.len(), MAX_CONNECTION_NOTICES);
+
+        // Recording a 17th unique notice evicts the oldest entry (`err-0`).
+        conn.record_notice(ProviderNotice::ModelCatalogRefreshFailed {
+            detail: "err-16".into(),
+        });
+        assert_eq!(conn.notices.len(), MAX_CONNECTION_NOTICES);
+        assert_eq!(
+            conn.notices.first(),
+            Some(&ProviderNotice::ModelCatalogRefreshFailed {
+                detail: "err-1".into(),
+            })
+        );
+        assert_eq!(
+            conn.notices.last(),
+            Some(&ProviderNotice::ModelCatalogRefreshFailed {
+                detail: "err-16".into(),
+            })
+        );
+    }
+
+    /// Verifies `sanitize_provider_notice` scrubs secret values/patterns and caps verbose details at `MAX_PROVIDER_NOTICE_DETAIL_BYTES`.
+    #[test]
+    fn sanitize_provider_notice_scrubs_secrets_and_caps_detail_bytes() {
+        use crate::runtime::state::{MAX_PROVIDER_NOTICE_DETAIL_BYTES, sanitize_provider_notice};
+
+        let known = vec!["my-super-secret-value".to_string()];
+        let oversized = format!(
+            "  Authorization: Bearer tok-secret-999 with my-super-secret-value {}  ",
+            "x".repeat(MAX_PROVIDER_NOTICE_DETAIL_BYTES + 128)
+        );
+        let sanitized = sanitize_provider_notice(
+            ProviderNotice::ModelCatalogRefreshFailed { detail: oversized },
+            &known,
+        );
+        let ProviderNotice::ModelCatalogRefreshFailed { detail } = sanitized else {
+            panic!("expected ModelCatalogRefreshFailed");
+        };
+        assert!(!detail.contains("tok-secret-999"));
+        assert!(!detail.contains("my-super-secret-value"));
+        assert!(detail.len() <= MAX_PROVIDER_NOTICE_DETAIL_BYTES);
+    }
+}

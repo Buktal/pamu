@@ -4,7 +4,7 @@
 
 use std::sync::Weak;
 
-use pamu_provider_api::{ProviderEvent, ProviderFailure};
+use pamu_provider_api::{ProviderEvent, ProviderFailure, ProviderNotice};
 use uuid::Uuid;
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
 
 use super::{
     catalog::build_catalog_cache_key,
-    state::{ActiveTurn, RuntimeInner, State},
+    state::{ActiveTurn, RuntimeInner, State, sanitize_provider_notice},
 };
 
 impl State {
@@ -128,6 +128,103 @@ impl State {
         self.persist_live_turn(thread_id)
     }
 
+    /// Sanitizes, records, logs, and broadcasts one non-fatal `ProviderNotice` emitted by an adapter.
+    fn receive_provider_notice(
+        &mut self,
+        thread_id: Uuid,
+        turn_id: Option<Uuid>,
+        notice: ProviderNotice,
+    ) -> Result<(), RuntimeError> {
+        let known_secrets = self
+            .connections
+            .get(&thread_id)
+            .map(|conn| conn.active_secret_values.as_slice())
+            .unwrap_or(&[]);
+        let sanitized = sanitize_provider_notice(notice, known_secrets);
+        log::warn!(
+            "Provider emitted diagnostic notice on thread {thread_id} (turn={turn_id:?}): {sanitized:?}"
+        );
+        if let Some(conn) = self.connections.get_mut(&thread_id) {
+            conn.record_notice(sanitized.clone());
+        }
+        self.broadcast_change(
+            thread_id,
+            ThreadChange::ProviderNotice {
+                turn_id,
+                notice: sanitized,
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Handles connection-scoped metadata/telemetry events, returning `Some(event)` when turn-level routing is still needed.
+    fn receive_connection_event(
+        &mut self,
+        thread_id: Uuid,
+        event: ProviderEvent,
+    ) -> Result<Option<ProviderEvent>, RuntimeError> {
+        match event {
+            ProviderEvent::CatalogUpdated {
+                models,
+                slash_commands,
+            } => {
+                if let Some(conn) = self.connections.get(&thread_id) {
+                    let key = build_catalog_cache_key(&conn.provider_settings, &conn.workspace);
+                    self.catalog_cache
+                        .merge_live_update(&key, models, slash_commands);
+                }
+                Ok(None)
+            }
+            ProviderEvent::CapabilitiesUpdated { capabilities } => {
+                if let Some(conn) = self.connections.get_mut(&thread_id) {
+                    conn.negotiated_capabilities = Some(capabilities);
+                    conn.supports_hot_switch_model = capabilities.hot_switch_model;
+                    conn.supports_hot_switch_permission = capabilities.hot_switch_permission;
+                }
+                self.broadcast_change(
+                    thread_id,
+                    ThreadChange::CapabilitiesUpdated { capabilities },
+                )?;
+                Ok(None)
+            }
+            ProviderEvent::Notice { turn_id, notice } => {
+                self.receive_provider_notice(thread_id, turn_id, notice)?;
+                Ok(None)
+            }
+            ProviderEvent::ContextUsageUpdated { usage, .. } => {
+                self.compactions.mark_usage_seen(thread_id);
+                let next_seq = self.current_seq(thread_id)? + 1;
+                self.store.with_writer_sync(|store| {
+                    store.update_thread_context_usage(thread_id, Some(&usage), false, next_seq)
+                })?;
+                self.publish_metadata_update(
+                    thread_id,
+                    next_seq,
+                    ThreadChange::ContextUsageUpdated {
+                        usage: Some(usage),
+                        pending: false,
+                    },
+                );
+                Ok(None)
+            }
+            ProviderEvent::TurnUsageRecorded { turn_id, usage } => {
+                self.record_live_turn_usage(thread_id, turn_id, usage, now_epoch_millis())?;
+                Ok(None)
+            }
+            ProviderEvent::QuotaWindowsUpdated { windows } => {
+                if !windows.is_empty()
+                    && let Some(inner) = self.weak_inner.upgrade()
+                    && let Ok(thread_record) =
+                        self.store.with_reader_sync(|store| store.thread(thread_id))
+                {
+                    inner.record_instance_quota_windows(&thread_record.instance_id, windows, false);
+                }
+                Ok(None)
+            }
+            other => Ok(Some(other)),
+        }
+    }
+
     /// Processes one incoming provider event for the active turn of the matching connection generation.
     pub(super) fn receive(
         &mut self,
@@ -137,65 +234,16 @@ impl State {
         generation: Uuid,
         event: ProviderEvent,
     ) -> Result<(), RuntimeError> {
-        let Some(connection) = self
+        if self
             .connections
             .get(&thread_id)
-            .filter(|c| c.generation == generation)
-        else {
+            .is_none_or(|c| c.generation != generation)
+        {
+            return Ok(());
+        }
+        let Some(event) = self.receive_connection_event(thread_id, event)? else {
             return Ok(());
         };
-        if let ProviderEvent::CatalogUpdated {
-            models,
-            slash_commands,
-        } = event
-        {
-            let key = build_catalog_cache_key(&connection.provider_settings, &connection.workspace);
-            self.catalog_cache
-                .merge_live_update(&key, models, slash_commands);
-            return Ok(());
-        }
-        if let ProviderEvent::CapabilitiesUpdated { capabilities } = event {
-            if let Some(conn) = self.connections.get_mut(&thread_id) {
-                conn.negotiated_capabilities = Some(capabilities);
-                conn.supports_hot_switch_model = capabilities.hot_switch_model;
-                conn.supports_hot_switch_permission = capabilities.hot_switch_permission;
-            }
-            self.broadcast_change(
-                thread_id,
-                ThreadChange::CapabilitiesUpdated { capabilities },
-            )?;
-            return Ok(());
-        }
-        if let ProviderEvent::ContextUsageUpdated { usage, .. } = event {
-            self.compactions.mark_usage_seen(thread_id);
-            let next_seq = self.current_seq(thread_id)? + 1;
-            self.store.with_writer_sync(|store| {
-                store.update_thread_context_usage(thread_id, Some(&usage), false, next_seq)
-            })?;
-            self.publish_metadata_update(
-                thread_id,
-                next_seq,
-                ThreadChange::ContextUsageUpdated {
-                    usage: Some(usage),
-                    pending: false,
-                },
-            );
-            return Ok(());
-        }
-        if let ProviderEvent::TurnUsageRecorded { turn_id, usage } = event {
-            self.record_live_turn_usage(thread_id, turn_id, usage, now_epoch_millis())?;
-            return Ok(());
-        }
-        if let ProviderEvent::QuotaWindowsUpdated { windows } = event {
-            if !windows.is_empty()
-                && let Some(inner) = self.weak_inner.upgrade()
-                && let Ok(thread_record) =
-                    self.store.with_reader_sync(|store| store.thread(thread_id))
-            {
-                inner.record_instance_quota_windows(&thread_record.instance_id, windows, false);
-            }
-            return Ok(());
-        }
         if let Some(conn) = self.connections.get_mut(&thread_id) {
             conn.last_activity_at = std::time::Instant::now();
         }

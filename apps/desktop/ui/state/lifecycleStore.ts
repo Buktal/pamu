@@ -16,6 +16,34 @@ import { useDraftStore } from "./draftStore";
 import { appToast } from "./toast";
 
 export const MAX_DISMISSED_RECOVERY_IDS = 200;
+export const MAX_DISMISSED_PROVIDER_NOTICE_KEYS = 256;
+
+// Builds a scoped storage key for one thread's dismissed runtime provider notice.
+export function providerNoticeDismissKey(
+  threadId: string,
+  noticeKey: string,
+): string {
+  return `${threadId}\0${noticeKey}`;
+}
+
+// Appends one key to a bounded FIFO dismissal set, evicting the oldest entry once `limit` is exceeded.
+function recordBoundedDismissal(
+  order: readonly string[],
+  entries: Record<string, true>,
+  key: string,
+  limit: number,
+): { order: string[]; entries: Record<string, true> } | null {
+  if (entries[key]) return null;
+  const nextOrder = [...order, key];
+  const nextEntries: Record<string, true> = { ...entries, [key]: true };
+  if (nextOrder.length > limit) {
+    const oldest = nextOrder.shift();
+    if (oldest !== undefined) {
+      delete nextEntries[oldest];
+    }
+  }
+  return { order: nextOrder, entries: nextEntries };
+}
 
 export interface ExitActionOverrides {
   confirmHostExitFn?: () => Promise<void>;
@@ -28,6 +56,8 @@ interface LifecycleStoreState {
   reconciledTurns: ReconciledTurn[];
   dismissedRecoveryOrder: string[];
   dismissedRecoveryTurnIds: Record<string, true>;
+  dismissedProviderNoticeOrder: string[];
+  dismissedProviderNoticeKeys: Record<string, true>;
   loadStartupRecovery: () => Promise<void>;
   subscribe: () => Promise<() => void>;
   openExitPrompt: (summary: RuntimeExitSummary) => void;
@@ -36,6 +66,7 @@ interface LifecycleStoreState {
   cancelExit: (overrides?: ExitActionOverrides) => Promise<void>;
   confirmExit: (overrides?: ExitActionOverrides) => Promise<void>;
   dismissRecoveryTurn: (turnId: string) => void;
+  dismissProviderNotice: (threadId: string, noticeKey: string) => void;
 }
 
 export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
@@ -44,6 +75,8 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   reconciledTurns: [],
   dismissedRecoveryOrder: [],
   dismissedRecoveryTurnIds: {},
+  dismissedProviderNoticeOrder: [],
+  dismissedProviderNoticeKeys: {},
   loadStartupRecovery: async () => {
     try {
       set({ reconciledTurns: await getStartupRecovery() });
@@ -113,20 +146,30 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   },
   dismissRecoveryTurn: (turnId) =>
     set((state) => {
-      if (state.dismissedRecoveryTurnIds[turnId]) return state;
-      const nextOrder = [...state.dismissedRecoveryOrder, turnId];
-      const nextMap: Record<string, true> = {
-        ...state.dismissedRecoveryTurnIds,
-        [turnId]: true,
-      };
-      if (nextOrder.length > MAX_DISMISSED_RECOVERY_IDS) {
-        const oldest = nextOrder[0];
-        nextOrder.shift();
-        delete nextMap[oldest];
-      }
+      const next = recordBoundedDismissal(
+        state.dismissedRecoveryOrder,
+        state.dismissedRecoveryTurnIds,
+        turnId,
+        MAX_DISMISSED_RECOVERY_IDS,
+      );
+      if (!next) return state;
       return {
-        dismissedRecoveryOrder: nextOrder,
-        dismissedRecoveryTurnIds: nextMap,
+        dismissedRecoveryOrder: next.order,
+        dismissedRecoveryTurnIds: next.entries,
+      };
+    }),
+  dismissProviderNotice: (threadId, noticeKey) =>
+    set((state) => {
+      const next = recordBoundedDismissal(
+        state.dismissedProviderNoticeOrder,
+        state.dismissedProviderNoticeKeys,
+        providerNoticeDismissKey(threadId, noticeKey),
+        MAX_DISMISSED_PROVIDER_NOTICE_KEYS,
+      );
+      if (!next) return state;
+      return {
+        dismissedProviderNoticeOrder: next.order,
+        dismissedProviderNoticeKeys: next.entries,
       };
     }),
 }));

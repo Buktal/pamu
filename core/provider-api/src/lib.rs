@@ -59,7 +59,7 @@ pub use instances::{
 pub use interactions::{
     Interaction, InteractionOption, InteractionReply, InteractionRequest, Question, QuestionAnswer,
 };
-pub use protocol::{ProviderCommand, ProviderEvent};
+pub use protocol::{ProviderCommand, ProviderEvent, ProviderNotice};
 pub use session_ops::{
     CompactionTrigger, ContextUsage, ExternalSessionLockStatus, ForkNativeSessionRequest,
     ForkNativeSessionResult, ImportedToolSummary, ImportedTurnRecord,

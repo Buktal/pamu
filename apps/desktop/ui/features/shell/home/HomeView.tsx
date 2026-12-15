@@ -415,6 +415,7 @@ export function HomeView() {
                   activeProviderSettings.instanceId ??
                   activeProviderSettings.provider
                 }
+                providerDriver={activeProviderSettings.provider}
                 disabled={busy}
               />
             }

@@ -24,6 +24,8 @@ export function emit(event: ProviderEvent) {
 export const runtime = {
   active: undefined as Turn | undefined,
   activePermissionMode: "read_only" as PermissionMode,
+  activeModelId: null as string | null,
+  activeReasoningEffort: null as string | null,
   current: undefined as QueryRun | undefined,
   closing: false,
   plan: new PlanTracker(),

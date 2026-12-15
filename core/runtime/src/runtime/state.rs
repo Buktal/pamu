@@ -9,7 +9,7 @@ use std::{
 
 use pamu_provider_api::{
     ExternalMcpResolver, PermissionMode, ProviderAdapter, ProviderCapabilities, ProviderCommand,
-    ProviderSettings, ProviderUnavailableKind, ResolvedExternalMcpServer, SessionContext,
+    ProviderNotice, ProviderSettings, ProviderUnavailableKind, ResolvedExternalMcpServer,
     SubagentStatus, TurnInput, WorkspaceSessionTrustPolicy,
 };
 use tokio::{
@@ -30,10 +30,14 @@ use crate::{
         ThreadSnapshot, TurnQueueBlocker, TurnQueueSummary, TurnStatus,
     },
     pull_requests::GitDeliveryExitSummaryProvider,
+    redaction::redact_secrets_with_values,
     storage::{HistoryPagePolicy, SearchPolicy, StoreHandle, TurnCheckpoint},
     support::now_epoch_millis,
     terminal::TerminalExitSummaryProvider,
-    turn::live::{LiveTurnState, StreamingConfig},
+    turn::{
+        live::{LiveTurnState, StreamingConfig},
+        terminal::truncate_utf8_head,
+    },
     usage::{
         PricingCatalogService, PricingResolver, PricingSyncStatus, QuotaWindowSlot,
         RuntimeInstanceFailureSummary, UsagePolicy,
@@ -44,9 +48,7 @@ use crate::{
 use super::{
     catalog::ProviderCatalogCache,
     compaction::{CompactionPolicy, CompactionRegistry},
-    connection::{
-        ConnectionTask, ProbePreemptionCoordinator, run_connection, teardown_provider_connection,
-    },
+    connection::{ProbePreemptionCoordinator, teardown_provider_connection},
     fork::ForkPolicy,
     hooks::{CheckpointExitSummaryProvider, CheckpointLifecycleHook, LifecycleHooks},
     import::ImportPolicy,
@@ -140,6 +142,9 @@ pub(super) struct QuotaPushThrottle {
     pub generation: u64,
 }
 
+/// Upper bound on deduplicated diagnostic notices retained per live provider connection.
+pub const MAX_CONNECTION_NOTICES: usize = 16;
+
 /// Tracks live native subagent ownership and individual-cancel support on a provider connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::runtime) struct TrackedSubagentState {
@@ -169,6 +174,51 @@ pub(super) struct Connection {
     pub needs_restart: bool,
     pub last_activity_at: std::time::Instant,
     pub subagent_states: HashMap<String, TrackedSubagentState>,
+    pub notices: Vec<ProviderNotice>,
+}
+
+impl Connection {
+    /// Returns whether any trust policy fields affecting connection isolation differ from `next`.
+    pub(in crate::runtime) fn workspace_trust_differs(
+        &self,
+        next: &WorkspaceSessionTrustPolicy,
+    ) -> bool {
+        self.applied_workspace_trust.workspace_extensions_trusted
+            != next.workspace_extensions_trusted
+            || self.applied_workspace_trust.disabled_workspace_mcp_names
+                != next.disabled_workspace_mcp_names
+            || self.applied_workspace_trust.external_mcp_fingerprint
+                != next.external_mcp_fingerprint
+    }
+
+    /// Records one deduplicated diagnostic notice, evicting the oldest entry past `MAX_CONNECTION_NOTICES`.
+    pub(in crate::runtime) fn record_notice(&mut self, notice: ProviderNotice) {
+        if self.notices.contains(&notice) {
+            return;
+        }
+        while self.notices.len() >= MAX_CONNECTION_NOTICES {
+            self.notices.remove(0);
+        }
+        self.notices.push(notice);
+    }
+}
+
+/// Maximum UTF-8 byte length retained on diagnostic notice detail strings broadcast to logs and UI.
+pub(in crate::runtime) const MAX_PROVIDER_NOTICE_DETAIL_BYTES: usize = 512;
+
+/// Scrubs known credentials and bounds verbose upstream detail strings on a `ProviderNotice`.
+pub(in crate::runtime) fn sanitize_provider_notice(
+    notice: ProviderNotice,
+    known_secrets: &[String],
+) -> ProviderNotice {
+    match notice {
+        ProviderNotice::ModelCatalogRefreshFailed { detail } => {
+            let redacted = redact_secrets_with_values(detail.trim(), known_secrets);
+            let (bounded, _) = truncate_utf8_head(&redacted, MAX_PROVIDER_NOTICE_DETAIL_BYTES);
+            ProviderNotice::ModelCatalogRefreshFailed { detail: bounded }
+        }
+        other => other,
+    }
 }
 
 /// Bounded two-slot abort handle tracker for one thread's active streaming batch and checkpoint timers.
@@ -367,6 +417,7 @@ impl State {
         }
         if let Some(connection) = self.connections.get(&thread_id) {
             snapshot.capabilities = connection.negotiated_capabilities;
+            snapshot.notices = connection.notices.clone();
         }
         Ok(snapshot)
     }
@@ -502,16 +553,10 @@ impl State {
     ) -> bool {
         let fingerprint_changed = conn.provider_settings.runtime.config_fingerprint
             != runtime_settings.runtime.config_fingerprint;
-        let trust_changed = conn.applied_workspace_trust.workspace_extensions_trusted
-            != workspace_trust.workspace_extensions_trusted
-            || conn.applied_workspace_trust.disabled_workspace_mcp_names
-                != workspace_trust.disabled_workspace_mcp_names
-            || conn.applied_workspace_trust.external_mcp_fingerprint
-                != workspace_trust.external_mcp_fingerprint;
         conn.turn.is_none()
             && (conn.needs_restart
                 || fingerprint_changed
-                || trust_changed
+                || conn.workspace_trust_differs(workspace_trust)
                 || (!conn.supports_hot_switch_model
                     && (conn.applied_model_id != input.model_id
                         || conn.applied_reasoning_effort != input.reasoning_effort))
@@ -552,64 +597,19 @@ impl State {
             ));
         }
 
-        let weak_inner = self.weak_inner.clone();
-        let capabilities = provider.description().capabilities;
-        let connection = self.connections.entry(thread_id).or_insert_with(|| {
-            let generation = Uuid::new_v4();
-            let (commands, rx) = mpsc::channel(64);
-            let (close_signal, closed) = watch::channel(());
-            let mut cached_settings = runtime_settings.sanitized();
-            cached_settings.runtime.config_fingerprint =
-                runtime_settings.runtime.config_fingerprint.clone();
-            let mut active_secret_values = runtime_settings.runtime.secret_values.clone();
-            for server in &workspace_trust.external_mcp_servers {
-                active_secret_values.extend(server.secret_values.iter().cloned());
-            }
-            let workspace = record.execution_root().to_path_buf();
-            let context = SessionContext {
-                settings: runtime_settings,
-                workspace: workspace.clone(),
-                native_session: record.native_session,
-                permission_mode: input.permission_mode,
-                model_id: input.model_id.clone(),
-                reasoning_effort: input.reasoning_effort.clone(),
-                workspace_trust: workspace_trust.clone(),
-            };
-            tokio::spawn(run_connection(ConnectionTask {
-                runtime: weak_inner,
-                thread_id,
-                generation,
-                provider,
-                context,
-                input: rx,
-                _close_signal: close_signal,
-            }));
-            Connection {
-                generation,
-                commands,
-                closed,
-                turn: None,
-                requests: Vec::new(),
-                provider_settings: cached_settings,
-                workspace,
-                negotiated_capabilities: None,
-                active_secret_values,
-                supports_hot_switch_model: capabilities.hot_switch_model,
-                supports_hot_switch_permission: capabilities.hot_switch_permission,
-                applied_permission_mode: input.permission_mode,
-                applied_model_id: input.model_id.clone(),
-                applied_reasoning_effort: input.reasoning_effort.clone(),
-                applied_workspace_trust: workspace_trust,
-                needs_restart: false,
-                last_activity_at: std::time::Instant::now(),
-                subagent_states: HashMap::new(),
-            }
-        });
-        connection.applied_permission_mode = input.permission_mode;
-        connection.applied_model_id = input.model_id.clone();
-        connection.applied_reasoning_effort = input.reasoning_effort.clone();
-        connection.needs_restart = false;
-        connection.last_activity_at = std::time::Instant::now();
+        let execution = super::compaction::ConnectionExecution {
+            permission_mode: input.permission_mode,
+            model_id: input.model_id.clone(),
+            reasoning_effort: input.reasoning_effort.clone(),
+        };
+        let connection = self.ensure_provider_connection(
+            thread_id,
+            &record,
+            execution,
+            runtime_settings,
+            provider,
+            workspace_trust,
+        );
         connection.turn = Some(ActiveTurn {
             id: turn_id,
             status: TurnStatus::Starting,

@@ -326,6 +326,7 @@ describe("cross-page search jump coordination", () => {
       requests: [],
       plan: null,
       capabilities: null,
+      notices: [],
       olderCursor: "v1:250:turn-250",
       hasMoreHistory: true,
       totalTurnCount: 250,

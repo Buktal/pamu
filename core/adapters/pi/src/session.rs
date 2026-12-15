@@ -15,13 +15,13 @@ use pamu_adapter_support::{
 };
 use pamu_provider_api::{
     CompactionTrigger, InteractionReply, InteractionRequest, ProviderCommand, ProviderEvent,
-    ProviderFailure, SessionContext, TurnInput, TurnStatus,
+    ProviderFailure, ProviderNotice, SessionContext, TurnInput, TurnStatus,
 };
 
 use crate::{
     catalog::{
         ReportedModel, is_valid_thinking_level, parse_available_models, parse_compact_command,
-        resolve_model_slug, rpc_request,
+        resolve_model_slug_checked, rpc_request,
     },
     events::{build_pi_failure, build_prompt_payload, parse_pi_context_usage},
     interaction,
@@ -175,7 +175,11 @@ impl Session {
         .await?;
 
         if let Err(error) = self
-            .apply_model_and_thinking(input.model_id.as_deref(), input.reasoning_effort.as_deref())
+            .apply_model_and_thinking(
+                turn_id,
+                input.model_id.as_deref(),
+                input.reasoning_effort.as_deref(),
+            )
             .await
         {
             let failure = build_pi_failure(None, error.clone(), None);
@@ -186,7 +190,9 @@ impl Session {
         }
 
         let prompt_id = Uuid::new_v4().to_string();
-        if let Some(custom_instructions) = parse_compact_command(&input.prompt) {
+        if input.attachments.is_empty()
+            && let Some(custom_instructions) = parse_compact_command(&input.prompt)
+        {
             let mut payload = json!({ "type": "compact", "id": prompt_id });
             if let Some(instructions) = custom_instructions {
                 payload["customInstructions"] = Value::String(instructions);
@@ -249,6 +255,7 @@ impl Session {
     /// Hot-switches Pi's active model (`set_model`) and thinking level (`set_thinking_level`) in-session.
     async fn apply_model_and_thinking(
         &mut self,
+        turn_id: Uuid,
         model_id: Option<&str>,
         reasoning_effort: Option<&str>,
     ) -> Result<(), String> {
@@ -257,15 +264,30 @@ impl Session {
 
         match requested_model {
             Some(slug) if self.applied_model.as_deref() != Some(slug) => {
-                if !self
+                let already_known = self
                     .reported_models
                     .iter()
-                    .any(|m| format!("{}/{}", m.provider, m.model_id) == slug)
-                {
-                    self.refresh_reported_models().await;
-                }
-                let (provider, id) = resolve_model_slug(slug, &self.reported_models)
-                    .ok_or_else(|| format!("Pi 模型标识 '{slug}' 必须为 provider/model 格式"))?;
+                    .any(|m| format!("{}/{}", m.provider, m.model_id) == slug);
+                let live_catalog_fresh = if already_known {
+                    true
+                } else {
+                    match self.refresh_reported_models().await {
+                        Ok(fresh) => fresh,
+                        Err(detail) => {
+                            log::warn!(
+                                "pi: model catalog refresh failed while resolving `{slug}`: {detail}"
+                            );
+                            self.emit(ProviderEvent::Notice {
+                                turn_id: Some(turn_id),
+                                notice: ProviderNotice::ModelCatalogRefreshFailed { detail },
+                            })
+                            .await?;
+                            false
+                        }
+                    }
+                };
+                let (provider, id) =
+                    resolve_model_slug_checked(slug, &self.reported_models, live_catalog_fresh)?;
                 self.send_set_model(&provider, &id, "Pi 切换模型超时")
                     .await?;
                 self.applied_model = Some(slug.to_string());
@@ -338,29 +360,30 @@ impl Session {
         Ok(())
     }
 
-    /// Best-effort refreshes `reported_models` from Pi so multi-slash model slugs match accurately.
-    async fn refresh_reported_models(&mut self) {
-        if let Ok(data) = rpc_request(
+    /// Refreshes `reported_models` from Pi so multi-slash model slugs match accurately, returning
+    /// `Ok(true)` when a non-empty live model list was obtained.
+    async fn refresh_reported_models(&mut self) -> Result<bool, String> {
+        let data = rpc_request(
             &mut self.channel,
             json!({ "type": "get_available_models" }),
             Duration::from_secs(5),
             "Pi 模型目录刷新超时",
         )
-        .await
-        {
-            let (models, reported) = parse_available_models(&data, None, &self.custom_models);
-            if !reported.is_empty() {
-                self.reported_models = reported;
-            }
-            if !models.is_empty() {
-                let _ = self
-                    .emit(ProviderEvent::CatalogUpdated {
-                        models: Some(models),
-                        slash_commands: None,
-                    })
-                    .await;
-            }
+        .await?;
+        let (models, reported) = parse_available_models(&data, None, &self.custom_models);
+        let has_reported = !reported.is_empty();
+        if has_reported {
+            self.reported_models = reported;
         }
+        if !models.is_empty() {
+            let _ = self
+                .emit(ProviderEvent::CatalogUpdated {
+                    models: Some(models),
+                    slash_commands: None,
+                })
+                .await;
+        }
+        Ok(has_reported)
     }
 
     /// Sends an RPC `abort` command for the currently active turn.

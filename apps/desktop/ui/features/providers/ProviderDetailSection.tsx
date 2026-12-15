@@ -11,9 +11,10 @@ import type {
   UpdateProviderInstanceInput,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { Star, Trash2 } from "lucide-react";
+import { Info, Star, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
@@ -265,6 +266,16 @@ export function ProviderDetailSection({
       />
 
       {/* 4. Honest Capability Matrix */}
+      {active.instance.driver === "pi" && (
+        <StatusAlert
+          tone="neutral"
+          density="compact"
+          icon={<Info />}
+          title={t("provider.piMcpUnsupportedTitle")}
+          description={t("provider.piMcpUnsupportedDescription")}
+          data-testid="pi-mcp-unsupported-notice"
+        />
+      )}
       <ProviderCapabilityMatrix
         driver={active.instance.driver}
         capabilities={active.capabilities}

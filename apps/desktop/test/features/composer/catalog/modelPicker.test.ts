@@ -211,6 +211,7 @@ describe("per-thread model & effort isolation and catalog client transport", () 
             requests: [],
             plan: null,
             capabilities: null,
+            notices: [],
             olderCursor: null,
             hasMoreHistory: false,
             totalTurnCount: 0,

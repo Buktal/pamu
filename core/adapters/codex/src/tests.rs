@@ -575,6 +575,37 @@ mod subagents_tests {
         assert!(!launch.env.iter().any(|(_, v)| v == "secret-beta"));
         assert!(!launch.args.iter().any(|arg| arg.contains("secret-alpha")));
         assert!(!launch.args.iter().any(|arg| arg.contains("secret-beta")));
+        assert_eq!(
+            launch.warnings,
+            vec![
+                pamu_provider_api::ProviderNotice::ExternalMcpEnvCollision {
+                    server_name: "server_a".into(),
+                    env_name: "CODEX_HOME".into(),
+                    protected_var: true,
+                },
+                pamu_provider_api::ProviderNotice::ExternalMcpEnvCollision {
+                    server_name: "server_a".into(),
+                    env_name: "OPENAI_API_KEY".into(),
+                    protected_var: true,
+                },
+                pamu_provider_api::ProviderNotice::ExternalMcpEnvCollision {
+                    server_name: "server_a".into(),
+                    env_name: "NODE_OPTIONS".into(),
+                    protected_var: true,
+                },
+                pamu_provider_api::ProviderNotice::ExternalMcpEnvCollision {
+                    server_name: "server_b".into(),
+                    env_name: "CUSTOM_TOKEN".into(),
+                    protected_var: false,
+                },
+            ]
+        );
+        let serialized_warnings = serde_json::to_string(&launch.warnings).unwrap();
+        assert!(!serialized_warnings.contains("hijack-home-secret"));
+        assert!(!serialized_warnings.contains("hijack-openai-secret"));
+        assert!(!serialized_warnings.contains("--require=/evil"));
+        assert!(!serialized_warnings.contains("secret-alpha"));
+        assert!(!serialized_warnings.contains("secret-beta"));
     }
 
     /// Verifies `marketplaces.openai-bundled.source` `-c` overrides serialize valid TOML round-tripping backslashes and spaces.

@@ -40,4 +40,5 @@ export {
   formatCompactTokenCount,
   resolveScopedThreadUsageSummary,
 } from "./ContextUsageButton";
+export { getPermissionModeSpec } from "./permissionModes";
 export { QueuedTurnBanner } from "./QueuedTurnBanner";
