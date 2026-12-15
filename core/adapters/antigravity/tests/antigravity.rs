@@ -391,13 +391,20 @@ async fn antigravity_catalog_refresh_probes_per_model_thought_levels_and_persist
     );
     assert_eq!(remembered_modes, vec!["default", "read_only"]);
 
-    // Persisted model catalog cache matches the refreshed per-model effort levels.
+    // Persisted model catalog cache stores discovered upstream models without baking user custom_models.
     let cached = pamu_adapter_antigravity::load_model_catalog_cache(
         &profile_dir,
         AntigravityAuthMethod::GeminiApiKey,
     )
     .expect("expected persisted model-catalog-cache.json");
-    assert_eq!(cached.models.len(), catalog.models.len());
+    assert_eq!(cached.models.len(), catalog.models.len() - 1);
+    assert!(
+        !cached
+            .models
+            .iter()
+            .any(|m| m.id == "gemini-custom-preview"),
+        "user custom_models must only merge at read time"
+    );
 
     // Subsequent session when `AGY_OMIT_MODES=1` restores `read_only` mode from `runtime-modes.json`
     // and enforces ReadOnly hard-rejection on edit/exec while FullAccess keeps ACP in `default`.
