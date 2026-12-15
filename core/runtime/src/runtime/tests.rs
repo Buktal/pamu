@@ -1627,10 +1627,13 @@ mod connection_notices {
         );
     }
 
-    /// Verifies `sanitize_provider_notice` scrubs secret values/patterns and caps verbose details at `MAX_PROVIDER_NOTICE_DETAIL_BYTES`.
+    /// Verifies `sanitize_provider_notice` scrubs secret values/patterns and caps verbose details
+    /// across catalog refresh, external MCP registration, and remote MCP isolation notices.
     #[test]
     fn sanitize_provider_notice_scrubs_secrets_and_caps_detail_bytes() {
-        use crate::runtime::state::{MAX_PROVIDER_NOTICE_DETAIL_BYTES, sanitize_provider_notice};
+        use crate::runtime::connection::{
+            MAX_PROVIDER_NOTICE_DETAIL_BYTES, sanitize_provider_notice,
+        };
 
         let known = vec!["my-super-secret-value".to_string()];
         let oversized = format!(
@@ -1638,7 +1641,9 @@ mod connection_notices {
             "x".repeat(MAX_PROVIDER_NOTICE_DETAIL_BYTES + 128)
         );
         let sanitized = sanitize_provider_notice(
-            ProviderNotice::ModelCatalogRefreshFailed { detail: oversized },
+            ProviderNotice::ModelCatalogRefreshFailed {
+                detail: oversized.clone(),
+            },
             &known,
         );
         let ProviderNotice::ModelCatalogRefreshFailed { detail } = sanitized else {
@@ -1647,5 +1652,48 @@ mod connection_notices {
         assert!(!detail.contains("tok-secret-999"));
         assert!(!detail.contains("my-super-secret-value"));
         assert!(detail.len() <= MAX_PROVIDER_NOTICE_DETAIL_BYTES);
+
+        let sanitized_reg = sanitize_provider_notice(
+            ProviderNotice::ExternalMcpRegistrationFailed {
+                server_name: format!("srv-{}", "a".repeat(200)),
+                detail: oversized,
+            },
+            &known,
+        );
+        let ProviderNotice::ExternalMcpRegistrationFailed {
+            server_name,
+            detail: reg_detail,
+        } = sanitized_reg
+        else {
+            panic!("expected ExternalMcpRegistrationFailed");
+        };
+        assert!(server_name.len() <= 128);
+        assert!(!reg_detail.contains("tok-secret-999"));
+        assert!(!reg_detail.contains("my-super-secret-value"));
+        assert!(reg_detail.len() <= MAX_PROVIDER_NOTICE_DETAIL_BYTES);
+
+        let sanitized_remote = sanitize_provider_notice(
+            ProviderNotice::RemoteMcpIsolationNotice {
+                server_url: format!(
+                    "https://user:my-super-secret-value@remote.example.com/{}",
+                    "p".repeat(300)
+                ),
+                unsynced_servers: (0..24)
+                    .map(|idx| format!("mcp-{idx}-{}", "z".repeat(160)))
+                    .collect(),
+            },
+            &known,
+        );
+        let ProviderNotice::RemoteMcpIsolationNotice {
+            server_url,
+            unsynced_servers,
+        } = sanitized_remote
+        else {
+            panic!("expected RemoteMcpIsolationNotice");
+        };
+        assert!(!server_url.contains("my-super-secret-value"));
+        assert!(server_url.len() <= 256);
+        assert_eq!(unsynced_servers.len(), 16);
+        assert!(unsynced_servers.iter().all(|name| name.len() <= 128));
     }
 }

@@ -33,8 +33,9 @@ use pamu_agent_runtime::{
     },
 };
 use pamu_provider_api::{
-    CompactionTrigger, ContextUsage, ProviderAdapter, ProviderCommand, ProviderEvent,
-    SessionContext,
+    CompactionTrigger, ContextUsage, HydratedExternalMcpTransport, ProviderAdapter,
+    ProviderCommand, ProviderEvent, ProviderNotice, ResolvedExternalMcpServer, SessionContext,
+    WorkspaceSessionTrustPolicy,
 };
 use pamu_runtime_testing::{crash_scenarios, next_change, protocol_round_trip, send_complete};
 use tokio::{
@@ -1199,4 +1200,816 @@ async fn opencode_v2_compact_emits_structured_lifecycle_without_text_delta() {
 async fn opencode_v2_recovers_from_crash_scenarios() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/opencode-v2.js");
     crash_scenarios(Arc::new(OpenCodeAdapter::default()), &fixture).await;
+}
+
+/// Configurable HTTP/SSE test server state for testing OpenCode resume failures,
+/// MCP errors/remote isolation, permission auto-reply errors, corrupt SSE, and idle EOF backoff.
+#[derive(Clone, Default)]
+struct MockV2Config {
+    patch_session_status: u16,
+    post_model_status: u16,
+    fail_mcp_names: Vec<String>,
+    disconnect_mcp_status: u16,
+    perm_reply_status: u16,
+    sse_immediate_eof: bool,
+    corrupt_frame_on_prompt: bool,
+    prompt_perm_action: Option<(String, Vec<String>)>,
+}
+
+/// Captures HTTP requests and `/api/event` connection count against a mock OpenCode 2.x server.
+struct MockV2State {
+    config: MockV2Config,
+    event_hits: std::sync::atomic::AtomicUsize,
+    requests: Mutex<Vec<(String, String)>>,
+    sse_tx: tokio::sync::broadcast::Sender<String>,
+}
+
+/// Spawns a local HTTP/SSE OpenCode 2.x test server driven by `config`.
+async fn spawn_mock_v2_server(
+    config: MockV2Config,
+) -> (String, Arc<MockV2State>, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (sse_tx, _) = tokio::sync::broadcast::channel(64);
+    let state = Arc::new(MockV2State {
+        config,
+        event_hits: std::sync::atomic::AtomicUsize::new(0),
+        requests: Mutex::new(Vec::new()),
+        sse_tx,
+    });
+    let state_clone = Arc::clone(&state);
+    let task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let state = Arc::clone(&state_clone);
+            tokio::spawn(async move {
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 4096];
+                let header_end = loop {
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break pos;
+                    }
+                    if raw.len() > 64 * 1024 {
+                        return;
+                    }
+                };
+                let head = String::from_utf8_lossy(&raw[..header_end]).to_string();
+                let mut lines = head.lines();
+                let first_line = lines.next().unwrap_or_default();
+                let mut parts = first_line.split_whitespace();
+                let method = parts.next().unwrap_or("GET").to_string();
+                let path = parts
+                    .next()
+                    .unwrap_or("/")
+                    .split('?')
+                    .next()
+                    .unwrap_or("/")
+                    .to_string();
+                let content_len: usize = lines
+                    .find_map(|line| {
+                        let (k, v) = line.split_once(':')?;
+                        k.eq_ignore_ascii_case("content-length")
+                            .then(|| v.trim().parse().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                let body_start = header_end + 4;
+                while raw.len() < body_start + content_len {
+                    let Ok(n) = stream.read(&mut buf).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    raw.extend_from_slice(&buf[..n]);
+                }
+                let body_bytes = &raw[body_start..(body_start + content_len).min(raw.len())];
+                let body_json: serde_json::Value =
+                    serde_json::from_slice(body_bytes).unwrap_or(serde_json::Value::Null);
+
+                state
+                    .requests
+                    .lock()
+                    .unwrap()
+                    .push((method.clone(), path.clone()));
+
+                if method == "GET" && path == "/api/event" {
+                    state
+                        .event_hits
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if state.config.sse_immediate_eof {
+                        let _ = stream
+                            .write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: ready\r\n\r\n",
+                            )
+                            .await;
+                        let _ = stream.shutdown().await;
+                        return;
+                    }
+                    let mut rx = state.sse_tx.subscribe();
+                    if stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n\r\n: ready\r\n\r\n",
+                        )
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    while let Ok(frame) = rx.recv().await {
+                        if stream.write_all(frame.as_bytes()).await.is_err() {
+                            break;
+                        }
+                    }
+                    return;
+                }
+
+                let (status, payload): (u16, serde_json::Value) = match (
+                    method.as_str(),
+                    path.as_str(),
+                ) {
+                    ("GET", "/api/info") => {
+                        (200, serde_json::json!({ "version": "2.2.5", "pid": 1234 }))
+                    }
+                    ("POST", "/api/session") => (200, serde_json::json!({ "id": "ses_mock" })),
+                    ("GET", p) if p.starts_with("/api/session/") => (
+                        200,
+                        serde_json::json!({ "id": p.trim_start_matches("/api/session/"), "directory": "/tmp" }),
+                    ),
+                    ("PATCH", p) if p.starts_with("/api/session/") => {
+                        let code = if state.config.patch_session_status == 0 {
+                            200
+                        } else {
+                            state.config.patch_session_status
+                        };
+                        (
+                            code,
+                            serde_json::json!({ "id": p.trim_start_matches("/api/session/") }),
+                        )
+                    }
+                    ("POST", p) if p.ends_with("/model") => {
+                        let code = if state.config.post_model_status == 0 {
+                            200
+                        } else {
+                            state.config.post_model_status
+                        };
+                        (code, serde_json::json!({ "ok": code == 200 }))
+                    }
+                    ("POST", "/api/mcp") => {
+                        let name = body_json["name"].as_str().unwrap_or("");
+                        if state.config.fail_mcp_names.iter().any(|n| n == name) {
+                            (
+                                500,
+                                serde_json::json!({ "message": format!("failed {name}") }),
+                            )
+                        } else {
+                            (200, serde_json::json!({ "ok": true }))
+                        }
+                    }
+                    ("POST", p) if p.starts_with("/api/mcp/") && p.ends_with("/disconnect") => {
+                        let code = if state.config.disconnect_mcp_status == 0 {
+                            200
+                        } else {
+                            state.config.disconnect_mcp_status
+                        };
+                        (code, serde_json::json!({ "ok": code == 200 }))
+                    }
+                    ("POST", p) if p.ends_with("/prompt") => {
+                        let sess_id = p
+                            .trim_start_matches("/api/session/")
+                            .trim_end_matches("/prompt");
+                        let _ = state.sse_tx.send(format!(
+                            "data: {}\r\n\r\n",
+                            serde_json::json!({ "type": "session.execution.started", "data": { "sessionID": sess_id } })
+                        ));
+                        if state.config.corrupt_frame_on_prompt {
+                            let _ = state.sse_tx.send(
+                                "data: {corrupt-json Authorization: Bearer top-secret-sse-val}\r\n\r\n".into(),
+                            );
+                        }
+                        if let Some((action, resources)) = state.config.prompt_perm_action.clone() {
+                            let _ = state.sse_tx.send(format!(
+                                "data: {}\r\n\r\n",
+                                serde_json::json!({
+                                    "type": "permission.asked",
+                                    "data": {
+                                        "id": "req_perm_1",
+                                        "sessionID": sess_id,
+                                        "action": action,
+                                        "resources": resources,
+                                    }
+                                })
+                            ));
+                        } else {
+                            let msg_id = "msg_mock_1";
+                            let _ = state.sse_tx.send(format!(
+                                "data: {}\r\n\r\n",
+                                serde_json::json!({
+                                    "type": "session.text.delta",
+                                    "data": { "sessionID": sess_id, "assistantMessageID": msg_id, "ordinal": 0, "delta": "recovered-after-corrupt" }
+                                })
+                            ));
+                            let _ = state.sse_tx.send(format!(
+                                "data: {}\r\n\r\n",
+                                serde_json::json!({ "type": "session.execution.succeeded", "data": { "sessionID": sess_id } })
+                            ));
+                        }
+                        (200, serde_json::json!({ "id": "prompt_1" }))
+                    }
+                    ("POST", p) if p.contains("/permission/") && p.ends_with("/reply") => {
+                        let code = if state.config.perm_reply_status == 0 {
+                            200
+                        } else {
+                            state.config.perm_reply_status
+                        };
+                        (code, serde_json::json!({ "ok": code == 200 }))
+                    }
+                    _ => (404, serde_json::json!({ "message": "not found" })),
+                };
+                let body_str = serde_json::to_string(&payload).unwrap();
+                let resp = format!(
+                    "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_str}",
+                    body_str.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+    (format!("http://{addr}"), state, task)
+}
+
+/// Verifies resuming a native OpenCode session disconnects with explicit error when `PATCH /api/session/{id}`
+/// or `POST /api/session/{id}/model` fails, rather than swallowing errors and running with mismatched cache.
+#[tokio::test]
+async fn opencode_resume_sync_failures_disconnect_instead_of_silently_continuing() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = OpenCodeAdapter::default();
+
+    // Case A: permission PATCH failure during resume.
+    let (url_perm, _st_a, task_a) = spawn_mock_v2_server(MockV2Config {
+        patch_session_status: 500,
+        ..Default::default()
+    })
+    .await;
+    let mut settings_a = ProviderSettings::new("opencode");
+    settings_a.server_url = Some(url_perm);
+    let mut sess_a = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: Some("ses_resume".into()),
+            settings: settings_a,
+            permission_mode: PermissionMode::ReadOnly,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    let ev_a = tokio::time::timeout(Duration::from_secs(5), sess_a.events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(ev_a, ProviderEvent::Disconnected { ref reason } if reason.contains("恢复 OpenCode 会话权限配置失败")),
+        "expected permission sync failure disconnect, got: {ev_a:?}"
+    );
+    task_a.abort();
+
+    // Case B: model sync POST failure during resume.
+    let (url_model, _st_b, task_b) = spawn_mock_v2_server(MockV2Config {
+        patch_session_status: 200,
+        post_model_status: 500,
+        ..Default::default()
+    })
+    .await;
+    let mut settings_b = ProviderSettings::new("opencode");
+    settings_b.server_url = Some(url_model);
+    let mut sess_b = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: Some("ses_resume".into()),
+            settings: settings_b,
+            permission_mode: PermissionMode::Ask,
+            model_id: Some("openai/gpt-5".into()),
+            reasoning_effort: Some("high".into()),
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    let ev_b = tokio::time::timeout(Duration::from_secs(5), sess_b.events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(ev_b, ProviderEvent::Disconnected { ref reason } if reason.contains("恢复 OpenCode 会话模型配置失败")),
+        "expected model sync failure disconnect, got: {ev_b:?}"
+    );
+    task_b.abort();
+}
+
+/// Verifies OpenCode external MCP registration failures emit `ExternalMcpRegistrationFailed`,
+/// and remote endpoints attempt MCP disconnect sync while surfacing `RemoteMcpIsolationNotice`.
+#[tokio::test]
+async fn opencode_mcp_failure_and_remote_isolation_notices_and_disconnect() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = OpenCodeAdapter::default();
+
+    // 1. Failing MCP server emits ExternalMcpRegistrationFailed + remote server emits RemoteMcpIsolationNotice.
+    let (url_1, _st_1, task_1) = spawn_mock_v2_server(MockV2Config {
+        fail_mcp_names: vec!["broken_srv".into()],
+        ..Default::default()
+    })
+    .await;
+    let make_mcp = |name: &str| ResolvedExternalMcpServer {
+        id: format!("id-{name}"),
+        name: name.into(),
+        enabled: true,
+        transport: HydratedExternalMcpTransport::Stdio {
+            command: "node".into(),
+            args: vec!["-v".into()],
+            cwd: None,
+            env: Vec::new(),
+        },
+        secret_values: Vec::new(),
+    };
+
+    let mut settings = ProviderSettings::new("opencode");
+    settings.server_url = Some(url_1.clone());
+    let mut s1 = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: settings.clone(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: WorkspaceSessionTrustPolicy {
+                workspace_extensions_trusted: true,
+                disabled_workspace_mcp_names: Vec::new(),
+                external_mcp_servers: vec![make_mcp("github"), make_mcp("broken_srv")],
+                external_mcp_fingerprint: "fp-1".into(),
+            },
+        })
+        .await
+        .unwrap();
+
+    let ev1 = tokio::time::timeout(Duration::from_secs(5), s1.events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let ev2 = tokio::time::timeout(Duration::from_secs(5), s1.events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = s1.commands.send(ProviderCommand::Shutdown).await;
+    assert!(matches!(
+        ev1,
+        ProviderEvent::Notice {
+            notice: ProviderNotice::ExternalMcpRegistrationFailed { ref server_name, .. },
+            ..
+        } if server_name == "broken_srv"
+    ));
+    assert!(matches!(
+        ev2,
+        ProviderEvent::Notice {
+            notice: ProviderNotice::RemoteMcpIsolationNotice { ref server_url, ref unsynced_servers },
+            ..
+        } if server_url == &url_1 && unsynced_servers.is_empty()
+    ));
+    task_1.abort();
+
+    // 2. Reconnecting to the SAME remote URL tests:
+    //    - failed POST /api/mcp for a still-configured server does NOT trigger disconnect;
+    //    - disabling `github` while remote disconnect fails (500) surfaces `unsyncedServers = ["github"]`;
+    //    - retrying once disconnect returns 200 clears `unsyncedServers`.
+    let fail_mcp_post = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fail_disconnect = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let recorded_paths = Arc::new(Mutex::new(Vec::<String>::new()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dyn_url = format!("http://{}", listener.local_addr().unwrap());
+    let fail_mcp_flag = Arc::clone(&fail_mcp_post);
+    let fail_flag = Arc::clone(&fail_disconnect);
+    let paths_log = Arc::clone(&recorded_paths);
+    let dyn_task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let fail_mcp_flag = Arc::clone(&fail_mcp_flag);
+            let fail_flag = Arc::clone(&fail_flag);
+            let paths_log = Arc::clone(&paths_log);
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let first = head.lines().next().unwrap_or_default();
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or("GET");
+                let path = parts.next().unwrap_or("/");
+                paths_log.lock().unwrap().push(format!("{method} {path}"));
+                if method == "GET" && path == "/api/event" {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: ready\r\n\r\n")
+                        .await;
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    return;
+                }
+                let (code, body) = match (method, path) {
+                    ("GET", "/api/info") => (200, r#"{"version":"2.2.5"}"#.to_string()),
+                    ("POST", "/api/session") => (200, r#"{"id":"ses_dyn"}"#.to_string()),
+                    ("POST", "/api/mcp") => {
+                        if fail_mcp_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                            (
+                                500,
+                                r#"{"message":"mcp update temporarily failed"}"#.to_string(),
+                            )
+                        } else {
+                            (200, r#"{"ok":true}"#.to_string())
+                        }
+                    }
+                    ("POST", "/api/mcp/github/disconnect") => {
+                        if fail_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                            (
+                                500,
+                                r#"{"message":"cannot disable shared remote mcp"}"#.to_string(),
+                            )
+                        } else {
+                            (200, r#"{"ok":true}"#.to_string())
+                        }
+                    }
+                    _ => (404, r#"{"message":"not found"}"#.to_string()),
+                };
+                let resp = format!(
+                    "HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let mut dyn_settings = ProviderSettings::new("opencode");
+    dyn_settings.server_url = Some(dyn_url.clone());
+
+    // Session A registers `github`.
+    let mut sa = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: dyn_settings.clone(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: WorkspaceSessionTrustPolicy {
+                workspace_extensions_trusted: true,
+                disabled_workspace_mcp_names: Vec::new(),
+                external_mcp_servers: vec![make_mcp("github")],
+                external_mcp_fingerprint: "fp-a".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(5), sa.events.recv()).await;
+    let _ = sa.commands.send(ProviderCommand::Shutdown).await;
+
+    // Session A2 keeps `github` configured while `POST /api/mcp` fails -> must NOT call `/disconnect`.
+    fail_mcp_post.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut sa2 = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: dyn_settings.clone(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: WorkspaceSessionTrustPolicy {
+                workspace_extensions_trusted: true,
+                disabled_workspace_mcp_names: Vec::new(),
+                external_mcp_servers: vec![make_mcp("github")],
+                external_mcp_fingerprint: "fp-a2".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let ev_a2_1 = tokio::time::timeout(Duration::from_secs(5), sa2.events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let ev_a2_2 = tokio::time::timeout(Duration::from_secs(5), sa2.events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = sa2.commands.send(ProviderCommand::Shutdown).await;
+    assert!(matches!(
+        ev_a2_1,
+        ProviderEvent::Notice {
+            notice: ProviderNotice::ExternalMcpRegistrationFailed { ref server_name, .. },
+            ..
+        } if server_name == "github"
+    ));
+    assert!(matches!(
+        ev_a2_2,
+        ProviderEvent::Notice {
+            notice: ProviderNotice::RemoteMcpIsolationNotice { ref unsynced_servers, .. },
+            ..
+        } if unsynced_servers.is_empty()
+    ));
+    assert!(
+        !recorded_paths
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p == "POST /api/mcp/github/disconnect"),
+        "failed POST /api/mcp for active server must not trigger disconnect"
+    );
+
+    // Re-seed `github` with POST succeeding, then Session B disables `github` while disconnect returns 500 -> unsyncedServers = ["github"].
+    fail_mcp_post.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut sa3 = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: dyn_settings.clone(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: WorkspaceSessionTrustPolicy {
+                workspace_extensions_trusted: true,
+                disabled_workspace_mcp_names: Vec::new(),
+                external_mcp_servers: vec![make_mcp("github")],
+                external_mcp_fingerprint: "fp-a3".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let _ = tokio::time::timeout(Duration::from_secs(5), sa3.events.recv()).await;
+    let _ = sa3.commands.send(ProviderCommand::Shutdown).await;
+
+    let mut sb = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: dyn_settings.clone(),
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: WorkspaceSessionTrustPolicy {
+                workspace_extensions_trusted: false,
+                disabled_workspace_mcp_names: vec!["github".into()],
+                external_mcp_servers: Vec::new(),
+                external_mcp_fingerprint: "fp-b".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let ev_b = tokio::time::timeout(Duration::from_secs(5), sb.events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = sb.commands.send(ProviderCommand::Shutdown).await;
+    assert!(matches!(
+        ev_b,
+        ProviderEvent::Notice {
+            notice: ProviderNotice::RemoteMcpIsolationNotice {
+                ref server_url,
+                ref unsynced_servers,
+            },
+            ..
+        } if server_url == &dyn_url && unsynced_servers == &vec!["github".to_string()]
+    ));
+    assert!(
+        recorded_paths
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p == "POST /api/mcp/github/disconnect")
+    );
+
+    // Session C retries with remote disconnect now succeeding (200) -> unsyncedServers cleared.
+    fail_disconnect.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut sc = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: dyn_settings,
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: WorkspaceSessionTrustPolicy {
+                workspace_extensions_trusted: false,
+                disabled_workspace_mcp_names: vec!["github".into()],
+                external_mcp_servers: Vec::new(),
+                external_mcp_fingerprint: "fp-c".into(),
+            },
+        })
+        .await
+        .unwrap();
+    let ev_c = tokio::time::timeout(Duration::from_secs(5), sc.events.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let _ = sc.commands.send(ProviderCommand::Shutdown).await;
+    assert!(matches!(
+        ev_c,
+        ProviderEvent::Notice {
+            notice: ProviderNotice::RemoteMcpIsolationNotice {
+                ref server_url,
+                ref unsynced_servers,
+            },
+            ..
+        } if server_url == &dyn_url && unsynced_servers.is_empty()
+    ));
+    dyn_task.abort();
+}
+
+/// Verifies client-side `AutoAllow` and `HardReject` permission reply HTTP failures propagate
+/// error/disconnect instead of silently hanging with `let _ =`.
+#[tokio::test]
+async fn opencode_auto_permission_reply_failures_propagate_disconnect() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = OpenCodeAdapter::default();
+
+    for (mode, action, resources, expected_snippet) in [
+        (
+            PermissionMode::FullAccess,
+            "edit",
+            vec!["src/main.rs".to_string()],
+            "自动放行 OpenCode 权限请求失败",
+        ),
+        (
+            PermissionMode::ReadOnly,
+            "shell",
+            vec!["rm -rf tmp".to_string()],
+            "自动拒绝 OpenCode 权限请求失败",
+        ),
+    ] {
+        let (url, _st, task) = spawn_mock_v2_server(MockV2Config {
+            perm_reply_status: 500,
+            prompt_perm_action: Some((action.into(), resources)),
+            ..Default::default()
+        })
+        .await;
+        let mut settings = ProviderSettings::new("opencode");
+        settings.server_url = Some(url);
+        let mut sess = adapter
+            .connect(SessionContext {
+                workspace: dir.path().into(),
+                native_session: None,
+                settings,
+                permission_mode: mode,
+                model_id: None,
+                reasoning_effort: None,
+                workspace_trust: Default::default(),
+            })
+            .await
+            .unwrap();
+        sess.commands
+            .send(ProviderCommand::Start {
+                turn_id: Uuid::new_v4(),
+                input: TurnInput {
+                    prompt: "trigger-perm".into(),
+                    attachments: Vec::new(),
+                    references: Vec::new(),
+                    permission_mode: mode,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            })
+            .await
+            .unwrap();
+
+        let disconnect = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(ev) = sess.events.recv().await {
+                if let ProviderEvent::Disconnected { reason } = ev {
+                    return reason;
+                }
+            }
+            String::new()
+        })
+        .await
+        .unwrap();
+        assert!(
+            disconnect.contains(expected_snippet),
+            "expected '{expected_snippet}', got: {disconnect}"
+        );
+        task.abort();
+    }
+}
+
+/// Verifies corrupt SSE JSON payloads do not stall valid trailing events and idle SSE EOFs
+/// reconnect with exponential backoff before tripping the short-connection circuit breaker.
+#[tokio::test]
+async fn opencode_corrupt_sse_skipped_and_idle_eof_backoff_circuit_breaker() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = OpenCodeAdapter::default();
+
+    // 1. Corrupt SSE frame skipped cleanly without dropping subsequent valid turn completion.
+    let (url_corrupt, _st_c, task_c) = spawn_mock_v2_server(MockV2Config {
+        corrupt_frame_on_prompt: true,
+        ..Default::default()
+    })
+    .await;
+    let mut settings_c = ProviderSettings::new("opencode");
+    settings_c.server_url = Some(url_corrupt);
+    let mut sess_c = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: settings_c,
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    sess_c
+        .commands
+        .send(ProviderCommand::Start {
+            turn_id: Uuid::new_v4(),
+            input: TurnInput {
+                prompt: "corrupt-then-ok".into(),
+                attachments: Vec::new(),
+                references: Vec::new(),
+                permission_mode: PermissionMode::Ask,
+                model_id: None,
+                reasoning_effort: None,
+            },
+        })
+        .await
+        .unwrap();
+    let mut text = String::new();
+    let status = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(ev) = sess_c.events.recv().await {
+            match ev {
+                ProviderEvent::TextDelta { text: delta, .. } => text.push_str(&delta),
+                ProviderEvent::TurnFinished { status, .. } => return status,
+                _ => {}
+            }
+        }
+        panic!("closed without TurnFinished");
+    })
+    .await
+    .unwrap();
+    let _ = sess_c.commands.send(ProviderCommand::Shutdown).await;
+    assert_eq!(status, TurnStatus::Completed);
+    assert_eq!(text, "recovered-after-corrupt");
+    task_c.abort();
+
+    // 2. Repeated immediate idle SSE EOF backs off (250ms + 500ms + 1000ms + 2000ms) and trips circuit breaker on 5th EOF.
+    let (url_eof, state_eof, task_eof) = spawn_mock_v2_server(MockV2Config {
+        sse_immediate_eof: true,
+        ..Default::default()
+    })
+    .await;
+    let mut settings_eof = ProviderSettings::new("opencode");
+    settings_eof.server_url = Some(url_eof);
+    let started = std::time::Instant::now();
+    let mut sess_eof = adapter
+        .connect(SessionContext {
+            workspace: dir.path().into(),
+            native_session: None,
+            settings: settings_eof,
+            permission_mode: PermissionMode::Ask,
+            model_id: None,
+            reasoning_effort: None,
+            workspace_trust: Default::default(),
+        })
+        .await
+        .unwrap();
+    let reason = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(ev) = sess_eof.events.recv().await {
+            if let ProviderEvent::Disconnected { reason } = ev {
+                return reason;
+            }
+        }
+        panic!("closed without Disconnected");
+    })
+    .await
+    .unwrap();
+    let elapsed = started.elapsed();
+    let hits = state_eof
+        .event_hits
+        .load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        hits, 5,
+        "expected initial connect + 4 backoff retries before 5th short EOF circuit break"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(3_200),
+        "expected exponential backoff total delay >= 3.2s, elapsed: {elapsed:?}"
+    );
+    assert!(
+        reason.contains("断路"),
+        "expected circuit breaker disconnect reason, got: {reason}"
+    );
+    task_eof.abort();
 }

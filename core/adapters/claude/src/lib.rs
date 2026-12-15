@@ -24,8 +24,9 @@ use tokio::{
 };
 
 use pamu_adapter_support::{
-    process::{self, CliProbeError, JsonProcess},
+    process::{self, CliProbeError},
     session,
+    stdio::JsonProcess,
 };
 use pamu_provider_api::{
     ExternalSessionLockStatus, ForkNativeSessionRequest, ForkNativeSessionResult,
@@ -161,7 +162,10 @@ impl ProviderAdapter for ClaudeAdapter {
             if let Some(session) = context.native_session {
                 command.arg(session);
             }
-            let mut bridge = JsonProcess::spawn(command)?;
+            let mut bridge = JsonProcess::spawn_with_secrets(
+                command,
+                context.settings.runtime.secret_values.clone(),
+            )?;
             let mut init_frame = serde_json::json!({
                 "type": "initSession",
                 "permissionMode": context.permission_mode,
@@ -345,7 +349,7 @@ async fn run_bridge(
                         break "会话已关闭".into();
                     }
                 }
-                Ok(None) => break "Claude SDK 桥接进程已退出".into(),
+                Ok(None) => break bridge.format_error("Claude SDK 桥接进程已退出").await,
                 Err(error) => break error,
             },
             () = sleep_until(deadline), if closing => break "Claude SDK 桥接进程关闭超时".into(),

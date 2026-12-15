@@ -13,6 +13,7 @@ mod process_tree;
 pub mod reasoning;
 pub mod session;
 pub mod sessions;
+pub mod stdio;
 pub mod tools;
 pub mod turn;
 

@@ -20,7 +20,8 @@ use crate::{
 
 use super::{
     catalog::build_catalog_cache_key,
-    state::{ActiveTurn, RuntimeInner, State, sanitize_provider_notice},
+    connection::sanitize_provider_notice,
+    state::{ActiveTurn, RuntimeInner, State},
 };
 
 impl State {

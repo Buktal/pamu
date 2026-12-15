@@ -260,7 +260,7 @@ export type ProviderInstanceConfig = { id: string, driver: ProviderDriverKind, d
 /**
  * Structured non-fatal diagnostic notice emitted by a provider adapter during session setup or execution.
  */
-export type ProviderNotice = { "kind": "permission_downgraded", requestedMode: PermissionMode, effectiveMode: PermissionMode, } | { "kind": "external_mcp_env_collision", serverName: string, envName: string, protectedVar: boolean, } | { "kind": "model_catalog_refresh_failed", detail: string, };
+export type ProviderNotice = { "kind": "permission_downgraded", requestedMode: PermissionMode, effectiveMode: PermissionMode, } | { "kind": "external_mcp_env_collision", serverName: string, envName: string, protectedVar: boolean, } | { "kind": "model_catalog_refresh_failed", detail: string, } | { "kind": "external_mcp_registration_failed", serverName: string, detail: string, } | { "kind": "remote_mcp_isolation_notice", serverUrl: string, unsyncedServers: Array<string>, };
 
 /**
  * Secret-free provider connection settings serialized across IPC and SQLite, paired with an

@@ -141,7 +141,7 @@ fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
         },
         secret_values: vec!["ghp_tok".into()],
     };
-    let local_payload = crate::session::build_opencode_mcp_payload(&local_srv);
+    let local_payload = crate::session::mcp::build_opencode_mcp_payload(&local_srv);
     assert_eq!(local_payload["name"], "github");
     assert_eq!(local_payload["config"]["type"], "local");
     assert_eq!(
@@ -164,7 +164,7 @@ fn isolates_local_opencode_pool_key_by_project_trust_and_mcp_hash() {
         },
         secret_values: vec!["lin_tok".into()],
     };
-    let remote_payload = crate::session::build_opencode_mcp_payload(&remote_srv);
+    let remote_payload = crate::session::mcp::build_opencode_mcp_payload(&remote_srv);
     assert_eq!(remote_payload["name"], "linear");
     assert_eq!(remote_payload["config"]["type"], "remote");
     assert_eq!(
@@ -389,4 +389,114 @@ fn enforces_opencode_policy_symlinks_context_usage_and_child_block_key() {
         Some(ProviderEvent::SubagentItemDelta { delta, .. })
             if delta.item_id == "msg-asst-9:2"
     ));
+}
+
+/// Verifies `local_server::prune_expired_servers`, `SseReconnectPolicy` backoff/circuit breaker,
+/// and `sse::decode_sse_data` malformed-payload diagnostics.
+#[test]
+fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics() {
+    use std::{collections::HashMap, sync::Weak, time::Duration};
+
+    use pamu_provider_api::ProviderSettings;
+
+    use crate::{
+        local_server::{LocalServer, build_server_key, prune_expired_servers},
+        session::SseReconnectPolicy,
+        sse::decode_sse_data,
+    };
+
+    // 1. Expired Weak entries in LocalServers are removed when pruning.
+    let settings = ProviderSettings::new("opencode");
+    let key_expired = build_server_key(
+        &settings,
+        std::path::PathBuf::from("/usr/local/bin/opencode"),
+        std::path::Path::new("/tmp/ws-expired"),
+        "",
+        false,
+    );
+    let mut pool: HashMap<_, Weak<LocalServer>> = HashMap::new();
+    pool.insert(key_expired, Weak::new());
+    assert_eq!(pool.len(), 1);
+    prune_expired_servers(&mut pool);
+    assert!(pool.is_empty());
+
+    // 2. SseReconnectPolicy: exponential backoff -> circuit breaker -> healthy reset.
+    let mut policy = SseReconnectPolicy::default();
+    assert_eq!(
+        policy.on_idle_eof(Duration::from_millis(100)).unwrap(),
+        Duration::from_millis(250)
+    );
+    assert_eq!(
+        policy.on_idle_eof(Duration::from_millis(100)).unwrap(),
+        Duration::from_millis(500)
+    );
+    assert_eq!(
+        policy.on_idle_eof(Duration::from_millis(100)).unwrap(),
+        Duration::from_millis(1_000)
+    );
+    assert_eq!(
+        policy.on_idle_eof(Duration::from_millis(100)).unwrap(),
+        Duration::from_millis(2_000)
+    );
+    let err = policy.on_idle_eof(Duration::from_millis(100)).unwrap_err();
+    assert!(err.contains("断路"), "expected circuit breaker msg: {err}");
+
+    // Healthy long connection resets consecutive short EOF streak back to initial delay.
+    assert_eq!(
+        policy.on_idle_eof(Duration::from_secs(6)).unwrap(),
+        Duration::from_millis(250)
+    );
+
+    // 3. decode_sse_data parses valid JSON and produces secret-redacted diagnostics on malformed JSON.
+    let valid = decode_sse_data(r#"{"type":"session.execution.succeeded"}"#).unwrap();
+    assert_eq!(valid["type"], "session.execution.succeeded");
+
+    let malformed = decode_sse_data(
+        "  {broken Authorization: Bearer tok-sse-secret-888 sk-ant-api03-abcdefghijklmnop123456}  ",
+    )
+    .unwrap_err();
+    assert!(!malformed.message.is_empty());
+    assert!(!malformed.redacted_preview.contains("tok-sse-secret-888"));
+    assert!(!malformed.redacted_preview.contains("sk-ant-api03"));
+    assert!(malformed.redacted_preview.contains("[REDACTED]"));
+
+    // 4. RemoteMcpRegistryState enforces exact cap (64 origins), FIFO overflow eviction (65th), and 128/origin cap.
+    let mut registry = crate::session::mcp::RemoteMcpRegistryState::default();
+    for idx in 0..crate::session::mcp::MAX_REMOTE_MCP_REGISTRY_ENDPOINTS {
+        let origin = format!("https://remote-{idx}.example.com");
+        registry.update(
+            &origin,
+            std::collections::BTreeSet::from(["srv".to_string()]),
+        );
+    }
+    assert_eq!(
+        registry.len(),
+        crate::session::mcp::MAX_REMOTE_MCP_REGISTRY_ENDPOINTS
+    );
+    assert!(
+        registry
+            .tracked_for("https://remote-0.example.com")
+            .contains("srv")
+    );
+
+    let overflow_names: std::collections::BTreeSet<String> = (0
+        ..crate::session::mcp::MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT + 10)
+        .map(|i| format!("mcp-{i:03}"))
+        .collect();
+    registry.update("https://remote-overflow.example.com", overflow_names);
+    assert_eq!(
+        registry.len(),
+        crate::session::mcp::MAX_REMOTE_MCP_REGISTRY_ENDPOINTS
+    );
+    assert!(
+        registry
+            .tracked_for("https://remote-0.example.com")
+            .is_empty()
+    );
+    assert_eq!(
+        registry
+            .tracked_for("https://remote-overflow.example.com")
+            .len(),
+        crate::session::mcp::MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT
+    );
 }

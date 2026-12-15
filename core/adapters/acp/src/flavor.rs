@@ -626,7 +626,7 @@ pub(crate) async fn probe_via_initialize(
         kind: ProviderUnavailableKind::LaunchFailed,
         message,
     })?;
-    let (mut child, stdin, stdout) =
+    let (mut child, stdin, stdout, stderr) =
         process::spawn_piped(command).map_err(|message| CliProbeError {
             kind: ProviderUnavailableKind::LaunchFailed,
             message,
@@ -668,8 +668,14 @@ pub(crate) async fn probe_via_initialize(
                 auth_methods,
             })
         }
-        Ok(Err(error)) => Err(CliProbeError::other(format!("ACP 握手探测失败：{error}"))),
-        Err(_) => Err(CliProbeError::other("ACP 握手探测超时")),
+        Ok(Err(error)) => Err(CliProbeError::other(
+            stderr
+                .format_error(format!("ACP 握手探测失败：{error}"), &[])
+                .await,
+        )),
+        Err(_) => Err(CliProbeError::other(
+            stderr.format_error("ACP 握手探测超时", &[]).await,
+        )),
     }
 }
 
@@ -683,7 +689,7 @@ pub(crate) async fn authenticate_via_acp(
         return Err("认证方法 ID 不能为空".into());
     }
     let command = build_spawn_command(resolved, None)?;
-    let (mut child, stdin, stdout) = process::spawn_piped(command)?;
+    let (mut child, stdin, stdout, stderr) = process::spawn_piped(command)?;
     let peer = transport::bridge(stdin, stdout);
     let target_method = trimmed.to_string();
 
@@ -721,7 +727,9 @@ pub(crate) async fn authenticate_via_acp(
             label: Some(trimmed.to_string()),
             account: None,
         }),
-        Ok(Err(err)) => Err(format!("ACP 协议认证失败：{err}")),
-        Err(_) => Err("ACP 协议认证超时".into()),
+        Ok(Err(err)) => Err(stderr
+            .format_error(format!("ACP 协议认证失败：{err}"), &[])
+            .await),
+        Err(_) => Err(stderr.format_error("ACP 协议认证超时", &[]).await),
     }
 }

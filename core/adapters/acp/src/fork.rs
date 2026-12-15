@@ -21,6 +21,7 @@ use crate::{
     HANDSHAKE,
     catalog::authenticate_if_configured,
     flavor::{AcpFlavor, build_spawn_command},
+    sessions::{classify_acp_error, finish_session_op_outcome},
     transport,
 };
 
@@ -60,7 +61,7 @@ pub(crate) async fn run_fork_native_session(
         .unwrap_or(&request.workspace);
     let command =
         build_spawn_command(&resolved, Some(target_workspace)).map_err(NativeSessionOpError::Io)?;
-    let (mut child, stdin, stdout) =
+    let (mut child, stdin, stdout, stderr) =
         process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let peer = transport::bridge(stdin, stdout);
 
@@ -110,7 +111,7 @@ pub(crate) async fn run_fork_native_session(
                             }))
                         }
                     }
-                    Err(error) => Ok(Err(classify_acp_fork_error(error))),
+                    Err(error) => Ok(Err(classify_acp_error(error))),
                 }
             })
             .await
@@ -121,25 +122,11 @@ pub(crate) async fn run_fork_native_session(
         let _ = child.kill_tree().await;
     }
 
-    match outcome {
-        Ok(Ok(inner)) => inner,
-        Ok(Err(proto_error)) => Err(classify_acp_fork_error(proto_error)),
-        Err(_) => Err(NativeSessionOpError::Timeout("ACP 原生会话分叉超时".into())),
-    }
-}
-
-/// Maps ACP JSON-RPC errors onto typed `NativeSessionOpError` variants.
-fn classify_acp_fork_error(error: agent_client_protocol::Error) -> NativeSessionOpError {
-    let message = error.to_string();
-    let lower = message.to_ascii_lowercase();
-    if lower.contains("method not found")
-        || lower.contains("-32601")
-        || lower.contains("unsupported")
-    {
-        NativeSessionOpError::Unsupported
-    } else if lower.contains("not found") || lower.contains("unknown session") {
-        NativeSessionOpError::NotFound(message)
-    } else {
-        NativeSessionOpError::Protocol(message)
-    }
+    finish_session_op_outcome(
+        outcome,
+        "ACP 原生会话分叉超时",
+        &stderr,
+        &settings.runtime.secret_values,
+    )
+    .await
 }

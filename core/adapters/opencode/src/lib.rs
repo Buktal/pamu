@@ -26,8 +26,10 @@ use pamu_provider_api::{
     ProviderDescription, ProviderDriverConfig, ProviderDriverKind, ProviderEvent, ProviderFuture,
     ProviderSession, ProviderSettings, ProviderStatus, SessionContext, WorkspaceBinding,
 };
+use tokio::sync::Mutex;
 
 use local_server::LocalServers;
+use session::mcp::RemoteMcpRegistryState;
 
 /// Per-image inline byte cap advertised by OpenCode 2.x (10 MiB).
 pub(crate) const OPENCODE_MAX_INLINE_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
@@ -35,10 +37,14 @@ pub(crate) const OPENCODE_MAX_INLINE_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// Cumulative per-turn inline image byte cap advertised by OpenCode 2.x (20 MiB).
 pub(crate) const OPENCODE_MAX_INLINE_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
 
+/// Tracks external MCP server names previously registered by Pamu against each remote origin URL.
+pub(crate) type RemoteMcpRegistry = Mutex<RemoteMcpRegistryState>;
+
 /// Protocol adapter exclusively targeting OpenCode 2.x over native HTTP and SSE.
 #[derive(Default)]
 pub struct OpenCodeAdapter {
     local_servers: Arc<LocalServers>,
+    remote_mcp_registry: Arc<RemoteMcpRegistry>,
 }
 
 impl ProviderAdapter for OpenCodeAdapter {
@@ -169,13 +175,17 @@ impl ProviderAdapter for OpenCodeAdapter {
     /// Opens or resumes an OpenCode 2.x session and spawns its bidirectional command/SSE driver task.
     fn connect(&self, context: SessionContext) -> ProviderFuture<Result<ProviderSession, String>> {
         let servers = self.local_servers.clone();
+        let remote_mcp_registry = self.remote_mcp_registry.clone();
         Box::pin(async move {
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(async move {
-                let result = match session::open(context, output.clone(), &servers).await {
-                    Ok((mut session, _server)) => session.run(input).await,
-                    Err(reason) => Err(reason),
-                };
+                let result =
+                    match session::open(context, output.clone(), &servers, &remote_mcp_registry)
+                        .await
+                    {
+                        Ok((mut session, _server)) => session.run(input).await,
+                        Err(reason) => Err(reason),
+                    };
                 let reason = result.err().unwrap_or_else(|| "OpenCode 会话已关闭".into());
                 let _ = output.send(ProviderEvent::Disconnected { reason }).await;
             });

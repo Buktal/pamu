@@ -131,7 +131,10 @@ impl Session {
                     Some(ProviderCommand::Shutdown) | None => return Ok(()),
                 },
                 frame = self.peer.next_frame() => {
-                    self.receive(frame?.ok_or("Codex 进程已退出")?).await?;
+                    let Some(frame) = frame? else {
+                        return Err(self.peer.format_error("Codex 进程已退出").await);
+                    };
+                    self.receive(frame).await?;
                 },
             }
         }

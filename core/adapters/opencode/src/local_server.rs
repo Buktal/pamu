@@ -12,7 +12,6 @@ use std::{
 
 use reqwest::Url;
 use tokio::{
-    io::AsyncReadExt,
     sync::Mutex,
     time::{Instant, sleep},
 };
@@ -21,6 +20,7 @@ use uuid::Uuid;
 use pamu_adapter_support::{
     auth::inspect_local_api_or_auth_json,
     process::{self, ManagedChild},
+    stdio::StderrCapture,
 };
 use pamu_provider_api::{ProviderAuthStatus, ProviderSettings};
 
@@ -28,14 +28,16 @@ use crate::http::{
     Endpoint, LEGACY_V1_DIAGNOSTIC_CODE, ProbeError, effective_binary_path, validate_v2_semver,
 };
 
-/// Maximum stderr bytes retained from a failing local server startup for diagnostics.
-const MAX_STDERR_SNIPPET_BYTES: usize = 4096;
-
 /// Startup readiness deadline for a locally spawned `opencode serve` process.
 const LOCAL_STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Pool of shared local OpenCode 2.x servers keyed by instance identity, binary, and env fingerprint.
 pub(crate) type LocalServers = Mutex<HashMap<ServerKey, Weak<LocalServer>>>;
+
+/// Removes expired `Weak<LocalServer>` buckets from the shared pool before cache lookup or insert.
+pub(crate) fn prune_expired_servers(pool: &mut HashMap<ServerKey, Weak<LocalServer>>) {
+    pool.retain(|_, weak| weak.strong_count() > 0);
+}
 
 /// Composite pool key isolating local OpenCode 2.x servers by instance, binary, canonical workspace
 /// path, custom env, authorized external MCP fingerprint (`workspace_mcp_hash`), and trust state.
@@ -73,6 +75,7 @@ pub(crate) fn build_server_key(
 pub(crate) struct LocalServer {
     pub(crate) endpoint: Endpoint,
     child: Mutex<ManagedChild>,
+    stderr: StderrCapture,
 }
 
 /// Resolves the OpenCode CLI executable from instance overrides, `PATH`, or standard install locations.
@@ -137,17 +140,30 @@ pub(crate) async fn acquire_local_server(
 
     // Hold the pool lock across lookup and cold startup so concurrent threads share one process.
     let mut guard = servers.lock().await;
-    if let Some(existing) = guard.get(&key).and_then(Weak::upgrade)
-        && existing.child.lock().await.try_wait().ok() == Some(None)
-    {
-        return Ok(existing);
+    prune_expired_servers(&mut guard);
+    if let Some(existing) = guard.get(&key).and_then(Weak::upgrade) {
+        let wait_result = existing.child.lock().await.try_wait();
+        match wait_result {
+            Ok(None) => return Ok(existing),
+            Ok(Some(status)) => {
+                if let Some(tail) = existing
+                    .stderr
+                    .redacted_snippet(&settings.runtime.secret_values)
+                    .await
+                {
+                    log::warn!("Shared local OpenCode server exited ({status}); stderr: {tail}");
+                }
+            }
+            Err(_) => {}
+        }
     }
 
-    let (endpoint, child) =
+    let (endpoint, child, stderr) =
         launch_local_v2_server(&path, workspace, settings, project_trusted).await?;
     let server = Arc::new(LocalServer {
         endpoint,
         child: Mutex::new(child),
+        stderr,
     });
     guard.insert(key, Arc::downgrade(&server));
     Ok(server)
@@ -159,7 +175,7 @@ async fn launch_local_v2_server(
     workspace: &Path,
     settings: &ProviderSettings,
     project_trusted: bool,
-) -> Result<(Endpoint, ManagedChild), ProbeError> {
+) -> Result<(Endpoint, ManagedChild, StderrCapture), ProbeError> {
     let mut version_cmd = process::cli_command(executable).map_err(ProbeError::message)?;
     apply_instance_env(&mut version_cmd, &settings.runtime.environment);
     let cli_version = process::read_version(version_cmd, "OpenCode")
@@ -198,7 +214,13 @@ async fn launch_local_v2_server(
     drop(listener);
     let mut child = ManagedChild::spawn(command)
         .map_err(|error| ProbeError::message(format!("无法启动 OpenCode：{error}")))?;
-    let stderr_buf = spawn_stderr_collector(&mut child);
+    let stderr_capture = child
+        .take_stderr()
+        .map(StderrCapture::spawn)
+        .unwrap_or_default();
+    let mut extra_secrets = Vec::with_capacity(1 + settings.runtime.secret_values.len());
+    extra_secrets.push(password);
+    extra_secrets.extend(settings.runtime.secret_values.iter().cloned());
 
     let deadline = Instant::now() + LOCAL_STARTUP_TIMEOUT;
     loop {
@@ -206,9 +228,7 @@ async fn launch_local_v2_server(
             .try_wait()
             .map_err(|error| ProbeError::message(error.to_string()))?
         {
-            let snippet =
-                format_stderr_snippet(&stderr_buf, &password, &settings.runtime.secret_values)
-                    .await;
+            let snippet = stderr_capture.redacted_snippet(&extra_secrets).await;
             let detail = match snippet {
                 Some(text) => format!("OpenCode 服务启动失败（{status}）：{text}"),
                 None => format!("OpenCode 服务启动失败（{status}）"),
@@ -216,7 +236,7 @@ async fn launch_local_v2_server(
             return Err(ProbeError::message(detail));
         }
         match api.probe_v2_version().await {
-            Ok(_) => return Ok((api, child)),
+            Ok(_) => return Ok((api, child, stderr_capture)),
             Err(error)
                 if error.diagnostics.as_ref().is_some_and(|items| {
                     items
@@ -229,9 +249,7 @@ async fn launch_local_v2_server(
             Err(_) => {}
         }
         if Instant::now() >= deadline {
-            let snippet =
-                format_stderr_snippet(&stderr_buf, &password, &settings.runtime.secret_values)
-                    .await;
+            let snippet = stderr_capture.redacted_snippet(&extra_secrets).await;
             let detail = match snippet {
                 Some(text) => format!("OpenCode 服务启动超时：{text}"),
                 None => "OpenCode 服务启动超时".into(),
@@ -240,30 +258,6 @@ async fn launch_local_v2_server(
         }
         sleep(Duration::from_millis(100)).await;
     }
-}
-
-/// Drains child stderr asynchronously into a bounded diagnostic buffer.
-fn spawn_stderr_collector(child: &mut ManagedChild) -> Arc<Mutex<Vec<u8>>> {
-    let stderr_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
-    if let Some(mut stderr) = child.take_stderr() {
-        let capture = Arc::clone(&stderr_buf);
-        tokio::spawn(async move {
-            let mut chunk = [0u8; 1024];
-            loop {
-                match stderr.read(&mut chunk).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        let mut buf = capture.lock().await;
-                        let remaining = MAX_STDERR_SNIPPET_BYTES.saturating_sub(buf.len());
-                        if remaining > 0 {
-                            buf.extend_from_slice(&chunk[..n.min(remaining)]);
-                        }
-                    }
-                }
-            }
-        });
-    }
-    stderr_buf
 }
 
 /// Generates a random 32-byte lowercase hex password for a locally managed OpenCode 2.x server.
@@ -315,37 +309,6 @@ fn compute_env_fingerprint(entries: &[(String, String)]) -> String {
         }
     }
     format!("{hash:016x}")
-}
-
-/// Reads and redacts the bounded startup stderr snippet for failed local server launches.
-async fn format_stderr_snippet(
-    buffer: &Arc<Mutex<Vec<u8>>>,
-    generated_password: &str,
-    known_secrets: &[String],
-) -> Option<String> {
-    let raw = buffer.lock().await;
-    if raw.is_empty() {
-        return None;
-    }
-    let mut text = String::from_utf8_lossy(&raw).trim().to_string();
-    if text.is_empty() {
-        return None;
-    }
-    if !generated_password.is_empty() {
-        text = text.replace(generated_password, "[REDACTED]");
-    }
-    for secret in known_secrets {
-        if !secret.is_empty() {
-            text = text.replace(secret, "[REDACTED]");
-        }
-    }
-    let single_line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if single_line.chars().count() > 240 {
-        let head: String = single_line.chars().take(240).collect();
-        Some(format!("{head}..."))
-    } else {
-        Some(single_line)
-    }
 }
 
 /// Returns `$HOME/.opencode/bin` or `%USERPROFILE%\.opencode\bin` where OpenCode's native installer places binaries.

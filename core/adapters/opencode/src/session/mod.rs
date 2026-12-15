@@ -4,12 +4,16 @@
 
 pub(crate) mod dispatch;
 mod handlers;
+pub(crate) mod mcp;
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
 
 use reqwest::Method;
 use serde_json::json;
-use tokio::{sync::mpsc, time::timeout};
+use tokio::{
+    sync::mpsc,
+    time::{Instant, sleep, timeout},
+};
 use uuid::Uuid;
 
 use pamu_adapter_support::{
@@ -18,14 +22,14 @@ use pamu_adapter_support::{
     turn::{NativeOutcome, TurnDriver},
 };
 use pamu_provider_api::{
-    CompactionTrigger, ContextUsage, HydratedExternalMcpTransport, InteractionReply,
-    PermissionMode, ProviderCommand, ProviderEvent, ProviderFailure, ResolvedExternalMcpServer,
-    SessionContext, TurnInput, TurnStatus,
+    CompactionTrigger, ContextUsage, InteractionReply, PermissionMode, ProviderCommand,
+    ProviderEvent, ProviderFailure, SessionContext, TurnInput, TurnStatus,
 };
 
 use self::dispatch::apply_session_model;
+use self::mcp::sync_external_mcp_servers;
 use crate::{
-    catalog,
+    RemoteMcpRegistry, catalog,
     http::{self, Endpoint},
     interaction::{self, PendingRequest},
     local_server::{self, LocalServer, LocalServers},
@@ -34,63 +38,77 @@ use crate::{
     subagents::OpenCodeSubagentTracker,
 };
 
-/// Builds a native OpenCode 2.x `POST /api/mcp` registration payload preserving `server.name`.
-pub(crate) fn build_opencode_mcp_payload(server: &ResolvedExternalMcpServer) -> serde_json::Value {
-    match &server.transport {
-        HydratedExternalMcpTransport::Stdio {
-            command, args, env, ..
-        } => {
-            let mut cmd = Vec::with_capacity(1 + args.len());
-            cmd.push(command.clone());
-            cmd.extend(args.iter().cloned());
-            let mut config = serde_json::Map::new();
-            config.insert("type".into(), json!("local"));
-            config.insert("command".into(), json!(cmd));
-            config.insert("enabled".into(), json!(true));
-            if !env.is_empty() {
-                let env_map: serde_json::Map<String, serde_json::Value> = env
-                    .iter()
-                    .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
-                    .collect();
-                config.insert("environment".into(), serde_json::Value::Object(env_map));
-            }
-            json!({
-                "name": server.name,
-                "config": serde_json::Value::Object(config),
-            })
+/// Initial delay before reconnecting an idle OpenCode SSE stream that closed at clean EOF.
+pub(crate) const IDLE_SSE_BACKOFF_INITIAL: Duration = Duration::from_millis(250);
+
+/// Maximum delay between consecutive idle OpenCode SSE reconnect attempts.
+pub(crate) const IDLE_SSE_BACKOFF_MAX: Duration = Duration::from_secs(16);
+
+/// Minimum SSE connection lifetime considered healthy before resetting short-EOF failure streak.
+pub(crate) const IDLE_SSE_SHORT_CONN_THRESHOLD: Duration = Duration::from_secs(5);
+
+/// Consecutive short-lived idle SSE EOFs permitted before tripping the reconnect circuit breaker.
+pub(crate) const IDLE_SSE_MAX_CONSECUTIVE_SHORT_EOFS: u32 = 5;
+
+/// Exponential backoff and consecutive short-connection circuit breaker for idle SSE reconnects.
+#[derive(Clone, Debug)]
+pub(crate) struct SseReconnectPolicy {
+    initial_delay: Duration,
+    max_delay: Duration,
+    short_connection_threshold: Duration,
+    max_consecutive_short_eofs: u32,
+    consecutive_short_eofs: u32,
+}
+
+impl Default for SseReconnectPolicy {
+    /// Builds the production OpenCode SSE reconnect backoff and circuit-breaker policy.
+    fn default() -> Self {
+        Self::new(
+            IDLE_SSE_BACKOFF_INITIAL,
+            IDLE_SSE_BACKOFF_MAX,
+            IDLE_SSE_SHORT_CONN_THRESHOLD,
+            IDLE_SSE_MAX_CONSECUTIVE_SHORT_EOFS,
+        )
+    }
+}
+
+impl SseReconnectPolicy {
+    /// Creates an SSE reconnect policy with explicit backoff bounds and circuit-breaker limits.
+    pub(crate) fn new(
+        initial_delay: Duration,
+        max_delay: Duration,
+        short_connection_threshold: Duration,
+        max_consecutive_short_eofs: u32,
+    ) -> Self {
+        Self {
+            initial_delay,
+            max_delay,
+            short_connection_threshold,
+            max_consecutive_short_eofs,
+            consecutive_short_eofs: 0,
         }
-        HydratedExternalMcpTransport::StreamableHttp {
-            url,
-            headers,
-            bearer_token,
-        }
-        | HydratedExternalMcpTransport::Sse {
-            url,
-            headers,
-            bearer_token,
-        } => {
-            let mut config = serde_json::Map::new();
-            config.insert("type".into(), json!("remote"));
-            config.insert("url".into(), json!(url));
-            config.insert("enabled".into(), json!(true));
-            let mut header_map: serde_json::Map<String, serde_json::Value> = headers
-                .iter()
-                .map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone())))
-                .collect();
-            if let Some(token) = bearer_token.as_deref().filter(|t| !t.is_empty()) {
-                header_map.insert(
-                    "Authorization".into(),
-                    serde_json::Value::String(format!("Bearer {token}")),
+    }
+
+    /// Computes the next backoff delay after an idle SSE EOF or trips the circuit breaker.
+    pub(crate) fn on_idle_eof(
+        &mut self,
+        connection_lifetime: Duration,
+    ) -> Result<Duration, String> {
+        if connection_lifetime < self.short_connection_threshold {
+            self.consecutive_short_eofs = self.consecutive_short_eofs.saturating_add(1);
+            if self.consecutive_short_eofs >= self.max_consecutive_short_eofs {
+                return Err(
+                    "OpenCode 事件流连续短时断开，已触发重连断路保护，请检查服务状态后重试".into(),
                 );
             }
-            if !header_map.is_empty() {
-                config.insert("headers".into(), serde_json::Value::Object(header_map));
-            }
-            json!({
-                "name": server.name,
-                "config": serde_json::Value::Object(config),
-            })
+            let shift = self.consecutive_short_eofs.saturating_sub(1).min(16);
+            return Ok(self
+                .initial_delay
+                .saturating_mul(1u32 << shift)
+                .min(self.max_delay));
         }
+        self.consecutive_short_eofs = 0;
+        Ok(self.initial_delay)
     }
 }
 
@@ -160,6 +178,8 @@ impl Turn {
 pub(crate) struct Session {
     pub(super) api: Endpoint,
     stream: Sse,
+    stream_opened_at: Instant,
+    sse_reconnect: SseReconnectPolicy,
     pub(super) id: String,
     pub(super) workspace: PathBuf,
     pub(super) directory: String,
@@ -171,11 +191,19 @@ pub(crate) struct Session {
     pub(super) turn: Option<Turn>,
 }
 
+/// Outcome returned after waiting out idle SSE backoff and attempting to re-subscribe.
+enum IdleReconnectOutcome {
+    Reconnected,
+    Command(ProviderCommand),
+    Shutdown,
+}
+
 /// Opens or resumes an OpenCode 2.x session against a remote server or shared local server.
 pub(crate) async fn open(
     context: SessionContext,
     events: mpsc::Sender<ProviderEvent>,
     servers: &LocalServers,
+    remote_mcp_registry: &RemoteMcpRegistry,
 ) -> Result<(Session, Option<Arc<LocalServer>>), String> {
     let (api, server) = if let Some(url) = http::effective_server_url(&context.settings) {
         let api = Endpoint::external(url, context.settings.runtime.server_password.as_deref())?;
@@ -202,6 +230,7 @@ pub(crate) async fn open(
         .ok_or("工作目录无法用 UTF-8 表示")?
         .to_string();
     let stream = api.events().await?;
+    let stream_opened_at = Instant::now();
 
     let initial_model_ref = context
         .model_id
@@ -214,15 +243,17 @@ pub(crate) async fn open(
     let permissions = policy::session_permission_rules(context.permission_mode);
     let response = if let Some(id) = context.native_session.as_deref() {
         let existing = api.call(Method::GET, &["api", "session", id], None).await?;
-        let _ = api
-            .call(
-                Method::PATCH,
-                &["api", "session", id],
-                Some(json!({ "permissions": permissions })),
-            )
-            .await;
+        api.call(
+            Method::PATCH,
+            &["api", "session", id],
+            Some(json!({ "permissions": permissions })),
+        )
+        .await
+        .map_err(|err| format!("恢复 OpenCode 会话权限配置失败：{err}"))?;
         if let Some(ref model_ref) = initial_model_ref {
-            let _ = apply_session_model(&api, id, model_ref).await;
+            apply_session_model(&api, id, model_ref)
+                .await
+                .map_err(|err| format!("恢复 OpenCode 会话模型配置失败：{err}"))?;
         }
         existing
     } else {
@@ -248,14 +279,13 @@ pub(crate) async fn open(
         return Err("OpenCode 返回了未绑定的会话".into());
     }
 
-    for mcp_server in &context.workspace_trust.external_mcp_servers {
-        let payload = build_opencode_mcp_payload(mcp_server);
-        let _ = api.call(Method::POST, &["api", "mcp"], Some(payload)).await;
-    }
+    sync_external_mcp_servers(&api, &context, &events, remote_mcp_registry).await?;
 
     let session = Session {
         api,
         stream,
+        stream_opened_at,
+        sse_reconnect: SseReconnectPolicy::default(),
         id: id.into(),
         workspace: context.workspace,
         directory,
@@ -278,27 +308,90 @@ impl Session {
         loop {
             tokio::select! {
                 command = input.recv() => match command {
-                    Some(ProviderCommand::Start { turn_id, input }) => self.start(turn_id, input).await?,
-                    Some(ProviderCommand::Interrupt { turn_id }) => self.interrupt(turn_id).await?,
-                    Some(ProviderCommand::Respond { request_id, reply }) => self.respond(request_id, reply).await?,
-                    Some(ProviderCommand::Compact { turn_id, .. }) => self.compact(turn_id).await?,
-                    Some(ProviderCommand::CancelSubagent { native_subagent_id }) => {
-                        self.cancel_subagent(&native_subagent_id).await;
-                    }
-                    Some(ProviderCommand::Shutdown) | None => {
-                        if let Some(id) = self.turn.as_ref().map(|turn| turn.driver.id()) {
-                            let _ = timeout(Duration::from_secs(2), self.interrupt(id)).await;
+                    Some(cmd) => {
+                        if !self.handle_command(cmd).await? {
+                            return Ok(());
                         }
+                    }
+                    None => {
+                        self.interrupt_on_shutdown().await;
                         return Ok(());
                     }
                 },
                 frame = self.stream.next() => match frame? {
                     Some(event) => self.receive(event).await?,
-                    None if self.turn.is_none() => self.stream = self.api.events().await?,
+                    None if self.turn.is_none() => match self.reconnect_idle_stream(&mut input).await? {
+                        IdleReconnectOutcome::Reconnected => {}
+                        IdleReconnectOutcome::Command(cmd) => {
+                            if !self.handle_command(cmd).await? {
+                                return Ok(());
+                            }
+                        }
+                        IdleReconnectOutcome::Shutdown => return Ok(()),
+                    },
                     None => return Err("OpenCode 事件流断开。可从已保存会话继续。".into()),
                 },
             }
         }
+    }
+
+    /// Dispatches one runtime command; returns `false` when `Shutdown` should end the session loop.
+    async fn handle_command(&mut self, command: ProviderCommand) -> Result<bool, String> {
+        match command {
+            ProviderCommand::Start { turn_id, input } => self.start(turn_id, input).await?,
+            ProviderCommand::Interrupt { turn_id } => self.interrupt(turn_id).await?,
+            ProviderCommand::Respond { request_id, reply } => {
+                self.respond(request_id, reply).await?
+            }
+            ProviderCommand::Compact { turn_id, .. } => self.compact(turn_id).await?,
+            ProviderCommand::CancelSubagent { native_subagent_id } => {
+                self.cancel_subagent(&native_subagent_id).await;
+            }
+            ProviderCommand::Shutdown => {
+                self.interrupt_on_shutdown().await;
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Sends a best-effort bounded interrupt if a turn is active during session shutdown.
+    async fn interrupt_on_shutdown(&mut self) {
+        if let Some(id) = self.turn.as_ref().map(|turn| turn.driver.id()) {
+            let _ = timeout(Duration::from_secs(2), self.interrupt(id)).await;
+        }
+    }
+
+    /// Re-subscribes to `/api/event` after an idle EOF using exponential backoff and circuit breaking.
+    async fn reconnect_idle_stream(
+        &mut self,
+        input: &mut mpsc::Receiver<ProviderCommand>,
+    ) -> Result<IdleReconnectOutcome, String> {
+        let lifetime = self.stream_opened_at.elapsed();
+        let delay = self.sse_reconnect.on_idle_eof(lifetime)?;
+        log::warn!(
+            "OpenCode idle SSE closed after {}ms; reconnecting in {}ms",
+            lifetime.as_millis(),
+            delay.as_millis()
+        );
+        let timer = sleep(delay);
+        tokio::pin!(timer);
+        let pending_cmd = tokio::select! {
+            () = &mut timer => None,
+            cmd = input.recv() => match cmd {
+                Some(ProviderCommand::Shutdown) | None => {
+                    self.interrupt_on_shutdown().await;
+                    return Ok(IdleReconnectOutcome::Shutdown);
+                }
+                Some(other) => Some(other),
+            }
+        };
+        self.stream = self.api.events().await?;
+        self.stream_opened_at = Instant::now();
+        Ok(match pending_cmd {
+            Some(cmd) => IdleReconnectOutcome::Command(cmd),
+            None => IdleReconnectOutcome::Reconnected,
+        })
     }
 
     /// Starts one turn, hot-switching permission rules and model selection when changed, then sends prompt or command.

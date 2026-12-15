@@ -18,7 +18,7 @@ use agent_client_protocol::{
 };
 use tokio::time::timeout;
 
-use pamu_adapter_support::{process, sessions};
+use pamu_adapter_support::{process, sessions, stdio::StderrCapture};
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, NativeSessionSummary, ProviderSettings,
@@ -103,7 +103,7 @@ pub(crate) async fn run_list_native_sessions(
     let _temp_guard = resolved.temp_guard.clone();
     let command = build_spawn_command(&resolved, request.workspace.as_deref())
         .map_err(NativeSessionOpError::Io)?;
-    let (mut child, stdin, stdout) =
+    let (mut child, stdin, stdout, stderr) =
         process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let peer = transport::bridge(stdin, stdout);
 
@@ -157,13 +157,13 @@ pub(crate) async fn run_list_native_sessions(
     .await;
 
     reap_acp_child(&mut child).await;
-    match outcome {
-        Ok(Ok(inner)) => inner,
-        Ok(Err(proto_error)) => Err(classify_acp_error(proto_error)),
-        Err(_) => Err(NativeSessionOpError::Timeout(
-            "ACP 原生会话列表扫描超时".into(),
-        )),
-    }
+    finish_session_op_outcome(
+        outcome,
+        "ACP 原生会话列表扫描超时",
+        &stderr,
+        &settings.runtime.secret_values,
+    )
+    .await
 }
 
 /// Reads replayed read-only history for one ACP session via `session/load` when supported,
@@ -192,7 +192,7 @@ pub(crate) async fn run_read_native_session_history(
     let canonical_cwd = dunce::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
     let command =
         build_spawn_command(&resolved, Some(&canonical_cwd)).map_err(NativeSessionOpError::Io)?;
-    let (mut child, stdin, stdout) =
+    let (mut child, stdin, stdout, stderr) =
         process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let peer = transport::bridge(stdin, stdout);
 
@@ -248,13 +248,40 @@ pub(crate) async fn run_read_native_session_history(
     .await;
 
     reap_acp_child(&mut child).await;
-    match outcome {
-        Ok(Ok(inner)) => inner,
-        Ok(Err(proto_error)) => Err(classify_acp_error(proto_error)),
-        Err(_) => Err(NativeSessionOpError::Timeout(
-            "ACP 原生会话历史读取超时".into(),
-        )),
-    }
+    finish_session_op_outcome(
+        outcome,
+        "ACP 原生会话历史读取超时",
+        &stderr,
+        &settings.runtime.secret_values,
+    )
+    .await
+}
+
+/// Normalizes a bounded ACP session query outcome, enriching protocol and timeout failures with stderr.
+pub(crate) async fn finish_session_op_outcome<T>(
+    outcome: Result<
+        Result<Result<T, NativeSessionOpError>, agent_client_protocol::Error>,
+        tokio::time::error::Elapsed,
+    >,
+    timeout_message: &str,
+    stderr: &StderrCapture,
+    secrets: &[String],
+) -> Result<T, NativeSessionOpError> {
+    let err = match outcome {
+        Ok(Ok(Ok(value))) => return Ok(value),
+        Ok(Ok(Err(inner))) => inner,
+        Ok(Err(proto_error)) => classify_acp_error(proto_error),
+        Err(_) => NativeSessionOpError::Timeout(timeout_message.to_string()),
+    };
+    Err(match err {
+        NativeSessionOpError::Protocol(msg) => {
+            NativeSessionOpError::Protocol(stderr.format_error(msg, secrets).await)
+        }
+        NativeSessionOpError::Timeout(msg) => {
+            NativeSessionOpError::Timeout(stderr.format_error(msg, secrets).await)
+        }
+        other => other,
+    })
 }
 
 /// Drains replayed `SessionNotification` updates from a loaded ACP session into `NativeSessionHistory`.
@@ -371,7 +398,7 @@ fn empty_imported_turn() -> ImportedTurnRecord {
 }
 
 /// Maps ACP JSON-RPC errors onto typed `NativeSessionOpError` variants.
-fn classify_acp_error(error: agent_client_protocol::Error) -> NativeSessionOpError {
+pub(crate) fn classify_acp_error(error: agent_client_protocol::Error) -> NativeSessionOpError {
     let message = error.to_string();
     let lower = message.to_ascii_lowercase();
     if lower.contains("method not found")

@@ -9,6 +9,7 @@ pamu-adapter-support = { path = "../support" }
 pamu-provider-api = { path = "../../provider-api" }
 dunce = { workspace = true }
 futures-util = { workspace = true }
+log = { workspace = true }
 reqwest = { workspace = true }
 serde_json = { workspace = true }
 sse-stream = { workspace = true }

@@ -8,8 +8,8 @@ use std::{
 };
 
 use pamu_provider_api::{
-    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderSession, SessionContext,
-    SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus,
+    ProviderAdapter, ProviderCommand, ProviderEvent, ProviderNotice, ProviderSession,
+    SessionContext, SubagentItemDelta, SubagentLifecycleUpdate, SubagentStatus,
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -21,10 +21,14 @@ use crate::{
     RuntimeError,
     checkpoints::TurnCheckpointSummary,
     model::{ThreadChange, TurnStatus},
+    redaction::redact_secrets_with_values,
     storage::{INTERRUPTED_BY_EXIT_REASON, INTERRUPTED_UNSTARTED_BY_EXIT_REASON},
     support::now_epoch_millis,
-    turn::subagent::{
-        merge_subagent_delta_item, merge_subagent_lifecycle_item, subagent_item_identity,
+    turn::{
+        subagent::{
+            merge_subagent_delta_item, merge_subagent_lifecycle_item, subagent_item_identity,
+        },
+        terminal::truncate_utf8_head,
     },
 };
 
@@ -38,6 +42,73 @@ pub const INTERRUPT_DEADLINE: Duration = Duration::from_secs(15);
 
 /// Bounded wait for a deleted thread's active provider session to terminate before deleting SQLite rows.
 const THREAD_DELETE_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Maximum UTF-8 byte length retained on diagnostic notice detail strings broadcast to logs and UI.
+pub(in crate::runtime) const MAX_PROVIDER_NOTICE_DETAIL_BYTES: usize = 512;
+
+/// Maximum UTF-8 byte length retained on notice entity names (such as MCP server names).
+const MAX_PROVIDER_NOTICE_NAME_BYTES: usize = 128;
+
+/// Maximum UTF-8 byte length retained on sanitized server origin URLs in notices.
+const MAX_PROVIDER_NOTICE_URL_BYTES: usize = 256;
+
+/// Maximum unsynced server names included in a remote MCP isolation notice.
+const MAX_PROVIDER_NOTICE_LIST_ITEMS: usize = 16;
+
+/// Redacts secrets from `raw`, trims whitespace, and caps output to `max_bytes` UTF-8 bytes.
+fn sanitize_notice_text(raw: &str, known_secrets: &[String], max_bytes: usize) -> String {
+    let redacted = redact_secrets_with_values(raw.trim(), known_secrets);
+    let (bounded, _) = truncate_utf8_head(&redacted, max_bytes);
+    bounded
+}
+
+/// Scrubs known credentials and bounds verbose upstream detail strings on a `ProviderNotice`.
+pub(in crate::runtime) fn sanitize_provider_notice(
+    notice: ProviderNotice,
+    known_secrets: &[String],
+) -> ProviderNotice {
+    match notice {
+        ProviderNotice::ModelCatalogRefreshFailed { detail } => {
+            ProviderNotice::ModelCatalogRefreshFailed {
+                detail: sanitize_notice_text(
+                    &detail,
+                    known_secrets,
+                    MAX_PROVIDER_NOTICE_DETAIL_BYTES,
+                ),
+            }
+        }
+        ProviderNotice::ExternalMcpRegistrationFailed {
+            server_name,
+            detail,
+        } => ProviderNotice::ExternalMcpRegistrationFailed {
+            server_name: sanitize_notice_text(
+                &server_name,
+                known_secrets,
+                MAX_PROVIDER_NOTICE_NAME_BYTES,
+            ),
+            detail: sanitize_notice_text(&detail, known_secrets, MAX_PROVIDER_NOTICE_DETAIL_BYTES),
+        },
+        ProviderNotice::RemoteMcpIsolationNotice {
+            server_url,
+            unsynced_servers,
+        } => ProviderNotice::RemoteMcpIsolationNotice {
+            server_url: sanitize_notice_text(
+                &server_url,
+                known_secrets,
+                MAX_PROVIDER_NOTICE_URL_BYTES,
+            ),
+            unsynced_servers: unsynced_servers
+                .into_iter()
+                .take(MAX_PROVIDER_NOTICE_LIST_ITEMS)
+                .map(|name| {
+                    sanitize_notice_text(&name, known_secrets, MAX_PROVIDER_NOTICE_NAME_BYTES)
+                })
+                .filter(|name| !name.is_empty())
+                .collect(),
+        },
+        other => other,
+    }
+}
 
 /// Per-instance coordination state ensuring foreground session startups preempt and suppress
 /// background probes for the same provider instance (preventing duplicate slow CLI spawns).

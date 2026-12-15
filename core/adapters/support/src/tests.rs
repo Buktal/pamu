@@ -949,3 +949,185 @@ setTimeout(() => process.exit(0), 10000);
         }
     }
 }
+
+mod stdio {
+    use std::time::Duration;
+
+    use tokio::io::BufReader;
+
+    use crate::stdio::*;
+
+    /// Verifies `read_bounded_line` accepts exact 4 MiB LF/CRLF lines (including split `\r\n` chunk boundaries)
+    /// and immediately rejects lines exceeding `MAX_NDJSON_LINE_BYTES` without unbounded allocation.
+    #[tokio::test]
+    async fn read_bounded_line_enforces_exact_4mib_cap_for_lf_and_crlf() {
+        let exact_payload = "a".repeat(MAX_NDJSON_LINE_BYTES);
+
+        // 1. Exact 4 MiB with LF passes cleanly.
+        let mut lf_bytes = exact_payload.as_bytes().to_vec();
+        lf_bytes.push(b'\n');
+        let mut lf_reader = BufReader::with_capacity(4096, lf_bytes.as_slice());
+        let lf_line = read_bounded_line(&mut lf_reader, MAX_NDJSON_LINE_BYTES)
+            .await
+            .unwrap()
+            .expect("exact 4 MiB LF line must succeed");
+        assert_eq!(lf_line.len(), MAX_NDJSON_LINE_BYTES);
+        assert_eq!(
+            read_bounded_line(&mut lf_reader, MAX_NDJSON_LINE_BYTES)
+                .await
+                .unwrap(),
+            None
+        );
+
+        // 2. Exact 4 MiB with CRLF across tiny chunk capacity (splitting `\r` and `\n`) passes cleanly.
+        let mut crlf_bytes = exact_payload.as_bytes().to_vec();
+        crlf_bytes.extend_from_slice(b"\r\nnext\n");
+        let mut crlf_reader = BufReader::with_capacity(64, crlf_bytes.as_slice());
+        let crlf_line = read_bounded_line(&mut crlf_reader, MAX_NDJSON_LINE_BYTES)
+            .await
+            .unwrap()
+            .expect("exact 4 MiB CRLF line must succeed");
+        assert_eq!(crlf_line.len(), MAX_NDJSON_LINE_BYTES);
+        assert_eq!(
+            read_bounded_line(&mut crlf_reader, MAX_NDJSON_LINE_BYTES)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("next")
+        );
+
+        // 3. `MAX_NDJSON_LINE_BYTES + 1` bytes with LF is rejected.
+        let mut over_lf = vec![b'b'; MAX_NDJSON_LINE_BYTES + 1];
+        over_lf.push(b'\n');
+        let mut over_reader = BufReader::with_capacity(4096, over_lf.as_slice());
+        let err = read_bounded_line(&mut over_reader, MAX_NDJSON_LINE_BYTES)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            BoundedLineError::LineTooLong {
+                limit_bytes: MAX_NDJSON_LINE_BYTES
+            }
+        ));
+
+        // 4. Unterminated stream exceeding `MAX_NDJSON_LINE_BYTES` rejects at the cap boundary.
+        let unterminated = vec![b'c'; MAX_NDJSON_LINE_BYTES + 8192];
+        let mut unterminated_reader = BufReader::with_capacity(1024, unterminated.as_slice());
+        let err_unterminated = read_bounded_line(&mut unterminated_reader, MAX_NDJSON_LINE_BYTES)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err_unterminated,
+            BoundedLineError::LineTooLong {
+                limit_bytes: MAX_NDJSON_LINE_BYTES
+            }
+        ));
+    }
+
+    /// Verifies `StderrRingBuffer` caps storage at 4 KiB trailing bytes, aligns split multi-byte UTF-8
+    /// characters on wraparound, and redacts credentials and instance secrets before formatting.
+    #[test]
+    fn stderr_ring_buffer_retains_trailing_4kib_repairs_utf8_and_redacts_secrets() {
+        let mut ring = StderrRingBuffer::default();
+        // Prefix > 4 KiB ending with a multi-byte UTF-8 boundary spanning byte 4096, then trailing diagnostics.
+        let head = "prefix-old-log ".repeat(300);
+        ring.push_bytes(head.as_bytes());
+        assert!(ring.is_truncated());
+        assert_eq!(ring.snapshot_bytes().len(), MAX_STDERR_RING_BYTES);
+
+        // Split a 3-byte CJK character right across eviction by filling 4095 ASCII + `中` (3 bytes).
+        let mut split_ring = StderrRingBuffer::new(16);
+        split_ring.push_bytes(b"12345678901234");
+        split_ring.push_bytes("中tail".as_bytes());
+        assert!(split_ring.is_truncated());
+        let formatted_split =
+            format_redacted_stderr_bytes(&split_ring.snapshot_bytes(), true, &[], None)
+                .expect("split UTF-8 tail must still render cleanly");
+        assert!(!formatted_split.contains('\u{FFFD}'));
+        assert!(formatted_split.ends_with("tail"));
+
+        let diagnostic_tail = concat!(
+            "\nfatal error via https://alice:topsecret@proxy.example.com ",
+            "Authorization: Bearer tok-leak-secret-123 ",
+            "key=sk-ant-api03-abcdefghijklmnopqrstuvwxyz123456 ",
+            "vault=explicit-secret-value tail-marker"
+        );
+        ring.push_bytes(diagnostic_tail.as_bytes());
+        assert_eq!(ring.snapshot_bytes().len(), MAX_STDERR_RING_BYTES);
+
+        let extra_secrets = vec!["explicit-secret-value".to_string()];
+        let tail = format_redacted_stderr_bytes(
+            &ring.snapshot_bytes(),
+            ring.is_truncated(),
+            &extra_secrets,
+            None,
+        )
+        .expect("trailing diagnostic stderr must be retained");
+        assert!(tail.contains("tail-marker"), "got: {tail}");
+        assert!(!tail.contains("topsecret"), "URL password leaked: {tail}");
+        assert!(
+            !tail.contains("tok-leak-secret-123"),
+            "Bearer token leaked: {tail}"
+        );
+        assert!(!tail.contains("sk-ant-api03"), "API key leaked: {tail}");
+        assert!(
+            !tail.contains("explicit-secret-value"),
+            "explicit secret leaked: {tail}"
+        );
+    }
+
+    /// Verifies `JsonProcess` rejects > 4 MiB stdout lines and surfaces redacted 4 KiB child stderr on failure.
+    #[tokio::test]
+    async fn json_process_rejects_oversized_line_and_surfaces_redacted_stderr_on_crash() {
+        let _registry_lock = super::process_tree::global_registry_test_lock()
+            .lock()
+            .await;
+        let Ok(node) =
+            crate::process::resolve_executable("node", None, crate::process::native_entry)
+        else {
+            return;
+        };
+
+        // Case 1: Child prints a single > 4 MiB stdout JSON line.
+        let mut oversized_cmd = crate::process::command(&node);
+        oversized_cmd.args([
+            "-e",
+            "process.stdout.write('{\"text\":\"' + 'x'.repeat(4 * 1024 * 1024 + 32) + '\"}\\n');",
+        ]);
+        let mut oversized_proc = JsonProcess::spawn(oversized_cmd).unwrap();
+        let err = oversized_proc
+            .receive::<serde_json::Value>()
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("4194304") && err.contains("单行输出超过"),
+            "expected explicit 4 MiB line limit error, got: {err}"
+        );
+        oversized_proc.close().await;
+
+        // Case 2: Child writes > 4 KiB stderr with a secret at the end and exits before replying.
+        let mut crash_cmd = crate::process::command(&node);
+        crash_cmd.args([
+            "-e",
+            "process.stderr.write('noise-'.repeat(1000) + '\\nfatal crash Bearer my-crash-secret marker-tail\\n', () => process.exit(2));",
+        ]);
+        let mut crash_proc =
+            JsonProcess::spawn_with_secrets(crash_cmd, vec!["my-crash-secret".into()]).unwrap();
+        assert_eq!(
+            crash_proc.receive::<serde_json::Value>().await.unwrap(),
+            None
+        );
+        let formatted = tokio::time::timeout(
+            Duration::from_secs(2),
+            crash_proc.format_error("child exited unexpectedly"),
+        )
+        .await
+        .unwrap();
+        assert!(formatted.contains("marker-tail"), "got: {formatted}");
+        assert!(
+            !formatted.contains("my-crash-secret"),
+            "secret leaked into crash stderr: {formatted}"
+        );
+        crash_proc.close().await;
+    }
+}

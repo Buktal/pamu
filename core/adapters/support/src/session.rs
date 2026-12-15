@@ -10,7 +10,7 @@ use tokio::{sync::mpsc, time::timeout};
 
 use pamu_provider_api::{InteractionOption, ProviderCommand, ProviderEvent, ProviderSession};
 
-use crate::process::JsonProcess;
+use crate::stdio::JsonProcess;
 
 /// Default bounded capacity for runtime-to-adapter `ProviderCommand` channels.
 pub const DEFAULT_COMMAND_CHANNEL_CAPACITY: usize = 64;
@@ -62,6 +62,12 @@ pub trait JsonFrameTransport {
 
     /// Reads the next JSON frame from the transport, returning `Ok(None)` on clean EOF.
     fn receive_json(&mut self) -> impl Future<Output = Result<Option<Value>, String>> + Send;
+
+    /// Appends transport diagnostics (such as redacted child stderr tail) to an unexpected EOF error.
+    fn format_eof_error(&self, message: &str) -> impl Future<Output = String> + Send {
+        let message = message.to_string();
+        async move { message }
+    }
 }
 
 impl JsonFrameTransport for JsonProcess {
@@ -73,6 +79,11 @@ impl JsonFrameTransport for JsonProcess {
     /// Reads and parses one newline-delimited JSON frame from subprocess stdout.
     async fn receive_json(&mut self) -> Result<Option<Value>, String> {
         self.receive::<Value>().await
+    }
+
+    /// Attaches redacted subprocess stderr tail to an unexpected EOF diagnostic.
+    async fn format_eof_error(&self, message: &str) -> String {
+        self.format_error(message).await
     }
 }
 
@@ -158,6 +169,11 @@ impl<T: JsonFrameTransport> NdjsonChannel<T> {
         self.transport.receive_json().await
     }
 
+    /// Appends transport diagnostics (such as redacted child stderr tail) to an EOF/exit message.
+    pub async fn format_error(&self, message: &str) -> String {
+        self.transport.format_eof_error(message).await
+    }
+
     /// Sends `request` and reads live transport frames until `classify` returns `Matched`,
     /// bounded by `deadline`. Frames classified as `ReplyAndDiscard` are answered immediately,
     /// while frames classified as `Buffer` are preserved in bounded FIFO order for `next_frame`.
@@ -175,13 +191,11 @@ impl<T: JsonFrameTransport> NdjsonChannel<T> {
         self.transport.send_json(request).await?;
         // Read directly from the live transport rather than `self.buffered`: anything already
         // queued arrived before `request` was sent and must retain its earlier FIFO position.
-        timeout(deadline, async {
+        let outcome = timeout(deadline, async {
             loop {
-                let frame = self
-                    .transport
-                    .receive_json()
-                    .await?
-                    .ok_or_else(|| eof_message.to_string())?;
+                let Some(frame) = self.transport.receive_json().await? else {
+                    return Err(self.transport.format_eof_error(eof_message).await);
+                };
                 match classify(&frame) {
                     CorrelationAction::Matched(result) => return result,
                     CorrelationAction::ReplyAndDiscard(reply) => {
@@ -191,8 +205,11 @@ impl<T: JsonFrameTransport> NdjsonChannel<T> {
                 }
             }
         })
-        .await
-        .map_err(|_| timeout_message.to_string())?
+        .await;
+        match outcome {
+            Ok(inner) => inner,
+            Err(_) => Err(timeout_message.to_string()),
+        }
     }
 }
 

@@ -262,7 +262,7 @@ pub(crate) async fn run_list_catalog(
     let resolved = flavor.resolve_command(&settings)?;
     let _temp_guard = resolved.temp_guard.clone();
     let command = build_spawn_command(&resolved, Some(&workspace))?;
-    let (mut child, stdin, stdout) = process::spawn_piped(command)?;
+    let (mut child, stdin, stdout, stderr) = process::spawn_piped(command)?;
     let peer = transport::bridge(stdin, stdout);
 
     let probe = timeout(ACP_CATALOG_PROBE_TIMEOUT, async {
@@ -348,7 +348,14 @@ pub(crate) async fn run_list_catalog(
 
     match probe {
         Ok(Ok(catalog)) => Ok(catalog),
-        Ok(Err(error)) => Err(format!("ACP 模型目录查询失败：{error}")),
-        Err(_) => Err("ACP 模型目录查询超时".into()),
+        Ok(Err(error)) => Err(stderr
+            .format_error(
+                format!("ACP 模型目录查询失败：{error}"),
+                &settings.runtime.secret_values,
+            )
+            .await),
+        Err(_) => Err(stderr
+            .format_error("ACP 模型目录查询超时", &settings.runtime.secret_values)
+            .await),
     }
 }

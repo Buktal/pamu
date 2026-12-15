@@ -14,17 +14,14 @@ use std::{
 
 use pamu_provider_api::{ProviderUnavailableKind, util};
 pub use process_wrap::std::ChildWrapper as StdChildWrapper;
-use serde::{Serialize, de::DeserializeOwned};
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
-    process::{ChildStdin, ChildStdout, Command},
-    time::timeout,
-};
+use tokio::process::{ChildStdin, ChildStdout, Command};
+use tokio::{io::AsyncReadExt, time::timeout};
 
 pub use crate::process_tree::{
     MAX_MANAGED_PROCESSES, ManagedChild, ManagedProcessGuard, ManagedSpawnError, is_pamu_owned_pid,
     is_process_alive, reclaim_all_managed_processes,
 };
+use crate::stdio::StderrCapture;
 
 // npm/pnpm/scoop `.cmd` wrappers are tiny scripts; cap reads to avoid scanning real binaries.
 const MAX_CMD_SHIM_BYTES: u64 = 64 * 1024;
@@ -572,64 +569,19 @@ pub async fn read_version_combined_within(
     ))
 }
 
-pub struct JsonProcess {
-    child: ManagedChild,
-    stdin: ChildStdin,
-    stdout: Lines<BufReader<ChildStdout>>,
-}
-
-// Spawns the line-protocol subprocess under verified process-tree ownership and splits out its pipes.
+/// Spawns the line-protocol subprocess under verified process-tree ownership and splits out its
+/// piped stdio handles along with a 4 KiB redacted stderr ring collector.
 pub fn spawn_piped(
     mut command: Command,
-) -> Result<(ManagedChild, ChildStdin, ChildStdout), String> {
+) -> Result<(ManagedChild, ChildStdin, ChildStdout, StderrCapture), String> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null());
+        .stderr(Stdio::piped());
     let mut child = ManagedChild::spawn(command)?;
     let stdin = child.take_stdin().ok_or("Provider 缺少 stdin")?;
     let stdout = child.take_stdout().ok_or("Provider 缺少 stdout")?;
-    Ok((child, stdin, stdout))
-}
-
-impl JsonProcess {
-    pub fn spawn(command: Command) -> Result<Self, String> {
-        let (child, stdin, stdout) = spawn_piped(command)?;
-        Ok(Self {
-            child,
-            stdin,
-            stdout: BufReader::new(stdout).lines(),
-        })
-    }
-
-    pub async fn send<T: Serialize>(&mut self, message: &T) -> Result<(), String> {
-        let mut bytes = serde_json::to_vec(message).map_err(|error| error.to_string())?;
-        bytes.push(b'\n');
-        timeout(Duration::from_secs(5), self.stdin.write_all(&bytes))
-            .await
-            .map_err(|_| "Provider 进程读取命令超时".to_string())?
-            .map_err(|error| format!("无法写入 Provider 进程：{error}"))
-    }
-
-    pub async fn receive<T: DeserializeOwned>(&mut self) -> Result<Option<T>, String> {
-        self.stdout
-            .next_line()
-            .await
-            .map_err(|error| format!("无法读取 Provider 进程：{error}"))?
-            .map(|line| {
-                serde_json::from_str(&line)
-                    .map_err(|error| format!("Provider 事件格式错误：{error}"))
-            })
-            .transpose()
-    }
-
-    pub async fn close(self) {
-        let Self {
-            mut child, stdin, ..
-        } = self;
-        drop(stdin);
-        if timeout(Duration::from_secs(4), child.wait()).await.is_err() {
-            let _ = child.kill_tree().await;
-        }
-    }
+    let stderr = child.take_stderr().ok_or("Provider 缺少 stderr")?;
+    let stderr_capture = StderrCapture::spawn(stderr);
+    Ok((child, stdin, stdout, stderr_capture))
 }

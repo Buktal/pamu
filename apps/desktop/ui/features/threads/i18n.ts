@@ -113,6 +113,14 @@ export const threadsLocale = defineLocaleBundle({
       providerNoticeModelCatalogRefreshFailedTitle: "模型目录刷新失败",
       providerNoticeModelCatalogRefreshFailedDescription:
         "未能从运行时获取最新模型列表，部分自定义模型可能需要完整 provider/model 名称（{{detail}}）。",
+      providerNoticeExternalMcpRegistrationFailedTitle: "外部 MCP 服务注册失败",
+      providerNoticeExternalMcpRegistrationFailedDescription:
+        "未能向当前会话注册外部 MCP 服务「{{serverName}}」：{{detail}}。",
+      providerNoticeRemoteMcpIsolationTitle: "远端服务共享外部 MCP 状态",
+      providerNoticeRemoteMcpIsolationDescription:
+        "远端 OpenCode 服务（{{serverUrl}}）在多会话间共享 MCP 状态，变更或禁用外部 MCP 后若未隔离生效，请单独重启远端服务。",
+      providerNoticeRemoteMcpIsolationUnsyncedDescription:
+        "远端 OpenCode 服务（{{serverUrl}}）无法自动停用已禁用的外部 MCP（{{servers}}），其 MCP 状态会在远端会话间共享。",
       statusQueued: "排队中",
       statusStarting: "启动中",
       statusRunning: "输出中",
@@ -394,6 +402,16 @@ export const threadsLocale = defineLocaleBundle({
         "Model catalog refresh failed",
       providerNoticeModelCatalogRefreshFailedDescription:
         "Failed to refresh the live model catalog from runtime; custom models may need explicit provider/model names ({{detail}}).",
+      providerNoticeExternalMcpRegistrationFailedTitle:
+        "External MCP registration failed",
+      providerNoticeExternalMcpRegistrationFailedDescription:
+        'Failed to register external MCP server "{{serverName}}" for this session: {{detail}}.',
+      providerNoticeRemoteMcpIsolationTitle:
+        "Remote server shares external MCP state",
+      providerNoticeRemoteMcpIsolationDescription:
+        "Remote OpenCode server ({{serverUrl}}) shares MCP state across sessions; restart the remote server if changed or disabled external MCP tools must be strictly isolated.",
+      providerNoticeRemoteMcpIsolationUnsyncedDescription:
+        "Remote OpenCode server ({{serverUrl}}) could not automatically disconnect disabled external MCP servers ({{servers}}); remote sessions continue sharing that state.",
       statusQueued: "Queued",
       statusStarting: "Starting",
       statusRunning: "Streaming",

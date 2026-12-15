@@ -24,6 +24,7 @@ import {
   MAX_CACHED_THREAD_PROJECTIONS,
   MAX_PENDING_DELTA_BATCH_SIZE,
   prependHistoryPage,
+  providerNoticeKey,
   reconcileIncomingSnapshot,
   type StreamFrameScheduler,
   type ThreadStreamTransport,
@@ -2620,5 +2621,23 @@ describe("Streaming delta batching and frame coalescing", () => {
     if (cleared.kind === "replaced") {
       expect(cleared.snapshot.notices).toEqual([]);
     }
+
+    // New OpenCode MCP registration & remote isolation notice keys deduplicate deterministically.
+    expect(
+      providerNoticeKey({
+        kind: "external_mcp_registration_failed",
+        serverName: "github",
+        detail: "timeout",
+      }),
+    ).toBe("external_mcp_registration_failed:github:timeout");
+    expect(
+      providerNoticeKey({
+        kind: "remote_mcp_isolation_notice",
+        serverUrl: "https://opencode.example.com",
+        unsyncedServers: ["github", "linear"],
+      }),
+    ).toBe(
+      "remote_mcp_isolation_notice:https://opencode.example.com:github,linear",
+    );
   });
 });

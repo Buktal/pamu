@@ -36,6 +36,14 @@ pub enum ProviderNotice {
     ModelCatalogRefreshFailed {
         detail: String,
     },
+    ExternalMcpRegistrationFailed {
+        server_name: String,
+        detail: String,
+    },
+    RemoteMcpIsolationNotice {
+        server_url: String,
+        unsynced_servers: Vec<String>,
+    },
 }
 
 // Commands sent from the orchestration runtime to an open native provider session.

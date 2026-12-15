@@ -1002,3 +1002,84 @@ async fn acp_wires_authenticate_method_id_and_merges_custom_models() {
     assert_eq!(payload["authMethodId"], "oauth-token");
     runtime.shutdown().await;
 }
+
+/// Verifies ACP child stderr crashes surface a 4 KiB redacted snippet and oversized > 4 MiB stdout lines
+/// fail cleanly without buffering unboundedly.
+#[tokio::test]
+async fn acp_rejects_oversized_line_and_captures_redacted_crash_stderr() {
+    let peer = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp.js");
+    let folder = tempfile::tempdir().unwrap();
+    let database = folder.path().join("runtime.sqlite3");
+    let adapter: Arc<dyn ProviderAdapter> = Arc::new(AcpAdapter::generic());
+    let runtime = AgentRuntime::open(&database, [adapter]).unwrap();
+    let limit = Duration::from_secs(20);
+
+    // 1. Subprocess crash writing stderr containing secrets captures redacted stderr tail.
+    let crash_thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: generic_acp_settings(&peer, "acp-stderr-crash", vec![]),
+            instance_id: Some("acp-stderr-crash".into()),
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let crash_turn = send_complete(
+        &runtime,
+        crash_thread,
+        Uuid::new_v4(),
+        "crash-stderr-secret",
+        limit,
+    )
+    .await;
+    assert_eq!(crash_turn.status, TurnStatus::Failed);
+    let crash_error = crash_turn.error.unwrap_or_default();
+    assert!(
+        crash_error.contains("stderr") && crash_error.contains("acp-crash-marker"),
+        "expected redacted stderr snippet in turn failure, got: {crash_error}"
+    );
+    assert!(
+        !crash_error.contains("tok-acp-secret-999")
+            && !crash_error.contains("sk-ant-api03-abcdefghijklmnop123456"),
+        "ACP crash error leaked stderr secrets: {crash_error}"
+    );
+
+    // 2. Subprocess emitting > 4 MiB single JSON line disconnects cleanly with line-limit error.
+    let oversized_thread = runtime
+        .create_thread(CreateThread {
+            workspace: folder.path().into(),
+            worktree_path: None,
+            worktree_branch: None,
+            worktree_strategy: None,
+            provider: generic_acp_settings(&peer, "acp-oversized", vec![]),
+            instance_id: Some("acp-oversized".into()),
+            permission_mode: None,
+            model_id: None,
+            reasoning_effort: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let oversized_turn = send_complete(
+        &runtime,
+        oversized_thread,
+        Uuid::new_v4(),
+        "oversized-line",
+        limit,
+    )
+    .await;
+    assert_eq!(oversized_turn.status, TurnStatus::Failed);
+    let oversized_error = oversized_turn.error.unwrap_or_default();
+    assert!(
+        oversized_error.contains("4194304") || oversized_error.contains("单行超过"),
+        "expected 4 MiB single-line rejection error, got: {oversized_error}"
+    );
+
+    runtime.shutdown().await;
+}

@@ -129,6 +129,17 @@ impl Endpoint {
         })
     }
 
+    /// Returns the credential-, query-, and fragment-free server origin plus normalized base path.
+    pub(crate) fn sanitized_origin(&self) -> String {
+        let scheme = self.url.scheme();
+        let host = self.url.host_str().unwrap_or("localhost");
+        let base_path = self.url.path().trim_end_matches('/');
+        match self.url.port() {
+            Some(port) => format!("{scheme}://{host}:{port}{base_path}"),
+            None => format!("{scheme}://{host}{base_path}"),
+        }
+    }
+
     /// Builds an authenticated HTTP request for the given path segments and optional query pairs.
     fn request(
         &self,

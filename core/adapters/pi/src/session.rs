@@ -8,9 +8,9 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    process::JsonProcess,
     reasoning::normalize_reasoning_effort,
     session::{self, NdjsonChannel},
+    stdio::JsonProcess,
     turn::{NativeOutcome, TurnDriver},
 };
 use pamu_provider_api::{
@@ -21,7 +21,7 @@ use pamu_provider_api::{
 use crate::{
     catalog::{
         ReportedModel, is_valid_thinking_level, parse_available_models, parse_compact_command,
-        resolve_model_slug_checked, rpc_request,
+        resolve_model_slug_checked, resolve_thinking_reset_target, rpc_request,
     },
     events::{build_pi_failure, build_prompt_payload, parse_pi_context_usage},
     interaction,
@@ -158,7 +158,12 @@ impl Session {
                     Some(ProviderCommand::CancelSubagent { .. }) => {}
                     Some(ProviderCommand::Shutdown) | None => return Ok(()),
                 },
-                event = self.channel.next_frame() => self.receive(event?.ok_or("Pi 进程已退出")?).await?,
+                event = self.channel.next_frame() => {
+                    let Some(event) = event? else {
+                        return Err(self.channel.format_error("Pi 进程已退出").await);
+                    };
+                    self.receive(event).await?;
+                },
             }
         }
     }
@@ -776,21 +781,4 @@ impl Session {
 /// Extracts a human-readable error message from a failed Pi RPC response frame.
 fn error_text(event: &Value) -> String {
     event["error"].as_str().unwrap_or("Pi RPC 请求失败").into()
-}
-
-/// Resolves the target thinking level when clearing per-turn `reasoning_effort` overrides.
-pub(crate) fn resolve_thinking_reset_target(
-    baseline_thinking: Option<&str>,
-    applied_thinking: Option<&str>,
-) -> Option<String> {
-    applied_thinking?;
-    if applied_thinking == baseline_thinking {
-        return None;
-    }
-    Some(
-        baseline_thinking
-            .filter(|level| is_valid_thinking_level(level))
-            .unwrap_or("off")
-            .to_string(),
-    )
 }

@@ -440,3 +440,47 @@ mod policy {
         );
     }
 }
+
+mod transport {
+    use std::{
+        pin::Pin,
+        task::{Context, Poll},
+    };
+
+    use futures::{Sink, channel::mpsc, task::noop_waker_ref};
+
+    use crate::transport::*;
+
+    /// Verifies `LineSink` enforces finite bounded channel capacity with `Poll::Pending` backpressure
+    /// while permitting outbound attachment frames and relieving backpressure on drain.
+    #[test]
+    fn line_sink_applies_bounded_backpressure() {
+        assert_eq!(ACP_TRANSPORT_CHANNEL_CAPACITY, 128);
+
+        let (tx, mut rx) = mpsc::channel::<String>(1);
+        let mut sink = LineSink::new(tx);
+        let mut cx = Context::from_waker(noop_waker_ref());
+
+        // Bounded `mpsc::channel(1)` accepts `cap + 1` messages from one sender, then applies backpressure (`Pending`).
+        for idx in 0..2 {
+            assert!(matches!(
+                Pin::new(&mut sink).poll_ready(&mut cx),
+                Poll::Ready(Ok(()))
+            ));
+            Pin::new(&mut sink)
+                .start_send(format!("frame-{idx}"))
+                .unwrap();
+        }
+        assert!(matches!(
+            Pin::new(&mut sink).poll_ready(&mut cx),
+            Poll::Pending
+        ));
+
+        // Draining one frame from the receiver relieves backpressure immediately.
+        assert_eq!(rx.try_recv().unwrap(), "frame-0");
+        assert!(matches!(
+            Pin::new(&mut sink).poll_ready(&mut cx),
+            Poll::Ready(Ok(()))
+        ));
+    }
+}

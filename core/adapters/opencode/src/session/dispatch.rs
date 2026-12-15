@@ -362,28 +362,34 @@ impl Session {
             action,
             &resources,
         ) {
-            PermissionDecision::AutoAllow => {
-                let _ = interaction::reply_permission(
-                    &self.api,
-                    target_session_id,
-                    request_id,
-                    "once",
-                    None,
-                )
-                .await;
-                Ok(())
-            }
-            PermissionDecision::HardReject(reason) => {
-                let _ = interaction::reply_permission(
-                    &self.api,
-                    target_session_id,
-                    request_id,
-                    "reject",
-                    Some(reason),
-                )
-                .await;
-                Ok(())
-            }
+            PermissionDecision::AutoAllow => interaction::reply_permission(
+                &self.api,
+                target_session_id,
+                request_id,
+                "once",
+                None,
+            )
+            .await
+            .map_err(|err| {
+                log::warn!(
+                    "Failed to deliver OpenCode auto-allow permission reply ({request_id}): {err}"
+                );
+                format!("自动放行 OpenCode 权限请求失败：{err}")
+            }),
+            PermissionDecision::HardReject(reason) => interaction::reply_permission(
+                &self.api,
+                target_session_id,
+                request_id,
+                "reject",
+                Some(reason),
+            )
+            .await
+            .map_err(|err| {
+                log::warn!(
+                    "Failed to deliver OpenCode hard-reject permission reply ({request_id}): {err}"
+                );
+                format!("自动拒绝 OpenCode 权限请求失败：{err}")
+            }),
             PermissionDecision::PromptUser => {
                 if let Some((interaction, pending)) =
                     interaction::decode_permission(target_session_id, data)

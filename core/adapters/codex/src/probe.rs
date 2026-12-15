@@ -6,7 +6,10 @@ use std::{path::Path, process::Stdio, time::Duration};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-use pamu_adapter_support::process::{self, CliProbeError, JsonProcess};
+use pamu_adapter_support::{
+    process::{self, CliProbeError},
+    stdio::JsonProcess,
+};
 use pamu_provider_api::{ProviderAuthStatus, ProviderSettings, ProviderStatus};
 
 use crate::{

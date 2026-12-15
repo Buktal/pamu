@@ -16,7 +16,7 @@ pub mod host_contracts;
 pub mod marketplace;
 pub mod model;
 pub mod pull_requests;
-pub mod redaction;
+pub use pamu_provider_api::redaction;
 mod runtime;
 pub mod session_ops;
 mod storage;

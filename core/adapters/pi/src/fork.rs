@@ -12,10 +12,7 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use pamu_adapter_support::{
-    process::{self, JsonProcess},
-    session::NdjsonChannel,
-};
+use pamu_adapter_support::{process, session::NdjsonChannel, stdio::JsonProcess};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionOpError, PermissionMode,
     ProviderSettings,

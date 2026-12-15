@@ -8,6 +8,7 @@ pub mod external_mcp;
 pub mod instances;
 mod interactions;
 mod protocol;
+pub mod redaction;
 mod session_ops;
 mod turn;
 pub mod usage;

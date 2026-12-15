@@ -8,8 +8,9 @@ use serde_json::{Map, Value, json};
 use tokio::time::timeout;
 
 use pamu_adapter_support::{
-    process::{self, JsonProcess},
+    process,
     sessions::{self, DEFAULT_SCAN_MAX_TOTAL, DEFAULT_SCAN_PAGE_SIZE},
+    stdio::JsonProcess,
 };
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionListPage,

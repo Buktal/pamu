@@ -10,8 +10,9 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    process::{self, JsonProcess},
+    process,
     session::{CorrelationAction, NdjsonChannel},
+    stdio::JsonProcess,
 };
 use pamu_provider_api::{
     ModelInfo, PermissionMode, ProviderCatalog, ProviderSettings, SlashCommandInfo,
@@ -41,6 +42,23 @@ pub(crate) struct ReportedModel {
 /// Returns whether `level` is a valid Pi `set_thinking_level` identifier.
 pub(crate) fn is_valid_thinking_level(level: &str) -> bool {
     is_canonical_reasoning_effort(level)
+}
+
+/// Resolves the target thinking level when clearing per-turn `reasoning_effort` overrides.
+pub(crate) fn resolve_thinking_reset_target(
+    baseline_thinking: Option<&str>,
+    applied_thinking: Option<&str>,
+) -> Option<String> {
+    applied_thinking?;
+    if applied_thinking == baseline_thinking {
+        return None;
+    }
+    Some(
+        baseline_thinking
+            .filter(|level| is_valid_thinking_level(level))
+            .unwrap_or("off")
+            .to_string(),
+    )
 }
 
 /// Runs an on-demand ephemeral Pi RPC probe to discover available models and native slash commands.

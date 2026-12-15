@@ -14,7 +14,7 @@ use agent_client_protocol::{
         },
     },
 };
-use pamu_adapter_support::process;
+use pamu_adapter_support::{process, stdio::StderrCapture};
 use pamu_provider_api::{
     ModelInfo, ProviderCatalog, ProviderDriverConfig, ProviderSettings, SlashCommandInfo,
 };
@@ -115,7 +115,7 @@ pub(crate) async fn probe_antigravity_catalog(
     let resolved = flavor.resolve_command(&settings)?;
     let _temp_guard = resolved.temp_guard.clone();
     let command = build_spawn_command(&resolved, Some(&workspace))?;
-    let (mut child, stdin, stdout) = process::spawn_piped(command)?;
+    let (mut child, stdin, stdout, stderr) = process::spawn_piped(command)?;
     let peer = transport::bridge(stdin, stdout);
 
     let auth_method = configured_auth_method(&settings);
@@ -211,9 +211,25 @@ pub(crate) async fn probe_antigravity_catalog(
         let _ = child.kill_tree().await;
     }
 
+    format_catalog_probe_outcome(probe, &stderr, &settings.runtime.secret_values).await
+}
+
+/// Converts a bounded Antigravity ACP catalog probe outcome into a user-facing error with stderr tail.
+async fn format_catalog_probe_outcome(
+    probe: Result<
+        Result<ProviderCatalog, agent_client_protocol::Error>,
+        tokio::time::error::Elapsed,
+    >,
+    stderr: &StderrCapture,
+    secrets: &[String],
+) -> Result<ProviderCatalog, String> {
     match probe {
         Ok(Ok(catalog)) => Ok(catalog),
-        Ok(Err(error)) => Err(format!("Antigravity 模型目录查询失败：{error}")),
-        Err(_) => Err("Antigravity 模型目录查询超时".into()),
+        Ok(Err(error)) => Err(stderr
+            .format_error(format!("Antigravity 模型目录查询失败：{error}"), secrets)
+            .await),
+        Err(_) => Err(stderr
+            .format_error("Antigravity 模型目录查询超时", secrets)
+            .await),
     }
 }

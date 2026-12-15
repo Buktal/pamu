@@ -7,7 +7,7 @@ use std::{path::PathBuf, time::Duration};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-use pamu_adapter_support::process::{self, JsonProcess};
+use pamu_adapter_support::{process, stdio::JsonProcess};
 use pamu_provider_api::{
     ModelInfo, ProviderCatalog, ProviderSettings, WorkspaceSessionTrustPolicy,
 };

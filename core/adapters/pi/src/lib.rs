@@ -24,8 +24,9 @@ use std::{
 use uuid::Uuid;
 
 use pamu_adapter_support::{
-    process::{self, CliProbeError, JsonProcess},
+    process::{self, CliProbeError},
     session as support_session,
+    stdio::JsonProcess,
 };
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
@@ -176,7 +177,10 @@ impl ProviderAdapter for PiAdapter {
             command
                 .env(PERMISSION_MODE_ENV, context.permission_mode.as_str())
                 .env(WORKSPACE_ROOT_ENV, canonical_workspace);
-            let process = JsonProcess::spawn(command)?;
+            let process = JsonProcess::spawn_with_secrets(
+                command,
+                context.settings.runtime.secret_values.clone(),
+            )?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(session::run(process, context, input, output));
             Ok(session)

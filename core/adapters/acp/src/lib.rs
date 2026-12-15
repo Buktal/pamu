@@ -25,7 +25,7 @@ use std::{
 use agent_client_protocol::Client;
 use tokio::{sync::mpsc, time::timeout};
 
-use pamu_adapter_support::{process, session as support_session};
+use pamu_adapter_support::{process, session as support_session, stdio::StderrCapture};
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
     NativeSessionListRequest, NativeSessionOpError, ProviderAdapter, ProviderAuthStatus,
@@ -162,10 +162,10 @@ impl ProviderAdapter for AcpAdapter {
             let resolved = flavor.resolve_command(&context.settings)?;
             let temp_guard = resolved.temp_guard.clone();
             let command = flavor::build_spawn_command(&resolved, Some(&context.workspace))?;
-            let (child, stdin, stdout) = process::spawn_piped(command)?;
+            let (child, stdin, stdout, stderr) = process::spawn_piped(command)?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(run(
-                child, stdin, stdout, flavor, context, input, output, temp_guard,
+                child, stdin, stdout, stderr, flavor, context, input, output, temp_guard,
             ));
             Ok(session)
         })
@@ -178,6 +178,7 @@ async fn run(
     mut child: process::ManagedChild,
     stdin: tokio::process::ChildStdin,
     stdout: tokio::process::ChildStdout,
+    stderr: StderrCapture,
     flavor: Arc<dyn AcpFlavor>,
     context: SessionContext,
     input: mpsc::Receiver<ProviderCommand>,
@@ -188,6 +189,7 @@ async fn run(
     // defer failure to the disconnect path, avoiding prompts sent to a dead session and
     // disconnects misreported as protocol errors.
     let dead = Arc::new(AtomicBool::new(false));
+    let secret_values = context.settings.runtime.secret_values.clone();
     let peer = transport::bridge_with_eof_flag(stdin, stdout, Some(dead.clone()));
     let session_dead = dead.clone();
     let mut protocol = Box::pin(Client.v1().name("Pamu").connect_with(peer, async |cx| {
@@ -215,31 +217,36 @@ async fn run(
             }
         }
     };
-    let reason = match event {
+    let (base_reason, include_stderr) = match event {
         RunEvent::Exited(status) => match status {
-            Ok(status) => format!("ACP 进程已退出：{status}"),
-            Err(error) => format!("ACP 进程状态未知：{error}"),
+            Ok(status) => (format!("ACP 进程已退出：{status}"), true),
+            Err(error) => (format!("ACP 进程状态未知：{error}"), true),
         },
         RunEvent::Protocol(outcome) => {
             let pipe_eof = dead.load(Ordering::Acquire);
             match timeout(Duration::from_secs(4), child.wait()).await {
                 Ok(status) if pipe_eof => match status {
-                    Ok(status) => format!("ACP 进程已退出：{status}"),
-                    Err(error) => format!("ACP 进程状态未知：{error}"),
+                    Ok(status) => (format!("ACP 进程已退出：{status}"), true),
+                    Err(error) => (format!("ACP 进程状态未知：{error}"), true),
                 },
                 Ok(_) => match outcome {
-                    Ok(()) => "ACP 会话已关闭".to_string(),
-                    Err(error) => format!("ACP 连接中断：{error}"),
+                    Ok(()) => ("ACP 会话已关闭".to_string(), false),
+                    Err(error) => (format!("ACP 连接中断：{error}"), true),
                 },
                 Err(_) => {
                     let _ = child.kill_tree().await;
                     match outcome {
-                        Ok(()) => "ACP 会话已关闭".to_string(),
-                        Err(error) => format!("ACP 连接中断：{error}"),
+                        Ok(()) => ("ACP 会话已关闭".to_string(), false),
+                        Err(error) => (format!("ACP 连接中断：{error}"), true),
                     }
                 }
             }
         }
+    };
+    let reason = if include_stderr {
+        stderr.format_error(base_reason, &secret_values).await
+    } else {
+        base_reason
     };
     drop(temp_guard);
 

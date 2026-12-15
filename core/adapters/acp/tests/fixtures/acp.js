@@ -228,6 +228,18 @@ async function runPrompt(id, text) {
       chunk("half");
       process.exit(1);
     }
+    if (text === "crash-stderr-secret") {
+      chunk("before-stderr-crash");
+      process.stderr.write(
+        "acp-crash-marker Authorization: Bearer tok-acp-secret-999 sk-ant-api03-abcdefghijklmnop123456\n",
+        () => process.exit(2),
+      );
+      return;
+    }
+    if (text === "oversized-line") {
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "z".repeat(4 * 1024 * 1024 + 64) } });
+      return;
+    }
     if (text === "crash-approval") {
       chunk("working");
       send({

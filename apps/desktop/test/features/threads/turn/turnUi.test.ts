@@ -805,6 +805,16 @@ describe("ProviderNoticeBanner", () => {
         kind: "model_catalog_refresh_failed",
         detail: "get_available_models timed out",
       },
+      {
+        kind: "external_mcp_registration_failed",
+        serverName: "linear-ext",
+        detail: "HTTP 500",
+      },
+      {
+        kind: "remote_mcp_isolation_notice",
+        serverUrl: "http://127.0.0.1:4096",
+        unsyncedServers: ["github-ext"],
+      },
     ];
 
     const html = renderToStaticMarkup(
@@ -820,7 +830,15 @@ describe("ProviderNoticeBanner", () => {
     expect(html).toContain(
       'data-testid="provider-notice-model_catalog_refresh_failed"',
     );
+    expect(html).toContain(
+      'data-testid="provider-notice-external_mcp_registration_failed"',
+    );
+    expect(html).toContain(
+      'data-testid="provider-notice-remote_mcp_isolation_notice"',
+    );
     expect(html).toContain("github-ext");
+    expect(html).toContain("linear-ext");
+    expect(html).toContain("http://127.0.0.1:4096");
     expect(html).toContain("PATH");
     expect(html).toContain("slack-ext");
     expect(html).toContain("SHARED_TOKEN");

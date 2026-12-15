@@ -204,15 +204,15 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
         Some("off")
     );
     assert_eq!(
-        crate::session::resolve_thinking_reset_target(None, Some("high")).as_deref(),
+        crate::catalog::resolve_thinking_reset_target(None, Some("high")).as_deref(),
         Some("off")
     );
     assert_eq!(
-        crate::session::resolve_thinking_reset_target(Some("medium"), Some("high")).as_deref(),
+        crate::catalog::resolve_thinking_reset_target(Some("medium"), Some("high")).as_deref(),
         Some("medium")
     );
     assert_eq!(
-        crate::session::resolve_thinking_reset_target(Some("high"), Some("high")),
+        crate::catalog::resolve_thinking_reset_target(Some("high"), Some("high")),
         None
     );
 

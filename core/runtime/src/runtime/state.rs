@@ -30,14 +30,10 @@ use crate::{
         ThreadSnapshot, TurnQueueBlocker, TurnQueueSummary, TurnStatus,
     },
     pull_requests::GitDeliveryExitSummaryProvider,
-    redaction::redact_secrets_with_values,
     storage::{HistoryPagePolicy, SearchPolicy, StoreHandle, TurnCheckpoint},
     support::now_epoch_millis,
     terminal::TerminalExitSummaryProvider,
-    turn::{
-        live::{LiveTurnState, StreamingConfig},
-        terminal::truncate_utf8_head,
-    },
+    turn::live::{LiveTurnState, StreamingConfig},
     usage::{
         PricingCatalogService, PricingResolver, PricingSyncStatus, QuotaWindowSlot,
         RuntimeInstanceFailureSummary, UsagePolicy,
@@ -200,24 +196,6 @@ impl Connection {
             self.notices.remove(0);
         }
         self.notices.push(notice);
-    }
-}
-
-/// Maximum UTF-8 byte length retained on diagnostic notice detail strings broadcast to logs and UI.
-pub(in crate::runtime) const MAX_PROVIDER_NOTICE_DETAIL_BYTES: usize = 512;
-
-/// Scrubs known credentials and bounds verbose upstream detail strings on a `ProviderNotice`.
-pub(in crate::runtime) fn sanitize_provider_notice(
-    notice: ProviderNotice,
-    known_secrets: &[String],
-) -> ProviderNotice {
-    match notice {
-        ProviderNotice::ModelCatalogRefreshFailed { detail } => {
-            let redacted = redact_secrets_with_values(detail.trim(), known_secrets);
-            let (bounded, _) = truncate_utf8_head(&redacted, MAX_PROVIDER_NOTICE_DETAIL_BYTES);
-            ProviderNotice::ModelCatalogRefreshFailed { detail: bounded }
-        }
-        other => other,
     }
 }
 

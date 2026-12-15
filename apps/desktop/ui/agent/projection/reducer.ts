@@ -548,6 +548,10 @@ export function providerNoticeKey(notice: ProviderNotice): string {
       return `external_mcp_env_collision:${notice.serverName}:${notice.envName}:${notice.protectedVar}`;
     case "model_catalog_refresh_failed":
       return `model_catalog_refresh_failed:${notice.detail}`;
+    case "external_mcp_registration_failed":
+      return `external_mcp_registration_failed:${notice.serverName}:${notice.detail}`;
+    case "remote_mcp_isolation_notice":
+      return `remote_mcp_isolation_notice:${notice.serverUrl}:${notice.unsyncedServers.join(",")}`;
   }
 }
 

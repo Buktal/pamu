@@ -63,6 +63,30 @@ function formatProviderNotice(
           },
         ),
       };
+    case "external_mcp_registration_failed":
+      return {
+        title: t("thread.providerNoticeExternalMcpRegistrationFailedTitle"),
+        description: t(
+          "thread.providerNoticeExternalMcpRegistrationFailedDescription",
+          {
+            serverName: notice.serverName,
+            detail: notice.detail,
+          },
+        ),
+      };
+    case "remote_mcp_isolation_notice":
+      return {
+        title: t("thread.providerNoticeRemoteMcpIsolationTitle"),
+        description:
+          notice.unsyncedServers.length > 0
+            ? t("thread.providerNoticeRemoteMcpIsolationUnsyncedDescription", {
+                serverUrl: notice.serverUrl,
+                servers: notice.unsyncedServers.join(", "),
+              })
+            : t("thread.providerNoticeRemoteMcpIsolationDescription", {
+                serverUrl: notice.serverUrl,
+              }),
+      };
   }
 }
 

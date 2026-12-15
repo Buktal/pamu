@@ -12,7 +12,9 @@ use tokio::{
     time::timeout,
 };
 
-use pamu_adapter_support::{process, sessions::DEFAULT_SCAN_MAX_TOTAL};
+use pamu_adapter_support::{
+    process, sessions::DEFAULT_SCAN_MAX_TOTAL, stdio::MAX_NDJSON_LINE_BYTES,
+};
 use pamu_provider_api::{
     ImportedToolSummary, ImportedTurnRecord, NativeSessionHistory, NativeSessionOpError,
     NativeSessionSummary, ProviderSettings,
@@ -153,36 +155,54 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
 ) -> Result<Value, NativeSessionOpError> {
     let payload_bytes = serde_json::to_vec(payload)
         .map_err(|err| NativeSessionOpError::Protocol(err.to_string()))?;
-    let (mut child, mut stdin, mut stdout) =
+    let (mut child, mut stdin, stdout, stderr) =
         process::spawn_piped(command).map_err(NativeSessionOpError::Io)?;
     let write_res = stdin.write_all(&payload_bytes).await;
     let _ = stdin.shutdown().await;
     drop(stdin);
     if let Err(err) = write_res {
         let _ = child.kill_tree().await;
-        return Err(NativeSessionOpError::Io(format!(
-            "写入 Claude 桥接请求失败：{err}"
-        )));
+        return Err(NativeSessionOpError::Io(
+            stderr
+                .format_error(format!("写入 Claude 桥接请求失败：{err}"), &[])
+                .await,
+        ));
     }
 
     let read_and_wait = async {
         let mut raw_stdout = Vec::new();
-        stdout
+        let mut capped = stdout.take((MAX_NDJSON_LINE_BYTES as u64) + 1);
+        capped
             .read_to_end(&mut raw_stdout)
             .await
             .map_err(|err| NativeSessionOpError::Io(format!("读取 Claude 桥接输出失败：{err}")))?;
         let _ = child.wait().await;
+        if raw_stdout.len() > MAX_NDJSON_LINE_BYTES {
+            return Err(NativeSessionOpError::Protocol(format!(
+                "Claude 桥接响应超过 {MAX_NDJSON_LINE_BYTES} 字节上限"
+            )));
+        }
         Ok::<Vec<u8>, NativeSessionOpError>(raw_stdout)
     };
     let raw_stdout = match timeout(op_timeout, read_and_wait).await {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(err)) => {
             let _ = child.kill_tree().await;
-            return Err(err);
+            return Err(match err {
+                NativeSessionOpError::Io(msg) => {
+                    NativeSessionOpError::Io(stderr.format_error(msg, &[]).await)
+                }
+                NativeSessionOpError::Protocol(msg) => {
+                    NativeSessionOpError::Protocol(stderr.format_error(msg, &[]).await)
+                }
+                other => other,
+            });
         }
         Err(_) => {
             let _ = child.kill_tree().await;
-            return Err(NativeSessionOpError::Timeout(timeout_message.to_string()));
+            return Err(NativeSessionOpError::Timeout(
+                stderr.format_error(timeout_message, &[]).await,
+            ));
         }
     };
 
@@ -192,7 +212,16 @@ pub(crate) async fn run_bridge_json_command_with_timeout(
         .rev()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 桥接未返回有效结果".into()))?;
+        .ok_or_else(|| NativeSessionOpError::Protocol("Claude 桥接未返回有效结果".into()));
+    let last_line = match last_line {
+        Ok(line) => line,
+        Err(NativeSessionOpError::Protocol(msg)) => {
+            return Err(NativeSessionOpError::Protocol(
+                stderr.format_error(msg, &[]).await,
+            ));
+        }
+        Err(other) => return Err(other),
+    };
     let parsed: Value = serde_json::from_str(last_line)
         .map_err(|_| NativeSessionOpError::Protocol("Claude 桥接响应 JSON 无效".into()))?;
     if parsed.get("ok").and_then(Value::as_bool) != Some(true) {

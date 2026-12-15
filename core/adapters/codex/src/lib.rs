@@ -24,8 +24,9 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use pamu_adapter_support::{
-    process::{self, CliProbeError, JsonProcess},
+    process::{self, CliProbeError},
     session::{self as support_session, CorrelationAction, NdjsonChannel},
+    stdio::JsonProcess,
 };
 use pamu_provider_api::{
     ForkNativeSessionRequest, ForkNativeSessionResult, NativeSessionHistory, NativeSessionListPage,
@@ -113,7 +114,10 @@ impl ProviderAdapter for CodexAdapter {
                 command.env(key, value);
             }
             home::apply_codex_env(&mut command, &context.settings, &resolved_home);
-            let process = JsonProcess::spawn(command)?;
+            let process = JsonProcess::spawn_with_secrets(
+                command,
+                context.settings.runtime.secret_values.clone(),
+            )?;
             let (session, input, output) = support_session::session_channels();
             tokio::spawn(run(process, context, trust_launch.warnings, input, output));
             Ok(session)
@@ -232,6 +236,11 @@ impl Peer {
     /// Rejects an unsupported or out-of-turn server reverse request with JSON-RPC `-32601`.
     pub(crate) async fn reject(&mut self, id: &Value) -> Result<(), String> {
         self.channel.send_json(&reject_frame(id)).await
+    }
+
+    /// Appends captured redacted stderr tail to an unexpected EOF diagnostic message.
+    pub(crate) async fn format_error(&self, message: &str) -> String {
+        self.channel.format_error(message).await
     }
 
     /// Gracefully closes the underlying Codex subprocess.
