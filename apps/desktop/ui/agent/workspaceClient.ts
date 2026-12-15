@@ -4,7 +4,6 @@
  */
 import {
   type BranchPullRequestStatus,
-  type CreateManagedWorktreeResult,
   type CreatePullRequestResult,
   GIT_CHANGED_EVENT,
   type GitBranchListResult,
@@ -322,15 +321,6 @@ export const listWorktreeStartRefs = bindCommand(
     invokeCommand<WorktreeStartRefsResult>("agent_list_worktree_start_refs", {
       workspaceId,
     }),
-);
-
-export const createManagedWorktree = bindCommand(
-  "createManagedWorktree",
-  (request) =>
-    invokeCommand<CreateManagedWorktreeResult>(
-      "agent_create_managed_worktree",
-      { request },
-    ),
 );
 
 export const cancelWorktreeCreation = bindCommand(

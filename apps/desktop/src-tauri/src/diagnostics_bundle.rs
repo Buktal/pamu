@@ -154,8 +154,8 @@ fn resolve_user_home_dir() -> Option<PathBuf> {
     }
 }
 
-/// Projects `DesktopSettings` into the whitelisted `DiagnosticSettingsSnapshot` structure.
-fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticSettingsSnapshot {
+/// Projects `DesktopSettings` (schema v5) into the whitelisted `DiagnosticSettingsSnapshot` structure.
+pub(crate) fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticSettingsSnapshot {
     DiagnosticSettingsSnapshot {
         version: settings.version,
         theme: match settings.theme {
@@ -175,7 +175,17 @@ fn build_settings_snapshot(settings: &DesktopSettings) -> DiagnosticSettingsSnap
         onboarding_dismissed: settings.onboarding_dismissed,
         terminal_shell: settings.terminal_shell.clone(),
         auto_check_updates: settings.auto_check_updates,
+        worktrees_directory: settings.worktrees_directory.clone(),
+        previous_worktrees_directories: settings.previous_worktrees_directories.clone(),
+        close_to_tray: settings.close_to_tray,
+        ui_zoom_percent: settings.ui_zoom_percent,
+        preferred_external_editor: settings.preferred_external_editor.clone(),
+        outbound_proxy_mode: settings.outbound_proxy.mode,
+        outbound_proxy_custom_url: settings.outbound_proxy.custom_url.clone(),
+        outbound_proxy_no_proxy: settings.outbound_proxy.no_proxy.clone(),
+        disabled_user_skills: settings.disabled_user_skills.clone(),
         provider_instance_count: settings.provider_instances.len(),
+        external_mcp_server_count: settings.external_mcp_servers.len(),
     }
 }
 

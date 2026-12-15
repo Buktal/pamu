@@ -15,7 +15,9 @@ pub mod updater;
 mod tests;
 
 pub use antigravity::{AntigravityAuthEventPayload, AntigravityLoginStartResult};
-pub use data_recovery::{DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult};
+pub use data_recovery::{
+    CredentialsVaultResetResult, DataExportResult, DatabaseRestoreRequest, DatabaseRestoreResult,
+};
 pub use errors::{CommandFailureCode, CommandFailureEnvelope};
 pub use marketplace::{
     ACP_REGISTRY_FETCH_TIMEOUT_MS, ACP_REGISTRY_ICON_PREFIX, ACP_REGISTRY_MAX_AGENTS,

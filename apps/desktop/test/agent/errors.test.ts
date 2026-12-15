@@ -129,6 +129,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
     // Verify high-frequency operational & interactive codes render English copy in en-US without leaking Chinese fallback text.
     const localizedCodes = [
       "disk_full",
+      "credential_vault_unreadable",
       "git_write_lease_busy",
       "terminal_execution_root_limit_reached",
       "terminal_global_limit_reached",
@@ -147,8 +148,6 @@ describe("CommandFailure single-point decoder and type guards", () => {
       "provider_instance_deleted",
       "provider_instance_disabled",
       "worktree_not_managed",
-      "worktree_workspace_limit_reached",
-      "worktree_global_limit_reached",
       "worktree_invalid_start_ref",
       "worktree_start_ref_missing_subdir",
       "worktree_invalid_branch_name",

@@ -985,14 +985,7 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     expect(failedSave).toBe(false);
   });
 
-  test("unifies Pi npm package name and routes Codex auth-changed events through ShellTransport", async () => {
-    expect(
-      PROVIDER_DRIVER_CATALOG.pi.installCommands.windows[0]?.command,
-    ).toContain("@earendil-works/pi-coding-agent");
-    expect(
-      PROVIDER_DRIVER_CATALOG.pi.installCommands.macos[0]?.command,
-    ).toContain("@earendil-works/pi-coding-agent");
-
+  test("routes Codex auth-changed events through ShellTransport", async () => {
     const authChanged = createEventChannel<ProviderAuthChangedEvent>();
     installTestTransports({
       shell: {

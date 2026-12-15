@@ -4,6 +4,7 @@
  * alongside client-side external URL protocol validation.
  */
 import {
+  type CredentialsVaultResetResult,
   type DatabaseRestoreResult,
   type DataExportResult,
   type DesktopSettings,
@@ -80,10 +81,6 @@ export const pickWorktreesDirectory = bindCommand(
   () => invokeCommand<string | null>("shell_pick_worktrees_directory"),
 );
 
-export const listProviderInstances = bindCommand("listProviderInstances", () =>
-  invokeCommand<ProviderInstanceConfig[]>("shell_list_provider_instances"),
-);
-
 export const createProviderInstance = bindCommand(
   "createProviderInstance",
   (input) =>
@@ -155,17 +152,6 @@ export function openExternalUrl(url: string): Promise<void> {
   }
   return invokeOpenExternalUrl(classified.url);
 }
-
-export const openWorkspacePath = bindCommand(
-  "openWorkspacePath",
-  async (params) => {
-    await invokeCommand("shell_open_workspace_path", {
-      workspaceId: params.workspaceId,
-      relativePath: params.relativePath,
-      worktreePath: params.worktreePath ?? null,
-    });
-  },
-);
 
 export const revealWorkspacePath = bindCommand(
   "revealWorkspacePath",
@@ -377,3 +363,7 @@ export const restoreDatabaseSnapshot = bindCommand(
 export const resetLocalData = bindCommand("resetLocalData", async () => {
   await invokeCommand("shell_reset_local_data");
 });
+
+export const resetCredentialsVault = bindCommand("resetCredentialsVault", () =>
+  invokeCommand<CredentialsVaultResetResult>("shell_reset_credentials_vault"),
+);

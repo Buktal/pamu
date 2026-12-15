@@ -12,12 +12,6 @@ use pamu_provider_api::util::strip_outer_quotes;
 
 use super::canonical::{find_git_dir, normalize_identity_key};
 
-/// Maximum managed worktrees permitted simultaneously for a single local Git workspace (ADR 0011).
-pub const MAX_MANAGED_WORKTREES_PER_WORKSPACE: usize = 16;
-
-/// Maximum managed worktrees permitted simultaneously across all local Git workspaces (ADR 0011).
-pub const MAX_MANAGED_WORKTREES_GLOBAL: usize = 64;
-
 /// Maximum wall-clock duration (seconds) allowed for a single `git worktree add` operation (ADR 0011).
 pub const WORKTREE_CREATE_TIMEOUT_SECS: u64 = 120;
 

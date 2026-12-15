@@ -11,9 +11,12 @@ mod instances_tests {
 
     use std::sync::Arc;
 
-    use pamu_agent_runtime::model::{
-        CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, ProviderDriverConfig,
-        ProviderInstanceResolver, UpdateProviderInstanceInput,
+    use pamu_agent_runtime::{
+        CommandFailureCode,
+        model::{
+            CreateProviderInstanceInput, MAX_PROVIDER_INSTANCES, ProviderDriverConfig,
+            ProviderInstanceConfig, ProviderInstanceResolver, UpdateProviderInstanceInput,
+        },
     };
 
     use super::super::instances::*;
@@ -22,6 +25,15 @@ mod instances_tests {
         settings::{SETTINGS_FILE_NAME, SettingsStore},
         tests::InMemoryMasterKeyProvider,
     };
+
+    /// Lists all persisted provider instances from `SettingsStore` for test assertions.
+    fn list_instances(settings: &SettingsStore) -> Vec<ProviderInstanceConfig> {
+        settings
+            .current()
+            .provider_instances
+            .into_values()
+            .collect()
+    }
 
     /// Verifies secrets are stored encrypted in `secrets.enc`, never appear in `settings.json` or IPC DTOs,
     /// hydrate correctly via `DesktopInstanceResolver`, and are removed when the instance is deleted.
@@ -321,9 +333,14 @@ mod instances_tests {
             },
         )
         .unwrap_err();
+        assert_eq!(
+            overflow_err.code,
+            CommandFailureCode::ProviderInstanceLimitReached
+        );
         assert!(
-            overflow_err.contains("64"),
-            "expected 64-cap error, got: {overflow_err}"
+            overflow_err.message.contains("64"),
+            "expected 64-cap error, got: {}",
+            overflow_err.message
         );
 
         assert_eq!(list_instances(&settings).len(), MAX_PROVIDER_INSTANCES);
@@ -641,6 +658,47 @@ mod instances_tests {
             CommandFailureCode::ProviderAuthFailed
         );
         runtime.shutdown().await;
+    }
+
+    /// Verifies missing master key / corrupt vault errors preserve `CredentialVaultUnreadable`
+    /// across provider instance and external MCP secret writes so the UI renders vault-reset guidance.
+    #[test]
+    fn unreadable_credential_vault_surfaces_dedicated_failure_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Arc::new(SettingsStore::load(dir.path()).unwrap());
+        let keyring = InMemoryMasterKeyProvider::new_arc();
+        let secrets = Arc::new(InstanceSecretStore::with_key_provider(
+            dir.path(),
+            keyring.clone(),
+        ));
+
+        // Seed secrets.enc then drop the master key from the OS keyring.
+        let _ = secrets.put_new("existing-secret").unwrap();
+        keyring.clear_key();
+
+        let err = update_instance(
+            &settings,
+            &secrets,
+            UpdateProviderInstanceInput {
+                id: "antigravity".into(),
+                display_name: None,
+                accent_color: None,
+                enabled: None,
+                environment: None,
+                config: Some(ProviderDriverConfig::Antigravity(
+                    AntigravityInstanceConfig {
+                        auth_method: AntigravityAuthMethod::GeminiApiKey,
+                        ..AntigravityInstanceConfig::default()
+                    },
+                )),
+                api_key: Some(SecretFieldPatch::Set {
+                    value: "AIza-new-key-after-loss".into(),
+                }),
+                server_password: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, CommandFailureCode::CredentialVaultUnreadable);
     }
 }
 

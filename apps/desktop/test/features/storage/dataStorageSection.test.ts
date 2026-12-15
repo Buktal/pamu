@@ -17,7 +17,7 @@ import {
 afterEach(resetTestTransports);
 
 describe("Data and storage", () => {
-  test("renders only export, restore, and reset actions without a storage scan", () => {
+  test("renders export, restore, credential vault reset, and local data reset actions without a storage scan", () => {
     const html = renderToStaticMarkup(
       createElement(
         I18nextProvider,
@@ -29,6 +29,7 @@ describe("Data and storage", () => {
     for (const action of [
       "export-database-snapshot-button",
       "restore-database-snapshot-button",
+      "reset-credentials-vault-button",
       "reset-local-data-button",
     ]) {
       expect(html).toContain(`data-testid="${action}"`);
@@ -182,5 +183,40 @@ describe("Data and storage", () => {
     expect(store.getState().pending?.kind).toBe("restore");
     expect(store.getState().error).toBe(error);
     expect(store.getState().busy).toBe(false);
+  });
+
+  test("resets the credential vault only after confirmation, invokes reload callback, and surfaces cleared counts", async () => {
+    let vaultResets = 0;
+    let reloads = 0;
+    installTestTransports({
+      shell: {
+        resetCredentialsVault: async () => {
+          vaultResets += 1;
+          return { removedVaultFile: true, clearedSecretRefs: 3 };
+        },
+      },
+    });
+    const store = createDataStorageStore({
+      onCredentialsReset: () => {
+        reloads += 1;
+      },
+    });
+
+    store.getState().prepareResetCredentials();
+    expect(store.getState().pending).toEqual({ kind: "reset_credentials" });
+    store.getState().cancel();
+    await store.getState().confirm();
+    expect(vaultResets).toBe(0);
+
+    store.getState().prepareResetCredentials();
+    await store.getState().confirm();
+    expect(vaultResets).toBe(1);
+    expect(reloads).toBe(1);
+    expect(store.getState().pending).toBeNull();
+    expect(store.getState().busy).toBe(false);
+    expect(store.getState().notice).toEqual({
+      kind: "credentials_reset",
+      clearedSecretRefs: 3,
+    });
   });
 });

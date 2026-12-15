@@ -8,7 +8,6 @@
  * 2. Dialog "New session here" (`dispatchStartThreadInWorktree` -> `pamu:start-thread-in-worktree`)
  *    switches navigation to Home for the target workspace and pre-selects Worktree ON +
  *    `mode: "existing"` for both already-mounted Home subscribers and freshly mounted Home views.
- * 3. Cross-workspace unsaved editor buffers intercept "New session here" before switching workspace.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -80,10 +79,6 @@ function makeListResult(
   return {
     workspaceId,
     isGitRepo: true,
-    workspaceCount: worktrees.length,
-    workspaceLimit: 16,
-    globalCount: worktrees.length,
-    globalLimit: 64,
     worktrees,
   };
 }

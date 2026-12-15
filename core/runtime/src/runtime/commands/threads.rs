@@ -386,7 +386,6 @@ impl AgentRuntime {
     }
 
     /// Exports one thread's complete chronological history (active or archived) as Markdown or JSON.
-    /// Always permitted while storage quota is exceeded so users can back up data before deleting.
     pub async fn export_thread_content(
         &self,
         thread_id: Uuid,

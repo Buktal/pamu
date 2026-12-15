@@ -64,9 +64,10 @@ pub use host_contracts::updater::{
     DEFAULT_UPDATE_ENDPOINT, UPDATER_STATE_EVENT,
 };
 pub use host_contracts::{
-    CommandFailureCode, CommandFailureEnvelope, DataExportResult, DatabaseRestoreRequest,
-    DatabaseRestoreResult, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
-    RUNTIME_THREAD_ACTIVITY_EVENT, ThreadActivityEvent, ThreadActivityStatus,
+    CommandFailureCode, CommandFailureEnvelope, CredentialsVaultResetResult, DataExportResult,
+    DatabaseRestoreRequest, DatabaseRestoreResult, NOTIFICATION_CLICKED_EVENT,
+    NotificationClickedEvent, RUNTIME_THREAD_ACTIVITY_EVENT, ThreadActivityEvent,
+    ThreadActivityStatus,
 };
 pub use marketplace::{
     ACP_REGISTRY_CACHE_FILENAME, AcpRegistryCache, CachedAcpRegistry, LoadedAcpRegistry,
@@ -151,8 +152,7 @@ pub use turn::{
 };
 pub use workspace::roots as workspace_roots;
 pub use workspace::{
-    DEFAULT_WORKTREES_DIR_NAME, ExecutionRoot, InMemoryWorkspaceRoots,
-    MAX_MANAGED_WORKTREES_GLOBAL, MAX_MANAGED_WORKTREES_PER_WORKSPACE, MAX_PREVIOUS_WORKTREE_DIRS,
+    DEFAULT_WORKTREES_DIR_NAME, ExecutionRoot, InMemoryWorkspaceRoots, MAX_PREVIOUS_WORKTREE_DIRS,
     MAX_WORKTREE_DIRECTORY_CHARS, ManagedWorktreeRootsProvider, ResolvedExecutionRoot,
     StaticManagedWorktreeRoots, VerifiedLinkedWorktree, WORKTREE_CREATE_TIMEOUT_SECS,
     WorkspaceRootResolver, WorkspaceRoots, default_worktrees_directory,

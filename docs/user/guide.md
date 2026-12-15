@@ -114,3 +114,44 @@ Pamu 直接调用本机已安装并登录的 Agent，不中转或转售 Token。
   - 应用生成的预填链接仅包含非敏感结构化元信息（模板、Pamu 版本、操作系统与安装形态、故障区域及可选 `Pamu 错误编号`），绝不会将本机路径、用户名、工作区名称、凭据、原始错误堆栈或线程正文写入 URL。
   - 在表单中补充复现步骤与预期/实际行为，并将步骤 2 保存的 `.zip` `诊断包` 手动拖入附件上传区后提交。
 - **提出功能建议**：点击顶栏「**帮助与关于 → 功能建议**」或直接访问 [GitHub Discussions · Ideas](https://github.com/Buktal/pamu/discussions/categories/ideas)。
+
+## 6. 卸载与清理本地数据
+
+Pamu 严格区分应用自有数据与你的代码工作区及外部 CLI 环境：任何卸载或应用内数据重置操作均**绝不会触碰**用户工作区仓库，也**绝不会触碰**外部 CLI 本体及其配置/凭据目录（如 `~/.claude`、`~/.codex`），且默认保留受管 Worktree 目录（`worktrees/`）以防误删未提交代码。
+
+- **Windows（NSIS 安装包）**：
+  1. 在「**系统设置 → 应用 → 已安装的应用**」卸载 Pamu。
+  2. 如需同步清除 Pamu 应用数据，可在卸载向导中勾选「**删除应用数据**」（或静默参数 `/DELETEAPPDATA`）。官方卸载钩子仅清理 `%APPDATA%\win.buktal.pamu` 与 `%LOCALAPPDATA%\win.buktal.pamu` 下由 Pamu 拥有的数据库、设置、加密凭据、缓存、日志与 WebView2 目录，自动保留 `%APPDATA%\win.buktal.pamu\worktrees\`。
+  3. 仅当你确认不再需要受管 Worktree 中的任何文件时，再手动删除 `worktrees\` 目录。
+- **macOS**：
+  1. 先完全退出 Pamu，再将 `/Applications/Pamu.app` 移入废纸篓。
+  2. 按需在终端清理 Pamu 自有应用数据、缓存与日志（以下命令仅清理 Pamu 自有文件，保留 `worktrees/`）：
+
+     ```bash
+     PAMU_DATA="$HOME/Library/Application Support/win.buktal.pamu"
+     rm -f "$PAMU_DATA"/agent.sqlite3* "$PAMU_DATA"/settings.json* "$PAMU_DATA"/secrets.enc "$PAMU_DATA"/running "$PAMU_DATA"/.pamu-backup-* "$PAMU_DATA"/*.tmp
+     rm -rf "$PAMU_DATA"/{attachments,backups,cache,logs,providers} \
+       "$HOME/Library/Caches/win.buktal.pamu" \
+       "$HOME/Library/Logs/win.buktal.pamu" \
+       "$HOME/Library/WebKit/win.buktal.pamu"
+     # 如需一并删除受管 Worktree（请先确认无未提交改动）：
+     # rm -rf "$PAMU_DATA/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
+     # 如需同时清除钥匙串中的主密钥条目：
+     # security delete-generic-password -s win.buktal.pamu -a master-key-v1
+     ```
+
+- **Ubuntu / Linux**：
+  1. 先完全退出 Pamu，然后卸载程序：`.deb` 安装执行 `sudo apt remove pamu`，`.AppImage` 直接删除对应文件。
+  2. 按需在终端清理 Pamu 自有 XDG 数据、配置与缓存目录（保留 `worktrees/`）：
+
+     ```bash
+     PAMU_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/win.buktal.pamu"
+     PAMU_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/win.buktal.pamu"
+     PAMU_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/win.buktal.pamu"
+     rm -f "$PAMU_DATA"/agent.sqlite3* "$PAMU_DATA"/settings.json* "$PAMU_DATA"/secrets.enc "$PAMU_DATA"/running "$PAMU_DATA"/.pamu-backup-* "$PAMU_DATA"/*.tmp
+     rm -rf "$PAMU_DATA"/{attachments,backups,cache,logs,providers} "$PAMU_CONFIG" "$PAMU_CACHE"
+     # 如需一并删除受管 Worktree（请先确认无未提交改动）：
+     # rm -rf "$PAMU_DATA/worktrees" && rmdir "$PAMU_DATA" 2>/dev/null || true
+     # 如需同时清除 Secret Service 中的主密钥条目：
+     # secret-tool clear service win.buktal.pamu username master-key-v1
+     ```

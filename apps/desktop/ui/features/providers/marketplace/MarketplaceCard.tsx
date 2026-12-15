@@ -1,7 +1,7 @@
 /**
  * Renders a single Agent Marketplace discovery card:
  * official icon or monogram fallback, native/external badge, concise summary,
- * honest local vs latest version status, conflict indicator, and independent per-card action button.
+ * honest local vs latest version status, and independent per-card action button.
  */
 import type { MarketplaceAgentEntry } from "@pamu/contracts";
 import { cn } from "cn";

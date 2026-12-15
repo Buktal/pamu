@@ -1,10 +1,13 @@
 //! Tauri IPC handlers for consistent database snapshot export, cold restore, and local-history reset.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pamu_agent_runtime::{
-    AgentRuntime, CommandFailureCode, DataExportResult, DatabaseRestoreRequest,
-    DatabaseRestoreResult, StorageError,
+    AgentRuntime, CommandFailureCode, CredentialsVaultResetResult, DataExportResult,
+    DatabaseRestoreRequest, DatabaseRestoreResult, StorageError,
     diagnostics::{self, stage},
     format_utc_compact_timestamp,
     model::RuntimeExitSummary,
@@ -19,7 +22,11 @@ use super::{
     dialogs::{file_path_to_string, pick_save_file_path},
 };
 use crate::{
-    host_store::data_reset::reset_local_data,
+    host_store::{
+        data_reset::{reset_credentials_vault, reset_local_data},
+        secrets::InstanceSecretStore,
+        settings::SettingsStore,
+    },
     lifecycle::{
         exit::{self, ExitCoordinator},
         startup::DATABASE_FILE_NAME,
@@ -193,6 +200,38 @@ pub async fn shell_reset_local_data(main: MainWindow) -> HostResult<()> {
     Ok(())
 }
 
+/// Removes `secrets.enc`, clears stale keyring entries, and strips dangling `sec_*` refs in `settings.json`
+/// so users can recover cleanly from a missing master key or corrupt credential vault without losing history.
+#[tauri::command]
+pub async fn shell_reset_credentials_vault(
+    main: MainWindow,
+) -> HostResult<CredentialsVaultResetResult> {
+    let app = main.app_handle();
+    let _action = claim_data_action(app)?;
+    let settings = app.state::<Arc<SettingsStore>>().inner().clone();
+    let secrets = app.state::<Arc<InstanceSecretStore>>().inner().clone();
+
+    let outcome = tokio::task::spawn_blocking(move || reset_credentials_vault(&settings, &secrets))
+        .await
+        .map_err(|_| {
+            HostCommandError::host(
+                CommandFailureCode::IoError,
+                stage::STORAGE,
+                "本地凭据库重置任务异常中止",
+            )
+        })?
+        .map_err(|err| HostCommandError::host(err.code(), stage::STORAGE, err.summary()))?;
+
+    if let Some(runtime) = app.try_state::<AgentRuntime>() {
+        runtime.invalidate_provider_catalog(None).await;
+        for server_id in &outcome.affected_external_mcp_ids {
+            runtime.notify_user_external_mcp_changed(server_id).await;
+        }
+    }
+    diagnostics::info(stage::STORAGE, "已重置本地凭据库并清理悬空凭据引用");
+    Ok(outcome.result)
+}
+
 /// Admits one export, restore, or reset action before opening any native dialog.
 fn claim_data_action(app: &AppHandle) -> HostResult<OwnedMutexGuard<()>> {
     app.state::<ExitCoordinator>()
@@ -251,6 +290,7 @@ fn report_cold_data_failure(
     crate::lifecycle::show_cold_data_failure(
         app,
         data_dir,
+        error.envelope().code,
         &error.envelope().message,
         error.error_id(),
     );

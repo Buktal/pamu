@@ -1,4 +1,4 @@
-//! Core `ManagedWorktreeService` implementation coordinating capacity-bounded creation with
+//! Core `ManagedWorktreeService` implementation coordinating timeout-bounded creation with
 //! `git_common_dir` locking, synchronous removal gating, pruning, and shared synchronization helpers.
 
 use std::{
@@ -52,7 +52,6 @@ pub(super) struct ManagedWorktreeInner {
     pub(super) creations: Arc<ActiveCreationRegistry>,
     pub(super) progress_tx: broadcast::Sender<WorktreeCreationProgressEvent>,
     pub(super) common_dir_locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    pub(super) admission_lock: Mutex<()>,
 }
 
 /// Host-independent sibling service coordinating Pamu-managed Git worktrees.
@@ -113,7 +112,6 @@ impl ManagedWorktreeService {
                 creations,
                 progress_tx,
                 common_dir_locks: Mutex::new(HashMap::new()),
-                admission_lock: Mutex::new(()),
             }),
         }
     }
@@ -157,9 +155,9 @@ impl ManagedWorktreeService {
         self.inner.creations.cancel(operation_id)
     }
 
-    /// Creates one new managed worktree for `request.workspace_id` enforcing per-workspace (16) and
-    /// global (64) limits, ref-collision-safe branch naming, `pamu-merge-base`, `--lock` crash tagging,
-    /// 120s timeout, cancellation, and full rollback on failure.
+    /// Creates one new managed worktree for `request.workspace_id` enforcing ref-collision-safe
+    /// branch naming, `pamu-merge-base`, `--lock` crash tagging, 120s timeout, cancellation,
+    /// and full rollback on failure.
     pub async fn create(
         &self,
         request: CreateManagedWorktreeRequest,
@@ -170,7 +168,6 @@ impl ManagedWorktreeService {
             .runtime
             .workspace_path(request.workspace_id)
             .await?;
-        let managed_roots = self.inner.runtime.managed_worktree_roots();
         let active_root = self
             .inner
             .runtime
@@ -183,16 +180,12 @@ impl ManagedWorktreeService {
             .preflight_creation(&source, request.start_ref, request.branch_name)
             .await?;
         let operation_id = request.operation_id.unwrap_or_else(Uuid::new_v4);
-        let cancel_handle = self
-            .admit_creation_slot(
-                &source.git_common_dir_key,
-                request.workspace_id,
-                &managed_roots,
-                operation_id,
-                &merge_base,
-                &branch_name,
-            )
-            .await?;
+        let cancel_handle = self.inner.creations.start(
+            operation_id,
+            request.workspace_id,
+            Some(merge_base.clone()),
+            Some(branch_name.clone()),
+        );
 
         let ctx = AdmittedCreationContext {
             workspace_id: request.workspace_id,
@@ -208,7 +201,7 @@ impl ManagedWorktreeService {
         self.settle_creation_outcome(operation_id, self.execute_admitted_creation(ctx).await)
     }
 
-    /// Resolves start commit, merge-base label, and collision-free branch name before admitting a slot.
+    /// Resolves start commit, merge-base label, and collision-free branch name before starting creation.
     async fn preflight_creation(
         &self,
         source: &SourceRepo,
@@ -225,34 +218,6 @@ impl ManagedWorktreeService {
             Ok((commit, base, branch))
         })
         .await
-    }
-
-    /// Atomically checks per-workspace and global worktree capacity limits and registers an active creation.
-    async fn admit_creation_slot(
-        &self,
-        git_common_dir_key: &str,
-        workspace_id: Uuid,
-        managed_roots: &[PathBuf],
-        operation_id: Uuid,
-        merge_base: &str,
-        branch_name: &str,
-    ) -> Result<CreationCancelHandle, RuntimeError> {
-        let _admission = self.inner.admission_lock.lock().await;
-        let (ws_count, global_count) = self
-            .count_capacity_usage(git_common_dir_key, workspace_id, managed_roots)
-            .await?;
-        if ws_count >= self.inner.policy.max_per_workspace {
-            return Err(RuntimeError::Worktree(WorktreeError::WorkspaceLimitReached));
-        }
-        if global_count >= self.inner.policy.max_global {
-            return Err(RuntimeError::Worktree(WorktreeError::GlobalLimitReached));
-        }
-        Ok(self.inner.creations.start(
-            operation_id,
-            workspace_id,
-            Some(merge_base.to_string()),
-            Some(branch_name.to_string()),
-        ))
     }
 
     /// Transitions the in-memory creation record into its terminal phase and wraps the service result.

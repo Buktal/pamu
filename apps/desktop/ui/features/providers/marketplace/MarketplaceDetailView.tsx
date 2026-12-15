@@ -92,7 +92,7 @@ function resolveSafeHttpsLink(url: string | null | undefined): string | null {
   return classified.url.startsWith("https://") ? classified.url : null;
 }
 
-// Renders the upper agent metadata panel, external HTTPS links, conflicts, and primary + `⋯` actions.
+// Renders the upper agent metadata panel, external HTTPS links, and primary + `⋯` actions.
 function MarketplaceDetailHeaderCard({
   entry,
   hasConfiguredInstance,

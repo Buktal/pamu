@@ -65,7 +65,7 @@ import {
 } from "./archiveUtils";
 
 export interface ArchiveManagementSectionProps {
-  /** Optional slot above the archived sessions header (reserved for the storage quota card). */
+  /** Optional slot rendered above the archived sessions header. */
   headerSlot?: ReactNode;
   onRestoreThread?: (threadId: string) => Promise<unknown>;
   onDeleteThread?: (

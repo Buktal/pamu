@@ -9,8 +9,6 @@ export const worktreeManageLocale = defineLocaleBundle({
     worktreeManage: {
       dialogTitle: "管理 Worktrees",
       dialogDescription: "工作区「{{workspace}}」下的受管 Worktree。",
-      dialogDescriptionWithUsage:
-        "工作区「{{workspace}}」下的受管 Worktree（本工作区 {{workspaceCount}}/{{workspaceLimit}} · 全局 {{globalCount}}/{{globalLimit}}）。",
       refreshAria: "刷新 Worktree 列表",
       loading: "正在读取受管 Worktree 列表…",
       loadFailed: "无法读取受管 Worktree 列表",
@@ -100,8 +98,6 @@ export const worktreeManageLocale = defineLocaleBundle({
     worktreeManage: {
       dialogTitle: "Manage Worktrees",
       dialogDescription: 'Managed worktrees for workspace "{{workspace}}".',
-      dialogDescriptionWithUsage:
-        'Managed worktrees for "{{workspace}}" ({{workspaceCount}}/{{workspaceLimit}} in workspace · {{globalCount}}/{{globalLimit}} global).',
       refreshAria: "Refresh managed worktrees",
       loading: "Loading managed worktrees…",
       loadFailed: "Could not load managed worktrees",

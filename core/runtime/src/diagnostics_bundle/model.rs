@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
 
-use crate::{extensions::DiagnosticExternalMcpSnapshot, model::CONTRACTS_FILE};
+use crate::{
+    extensions::DiagnosticExternalMcpSnapshot, host_contracts::OutboundProxyMode,
+    model::CONTRACTS_FILE,
+};
 
 /// Schema version embedded inside `manifest.json`.
 pub const DIAGNOSTIC_BUNDLE_SCHEMA_VERSION: u32 = 1;
@@ -68,6 +71,8 @@ pub struct DiagnosticBundleWriteSummary {
 }
 
 /// Sanitized desktop settings snapshot provided by the host to generate `settings.redacted.json`.
+/// Mirrors every non-sensitive `settings.json` v5 field; per-instance and external MCP details
+/// are projected separately into `providers.redacted.json` and `external_mcp.redacted.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticSettingsSnapshot {
@@ -79,7 +84,17 @@ pub struct DiagnosticSettingsSnapshot {
     pub onboarding_dismissed: bool,
     pub terminal_shell: Option<String>,
     pub auto_check_updates: bool,
+    pub worktrees_directory: Option<String>,
+    pub previous_worktrees_directories: Vec<String>,
+    pub close_to_tray: bool,
+    pub ui_zoom_percent: u16,
+    pub preferred_external_editor: Option<String>,
+    pub outbound_proxy_mode: OutboundProxyMode,
+    pub outbound_proxy_custom_url: Option<String>,
+    pub outbound_proxy_no_proxy: Option<String>,
+    pub disabled_user_skills: Vec<String>,
     pub provider_instance_count: usize,
+    pub external_mcp_server_count: usize,
 }
 
 /// Whitelisted environment variable metadata for one provider instance.

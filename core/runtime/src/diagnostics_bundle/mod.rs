@@ -470,7 +470,35 @@ fn build_static_payloads(
         terminal_shell: redactor
             .redact_optional_text(input.settings.terminal_shell.as_deref(), counters),
         auto_check_updates: input.settings.auto_check_updates,
+        worktrees_directory: redactor
+            .redact_optional_text(input.settings.worktrees_directory.as_deref(), counters),
+        previous_worktrees_directories: input
+            .settings
+            .previous_worktrees_directories
+            .iter()
+            .map(|dir| redactor.redact_text(dir, counters))
+            .collect(),
+        close_to_tray: input.settings.close_to_tray,
+        ui_zoom_percent: input.settings.ui_zoom_percent,
+        preferred_external_editor: redactor.redact_optional_text(
+            input.settings.preferred_external_editor.as_deref(),
+            counters,
+        ),
+        outbound_proxy_mode: input.settings.outbound_proxy_mode,
+        outbound_proxy_custom_url: redactor.redact_optional_text(
+            input.settings.outbound_proxy_custom_url.as_deref(),
+            counters,
+        ),
+        outbound_proxy_no_proxy: redactor
+            .redact_optional_text(input.settings.outbound_proxy_no_proxy.as_deref(), counters),
+        disabled_user_skills: input
+            .settings
+            .disabled_user_skills
+            .iter()
+            .map(|skill| redactor.redact_text(skill, counters))
+            .collect(),
         provider_instance_count: input.settings.provider_instance_count,
+        external_mcp_server_count: input.settings.external_mcp_server_count,
     };
 
     let redacted_providers: Vec<DiagnosticProviderSnapshot> = input

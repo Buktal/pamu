@@ -28,7 +28,7 @@ use super::instance_patches::{
 use crate::{
     commands::{HostCommandError, HostResult, MainWindow},
     host_store::{
-        secrets::{InstanceSecretStore, SecretHydrator},
+        secrets::{InstanceSecretStore, SecretHydrator, SecretStoreError},
         settings::{DesktopSettings, SettingsError, SettingsStore},
     },
 };
@@ -309,13 +309,48 @@ fn resolve_acp_registry_launch_hint(
     })
 }
 
-/// Lists all persisted secret-free provider instances ordered deterministically by ID.
-pub fn list_instances(settings: &SettingsStore) -> Vec<ProviderInstanceConfig> {
-    settings
-        .current()
-        .provider_instances
-        .into_values()
-        .collect()
+/// Controlled failure returned by provider instance persistence operations.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProviderInstanceStoreError {
+    pub code: CommandFailureCode,
+    pub message: String,
+}
+
+impl ProviderInstanceStoreError {
+    /// Creates a structured store failure carrying a stable `CommandFailureCode` and message.
+    pub(super) fn new(code: CommandFailureCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// Creates an invalid-configuration failure for provider instance validation errors.
+    pub(super) fn invalid(message: impl Into<String>) -> Self {
+        Self::new(CommandFailureCode::ProviderInstanceInvalid, message)
+    }
+
+    /// Creates a not-found failure for missing provider instance identifiers.
+    pub(super) fn not_found(instance_id: &str) -> Self {
+        Self::new(
+            CommandFailureCode::ProviderInstanceNotFound,
+            format!("找不到 Provider 实例：{instance_id}"),
+        )
+    }
+}
+
+impl From<SettingsError> for ProviderInstanceStoreError {
+    /// Converts a `SettingsError` preserving its exact `CommandFailureCode`.
+    fn from(error: SettingsError) -> Self {
+        Self::new(error.code(), error.summary())
+    }
+}
+
+impl From<SecretStoreError> for ProviderInstanceStoreError {
+    /// Converts a `SecretStoreError` preserving its exact `CommandFailureCode` (including `CredentialVaultUnreadable`).
+    fn from(error: SecretStoreError) -> Self {
+        Self::new(error.code(), error.summary())
+    }
 }
 
 /// Creates a new provider instance, storing any sensitive fields in `InstanceSecretStore`
@@ -324,14 +359,16 @@ pub fn create_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: CreateProviderInstanceInput,
-) -> Result<ProviderInstanceConfig, String> {
+) -> Result<ProviderInstanceConfig, ProviderInstanceStoreError> {
     let _mutation_guard = settings.lock_mutation();
     let snapshot = settings.current();
     if snapshot.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
-        return Err(SettingsError::InstanceLimitReached.summary().to_string());
+        return Err(SettingsError::InstanceLimitReached.into());
     }
     if input.config.driver() != input.driver {
-        return Err("Provider 实例配置与驱动类型不匹配".into());
+        return Err(ProviderInstanceStoreError::invalid(
+            "Provider 实例配置与驱动类型不匹配",
+        ));
     }
     let display_name = input.display_name.trim().to_string();
     let id = match input
@@ -342,10 +379,14 @@ pub fn create_instance(
     {
         Some(explicit) => {
             if !is_valid_instance_id(explicit) {
-                return Err("Provider 实例 ID 格式无效".into());
+                return Err(ProviderInstanceStoreError::invalid(
+                    "Provider 实例 ID 格式无效",
+                ));
             }
             if snapshot.provider_instances.contains_key(explicit) {
-                return Err(format!("Provider 实例 ID 已存在：{explicit}"));
+                return Err(ProviderInstanceStoreError::invalid(format!(
+                    "Provider 实例 ID 已存在：{explicit}"
+                )));
             }
             explicit.to_string()
         }
@@ -353,7 +394,7 @@ pub fn create_instance(
     };
 
     let mut newly_written_refs = Vec::new();
-    let build_result = (|| -> Result<ProviderInstanceConfig, String> {
+    let build_result = (|| -> Result<ProviderInstanceConfig, ProviderInstanceStoreError> {
         let mut config = input.config.without_secret_refs();
         apply_driver_secret_patches(
             &mut config,
@@ -385,7 +426,7 @@ pub fn create_instance(
             last_model_id: None,
             last_reasoning_effort: None,
         };
-        validate_provider_instance_config(&record)?;
+        validate_provider_instance_config(&record).map_err(ProviderInstanceStoreError::invalid)?;
         Ok(record)
     })();
 
@@ -397,18 +438,22 @@ pub fn create_instance(
         }
     };
 
-    let persist = settings.try_update::<ProviderInstanceConfig, String>(|current| {
-        if current.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
-            return Err(SettingsError::InstanceLimitReached.summary().to_string());
-        }
-        if current.provider_instances.contains_key(&record.id) {
-            return Err(format!("Provider 实例 ID 已存在：{}", record.id));
-        }
-        current
-            .provider_instances
-            .insert(record.id.clone(), record.clone());
-        Ok(record.clone())
-    });
+    let persist =
+        settings.try_update::<ProviderInstanceConfig, ProviderInstanceStoreError>(|current| {
+            if current.provider_instances.len() >= MAX_PROVIDER_INSTANCES {
+                return Err(SettingsError::InstanceLimitReached.into());
+            }
+            if current.provider_instances.contains_key(&record.id) {
+                return Err(ProviderInstanceStoreError::invalid(format!(
+                    "Provider 实例 ID 已存在：{}",
+                    record.id
+                )));
+            }
+            current
+                .provider_instances
+                .insert(record.id.clone(), record.clone());
+            Ok(record.clone())
+        });
 
     match persist {
         Ok((_, saved)) => Ok(saved),
@@ -424,19 +469,19 @@ pub fn update_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     input: UpdateProviderInstanceInput,
-) -> Result<ProviderInstanceConfig, String> {
+) -> Result<ProviderInstanceConfig, ProviderInstanceStoreError> {
     let _mutation_guard = settings.lock_mutation();
     let existing = settings
         .current()
         .provider_instances
         .get(&input.id)
         .cloned()
-        .ok_or_else(|| format!("找不到 Provider 实例：{}", input.id))?;
+        .ok_or_else(|| ProviderInstanceStoreError::not_found(&input.id))?;
 
     let mut newly_written_refs = Vec::new();
     let mut obsolete_refs = Vec::new();
 
-    let build_result = (|| -> Result<ProviderInstanceConfig, String> {
+    let build_result = (|| -> Result<ProviderInstanceConfig, ProviderInstanceStoreError> {
         let mut next = existing.clone();
         if let Some(name) = input.display_name {
             next.display_name = name.trim().to_string();
@@ -449,7 +494,9 @@ pub fn update_instance(
         }
         if let Some(incoming_config) = input.config {
             if incoming_config.driver() != existing.driver {
-                return Err("不能更改已有实例的驱动类型".into());
+                return Err(ProviderInstanceStoreError::invalid(
+                    "不能更改已有实例的驱动类型",
+                ));
             }
             next.config = preserve_driver_secret_refs(&existing.config, incoming_config);
         }
@@ -470,7 +517,7 @@ pub fn update_instance(
                 &mut obsolete_refs,
             )?;
         }
-        validate_provider_instance_config(&next)?;
+        validate_provider_instance_config(&next).map_err(ProviderInstanceStoreError::invalid)?;
         Ok(next)
     })();
 
@@ -483,19 +530,20 @@ pub fn update_instance(
     };
 
     let mut updated = updated;
-    let persist = settings.try_update::<ProviderInstanceConfig, String>(|current| {
-        let Some(latest) = current.provider_instances.get(&updated.id) else {
-            return Err(format!("找不到 Provider 实例：{}", updated.id));
-        };
-        // Preserve runtime-updated turn defaults that may have committed concurrently outside `lock_mutation`.
-        updated.last_permission_mode = latest.last_permission_mode;
-        updated.last_model_id = latest.last_model_id.clone();
-        updated.last_reasoning_effort = latest.last_reasoning_effort.clone();
-        current
-            .provider_instances
-            .insert(updated.id.clone(), updated.clone());
-        Ok(updated.clone())
-    });
+    let persist =
+        settings.try_update::<ProviderInstanceConfig, ProviderInstanceStoreError>(|current| {
+            let Some(latest) = current.provider_instances.get(&updated.id) else {
+                return Err(ProviderInstanceStoreError::not_found(&updated.id));
+            };
+            // Preserve runtime-updated turn defaults that may have committed concurrently outside `lock_mutation`.
+            updated.last_permission_mode = latest.last_permission_mode;
+            updated.last_model_id = latest.last_model_id.clone();
+            updated.last_reasoning_effort = latest.last_reasoning_effort.clone();
+            current
+                .provider_instances
+                .insert(updated.id.clone(), updated.clone());
+            Ok(updated.clone())
+        });
 
     match persist {
         Ok((_, saved)) => {
@@ -515,38 +563,27 @@ pub fn delete_instance(
     settings: &SettingsStore,
     secrets: &InstanceSecretStore,
     instance_id: &str,
-) -> Result<(), String> {
+) -> Result<(), ProviderInstanceStoreError> {
     let _mutation_guard = settings.lock_mutation();
-    let (_, owned_refs) = settings.try_update::<Vec<String>, String>(|current| {
-        let Some(existing) = current.provider_instances.get(instance_id) else {
-            return Err(format!("找不到 Provider 实例：{instance_id}"));
-        };
-        if existing.builtin_default {
-            return Err("内置默认实例不可删除，可在设置中将其禁用".into());
-        }
-        let owned = existing.owned_secret_refs();
-        current.provider_instances.remove(instance_id);
-        if current.default_provider_instance_id.as_deref() == Some(instance_id) {
-            current.default_provider_instance_id = None;
-        }
-        Ok(owned)
-    })?;
+    let (_, owned_refs) =
+        settings.try_update::<Vec<String>, ProviderInstanceStoreError>(|current| {
+            let Some(existing) = current.provider_instances.get(instance_id) else {
+                return Err(ProviderInstanceStoreError::not_found(instance_id));
+            };
+            if existing.builtin_default {
+                return Err(ProviderInstanceStoreError::invalid(
+                    "内置默认实例不可删除，可在设置中将其禁用",
+                ));
+            }
+            let owned = existing.owned_secret_refs();
+            current.provider_instances.remove(instance_id);
+            if current.default_provider_instance_id.as_deref() == Some(instance_id) {
+                current.default_provider_instance_id = None;
+            }
+            Ok(owned)
+        })?;
     let _ = secrets.delete_many(&owned_refs);
     Ok(())
-}
-
-impl From<SettingsError> for String {
-    /// Converts a `SettingsError` into its controlled user-facing summary string.
-    fn from(error: SettingsError) -> Self {
-        error.summary().to_string()
-    }
-}
-
-/// Lists all persisted secret-free provider instances for the main WebView.
-#[tauri::command]
-pub fn shell_list_provider_instances(main: MainWindow) -> HostResult<Vec<ProviderInstanceConfig>> {
-    let store = main.app_handle().state::<Arc<SettingsStore>>();
-    Ok(list_instances(store.inner()))
 }
 
 /// Creates a new provider instance, storing sensitive fields in `InstanceSecretStore`.
@@ -558,12 +595,12 @@ pub async fn shell_create_provider_instance(
     let app = main.app_handle();
     let settings = app.state::<Arc<SettingsStore>>();
     let secrets = app.state::<Arc<InstanceSecretStore>>();
-    let created = create_instance(settings.inner(), secrets.inner(), input).map_err(|msg| {
+    let created = create_instance(settings.inner(), secrets.inner(), input).map_err(|err| {
         HostCommandError::host_with_message(
-            CommandFailureCode::ProviderInstanceInvalid,
+            err.code,
             stage::PROVIDER,
             "创建 Provider 实例失败",
-            msg,
+            err.message,
         )
     })?;
     app.state::<AgentRuntime>()
@@ -581,12 +618,12 @@ pub async fn shell_update_provider_instance(
     let app = main.app_handle();
     let settings = app.state::<Arc<SettingsStore>>();
     let secrets = app.state::<Arc<InstanceSecretStore>>();
-    let updated = update_instance(settings.inner(), secrets.inner(), input).map_err(|msg| {
+    let updated = update_instance(settings.inner(), secrets.inner(), input).map_err(|err| {
         HostCommandError::host_with_message(
-            CommandFailureCode::ProviderInstanceInvalid,
+            err.code,
             stage::PROVIDER,
             "更新 Provider 实例失败",
-            msg,
+            err.message,
         )
     })?;
     app.state::<AgentRuntime>()
@@ -604,12 +641,12 @@ pub async fn shell_delete_provider_instance(
     let app = main.app_handle();
     let settings = app.state::<Arc<SettingsStore>>();
     let secrets = app.state::<Arc<InstanceSecretStore>>();
-    delete_instance(settings.inner(), secrets.inner(), &instance_id).map_err(|msg| {
+    delete_instance(settings.inner(), secrets.inner(), &instance_id).map_err(|err| {
         HostCommandError::host_with_message(
-            CommandFailureCode::ProviderInstanceInvalid,
+            err.code,
             stage::PROVIDER,
             "删除 Provider 实例失败",
-            msg,
+            err.message,
         )
     })?;
     app.state::<AgentRuntime>()
@@ -632,22 +669,22 @@ pub fn shell_set_default_provider_instance(
         .filter(|v| !v.is_empty())
         .map(str::to_string);
     settings
-        .try_update::<(), String>(|current| {
+        .try_update::<(), ProviderInstanceStoreError>(|current| {
             if let Some(ref id) = normalized
                 && !current.provider_instances.contains_key(id)
             {
-                return Err(format!("找不到 Provider 实例：{id}"));
+                return Err(ProviderInstanceStoreError::not_found(id));
             }
             current.default_provider_instance_id = normalized.clone();
             Ok(())
         })
         .map(|(updated, ())| updated)
-        .map_err(|msg| {
+        .map_err(|err| {
             HostCommandError::host_with_message(
-                CommandFailureCode::ProviderInstanceNotFound,
+                err.code,
                 stage::PROVIDER,
                 "设置默认 Provider 实例失败",
-                msg,
+                err.message,
             )
         })
 }

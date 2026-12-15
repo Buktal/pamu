@@ -26,8 +26,8 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, ExecutionRoot, MAX_MANAGED_WORKTREES_PER_WORKSPACE, RuntimeServices,
-    RuntimeServicesOptions, StaticManagedWorktreeRoots, WorktreePolicy,
+    CommandFailureCode, ExecutionRoot, RuntimeServices, RuntimeServicesOptions,
+    StaticManagedWorktreeRoots, WorktreePolicy,
     git::GitCommitRequest,
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
@@ -541,11 +541,10 @@ async fn orphan_transition_after_thread_deletion_and_missing_branch_rebuild_erro
 }
 
 /// Verifies migrating `worktreesDirectory` to a new root retains full management (listing,
-/// reusing in a new thread, and removing) of old-root worktrees via `previousWorktreesDirectories`,
-/// counts old + new roots together against the 16-per-workspace ceiling, and re-opens capacity
-/// immediately after removing one old-root worktree.
+/// reusing in a new thread, and removing) of old-root worktrees via `previousWorktreesDirectories`
+/// and allows creating past 16 managed worktrees without hitting any legacy count cap.
 #[tokio::test]
-async fn root_migration_combines_capacity_across_old_and_new_roots_and_reopens_after_removal() {
+async fn root_migration_recognizes_old_and_new_roots_past_16_entries() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     init_git_repo(&repo);
@@ -609,8 +608,9 @@ async fn root_migration_combines_capacity_across_old_and_new_roots_and_reopens_a
         .unwrap();
     assert_eq!(reused_thread.worktree_branch.as_deref(), Some("feat/old-1"));
 
-    // Fill remaining 14 slots in `new_root` (2 old + 14 new = exact cap 16).
-    for _ in 0..(MAX_MANAGED_WORKTREES_PER_WORKSPACE - 2) {
+    // Create 15 more worktrees in `new_root` (2 old + 15 new = 17 total), verifying root
+    // migration recognizes both roots and scales past 16 entries in one workspace.
+    for _ in 0..15 {
         let created = services
             .worktrees
             .create(CreateManagedWorktreeRequest {
@@ -626,23 +626,7 @@ async fn root_migration_combines_capacity_across_old_and_new_roots_and_reopens_a
         );
     }
 
-    // 17th MUST be rejected because old + new roots share the single 16-per-workspace ceiling.
-    let overflow = services
-        .worktrees
-        .create(CreateManagedWorktreeRequest {
-            workspace_id: ws.id,
-            operation_id: None,
-            start_ref: None,
-            branch_name: None,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(
-        overflow.code(),
-        CommandFailureCode::WorktreeWorkspaceLimitReached
-    );
-
-    // Removing `old_2` (living in `previousWorktreesDirectories`) succeeds and re-opens 1 slot!
+    // Removing `old_2` (living in `previousWorktreesDirectories`) succeeds cleanly.
     let rm_old = services
         .worktrees
         .remove(RemoveManagedWorktreeRequest {
@@ -655,25 +639,22 @@ async fn root_migration_combines_capacity_across_old_and_new_roots_and_reopens_a
         .unwrap();
     assert_eq!(rm_old.status, RemoveManagedWorktreeStatus::Removed);
 
-    let reopened = services
+    let extra = services
         .worktrees
         .create(CreateManagedWorktreeRequest {
             workspace_id: ws.id,
             operation_id: None,
             start_ref: None,
-            branch_name: Some("feat/reopened-slot".into()),
+            branch_name: Some("feat/post-migration-extra".into()),
         })
         .await
         .unwrap();
     assert_eq!(
-        reopened.worktree.branch.as_deref(),
-        Some("feat/reopened-slot")
+        extra.worktree.branch.as_deref(),
+        Some("feat/post-migration-extra")
     );
     let final_list = services.worktrees.list(ws.id).await.unwrap();
-    assert_eq!(
-        final_list.workspace_count,
-        MAX_MANAGED_WORKTREES_PER_WORKSPACE
-    );
+    assert_eq!(final_list.worktrees.len(), 17);
 
     services.runtime.shutdown().await;
 }
@@ -696,7 +677,6 @@ async fn inflight_creation_blocks_removal_and_leaves_zero_partial_dirs_after_can
         RuntimeServicesOptions {
             worktree: WorktreePolicy {
                 create_timeout: Duration::from_secs(30),
-                ..WorktreePolicy::default()
             },
             ..RuntimeServicesOptions::default()
         },
@@ -789,7 +769,6 @@ async fn inflight_creation_blocks_removal_and_leaves_zero_partial_dirs_after_can
         RuntimeServicesOptions {
             worktree: WorktreePolicy {
                 create_timeout: Duration::from_millis(400),
-                ..WorktreePolicy::default()
             },
             ..RuntimeServicesOptions::default()
         },

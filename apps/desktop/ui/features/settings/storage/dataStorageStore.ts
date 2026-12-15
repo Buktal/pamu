@@ -1,35 +1,46 @@
-/** Owns one snapshot or reset action and its confirmation before native shutdown. */
+/** Owns snapshot, credential vault reset, and local-history reset actions with confirmation. */
 import type { RuntimeExitSummary } from "@pamu/contracts";
 import { createStore } from "zustand/vanilla";
 import {
   exportDatabaseSnapshot,
   getPendingExitSummary,
   pickDatabaseSnapshot,
+  resetCredentialsVault,
   resetLocalData,
   restoreDatabaseSnapshot,
 } from "@/agent/shell";
 
 export type PendingDataAction =
   | { kind: "restore"; snapshotPath: string; summary: RuntimeExitSummary }
-  | { kind: "reset"; summary: RuntimeExitSummary };
+  | { kind: "reset"; summary: RuntimeExitSummary }
+  | { kind: "reset_credentials" };
+
+export type DataStorageNotice =
+  | { kind: "exported"; bytesWritten: number }
+  | { kind: "credentials_reset"; clearedSecretRefs: number }
+  | { kind: "restarting" };
 
 export interface DataStorageState {
   busy: boolean;
   pending: PendingDataAction | null;
-  notice:
-    | { kind: "exported"; bytesWritten: number }
-    | { kind: "restarting" }
-    | null;
+  notice: DataStorageNotice | null;
   error: unknown;
   exportSnapshot: () => Promise<void>;
   prepareRestore: () => Promise<void>;
   prepareReset: () => Promise<void>;
+  prepareResetCredentials: () => void;
   confirm: () => Promise<void>;
   cancel: () => void;
 }
 
+export interface CreateDataStorageStoreOptions {
+  onCredentialsReset?: () => Promise<void> | void;
+}
+
 // Creates a page-owned action store with synchronous single-flight admission.
-export function createDataStorageStore() {
+export function createDataStorageStore(
+  options: CreateDataStorageStoreOptions = {},
+) {
   return createStore<DataStorageState>((set, get) => {
     const runAction = async (action: () => Promise<void>) => {
       if (get().busy) return;
@@ -69,10 +80,30 @@ export function createDataStorageStore() {
           const summary = await getPendingExitSummary();
           set({ pending: { kind: "reset", summary } });
         }),
+      prepareResetCredentials: () => {
+        if (get().busy) return;
+        set({
+          pending: { kind: "reset_credentials" },
+          notice: null,
+          error: null,
+        });
+      },
       confirm: () => {
         const pending = get().pending;
         if (!pending) return Promise.resolve();
         return runAction(async () => {
+          if (pending.kind === "reset_credentials") {
+            const result = await resetCredentialsVault();
+            await options.onCredentialsReset?.();
+            set({
+              pending: null,
+              notice: {
+                kind: "credentials_reset",
+                clearedSecretRefs: result.clearedSecretRefs,
+              },
+            });
+            return;
+          }
           if (pending.kind === "restore") {
             await restoreDatabaseSnapshot({
               snapshotPath: pending.snapshotPath,

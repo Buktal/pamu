@@ -135,13 +135,21 @@ function extractButtonTag(html: string, testId: string): string {
   return match[0];
 }
 
+// Decodes React `renderToStaticMarkup` HTML character entities for localized string assertions.
+function decodeHtml(html: string): string {
+  return html
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&");
+}
+
 afterEach(async () => {
-  await i18n.changeLanguage("en");
+  await i18n.changeLanguage("en-US");
 });
 
 describe("Git workflow dialog bodies", () => {
   test("GitCreateBranchDialogBody toggles submit disabled state on write lease and renders localized errors", async () => {
-    await i18n.changeLanguage("en");
+    await i18n.changeLanguage("en-US");
     const busyHtml = renderToStaticMarkup(
       createElement(
         Dialog,
@@ -162,9 +170,9 @@ describe("Git workflow dialog bodies", () => {
     expect(extractButtonTag(busyHtml, "git-create-branch-submit")).toContain(
       'disabled=""',
     );
-    expect(busyHtml).toContain(i18n.t("git.errorWriteLeaseBusy"));
+    expect(decodeHtml(busyHtml)).toContain(i18n.t("git.errorWriteLeaseBusy"));
     expect(busyHtml).toContain('data-testid="git-create-branch-error"');
-    expect(busyHtml).toContain(
+    expect(decodeHtml(busyHtml)).toContain(
       i18n.t("git.errorBranchAlreadyExists", { branch: "feat/new" }),
     );
 
@@ -187,12 +195,14 @@ describe("Git workflow dialog bodies", () => {
     expect(
       extractButtonTag(readyHtml, "git-create-branch-submit"),
     ).not.toContain('disabled=""');
-    expect(readyHtml).not.toContain(i18n.t("git.errorWriteLeaseBusy"));
+    expect(decodeHtml(readyHtml)).not.toContain(
+      i18n.t("git.errorWriteLeaseBusy"),
+    );
     expect(readyHtml).not.toContain('data-testid="git-create-branch-error"');
   });
 
   test("GitCommitDialogBody surfaces warnings when blocked and enables submit when valid", async () => {
-    await i18n.changeLanguage("zh");
+    await i18n.changeLanguage("zh-CN");
     const blockedHtml = renderToStaticMarkup(
       createElement(
         Dialog,
@@ -477,7 +487,7 @@ describe("Git workflow dialog bodies", () => {
   });
 
   test("GitBranchSwitchAssistDialogBody renders blocked, commit (live guard + null status), and retry-switch steps", async () => {
-    await i18n.changeLanguage("en");
+    await i18n.changeLanguage("en-US");
     const status = makeStatus();
 
     const blockedHtml = renderToStaticMarkup(
@@ -625,6 +635,6 @@ describe("Git workflow dialog bodies", () => {
     expect(
       extractButtonTag(retryHtml, "git-switch-assist-retry-switch"),
     ).toContain('disabled=""');
-    expect(retryHtml).toContain(i18n.t("git.errorWriteLeaseBusy"));
+    expect(decodeHtml(retryHtml)).toContain(i18n.t("git.errorWriteLeaseBusy"));
   });
 });

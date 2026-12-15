@@ -15,11 +15,19 @@ fn data_actions_are_single_flight_and_stop_during_shutdown() {
 }
 
 mod native_storage_failure_tests {
-    use pamu_agent_runtime::StorageFailureKind;
+    use std::path::Path;
+
+    use pamu_agent_runtime::{CommandFailureCode, StorageFailureKind, diagnostics::stage};
     use tauri_plugin_dialog::MessageDialogResult;
+    use uuid::Uuid;
 
     use super::super::native_failure::{
-        StartupStorageFailure, StorageFailureAction, storage_failure_action,
+        FailureNotice, LocalizedText, StartupStorageFailure, StorageFailureAction,
+        format_cold_data_failure_message, format_issue_message,
+        format_storage_open_failure_message, storage_failure_action,
+    };
+    use crate::host_store::settings::{
+        LanguagePreference, SETTINGS_FILE_NAME, peek_persisted_language,
     };
 
     /// Requires explicit native confirmation before quarantining a corrupt or locked database.
@@ -31,7 +39,8 @@ mod native_storage_failure_tests {
         ] {
             let failure = StartupStorageFailure::Database {
                 kind,
-                summary: "Database unavailable".into(),
+                summary: "数据库不可用".into(),
+                summary_en: "Database unavailable".into(),
             };
             assert_eq!(
                 storage_failure_action(&failure, MessageDialogResult::Cancel),
@@ -40,6 +49,7 @@ mod native_storage_failure_tests {
             for result in [
                 MessageDialogResult::No,
                 MessageDialogResult::Custom("隔离数据库并重启".into()),
+                MessageDialogResult::Custom("Quarantine Database & Restart".into()),
             ] {
                 assert_eq!(
                     storage_failure_action(&failure, result),
@@ -54,16 +64,19 @@ mod native_storage_failure_tests {
     fn host_and_newer_database_failures_cannot_quarantine_data() {
         for failure in [
             StartupStorageFailure::Host {
-                summary: "Settings unavailable".into(),
+                summary: "设置不可用".into(),
+                summary_en: "Settings unavailable".into(),
             },
             StartupStorageFailure::Database {
                 kind: StorageFailureKind::HigherSchemaVersion,
-                summary: "Newer database".into(),
+                summary: "更高版本数据库".into(),
+                summary_en: "Newer database".into(),
             },
         ] {
             for result in [
                 MessageDialogResult::No,
                 MessageDialogResult::Custom("隔离数据库并重启".into()),
+                MessageDialogResult::Custom("Quarantine Database & Restart".into()),
                 MessageDialogResult::Cancel,
             ] {
                 assert_eq!(
@@ -71,14 +84,94 @@ mod native_storage_failure_tests {
                     StorageFailureAction::Exit,
                 );
             }
-            assert_eq!(
-                storage_failure_action(
-                    &failure,
-                    MessageDialogResult::Custom("打开数据目录并退出".into()),
-                ),
-                StorageFailureAction::OpenDirectory,
+            for open_label in ["打开数据目录并退出", "Open Data Folder & Quit"] {
+                assert_eq!(
+                    storage_failure_action(
+                        &failure,
+                        MessageDialogResult::Custom(open_label.into()),
+                    ),
+                    StorageFailureAction::OpenDirectory,
+                );
+            }
+        }
+    }
+
+    /// Verifies native failure dialogs emit pure English (zero CJK) in English mode and pure Chinese in Chinese mode.
+    #[test]
+    fn native_failure_dialog_formatting_is_cleanly_bilingual() {
+        let id = Uuid::nil();
+        let data_dir = Path::new("/tmp/pamu-data");
+        let log_dir = Path::new("/tmp/pamu-logs");
+        let failure = StartupStorageFailure::Database {
+            kind: StorageFailureKind::CorruptDatabase,
+            summary: "会话数据库已损坏或无法读取".into(),
+            summary_en: "The session database is corrupted or unreadable.".into(),
+        };
+        let notice = FailureNotice {
+            stage: stage::UI,
+            phase: LocalizedText::new("界面渲染", "UI Rendering"),
+            summary: LocalizedText::new(
+                "Pamu 界面渲染失败",
+                "Pamu failed to render its user interface.",
+            ),
+        };
+
+        let storage_en =
+            format_storage_open_failure_message(&failure, data_dir, Some(log_dir), id, true);
+        let cold_en = format_cold_data_failure_message(
+            CommandFailureCode::InvalidBackup,
+            "快照无效",
+            data_dir,
+            id,
+            true,
+        );
+        let issue_en = format_issue_message(&notice, id, true, true, Some(log_dir), true);
+
+        for msg in [&storage_en, &cold_en, &issue_en] {
+            assert!(msg.contains("Error ID: 00000000-0000-0000-0000-000000000000"));
+            assert!(
+                !msg.chars()
+                    .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)),
+                "unexpected CJK characters in English native dialog: {msg}"
             );
         }
+
+        let storage_zh =
+            format_storage_open_failure_message(&failure, data_dir, Some(log_dir), id, false);
+        let cold_zh = format_cold_data_failure_message(
+            CommandFailureCode::InvalidBackup,
+            "快照无效",
+            data_dir,
+            id,
+            false,
+        );
+        let issue_zh = format_issue_message(&notice, id, true, true, Some(log_dir), false);
+        for msg in [&storage_zh, &cold_zh, &issue_zh] {
+            assert!(msg.contains("错误编号：00000000-0000-0000-0000-000000000000"));
+        }
+    }
+
+    /// Verifies persisted `language` is readable without mutating disk before `SettingsStore` commits.
+    #[test]
+    fn peeks_persisted_language_read_only_for_early_startup_dialogs() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(peek_persisted_language(dir.path()), None);
+
+        let settings_path = dir.path().join(SETTINGS_FILE_NAME);
+        std::fs::write(&settings_path, r#"{"version": 99, "language": "en-us"}"#).unwrap();
+        assert_eq!(
+            peek_persisted_language(dir.path()),
+            Some(LanguagePreference::EnUs)
+        );
+
+        std::fs::write(&settings_path, r#"{"version": 5, "language": "zh-cn"}"#).unwrap();
+        assert_eq!(
+            peek_persisted_language(dir.path()),
+            Some(LanguagePreference::ZhCn)
+        );
+
+        std::fs::write(&settings_path, "{corrupt json").unwrap();
+        assert_eq!(peek_persisted_language(dir.path()), None);
     }
 }
 
@@ -230,7 +323,7 @@ mod startup_tests {
         };
         assert!(matches!(
             error,
-            StartupStorageFailure::Host { ref summary }
+            StartupStorageFailure::Host { ref summary, .. }
                 if summary == UNSUPPORTED_DATA_VERSION_SUMMARY
         ));
         assert!(!dir.path().join(DATABASE_FILE_NAME).exists());
@@ -265,6 +358,7 @@ mod startup_tests {
             StartupStorageFailure::Database {
                 kind: StorageFailureKind::HigherSchemaVersion,
                 ref summary,
+                ..
             } if summary == UNSUPPORTED_DATA_VERSION_SUMMARY
         ));
         assert_eq!(fs::read(&db_path).unwrap(), db_before);
@@ -761,6 +855,14 @@ mod window_tests {
         assert!(!resolve_is_english_with_locale(
             LanguagePreference::System,
             Some("zh-Hans-CN")
+        ));
+        assert!(resolve_is_english_with_locale(
+            LanguagePreference::System,
+            Some("ja-JP")
+        ));
+        assert!(resolve_is_english_with_locale(
+            LanguagePreference::System,
+            Some("")
         ));
         assert!(resolve_is_english_with_locale(
             LanguagePreference::System,

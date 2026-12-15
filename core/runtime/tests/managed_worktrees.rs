@@ -20,8 +20,7 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, ExecutionRoot, MAX_MANAGED_WORKTREES_GLOBAL,
-    MAX_MANAGED_WORKTREES_PER_WORKSPACE, RuntimeError, RuntimeServices, RuntimeServicesOptions,
+    CommandFailureCode, ExecutionRoot, RuntimeError, RuntimeServices, RuntimeServicesOptions,
     StaticManagedWorktreeRoots, WORKTREE_CREATE_TIMEOUT_SECS, WorktreeError, WorktreePolicy,
     model::{
         CreateThread, Interaction, InteractionRequest, PermissionMode, ProviderAuthStatus,
@@ -690,12 +689,10 @@ fn copy_dir_recursive(src: &Path, dst: &Path) {
     }
 }
 
-/// Verifies ADR 0011 production capacity upper bounds: 16/17 per-workspace and 64/65 global
-/// rejection without evicting any existing managed worktree.
+/// Verifies ADR 0011 allows creating more than 16 managed worktrees in a single workspace without
+/// cross-workspace scanning while retaining the 120s creation timeout.
 #[tokio::test]
-async fn enforces_per_workspace_16_and_global_64_limits_without_eviction() {
-    assert_eq!(MAX_MANAGED_WORKTREES_PER_WORKSPACE, 16);
-    assert_eq!(MAX_MANAGED_WORKTREES_GLOBAL, 64);
+async fn allows_more_than_16_managed_worktrees_per_workspace_without_cross_workspace_caps() {
     assert_eq!(WORKTREE_CREATE_TIMEOUT_SECS, 120);
 
     let dir = tempfile::tempdir().unwrap();
@@ -712,31 +709,30 @@ async fn enforces_per_workspace_16_and_global_64_limits_without_eviction() {
             managed_root.clone()
         ])));
 
-    // Register 5 independent Git workspaces (4 * 16 = 64 + 1 workspace to hit 65 global),
-    // cloning the initial repo directory on disk to avoid 4 redundant `git init` + `commit` cycles.
-    let template_repo = dir.path().join("repo-0");
-    init_git_repo(&template_repo);
-    let mut workspaces = Vec::with_capacity(5);
-    workspaces.push(
-        services
-            .runtime
-            .register_workspace(template_repo.clone())
-            .await
-            .unwrap(),
-    );
-    for idx in 1..5 {
-        let repo = dir.path().join(format!("repo-{idx}"));
-        copy_dir_recursive(&template_repo, &repo);
-        let ws = services.runtime.register_workspace(repo).await.unwrap();
-        workspaces.push(ws);
-    }
+    let repo = dir.path().join("repo-0");
+    init_git_repo(&repo);
+    let ws = services
+        .runtime
+        .register_workspace(repo.clone())
+        .await
+        .unwrap();
 
-    // Fill workspace 0 to exactly 16; verify 17th is rejected without evicting any of the 16.
-    for _ in 0..MAX_MANAGED_WORKTREES_PER_WORKSPACE {
+    // Register a second unrelated workspace and remove its directory to prove `list()` and
+    // `create()` only touch the target workspace's Git metadata without cross-workspace scanning.
+    let sibling_repo = dir.path().join("repo-sibling");
+    copy_dir_recursive(&repo, &sibling_repo);
+    let _sibling_ws = services
+        .runtime
+        .register_workspace(sibling_repo.clone())
+        .await
+        .unwrap();
+    fs::remove_dir_all(&sibling_repo).unwrap();
+
+    for _ in 0..17 {
         services
             .worktrees
             .create(CreateManagedWorktreeRequest {
-                workspace_id: workspaces[0].id,
+                workspace_id: ws.id,
                 operation_id: None,
                 start_ref: None,
                 branch_name: None,
@@ -744,82 +740,10 @@ async fn enforces_per_workspace_16_and_global_64_limits_without_eviction() {
             .await
             .unwrap();
     }
-    let ws_overflow = services
-        .worktrees
-        .create(CreateManagedWorktreeRequest {
-            workspace_id: workspaces[0].id,
-            operation_id: None,
-            start_ref: None,
-            branch_name: None,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(
-        ws_overflow.code(),
-        CommandFailureCode::WorktreeWorkspaceLimitReached
-    );
-    let listed_ws0 = services.worktrees.list(workspaces[0].id).await.unwrap();
-    assert_eq!(listed_ws0.workspace_count, 16);
-    assert_eq!(listed_ws0.worktrees.len(), 16);
 
-    // Fill 15 worktrees per workspace in parallel across independent workspaces 1..=3 (reaching 61
-    // globally with 3 slots of headroom so concurrent in-flight admission never double-counts 64),
-    // then create the final 3 slots (62..=64) sequentially.
-    let fill_workspace = |ws_id: Uuid, count: usize| {
-        let worktrees = services.worktrees.clone();
-        async move {
-            for _ in 0..count {
-                worktrees
-                    .create(CreateManagedWorktreeRequest {
-                        workspace_id: ws_id,
-                        operation_id: None,
-                        start_ref: None,
-                        branch_name: None,
-                    })
-                    .await
-                    .unwrap();
-            }
-        }
-    };
-    let parallel_batch = MAX_MANAGED_WORKTREES_PER_WORKSPACE - 1;
-    tokio::join!(
-        fill_workspace(workspaces[1].id, parallel_batch),
-        fill_workspace(workspaces[2].id, parallel_batch),
-        fill_workspace(workspaces[3].id, parallel_batch),
-    );
-    for ws in &workspaces[1..4] {
-        fill_workspace(ws.id, 1).await;
-    }
-
-    // 65th managed worktree in workspace 4 (which currently has 0) must fail with GlobalLimitReached.
-    let global_overflow = services
-        .worktrees
-        .create(CreateManagedWorktreeRequest {
-            workspace_id: workspaces[4].id,
-            operation_id: None,
-            start_ref: None,
-            branch_name: None,
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(
-        global_overflow.code(),
-        CommandFailureCode::WorktreeGlobalLimitReached
-    );
-    let listed_ws4 = services.worktrees.list(workspaces[4].id).await.unwrap();
-    assert_eq!(listed_ws4.workspace_count, 0);
-    assert_eq!(listed_ws4.global_count, 64);
-    // Earlier workspace entries were never evicted.
-    assert_eq!(
-        services
-            .worktrees
-            .list(workspaces[0].id)
-            .await
-            .unwrap()
-            .worktrees
-            .len(),
-        16
-    );
+    let listed = services.worktrees.list(ws.id).await.unwrap();
+    assert!(listed.is_git_repo);
+    assert_eq!(listed.worktrees.len(), 17);
 
     services.runtime.shutdown().await;
 }
@@ -858,7 +782,6 @@ async fn creation_cancel_timeout_rollback_and_exit_barrier_reporting() {
         RuntimeServicesOptions {
             worktree: WorktreePolicy {
                 create_timeout: Duration::from_secs(30),
-                ..WorktreePolicy::default()
             },
             ..RuntimeServicesOptions::default()
         },
@@ -941,7 +864,6 @@ async fn creation_cancel_timeout_rollback_and_exit_barrier_reporting() {
         RuntimeServicesOptions {
             worktree: WorktreePolicy {
                 create_timeout: Duration::from_millis(350),
-                ..WorktreePolicy::default()
             },
             ..RuntimeServicesOptions::default()
         },

@@ -2,7 +2,7 @@
 //! and safe serial batch import (`import_native_sessions`): bounded pagination (100/page, 500 total,
 //! 30s timeout), transactional ownership deduplication against `threads`, live external lock
 //! enforcement with `import_as_copy` clone escape hatch, mandatory permission clamping (never
-//! inheriting `full_access`), 1 GiB storage quota enforcement, and bounded read-only history import.
+//! inheriting `full_access`), and bounded read-only history import.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 

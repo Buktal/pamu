@@ -41,6 +41,7 @@ export interface SettingsStoreState {
   settings: DesktopSettings;
   hostInfo: HostInfo;
   bootstrap: () => Promise<void>;
+  reloadSettings: () => Promise<void>;
   setTheme: (theme: ThemePreference) => Promise<void>;
   cycleTheme: () => Promise<void>;
   setLanguage: (language: LanguagePreference) => Promise<void>;
@@ -179,6 +180,18 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
     }
   },
+
+  // Refreshes persisted desktop settings from the host inside the serialized commit chain.
+  reloadSettings: async () =>
+    enqueueSettingsMutation(async () => {
+      try {
+        const settings = await getDesktopSettings();
+        applyThemePreference(settings.theme);
+        set({ hydrated: true, settings });
+      } catch (error) {
+        appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
+      }
+    }),
 
   // Applies and persists a theme preference update with rollback on host failure.
   setTheme: async (theme) => {

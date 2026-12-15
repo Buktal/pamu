@@ -16,34 +16,6 @@ use super::external_editor::{
 };
 use crate::host_store::settings::SettingsStore;
 
-/// Opens a workspace file or directory inside a validated execution root with the OS default application.
-#[tauri::command]
-pub async fn shell_open_workspace_path(
-    main: MainWindow,
-    workspace_files: State<'_, WorkspaceFilesService>,
-    workspace_id: Uuid,
-    relative_path: String,
-    worktree_path: Option<String>,
-) -> HostResult<()> {
-    let canonical = workspace_files
-        .resolve_entry_path(
-            ExecutionRoot::new(workspace_id, worktree_path),
-            relative_path,
-        )
-        .await
-        .map_err(HostCommandError::from)?;
-    main.app_handle()
-        .opener()
-        .open_path(canonical.to_string_lossy(), None::<&str>)
-        .map_err(|_| {
-            HostCommandError::host(
-                CommandFailureCode::HostOpenFailed,
-                stage::HOST,
-                "无法使用系统默认应用打开该路径",
-            )
-        })
-}
-
 /// Reveals a workspace file or directory inside a validated execution root in the OS file manager.
 #[tauri::command]
 pub async fn shell_reveal_workspace_path(

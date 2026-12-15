@@ -25,13 +25,12 @@ import type {
   CompactThreadResult,
   ComposerDraftRecord,
   CreateExternalMcpServerInput,
-  CreateManagedWorktreeRequest,
-  CreateManagedWorktreeResult,
   CreateProviderInstanceInput,
   CreatePullRequestRequest,
   CreatePullRequestResult,
   CreateTerminalInput,
   CreateThreadInput,
+  CredentialsVaultResetResult,
   DatabaseRestoreRequest,
   DatabaseRestoreResult,
   DataExportResult,
@@ -178,15 +177,9 @@ export interface TerminalAttachmentHandle {
 /** Transport seam satisfied by the Tauri IPC adapter and scoped per-test transport stubs. */
 export interface AgentTransport {
   listProviders(): Promise<ProviderDescription[]>;
-  probeProvider(settings: ProviderSettings): Promise<ProviderStatus>;
   probeProviderInstance(instanceId: string): Promise<ProviderStatus>;
   listProviderCatalog(params: {
     settings: ProviderSettings;
-    workspacePath: string;
-    forceRefresh?: boolean;
-  }): Promise<ProviderCatalogSnapshot>;
-  listInstanceCatalog(params: {
-    instanceId: string;
     workspacePath: string;
     forceRefresh?: boolean;
   }): Promise<ProviderCatalogSnapshot>;
@@ -398,9 +391,6 @@ export interface AgentTransport {
   ): Promise<PullRequestLinkedThread[]>;
   listManagedWorktrees(workspaceId: string): Promise<ManagedWorktreeListResult>;
   listWorktreeStartRefs(workspaceId: string): Promise<WorktreeStartRefsResult>;
-  createManagedWorktree(
-    request: CreateManagedWorktreeRequest,
-  ): Promise<CreateManagedWorktreeResult>;
   cancelWorktreeCreation(operationId: string): Promise<boolean>;
   listWorktreeCreations(
     workspaceId?: string | null,
@@ -452,9 +442,6 @@ export interface AgentTransport {
   importNativeSessions(
     request: ImportNativeSessionsRequest,
   ): Promise<ImportNativeSessionsResult>;
-  listThreadContextHandoffs(
-    threadId: string,
-  ): Promise<ThreadContextHandoffRecord[]>;
   getThreadContextHandoff(params: {
     threadId: string;
     handoffId: string;
@@ -505,7 +492,6 @@ export interface ShellTransport {
   pickTerminalShell(): Promise<string | null>;
   getWorktreesDirectoryInfo(): Promise<ManagedWorktreeRootsInfo>;
   pickWorktreesDirectory(): Promise<string | null>;
-  listProviderInstances(): Promise<ProviderInstanceConfig[]>;
   createProviderInstance(
     input: CreateProviderInstanceInput,
   ): Promise<ProviderInstanceConfig>;
@@ -570,11 +556,6 @@ export interface ShellTransport {
   ): Promise<UnlistenFn>;
   openProviderDocs(providerId: string): Promise<void>;
   openExternalUrl(validatedUrl: string): Promise<void>;
-  openWorkspacePath(params: {
-    workspaceId: string;
-    relativePath: string;
-    worktreePath?: string | null;
-  }): Promise<void>;
   revealWorkspacePath(params: {
     workspaceId: string;
     relativePath: string;
@@ -638,6 +619,7 @@ export interface ShellTransport {
   getPendingExitSummary(): Promise<RuntimeExitSummary>;
   exportDatabaseSnapshot(): Promise<DataExportResult>;
   resetLocalData(): Promise<void>;
+  resetCredentialsVault(): Promise<CredentialsVaultResetResult>;
   pickDatabaseSnapshot(): Promise<string | null>;
 
   restoreDatabaseSnapshot(

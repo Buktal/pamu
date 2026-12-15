@@ -1,5 +1,5 @@
 //! Structured failure enum for native session operations (compaction, forking,
-//! native session import, read-only subagent control, and provider instance switching).
+//! native session import, subagent control, and provider instance switching).
 
 use uuid::Uuid;
 

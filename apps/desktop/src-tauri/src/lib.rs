@@ -49,6 +49,7 @@ pub fn run() {
             commands::data_recovery::shell_pick_database_snapshot,
             commands::data_recovery::shell_restore_database_snapshot,
             commands::data_recovery::shell_reset_local_data,
+            commands::data_recovery::shell_reset_credentials_vault,
             // Shell & settings
             commands::shell::settings_ops::shell_get_settings,
             commands::shell::settings_ops::shell_update_settings,
@@ -58,7 +59,6 @@ pub fn run() {
             commands::shell::settings_ops::shell_open_log_dir,
             commands::shell::system_ops::shell_open_provider_docs,
             commands::shell::system_ops::shell_open_external_url,
-            commands::shell::system_ops::shell_open_workspace_path,
             commands::shell::system_ops::shell_reveal_workspace_path,
             commands::shell::system_ops::shell_open_in_external_editor,
             commands::shell::system_ops::shell_request_unfocused_attention,
@@ -69,7 +69,6 @@ pub fn run() {
             commands::dialogs::shell_pick_worktrees_directory,
             commands::dialogs::shell_pick_attachments,
             // Provider instances, Antigravity auth & marketplace
-            providers::instances::shell_list_provider_instances,
             providers::instances::shell_create_provider_instance,
             providers::instances::shell_update_provider_instance,
             providers::instances::shell_delete_provider_instance,
@@ -136,7 +135,6 @@ pub fn run() {
             // Managed worktrees
             commands::worktrees::agent_list_managed_worktrees,
             commands::worktrees::agent_list_worktree_start_refs,
-            commands::worktrees::agent_create_managed_worktree,
             commands::worktrees::agent_cancel_worktree_creation,
             commands::worktrees::agent_list_worktree_creations,
             commands::worktrees::agent_remove_managed_worktree,
@@ -159,10 +157,8 @@ pub fn run() {
             commands::terminal::agent_terminal_close,
             // Runtime: providers
             commands::runtime::providers::agent_providers,
-            commands::runtime::providers::agent_probe,
             commands::runtime::providers::agent_probe_instance,
             commands::runtime::providers::agent_list_provider_catalog,
-            commands::runtime::providers::agent_list_instance_catalog,
             // Runtime: workspaces
             commands::runtime::workspaces::agent_workspaces,
             commands::runtime::workspaces::agent_register_workspace,
@@ -209,7 +205,6 @@ pub fn run() {
             commands::runtime::session_ops::agent_fork_thread,
             commands::runtime::session_ops::agent_list_native_sessions,
             commands::runtime::session_ops::agent_import_native_sessions,
-            commands::runtime::session_ops::agent_list_thread_context_handoffs,
             commands::runtime::session_ops::agent_get_thread_context_handoff,
             commands::runtime::session_ops::agent_preview_provider_switch,
             commands::runtime::session_ops::agent_commit_provider_switch,

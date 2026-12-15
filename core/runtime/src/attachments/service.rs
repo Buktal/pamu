@@ -16,7 +16,7 @@ use super::{
 pub type AttachmentGateFuture<'a> =
     Pin<Box<dyn Future<Output = Result<(), RuntimeError>> + Send + 'a>>;
 
-/// Optional pre-staging admission check enforcing shutdown and storage quota read-only gates.
+/// Optional pre-staging admission check enforcing the runtime shutdown barrier.
 pub trait AttachmentWriteGate: Send + Sync {
     /// Verifies that new attachments may be staged right now.
     fn check_writable(&self) -> AttachmentGateFuture<'_>;
@@ -30,7 +30,7 @@ pub struct AttachmentService {
 }
 
 impl AttachmentService {
-    /// Opens a standalone `AttachmentService` rooted alongside `database_path` with no quota gate.
+    /// Opens a standalone `AttachmentService` rooted alongside `database_path` with no write gate.
     pub fn for_database(database_path: &Path) -> Self {
         Self {
             manager: AttachmentManager::for_database(database_path),
@@ -50,7 +50,7 @@ impl AttachmentService {
     }
 
     /// Phase 1: stages one attachment (local file, inline bytes, or oversized text) into `attachments/staged/`.
-    /// Enforces the configured write/quota gate, 50 MiB limit, and per-scope concurrency of 2.
+    /// Enforces the configured shutdown write gate, 50 MiB limit, and per-scope concurrency of 2.
     pub async fn stage(
         &self,
         scope_key: String,

@@ -9,6 +9,7 @@ use pamu_agent_runtime::model::{
 };
 use uuid::Uuid;
 
+use super::instances::ProviderInstanceStoreError;
 use crate::host_store::secrets::InstanceSecretStore;
 
 /// Preserves existing opaque `secretRef` fields when merging an updated driver config struct.
@@ -37,7 +38,7 @@ pub(super) fn apply_driver_secret_patches(
     secrets: &InstanceSecretStore,
     newly_written: &mut Vec<String>,
     obsolete: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), ProviderInstanceStoreError> {
     if let (ProviderDriverConfig::Antigravity(cfg), Some(patch)) = (&mut *config, api_key) {
         apply_single_secret_patch(
             &mut cfg.api_key_secret_ref,
@@ -66,7 +67,7 @@ fn apply_single_secret_patch(
     secrets: &InstanceSecretStore,
     newly_written: &mut Vec<String>,
     obsolete: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), ProviderInstanceStoreError> {
     match patch {
         SecretFieldPatch::Keep => {}
         SecretFieldPatch::Set { value } => {
@@ -76,9 +77,7 @@ fn apply_single_secret_patch(
                     obsolete.push(old_ref);
                 }
             } else {
-                let new_ref = secrets
-                    .put_new(trimmed)
-                    .map_err(|err| err.summary().to_string())?;
+                let new_ref = secrets.put_new(trimmed)?;
                 newly_written.push(new_ref.clone());
                 if let Some(old_ref) = slot.replace(new_ref) {
                     obsolete.push(old_ref);
@@ -102,7 +101,7 @@ pub(super) fn apply_env_patches(
     secrets: &InstanceSecretStore,
     newly_written: &mut Vec<String>,
     obsolete: &mut Vec<String>,
-) -> Result<Vec<ProviderEnvVarEntry>, String> {
+) -> Result<Vec<ProviderEnvVarEntry>, ProviderInstanceStoreError> {
     let mut existing_refs: HashMap<&str, &str> = existing
         .iter()
         .filter_map(|entry| Some((entry.name.as_str(), entry.secret_ref.as_deref()?)))
@@ -112,7 +111,9 @@ pub(super) fn apply_env_patches(
     for patch in patches {
         let name = patch.name.trim().to_string();
         if !is_valid_env_var_name(&name) {
-            return Err(format!("环境变量名无效：{name}"));
+            return Err(ProviderInstanceStoreError::invalid(format!(
+                "环境变量名无效：{name}"
+            )));
         }
         let prev_ref = existing_refs.remove(name.as_str()).map(str::to_string);
         if patch.sensitive {

@@ -1,6 +1,5 @@
 //! Cross-layer DTOs for native session operations exported into `packages/contracts/runtime.ts`:
-//! multi-binding history, context compaction, thread fork, native session import, read-only subagents,
-//! and cross-provider context handoff.
+//! context compaction, thread fork, native session import, and cross-provider context handoff.
 
 use std::path::PathBuf;
 

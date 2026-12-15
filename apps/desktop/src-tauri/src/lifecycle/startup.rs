@@ -32,12 +32,13 @@ use super::{
     exit::{self, ExitCoordinator},
     local_logs::{self, LocalLogs},
     native_failure::{
-        FailureNotice, IssueSeverity, StartupStorageFailure, classify_host_io_open_failure,
-        classify_runtime_open_failure, classify_settings_open_failure, handle_storage_open_failure,
-        show_issue,
+        FailureNotice, IssueSeverity, LocalizedText, StartupStorageFailure, TITLE_LOGS_UNAVAILABLE,
+        TITLE_STARTUP_FAILURE, TITLE_UI_ERROR, classify_host_io_open_failure,
+        classify_runtime_open_failure, classify_settings_open_failure,
+        format_native_numbered_message, handle_storage_open_failure, show_issue,
     },
     run_marker::RunMarker,
-    window::{MAIN_WINDOW, attach_window_state_listener, build_main_window},
+    window::{MAIN_WINDOW, attach_window_state_listener, build_main_window, resolve_is_english},
 };
 use crate::{
     commands::{
@@ -137,7 +138,7 @@ pub fn initialize(app: &AppHandle) {
                     &host,
                     FailureNotice {
                         stage: stage::STORAGE,
-                        phase: "用户数据",
+                        phase: LocalizedText::new("用户数据", "User Data"),
                         summary,
                     },
                 );
@@ -185,19 +186,26 @@ enum StartupStorageError {
         data_dir: PathBuf,
         failure: Box<StartupStorageFailure>,
     },
-    Fatal(&'static str),
+    Fatal(LocalizedText),
 }
 
 /// Opens desktop settings, restricted secret store, and session database, then writes the run marker while locked.
 fn open_storage(app: &AppHandle, run_id: Uuid) -> Result<OpenedStorage, StartupStorageError> {
-    let data = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| StartupStorageError::Fatal("无法确定 Pamu 用户数据目录"))?;
+    let data = app.path().app_data_dir().map_err(|_| {
+        StartupStorageError::Fatal(LocalizedText::new(
+            "无法确定 Pamu 用户数据目录",
+            "Could not resolve the Pamu user data directory.",
+        ))
+    })?;
     let bridge = app
         .path()
         .resolve("providers/claude-bridge.mjs", BaseDirectory::Resource)
-        .map_err(|_| StartupStorageError::Fatal("无法定位随安装包提供的 Provider 资源"))?;
+        .map_err(|_| {
+            StartupStorageError::Fatal(LocalizedText::new(
+                "无法定位随安装包提供的 Provider 资源",
+                "Could not locate bundled Provider resources.",
+            ))
+        })?;
     let (settings, secrets, resolver, services) =
         open_storage_at(&data, bridge).map_err(|failure| StartupStorageError::Storage {
             data_dir: data.clone(),
@@ -250,8 +258,15 @@ pub(super) fn open_storage_at(
     data: &std::path::Path,
     bridge: std::path::PathBuf,
 ) -> Result<OpenedStorage, StartupStorageFailure> {
-    fs::create_dir_all(data)
-        .map_err(|err| classify_host_io_open_failure(&err, "无法创建 Pamu 用户数据目录"))?;
+    fs::create_dir_all(data).map_err(|err| {
+        classify_host_io_open_failure(
+            &err,
+            LocalizedText::new(
+                "无法创建 Pamu 用户数据目录",
+                "Could not create the Pamu user data directory.",
+            ),
+        )
+    })?;
     let pending_settings =
         PendingSettings::inspect(data).map_err(|error| classify_settings_open_failure(&error))?;
     let settings_slot = Arc::new(OnceLock::new());
@@ -389,8 +404,11 @@ fn create_main_window(
             app,
             FailureNotice {
                 stage: stage::WINDOW,
-                phase: "创建主窗口",
-                summary: "无法创建 Pamu 主窗口",
+                phase: LocalizedText::new("创建主窗口", "Main Window"),
+                summary: LocalizedText::new(
+                    "无法创建 Pamu 主窗口",
+                    "Could not create the main Pamu window.",
+                ),
             },
         );
         return;
@@ -420,8 +438,11 @@ pub(super) fn arm_ui_ready_timeout(app: &AppHandle) {
                 &host,
                 FailureNotice {
                     stage: stage::UI,
-                    phase: "首屏就绪",
-                    summary: "等待 Pamu 首屏就绪超时",
+                    phase: LocalizedText::new("首屏就绪", "UI Readiness"),
+                    summary: LocalizedText::new(
+                        "等待 Pamu 首屏就绪超时",
+                        "Timed out waiting for the Pamu UI to become ready.",
+                    ),
                 },
             );
         });
@@ -503,14 +524,23 @@ fn spawn_worktree_creation_progress_forwarder(app: AppHandle, worktrees: Managed
 /// Presents a last-resort native failure summary when an `AppHandle` could not be constructed.
 pub fn show_host_initialization_failure() -> ! {
     let id = Uuid::new_v4();
-    let message =
-        diagnostics::numbered_message("阶段：初始化桌面宿主\n无法初始化 Pamu 桌面宿主", id);
+    let english = resolve_is_english(crate::host_store::settings::LanguagePreference::System);
+    let body_text = if english {
+        "Stage: Desktop host initialization\nCould not initialize the Pamu desktop host."
+    } else {
+        "阶段：初始化桌面宿主\n无法初始化 Pamu 桌面宿主"
+    };
+    let message = format_native_numbered_message(body_text, id, english);
     eprintln!("{message}");
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
 
-        let title: Vec<u16> = "Pamu 启动失败\0".encode_utf16().collect();
+        let title: Vec<u16> = TITLE_STARTUP_FAILURE
+            .get(english)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
         let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: Both pointers reference valid null-terminated UTF-16 buffers for the call duration.
         unsafe {
@@ -571,11 +601,14 @@ pub(crate) fn handle_main_window_ready(app: &AppHandle) -> HostResult<()> {
         if let Some(id) = app.state::<LocalLogs>().log_failure_id {
             show_issue(
                 app,
-                "Pamu 日志不可用",
+                TITLE_LOGS_UNAVAILABLE,
                 &FailureNotice {
                     stage: stage::LOGGING,
-                    phase: "本地日志",
-                    summary: "无法写入本地日志",
+                    phase: LocalizedText::new("本地日志", "Local Logs"),
+                    summary: LocalizedText::new(
+                        "无法写入本地日志",
+                        "Could not write to local diagnostic log files.",
+                    ),
                 },
                 id,
                 IssueSeverity::Warning,
@@ -596,8 +629,8 @@ pub(crate) fn handle_report_ui_failure(app: &AppHandle, kind: UiFailure) -> Host
     if matches!(kind, UiFailure::Render) {
         let notice = FailureNotice {
             stage: stage::UI,
-            phase: "界面渲染",
-            summary,
+            phase: LocalizedText::new("界面渲染", "UI Rendering"),
+            summary: LocalizedText::new(summary, "Pamu failed to render its user interface."),
         };
         return fail_after_ready(app, notice).ok_or_else(|| {
             HostCommandError::host(
@@ -623,14 +656,14 @@ fn fail_after_ready(app: &AppHandle, notice: FailureNotice) -> Option<Uuid> {
 /// Makes the first fatal failure visible even when no WebView or log file is available.
 fn fail_once(app: &AppHandle, notice: FailureNotice, startup_only: bool) -> Option<Uuid> {
     let previous = app.state::<Startup>().mark_failed(startup_only)?;
-    let id = diagnostics::failure(notice.stage, notice.summary);
+    let id = diagnostics::failure(notice.stage, notice.summary.zh);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.hide();
     }
     let title = if previous == READY {
-        "Pamu 界面错误"
+        TITLE_UI_ERROR
     } else {
-        "Pamu 启动失败"
+        TITLE_STARTUP_FAILURE
     };
     show_issue(app, title, &notice, id, IssueSeverity::Fatal);
     Some(id)

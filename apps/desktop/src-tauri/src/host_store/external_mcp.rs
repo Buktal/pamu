@@ -21,7 +21,7 @@ use super::{
     external_mcp_patches::{
         apply_transport_patch, clone_transport_secrets, generate_server_id, resolve_new_server_id,
     },
-    secrets::{InstanceSecretStore, SecretHydrator, push_unique_secret},
+    secrets::{InstanceSecretStore, SecretHydrator, SecretStoreError, push_unique_secret},
     settings::{SettingsError, SettingsStore},
 };
 
@@ -45,6 +45,13 @@ impl ExternalMcpStoreError {
 impl From<SettingsError> for ExternalMcpStoreError {
     /// Converts a `SettingsError` preserving its exact `CommandFailureCode`.
     fn from(error: SettingsError) -> Self {
+        Self::new(error.code(), error.summary())
+    }
+}
+
+impl From<SecretStoreError> for ExternalMcpStoreError {
+    /// Converts a `SecretStoreError` preserving its exact `CommandFailureCode` (including `CredentialVaultUnreadable`).
+    fn from(error: SecretStoreError) -> Self {
         Self::new(error.code(), error.summary())
     }
 }

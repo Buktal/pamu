@@ -240,7 +240,7 @@ export function useShellRuntime(params: {
     };
   }, []);
 
-  // Refreshes sidebar thread titles, recency order, storage quota, and native session bindings when turns change.
+  // Refreshes sidebar thread titles, recency order, and native session bindings when turns change.
   useEffect(() => {
     return threadProjectionStore.getState().subscribeMetadataChanges(() => {
       void queryClient.invalidateQueries({ queryKey: THREADS_QUERY_KEY });

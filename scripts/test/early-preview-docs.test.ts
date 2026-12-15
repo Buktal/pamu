@@ -306,7 +306,7 @@ describe("Early Preview documentation alignment", () => {
 
     // Enforce strict parent->direct-child links only across every doc under `docs/` and standalone root docs.
     const leakPattern =
-      /(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^/\s`)"']+|\/(?:Users|home)\/[^/\s`)"']+|(?<![A-Za-z0-9_])\.(?:local|references)\//;
+      /(?<![A-Za-z0-9_])[A-Za-z]:[\\/][^/\s`)"']+|\/(?:Users|home)\/[^/\s`)"']+|(?<![A-Za-z0-9_])\.(?:local\/(?!share\b)|references\/)/;
     for (const doc of allDocs) {
       const docPath = join(docsRoot, doc);
       const content = readFileSync(docPath, "utf8");

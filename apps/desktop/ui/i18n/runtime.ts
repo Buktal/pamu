@@ -1,6 +1,8 @@
 /**
  * Assembles domain-owned bilingual locale bundles and initializes i18next for the desktop renderer.
  * Augments i18next `CustomTypeOptions` so all translation keys are type-checked at compile time.
+ * Mirrors the host `"system"` locale fallback rule in
+ * `apps/desktop/src-tauri/src/lifecycle/window.rs::resolve_is_english_with_locale` (`zh*` -> zh-CN, else en-US).
  */
 
 import type { LanguagePreference } from "@pamu/contracts";
@@ -140,17 +142,20 @@ export function isTranslationKey(key: string): key is TranslationKey {
   return i18n.exists(key, { returnObjects: false });
 }
 
-// Maps the persisted language preference to a bundled i18next locale code.
-export function resolveLocale(preference: LanguagePreference): ResolvedLocale {
+// Maps the persisted language preference to a bundled i18next locale code, mirroring the Rust host fallback (`zh*` -> zh-CN, all others -> en-US).
+export function resolveLocale(
+  preference: LanguagePreference,
+  systemLocale?: string | null,
+): ResolvedLocale {
   if (preference === "zh-cn") return "zh-CN";
   if (preference === "en-us") return "en-US";
-  const candidate = (
-    (typeof navigator !== "undefined"
-      ? (navigator.languages?.[0] ?? navigator.language)
-      : "") ?? ""
-  ).toLowerCase();
-  if (candidate.startsWith("en")) return "en-US";
-  return "zh-CN";
+  const raw =
+    systemLocale !== undefined
+      ? (systemLocale ?? "")
+      : typeof navigator !== "undefined"
+        ? (navigator.languages?.[0] ?? navigator.language ?? "")
+        : "";
+  return raw.trim().toLowerCase().startsWith("zh") ? "zh-CN" : "en-US";
 }
 
 // Applies the resolved locale to i18next and syncs the document lang attribute.
@@ -172,7 +177,11 @@ if (!i18n.isInitialized) {
   void i18n.use(initReactI18next).init({
     resources,
     lng: initialLocale,
-    fallbackLng: "zh-CN",
+    fallbackLng: {
+      zh: ["zh-CN"],
+      en: ["en-US"],
+      default: ["en-US"],
+    },
     interpolation: { escapeValue: false },
   });
 }

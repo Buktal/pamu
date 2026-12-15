@@ -7,7 +7,11 @@
  * via i18next `CustomTypeOptions` in `apps/desktop/ui/i18n/index.ts`.
  */
 import { describe, expect, test } from "bun:test";
-import i18n, { DOMAIN_LOCALE_BUNDLES, isTranslationKey } from "@/i18n";
+import i18n, {
+  DOMAIN_LOCALE_BUNDLES,
+  isTranslationKey,
+  resolveLocale,
+} from "@/i18n";
 import { APP_SHORTCUTS } from "@/lib/shortcuts";
 
 // Flattens a nested i18n translation resource tree into dotted `section.key` leaf entries.
@@ -165,5 +169,19 @@ describe("i18n domain locality, parity, and terminology", () => {
     expect(isTranslationKey("errors.codes.workspace_file_too_large")).toBe(
       false,
     );
+  });
+
+  test("resolves language='system' with the exact same zh* -> zh-CN / else -> en-US fallback as the Rust host", () => {
+    expect(resolveLocale("zh-cn", "en-US")).toBe("zh-CN");
+    expect(resolveLocale("en-us", "zh-CN")).toBe("en-US");
+    expect(resolveLocale("system", "zh-CN")).toBe("zh-CN");
+    expect(resolveLocale("system", "zh-Hans-CN")).toBe("zh-CN");
+    expect(resolveLocale("system", "zh-TW")).toBe("zh-CN");
+    expect(resolveLocale("system", "  ZH_hk  ")).toBe("zh-CN");
+    expect(resolveLocale("system", "en-US")).toBe("en-US");
+    expect(resolveLocale("system", "ja-JP")).toBe("en-US");
+    expect(resolveLocale("system", "de-DE")).toBe("en-US");
+    expect(resolveLocale("system", "")).toBe("en-US");
+    expect(resolveLocale("system", null)).toBe("en-US");
   });
 });

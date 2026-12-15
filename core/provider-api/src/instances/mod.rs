@@ -467,6 +467,19 @@ impl ProviderInstanceConfig {
         }
         refs
     }
+
+    /// Clears all persisted opaque `secretRef` handles on this instance and returns the number cleared.
+    pub fn clear_secret_refs(&mut self) -> usize {
+        let count = self.owned_secret_refs().len();
+        if count == 0 {
+            return 0;
+        }
+        self.config = self.config.without_secret_refs();
+        for entry in &mut self.environment {
+            entry.secret_ref = None;
+        }
+        count
+    }
 }
 
 /// Builds the five default built-in provider instances seeded on fresh initialization (never seeds `acp`).

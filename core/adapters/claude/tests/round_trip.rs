@@ -35,8 +35,8 @@ async fn claude_round_trips_sdk_bridge_and_resumes_the_session() {
 }
 
 /// Verifies Claude structured events: thinking, all 7 ToolKinds, deduplication, plan tracking,
-/// nested subagent projection (`parent_tool_use_id != null` routed to `thread_subagents` without
-/// leaking into main thread prose), and structured turn failure.
+/// nested subagent projection (`parent_tool_use_id != null` projected into `subagent_summary` turn
+/// items without leaking into main thread prose), and structured turn failure.
 #[tokio::test]
 async fn claude_replays_structured_events_subagent_filtering_and_failures() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));

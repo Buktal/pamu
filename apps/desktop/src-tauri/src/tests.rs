@@ -86,7 +86,7 @@ mod command_registry_tests {
 
         let mut declared = Vec::new();
         collect_declared_commands(&src_dir, &mut declared);
-        assert_eq!(registered.len(), 162);
+        assert_eq!(registered.len(), 157);
         assert_eq!(declared.len(), registered.len());
 
         for (name, has_main_window) in &declared {
@@ -114,6 +114,12 @@ mod command_registry_tests {
             "marketplace_start_install",
             "marketplace_start_upgrade",
             "marketplace_start_uninstall",
+            "agent_probe",
+            "agent_list_instance_catalog",
+            "shell_list_provider_instances",
+            "shell_open_workspace_path",
+            "agent_list_thread_context_handoffs",
+            "agent_create_managed_worktree",
         ] {
             assert!(
                 !seen.contains(retired),
@@ -124,12 +130,18 @@ mod command_registry_tests {
 }
 
 mod diagnostics_bundle_tests {
-    use pamu_agent_runtime::model::{
-        OpenCodeInstanceConfig, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
-        ProviderInstanceConfig,
+    use pamu_agent_runtime::{
+        host_contracts::{OutboundProxyMode, OutboundProxySettings},
+        model::{
+            OpenCodeInstanceConfig, ProviderDriverConfig, ProviderDriverKind, ProviderEnvVarEntry,
+            ProviderInstanceConfig,
+        },
     };
 
-    use crate::diagnostics_bundle::build_provider_snapshot;
+    use crate::{
+        diagnostics_bundle::{build_provider_snapshot, build_settings_snapshot},
+        host_store::settings::DesktopSettings,
+    };
 
     /// Verifies `build_provider_snapshot` strips secret references and sensitive environment values.
     #[test]
@@ -174,6 +186,52 @@ mod diagnostics_bundle_tests {
         assert!(!serialized.contains("sec_0123456789abcdef"));
         assert!(!serialized.contains("sec_fedcba9876543210"));
         assert!(serialized.contains("HTTP_PROXY"));
+    }
+
+    /// Verifies `build_settings_snapshot` captures every non-sensitive `settings.json` v5 field
+    /// without exposing any `sec_*` references or provider secrets.
+    #[test]
+    fn settings_snapshot_includes_all_v5_fields_without_secret_refs() {
+        let settings = DesktopSettings {
+            close_to_tray: true,
+            ui_zoom_percent: 120,
+            preferred_external_editor: Some("code".to_string()),
+            worktrees_directory: Some(r"D:\PamuWorktrees".to_string()),
+            previous_worktrees_directories: vec![r"D:\OldWorktrees".to_string()],
+            outbound_proxy: OutboundProxySettings {
+                mode: OutboundProxyMode::Custom,
+                custom_url: Some("http://127.0.0.1:7890".to_string()),
+                no_proxy: Some("localhost".to_string()),
+            },
+            disabled_user_skills: vec!["demo-skill".to_string()],
+            ..DesktopSettings::default()
+        };
+
+        let snap = build_settings_snapshot(&settings);
+        assert_eq!(snap.version, 5);
+        assert!(snap.close_to_tray);
+        assert_eq!(snap.ui_zoom_percent, 120);
+        assert_eq!(snap.preferred_external_editor.as_deref(), Some("code"));
+        assert_eq!(
+            snap.worktrees_directory.as_deref(),
+            Some(r"D:\PamuWorktrees")
+        );
+        assert_eq!(
+            snap.previous_worktrees_directories,
+            vec![r"D:\OldWorktrees".to_string()]
+        );
+        assert_eq!(snap.outbound_proxy_mode, OutboundProxyMode::Custom);
+        assert_eq!(
+            snap.outbound_proxy_custom_url.as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(snap.outbound_proxy_no_proxy.as_deref(), Some("localhost"));
+        assert_eq!(snap.disabled_user_skills, vec!["demo-skill".to_string()]);
+        assert_eq!(
+            snap.provider_instance_count,
+            settings.provider_instances.len()
+        );
+        assert_eq!(snap.external_mcp_server_count, 0);
     }
 }
 

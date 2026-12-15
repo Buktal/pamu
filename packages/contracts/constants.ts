@@ -43,8 +43,6 @@ export const TERMINAL_MIN_ROWS = 1;
 export const WORKSPACE_DIR_MAX_ENTRIES = 2000;
 export const WORKSPACE_PREVIEW_MAX_BYTES = 8388608;
 export const MAX_WATCHED_DIRS = 64;
-export const MAX_MANAGED_WORKTREES_PER_WORKSPACE = 16;
-export const MAX_MANAGED_WORKTREES_GLOBAL = 64;
 export const WORKTREE_CREATE_TIMEOUT_SECS = 120;
 export const MAX_PREVIOUS_WORKTREE_DIRS = 16;
 export const MAX_WORKTREE_DIRECTORY_CHARS = 1024;
@@ -165,8 +163,6 @@ export const COMMAND_FAILURE_CODES = [
   "invalid_execution_root",
   "worktree_root_unavailable",
   "worktree_not_managed",
-  "worktree_workspace_limit_reached",
-  "worktree_global_limit_reached",
   "worktree_invalid_start_ref",
   "worktree_start_ref_missing_subdir",
   "worktree_invalid_branch_name",
@@ -285,6 +281,7 @@ export const COMMAND_FAILURE_CODES = [
   "main_window_required",
   "invalid_settings",
   "settings_io_error",
+  "credential_vault_unreadable",
   "invalid_external_url",
   "host_open_failed",
   "dialog_failed",

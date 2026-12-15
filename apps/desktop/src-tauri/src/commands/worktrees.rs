@@ -1,13 +1,13 @@
 //! Tauri IPC command handlers for Pamu-managed Git worktrees: live reconciliation listing,
-//! start-ref discovery, bounded creation with progress streaming and cancellation,
-//! synchronous removal gate execution, stale metadata pruning, and explicit branch rebuild recovery.
+//! start-ref discovery, creation progress and cancellation, synchronous removal gate execution,
+//! stale metadata pruning, and explicit branch rebuild recovery.
 
 use pamu_agent_runtime::{
     ManagedWorktreeService,
     worktrees::{
-        CreateManagedWorktreeRequest, CreateManagedWorktreeResult, ManagedWorktreeListResult,
-        PruneManagedWorktreesResult, RebuildThreadWorktreeResult, RemoveManagedWorktreeRequest,
-        RemoveManagedWorktreeResult, WorktreeCreationRecord, WorktreeStartRefsResult,
+        ManagedWorktreeListResult, PruneManagedWorktreesResult, RebuildThreadWorktreeResult,
+        RemoveManagedWorktreeRequest, RemoveManagedWorktreeResult, WorktreeCreationRecord,
+        WorktreeStartRefsResult,
     },
 };
 use tauri::State;
@@ -37,19 +37,6 @@ pub async fn agent_list_worktree_start_refs(
 ) -> HostResult<WorktreeStartRefsResult> {
     worktrees
         .list_start_refs(workspace_id)
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Creates a new Pamu-managed worktree enforcing workspace/global limits, branch naming, and 120s timeout.
-#[tauri::command]
-pub async fn agent_create_managed_worktree(
-    _main: MainWindow,
-    worktrees: State<'_, ManagedWorktreeService>,
-    request: CreateManagedWorktreeRequest,
-) -> HostResult<CreateManagedWorktreeResult> {
-    worktrees
-        .create(request)
         .await
         .map_err(HostCommandError::from)
 }

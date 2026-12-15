@@ -482,9 +482,9 @@ export type ManagedWorktreeHealth = "ready" | "creating" | "crash_leftover" | "o
 export type ManagedWorktreeInfo = { workspaceId: string, path: string, executionPath: string, executionRootKey: string, bucket: string, repoName: string, branch: string | null, headOid: string | null, mergeBase: string | null, health: ManagedWorktreeHealth, locked: boolean, lockReason: string | null, prunable: boolean, prunableReason: string | null, hasSubmodules: boolean, dirty: WorktreeDirtySummary | null, threads: Array<ManagedWorktreeThreadRef>, activeOperationId: string | null, };
 
 /**
- * Reconciled managed worktree listing for one workspace alongside workspace and global capacity usage.
+ * Reconciled managed worktree listing for one workspace derived directly from local Git metadata.
  */
-export type ManagedWorktreeListResult = { workspaceId: string, isGitRepo: boolean, workspaceCount: number, workspaceLimit: number, globalCount: number, globalLimit: number, worktrees: Array<ManagedWorktreeInfo>, };
+export type ManagedWorktreeListResult = { workspaceId: string, isGitRepo: boolean, worktrees: Array<ManagedWorktreeInfo>, };
 
 /**
  * Compact thread reference attached to one managed worktree listing entry.

@@ -82,17 +82,13 @@ pub struct ManagedWorktreeInfo {
     pub active_operation_id: Option<Uuid>,
 }
 
-/// Reconciled managed worktree listing for one workspace alongside workspace and global capacity usage.
+/// Reconciled managed worktree listing for one workspace derived directly from local Git metadata.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = CONTRACTS_FILE)]
 pub struct ManagedWorktreeListResult {
     pub workspace_id: Uuid,
     pub is_git_repo: bool,
-    pub workspace_count: usize,
-    pub workspace_limit: usize,
-    pub global_count: usize,
-    pub global_limit: usize,
     pub worktrees: Vec<ManagedWorktreeInfo>,
 }
 

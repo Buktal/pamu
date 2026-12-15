@@ -218,7 +218,6 @@ impl ManagedWorktreeService {
             .ok_or(RuntimeError::Worktree(WorktreeError::BranchNotFound))?;
 
         let workspace_path = self.inner.runtime.workspace_path(workspace_id).await?;
-        let managed_roots = self.inner.runtime.managed_worktree_roots();
         let active_root = self
             .inner
             .runtime
@@ -226,11 +225,8 @@ impl ManagedWorktreeService {
             .ok_or(RuntimeError::Core(RuntimeCoreError::InvalidPath))?;
         let source = self.resolve_source_repo_blocking(&workspace_path).await?;
 
-        let _admission = self.inner.admission_lock.lock().await;
         let _common_guard = self.lock_common_dir(&source.git_common_dir_key).await;
         self.prune_common_dir_blocking(&source.git_common_dir)
-            .await?;
-        self.ensure_rebuild_capacity(&source.git_common_dir_key, workspace_id, &managed_roots)
             .await?;
 
         let rebuilt = self
@@ -314,25 +310,6 @@ impl ManagedWorktreeService {
             prune_worktrees(&cli, &common_dir)
         })
         .await
-    }
-
-    /// Enforces per-workspace and global managed worktree caps prior to rebuilding a removed worktree.
-    async fn ensure_rebuild_capacity(
-        &self,
-        git_common_dir_key: &str,
-        workspace_id: Uuid,
-        managed_roots: &[PathBuf],
-    ) -> Result<(), RuntimeError> {
-        let (ws_count, global_count) = self
-            .count_capacity_usage(git_common_dir_key, workspace_id, managed_roots)
-            .await?;
-        if ws_count >= self.inner.policy.max_per_workspace {
-            return Err(RuntimeError::Worktree(WorktreeError::WorkspaceLimitReached));
-        }
-        if global_count >= self.inner.policy.max_global {
-            return Err(RuntimeError::Worktree(WorktreeError::GlobalLimitReached));
-        }
-        Ok(())
     }
 
     /// Validates `branch`, checks it out into a fresh managed bucket on the blocking pool, and probes status.

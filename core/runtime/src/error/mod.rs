@@ -385,21 +385,11 @@ impl RuntimeCoreError {
     }
 }
 
-/// Failure variants owned by managed Git worktree lifecycle, capacity enforcement, removal gates, and recovery.
+/// Failure variants owned by managed Git worktree lifecycle, removal gates, and recovery.
 #[derive(Debug, thiserror::Error)]
 pub enum WorktreeError {
     #[error("目标路径不是当前工作区的受管 Worktree")]
     NotManaged,
-    #[error(
-        "当前工作区受管 Worktree 数量已达上限（最多 {} 个）",
-        crate::MAX_MANAGED_WORKTREES_PER_WORKSPACE
-    )]
-    WorkspaceLimitReached,
-    #[error(
-        "全局受管 Worktree 数量已达上限（最多 {} 个）",
-        crate::MAX_MANAGED_WORKTREES_GLOBAL
-    )]
-    GlobalLimitReached,
     #[error("所选起点分支或提交无效，无法创建 Worktree")]
     InvalidStartRef,
     #[error("所选起点提交中不存在当前工作区对应的子目录")]
@@ -438,8 +428,6 @@ impl WorktreeError {
     pub const fn code(&self) -> CommandFailureCode {
         match self {
             Self::NotManaged => CommandFailureCode::WorktreeNotManaged,
-            Self::WorkspaceLimitReached => CommandFailureCode::WorktreeWorkspaceLimitReached,
-            Self::GlobalLimitReached => CommandFailureCode::WorktreeGlobalLimitReached,
             Self::InvalidStartRef => CommandFailureCode::WorktreeInvalidStartRef,
             Self::StartRefMissingSubdir => CommandFailureCode::WorktreeStartRefMissingSubdir,
             Self::InvalidBranchName => CommandFailureCode::WorktreeInvalidBranchName,
@@ -461,8 +449,6 @@ impl WorktreeError {
     pub const fn summary(&self) -> &'static str {
         match self {
             Self::NotManaged => "目标路径不是当前工作区的受管 Worktree",
-            Self::WorkspaceLimitReached => "当前工作区受管 Worktree 数量已达上限",
-            Self::GlobalLimitReached => "全局受管 Worktree 数量已达上限",
             Self::InvalidStartRef => "所选起点分支或提交无效",
             Self::StartRefMissingSubdir => "所选起点提交中不存在当前工作区对应的子目录",
             Self::InvalidBranchName => "自定义分支名不符合 Git 命名规则",
@@ -490,7 +476,7 @@ pub enum CheckpointError {
     Unavailable,
     #[error("请至少选择一个文件后再执行恢复")]
     SelectionEmpty,
-    #[error("所选文件包含外部修改或编辑器未保存缓冲，需要显式确认覆盖")]
+    #[error("所选文件包含外部修改，需要显式确认覆盖")]
     ConflictConfirmationRequired,
     #[error("当前线程或执行根目录存在互斥活动，暂不可执行检查点恢复")]
     RestoreBlocked,
@@ -523,9 +509,7 @@ impl CheckpointError {
             Self::NotFound => "找不到对应的工作区检查点记录",
             Self::Unavailable => "该轮次的工作区检查点不可用",
             Self::SelectionEmpty => "未选择任何需要恢复的文件",
-            Self::ConflictConfirmationRequired => {
-                "所选文件包含外部修改或未保存缓冲，需要显式确认覆盖"
-            }
+            Self::ConflictConfirmationRequired => "所选文件包含外部修改，需要显式确认覆盖",
             Self::RestoreBlocked => "当前执行根目录忙碌或受阻，暂不可恢复检查点",
             Self::RestoreFailed(_) => "工作区检查点恢复失败",
             Self::Timeout(_) => "工作区检查点操作超时",

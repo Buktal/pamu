@@ -1,6 +1,5 @@
 //! Runtime Tauri IPC command handlers for native session operations: context compaction,
-//! thread fork, native session discovery/import, read-only native subagent inspection/cancellation,
-//! multi-binding session inspection, and cross-provider context handoff/switch.
+//! thread fork, native session discovery/import, and cross-provider context handoff/switch.
 
 use pamu_agent_runtime::{
     AgentRuntime, ManagedWorktreeService,
@@ -77,19 +76,6 @@ pub async fn agent_import_native_sessions(
 ) -> HostResult<ImportNativeSessionsResult> {
     runtime
         .import_native_sessions(request)
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Lists all persisted cross-provider context handoff audit records for `thread_id`.
-#[tauri::command]
-pub async fn agent_list_thread_context_handoffs(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    thread_id: Uuid,
-) -> HostResult<Vec<ThreadContextHandoffRecord>> {
-    runtime
-        .list_thread_context_handoffs(thread_id)
         .await
         .map_err(HostCommandError::from)
 }

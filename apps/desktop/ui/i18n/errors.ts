@@ -28,6 +28,8 @@ const zhErrorCodes = {
     "诊断包导出失败，请检查目标目录权限和磁盘空间后重试。",
   invalid_settings: "桌面设置值无效，请检查后重新保存。",
   settings_io_error: "读写本地设置文件失败，请检查用户数据目录权限。",
+  credential_vault_unreadable:
+    "无法解密本地凭据库（主密钥缺失或 secrets.enc 已损坏）。请前往「设置 → 数据与存储 → 重置凭据库」安全重置后重新配置凭据。",
   host_open_failed: "系统宿主未能打开目标应用、文件夹或外部编辑器。",
   dialog_failed: "无法打开系统原生文件或目录选择对话框。",
   subscription_conflict: "当前会话的实时事件流已存在冲突订阅，请刷新后重试。",
@@ -77,7 +79,7 @@ const zhErrorCodes = {
     "该工作区检查点快照已不可用或已被清理，无法查看差异或恢复。",
   checkpoint_selection_empty: "请至少选择一个文件后再执行检查点恢复。",
   checkpoint_conflict_confirmation_required:
-    "所选文件包含外部后续修改或未保存编辑缓冲，需要显式确认覆盖后才能恢复。",
+    "所选文件包含外部后续修改，需要显式确认覆盖后才能恢复。",
   checkpoint_restore_blocked:
     "当前会话或执行根目录存在冲突操作，暂时无法执行检查点恢复。",
   checkpoint_restore_failed:
@@ -127,10 +129,6 @@ const zhErrorCodes = {
   invalid_execution_root: "执行根目录无效或不属于当前工作区。",
   worktree_root_unavailable: "该会话关联的 Worktree 目录在磁盘上已不可用。",
   worktree_not_managed: "目标路径不是当前工作区的受管 Worktree。",
-  worktree_workspace_limit_reached:
-    "当前工作区的受管 Worktree 数量已达上限（最多 16 个），请清理不再使用的 Worktree 后重试。",
-  worktree_global_limit_reached:
-    "全局受管 Worktree 数量已达上限（最多 64 个），请清理不再使用的 Worktree 后重试。",
   worktree_invalid_start_ref:
     "所选起点分支或提交无效，请重新选择有效的起点引用。",
   worktree_start_ref_missing_subdir:
@@ -146,8 +144,7 @@ const zhErrorCodes = {
     "创建受管 Worktree 超时（超过 120 秒），已自动终止并回滚。",
   worktree_create_cancelled: "已取消创建受管 Worktree，半成品目录已清理。",
   worktree_removing: "该受管 Worktree 正在移除中，暂不可发起新操作。",
-  worktree_busy:
-    "该受管 Worktree 正被活跃轮次、终端或未保存编辑缓冲占用，请先结束占用后重试。",
+  worktree_busy: "该受管 Worktree 正被活跃轮次或终端占用，请先结束占用后重试。",
   worktree_dirty:
     "该受管 Worktree 存在未提交或未跟踪改动，需要勾选强制移除确认后再操作。",
   worktree_locked:
@@ -265,6 +262,8 @@ const enErrorCodes = {
     "The desktop settings payload is invalid. Review the values and save again.",
   settings_io_error:
     "Could not read or write the local settings file. Check permissions on your data directory.",
+  credential_vault_unreadable:
+    "Could not decrypt the local credential vault (missing master key or corrupted secrets.enc). Open Settings -> Data & Storage -> Reset credential vault to reset it safely and re-enter your credentials.",
   host_open_failed:
     "The desktop host could not open the target application, folder, or external editor.",
   dialog_failed: "Could not open the native system file or folder dialog.",
@@ -329,7 +328,7 @@ const enErrorCodes = {
   checkpoint_selection_empty:
     "Select at least one file before running a checkpoint restore.",
   checkpoint_conflict_confirmation_required:
-    "Selected files include externally modified files or unsaved editor buffers. Confirm overwrite before restoring.",
+    "Selected files include externally modified files. Confirm overwrite before restoring.",
   checkpoint_restore_blocked:
     "Checkpoint restore is currently blocked by an active operation on this thread or execution root.",
   checkpoint_restore_failed:
@@ -397,10 +396,6 @@ const enErrorCodes = {
     "The worktree directory bound to this thread is no longer available on disk.",
   worktree_not_managed:
     "The target path is not a Pamu-managed worktree for this workspace.",
-  worktree_workspace_limit_reached:
-    "This workspace has reached the limit of 16 managed worktrees. Remove unused worktrees and try again.",
-  worktree_global_limit_reached:
-    "The global limit of 64 managed worktrees has been reached. Remove unused worktrees and try again.",
   worktree_invalid_start_ref:
     "The selected start branch or commit is invalid. Choose another start ref and try again.",
   worktree_start_ref_missing_subdir:
@@ -420,7 +415,7 @@ const enErrorCodes = {
   worktree_removing:
     "This managed worktree is currently being removed and cannot accept new operations.",
   worktree_busy:
-    "This managed worktree is busy with an active turn, terminal, or unsaved editor buffer.",
+    "This managed worktree is busy with an active turn or terminal.",
   worktree_dirty:
     "This managed worktree has uncommitted or untracked changes. Confirm force removal to discard them.",
   worktree_locked:

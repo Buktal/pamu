@@ -54,16 +54,14 @@ export interface ManagedWorktreesDialogBodyProps {
   onPrune: (worktree: ManagedWorktreeInfo) => void;
 }
 
-// Renders the Managed Worktrees dialog header with workspace capacity usage and refresh trigger.
+// Renders the Managed Worktrees dialog header with workspace title and refresh trigger.
 function ManagedWorktreesDialogHeader({
   workspaceName,
-  list,
   loading,
   busy,
   onReload,
 }: {
   workspaceName: string;
-  list: ManagedWorktreeListResult | null;
   loading: boolean;
   busy: boolean;
   onReload: () => void;
@@ -92,17 +90,9 @@ function ManagedWorktreesDialogHeader({
         </Button>
       </div>
       <AppDialogDescription className="break-words">
-        {list
-          ? t("worktreeManage.dialogDescriptionWithUsage", {
-              workspace: workspaceName,
-              workspaceCount: list.workspaceCount,
-              workspaceLimit: list.workspaceLimit,
-              globalCount: list.globalCount,
-              globalLimit: list.globalLimit,
-            })
-          : t("worktreeManage.dialogDescription", {
-              workspace: workspaceName,
-            })}
+        {t("worktreeManage.dialogDescription", {
+          workspace: workspaceName,
+        })}
       </AppDialogDescription>
     </DialogHeader>
   );
@@ -131,7 +121,6 @@ export function ManagedWorktreesDialogBody({
     <>
       <ManagedWorktreesDialogHeader
         workspaceName={workspaceName}
-        list={list}
         loading={loading}
         busy={busy}
         onReload={onReload}
@@ -207,7 +196,7 @@ export function ManagedWorktreesDialogBody({
   );
 }
 
-// Connects navigation, unsaved-buffer workspace switching, and OS reveal actions for ManagedWorktreesDialog.
+// Connects navigation, workspace switching, and OS reveal actions for ManagedWorktreesDialog.
 function useManagedWorktreesNavigationHandlers(
   workspaceId: string | null,
   closeDialog: () => void,
@@ -215,7 +204,7 @@ function useManagedWorktreesNavigationHandlers(
   const selectThread = useNavigationStore((state) => state.selectThread);
   const startNewTask = useNavigationStore((state) => state.startNewTask);
 
-  // Navigates to a linked thread from the dialog, respecting unsaved-buffer guards across workspaces.
+  // Navigates to a linked thread from the dialog.
   const handleOpenThread = (thread: ManagedWorktreeThreadRef) => {
     if (!workspaceId) return;
     closeDialog();

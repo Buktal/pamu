@@ -84,7 +84,19 @@ fn sample_input(log_dir: PathBuf) -> DiagnosticBundleInput {
             onboarding_dismissed: true,
             terminal_shell: Some(r"C:\Users\Alice\bin\pwsh.exe".to_string()),
             auto_check_updates: true,
+            worktrees_directory: Some(r"C:\Users\Alice\Worktrees".to_string()),
+            previous_worktrees_directories: vec![r"C:\Users\Alice\OldWorktrees".to_string()],
+            close_to_tray: true,
+            ui_zoom_percent: 110,
+            preferred_external_editor: Some(r"C:\Users\Alice\Editors\code.cmd".to_string()),
+            outbound_proxy_mode: crate::host_contracts::OutboundProxyMode::Custom,
+            outbound_proxy_custom_url: Some(
+                "http://proxyuser:proxypass123@proxy.internal:8080".to_string(),
+            ),
+            outbound_proxy_no_proxy: Some("localhost,127.0.0.1".to_string()),
+            disabled_user_skills: vec!["legacy-skill".to_string()],
             provider_instance_count: 5,
+            external_mcp_server_count: 2,
         },
         providers: vec![DiagnosticProviderSnapshot {
             id: "opencode-remote".to_string(),
@@ -251,6 +263,7 @@ fn streams_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
         "sk-ant-api03-testsecret9876543210",
         "ghp_abcdefghijklmnopqrstuvwxyz1234567890",
         "bob:pw123",
+        "proxyuser:proxypass123",
         "qtok_999",
         "C:\\Users\\Alice",
         "c:/users/alice",
@@ -270,6 +283,30 @@ fn streams_whitelisted_redacted_zip_and_excludes_sensitive_stores() {
 
     let settings_out: Value = serde_json::from_str(&entries["settings.redacted.json"]).unwrap();
     assert_eq!(settings_out["autoCheckUpdates"], true);
+    assert_eq!(settings_out["closeToTray"], true);
+    assert_eq!(settings_out["uiZoomPercent"], 110);
+    assert_eq!(settings_out["outboundProxyMode"], "custom");
+    assert_eq!(settings_out["outboundProxyNoProxy"], "localhost,127.0.0.1");
+    assert_eq!(settings_out["externalMcpServerCount"], 2);
+    assert_eq!(
+        settings_out["disabledUserSkills"],
+        serde_json::json!(["legacy-skill"])
+    );
+    assert_eq!(settings_out["worktreesDirectory"], r"~\Worktrees");
+    assert_eq!(
+        settings_out["previousWorktreesDirectories"],
+        serde_json::json!([r"~\OldWorktrees"])
+    );
+    assert_eq!(
+        settings_out["preferredExternalEditor"],
+        r"~\Editors\code.cmd"
+    );
+    assert!(
+        settings_out["outboundProxyCustomUrl"]
+            .as_str()
+            .unwrap()
+            .contains("[REDACTED]")
+    );
 
     let archived_out: Value =
         serde_json::from_str(entries["logs/pamu_2025-11-27.jsonl"].trim()).unwrap();

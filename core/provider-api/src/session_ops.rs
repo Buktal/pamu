@@ -1,6 +1,6 @@
 //! Shared native session operation contracts across providers: context compaction,
 //! context usage reporting, native session discovery/import, native session forking, external
-//! process lock checks, history injection, and read-only native subagent streaming.
+//! process lock checks, history injection, and native subagent streaming.
 
 use std::{fmt, path::PathBuf};
 

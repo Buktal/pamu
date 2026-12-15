@@ -1,11 +1,10 @@
 /**
  * Declares the 5 first-class built-in provider drivers plus the generic ACP driver,
  * semantic accent color presets, instance grouping/labeling rules, and default config builders.
- * Mirrors Rust source-of-truth contracts in `core/provider-api/src/instances/` and `apps/desktop/src-tauri/src/installer/`.
+ * Mirrors Rust source-of-truth contracts in `core/provider-api/src/instances/`.
  * Zero raw hex/rgb/hsl/oklch literals are used here; accent presets bind to App.css tokens.
  */
 import {
-  type HostPlatform,
   MAX_PROVIDER_INSTANCES,
   type ProviderAccentColor,
   type ProviderDriverConfig,
@@ -75,51 +74,10 @@ export interface ProviderDriverMeta {
   pathPlaceholderUnixKey: TranslationKey;
   authUnknownHintKey: TranslationKey;
   defaultAccentColor: ProviderAccentColor;
-  supportsInstaller: boolean;
   supportsDocs: boolean;
-  installCommands: Record<HostPlatform, readonly ProviderCommandHint[]>;
   loginCommand: ProviderCommandHint | null;
   loginHintKey: TranslationKey;
 }
-
-const CODEX_INSTALL_HINTS: readonly ProviderCommandHint[] = [
-  {
-    command: "npm i -g @openai/codex",
-    labelKey: "provider.copyInstallCommand",
-  },
-];
-
-const CLAUDE_UNIX_INSTALL_HINTS: readonly ProviderCommandHint[] = [
-  {
-    command: "curl -fsSL https://claude.ai/install.sh | bash",
-    labelKey: "provider.copyInstallCommand",
-  },
-  {
-    command: "npm i -g @anthropic-ai/claude-code",
-    labelKey: "provider.copyNpmInstallCommand",
-  },
-];
-
-const ANTIGRAVITY_UNIX_INSTALL_HINTS: readonly ProviderCommandHint[] = [
-  {
-    command: "curl -fsSL https://antigravity.google/cli/install.sh | sh",
-    labelKey: "provider.copyInstallCommand",
-  },
-];
-
-const OPENCODE_UNIX_INSTALL_HINTS: readonly ProviderCommandHint[] = [
-  {
-    command: "curl -fsSL https://opencode.ai/install | bash",
-    labelKey: "provider.copyInstallCommand",
-  },
-];
-
-const PI_INSTALL_HINTS: readonly ProviderCommandHint[] = [
-  {
-    command: "npm i -g @earendil-works/pi-coding-agent",
-    labelKey: "provider.copyNpmInstallCommand",
-  },
-];
 
 export const PROVIDER_DRIVER_CATALOG: Readonly<
   Record<ProviderDriverKind, ProviderDriverMeta>
@@ -134,22 +92,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderUnixKey: "provider.claudePathUnix",
     authUnknownHintKey: "provider.authUnknownHint",
     defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.claude,
-    supportsInstaller: true,
     supportsDocs: true,
-    installCommands: {
-      windows: [
-        {
-          command: "irm https://claude.ai/install.ps1 | iex",
-          labelKey: "provider.copyInstallCommand",
-        },
-        {
-          command: "npm i -g @anthropic-ai/claude-code",
-          labelKey: "provider.copyNpmInstallCommand",
-        },
-      ],
-      macos: CLAUDE_UNIX_INSTALL_HINTS,
-      linux: CLAUDE_UNIX_INSTALL_HINTS,
-    },
     loginCommand: {
       command: "claude auth login",
       labelKey: "provider.copyLoginCommand",
@@ -166,19 +109,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderUnixKey: "provider.codexPathUnix",
     authUnknownHintKey: "provider.authUnknownHint",
     defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.codex,
-    supportsInstaller: true,
     supportsDocs: true,
-    installCommands: {
-      windows: CODEX_INSTALL_HINTS,
-      linux: CODEX_INSTALL_HINTS,
-      macos: [
-        ...CODEX_INSTALL_HINTS,
-        {
-          command: "brew install --cask codex",
-          labelKey: "provider.copyBrewCommand",
-        },
-      ],
-    },
     loginCommand: {
       command: "codex login",
       labelKey: "provider.copyLoginCommand",
@@ -195,18 +126,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderUnixKey: "provider.antigravityPathUnix",
     authUnknownHintKey: "provider.antigravityAuthUnknownHint",
     defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.antigravity,
-    supportsInstaller: true,
     supportsDocs: true,
-    installCommands: {
-      windows: [
-        {
-          command: "irm https://antigravity.google/cli/install.ps1 | iex",
-          labelKey: "provider.copyInstallCommand",
-        },
-      ],
-      macos: ANTIGRAVITY_UNIX_INSTALL_HINTS,
-      linux: ANTIGRAVITY_UNIX_INSTALL_HINTS,
-    },
     loginCommand: {
       command: "agy acp --login",
       labelKey: "provider.copyLoginCommand",
@@ -223,18 +143,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderUnixKey: "provider.opencodePathUnix",
     authUnknownHintKey: "provider.opencodeAuthUnknownHint",
     defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.opencode,
-    supportsInstaller: true,
     supportsDocs: true,
-    installCommands: {
-      windows: [
-        {
-          command: "irm https://opencode.ai/install.ps1 | iex",
-          labelKey: "provider.copyInstallCommand",
-        },
-      ],
-      macos: OPENCODE_UNIX_INSTALL_HINTS,
-      linux: OPENCODE_UNIX_INSTALL_HINTS,
-    },
     loginCommand: {
       command: "opencode auth login",
       labelKey: "provider.copyLoginCommand",
@@ -251,13 +160,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderUnixKey: "provider.piPathUnix",
     authUnknownHintKey: "provider.piAuthUnknownHint",
     defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.pi,
-    supportsInstaller: true,
     supportsDocs: true,
-    installCommands: {
-      windows: PI_INSTALL_HINTS,
-      macos: PI_INSTALL_HINTS,
-      linux: PI_INSTALL_HINTS,
-    },
     loginCommand: {
       command: "pi",
       labelKey: "provider.copyLoginCommand",
@@ -274,13 +177,7 @@ export const PROVIDER_DRIVER_CATALOG: Readonly<
     pathPlaceholderUnixKey: "provider.acpPathUnix",
     authUnknownHintKey: "provider.acpAuthUnknownHint",
     defaultAccentColor: DEFAULT_DRIVER_ACCENT_COLOR.acp,
-    supportsInstaller: false,
     supportsDocs: false,
-    installCommands: {
-      windows: [],
-      macos: [],
-      linux: [],
-    },
     loginCommand: null,
     loginHintKey: "provider.acpLoginHint",
   },

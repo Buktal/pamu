@@ -19,6 +19,7 @@ use chacha20poly1305::{
     aead::{Aead, AeadCore, KeyInit, OsRng, Payload},
 };
 use pamu_agent_runtime::{
+    CommandFailureCode,
     diagnostics::{self, stage},
     fs_atomic::rename_with_retry,
     model::{SECRET_REF_PREFIX, is_valid_secret_ref},
@@ -93,6 +94,19 @@ pub enum SecretStoreError {
 }
 
 impl SecretStoreError {
+    /// Maps this secret store failure exhaustively to its stable `CommandFailureCode`.
+    pub const fn code(&self) -> CommandFailureCode {
+        match self {
+            Self::MissingMasterKey | Self::DecryptionFailed => {
+                CommandFailureCode::CredentialVaultUnreadable
+            }
+            Self::InvalidRef | Self::ValueTooLarge => CommandFailureCode::InvalidSettings,
+            Self::KeyringUnavailable | Self::PermissionDenied | Self::Io => {
+                CommandFailureCode::IoError
+            }
+        }
+    }
+
     /// Returns a controlled user-facing summary safe for IPC errors and diagnostics logs.
     pub const fn summary(&self) -> &'static str {
         match self {
@@ -100,9 +114,11 @@ impl SecretStoreError {
             Self::ValueTooLarge => "凭据内容超过 16 KiB 上限",
             Self::KeyringUnavailable => "系统凭据库不可用，无法安全保护本地实例凭据",
             Self::MissingMasterKey => {
-                "系统凭据库中缺少主密钥，无法解密 secrets.enc；如需重置请删除 secrets.enc 后重新配置凭据"
+                "系统凭据库中缺少主密钥，无法解密 secrets.enc；可前往「设置 → 数据与存储 → 重置凭据库」安全重置后重新配置凭据"
             }
-            Self::DecryptionFailed => "本地凭据文件 secrets.enc 损坏或解密校验失败",
+            Self::DecryptionFailed => {
+                "本地凭据文件 secrets.enc 损坏或解密校验失败；可前往「设置 → 数据与存储 → 重置凭据库」安全重置后重新配置凭据"
+            }
             Self::PermissionDenied => "无法设置本地凭据文件的受限访问权限",
             Self::Io => "无法读写本地凭据存储",
         }
@@ -124,6 +140,9 @@ pub trait MasterKeyProvider: Send + Sync {
 
     /// Persists the 32-byte master key into the credential backend.
     fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError>;
+
+    /// Removes any persisted master key from the credential backend, succeeding when absent.
+    fn delete_key(&self) -> Result<(), SecretStoreError>;
 }
 
 /// Production master key provider backed by the OS credential store via `keyring`.
@@ -190,6 +209,18 @@ impl MasterKeyProvider for OsKeyringMasterKeyProvider {
         entry
             .set_password(&encoded)
             .map_err(|err| Self::log_keyring_error("store", "写入系统凭据库主密钥失败", &err))
+    }
+
+    fn delete_key(&self) -> Result<(), SecretStoreError> {
+        let entry = Self::entry()?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(Self::log_keyring_error(
+                "delete",
+                "删除系统凭据库主密钥失败",
+                &err,
+            )),
+        }
     }
 }
 
@@ -307,6 +338,25 @@ impl InstanceSecretStore {
             self.write_vault(&key, &vault)?;
         }
         Ok(())
+    }
+
+    /// Removes `<data_dir>/secrets.enc` (if present) and clears any stale OS keyring master key
+    /// so the user can recover from a lost master key or corrupted vault without deleting history.
+    /// Returns `true` if `secrets.enc` existed and was removed.
+    pub fn reset_vault(&self) -> Result<bool, SecretStoreError> {
+        let _guard = self.lock.lock().expect("secret store lock poisoned");
+        let removed = match fs::remove_file(&self.vault_path) {
+            Ok(()) => true,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => false,
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                return Err(SecretStoreError::PermissionDenied);
+            }
+            Err(_) => return Err(SecretStoreError::Io),
+        };
+        // Best-effort clear of any stale/corrupt keyring entry; an unavailable keyring must not
+        // prevent unblocking the local vault reset once `secrets.enc` has been removed.
+        let _ = self.key_provider.delete_key();
+        Ok(removed)
     }
 
     /// Transiently collects all non-empty stored secret values exclusively for diagnostic scrubbing.

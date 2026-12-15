@@ -1,6 +1,5 @@
 //! Shared credential-redaction engine used by turn failure construction, offline diagnostic
-//! bundles, desktop host IPC error sanitization, desktop updater error sanitization, and
-//! desktop installer progress/log stream scrubbing.
+//! bundles, desktop host IPC error sanitization, and desktop updater error sanitization.
 //! Scrubs URL userinfo, URL query secrets, Bearer/Basic headers, standalone API keys/JWTs,
 //! sensitive key-value assignments, absolute filesystem paths, and transient instance secrets
 //! while honoring explicit LLM token-count/budget allowlist keys.

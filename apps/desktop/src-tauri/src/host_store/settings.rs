@@ -277,6 +277,18 @@ fn read_bounded(path: &Path) -> Result<ReadOutcome, SettingsError> {
     Ok(ReadOutcome::Bytes(bytes))
 }
 
+/// Best-effort read-only peek at `language` inside `<data_directory>/settings.json`
+/// for native failure dialogs shown before `SettingsStore` commits during startup.
+pub fn peek_persisted_language(data_directory: &Path) -> Option<LanguagePreference> {
+    let ReadOutcome::Bytes(bytes) = read_bounded(&data_directory.join(SETTINGS_FILE_NAME)).ok()?
+    else {
+        return None;
+    };
+    let value = serde_json::from_slice::<Value>(&bytes).ok()?;
+    let language_value = value.as_object()?.get("language")?.clone();
+    serde_json::from_value::<LanguagePreference>(language_value).ok()
+}
+
 /// Checks the exact supported version before decoding or changing any persisted settings.
 fn parse_current_settings(value: Value) -> ParsedSettings {
     let Some(version) = value

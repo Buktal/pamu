@@ -1,4 +1,4 @@
-//! Live worktree reconciliation, start-ref probing, capacity counting, porcelain lookup,
+//! Live worktree reconciliation, start-ref probing, porcelain lookup,
 //! and removal blocker collection on `ManagedWorktreeService`.
 
 use std::{
@@ -86,10 +86,6 @@ impl ManagedWorktreeService {
             return Ok(ManagedWorktreeListResult {
                 workspace_id,
                 is_git_repo: false,
-                workspace_count: 0,
-                workspace_limit: self.inner.policy.max_per_workspace,
-                global_count: 0,
-                global_limit: self.inner.policy.max_global,
                 worktrees: Vec::new(),
             });
         };
@@ -120,16 +116,9 @@ impl ManagedWorktreeService {
             &mut worktrees,
         );
 
-        let (workspace_count, global_count) = self
-            .count_capacity_usage(&source.git_common_dir_key, workspace_id, &managed_roots)
-            .await?;
         Ok(ManagedWorktreeListResult {
             workspace_id,
             is_git_repo: true,
-            workspace_count,
-            workspace_limit: self.inner.policy.max_per_workspace,
-            global_count,
-            global_limit: self.inner.policy.max_global,
             worktrees,
         })
     }
@@ -364,85 +353,6 @@ impl ManagedWorktreeService {
         }
 
         blockers
-    }
-
-    /// Counts current managed worktrees (including in-flight creations) for `(workspace_id, global)`.
-    pub(super) async fn count_capacity_usage(
-        &self,
-        target_common_dir_key: &str,
-        target_workspace_id: Uuid,
-        managed_roots: &[PathBuf],
-    ) -> Result<(usize, usize), RuntimeError> {
-        let workspaces = self.inner.runtime.workspaces().await?;
-        let active_creations = self.inner.creations.active_records(None);
-        let cli = Arc::clone(&self.inner.cli);
-        let target_key = target_common_dir_key.to_string();
-        let roots = managed_roots.to_vec();
-
-        let (mut ws_paths, mut global_paths) = self
-            .run_blocking("worktree count capacity failed", move || {
-                let mut seen_repos = HashSet::new();
-                let mut ws_paths = HashSet::new();
-                let mut global_paths = HashSet::new();
-
-                for workspace in workspaces {
-                    if !workspace.available {
-                        continue;
-                    }
-                    let Ok(source) = resolve_source_repo(&cli, &workspace.path) else {
-                        continue;
-                    };
-                    if !seen_repos.insert(source.git_common_dir_key.clone()) {
-                        continue;
-                    }
-                    let Ok(entries) = list_porcelain_worktrees(&cli, &source.source_root) else {
-                        continue;
-                    };
-                    let is_target_repo = source.git_common_dir_key == target_key;
-                    for entry in entries {
-                        if entry.bare {
-                            continue;
-                        }
-                        if extract_managed_worktree_parts(&entry.path, &roots).is_none() {
-                            continue;
-                        }
-                        let real = dunce::canonicalize(&entry.path).unwrap_or(entry.path);
-                        let key =
-                            normalize_identity_key(&real.to_string_lossy().replace('\\', "/"));
-                        global_paths.insert(key.clone());
-                        if is_target_repo {
-                            ws_paths.insert(key);
-                        }
-                    }
-                }
-                Ok((ws_paths, global_paths))
-            })
-            .await?;
-
-        let mut ws_extra = 0usize;
-        let mut global_extra = 0usize;
-        for creation in active_creations {
-            match creation.worktree_path.as_deref() {
-                Some(path) => {
-                    let key = normalize_identity_key(&path.replace('\\', "/"));
-                    if global_paths.insert(key.clone()) {
-                        if creation.workspace_id == target_workspace_id {
-                            ws_paths.insert(key);
-                        }
-                    } else if creation.workspace_id == target_workspace_id {
-                        ws_paths.insert(key);
-                    }
-                }
-                None => {
-                    global_extra += 1;
-                    if creation.workspace_id == target_workspace_id {
-                        ws_extra += 1;
-                    }
-                }
-            }
-        }
-
-        Ok((ws_paths.len() + ws_extra, global_paths.len() + global_extra))
     }
 
     /// Finds the registered `PorcelainWorktree` matching `candidate_path` in `source_root`.

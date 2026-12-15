@@ -17,9 +17,7 @@ pub mod types;
 
 use std::time::Duration;
 
-use crate::{
-    MAX_MANAGED_WORKTREES_GLOBAL, MAX_MANAGED_WORKTREES_PER_WORKSPACE, WORKTREE_CREATE_TIMEOUT_SECS,
-};
+use crate::WORKTREE_CREATE_TIMEOUT_SECS;
 
 pub use self::removal_gate::{RemovalLeaseGuard, RemovalOperationGuard, WorktreeRemovalGate};
 pub use self::service::ManagedWorktreeService;
@@ -35,20 +33,16 @@ pub use self::types::{
     WorktreeSetupHookInfo, WorktreeStartHead, WorktreeStartRefsResult,
 };
 
-/// Configurable capacity and timeout policy injected when opening `ManagedWorktreeService`.
+/// Configurable timeout policy injected when opening `ManagedWorktreeService`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorktreePolicy {
-    pub max_per_workspace: usize,
-    pub max_global: usize,
     pub create_timeout: Duration,
 }
 
 impl Default for WorktreePolicy {
-    /// Builds the ADR 0011 production policy (16 per workspace, 64 global, 120s creation timeout).
+    /// Builds the ADR 0011 production policy (120s creation timeout, unbounded worktree count).
     fn default() -> Self {
         Self {
-            max_per_workspace: MAX_MANAGED_WORKTREES_PER_WORKSPACE,
-            max_global: MAX_MANAGED_WORKTREES_GLOBAL,
             create_timeout: Duration::from_secs(WORKTREE_CREATE_TIMEOUT_SECS),
         }
     }

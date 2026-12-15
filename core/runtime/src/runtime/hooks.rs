@@ -253,7 +253,7 @@ impl GitWriteLeaseGate for RuntimeGitWriteLeaseGate {
     }
 }
 
-/// `AttachmentWriteGate` enforcing `AgentRuntime`'s shutdown and storage quota read-only barriers.
+/// `AttachmentWriteGate` enforcing `AgentRuntime`'s shutdown barrier.
 pub(super) struct RuntimeAttachmentWriteGate {
     inner: Arc<RuntimeInner>,
 }
@@ -266,7 +266,7 @@ impl RuntimeAttachmentWriteGate {
 }
 
 impl AttachmentWriteGate for RuntimeAttachmentWriteGate {
-    /// Verifies the runtime is not shutting down and storage usage is within writable quota.
+    /// Verifies the runtime is not shutting down before staging new attachments.
     fn check_writable(&self) -> AttachmentGateFuture<'_> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
@@ -290,7 +290,7 @@ impl AgentRuntime {
         Arc::new(RuntimeGitWriteLeaseGate::new(Arc::clone(&self.inner)))
     }
 
-    /// Returns an `AttachmentWriteGate` enforcing this runtime's shutdown and storage quota gates.
+    /// Returns an `AttachmentWriteGate` enforcing this runtime's shutdown barrier.
     pub(super) fn attachment_write_gate(&self) -> Arc<dyn AttachmentWriteGate> {
         Arc::new(RuntimeAttachmentWriteGate::new(Arc::clone(&self.inner)))
     }

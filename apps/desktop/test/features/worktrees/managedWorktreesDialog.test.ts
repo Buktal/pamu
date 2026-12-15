@@ -85,10 +85,6 @@ function makeListResult(
   return {
     workspaceId: "ws-1",
     isGitRepo: true,
-    workspaceCount: worktrees.length,
-    workspaceLimit: 16,
-    globalCount: worktrees.length,
-    globalLimit: 64,
     worktrees,
   };
 }

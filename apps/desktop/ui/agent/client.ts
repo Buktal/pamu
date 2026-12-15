@@ -49,10 +49,6 @@ export const listProviders = bindCommand("listProviders", () =>
   invokeCommand<ProviderDescription[]>("agent_providers"),
 );
 
-export const probeProvider = bindCommand("probeProvider", (settings) =>
-  invokeCommand<ProviderStatus>("agent_probe", { settings }),
-);
-
 export const probeProviderInstance = bindCommand(
   "probeProviderInstance",
   (instanceId) =>
@@ -64,16 +60,6 @@ export const listProviderCatalog = bindCommand(
   (params) =>
     invokeCommand<ProviderCatalogSnapshot>("agent_list_provider_catalog", {
       settings: params.settings,
-      workspacePath: params.workspacePath,
-      forceRefresh: params.forceRefresh ?? false,
-    }),
-);
-
-export const listInstanceCatalog = bindCommand(
-  "listInstanceCatalog",
-  (params) =>
-    invokeCommand<ProviderCatalogSnapshot>("agent_list_instance_catalog", {
-      instanceId: params.instanceId,
       workspacePath: params.workspacePath,
       forceRefresh: params.forceRefresh ?? false,
     }),
@@ -398,15 +384,6 @@ export const importNativeSessions = bindCommand(
     invokeCommand<ImportNativeSessionsResult>("agent_import_native_sessions", {
       request,
     }),
-);
-
-export const listThreadContextHandoffs = bindCommand(
-  "listThreadContextHandoffs",
-  (threadId) =>
-    invokeCommand<ThreadContextHandoffRecord[]>(
-      "agent_list_thread_context_handoffs",
-      { threadId },
-    ),
 );
 
 export const getThreadContextHandoff = bindCommand(

@@ -1,5 +1,5 @@
 /**
- * Narrow facade for provider instance runtime readiness, capability matrices, auth controls, and installer hooks.
+ * Narrow facade for provider instance runtime readiness, capability matrices, auth controls, and CLI guidance hooks.
  */
 export {
   AcpAuthMethodsPanel,

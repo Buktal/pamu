@@ -34,3 +34,12 @@ pub struct DatabaseRestoreResult {
     pub pre_restore_backup: Option<String>,
     pub quarantined_original: Option<String>,
 }
+
+/// Reports the outcome of resetting `<data_dir>/secrets.enc` and clearing dangling `sec_*` refs in `settings.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = HOST_CONTRACTS_FILE)]
+pub struct CredentialsVaultResetResult {
+    pub removed_vault_file: bool,
+    pub cleared_secret_refs: usize,
+}

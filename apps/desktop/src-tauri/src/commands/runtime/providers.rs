@@ -19,19 +19,6 @@ pub fn agent_providers(
     Ok(runtime.providers())
 }
 
-/// Probes an ad-hoc provider configuration for executable availability and auth status.
-#[tauri::command]
-pub async fn agent_probe(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    settings: ProviderSettings,
-) -> HostResult<ProviderStatus> {
-    runtime
-        .probe(settings)
-        .await
-        .map_err(HostCommandError::from)
-}
-
 /// Probes one configured provider instance by ID, hydrating secrets and `data_dir` strictly server-side.
 #[tauri::command]
 pub async fn agent_probe_instance(
@@ -56,21 +43,6 @@ pub async fn agent_list_provider_catalog(
 ) -> HostResult<ProviderCatalogSnapshot> {
     runtime
         .list_provider_catalog(settings, workspace_path, force_refresh.unwrap_or(false))
-        .await
-        .map_err(HostCommandError::from)
-}
-
-/// Returns the cached or freshly probed model and slash-command catalog for one configured instance ID + workspace.
-#[tauri::command]
-pub async fn agent_list_instance_catalog(
-    _main: MainWindow,
-    runtime: State<'_, AgentRuntime>,
-    instance_id: String,
-    workspace_path: PathBuf,
-    force_refresh: Option<bool>,
-) -> HostResult<ProviderCatalogSnapshot> {
-    runtime
-        .list_instance_catalog(&instance_id, workspace_path, force_refresh.unwrap_or(false))
         .await
         .map_err(HostCommandError::from)
 }

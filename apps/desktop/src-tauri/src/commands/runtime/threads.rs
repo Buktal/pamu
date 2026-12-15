@@ -1,5 +1,5 @@
 //! Runtime Tauri IPC command handlers for thread CRUD, search, archive/delete workflows,
-//! execution settings, storage quota inspection, and native file export.
+//! execution settings, and native file export.
 
 use pamu_agent_runtime::{
     AgentRuntime, ManagedWorktreeService, RuntimeError, ThreadSearchQuery, ThreadSearchResponse,

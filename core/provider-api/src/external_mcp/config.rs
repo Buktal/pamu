@@ -260,6 +260,16 @@ impl ExternalMcpServerConfig {
             transport: self.transport.without_secret_refs(),
         }
     }
+
+    /// Clears all persisted `secret_ref` handles on this server and returns the number cleared.
+    pub fn clear_secret_refs(&mut self) -> usize {
+        let count = self.owned_secret_refs().len();
+        if count == 0 {
+            return 0;
+        }
+        self.transport = self.transport.without_secret_refs();
+        count
+    }
 }
 
 /// Validates an external MCP server identifier (`[a-z0-9][a-z0-9_-]{0,63}`).

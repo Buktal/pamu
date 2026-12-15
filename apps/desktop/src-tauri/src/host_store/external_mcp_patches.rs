@@ -381,9 +381,7 @@ fn apply_secret_slot(
                     obsolete.push(old_ref);
                 }
             } else {
-                let new_ref = secrets.put_new(trimmed).map_err(|err| {
-                    ExternalMcpStoreError::new(CommandFailureCode::SettingsIoError, err.summary())
-                })?;
+                let new_ref = secrets.put_new(trimmed)?;
                 newly_written.push(new_ref.clone());
                 if let Some(old_ref) = slot.replace(new_ref) {
                     obsolete.push(old_ref);
@@ -408,15 +406,10 @@ fn clone_secret_ref(
     let Some(ref_id) = old_ref else {
         return Ok(None);
     };
-    let Some(plaintext) = secrets.get(ref_id).map_err(|err| {
-        ExternalMcpStoreError::new(CommandFailureCode::SettingsIoError, err.summary())
-    })?
-    else {
+    let Some(plaintext) = secrets.get(ref_id)? else {
         return Ok(None);
     };
-    let fresh = secrets.put_new(&plaintext).map_err(|err| {
-        ExternalMcpStoreError::new(CommandFailureCode::SettingsIoError, err.summary())
-    })?;
+    let fresh = secrets.put_new(&plaintext)?;
     newly_written.push(fresh.clone());
     Ok(Some(fresh))
 }

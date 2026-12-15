@@ -452,6 +452,7 @@ async fn acp_env_var_secret_is_redacted_across_auth_turn_sqlite_export_and_diagn
                 terminal_shell: None,
                 auto_check_updates: true,
                 provider_instance_count: 1,
+                ..DiagnosticSettingsSnapshot::default()
             },
             providers: vec![DiagnosticProviderSnapshot {
                 id: "acp-goose".into(),

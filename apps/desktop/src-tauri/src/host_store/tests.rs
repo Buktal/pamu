@@ -735,6 +735,18 @@ mod secrets_tests {
             *self.key.lock().expect("test keyring lock poisoned") = Some(*key);
             Ok(())
         }
+
+        fn delete_key(&self) -> Result<(), SecretStoreError> {
+            if *self
+                .unavailable
+                .lock()
+                .expect("test unavailable lock poisoned")
+            {
+                return Err(SecretStoreError::KeyringUnavailable);
+            }
+            *self.key.lock().expect("test keyring lock poisoned") = None;
+            Ok(())
+        }
     }
 
     /// Verifies atomic encrypted write, read, overwrite, fresh nonces, delete cleanup, and zero `.tmp` residue.
@@ -905,6 +917,100 @@ mod secrets_tests {
             Err(SecretStoreError::MissingMasterKey)
         );
         assert_eq!(fs::read(&vault_path).unwrap(), original_bytes);
+
+        let settings = crate::host_store::settings::SettingsStore::load(dir.path()).unwrap();
+        // Attempting to write an external MCP secret against an unreadable vault surfaces
+        // `CredentialVaultUnreadable` so the frontend renders vault-reset recovery guidance.
+        let mcp_err = crate::host_store::external_mcp::create_user_external_mcp_server(
+            &settings,
+            &store,
+            pamu_provider_api::CreateExternalMcpServerInput {
+                id: Some("locked-mcp".into()),
+                name: "Locked MCP".into(),
+                enabled: true,
+                transport: pamu_provider_api::ExternalMcpTransportInput::StreamableHttp {
+                    url: "https://mcp.example.com".into(),
+                    headers: Vec::new(),
+                    auth: pamu_provider_api::ExternalMcpAuthPatch::Bearer {
+                        token: pamu_provider_api::SecretFieldPatch::Set {
+                            value: "tok-cannot-write".into(),
+                        },
+                    },
+                },
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            mcp_err.code,
+            pamu_agent_runtime::CommandFailureCode::CredentialVaultUnreadable
+        );
+
+        // Explicit confirmed vault reset removes `secrets.enc`, clears dangling `sec_*` refs in
+        // `settings.json`, and allows fresh secrets to be written with a newly generated master key.
+        settings
+            .update(|cfg| {
+                if let Some(instance) = cfg.provider_instances.get_mut("claude") {
+                    instance
+                        .environment
+                        .push(pamu_agent_runtime::model::ProviderEnvVarEntry {
+                            name: "ANTHROPIC_API_KEY".to_string(),
+                            sensitive: true,
+                            value: None,
+                            secret_ref: Some(secret_ref.clone()),
+                        });
+                }
+                cfg.external_mcp_servers.insert(
+                    "docs".to_string(),
+                    pamu_provider_api::ExternalMcpServerConfig {
+                        id: "docs".to_string(),
+                        name: "Docs".to_string(),
+                        enabled: true,
+                        transport: pamu_provider_api::ExternalMcpTransportConfig::StreamableHttp {
+                            url: "https://mcp.example.com".to_string(),
+                            headers: Vec::new(),
+                            auth: pamu_provider_api::ExternalMcpAuthConfig::Bearer {
+                                token_secret_ref: Some(
+                                    "sec_0123456789abcdef0123456789abcdef".to_string(),
+                                ),
+                            },
+                        },
+                    },
+                );
+            })
+            .unwrap();
+
+        let outcome = crate::host_store::data_reset::reset_credentials_vault(&settings, &store)
+            .expect("vault reset should succeed even when master key is missing");
+        assert!(outcome.result.removed_vault_file);
+        assert_eq!(outcome.result.cleared_secret_refs, 2);
+        assert_eq!(outcome.affected_external_mcp_ids, vec!["docs".to_string()]);
+        assert!(!vault_path.exists());
+
+        let after_settings = settings.current();
+        assert!(
+            after_settings.provider_instances["claude"]
+                .owned_secret_refs()
+                .is_empty()
+        );
+        assert!(
+            after_settings.external_mcp_servers["docs"]
+                .owned_secret_refs()
+                .is_empty()
+        );
+
+        // Re-running reset when already clean is idempotent.
+        let second =
+            crate::host_store::data_reset::reset_credentials_vault(&settings, &store).unwrap();
+        assert!(!second.result.removed_vault_file);
+        assert_eq!(second.result.cleared_secret_refs, 0);
+        assert!(second.affected_external_mcp_ids.is_empty());
+
+        // Writing a new secret after reset generates a fresh master key and round-trips cleanly.
+        let fresh_ref = store.put_new("fresh-recovered-secret").unwrap();
+        assert_eq!(
+            store.get(&fresh_ref).unwrap().as_deref(),
+            Some("fresh-recovered-secret")
+        );
     }
 
     /// Verifies Unix `0600` owner-only file permissions on `secrets.enc`.
@@ -945,6 +1051,10 @@ mod secrets_tests {
 
             fn store_key(&self, key: &[u8; 32]) -> Result<(), SecretStoreError> {
                 self.inner.store_key(key)
+            }
+
+            fn delete_key(&self) -> Result<(), SecretStoreError> {
+                self.inner.delete_key()
             }
         }
 
