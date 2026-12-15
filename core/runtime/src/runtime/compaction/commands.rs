@@ -109,6 +109,13 @@ fn insert_compaction_turn(
         next_seq,
         ThreadChange::TurnAdded { turn: turn.clone() },
     );
+    state.emit_thread_activity(
+        thread_id,
+        crate::runtime::activity::WorkspaceHint::Known(record.workspace_id),
+        Some(turn_id),
+        crate::ThreadActivityStatus::Running,
+        None,
+    );
     Ok(turn)
 }
 

@@ -3,8 +3,45 @@
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use uuid::Uuid;
 
 use super::HOST_CONTRACTS_FILE;
+
+/// Lightweight activity phase of a thread emitted globally without message bodies or secrets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = HOST_CONTRACTS_FILE)]
+pub enum ThreadActivityStatus {
+    Running,
+    Completed,
+    Failed,
+    Interrupted,
+    Idle,
+}
+
+/// Non-sensitive global thread activity envelope consumed by the sidebar dots and notification coordinator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = HOST_CONTRACTS_FILE)]
+pub struct ThreadActivityEvent {
+    pub thread_id: Uuid,
+    pub workspace_id: Option<Uuid>,
+    pub turn_id: Option<Uuid>,
+    pub status: ThreadActivityStatus,
+    pub has_pending_interaction: bool,
+    // Timestamps travel as JSON numbers; override ts-rs's default bigint mapping for i64.
+    #[ts(type = "number | null")]
+    pub completed_at: Option<i64>,
+}
+
+/// Target navigation payload emitted when the user activates an OS thread notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = HOST_CONTRACTS_FILE)]
+pub struct NotificationClickedEvent {
+    pub thread_id: Uuid,
+    pub workspace_id: Option<Uuid>,
+}
 
 /// Operating system family reported by the desktop host in diagnostics and About metadata.
 /// Serialized in lowercase to match renderer platform branching.

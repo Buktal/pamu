@@ -236,6 +236,8 @@ pub fn shell_request_unfocused_attention(
     critical: bool,
     title: Option<String>,
     body: Option<String>,
+    thread_id: Option<Uuid>,
+    workspace_id: Option<Uuid>,
 ) -> HostResult<bool> {
     let window = main.webview_window();
     if window.is_focused().unwrap_or(false) && window.is_visible().unwrap_or(true) {
@@ -255,6 +257,18 @@ pub fn shell_request_unfocused_attention(
         let mut builder = main.app_handle().notification().builder().title(title);
         if let Some(body) = body.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
             builder = builder.body(body);
+        }
+        if let Some(tid) = thread_id {
+            builder = builder.extra(
+                crate::lifecycle::startup::NOTIFICATION_THREAD_ID_KEY,
+                tid.to_string(),
+            );
+        }
+        if let Some(wid) = workspace_id {
+            builder = builder.extra(
+                crate::lifecycle::startup::NOTIFICATION_WORKSPACE_ID_KEY,
+                wid.to_string(),
+            );
         }
         let _ = builder.show();
     }

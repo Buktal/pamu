@@ -32,7 +32,10 @@ pub use settings::{
     MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings,
     ProviderDefaultsPatch, ProviderPathPatch, ThemePreference, WindowState,
 };
-pub use shell::{HostInfo, HostPlatform, MenuAction, ProviderAuthChangedEvent, UiFailure};
+pub use shell::{
+    HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, ProviderAuthChangedEvent,
+    ThreadActivityEvent, ThreadActivityStatus, UiFailure,
+};
 pub use updater::{
     AUTO_UPDATE_CHECK_INTERVAL_MS, AUTO_UPDATE_STARTUP_DELAY_MS, DEFAULT_RELEASES_PAGE_URL,
     DEFAULT_UPDATE_ENDPOINT, DesktopUpdateDownloadProgress, DesktopUpdateErrorContext,
@@ -55,6 +58,9 @@ pub const EXIT_SETTLING_EVENT: &str = "pamu://exit-settling";
 /// Tauri event channel emitted when watched Git metadata directories detect a debounced change.
 pub const GIT_CHANGED_EVENT: &str = "pamu://git-changed";
 
+/// Tauri event channel forwarding OS notification clicks targeting a specific thread.
+pub const NOTIFICATION_CLICKED_EVENT: &str = "pamu://notification-clicked";
+
 /// Tauri event channel forwarding native macOS menu bar actions to the main window.
 pub const MENU_ACTION_EVENT: &str = "pamu://menu-action";
 
@@ -63,6 +69,9 @@ pub const PROVIDER_AUTH_CHANGED_EVENT: &str = "pamu://provider-auth-changed";
 
 /// Tauri event channel carrying throttled passive or manually refreshed provider quota windows.
 pub const RUNTIME_QUOTA_UPDATED_EVENT: &str = "pamu://runtime-quota-updated";
+
+/// Tauri event channel broadcasting lightweight non-sensitive thread activity transitions across workspaces.
+pub const RUNTIME_THREAD_ACTIVITY_EVENT: &str = "pamu://runtime-thread-activity";
 
 /// Tauri event channel emitted when watched expanded workspace directories change on disk.
 pub const WORKSPACE_DIRS_CHANGED_EVENT: &str = "pamu://workspace-dirs-changed";

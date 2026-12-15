@@ -161,18 +161,37 @@ export function getToastSnapshot(): ToastSnapshot {
   };
 }
 
+// Emits one toned toast with optional action and timeout when `message` is non-empty.
+function emitTonedToast(
+  tone: AppToastTone,
+  message: string,
+  options?: { action?: AppToastAction; timeout?: number },
+): void {
+  const trimmed = message.trim();
+  if (!trimmed) return;
+  if (tone === "error") {
+    latestError = trimmed;
+    latestErrorKey = null;
+  } else {
+    latestNotice = trimmed;
+  }
+  const defaultTimeout =
+    tone === "error" ? TOAST_ERROR_TIMEOUT_MS : TOAST_DEFAULT_TIMEOUT_MS;
+  enqueueOrEmit({
+    description: trimmed,
+    timeout: options?.timeout ?? defaultTimeout,
+    data: { tone, action: options?.action },
+  });
+}
+
 // Imperative notification facade backed by `@base-ui/react/toast` with startup buffering.
 export const appToast = {
-  // Emits a transient success confirmation toast.
-  success(message: string): void {
-    const trimmed = message.trim();
-    if (!trimmed) return;
-    latestNotice = trimmed;
-    enqueueOrEmit({
-      description: trimmed,
-      timeout: TOAST_DEFAULT_TIMEOUT_MS,
-      data: { tone: "success" },
-    });
+  // Emits a transient success confirmation toast, optionally attaching one explicit action button.
+  success(
+    message: string,
+    options?: { action?: AppToastAction; timeout?: number },
+  ): void {
+    emitTonedToast("success", message, options);
   },
 
   // Emits a transient informational toast, optionally attaching one explicit action button.
@@ -180,27 +199,15 @@ export const appToast = {
     message: string,
     options?: { action?: AppToastAction; timeout?: number },
   ): void {
-    const trimmed = message.trim();
-    if (!trimmed) return;
-    latestNotice = trimmed;
-    enqueueOrEmit({
-      description: trimmed,
-      timeout: options?.timeout ?? TOAST_DEFAULT_TIMEOUT_MS,
-      data: { tone: "info", action: options?.action },
-    });
+    emitTonedToast("info", message, options);
   },
 
-  // Emits a recoverable error toast with a preformatted or host-numbered message.
-  error(message: string): void {
-    const trimmed = message.trim();
-    if (!trimmed) return;
-    latestError = trimmed;
-    latestErrorKey = null;
-    enqueueOrEmit({
-      description: trimmed,
-      timeout: TOAST_ERROR_TIMEOUT_MS,
-      data: { tone: "error" },
-    });
+  // Emits a recoverable error toast with a preformatted/host-numbered message and optional action.
+  error(
+    message: string,
+    options?: { action?: AppToastAction; timeout?: number },
+  ): void {
+    emitTonedToast("error", message, options);
   },
 
   // Emits a recoverable error toast resolved from a localized static error key.

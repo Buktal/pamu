@@ -159,6 +159,11 @@ export type MarketplaceVersionState = "not_installed" | "up_to_date" | "update_a
 export type MenuAction = "open-settings" | "open-about" | "toggle-sidebar";
 
 /**
+ * Target navigation payload emitted when the user activates an OS thread notification.
+ */
+export type NotificationClickedEvent = { threadId: string, workspaceId: string | null, };
+
+/**
  * Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`.
  */
 export type OutboundProxyMode = "system" | "direct" | "custom";
@@ -191,6 +196,16 @@ export type ProviderPathPatch = { provider: string, executablePath: string | nul
  * Serialized in kebab-case inside `settings.json`.
  */
 export type ThemePreference = "system" | "light" | "dark";
+
+/**
+ * Non-sensitive global thread activity envelope consumed by the sidebar dots and notification coordinator.
+ */
+export type ThreadActivityEvent = { threadId: string, workspaceId: string | null, turnId: string | null, status: ThreadActivityStatus, hasPendingInteraction: boolean, completedAt: number | null, };
+
+/**
+ * Lightweight activity phase of a thread emitted globally without message bodies or secrets.
+ */
+export type ThreadActivityStatus = "running" | "completed" | "failed" | "interrupted" | "idle";
 
 /**
  * Controlled failure categories accepted from the React root and browser error handlers.

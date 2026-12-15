@@ -65,7 +65,8 @@ pub use host_contracts::updater::{
 };
 pub use host_contracts::{
     CommandFailureCode, CommandFailureEnvelope, DataExportResult, DatabaseRestoreRequest,
-    DatabaseRestoreResult,
+    DatabaseRestoreResult, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
+    RUNTIME_THREAD_ACTIVITY_EVENT, ThreadActivityEvent, ThreadActivityStatus,
 };
 pub use marketplace::{
     ACP_REGISTRY_CACHE_FILENAME, AcpRegistryCache, CachedAcpRegistry, LoadedAcpRegistry,

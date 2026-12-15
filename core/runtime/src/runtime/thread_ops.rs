@@ -522,9 +522,10 @@ impl AgentRuntime {
         let (stopped_active_turn, closed_pending_interactions, active_connection) = {
             let mut state = self.inner.state.lock().await;
             state.ensure_thread_mutable(thread_id)?;
-            let _ = state
+            let workspace_id = state
                 .store
-                .with_reader_sync(|store| store.thread(thread_id))?;
+                .with_reader_sync(|store| store.thread(thread_id))?
+                .workspace_id;
             state.deleting_threads.insert(thread_id);
 
             // Detach the connection immediately so late provider events cannot write to SQLite during teardown.
@@ -539,6 +540,13 @@ impl AgentRuntime {
                 stopped_queued = true;
                 state.publish_queue_updates(updates);
             }
+            state.emit_thread_activity(
+                thread_id,
+                crate::runtime::activity::WorkspaceHint::Known(workspace_id),
+                None,
+                crate::ThreadActivityStatus::Idle,
+                None,
+            );
 
             if let Some(connection) = detached {
                 let stopped = connection.turn.is_some() || stopped_queued;

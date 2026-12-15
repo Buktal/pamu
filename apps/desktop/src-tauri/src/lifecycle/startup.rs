@@ -15,7 +15,8 @@ use pamu_adapters::builtin_adapters;
 use pamu_agent_runtime::diagnostics::stage;
 pub use pamu_agent_runtime::host_contracts::UiFailure;
 use pamu_agent_runtime::host_contracts::{
-    GIT_CHANGED_EVENT, RUNTIME_QUOTA_UPDATED_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
+    GIT_CHANGED_EVENT, NOTIFICATION_CLICKED_EVENT, NotificationClickedEvent,
+    RUNTIME_QUOTA_UPDATED_EVENT, RUNTIME_THREAD_ACTIVITY_EVENT, WORKSPACE_DIRS_CHANGED_EVENT,
     WORKTREE_CREATION_PROGRESS_EVENT,
 };
 use pamu_agent_runtime::{
@@ -322,6 +323,11 @@ fn create_main_window(
         RUNTIME_QUOTA_UPDATED_EVENT,
         services.runtime.subscribe_quota_updates(),
     );
+    spawn_broadcast_forwarder(
+        app,
+        RUNTIME_THREAD_ACTIVITY_EVENT,
+        services.runtime.subscribe_thread_activity(),
+    );
     let update_settings = settings.clone();
     app.manage(CodexAuthWatcher::start(
         app.clone(),
@@ -359,10 +365,14 @@ fn create_main_window(
     {
         use tauri_plugin_notification::NotificationExt;
         let host = app.clone();
-        let _ = app.notification().on_action(move |_| {
+        let _ = app.notification().on_action(move |performed| {
+            let target = extract_notification_click_target(performed);
             let focus_host = host.clone();
             let _ = host.run_on_main_thread(move || {
                 focus_main_window(&focus_host);
+                if let Some(payload) = target {
+                    let _ = focus_host.emit_to(MAIN_WINDOW, NOTIFICATION_CLICKED_EVENT, &payload);
+                }
             });
         });
     }
@@ -450,6 +460,30 @@ fn spawn_workspace_dirs_forwarder(app: AppHandle, workspace_files: WorkspaceFile
         WORKSPACE_DIRS_CHANGED_EVENT,
         workspace_files.subscribe_directories_changed(),
     );
+}
+
+/// Notification `extra` payload key identifying the clicked thread UUID.
+pub(crate) const NOTIFICATION_THREAD_ID_KEY: &str = "threadId";
+/// Notification `extra` payload key identifying the optional workspace UUID of the clicked thread.
+pub(crate) const NOTIFICATION_WORKSPACE_ID_KEY: &str = "workspaceId";
+
+/// Extracts typed thread navigation metadata from an OS notification activation payload.
+pub(super) fn extract_notification_click_target(
+    performed: &tauri_plugin_notification::ActionPerformed,
+) -> Option<NotificationClickedEvent> {
+    let extra = performed.notification()?.extra();
+    let thread_id = extra
+        .get(NOTIFICATION_THREAD_ID_KEY)
+        .and_then(|value| value.as_str())
+        .and_then(|raw| Uuid::parse_str(raw).ok())?;
+    let workspace_id = extra
+        .get(NOTIFICATION_WORKSPACE_ID_KEY)
+        .and_then(|value| value.as_str())
+        .and_then(|raw| Uuid::parse_str(raw).ok());
+    Some(NotificationClickedEvent {
+        thread_id,
+        workspace_id,
+    })
 }
 
 /// Forwards debounced Git metadata change notifications to the primary WebView.

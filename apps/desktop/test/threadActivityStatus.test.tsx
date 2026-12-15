@@ -4,7 +4,12 @@
  */
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { Thread, ThreadSnapshot, Turn } from "@pamu/contracts";
+import type {
+  Thread,
+  ThreadActivityEvent,
+  ThreadSnapshot,
+  Turn,
+} from "@pamu/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { SidebarThreadRow } from "@/features/shell/sidebar/SidebarThreadRow";
@@ -107,6 +112,21 @@ function makeSnapshot(
   };
 }
 
+function makeActivityEvent(
+  threadId: string,
+  overrides: Partial<ThreadActivityEvent> = {},
+): ThreadActivityEvent {
+  return {
+    threadId,
+    workspaceId: "ws-1",
+    turnId: `turn-${threadId}`,
+    status: "running",
+    hasPendingInteraction: false,
+    completedAt: null,
+    ...overrides,
+  };
+}
+
 describe("sidebar thread activity store & status dots", () => {
   beforeEach(() => {
     useThreadActivityStore.getState().reset();
@@ -155,18 +175,158 @@ describe("sidebar thread activity store & status dots", () => {
     ).toBe("idle");
   });
 
-  test("enforces bounded 128-entry unread FIFO eviction", () => {
+  test("applies global ThreadActivityEvent transitions across running, pending-approval, completed, failed, interrupted, and idle", () => {
+    const store = useThreadActivityStore.getState();
+
+    // Background running -> approval -> completed, deduplicated against subsequent snapshot hydration
+    expect(
+      store.applyThreadActivityEvent(makeActivityEvent("t-bg"), "t-active")
+        .notify,
+    ).toBeNull();
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("running");
+
+    expect(
+      store.applyThreadActivityEvent(
+        makeActivityEvent("t-bg", { hasPendingInteraction: true }),
+        "t-active",
+      ).notify,
+    ).toBe("approval");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("pending-approval");
+
+    expect(
+      store.applyThreadActivityEvent(
+        makeActivityEvent("t-bg", {
+          status: "completed",
+          hasPendingInteraction: false,
+          completedAt: 1_700_000_002_000,
+        }),
+        "t-active",
+      ).notify,
+    ).toBe("completed");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-bg"),
+    ).toBe("unread-complete");
+    expect(
+      useThreadActivityStore.getState().unreadOutcomeByThreadId["t-bg"],
+    ).toBe("completed");
+
+    // Subsequent identical projection state must not emit a duplicate notification
+    expect(
+      store.syncProjectionSnapshot(
+        "t-bg",
+        makeSnapshot("t-bg", "completed", 0),
+        "t-active",
+      ).notify,
+    ).toBeNull();
+
+    // Failed transition marks unread-failed and clears when a new turn starts running
+    expect(
+      store.applyThreadActivityEvent(makeActivityEvent("t-fail"), "t-active")
+        .notify,
+    ).toBeNull();
+    expect(
+      store.applyThreadActivityEvent(
+        makeActivityEvent("t-fail", { status: "failed" }),
+        "t-active",
+      ).notify,
+    ).toBe("failed");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-fail"),
+    ).toBe("unread-failed");
+    expect(
+      useThreadActivityStore.getState().unreadOutcomeByThreadId["t-fail"],
+    ).toBe("failed");
+
+    store.applyThreadActivityEvent(makeActivityEvent("t-fail"), "t-active");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-fail"),
+    ).toBe("running");
+    expect(
+      useThreadActivityStore.getState().unreadOutcomeByThreadId["t-fail"],
+    ).toBeUndefined();
+
+    // Interrupted settles back to idle without unread badge or notification
+    expect(
+      store.applyThreadActivityEvent(makeActivityEvent("t-int"), "t-active")
+        .notify,
+    ).toBeNull();
+    expect(
+      store.applyThreadActivityEvent(
+        makeActivityEvent("t-int", { status: "interrupted" }),
+        "t-active",
+      ).notify,
+    ).toBeNull();
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-int"),
+    ).toBe("idle");
+
+    // Viewed focused thread notifies without setting unread; unfocused window marks unread
+    store.applyThreadActivityEvent(makeActivityEvent("t-focused"), "t-focused");
+    expect(
+      store.applyThreadActivityEvent(
+        makeActivityEvent("t-focused", { status: "completed" }),
+        "t-focused",
+        true,
+      ).notify,
+    ).toBe("completed");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-focused"),
+    ).toBe("idle");
+
+    store.applyThreadActivityEvent(
+      makeActivityEvent("t-unfocused"),
+      "t-unfocused",
+      false,
+    );
+    expect(
+      store.applyThreadActivityEvent(
+        makeActivityEvent("t-unfocused", { status: "completed" }),
+        "t-unfocused",
+        false,
+      ).notify,
+    ).toBe("completed");
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-unfocused"),
+    ).toBe("unread-complete");
+    store.applyThreadActivityEvent(
+      makeActivityEvent("t-unfocused", { status: "idle" }),
+      "t-unfocused",
+      false,
+    );
+    expect(
+      useThreadActivityStore.getState().runningThreadIds["t-unfocused"],
+    ).toBeUndefined();
+    expect(
+      resolveThreadLiveStatus(useThreadActivityStore.getState(), "t-unfocused"),
+    ).toBe("idle");
+    expect(
+      useThreadActivityStore.getState().unreadOutcomeByThreadId["t-unfocused"],
+    ).toBeUndefined();
+  });
+
+  test("enforces bounded 128-entry unread FIFO eviction across completion and failure outcomes", () => {
     const store = useThreadActivityStore.getState();
     for (let i = 0; i < MAX_UNREAD_THREADS + 5; i += 1) {
       const id = `t-${i}`;
       store.syncProjectionSnapshot(id, makeSnapshot(id, "running", 0), null);
-      store.syncProjectionSnapshot(id, makeSnapshot(id, "completed", 0), null);
+      store.syncProjectionSnapshot(
+        id,
+        makeSnapshot(id, i % 2 === 0 ? "failed" : "completed", 0),
+        null,
+      );
     }
     const state = useThreadActivityStore.getState();
     expect(state.unreadOrder.length).toBe(MAX_UNREAD_THREADS);
-    expect(state.unreadCompleteThreadIds["t-0"]).toBeUndefined();
-    expect(state.unreadCompleteThreadIds[`t-${MAX_UNREAD_THREADS + 4}`]).toBe(
-      true,
+    expect(state.unreadOutcomeByThreadId["t-0"]).toBeUndefined();
+    expect(state.unreadOutcomeByThreadId[`t-${MAX_UNREAD_THREADS + 4}`]).toBe(
+      "failed",
+    );
+    expect(Object.keys(state.unreadOutcomeByThreadId).length).toBe(
+      MAX_UNREAD_THREADS,
     );
   });
 
@@ -238,5 +398,27 @@ describe("sidebar thread activity store & status dots", () => {
       </I18nextProvider>,
     );
     expect(unreadHtml).toContain("thread-status-dot-unread-complete");
+
+    store.applyThreadActivityEvent(
+      makeActivityEvent(thread.id, { status: "running" }),
+      null,
+    );
+    store.applyThreadActivityEvent(
+      makeActivityEvent(thread.id, { status: "failed" }),
+      null,
+    );
+    const failedHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <SidebarThreadRow
+          {...baseProps}
+          liveStatus={resolveThreadLiveStatus(
+            useThreadActivityStore.getState(),
+            thread.id,
+          )}
+        />
+      </I18nextProvider>,
+    );
+    expect(failedHtml).toContain("thread-status-dot-unread-failed");
+    expect(failedHtml).toContain("bg-destructive");
   });
 });

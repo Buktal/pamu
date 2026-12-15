@@ -1,6 +1,7 @@
 //! Top-level `AgentRuntime` assembly, configuration options, startup initialization,
 //! shared internal helpers, and submodule re-exports.
 
+mod activity;
 mod catalog;
 mod commands;
 mod compaction;
@@ -283,6 +284,8 @@ impl AgentRuntime {
             .map(commands::usage::load_persisted_quota_windows)
             .unwrap_or_default();
         let (quota_events_tx, _) = tokio::sync::broadcast::channel(32);
+        let (thread_activity_tx, _) =
+            tokio::sync::broadcast::channel(activity::THREAD_ACTIVITY_EVENT_CAPACITY);
         // Run a non-fatal local rollup & pruning pass on startup to enforce the 90d / 200k-row bound.
         run_startup_usage_rollup(&store, options.usage, initial_pricing_resolver.as_ref());
         let default_worktree_roots: Arc<dyn crate::workspace::ManagedWorktreeRootsProvider> =
@@ -334,6 +337,7 @@ impl AgentRuntime {
             quota_persist_scheduled: std::sync::atomic::AtomicBool::new(false),
             quota_push_throttle: StdMutex::new(HashMap::new()),
             quota_events_tx,
+            thread_activity_tx,
             store: store.clone(),
             history_page: options.history_page,
             search: options.search,
@@ -351,6 +355,13 @@ impl AgentRuntime {
         &self,
     ) -> tokio::sync::broadcast::Receiver<crate::usage::RuntimeQuotaUpdatedEvent> {
         self.inner.quota_events_tx.subscribe()
+    }
+
+    /// Subscribes to non-sensitive lightweight thread activity transitions across all workspaces.
+    pub fn subscribe_thread_activity(
+        &self,
+    ) -> tokio::sync::broadcast::Receiver<crate::host_contracts::ThreadActivityEvent> {
+        self.inner.thread_activity_tx.subscribe()
     }
 
     /// Returns the number of committed SQLite write transactions executed by this runtime.

@@ -9,9 +9,13 @@ import {
   EXIT_PROMPT_EVENT,
   GIT_CHANGED_EVENT,
   MENU_ACTION_EVENT,
+  NOTIFICATION_CLICKED_EVENT,
+  type NotificationClickedEvent,
+  RUNTIME_THREAD_ACTIVITY_EVENT,
   type StreamMessage,
   type TerminalSnapshot,
   type TerminalStreamEvent,
+  type ThreadActivityEvent,
 } from "@pamu/contracts";
 import {
   invokeCommand,
@@ -33,9 +37,12 @@ import {
   closeWindow,
   minimizeWindow,
   openExternalUrl,
+  requestUnfocusedAttention,
   subscribeDragDrop,
   subscribeExitPrompt,
   subscribeMenuActions,
+  subscribeNotificationClicked,
+  subscribeThreadActivity,
   subscribeWindowMaximized,
   toggleMaximizeWindow,
   type WindowDragDropEvent,
@@ -261,25 +268,97 @@ describe("ui/agent/bridge.ts single typed IPC boundary", () => {
     ]);
 
     const received: string[] = [];
+    const activityEvents: ThreadActivityEvent[] = [];
+    const clickEvents: NotificationClickedEvent[] = [];
     const unMenu = await subscribeMenuActions((a) => received.push(a));
     const unExit = await subscribeExitPrompt(() => received.push("exit"));
     const unGit = await onGitChanged(() => received.push("git"));
+    const unActivity = await subscribeThreadActivity((ev) =>
+      activityEvents.push(ev),
+    );
+    const unClicked = await subscribeNotificationClicked((ev) =>
+      clickEvents.push(ev),
+    );
     fake.emit(MENU_ACTION_EVENT, "toggle_sidebar");
     fake.emit(EXIT_PROMPT_EVENT, { shuttingDown: false });
     fake.emit(GIT_CHANGED_EVENT, { workspaceId: "ws-1" });
+    fake.emit(RUNTIME_THREAD_ACTIVITY_EVENT, {
+      threadId: "t-1",
+      workspaceId: "ws-1",
+      turnId: "turn-1",
+      status: "completed",
+      hasPendingInteraction: false,
+      completedAt: 1_700_000_000_000,
+    });
+    fake.emit(NOTIFICATION_CLICKED_EVENT, {
+      threadId: "t-1",
+      workspaceId: "ws-1",
+    });
     unMenu();
     unExit();
     unGit();
+    unActivity();
+    unClicked();
+    fake.emit(RUNTIME_THREAD_ACTIVITY_EVENT, {
+      threadId: "t-1",
+      workspaceId: "ws-1",
+      turnId: "turn-2",
+      status: "running",
+      hasPendingInteraction: false,
+      completedAt: null,
+    });
+    fake.emit(NOTIFICATION_CLICKED_EVENT, {
+      threadId: "t-1",
+      workspaceId: null,
+    });
     expect(received).toEqual(["toggle_sidebar", "exit", "git"]);
+    expect(activityEvents).toEqual([
+      {
+        threadId: "t-1",
+        workspaceId: "ws-1",
+        turnId: "turn-1",
+        status: "completed",
+        hasPendingInteraction: false,
+        completedAt: 1_700_000_000_000,
+      },
+    ]);
+    expect(clickEvents).toEqual([{ threadId: "t-1", workspaceId: "ws-1" }]);
 
     await expect(openExternalUrl("javascript:alert(1)")).rejects.toThrow(
       "Unsupported external URL protocol",
     );
     await openExternalUrl("https://example.com/docs");
+    await requestUnfocusedAttention(true, {
+      title: "Approval needed",
+      body: "Session X awaits input",
+      threadId: "t-1",
+      workspaceId: "ws-1",
+    });
+    await requestUnfocusedAttention(false);
     expect(fake.invokes).toEqual([
       {
         command: "shell_open_external_url",
         args: { url: "https://example.com/docs" },
+      },
+      {
+        command: "shell_request_unfocused_attention",
+        args: {
+          critical: true,
+          title: "Approval needed",
+          body: "Session X awaits input",
+          threadId: "t-1",
+          workspaceId: "ws-1",
+        },
+      },
+      {
+        command: "shell_request_unfocused_attention",
+        args: {
+          critical: false,
+          title: null,
+          body: null,
+          threadId: null,
+          workspaceId: null,
+        },
       },
     ]);
   });

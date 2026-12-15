@@ -70,12 +70,13 @@ export {
 } from "./settingsStore";
 export {
   MAX_UNREAD_THREADS,
-  notifyUnfocusedThreadEvent,
   resolveThreadLiveStatus,
   snapshotHasActiveTurn,
   type ThreadActivitySnapshotOutcome,
   type ThreadActivityStoreState,
   type ThreadLiveStatus,
+  type ThreadNotificationKind,
+  type ThreadUnreadOutcome,
   useThreadActivityStore,
 } from "./threadActivityStore";
 export {

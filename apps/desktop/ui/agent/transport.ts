@@ -72,6 +72,7 @@ import type {
   MarketplaceCatalogSnapshot,
   McpProbeResult,
   MenuAction,
+  NotificationClickedEvent,
   PermissionMode,
   PreparePullRequestRequest,
   PreparePullRequestResult,
@@ -109,6 +110,7 @@ import type {
   TerminalSnapshot,
   TerminalStreamEvent,
   Thread,
+  ThreadActivityEvent,
   ThreadContextHandoffRecord,
   ThreadDeletePreview,
   ThreadExecutionSettingsPatch,
@@ -487,6 +489,13 @@ export interface AgentTransport {
 }
 
 /** Host-shell transport seam satisfied by the Tauri desktop adapter and scoped per-test transport stubs. */
+export interface UnfocusedAttentionNotification {
+  title: string;
+  body?: string;
+  threadId?: string;
+  workspaceId?: string;
+}
+
 export interface ShellTransport {
   getDesktopSettings(): Promise<DesktopSettings>;
   updateDesktopSettings(patch: DesktopSettingsPatch): Promise<DesktopSettings>;
@@ -596,8 +605,14 @@ export interface ShellTransport {
   closeWindow(): Promise<void>;
   requestUnfocusedAttention(
     critical?: boolean,
-    notification?: { title: string; body?: string },
+    notification?: UnfocusedAttentionNotification,
   ): Promise<boolean>;
+  subscribeThreadActivity(
+    onEvent: (event: ThreadActivityEvent) => void,
+  ): Promise<UnlistenFn>;
+  subscribeNotificationClicked(
+    onClick: (event: NotificationClickedEvent) => void,
+  ): Promise<UnlistenFn>;
   subscribeWindowMaximized(
     onChange: (maximized: boolean) => void,
   ): Promise<UnlistenFn>;

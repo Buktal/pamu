@@ -13,11 +13,15 @@ import {
   type GitChangedEvent,
   MENU_ACTION_EVENT,
   type MenuAction,
+  NOTIFICATION_CLICKED_EVENT,
+  type NotificationClickedEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
   type ProviderAuthChangedEvent,
   RUNTIME_QUOTA_UPDATED_EVENT,
+  RUNTIME_THREAD_ACTIVITY_EVENT,
   type RuntimeExitSummary,
   type RuntimeQuotaUpdatedEvent,
+  type ThreadActivityEvent,
   UPDATER_STATE_EVENT,
   WORKSPACE_DIRS_CHANGED_EVENT,
   WORKTREE_CREATION_PROGRESS_EVENT,
@@ -87,8 +91,10 @@ export interface HostEventMap {
   [EXIT_SETTLING_EVENT]: unknown;
   [GIT_CHANGED_EVENT]: GitChangedEvent;
   [MENU_ACTION_EVENT]: MenuAction;
+  [NOTIFICATION_CLICKED_EVENT]: NotificationClickedEvent;
   [PROVIDER_AUTH_CHANGED_EVENT]: ProviderAuthChangedEvent;
   [RUNTIME_QUOTA_UPDATED_EVENT]: RuntimeQuotaUpdatedEvent;
+  [RUNTIME_THREAD_ACTIVITY_EVENT]: ThreadActivityEvent;
   [UPDATER_STATE_EVENT]: DesktopUpdateState;
   [WORKSPACE_DIRS_CHANGED_EVENT]: WorkspaceDirectoriesChangedEvent;
   [WORKTREE_CREATION_PROGRESS_EVENT]: WorktreeCreationProgressEvent;

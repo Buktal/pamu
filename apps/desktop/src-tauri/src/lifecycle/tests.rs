@@ -1220,3 +1220,68 @@ mod local_logs_tests {
         assert!(directory.path().join("pamu.log").exists());
     }
 }
+
+mod notification_click_tests {
+    use uuid::Uuid;
+
+    use super::super::startup::{
+        NOTIFICATION_THREAD_ID_KEY, NOTIFICATION_WORKSPACE_ID_KEY,
+        extract_notification_click_target,
+    };
+
+    #[test]
+    fn extracts_valid_thread_and_workspace_uuids_from_notification_action_payload() {
+        let tid = Uuid::new_v4();
+        let wid = Uuid::new_v4();
+        let full: tauri_plugin_notification::ActionPerformed =
+            serde_json::from_value(serde_json::json!({
+                "actionId": "tap",
+                "notification": {
+                    "id": 1,
+                    "extra": {
+                        NOTIFICATION_THREAD_ID_KEY: tid.to_string(),
+                        NOTIFICATION_WORKSPACE_ID_KEY: wid.to_string()
+                    }
+                }
+            }))
+            .unwrap();
+        let target = extract_notification_click_target(&full).unwrap();
+        assert_eq!(target.thread_id, tid);
+        assert_eq!(target.workspace_id, Some(wid));
+
+        let thread_only: tauri_plugin_notification::ActionPerformed =
+            serde_json::from_value(serde_json::json!({
+                "actionId": "tap",
+                "notification": {
+                    "id": 2,
+                    "extra": {
+                        NOTIFICATION_THREAD_ID_KEY: tid.to_string(),
+                        NOTIFICATION_WORKSPACE_ID_KEY: "not-a-uuid"
+                    }
+                }
+            }))
+            .unwrap();
+        let partial = extract_notification_click_target(&thread_only).unwrap();
+        assert_eq!(partial.thread_id, tid);
+        assert_eq!(partial.workspace_id, None);
+
+        let missing: tauri_plugin_notification::ActionPerformed =
+            serde_json::from_value(serde_json::json!({
+                "actionId": "tap",
+                "notification": { "id": 3 }
+            }))
+            .unwrap();
+        assert!(extract_notification_click_target(&missing).is_none());
+
+        let invalid_tid: tauri_plugin_notification::ActionPerformed =
+            serde_json::from_value(serde_json::json!({
+                "actionId": "tap",
+                "notification": {
+                    "id": 4,
+                    "extra": { NOTIFICATION_THREAD_ID_KEY: "invalid" }
+                }
+            }))
+            .unwrap();
+        assert!(extract_notification_click_target(&invalid_tid).is_none());
+    }
+}

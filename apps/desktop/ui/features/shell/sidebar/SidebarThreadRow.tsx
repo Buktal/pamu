@@ -53,6 +53,35 @@ import {
   useThreadActivityStore,
 } from "@/state";
 
+const LIVE_STATUS_INDICATOR: Record<
+  Exclude<ThreadLiveStatus, "idle">,
+  {
+    labelKey:
+      | "sidebar.statusPendingApproval"
+      | "sidebar.statusRunning"
+      | "sidebar.statusUnreadFailed"
+      | "sidebar.statusUnreadComplete";
+    dotClassName: string;
+  }
+> = {
+  "pending-approval": {
+    labelKey: "sidebar.statusPendingApproval",
+    dotClassName: "bg-warning",
+  },
+  running: {
+    labelKey: "sidebar.statusRunning",
+    dotClassName: "animate-pulse bg-info",
+  },
+  "unread-failed": {
+    labelKey: "sidebar.statusUnreadFailed",
+    dotClassName: "bg-destructive",
+  },
+  "unread-complete": {
+    labelKey: "sidebar.statusUnreadComplete",
+    dotClassName: "bg-success",
+  },
+};
+
 interface SidebarThreadRowProps {
   thread: Thread;
   isSelected: boolean;
@@ -239,32 +268,23 @@ export function SidebarThreadRow({
         title={displayTitle}
         className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {liveStatus !== "idle" && (
-          <span
-            role="img"
-            data-testid={`thread-status-dot-${liveStatus}`}
-            aria-label={t(
-              liveStatus === "pending-approval"
-                ? "sidebar.statusPendingApproval"
-                : liveStatus === "running"
-                  ? "sidebar.statusRunning"
-                  : "sidebar.statusUnreadComplete",
-            )}
-            title={t(
-              liveStatus === "pending-approval"
-                ? "sidebar.statusPendingApproval"
-                : liveStatus === "running"
-                  ? "sidebar.statusRunning"
-                  : "sidebar.statusUnreadComplete",
-            )}
-            className={cn(
-              "size-2 shrink-0 rounded-full",
-              liveStatus === "pending-approval" && "bg-warning",
-              liveStatus === "running" && "animate-pulse bg-info",
-              liveStatus === "unread-complete" && "bg-success",
-            )}
-          />
-        )}
+        {liveStatus !== "idle" &&
+          (() => {
+            const indicator = LIVE_STATUS_INDICATOR[liveStatus];
+            const label = t(indicator.labelKey);
+            return (
+              <span
+                role="img"
+                data-testid={`thread-status-dot-${liveStatus}`}
+                aria-label={label}
+                title={label}
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  indicator.dotClassName,
+                )}
+              />
+            );
+          })()}
         {isPinned && (
           <Pin
             aria-label={t("sidebar.pinnedBadge")}

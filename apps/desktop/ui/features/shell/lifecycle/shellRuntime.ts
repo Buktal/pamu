@@ -5,6 +5,7 @@
  * Keeps `App.tsx` strictly focused on layout composition and view mounting.
  */
 
+import type { Thread } from "@pamu/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { threadProjectionStore } from "@/agent/projection";
@@ -19,11 +20,10 @@ import {
   ARCHIVED_THREADS_QUERY_KEY,
   THREADS_QUERY_KEY,
 } from "@/features/workspace";
-import i18n, { applyLanguagePreference } from "@/i18n";
+import { applyLanguagePreference } from "@/i18n";
 import { appShortcutRegistry, type ShortcutRegistry } from "@/lib/shortcuts";
 import {
   isBlockingModalOpen,
-  notifyUnfocusedThreadEvent,
   subscribeSettingsThemeSync,
   useDialogStore,
   useDraftStore,
@@ -33,6 +33,10 @@ import {
   useSettingsStore,
   useThreadActivityStore,
 } from "@/state";
+import {
+  attachAsyncSubscription,
+  startThreadActivityCoordinator,
+} from "./threadActivityCoordinator";
 
 export interface RegisterGlobalShellShortcutsParams {
   registry?: ShortcutRegistry;
@@ -154,6 +158,8 @@ export function useShellRuntime(params: {
   canShowTerminal: boolean;
 }): void {
   const queryClient = useQueryClient();
+  const queryClientRef = useRef(queryClient);
+  queryClientRef.current = queryClient;
   const activeExecutionRootRef = useRef(params.activeExecutionRoot);
   activeExecutionRootRef.current = params.activeExecutionRoot;
   const canShowTerminalRef = useRef(params.canShowTerminal);
@@ -168,66 +174,32 @@ export function useShellRuntime(params: {
 
     let active = true;
     const asyncDisposers: Array<() => void> = [];
-    // Tracks each async subscription independently so fast disposers run immediately on unmount.
-    const attachAsync = (subscription: Promise<() => void>) => {
-      void subscription.then(
-        (dispose) => {
-          if (active) {
-            asyncDisposers.push(dispose);
-          } else {
-            dispose();
-          }
-        },
-        () => {},
-      );
-    };
-    attachAsync(useUpdaterStore.getState().subscribe());
-    attachAsync(useLifecycleStore.getState().subscribe());
+    const isActive = () => active;
+    attachAsyncSubscription(
+      useUpdaterStore.getState().subscribe(),
+      isActive,
+      asyncDisposers,
+    );
+    attachAsyncSubscription(
+      useLifecycleStore.getState().subscribe(),
+      isActive,
+      asyncDisposers,
+    );
 
     const stopThemeSync = subscribeSettingsThemeSync();
     const stopLanguageSync = subscribeSettingsLanguageSync();
     const stopMenu = subscribeHostMenuActions();
-    const stopActivitySync = threadProjectionStore.subscribe((next, prev) => {
-      const nav = useNavigationStore.getState();
-      const viewedThreadId =
-        nav.activeView === "home" ? nav.activeThreadId : null;
-      const focused =
-        typeof document !== "undefined" ? document.hasFocus() : true;
-      const activity = useThreadActivityStore.getState();
-      for (const [threadId, entry] of Object.entries(next.projections)) {
-        if (!entry.snapshot || entry === prev.projections[threadId]) continue;
-        const { notify } = activity.syncProjectionSnapshot(
-          threadId,
-          entry.snapshot,
-          viewedThreadId,
-          focused,
-        );
-        if (!notify) continue;
-        const threadTitle =
-          entry.snapshot.thread.title ??
-          i18n.t("sidebar.newThreadFallbackTitle", {
-            provider: entry.snapshot.thread.provider.provider,
-          });
-        void notifyUnfocusedThreadEvent({
-          kind: notify,
-          title: i18n.t(
-            notify === "approval"
-              ? "sidebar.notifyApprovalTitle"
-              : "sidebar.notifyCompletedTitle",
-          ),
-          body: i18n.t(
-            notify === "approval"
-              ? "sidebar.notifyApprovalBody"
-              : "sidebar.notifyCompletedBody",
-            { title: threadTitle },
-          ),
+    const stopActivityCoordinator = startThreadActivityCoordinator({
+      getCachedThreads: () =>
+        queryClientRef.current.getQueryData<Thread[]>(THREADS_QUERY_KEY),
+      onBackgroundThreadSettled: () => {
+        void queryClientRef.current.invalidateQueries({
+          queryKey: THREADS_QUERY_KEY,
         });
-      }
-    });
-    const stopUnreadClear = useNavigationStore.subscribe((next) => {
-      if (next.activeView === "home" && next.activeThreadId) {
-        useThreadActivityStore.getState().markThreadViewed(next.activeThreadId);
-      }
+        void queryClientRef.current.invalidateQueries({
+          queryKey: ARCHIVED_THREADS_QUERY_KEY,
+        });
+      },
     });
     const stopDeletedActivityClear = useDraftStore.subscribe((next, prev) => {
       if (
@@ -239,16 +211,9 @@ export function useShellRuntime(params: {
           .clearThreadActivity(next.lastClearedThread.threadId);
       }
     });
-    const handleWindowFocus = () => {
-      const nav = useNavigationStore.getState();
-      if (nav.activeView === "home" && nav.activeThreadId) {
-        useThreadActivityStore.getState().markThreadViewed(nav.activeThreadId);
-      }
-    };
     const handleFlushAllDrafts = () => {
       void useDraftStore.getState().flushAllPendingDrafts();
     };
-    window.addEventListener("focus", handleWindowFocus);
     window.addEventListener("blur", handleFlushAllDrafts);
     window.addEventListener("pagehide", handleFlushAllDrafts);
     const stopShortcuts = registerGlobalShellShortcuts({
@@ -266,10 +231,8 @@ export function useShellRuntime(params: {
       stopThemeSync();
       stopLanguageSync();
       stopMenu();
-      stopActivitySync();
-      stopUnreadClear();
+      stopActivityCoordinator();
       stopDeletedActivityClear();
-      window.removeEventListener("focus", handleWindowFocus);
       window.removeEventListener("blur", handleFlushAllDrafts);
       window.removeEventListener("pagehide", handleFlushAllDrafts);
       stopShortcuts();

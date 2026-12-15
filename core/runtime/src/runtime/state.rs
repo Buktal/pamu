@@ -101,6 +101,7 @@ pub(super) struct RuntimeInner {
     pub quota_persist_scheduled: std::sync::atomic::AtomicBool,
     pub quota_push_throttle: StdMutex<HashMap<String, QuotaPushThrottle>>,
     pub quota_events_tx: tokio::sync::broadcast::Sender<crate::usage::RuntimeQuotaUpdatedEvent>,
+    pub thread_activity_tx: broadcast::Sender<crate::host_contracts::ThreadActivityEvent>,
     pub store: StoreHandle,
     pub history_page: HistoryPagePolicy,
     pub search: SearchPolicy,
@@ -465,6 +466,23 @@ impl State {
                     status,
                 });
         }
+        let mapped_activity = super::activity::map_turn_status_to_activity(status);
+        if status.is_terminal() {
+            self.emit_thread_settled_or_running(
+                thread_id,
+                Some(turn_id),
+                mapped_activity,
+                completed_at,
+            );
+        } else {
+            self.emit_thread_activity(
+                thread_id,
+                super::activity::WorkspaceHint::Unknown,
+                Some(turn_id),
+                mapped_activity,
+                completed_at,
+            );
+        }
         Ok(())
     }
 
@@ -737,6 +755,24 @@ impl State {
                     store.persist_seq_only(thread_id, seq, now_epoch_millis())
                 })?;
             }
+            let active_turn_id = self
+                .connections
+                .get(&thread_id)
+                .and_then(|connection| connection.turn)
+                .map(|turn| turn.id)
+                .or_else(|| self.live_turns.get(&thread_id).map(|live| live.turn_id()));
+            let next_status = if self.has_active_or_queued_turn(thread_id) {
+                crate::host_contracts::ThreadActivityStatus::Running
+            } else {
+                crate::host_contracts::ThreadActivityStatus::Idle
+            };
+            self.emit_thread_activity(
+                thread_id,
+                super::activity::WorkspaceHint::Unknown,
+                active_turn_id,
+                next_status,
+                None,
+            );
         }
         Ok(())
     }

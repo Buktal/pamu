@@ -492,26 +492,7 @@ impl State {
                             .any(|existing| existing.id == request.id)
                     }) =>
             {
-                self.flush_pending_deltas(thread_id)?;
-                let seq = self.broadcast_change(
-                    thread_id,
-                    ThreadChange::InteractionOpened {
-                        request: request.clone(),
-                    },
-                )?;
-                if self
-                    .live_turns
-                    .get(&thread_id)
-                    .is_some_and(LiveTurnState::is_dirty_for_disk)
-                {
-                    self.persist_live_turn(thread_id)?;
-                } else {
-                    self.store
-                        .with_writer_sync(|store| store.persist_seq_only(thread_id, seq, now_ms))?;
-                }
-                if let Some(connection) = self.connections.get_mut(&thread_id) {
-                    connection.requests.push(request);
-                }
+                self.handle_interaction_opened(thread_id, request, now_ms)?;
             }
             ProviderEvent::InteractionClosed { request_id } => {
                 self.close_request(thread_id, request_id)?;

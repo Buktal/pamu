@@ -15,11 +15,15 @@ import {
   type HostInfo,
   type ManagedWorktreeRootsInfo,
   MENU_ACTION_EVENT,
+  NOTIFICATION_CLICKED_EVENT,
+  type NotificationClickedEvent,
   PROVIDER_AUTH_CHANGED_EVENT,
   type ProviderInstanceConfig,
   type ReconciledTurn,
+  RUNTIME_THREAD_ACTIVITY_EVENT,
   type RuntimeExitSummary,
   type TerminalShellInfo,
+  type ThreadActivityEvent,
   UPDATER_STATE_EVENT,
 } from "@pamu/contracts";
 import { classifyExternalUrl } from "@/lib/externalUrl";
@@ -29,7 +33,11 @@ import {
   isDesktopHost,
   listenEvent,
 } from "./bridge";
-import { bindCommand, type WindowDragDropEvent } from "./transport";
+import {
+  bindCommand,
+  type UnfocusedAttentionNotification,
+  type WindowDragDropEvent,
+} from "./transport";
 
 export {
   applySettingsPatch,
@@ -38,7 +46,7 @@ export {
   getInstanceExecutablePath,
   normalizePathInput,
 } from "./desktopSettingsModel";
-export type { WindowDragDropEvent };
+export type { UnfocusedAttentionNotification, WindowDragDropEvent };
 export { isDesktopHost };
 
 // Settings & provider instances
@@ -256,12 +264,26 @@ export const closeWindow = bindCommand("closeWindow", async () => {
 
 export const requestUnfocusedAttention = bindCommand(
   "requestUnfocusedAttention",
-  (critical = false, notification?: { title: string; body?: string }) =>
+  (critical = false, notification?: UnfocusedAttentionNotification) =>
     invokeCommand<boolean>("shell_request_unfocused_attention", {
       critical,
       title: notification?.title ?? null,
       body: notification?.body ?? null,
+      threadId: notification?.threadId ?? null,
+      workspaceId: notification?.workspaceId ?? null,
     }),
+);
+
+export const subscribeThreadActivity = bindCommand(
+  "subscribeThreadActivity",
+  (onEvent: (event: ThreadActivityEvent) => void) =>
+    listenEvent(RUNTIME_THREAD_ACTIVITY_EVENT, onEvent),
+);
+
+export const subscribeNotificationClicked = bindCommand(
+  "subscribeNotificationClicked",
+  (onClick: (event: NotificationClickedEvent) => void) =>
+    listenEvent(NOTIFICATION_CLICKED_EVENT, onClick),
 );
 
 export const subscribeWindowMaximized = bindCommand(

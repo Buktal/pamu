@@ -144,6 +144,13 @@ fn persist_turn_with_lease_rollback(
     state
         .live_turns
         .insert(thread_id, LiveTurnState::new(&turn));
+    state.emit_thread_activity(
+        thread_id,
+        crate::runtime::activity::WorkspaceHint::Known(record.workspace_id),
+        Some(turn_id),
+        crate::ThreadActivityStatus::Running,
+        None,
+    );
     Ok(initial_status)
 }
 

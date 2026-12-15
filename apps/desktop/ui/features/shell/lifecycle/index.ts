@@ -20,3 +20,7 @@ export {
   subscribeSettingsLanguageSync,
   useShellRuntime,
 } from "./shellRuntime";
+export {
+  startThreadActivityCoordinator,
+  type ThreadActivityCoordinatorOptions,
+} from "./threadActivityCoordinator";

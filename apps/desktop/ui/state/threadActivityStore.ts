@@ -1,17 +1,27 @@
 /**
  * Shared thread live-activity store tracking per-thread running turns, pending approvals,
- * and bounded unread-completion badges for sidebar status dots and unfocused OS notifications.
+ * and bounded unread outcomes (`completed` / `failed`) across sidebar status dots
+ * and non-blocking transition notifications.
  */
 
-import type { ThreadSnapshot, TurnStatus } from "@pamu/contracts";
+import type {
+  ThreadActivityEvent,
+  ThreadActivityStatus,
+  ThreadSnapshot,
+  TurnStatus,
+} from "@pamu/contracts";
 import { create } from "zustand";
-import { requestUnfocusedAttention } from "@/agent/shell";
 
 export type ThreadLiveStatus =
   | "pending-approval"
   | "running"
+  | "unread-failed"
   | "unread-complete"
   | "idle";
+
+export type ThreadUnreadOutcome = "completed" | "failed";
+
+export type ThreadNotificationKind = "approval" | ThreadUnreadOutcome;
 
 export const MAX_UNREAD_THREADS = 128;
 
@@ -23,14 +33,19 @@ const ACTIVE_TURN_STATUSES: ReadonlySet<TurnStatus> = new Set([
 ]);
 
 export interface ThreadActivitySnapshotOutcome {
-  notify: "approval" | "completed" | null;
+  notify: ThreadNotificationKind | null;
 }
 
 export interface ThreadActivityStoreState {
   runningThreadIds: Record<string, true>;
   pendingApprovalThreadIds: Record<string, true>;
-  unreadCompleteThreadIds: Record<string, true>;
+  unreadOutcomeByThreadId: Record<string, ThreadUnreadOutcome>;
   unreadOrder: string[];
+  applyThreadActivityEvent: (
+    event: ThreadActivityEvent,
+    activeViewedThreadId: string | null,
+    windowFocused?: boolean,
+  ) => ThreadActivitySnapshotOutcome;
   syncProjectionSnapshot: (
     threadId: string,
     snapshot: ThreadSnapshot,
@@ -46,13 +61,15 @@ export interface ThreadActivityStoreState {
 export function resolveThreadLiveStatus(
   state: Pick<
     ThreadActivityStoreState,
-    "runningThreadIds" | "pendingApprovalThreadIds" | "unreadCompleteThreadIds"
+    "runningThreadIds" | "pendingApprovalThreadIds" | "unreadOutcomeByThreadId"
   >,
   threadId: string,
 ): ThreadLiveStatus {
   if (state.pendingApprovalThreadIds[threadId]) return "pending-approval";
   if (state.runningThreadIds[threadId]) return "running";
-  if (state.unreadCompleteThreadIds[threadId]) return "unread-complete";
+  const outcome = state.unreadOutcomeByThreadId[threadId];
+  if (outcome === "failed") return "unread-failed";
+  if (outcome === "completed") return "unread-complete";
   return "idle";
 }
 
@@ -61,28 +78,179 @@ export function snapshotHasActiveTurn(snapshot: ThreadSnapshot): boolean {
   return snapshot.turns.some((turn) => ACTIVE_TURN_STATUSES.has(turn.status));
 }
 
-// Appends an unread thread marker while enforcing the 128-entry FIFO cap.
-function addBoundedUnread(
-  unreadMap: Record<string, true>,
+// Maps terminal activity or turn statuses onto a canonical settlement outcome.
+function resolveTerminalOutcome(
+  status: TurnStatus | ThreadActivityStatus,
+): ThreadUnreadOutcome | "interrupted" | null {
+  if (status === "completed") return "completed";
+  if (status === "failed") return "failed";
+  if (status === "interrupted") return "interrupted";
+  return null;
+}
+
+// Removes a single thread entry from unread outcome tracking without cloning when absent.
+function removeUnread(
+  unreadOutcomeByThreadId: Record<string, ThreadUnreadOutcome>,
   unreadOrder: string[],
   threadId: string,
-): { nextMap: Record<string, true>; nextOrder: string[] } {
+): {
+  unreadOutcomeByThreadId: Record<string, ThreadUnreadOutcome>;
+  unreadOrder: string[];
+} {
+  if (!unreadOutcomeByThreadId[threadId]) {
+    return { unreadOutcomeByThreadId, unreadOrder };
+  }
+  const nextOutcomes = { ...unreadOutcomeByThreadId };
+  delete nextOutcomes[threadId];
+  return {
+    unreadOutcomeByThreadId: nextOutcomes,
+    unreadOrder: unreadOrder.filter((id) => id !== threadId),
+  };
+}
+
+// Appends an unread thread outcome while enforcing the 128-entry FIFO cap.
+function addBoundedUnread(
+  outcomeMap: Record<string, ThreadUnreadOutcome>,
+  unreadOrder: string[],
+  threadId: string,
+  outcome: ThreadUnreadOutcome,
+): {
+  unreadOutcomeByThreadId: Record<string, ThreadUnreadOutcome>;
+  unreadOrder: string[];
+} {
   const nextOrder = unreadOrder.filter((id) => id !== threadId);
   nextOrder.push(threadId);
-  const nextMap: Record<string, true> = { ...unreadMap, [threadId]: true };
+  const nextOutcomes: Record<string, ThreadUnreadOutcome> = {
+    ...outcomeMap,
+    [threadId]: outcome,
+  };
   while (nextOrder.length > MAX_UNREAD_THREADS) {
     const evicted = nextOrder.shift();
-    if (evicted) delete nextMap[evicted];
+    if (evicted) {
+      delete nextOutcomes[evicted];
+    }
   }
-  return { nextMap, nextOrder };
+  return { unreadOutcomeByThreadId: nextOutcomes, unreadOrder: nextOrder };
+}
+
+// Applies one normalized activity edge transition consistently across broadcast and projection feeds.
+function commitTransition(
+  get: () => ThreadActivityStoreState,
+  set: (
+    partial: (
+      state: ThreadActivityStoreState,
+    ) => Partial<ThreadActivityStoreState>,
+  ) => void,
+  params: {
+    threadId: string;
+    isRunning: boolean;
+    hasPending: boolean;
+    terminalOutcome: ThreadUnreadOutcome | "interrupted" | null;
+    activeViewedThreadId: string | null;
+    windowFocused: boolean;
+  },
+): ThreadActivitySnapshotOutcome {
+  const {
+    threadId,
+    isRunning,
+    hasPending,
+    terminalOutcome,
+    activeViewedThreadId,
+    windowFocused,
+  } = params;
+  const prev = get();
+  const wasRunning = Boolean(prev.runningThreadIds[threadId]);
+  const hadPending = Boolean(prev.pendingApprovalThreadIds[threadId]);
+
+  let notify: ThreadNotificationKind | null = null;
+  if (!hadPending && hasPending) {
+    notify = "approval";
+  } else if (
+    wasRunning &&
+    !isRunning &&
+    (terminalOutcome === "completed" || terminalOutcome === "failed")
+  ) {
+    notify = terminalOutcome;
+  }
+
+  const shouldMarkUnread =
+    wasRunning &&
+    !isRunning &&
+    (terminalOutcome === "completed" || terminalOutcome === "failed") &&
+    (activeViewedThreadId !== threadId || !windowFocused);
+
+  if (
+    wasRunning === isRunning &&
+    hadPending === hasPending &&
+    !shouldMarkUnread
+  ) {
+    return { notify: null };
+  }
+
+  set((state) => {
+    const runningThreadIds = { ...state.runningThreadIds };
+    if (isRunning) runningThreadIds[threadId] = true;
+    else delete runningThreadIds[threadId];
+
+    const pendingApprovalThreadIds = { ...state.pendingApprovalThreadIds };
+    if (hasPending) pendingApprovalThreadIds[threadId] = true;
+    else delete pendingApprovalThreadIds[threadId];
+
+    const unreadPatch =
+      shouldMarkUnread &&
+      (terminalOutcome === "completed" || terminalOutcome === "failed")
+        ? addBoundedUnread(
+            state.unreadOutcomeByThreadId,
+            state.unreadOrder,
+            threadId,
+            terminalOutcome,
+          )
+        : isRunning
+          ? removeUnread(
+              state.unreadOutcomeByThreadId,
+              state.unreadOrder,
+              threadId,
+            )
+          : {
+              unreadOutcomeByThreadId: state.unreadOutcomeByThreadId,
+              unreadOrder: state.unreadOrder,
+            };
+
+    return {
+      runningThreadIds,
+      pendingApprovalThreadIds,
+      ...unreadPatch,
+    };
+  });
+
+  return { notify };
 }
 
 export const useThreadActivityStore = create<ThreadActivityStoreState>(
   (set, get) => ({
     runningThreadIds: {},
     pendingApprovalThreadIds: {},
-    unreadCompleteThreadIds: {},
+    unreadOutcomeByThreadId: {},
     unreadOrder: [],
+
+    applyThreadActivityEvent: (
+      event,
+      activeViewedThreadId,
+      windowFocused = true,
+    ) => {
+      if (event.status === "idle") {
+        get().clearThreadActivity(event.threadId);
+        return { notify: null };
+      }
+      return commitTransition(get, set, {
+        threadId: event.threadId,
+        isRunning: event.status === "running",
+        hasPending: event.hasPendingInteraction,
+        terminalOutcome: resolveTerminalOutcome(event.status),
+        activeViewedThreadId,
+        windowFocused,
+      });
+    },
 
     syncProjectionSnapshot: (
       threadId,
@@ -90,92 +258,48 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
       activeViewedThreadId,
       windowFocused = true,
     ) => {
-      const prev = get();
-      const wasRunning = Boolean(prev.runningThreadIds[threadId]);
-      const hadPending = Boolean(prev.pendingApprovalThreadIds[threadId]);
       const isRunning = snapshotHasActiveTurn(snapshot);
-      const hasPending = snapshot.requests.length > 0;
-
-      let notify: "approval" | "completed" | null = null;
-      if (!hadPending && hasPending) {
-        notify = "approval";
-      } else if (wasRunning && !isRunning) {
-        notify = "completed";
-      }
-
-      const shouldMarkUnread =
-        wasRunning &&
-        !isRunning &&
-        (activeViewedThreadId !== threadId || !windowFocused);
-
-      if (
-        wasRunning === isRunning &&
-        hadPending === hasPending &&
-        !shouldMarkUnread
-      ) {
-        return { notify: null };
-      }
-
-      set((state) => {
-        const runningThreadIds = { ...state.runningThreadIds };
-        if (isRunning) runningThreadIds[threadId] = true;
-        else delete runningThreadIds[threadId];
-
-        const pendingApprovalThreadIds = { ...state.pendingApprovalThreadIds };
-        if (hasPending) pendingApprovalThreadIds[threadId] = true;
-        else delete pendingApprovalThreadIds[threadId];
-
-        let unreadCompleteThreadIds = state.unreadCompleteThreadIds;
-        let unreadOrder = state.unreadOrder;
-        if (shouldMarkUnread) {
-          const updated = addBoundedUnread(
-            state.unreadCompleteThreadIds,
-            state.unreadOrder,
-            threadId,
-          );
-          unreadCompleteThreadIds = updated.nextMap;
-          unreadOrder = updated.nextOrder;
-        } else if (isRunning && state.unreadCompleteThreadIds[threadId]) {
-          unreadCompleteThreadIds = { ...state.unreadCompleteThreadIds };
-          delete unreadCompleteThreadIds[threadId];
-          unreadOrder = state.unreadOrder.filter((id) => id !== threadId);
-        }
-
-        return {
-          runningThreadIds,
-          pendingApprovalThreadIds,
-          unreadCompleteThreadIds,
-          unreadOrder,
-        };
+      const latestTurn = snapshot.turns[snapshot.turns.length - 1];
+      const terminalOutcome =
+        !isRunning && latestTurn
+          ? resolveTerminalOutcome(latestTurn.status)
+          : null;
+      return commitTransition(get, set, {
+        threadId,
+        isRunning,
+        hasPending: snapshot.requests.length > 0,
+        terminalOutcome,
+        activeViewedThreadId,
+        windowFocused,
       });
-
-      return { notify };
     },
 
     markThreadViewed: (threadId) => {
       const state = get();
-      if (!state.unreadCompleteThreadIds[threadId]) return;
-      const nextMap = { ...state.unreadCompleteThreadIds };
-      delete nextMap[threadId];
-      set({
-        unreadCompleteThreadIds: nextMap,
-        unreadOrder: state.unreadOrder.filter((id) => id !== threadId),
-      });
+      if (!state.unreadOutcomeByThreadId[threadId]) return;
+      set(
+        removeUnread(
+          state.unreadOutcomeByThreadId,
+          state.unreadOrder,
+          threadId,
+        ),
+      );
     },
 
     clearThreadActivity: (threadId) => {
       set((state) => {
         const runningThreadIds = { ...state.runningThreadIds };
         const pendingApprovalThreadIds = { ...state.pendingApprovalThreadIds };
-        const unreadCompleteThreadIds = { ...state.unreadCompleteThreadIds };
         delete runningThreadIds[threadId];
         delete pendingApprovalThreadIds[threadId];
-        delete unreadCompleteThreadIds[threadId];
         return {
           runningThreadIds,
           pendingApprovalThreadIds,
-          unreadCompleteThreadIds,
-          unreadOrder: state.unreadOrder.filter((id) => id !== threadId),
+          ...removeUnread(
+            state.unreadOutcomeByThreadId,
+            state.unreadOrder,
+            threadId,
+          ),
         };
       });
     },
@@ -184,21 +308,9 @@ export const useThreadActivityStore = create<ThreadActivityStoreState>(
       set({
         runningThreadIds: {},
         pendingApprovalThreadIds: {},
-        unreadCompleteThreadIds: {},
+        unreadOutcomeByThreadId: {},
         unreadOrder: [],
       });
     },
   }),
 );
-
-// Requests OS taskbar attention and dispatches a native host OS notification when the main window is unfocused.
-export async function notifyUnfocusedThreadEvent(params: {
-  kind: "approval" | "completed";
-  title: string;
-  body: string;
-}): Promise<boolean> {
-  return requestUnfocusedAttention(params.kind === "approval", {
-    title: params.title,
-    body: params.body,
-  }).catch(() => false);
-}

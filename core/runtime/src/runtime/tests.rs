@@ -2252,3 +2252,352 @@ mod catalog_and_probe_cache {
         );
     }
 }
+
+mod global_thread_activity_tests {
+    use std::{
+        sync::{Arc, Mutex as StdMutex},
+        time::Duration,
+    };
+
+    use pamu_provider_api::{
+        Interaction, InteractionOption, InteractionReply, InteractionRequest, ProviderAdapter,
+        ProviderAuthStatus, ProviderCapabilities, ProviderCommand, ProviderDescription,
+        ProviderEvent, ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus,
+        SessionContext, TurnStatus,
+    };
+    use tokio::sync::{mpsc, oneshot};
+    use uuid::Uuid;
+
+    use crate::{
+        AgentRuntime, ThreadActivityEvent, ThreadActivityStatus,
+        model::{CreateThread, InteractionReply as RuntimeReply},
+    };
+
+    struct ActivityFixtureAdapter {
+        pending_reply: StdMutex<Option<oneshot::Sender<InteractionReply>>>,
+    }
+
+    impl ActivityFixtureAdapter {
+        fn new() -> Self {
+            Self {
+                pending_reply: StdMutex::new(None),
+            }
+        }
+    }
+
+    impl ProviderAdapter for ActivityFixtureAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "acp",
+                name: "Activity Fixture",
+                capabilities: ProviderCapabilities {
+                    text_streaming: true,
+                    approval: true,
+                    ..ProviderCapabilities::default()
+                },
+                supports_server_url: false,
+            }
+        }
+
+        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::Available {
+                    version: "1.0.0".into(),
+                    executable_path: None,
+                    auth: ProviderAuthStatus::Authenticated {
+                        label: None,
+                        account: None,
+                    },
+                    diagnostics: None,
+                    capabilities: None,
+                    auth_methods: None,
+                }
+            })
+        }
+
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, String>> {
+            let reply_slot = &self.pending_reply;
+            let (tx, rx) = oneshot::channel::<InteractionReply>();
+            *reply_slot.lock().unwrap() = Some(tx);
+            let mut reply_rx = Some(rx);
+            Box::pin(async move {
+                let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+                let (evt_tx, evt_rx) = mpsc::channel(32);
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            ProviderCommand::Start { turn_id, input } => {
+                                let _ = evt_tx.send(ProviderEvent::TurnStarted { turn_id }).await;
+                                if input.prompt.contains("need-approval") {
+                                    let req_id = Uuid::new_v4();
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::InteractionOpened {
+                                            request: InteractionRequest {
+                                                id: req_id,
+                                                turn_id,
+                                                interaction: Interaction::Approval {
+                                                    title: "SECRET_PROMPT_TITLE".into(),
+                                                    detail: "secret detail".into(),
+                                                    options: vec![InteractionOption {
+                                                        id: "allow".into(),
+                                                        label: "Allow".into(),
+                                                        description: None,
+                                                    }],
+                                                },
+                                                subagent_origin: None,
+                                            },
+                                        })
+                                        .await;
+                                    if let Some(rx) = reply_rx.take() {
+                                        let _ = rx.await;
+                                    }
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Completed,
+                                            error: None,
+                                            failure: None,
+                                        })
+                                        .await;
+                                } else {
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::TextDelta {
+                                            turn_id,
+                                            text: "SECRET_RESPONSE_BODY".into(),
+                                        })
+                                        .await;
+                                    let _ = evt_tx
+                                        .send(ProviderEvent::TurnFinished {
+                                            turn_id,
+                                            status: TurnStatus::Failed,
+                                            error: Some("SECRET_ERROR_TEXT".into()),
+                                            failure: None,
+                                        })
+                                        .await;
+                                }
+                            }
+                            ProviderCommand::Respond { reply, .. } => {
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TextDelta {
+                                        turn_id: Uuid::nil(),
+                                        text: format!("{reply:?}"),
+                                    })
+                                    .await;
+                            }
+                            ProviderCommand::Shutdown => break,
+                            _ => {}
+                        }
+                    }
+                    let _ = evt_tx
+                        .send(ProviderEvent::Disconnected {
+                            reason: "closed".into(),
+                        })
+                        .await;
+                });
+                let _ = cmd_tx;
+                Ok(ProviderSession {
+                    commands: cmd_tx,
+                    events: evt_rx,
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn broadcasts_lightweight_activity_without_thread_subscription_or_payload_leakage() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("runtime.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let adapter = Arc::new(ActivityFixtureAdapter::new());
+        let runtime =
+            AgentRuntime::open(&db, [adapter.clone() as Arc<dyn ProviderAdapter>]).unwrap();
+        let mut activity_rx = runtime.subscribe_thread_activity();
+
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderSettings::new("acp"),
+                instance_id: None,
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        let turn1 = Uuid::new_v4();
+        runtime
+            .send(thread.id, turn1, "need-approval".into())
+            .await
+            .unwrap();
+
+        // Expect Running -> Running(has_pending_interaction=true) without subscribing to thread events.
+        let mut seen: Vec<ThreadActivityEvent> = Vec::new();
+        let approval_req_id = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let evt = activity_rx.recv().await.unwrap();
+                let serialized = serde_json::to_string(&evt).unwrap();
+                assert!(!serialized.contains("SECRET_PROMPT_TITLE"));
+                assert!(!serialized.contains("need-approval"));
+                assert!(!serialized.contains("SECRET_RESPONSE_BODY"));
+                assert!(!serialized.contains("SECRET_ERROR_TEXT"));
+                let is_pending = evt.has_pending_interaction;
+                seen.push(evt);
+                if is_pending {
+                    let snap = runtime.snapshot(thread.id).await.unwrap();
+                    break snap.requests[0].id;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            seen.iter()
+                .any(|e| e.status == ThreadActivityStatus::Running && !e.has_pending_interaction)
+        );
+        assert!(seen.last().is_some_and(|e| e.has_pending_interaction && e.workspace_id == thread.workspace_id));
+
+        runtime
+            .respond(
+                thread.id,
+                approval_req_id,
+                RuntimeReply::Choose {
+                    option_id: "allow".into(),
+                },
+            )
+            .await
+            .unwrap();
+        if let Some(tx) = adapter.pending_reply.lock().unwrap().take() {
+            let _ = tx.send(InteractionReply::Choose {
+                option_id: "allow".into(),
+            });
+        }
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let evt = activity_rx.recv().await.unwrap();
+                if evt.status == ThreadActivityStatus::Completed {
+                    assert!(!evt.has_pending_interaction);
+                    assert!(evt.completed_at.is_some());
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        let turn2 = Uuid::new_v4();
+        runtime
+            .send(thread.id, turn2, "fail-now".into())
+            .await
+            .unwrap();
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let evt = activity_rx.recv().await.unwrap();
+                let serialized = serde_json::to_string(&evt).unwrap();
+                assert!(!serialized.contains("SECRET_ERROR_TEXT"));
+                assert!(!serialized.contains("SECRET_RESPONSE_BODY"));
+                if evt.status == ThreadActivityStatus::Failed {
+                    assert!(evt.completed_at.is_some());
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        runtime.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn activity_broadcast_enforces_capacity_lag_and_queued_continuation_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("runtime.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let adapter = Arc::new(ActivityFixtureAdapter::new());
+        let runtime = AgentRuntime::open(&db, [adapter as Arc<dyn ProviderAdapter>]).unwrap();
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderSettings::new("acp"),
+                instance_id: None,
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        let mut lagged_rx = runtime.subscribe_thread_activity();
+        let overflow_count = super::super::activity::THREAD_ACTIVITY_EVENT_CAPACITY + 5;
+        {
+            let mut state = runtime.inner.state.lock().await;
+            let turn_a = Uuid::new_v4();
+            // Queued post-compaction continuation prevents premature Completed settlement broadcast.
+            state
+                .compactions
+                .post_compaction_turns
+                .entry(thread.id)
+                .or_default()
+                .push_back(super::super::compaction::QueuedPostCompactionTurn {
+                    turn_id: turn_a,
+                    input: pamu_provider_api::TurnInput {
+                        prompt: "follow-up".into(),
+                        attachments: Vec::new(),
+                        references: Vec::new(),
+                        permission_mode: pamu_provider_api::PermissionMode::AutoEdit,
+                        model_id: None,
+                        reasoning_effort: None,
+                    },
+                });
+            state.emit_thread_settled_or_running(
+                thread.id,
+                Some(Uuid::new_v4()),
+                ThreadActivityStatus::Completed,
+                Some(1234),
+            );
+            let continuing = lagged_rx.try_recv().unwrap();
+            assert_eq!(continuing.status, ThreadActivityStatus::Running);
+            assert_eq!(continuing.completed_at, None);
+
+            state.compactions.post_compaction_turns.clear();
+            for seq_idx in 0..overflow_count {
+                state.emit_thread_activity(
+                    thread.id,
+                    super::super::activity::WorkspaceHint::Known(thread.workspace_id),
+                    Some(Uuid::from_u128(seq_idx as u128 + 1)),
+                    ThreadActivityStatus::Running,
+                    None,
+                );
+            }
+        }
+
+        let err = lagged_rx.recv().await.unwrap_err();
+        assert_eq!(err, tokio::sync::broadcast::error::RecvError::Lagged(5));
+        let mut recovered = 0usize;
+        while lagged_rx.try_recv().is_ok() {
+            recovered += 1;
+        }
+        assert_eq!(
+            recovered,
+            super::super::activity::THREAD_ACTIVITY_EVENT_CAPACITY
+        );
+
+        runtime.shutdown().await;
+    }
+}

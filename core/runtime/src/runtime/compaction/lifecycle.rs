@@ -61,9 +61,10 @@ impl State {
                 completed_at: Some(now_ms),
             },
         )?;
+        let compaction_turn_id = queued.turn_id;
         let items = vec![(0_i64, item)];
         let checkpoint = TurnCheckpoint {
-            turn_id: queued.turn_id,
+            turn_id: compaction_turn_id,
             response: "",
             status: TurnStatus::Interrupted,
             error: reason.as_deref(),
@@ -75,6 +76,12 @@ impl State {
         self.store.with_writer_sync(|store| {
             store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
         })?;
+        self.emit_thread_settled_or_running(
+            thread_id,
+            Some(compaction_turn_id),
+            crate::ThreadActivityStatus::Interrupted,
+            Some(now_ms),
+        );
         Ok(())
     }
 
@@ -178,6 +185,13 @@ impl State {
             .entry(thread_id)
             .or_default()
             .push_back(QueuedPostCompactionTurn { turn_id, input });
+        self.emit_thread_activity(
+            thread_id,
+            crate::runtime::activity::WorkspaceHint::Known(record.workspace_id),
+            Some(turn_id),
+            crate::ThreadActivityStatus::Running,
+            None,
+        );
         Ok(())
     }
 
@@ -218,6 +232,12 @@ impl State {
         self.store.with_writer_sync(|store| {
             store.persist_turn_checkpoint(thread_id, &checkpoint, seq, now_ms)
         })?;
+        self.emit_thread_settled_or_running(
+            thread_id,
+            Some(turn_id),
+            crate::ThreadActivityStatus::Interrupted,
+            Some(now_ms),
+        );
         Ok(true)
     }
 
