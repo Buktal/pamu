@@ -5,11 +5,7 @@
 
 use std::time::Duration;
 
-use agent_client_protocol::{
-    Client,
-    schema::ProtocolVersion,
-    v1::schema::{ForkSessionRequest, InitializeRequest},
-};
+use agent_client_protocol::{Client, v1::schema::ForkSessionRequest};
 use tokio::time::timeout;
 
 use pamu_adapter_support::process;
@@ -20,7 +16,7 @@ use pamu_provider_api::{
 use crate::{
     HANDSHAKE,
     catalog::authenticate_if_configured,
-    flavor::{AcpFlavor, build_spawn_command},
+    flavor::{AcpFlavor, build_initialize_request, build_spawn_command},
     sessions::{classify_acp_error, finish_session_op_outcome},
     transport,
 };
@@ -71,7 +67,7 @@ pub(crate) async fn run_fork_native_session(
             .name("Pamu")
             .connect_with(peer, async |cx| {
                 let initialize = timeout(HANDSHAKE, async {
-                    cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    cx.send_request(build_initialize_request())
                         .block_task()
                         .await
                 })

@@ -61,6 +61,8 @@ pub(super) struct CachedInstanceProbe {
     pub available: bool,
     pub unavailable_kind: Option<ProviderUnavailableKind>,
     pub status_message: Option<String>,
+    pub capabilities: Option<ProviderCapabilities>,
+    pub config_fingerprint: Option<String>,
     pub probed_at_ms: i64,
 }
 

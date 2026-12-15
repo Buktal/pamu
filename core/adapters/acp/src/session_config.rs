@@ -1,5 +1,5 @@
-//! ACP v1 session bootstrap, resume/load restoration, and per-turn mode, model, and
-//! reasoning-effort configuration synchronization (including reset-to-default fallback).
+//! ACP v1 session bootstrap, resume/load restoration, unsupported MCP transport notices, and
+//! per-turn mode, model, and reasoning-effort synchronization with explicit error propagation.
 
 use std::{path::Path, time::Duration};
 
@@ -7,16 +7,21 @@ use agent_client_protocol::v1::{
     self,
     schema::{
         AgentCapabilities, EnvVariable, HttpHeader, LoadSessionRequest, McpServer, McpServerHttp,
-        McpServerSse, McpServerStdio, NewSessionRequest, ResumeSessionRequest, SessionConfigOption,
-        SessionConfigOptionValue, SessionModeId, SetSessionConfigOptionRequest,
-        SetSessionModeRequest,
+        McpServerSse, McpServerStdio, NewSessionRequest, ResumeSessionRequest, SessionConfigId,
+        SessionConfigOption, SessionConfigOptionValue, SessionModeId,
+        SetSessionConfigOptionRequest, SetSessionModeRequest,
     },
 };
-use tokio::time::timeout;
+use tokio::{
+    sync::mpsc,
+    time::{Instant, timeout, timeout_at},
+};
+use uuid::Uuid;
 
 use pamu_adapter_support::session;
 use pamu_provider_api::{
-    HydratedExternalMcpTransport, ProviderEvent, TurnInput, WorkspaceSessionTrustPolicy,
+    HydratedExternalMcpTransport, PermissionMode, ProviderCatalog, ProviderEvent, ProviderNotice,
+    TurnInput, TurnStatus, WorkspaceSessionTrustPolicy,
 };
 
 use crate::{
@@ -25,17 +30,35 @@ use crate::{
         AcpConfigCatalog, extract_catalog_from_config_options, merge_generic_acp_custom_models,
     },
     policy::pick_read_only_mode_id,
-    session::{AcpConversation, Active, Peer},
+    session::{AcpConversation, Peer},
 };
+
+/// Bounded wait for live `session/set_mode` and `session/set_config_option` RPC switches.
+const ACP_CONFIG_SWITCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Bounded settle wait for post-open `available_commands_update` before evaluating `/compact`.
+const ACP_COMPACT_CAPABILITY_SETTLE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Opened ACP session paired with advertised modes and session configuration options.
 struct OpenedAcpSession {
-    active: Active,
+    active: crate::session::Active,
     available_modes: Vec<String>,
     default_mode: Option<String>,
     read_only_mode: Option<String>,
     has_mode_switching: bool,
     config_options: Option<Vec<SessionConfigOption>>,
+}
+
+/// Translated native ACP MCP server descriptors paired with any unsupported-transport notices.
+pub(crate) struct BuiltAcpMcpServers {
+    pub(crate) servers: Vec<McpServer>,
+    pub(crate) notices: Vec<ProviderNotice>,
+}
+
+/// Outcome of synchronizing one session config option (`model` or `thought_level`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfigSyncOutcome {
+    Applied,
+    NeedsReopenReset,
 }
 
 impl AcpConversation {
@@ -44,7 +67,7 @@ impl AcpConversation {
         if self.session.is_some() {
             return Ok(());
         }
-        let mcp_servers = build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities);
+        let built = build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities);
         let opened = match self.context.native_session.as_deref() {
             Some(native) => {
                 restore(
@@ -52,13 +75,14 @@ impl AcpConversation {
                     native,
                     &self.context.workspace,
                     &self.capabilities,
-                    mcp_servers,
+                    built.servers,
                 )
                 .await?
             }
-            None => start(&self.cx, &self.context.workspace, mcp_servers).await?,
+            None => start(&self.cx, &self.context.workspace, built.servers).await?,
         };
-        self.apply_opened_session(opened, true).await
+        self.apply_opened_session(opened, true).await?;
+        emit_acp_notices(&self.events, built.notices).await
     }
 
     /// Stores session metadata and initial default model/effort values from an opened or reopened session.
@@ -97,6 +121,7 @@ impl AcpConversation {
         }
         self.model_overridden = false;
         self.effort_overridden = false;
+        self.saw_available_commands = false;
         let mut next_caps = self.negotiated;
         if !parsed.models.is_empty() {
             next_caps.model_catalog = true;
@@ -109,6 +134,13 @@ impl AcpConversation {
         }
         self.update_negotiated_capabilities(next_caps).await?;
         if !parsed.models.is_empty() {
+            self.flavor.on_catalog_observed(
+                &self.context.settings,
+                &ProviderCatalog {
+                    models: parsed.models.clone(),
+                    slash_commands: Vec::new(),
+                },
+            );
             session::emit(
                 &self.events,
                 "ACP",
@@ -124,159 +156,224 @@ impl AcpConversation {
         Ok(())
     }
 
-    /// Synchronizes ACP session mode, model, and reasoning effort for the incoming turn.
-    /// Restores recorded session defaults when `model_id` or `reasoning_effort` returns to `None`.
-    pub(crate) async fn apply_turn_settings(&mut self, turn_input: &TurnInput) {
-        self.active_permission_mode = turn_input.permission_mode;
-        self.sync_acp_session_mode().await;
-
-        let requested_model = trim_non_empty(turn_input.model_id.as_deref());
-        let requested_effort = trim_non_empty(turn_input.reasoning_effort.as_deref());
-
-        let model_reset_failed = !self.sync_model_option(requested_model.as_deref()).await;
-        let effort_reset_failed = !self.sync_effort_option(requested_effort.as_deref()).await;
-
-        // If resetting back to Default (`None`) could not be applied via config option RPC,
-        // reopen the session via resume/load so the agent restores its default session state.
-        if (model_reset_failed || effort_reset_failed)
-            && let Some(native_id) = self.session.as_ref().map(|s| s.session_id().to_string())
-            && let Ok(reopened) = restore(
-                &self.cx,
-                &native_id,
-                &self.context.workspace,
-                &self.capabilities,
-                build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities),
-            )
-            .await
-        {
-            let _ = self.apply_opened_session(reopened, false).await;
-            self.sync_acp_session_mode().await;
-            if requested_model.is_some() {
-                let _ = self.sync_model_option(requested_model.as_deref()).await;
-            }
-            if requested_effort.is_some() {
-                let _ = self.sync_effort_option(requested_effort.as_deref()).await;
+    /// Drains initial post-open session updates within a bounded window until `AvailableCommandsUpdate`
+    /// arrives so compaction on a freshly spawned or resumed connection observes advertised `/compact`.
+    pub(crate) async fn settle_compact_capability_after_open(
+        &mut self,
+    ) -> Result<bool, agent_client_protocol::Error> {
+        let deadline = Instant::now() + ACP_COMPACT_CAPABILITY_SETTLE_TIMEOUT;
+        while !self.saw_available_commands && !self.negotiated.compact {
+            let Some(active) = self.session.as_mut() else {
+                break;
+            };
+            match timeout_at(deadline, active.read_update()).await {
+                Ok(Ok(message)) => {
+                    if !self.handle_session_message(message).await? {
+                        return Ok(false);
+                    }
+                }
+                Ok(Err(error)) => return Err(error),
+                Err(_) => break,
             }
         }
+        Ok(true)
+    }
+
+    /// Synchronizes ACP session mode, model, and reasoning effort for the incoming turn.
+    pub(crate) async fn apply_turn_settings(
+        &mut self,
+        turn_input: &TurnInput,
+    ) -> Result<(), String> {
+        self.apply_session_settings(
+            turn_input.permission_mode,
+            turn_input.model_id.as_deref(),
+            turn_input.reasoning_effort.as_deref(),
+        )
+        .await
+    }
+
+    /// Applies permission mode, model, and reasoning effort onto the active ACP session, returning an
+    /// explicit error if any requested switch times out, is rejected, or cannot reopen to reset defaults.
+    pub(crate) async fn apply_session_settings(
+        &mut self,
+        permission_mode: PermissionMode,
+        model_id: Option<&str>,
+        reasoning_effort: Option<&str>,
+    ) -> Result<(), String> {
+        self.active_permission_mode = permission_mode;
+        let requested_model = trim_non_empty(model_id);
+        let requested_effort = trim_non_empty(reasoning_effort);
+        self.desired_model_id = requested_model.clone();
+        self.desired_effort = requested_effort.clone();
+
+        self.sync_acp_session_mode().await?;
+        let model_outcome = self.sync_model_option(requested_model.as_deref()).await?;
+        let effort_outcome = self.sync_effort_option(requested_effort.as_deref()).await?;
+
+        if model_outcome == ConfigSyncOutcome::NeedsReopenReset
+            || effort_outcome == ConfigSyncOutcome::NeedsReopenReset
+        {
+            self.reopen_to_reset_defaults(requested_model.as_deref(), requested_effort.as_deref())
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Reopens the ACP session via resume/load to restore default config options when RPC reset failed.
+    async fn reopen_to_reset_defaults(
+        &mut self,
+        requested_model: Option<&str>,
+        requested_effort: Option<&str>,
+    ) -> Result<(), String> {
+        let native_id = self
+            .session
+            .as_ref()
+            .map(|s| s.session_id().to_string())
+            .ok_or_else(|| "ACP 会话未打开，无法重置默认配置".to_string())?;
+        let built = build_acp_mcp_servers(&self.context.workspace_trust, &self.capabilities);
+        let reopened = restore(
+            &self.cx,
+            &native_id,
+            &self.context.workspace,
+            &self.capabilities,
+            built.servers,
+        )
+        .await
+        .map_err(|err| format!("ACP 重建会话恢复默认配置失败：{err}"))?;
+        self.apply_opened_session(reopened, false)
+            .await
+            .map_err(|err| format!("ACP 应用重建会话配置失败：{err}"))?;
+        let _ = emit_acp_notices(&self.events, built.notices).await;
+        self.sync_acp_session_mode().await?;
+        if requested_model.is_some() {
+            self.sync_model_option(requested_model).await?;
+        }
+        if requested_effort.is_some() {
+            self.sync_effort_option(requested_effort).await?;
+        }
+        Ok(())
     }
 
     /// Applies `SetSessionModeRequest` according to the active flavor's permission-mode mapping.
-    async fn sync_acp_session_mode(&mut self) {
+    async fn sync_acp_session_mode(&mut self) -> Result<(), String> {
         let desired_acp_mode = self.flavor.preferred_acp_session_mode(
             &self.context.settings,
             self.active_permission_mode,
             self.default_acp_mode.as_deref(),
             self.read_only_acp_mode.as_deref(),
         );
-        if let (Some(open), Some(target_mode)) = (self.session.as_ref(), desired_acp_mode)
-            && self.applied_acp_mode.as_deref() != Some(target_mode.as_str())
+        let (Some(open), Some(target_mode)) = (self.session.as_ref(), desired_acp_mode) else {
+            return Ok(());
+        };
+        if self.applied_acp_mode.as_deref() == Some(target_mode.as_str()) {
+            return Ok(());
+        }
+        let req = SetSessionModeRequest::new(
+            open.session_id().clone(),
+            SessionModeId::from(target_mode.clone()),
+        );
+        match timeout(
+            ACP_CONFIG_SWITCH_TIMEOUT,
+            self.cx.send_request(req).block_task(),
+        )
+        .await
         {
-            let req = SetSessionModeRequest::new(
-                open.session_id().clone(),
-                SessionModeId::from(target_mode.clone()),
-            );
-            if timeout(
-                Duration::from_secs(5),
-                self.cx.send_request(req).block_task(),
-            )
-            .await
-            .is_ok_and(|res| res.is_ok())
-            {
+            Ok(Ok(_)) => {
                 self.applied_acp_mode = Some(target_mode);
+                Ok(())
             }
+            Ok(Err(error)) => Err(format!("ACP 切换权限模式（{target_mode}）被拒绝：{error}")),
+            Err(_) => Err(format!("ACP 切换权限模式（{target_mode}）超时")),
         }
     }
 
     /// Applies a model override or restores the recorded session default when `requested` is `None`.
-    /// Returns `false` only when resetting back to Default (`None`) failed after a previous override.
-    async fn sync_model_option(&mut self, requested: Option<&str>) -> bool {
-        let target = match requested {
-            Some(explicit) => Some(explicit.to_string()),
-            None if self.model_overridden => match self.default_model_id.clone() {
-                Some(default_id) => Some(default_id),
-                None => return false,
-            },
-            None => return true,
-        };
-        let (Some(open), Some(config_id), Some(target_model)) =
-            (self.session.as_ref(), self.model_config_id.clone(), target)
-        else {
-            return requested.is_some() || !self.model_overridden;
-        };
-        if self.applied_model_id.as_deref() == Some(target_model.as_str()) {
-            self.model_overridden = requested.is_some();
-            return true;
-        }
-        let req = SetSessionConfigOptionRequest::new(
-            open.session_id().clone(),
-            config_id,
-            SessionConfigOptionValue::value_id(target_model.clone()),
-        );
-        match timeout(
-            Duration::from_secs(5),
-            self.cx.send_request(req).block_task(),
-        )
-        .await
-        {
-            Ok(Ok(resp)) => {
-                self.applied_model_id = Some(target_model);
-                self.model_overridden = requested.is_some();
-                let parsed = extract_catalog_from_config_options(
-                    Some(&resp.config_options),
-                    self.supports_vision,
-                );
-                self.merge_config_update(parsed).await;
-                true
-            }
-            _ => requested.is_some(),
-        }
+    async fn sync_model_option(
+        &mut self,
+        requested: Option<&str>,
+    ) -> Result<ConfigSyncOutcome, String> {
+        self.sync_config_option(true, "模型", requested).await
     }
 
     /// Applies a reasoning-effort override or restores the recorded session default when `requested` is `None`.
-    /// Returns `false` only when resetting back to Default (`None`) failed after a previous override.
-    async fn sync_effort_option(&mut self, requested: Option<&str>) -> bool {
-        let target = match requested {
-            Some(explicit) => Some(explicit.to_string()),
-            None if self.effort_overridden => match self.default_effort.clone() {
-                Some(default_effort) => Some(default_effort),
-                None => return false,
+    async fn sync_effort_option(
+        &mut self,
+        requested: Option<&str>,
+    ) -> Result<ConfigSyncOutcome, String> {
+        self.sync_config_option(false, "思考等级", requested).await
+    }
+
+    /// Applies one ACP select config option (`model` or `thought_level`) or restores its default.
+    async fn sync_config_option(
+        &mut self,
+        is_model: bool,
+        label: &str,
+        requested: Option<&str>,
+    ) -> Result<ConfigSyncOutcome, String> {
+        let (config_id, applied, default_val, overridden) = if is_model {
+            (
+                self.model_config_id.clone(),
+                self.applied_model_id.clone(),
+                self.default_model_id.clone(),
+                self.model_overridden,
+            )
+        } else {
+            (
+                self.thought_config_id.clone(),
+                self.applied_effort.clone(),
+                self.default_effort.clone(),
+                self.effort_overridden,
+            )
+        };
+        let target_val = match requested {
+            Some(explicit) => explicit.to_string(),
+            None if overridden => match default_val {
+                Some(default_item) => default_item,
+                None => return Ok(ConfigSyncOutcome::NeedsReopenReset),
             },
-            None => return true,
+            None => return Ok(ConfigSyncOutcome::Applied),
         };
-        let (Some(open), Some(config_id), Some(target_effort)) = (
-            self.session.as_ref(),
-            self.thought_config_id.clone(),
-            target,
-        ) else {
-            return requested.is_some() || !self.effort_overridden;
-        };
-        if self.applied_effort.as_deref() == Some(target_effort.as_str()) {
-            self.effort_overridden = requested.is_some();
-            return true;
-        }
-        let req = SetSessionConfigOptionRequest::new(
-            open.session_id().clone(),
-            config_id,
-            SessionConfigOptionValue::value_id(target_effort.clone()),
-        );
-        match timeout(
-            Duration::from_secs(5),
-            self.cx.send_request(req).block_task(),
-        )
-        .await
-        {
-            Ok(Ok(resp)) => {
-                self.applied_effort = Some(target_effort);
+        if applied.as_deref() == Some(target_val.as_str()) {
+            if is_model {
+                self.model_overridden = requested.is_some();
+            } else {
                 self.effort_overridden = requested.is_some();
-                let parsed = extract_catalog_from_config_options(
-                    Some(&resp.config_options),
-                    self.supports_vision,
-                );
-                self.merge_config_update(parsed).await;
-                true
             }
-            _ => requested.is_some(),
+            return Ok(ConfigSyncOutcome::Applied);
         }
+        let Some(config_id) = config_id else {
+            if requested.is_some() {
+                return Err(format!("当前 ACP 会话不支持将{label}切换为 {target_val}"));
+            }
+            return Ok(if overridden {
+                ConfigSyncOutcome::NeedsReopenReset
+            } else {
+                ConfigSyncOutcome::Applied
+            });
+        };
+        let Some(config_options) = send_config_option_switch(
+            &self.cx,
+            self.session.as_ref().map(|s| s.session_id().clone()),
+            label,
+            config_id,
+            &target_val,
+            requested.is_none() && overridden,
+        )
+        .await?
+        else {
+            return Ok(ConfigSyncOutcome::NeedsReopenReset);
+        };
+        if is_model {
+            self.applied_model_id = Some(target_val);
+            self.model_overridden = requested.is_some();
+        } else {
+            self.applied_effort = Some(target_val);
+            self.effort_overridden = requested.is_some();
+        }
+        let parsed =
+            extract_catalog_from_config_options(Some(&config_options), self.supports_vision);
+        self.merge_config_update(parsed).await;
+        Ok(ConfigSyncOutcome::Applied)
     }
 
     /// Merges updated config option identifiers, current values, and catalog models from an ACP response.
@@ -300,6 +397,13 @@ impl AcpConversation {
             self.applied_effort = Some(current_effort);
         }
         if !parsed.models.is_empty() {
+            self.flavor.on_catalog_observed(
+                &self.context.settings,
+                &ProviderCatalog {
+                    models: parsed.models.clone(),
+                    slash_commands: Vec::new(),
+                },
+            );
             let _ = session::emit(
                 &self.events,
                 "ACP",
@@ -313,13 +417,14 @@ impl AcpConversation {
     }
 }
 
-/// Translates Pamu's authorized external MCP servers into native ACP `McpServer` entries,
-/// preserving original server names and passing HTTP/SSE servers only when advertised by capabilities.
+/// Translates Pamu's authorized external MCP servers into native ACP `McpServer` entries and records
+/// visible `ExternalMcpTransportUnsupported` notices when HTTP/SSE capabilities are absent on the peer.
 pub(crate) fn build_acp_mcp_servers(
     policy: &WorkspaceSessionTrustPolicy,
     capabilities: &AgentCapabilities,
-) -> Vec<McpServer> {
-    let mut out = Vec::new();
+) -> BuiltAcpMcpServers {
+    let mut servers = Vec::new();
+    let mut notices = Vec::new();
     for server in &policy.external_mcp_servers {
         match &server.transport {
             HydratedExternalMcpTransport::Stdio {
@@ -332,7 +437,7 @@ pub(crate) fn build_acp_mcp_servers(
                 let stdio = McpServerStdio::new(server.name.clone(), command.clone())
                     .args(args.clone())
                     .env(env_vars);
-                out.push(McpServer::Stdio(stdio));
+                servers.push(McpServer::Stdio(stdio));
             }
             HydratedExternalMcpTransport::StreamableHttp {
                 url,
@@ -342,7 +447,7 @@ pub(crate) fn build_acp_mcp_servers(
                 let http_headers = build_acp_http_headers(headers, bearer_token.as_deref());
                 let http =
                     McpServerHttp::new(server.name.clone(), url.clone()).headers(http_headers);
-                out.push(McpServer::Http(http));
+                servers.push(McpServer::Http(http));
             }
             HydratedExternalMcpTransport::Sse {
                 url,
@@ -351,13 +456,101 @@ pub(crate) fn build_acp_mcp_servers(
             } if capabilities.mcp_capabilities.sse => {
                 let http_headers = build_acp_http_headers(headers, bearer_token.as_deref());
                 let sse = McpServerSse::new(server.name.clone(), url.clone()).headers(http_headers);
-                out.push(McpServer::Sse(sse));
+                servers.push(McpServer::Sse(sse));
             }
-            HydratedExternalMcpTransport::StreamableHttp { .. }
-            | HydratedExternalMcpTransport::Sse { .. } => {}
+            HydratedExternalMcpTransport::StreamableHttp { .. } => {
+                notices.push(ProviderNotice::ExternalMcpTransportUnsupported {
+                    server_name: server.name.clone(),
+                    transport: "http".into(),
+                });
+            }
+            HydratedExternalMcpTransport::Sse { .. } => {
+                notices.push(ProviderNotice::ExternalMcpTransportUnsupported {
+                    server_name: server.name.clone(),
+                    transport: "sse".into(),
+                });
+            }
         }
     }
-    out
+    BuiltAcpMcpServers { servers, notices }
+}
+
+/// Emits `CompactionFailed` + `TurnFinished(Failed)` cleanly when pre-compaction checks fail.
+pub(crate) async fn reject_compact_turn(
+    events: &mpsc::Sender<ProviderEvent>,
+    turn_id: Uuid,
+    message: String,
+) -> Result<bool, agent_client_protocol::Error> {
+    session::emit(
+        events,
+        "ACP",
+        ProviderEvent::CompactionFailed {
+            turn_id,
+            message: message.clone(),
+        },
+    )
+    .await
+    .map_err(|_| agent_client_protocol::Error::internal_error())?;
+    session::emit(
+        events,
+        "ACP",
+        ProviderEvent::TurnFinished {
+            turn_id,
+            status: TurnStatus::Failed,
+            error: Some(message),
+            failure: None,
+        },
+    )
+    .await
+    .map_err(|_| agent_client_protocol::Error::internal_error())?;
+    Ok(true)
+}
+
+/// Emits connection-scoped `ProviderNotice` events to the runtime event stream without borrowing `AcpConversation`.
+async fn emit_acp_notices(
+    events: &mpsc::Sender<ProviderEvent>,
+    notices: Vec<ProviderNotice>,
+) -> Result<(), agent_client_protocol::Error> {
+    for notice in notices {
+        session::emit(
+            events,
+            "ACP",
+            ProviderEvent::Notice {
+                turn_id: None,
+                notice,
+            },
+        )
+        .await
+        .map_err(|_| agent_client_protocol::Error::internal_error())?;
+    }
+    Ok(())
+}
+
+/// Executes `session/set_config_option` with bounded timeout without borrowing `AcpConversation` across `.await`.
+async fn send_config_option_switch(
+    cx: &v1::ConnectionTo<Peer>,
+    session_id: Option<v1::schema::SessionId>,
+    label: &str,
+    config_id: SessionConfigId,
+    value: &str,
+    allow_reopen_fallback: bool,
+) -> Result<Option<Vec<SessionConfigOption>>, String> {
+    let Some(session_id) = session_id else {
+        return Err(format!("ACP 会话未打开，无法切换{label}"));
+    };
+    let req = SetSessionConfigOptionRequest::new(
+        session_id,
+        config_id,
+        SessionConfigOptionValue::value_id(value.to_string()),
+    );
+    match timeout(ACP_CONFIG_SWITCH_TIMEOUT, cx.send_request(req).block_task()).await {
+        Ok(Ok(resp)) => Ok(Some(resp.config_options)),
+        Ok(Err(error)) if !allow_reopen_fallback => {
+            Err(format!("ACP 切换{label}（{value}）被拒绝：{error}"))
+        }
+        Err(_) if !allow_reopen_fallback => Err(format!("ACP 切换{label}（{value}）超时")),
+        _ => Ok(None),
+    }
 }
 
 /// Builds ACP `HttpHeader` entries combining custom headers with an optional Bearer token.

@@ -334,6 +334,15 @@ fn create_main_window(
     app.manage(secrets);
     app.manage(resolver);
     super::keep_awake::spawn_keep_awake_monitor(app, services.runtime.clone());
+    {
+        let coordinator = app.state::<ExitCoordinator>();
+        let runtime_for_hydration = services.runtime.clone();
+        coordinator.track_background_task(async move {
+            runtime_for_hydration
+                .hydrate_cached_provider_catalogs()
+                .await;
+        });
+    }
     app.manage(services.runtime);
     app.manage(services.terminals);
     app.manage(services.git);

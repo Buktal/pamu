@@ -550,6 +550,8 @@ export function providerNoticeKey(notice: ProviderNotice): string {
       return `model_catalog_refresh_failed:${notice.detail}`;
     case "external_mcp_registration_failed":
       return `external_mcp_registration_failed:${notice.serverName}:${notice.detail}`;
+    case "external_mcp_transport_unsupported":
+      return `external_mcp_transport_unsupported:${notice.serverName}:${notice.transport}`;
     case "remote_mcp_isolation_notice":
       return `remote_mcp_isolation_notice:${notice.serverUrl}:${notice.unsyncedServers.join(",")}`;
   }

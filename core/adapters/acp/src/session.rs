@@ -10,16 +10,12 @@ use std::{
     },
 };
 
-use agent_client_protocol::{
-    schema::ProtocolVersion,
-    v1::{
-        self,
-        schema::{
-            AgentCapabilities, CancelNotification, ContentBlock, ImageContent, InitializeRequest,
-            RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-            SelectedPermissionOutcome, SessionConfigId, SessionNotification, SessionUpdate,
-            StopReason,
-        },
+use agent_client_protocol::v1::{
+    self,
+    schema::{
+        AgentCapabilities, CancelNotification, ContentBlock, CreateElicitationRequest,
+        CreateElicitationResponse, ElicitationAction, ImageContent, RequestPermissionRequest,
+        RequestPermissionResponse, SessionConfigId, SessionNotification, SessionUpdate, StopReason,
     },
 };
 use tokio::{sync::mpsc, time::timeout};
@@ -27,9 +23,8 @@ use uuid::Uuid;
 
 use pamu_adapter_support::{attachments::prepare_prompt_attachments, session, turn::NativeOutcome};
 use pamu_provider_api::{
-    CompactionTrigger, Interaction, InteractionOption, InteractionReply, InteractionRequest,
-    PermissionMode, ProviderCapabilities, ProviderCommand, ProviderEvent, Question, QuestionAnswer,
-    SessionContext, TurnInput, TurnStatus,
+    CompactionTrigger, InteractionReply, InteractionRequest, PermissionMode, ProviderCapabilities,
+    ProviderCatalog, ProviderCommand, ProviderEvent, SessionContext, TurnInput, TurnStatus,
 };
 
 use crate::{
@@ -37,18 +32,48 @@ use crate::{
     catalog::{
         authenticate_if_configured, extract_catalog_from_config_options, extract_slash_commands,
     },
+    elicitation::{
+        ElicitationFormSpec, build_elicitation_response, cancelled_elicitation_response,
+        parse_elicitation_form,
+    },
     events::{self, Turn},
     flavor::{
         ACP_MAX_INLINE_IMAGE_BYTES, ACP_MAX_INLINE_TOTAL_BYTES, AcpFlavor,
-        negotiate_initialize_capabilities, refine_capabilities_with_slash_commands,
+        build_initialize_request, negotiate_initialize_capabilities,
+        refine_capabilities_with_slash_commands,
     },
-    policy::{GateDecision, evaluate_permission_request, is_user_choice_prompt},
+    policy::{
+        GateDecision, build_acp_interaction, build_permission_response,
+        cancelled_permission_response, evaluate_permission_request,
+    },
+    session_config::reject_compact_turn,
 };
 
 pub(crate) type Peer = agent_client_protocol::Agent;
 pub(crate) type Active = v1::ActiveSession<'static, Peer>;
 
-/// Live state for one ACP connection driving sequential turns and permission responders.
+/// Open interactive responder awaiting user approval, single-select choice, or structured form input.
+enum PendingInteraction {
+    Permission(agent_client_protocol::Responder<RequestPermissionResponse>),
+    Elicitation {
+        spec: ElicitationFormSpec,
+        responder: agent_client_protocol::Responder<CreateElicitationResponse>,
+    },
+}
+
+impl PendingInteraction {
+    /// Delivers a cancellation response matching the underlying ACP request channel.
+    fn cancel(self) -> Result<(), agent_client_protocol::Error> {
+        match self {
+            Self::Permission(responder) => responder.respond(cancelled_permission_response()),
+            Self::Elicitation { responder, .. } => {
+                responder.respond(cancelled_elicitation_response())
+            }
+        }
+    }
+}
+
+/// Live state for one ACP connection driving sequential turns and permission/elicitation responders.
 pub(crate) struct AcpConversation {
     pub(crate) cx: v1::ConnectionTo<Peer>,
     pub(crate) flavor: Arc<dyn AcpFlavor>,
@@ -68,12 +93,15 @@ pub(crate) struct AcpConversation {
     pub(crate) default_effort: Option<String>,
     pub(crate) applied_model_id: Option<String>,
     pub(crate) applied_effort: Option<String>,
+    pub(crate) desired_model_id: Option<String>,
+    pub(crate) desired_effort: Option<String>,
     pub(crate) model_overridden: bool,
     pub(crate) effort_overridden: bool,
     pub(crate) active_permission_mode: PermissionMode,
+    pub(crate) saw_available_commands: bool,
     pub(crate) last_cumulative_cost_usd: f64,
     turn: Option<Turn>,
-    pending: HashMap<Uuid, agent_client_protocol::Responder<RequestPermissionResponse>>,
+    pending: HashMap<Uuid, PendingInteraction>,
 }
 
 /// Runs the single-connection ACP v1 conversation loop: opens or resumes on the first `Start`,
@@ -86,58 +114,7 @@ pub(crate) async fn conversation(
     events: mpsc::Sender<ProviderEvent>,
     dead: Arc<AtomicBool>,
 ) -> Result<(), agent_client_protocol::Error> {
-    let initialize = timeout(HANDSHAKE, async {
-        cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
-            .block_task()
-            .await
-    })
-    .await
-    .map_err(|_| agent_client_protocol::Error::internal_error())??;
-    let capabilities = initialize.agent_capabilities;
-    authenticate_if_configured(&cx, &context.settings).await?;
-    let negotiated = flavor.refine_capabilities(
-        negotiate_initialize_capabilities(flavor.baseline_capabilities(), &capabilities),
-        &capabilities,
-    );
-    let supports_vision = negotiated.image_inline;
-    let active_permission_mode = context.permission_mode;
-
-    session::emit(
-        &events,
-        "ACP",
-        ProviderEvent::CapabilitiesUpdated {
-            capabilities: negotiated,
-        },
-    )
-    .await
-    .map_err(|_| agent_client_protocol::Error::internal_error())?;
-
-    let mut state = AcpConversation {
-        cx,
-        flavor,
-        context,
-        events,
-        dead,
-        capabilities,
-        negotiated,
-        supports_vision,
-        session: None,
-        default_acp_mode: None,
-        read_only_acp_mode: None,
-        applied_acp_mode: None,
-        model_config_id: None,
-        thought_config_id: None,
-        default_model_id: None,
-        default_effort: None,
-        applied_model_id: None,
-        applied_effort: None,
-        model_overridden: false,
-        effort_overridden: false,
-        active_permission_mode,
-        last_cumulative_cost_usd: 0.0,
-        turn: None,
-        pending: HashMap::new(),
-    };
+    let mut state = initialize_conversation(cx, flavor, context, events, dead).await?;
 
     loop {
         let next = async {
@@ -179,6 +156,73 @@ pub(crate) async fn conversation(
     }
 }
 
+/// Runs the ACP v1 `initialize` handshake + optional `authenticate` and constructs `AcpConversation`.
+async fn initialize_conversation(
+    cx: v1::ConnectionTo<Peer>,
+    flavor: Arc<dyn AcpFlavor>,
+    context: SessionContext,
+    events: mpsc::Sender<ProviderEvent>,
+    dead: Arc<AtomicBool>,
+) -> Result<AcpConversation, agent_client_protocol::Error> {
+    let initialize = timeout(HANDSHAKE, async {
+        cx.send_request(build_initialize_request())
+            .block_task()
+            .await
+    })
+    .await
+    .map_err(|_| agent_client_protocol::Error::internal_error())??;
+    let capabilities = initialize.agent_capabilities;
+    authenticate_if_configured(&cx, &context.settings).await?;
+    let negotiated = flavor.refine_capabilities(
+        negotiate_initialize_capabilities(flavor.baseline_capabilities(), &capabilities),
+        &capabilities,
+    );
+    let supports_vision = negotiated.image_inline;
+    let active_permission_mode = context.permission_mode;
+    let desired_model_id = context.model_id.clone();
+    let desired_effort = context.reasoning_effort.clone();
+
+    session::emit(
+        &events,
+        "ACP",
+        ProviderEvent::CapabilitiesUpdated {
+            capabilities: negotiated,
+        },
+    )
+    .await
+    .map_err(|_| agent_client_protocol::Error::internal_error())?;
+
+    Ok(AcpConversation {
+        cx,
+        flavor,
+        context,
+        events,
+        dead,
+        capabilities,
+        negotiated,
+        supports_vision,
+        session: None,
+        default_acp_mode: None,
+        read_only_acp_mode: None,
+        applied_acp_mode: None,
+        model_config_id: None,
+        thought_config_id: None,
+        default_model_id: None,
+        default_effort: None,
+        applied_model_id: None,
+        applied_effort: None,
+        desired_model_id,
+        desired_effort,
+        model_overridden: false,
+        effort_overridden: false,
+        active_permission_mode,
+        saw_available_commands: false,
+        last_cumulative_cost_usd: 0.0,
+        turn: None,
+        pending: HashMap::new(),
+    })
+}
+
 impl AcpConversation {
     /// Emits `ProviderEvent::CapabilitiesUpdated` whenever newly negotiated capabilities differ from `self.negotiated`.
     pub(crate) async fn update_negotiated_capabilities(
@@ -212,7 +256,21 @@ impl AcpConversation {
             return Ok(false);
         }
         self.ensure_session_open().await?;
-        self.apply_turn_settings(&turn_input).await;
+        if let Err(error) = self.apply_turn_settings(&turn_input).await {
+            session::emit(
+                &self.events,
+                "ACP",
+                ProviderEvent::TurnFinished {
+                    turn_id,
+                    status: TurnStatus::Failed,
+                    error: Some(error),
+                    failure: None,
+                },
+            )
+            .await
+            .map_err(|_| agent_client_protocol::Error::internal_error())?;
+            return Ok(true);
+        }
 
         let native_session = self
             .session
@@ -253,32 +311,34 @@ impl AcpConversation {
         if self.dead.load(Ordering::Acquire) {
             return Ok(false);
         }
+        let was_open = self.session.is_some();
         self.ensure_session_open().await?;
+        if !was_open
+            && !self.negotiated.compact
+            && !self.saw_available_commands
+            && !self.settle_compact_capability_after_open().await?
+        {
+            return Ok(false);
+        }
         if !self.negotiated.compact {
-            let message = "当前 ACP Agent 未宣告支持上下文压缩".to_string();
-            session::emit(
+            return reject_compact_turn(
                 &self.events,
-                "ACP",
-                ProviderEvent::CompactionFailed {
-                    turn_id,
-                    message: message.clone(),
-                },
+                turn_id,
+                "当前 ACP Agent 未宣告支持上下文压缩".to_string(),
+            )
+            .await;
+        }
+        let desired_model = self.desired_model_id.clone();
+        let desired_effort = self.desired_effort.clone();
+        if let Err(error) = self
+            .apply_session_settings(
+                self.active_permission_mode,
+                desired_model.as_deref(),
+                desired_effort.as_deref(),
             )
             .await
-            .map_err(|_| agent_client_protocol::Error::internal_error())?;
-            session::emit(
-                &self.events,
-                "ACP",
-                ProviderEvent::TurnFinished {
-                    turn_id,
-                    status: TurnStatus::Failed,
-                    error: Some(message),
-                    failure: None,
-                },
-            )
-            .await
-            .map_err(|_| agent_client_protocol::Error::internal_error())?;
-            return Ok(true);
+        {
+            return reject_compact_turn(&self.events, turn_id, error).await;
         }
 
         let native_session = self
@@ -329,31 +389,19 @@ impl AcpConversation {
         request_id: Uuid,
         reply: InteractionReply,
     ) -> Result<(), agent_client_protocol::Error> {
-        if let Some(responder) = self.pending.remove(&request_id) {
-            let outcome = match reply {
-                InteractionReply::Choose { option_id } => {
-                    RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option_id))
-                }
-                InteractionReply::Answer { answers } => answers
-                    .into_values()
-                    .find_map(|answer| match answer {
-                        QuestionAnswer::Choices { option_ids } => option_ids.into_iter().next(),
-                        QuestionAnswer::Text { .. } => None,
-                    })
-                    .map(|option_id| {
-                        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
-                            option_id,
-                        ))
-                    })
-                    .unwrap_or(RequestPermissionOutcome::Cancelled),
-                InteractionReply::Dismiss => RequestPermissionOutcome::Cancelled,
-            };
-            responder.respond(RequestPermissionResponse::new(outcome))?;
+        match self.pending.remove(&request_id) {
+            Some(PendingInteraction::Permission(responder)) => {
+                responder.respond(build_permission_response(reply))?;
+            }
+            Some(PendingInteraction::Elicitation { spec, responder }) => {
+                responder.respond(build_elicitation_response(&spec, reply))?;
+            }
+            None => {}
         }
         Ok(())
     }
 
-    /// Cancels an active turn by emitting `session/cancel` and resolving all pending permission prompts.
+    /// Cancels an active turn by emitting `session/cancel` and resolving all pending interactions.
     fn handle_interrupt(&mut self, turn_id: Uuid) -> Result<(), agent_client_protocol::Error> {
         if let Some(active) = self
             .turn
@@ -365,15 +413,15 @@ impl AcpConversation {
                 open.connection()
                     .send_notification(CancelNotification::new(open.session_id().clone()))?;
             }
-            for (_, responder) in self.pending.drain() {
-                responder.respond(cancelled_response())?;
+            for (_, interaction) in self.pending.drain() {
+                interaction.cancel()?;
             }
         }
         Ok(())
     }
 
     /// Processes one incoming ACP session message; returns `Ok(false)` to wind down on process death.
-    async fn handle_session_message(
+    pub(crate) async fn handle_session_message(
         &mut self,
         message: v1::SessionMessage,
     ) -> Result<bool, agent_client_protocol::Error> {
@@ -384,6 +432,10 @@ impl AcpConversation {
                 let mut perm_opt: Option<(
                     RequestPermissionRequest,
                     agent_client_protocol::Responder<RequestPermissionResponse>,
+                )> = None;
+                let mut elicit_opt: Option<(
+                    CreateElicitationRequest,
+                    agent_client_protocol::Responder<CreateElicitationResponse>,
                 )> = None;
                 agent_client_protocol::util::MatchDispatch::new(dispatch.into_raw())
                     .if_notification(async |notification: SessionNotification| {
@@ -401,6 +453,16 @@ impl AcpConversation {
                         },
                     )
                     .await
+                    .if_request(
+                        async |request: CreateElicitationRequest,
+                               responder: agent_client_protocol::Responder<
+                            CreateElicitationResponse,
+                        >| {
+                            elicit_opt = Some((request, responder));
+                            Ok(())
+                        },
+                    )
+                    .await
                     .otherwise_ignore()?;
 
                 if let Some(update) = update_opt {
@@ -408,6 +470,9 @@ impl AcpConversation {
                 }
                 if let Some((request, responder)) = perm_opt {
                     self.handle_permission_request(request, responder).await?;
+                }
+                if let Some((request, responder)) = elicit_opt {
+                    self.handle_elicitation_request(request, responder).await?;
                 }
                 Ok(true)
             }
@@ -423,6 +488,9 @@ impl AcpConversation {
         let Some(mut current) = self.turn.take() else {
             return Ok(true);
         };
+        for (_, interaction) in self.pending.drain() {
+            let _ = interaction.cancel();
+        }
         let mut closing_events = Vec::new();
         current.close_active_reasoning(&mut closing_events);
         for closing_event in closing_events {
@@ -514,9 +582,19 @@ impl AcpConversation {
     ) -> Result<(), agent_client_protocol::Error> {
         match update {
             SessionUpdate::AvailableCommandsUpdate(upd) => {
+                self.saw_available_commands = true;
                 let commands = extract_slash_commands(&upd);
                 let next_caps = refine_capabilities_with_slash_commands(self.negotiated, &commands);
                 self.update_negotiated_capabilities(next_caps).await?;
+                if !commands.is_empty() {
+                    self.flavor.on_catalog_observed(
+                        &self.context.settings,
+                        &ProviderCatalog {
+                            models: Vec::new(),
+                            slash_commands: commands.clone(),
+                        },
+                    );
+                }
                 session::emit(
                     &self.events,
                     "ACP",
@@ -574,9 +652,10 @@ impl AcpConversation {
         responder: agent_client_protocol::Responder<RequestPermissionResponse>,
     ) -> Result<(), agent_client_protocol::Error> {
         let Some(current) = self.turn.as_mut().filter(|turn| !turn.driver.is_stopping()) else {
-            responder.respond(cancelled_response())?;
+            responder.respond(cancelled_permission_response())?;
             return Ok(());
         };
+        let turn_id = current.driver.id();
         match evaluate_permission_request(
             self.active_permission_mode,
             &self.context.workspace,
@@ -588,14 +667,51 @@ impl AcpConversation {
             }
             GateDecision::PromptUser => {}
         }
-        let interaction_payload = build_acp_interaction(&request);
+        self.open_pending_interaction(
+            turn_id,
+            build_acp_interaction(&request),
+            PendingInteraction::Permission(responder),
+        )
+        .await
+    }
+
+    /// Handles an incoming standard ACP `elicitation/create` form request, declining unsupported modes/schemas.
+    async fn handle_elicitation_request(
+        &mut self,
+        request: CreateElicitationRequest,
+        responder: agent_client_protocol::Responder<CreateElicitationResponse>,
+    ) -> Result<(), agent_client_protocol::Error> {
+        let Some(current) = self.turn.as_mut().filter(|turn| !turn.driver.is_stopping()) else {
+            responder.respond(cancelled_elicitation_response())?;
+            return Ok(());
+        };
+        let turn_id = current.driver.id();
+        let Some((interaction_payload, spec)) = parse_elicitation_form(&request) else {
+            responder.respond(CreateElicitationResponse::new(ElicitationAction::Decline))?;
+            return Ok(());
+        };
+        self.open_pending_interaction(
+            turn_id,
+            interaction_payload,
+            PendingInteraction::Elicitation { spec, responder },
+        )
+        .await
+    }
+
+    /// Registers an interactive responder and emits `ProviderEvent::InteractionOpened`.
+    async fn open_pending_interaction(
+        &mut self,
+        turn_id: Uuid,
+        payload: pamu_provider_api::Interaction,
+        pending: PendingInteraction,
+    ) -> Result<(), agent_client_protocol::Error> {
         let interaction = InteractionRequest {
             id: Uuid::new_v4(),
-            turn_id: current.driver.id(),
-            interaction: interaction_payload,
+            turn_id,
+            interaction: payload,
             subagent_origin: None,
         };
-        self.pending.insert(interaction.id, responder);
+        self.pending.insert(interaction.id, pending);
         session::emit(
             &self.events,
             "ACP",
@@ -606,79 +722,6 @@ impl AcpConversation {
         .await
         .map_err(|_| agent_client_protocol::Error::internal_error())
     }
-}
-
-/// Converts an ACP `RequestPermissionRequest` into either a structured `Interaction::Question`
-/// (for Antigravity / ACP user-choice forms) or a standard `Interaction::Approval`.
-pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Interaction {
-    let fields = &request.tool_call.fields;
-    let options: Vec<InteractionOption> = request
-        .options
-        .iter()
-        .map(|option| InteractionOption {
-            id: option.option_id.to_string(),
-            label: option.name.clone(),
-            description: None,
-        })
-        .collect();
-
-    if !options.is_empty()
-        && is_user_choice_prompt(fields.kind, &request.options, fields.raw_input.as_ref())
-    {
-        let prompt = extract_question_prompt(fields.raw_input.as_ref())
-            .or_else(|| fields.title.clone())
-            .or_else(|| fields.name.clone())
-            .unwrap_or_else(|| "请选择".into());
-        return Interaction::Question {
-            questions: vec![Question {
-                id: "choice".into(),
-                prompt,
-                options,
-                multiple: false,
-                allows_text: false,
-                sensitive: false,
-            }],
-        };
-    }
-
-    let title = fields
-        .title
-        .clone()
-        .or_else(|| fields.name.clone())
-        .unwrap_or_else(|| "ACP 工具调用".into());
-    let detail = fields
-        .raw_input
-        .as_ref()
-        .map(|input| serde_json::to_string_pretty(input).unwrap_or_default())
-        .unwrap_or_default();
-    Interaction::Approval {
-        title,
-        detail,
-        options,
-    }
-}
-
-/// Extracts a human-readable question prompt from an ACP user-choice `raw_input` JSON payload.
-fn extract_question_prompt(raw_input: Option<&serde_json::Value>) -> Option<String> {
-    let value = raw_input?;
-    if let Some(direct) = value["question"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return Some(direct.to_string());
-    }
-    value["questions"]
-        .as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|item| {
-            item["question"]
-                .as_str()
-                .or_else(|| item["prompt"].as_str())
-        })
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
 }
 
 /// Formats the ACP `/compact` slash prompt, appending trimmed instructions only when advertised.
@@ -714,9 +757,4 @@ fn build_acp_prompt_blocks(input: &TurnInput, supports_image: bool) -> Vec<Conte
         )));
     }
     blocks
-}
-
-/// Constructs a cancelled ACP permission response.
-fn cancelled_response() -> RequestPermissionResponse {
-    RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
 }

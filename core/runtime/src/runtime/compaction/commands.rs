@@ -241,11 +241,8 @@ impl AgentRuntime {
 
         let mut state = self.inner.state.lock().await;
         let record = validate_compact_preconditions(&mut state, thread_id)?;
-        let effective_caps = state
-            .connections
-            .get(&thread_id)
-            .and_then(|conn| conn.negotiated_capabilities)
-            .unwrap_or_else(|| provider.description().capabilities);
+        let effective_caps =
+            self.effective_thread_capabilities(&state, thread_id, &runtime_settings, &*provider);
         if !effective_caps.compact {
             return Err(RuntimeError::SessionOps(
                 SessionOpsError::CompactionUnsupported,

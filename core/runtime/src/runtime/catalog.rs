@@ -5,7 +5,7 @@
 //! whenever refresh fails or returns an empty catalog.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     num::NonZeroUsize,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -14,8 +14,8 @@ use std::{
 use lru::LruCache;
 
 use pamu_provider_api::{
-    ModelInfo, ProviderCatalog, ProviderCatalogSnapshot, ProviderSettings, SlashCommandInfo,
-    WorkspaceBinding, compute_config_fingerprint,
+    MAX_PROVIDER_INSTANCES, ModelInfo, ProviderAdapter, ProviderCatalog, ProviderCatalogSnapshot,
+    ProviderSettings, SlashCommandInfo, WorkspaceBinding, compute_config_fingerprint,
 };
 
 use crate::{
@@ -57,7 +57,7 @@ pub(super) struct CatalogCacheKey {
 }
 
 /// Single cached catalog record storing models, native slash commands, freshness timestamps, and last error.
-struct CachedCatalogEntry {
+pub(super) struct CachedCatalogEntry {
     models: Vec<ModelInfo>,
     slash_commands: Vec<SlashCommandInfo>,
     fetched_at_epoch_ms: Option<i64>,
@@ -111,10 +111,12 @@ impl ProviderCatalogBucket {
     }
 }
 
-/// Bounded in-memory catalog cache owned by runtime `State`.
+/// Bounded in-memory catalog cache owned by runtime `State`, with disk-seed hydration per instance.
 pub(super) struct ProviderCatalogCache {
     policy: CatalogCachePolicy,
     buckets: HashMap<String, ProviderCatalogBucket>,
+    pub(super) hydrated_by_instance: HashMap<String, CachedCatalogEntry>,
+    pub(super) disk_seeded_instances: HashSet<String>,
 }
 
 impl ProviderCatalogCache {
@@ -123,25 +125,103 @@ impl ProviderCatalogCache {
         Self {
             policy,
             buckets: HashMap::new(),
+            hydrated_by_instance: HashMap::new(),
+            disk_seeded_instances: HashSet::new(),
         }
     }
 
-    /// Returns a fresh cached snapshot if present and unexpired, updating LRU recency.
+    /// Marks `provider_instance_key` as having checked its persisted disk cache at least once.
+    pub(super) fn mark_disk_seeded(&mut self, provider_instance_key: &str) -> bool {
+        if !self.disk_seeded_instances.contains(provider_instance_key)
+            && self.disk_seeded_instances.len() >= MAX_PROVIDER_INSTANCES
+        {
+            self.disk_seeded_instances.clear();
+        }
+        self.disk_seeded_instances
+            .insert(provider_instance_key.to_string())
+    }
+
+    /// Returns whether `provider_instance_key` has already attempted its disk seed since last invalidation.
+    pub(super) fn has_disk_seed(&self, provider_instance_key: &str) -> bool {
+        self.disk_seeded_instances.contains(provider_instance_key)
+    }
+
+    /// Seeds instance-level models/commands from a lightweight adapter disk cache without spawning CLIs.
+    pub(super) fn hydrate_instance_catalog(
+        &mut self,
+        provider_instance_key: String,
+        catalog: ProviderCatalog,
+    ) -> Option<ProviderCatalogSnapshot> {
+        self.mark_disk_seeded(&provider_instance_key);
+        let models = normalize_models(catalog.models);
+        let slash_commands = normalize_slash_commands(catalog.slash_commands);
+        if models.is_empty() && slash_commands.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        let now_ms = now_epoch_millis();
+        if !self
+            .hydrated_by_instance
+            .contains_key(&provider_instance_key)
+            && self.hydrated_by_instance.len() >= MAX_PROVIDER_INSTANCES
+            && let Some(oldest_key) = self
+                .hydrated_by_instance
+                .iter()
+                .min_by_key(|(_, entry)| entry.updated_at)
+                .map(|(k, _)| k.clone())
+        {
+            self.hydrated_by_instance.remove(&oldest_key);
+        }
+        let entry = self
+            .hydrated_by_instance
+            .entry(provider_instance_key)
+            .or_insert_with(|| CachedCatalogEntry {
+                models: Vec::new(),
+                slash_commands: Vec::new(),
+                fetched_at_epoch_ms: None,
+                updated_at: None,
+                stale: false,
+                error: None,
+            });
+        if !models.is_empty() {
+            entry.models = models;
+        }
+        if !slash_commands.is_empty() {
+            entry.slash_commands = slash_commands;
+        }
+        entry.fetched_at_epoch_ms = Some(now_ms);
+        entry.updated_at = Some(now);
+        entry.stale = false;
+        entry.error = None;
+        Some(entry.to_snapshot(now, self.policy.ttl))
+    }
+
+    /// Returns a fresh cached snapshot if present and unexpired (or disk-hydrated), updating LRU recency.
     pub(super) fn get_fresh(&mut self, key: &CatalogCacheKey) -> Option<ProviderCatalogSnapshot> {
         let now = Instant::now();
         let ttl = self.policy.ttl;
-        let bucket = self.buckets.get_mut(&key.provider_instance_key)?;
-        let is_fresh = bucket
-            .entries
-            .peek(&key.workspace_identity_key)
-            .is_some_and(|entry| entry.is_fresh(now, ttl));
-        if !is_fresh {
-            return None;
+        if let Some(bucket) = self.buckets.get_mut(&key.provider_instance_key)
+            && bucket
+                .entries
+                .peek(&key.workspace_identity_key)
+                .is_some_and(|entry| entry.is_fresh(now, ttl))
+        {
+            return bucket
+                .entries
+                .get(&key.workspace_identity_key)
+                .map(|entry| entry.to_snapshot(now, ttl));
         }
-        bucket
-            .entries
-            .get(&key.workspace_identity_key)
-            .map(|entry| entry.to_snapshot(now, ttl))
+        // Disk-hydrated instance catalogs remain valid across TTL windows until explicitly refreshed or invalidated.
+        self.hydrated_by_instance
+            .get(&key.provider_instance_key)
+            .filter(|entry| entry.has_data())
+            .map(|entry| ProviderCatalogSnapshot {
+                models: entry.models.clone(),
+                slash_commands: entry.slash_commands.clone(),
+                fetched_at: entry.fetched_at_epoch_ms,
+                stale: false,
+                error: None,
+            })
     }
 
     /// Looks up the cached context window (in tokens) for `model_id` under `key`, falling back to
@@ -152,7 +232,6 @@ impl ProviderCatalogCache {
         model_id: Option<&str>,
     ) -> Option<u64> {
         let normalized_model = model_id.map(str::trim).filter(|m| !m.is_empty())?;
-        let bucket = self.buckets.get(&key.provider_instance_key)?;
         let find_in_models = |models: &[ModelInfo]| {
             models
                 .iter()
@@ -160,22 +239,32 @@ impl ProviderCatalogCache {
                 .and_then(|model| model.context_window)
                 .filter(|window| *window > 0)
         };
-        if let Some(entry) = bucket.entries.peek(&key.workspace_identity_key)
-            && let Some(window) = find_in_models(&entry.models)
-        {
-            return Some(window);
+        if let Some(bucket) = self.buckets.get(&key.provider_instance_key) {
+            if let Some(entry) = bucket.entries.peek(&key.workspace_identity_key)
+                && let Some(window) = find_in_models(&entry.models)
+            {
+                return Some(window);
+            }
+            if let Some(window) = bucket
+                .entries
+                .iter()
+                .find_map(|(_, entry)| find_in_models(&entry.models))
+            {
+                return Some(window);
+            }
         }
-        bucket
-            .entries
-            .iter()
-            .find_map(|(_, entry)| find_in_models(&entry.models))
+        self.hydrated_by_instance
+            .get(&key.provider_instance_key)
+            .and_then(|entry| find_in_models(&entry.models))
     }
 
-    /// Records a successful on-demand probe while preserving prior non-empty entries when fresh data is empty.
-    pub(super) fn record_probe_success(
+    /// Updates one workspace LRU bucket entry and mirrors onto `hydrated_by_instance` only when tracked.
+    fn upsert_workspace_entry(
         &mut self,
         key: &CatalogCacheKey,
-        fresh: ProviderCatalog,
+        models: Option<Vec<ModelInfo>>,
+        slash_commands: Option<Vec<SlashCommandInfo>>,
+        persist_instance_fallback: bool,
     ) -> ProviderCatalogSnapshot {
         let now = Instant::now();
         let now_ms = now_epoch_millis();
@@ -198,12 +287,11 @@ impl ProviderCatalogCache {
                 error: None,
             });
 
-        // Preserve previous non-empty models/commands if a transient refresh returns empty lists.
-        if !fresh.models.is_empty() {
-            entry.models = normalize_models(fresh.models);
+        if let Some(next_models) = models {
+            entry.models = next_models;
         }
-        if !fresh.slash_commands.is_empty() {
-            entry.slash_commands = normalize_slash_commands(fresh.slash_commands);
+        if let Some(next_commands) = slash_commands {
+            entry.slash_commands = next_commands;
         }
         entry.fetched_at_epoch_ms = Some(now_ms);
         entry.updated_at = Some(now);
@@ -211,10 +299,35 @@ impl ProviderCatalogCache {
         entry.error = None;
 
         let snapshot = entry.to_snapshot(now, ttl);
+        let fallback_catalog = entry.has_data().then(|| ProviderCatalog {
+            models: entry.models.clone(),
+            slash_commands: entry.slash_commands.clone(),
+        });
         bucket
             .entries
             .put(key.workspace_identity_key.clone(), entry);
+        if (persist_instance_fallback
+            || self
+                .hydrated_by_instance
+                .contains_key(&key.provider_instance_key))
+            && let Some(catalog) = fallback_catalog
+        {
+            let _ = self.hydrate_instance_catalog(key.provider_instance_key.clone(), catalog);
+        }
         snapshot
+    }
+
+    /// Records a successful on-demand probe while preserving prior non-empty entries when fresh data is empty.
+    pub(super) fn record_probe_success(
+        &mut self,
+        key: &CatalogCacheKey,
+        fresh: ProviderCatalog,
+        persist_instance_fallback: bool,
+    ) -> ProviderCatalogSnapshot {
+        let next_models = (!fresh.models.is_empty()).then(|| normalize_models(fresh.models));
+        let next_commands = (!fresh.slash_commands.is_empty())
+            .then(|| normalize_slash_commands(fresh.slash_commands));
+        self.upsert_workspace_entry(key, next_models, next_commands, persist_instance_fallback)
     }
 
     /// Records a failed on-demand probe while preserving any previously cached non-empty catalog as stale.
@@ -235,6 +348,17 @@ impl ProviderCatalogCache {
             entry.stale = true;
             entry.error = Some(error_message);
             return entry.to_snapshot(now, ttl);
+        }
+        if let Some(hydrated) = self.hydrated_by_instance.get(&key.provider_instance_key)
+            && hydrated.has_data()
+        {
+            return ProviderCatalogSnapshot {
+                models: hydrated.models.clone(),
+                slash_commands: hydrated.slash_commands.clone(),
+                fetched_at: hydrated.fetched_at_epoch_ms,
+                stale: true,
+                error: Some(error_message),
+            };
         }
         ProviderCatalogSnapshot {
             models: Vec::new(),
@@ -259,37 +383,7 @@ impl ProviderCatalogCache {
         if normalized_models.is_none() && normalized_commands.is_none() {
             return;
         }
-        let now = Instant::now();
-        let now_ms = now_epoch_millis();
-        let max_entries = self.policy.max_workspaces_per_provider;
-        let bucket = self
-            .buckets
-            .entry(key.provider_instance_key.clone())
-            .or_insert_with(|| ProviderCatalogBucket::new(max_entries));
-        let mut entry = bucket
-            .entries
-            .pop(&key.workspace_identity_key)
-            .unwrap_or_else(|| CachedCatalogEntry {
-                models: Vec::new(),
-                slash_commands: Vec::new(),
-                fetched_at_epoch_ms: None,
-                updated_at: None,
-                stale: false,
-                error: None,
-            });
-        if let Some(next_models) = normalized_models {
-            entry.models = next_models;
-        }
-        if let Some(next_commands) = normalized_commands {
-            entry.slash_commands = next_commands;
-        }
-        entry.fetched_at_epoch_ms = Some(now_ms);
-        entry.updated_at = Some(now);
-        entry.stale = false;
-        entry.error = None;
-        bucket
-            .entries
-            .put(key.workspace_identity_key.clone(), entry);
+        let _ = self.upsert_workspace_entry(key, normalized_models, normalized_commands, false);
     }
 
     /// Invalidates cached catalogs for one instance ID (all config fingerprints) or the entire cache.
@@ -298,10 +392,47 @@ impl ProviderCatalogCache {
             Some(target) => {
                 let prefix = format!("{}|", target.to_ascii_lowercase());
                 self.buckets.retain(|key, _| !key.starts_with(&prefix));
+                self.hydrated_by_instance
+                    .retain(|key, _| !key.starts_with(&prefix));
+                self.disk_seeded_instances
+                    .retain(|key| !key.starts_with(&prefix));
             }
-            None => self.buckets.clear(),
+            None => {
+                self.buckets.clear();
+                self.hydrated_by_instance.clear();
+                self.disk_seeded_instances.clear();
+            }
         }
     }
+}
+
+/// Computes a stable non-secret configuration fingerprint shared across catalog and probe caches.
+pub(super) fn effective_config_fingerprint(settings: &ProviderSettings) -> Option<String> {
+    settings.runtime.config_fingerprint.clone().or_else(|| {
+        settings
+            .driver_config
+            .as_ref()
+            .map(|cfg| compute_config_fingerprint(cfg.driver(), cfg, &[]))
+    })
+}
+
+/// Normalizes provider settings and absolutizes any relative `executable_path` consistently across
+/// startup disk hydration and on-demand catalog lookups.
+fn normalize_catalog_settings(
+    adapter: &dyn ProviderAdapter,
+    settings: ProviderSettings,
+) -> Result<ProviderSettings, RuntimeError> {
+    let mut normalized = adapter
+        .normalize_settings(settings)
+        .map_err(|_| RuntimeError::Core(crate::error::RuntimeCoreError::InvalidServerUrl))?;
+    if let Some(path) = normalized.executable_path.as_mut() {
+        if path.as_os_str().is_empty() {
+            normalized.executable_path = None;
+        } else if !path.is_absolute() {
+            *path = std::path::absolute(&*path)?;
+        }
+    }
+    Ok(normalized)
 }
 
 /// Builds a stable normalized cache key for one provider instance including `instance_id` and config fingerprint.
@@ -318,17 +449,7 @@ pub(super) fn provider_instance_key(settings: &ProviderSettings) -> String {
         .as_deref()
         .map(|url| url.trim().trim_end_matches('/').to_ascii_lowercase())
         .unwrap_or_default();
-    let fingerprint = settings
-        .runtime
-        .config_fingerprint
-        .clone()
-        .or_else(|| {
-            settings
-                .driver_config
-                .as_ref()
-                .map(|cfg| compute_config_fingerprint(cfg.driver(), cfg, &[]))
-        })
-        .unwrap_or_default();
+    let fingerprint = effective_config_fingerprint(settings).unwrap_or_default();
     format!("{instance_id}|{provider}|{executable}|{server_url}|{fingerprint}")
 }
 
@@ -415,8 +536,42 @@ fn normalize_slash_commands(commands: Vec<SlashCommandInfo>) -> Vec<SlashCommand
 }
 
 impl AgentRuntime {
-    /// Invalidates cached provider catalogs for one `instance_id` (or all instances when `None`).
+    /// Hydrates persisted local disk model catalogs for all enabled provider instances without
+    /// spawning external CLI processes (no-op for providers without a local disk catalog cache).
+    pub async fn hydrate_cached_provider_catalogs(&self) {
+        let descriptors = self.inner.instance_resolver.list_descriptors();
+        for descriptor in descriptors {
+            if !descriptor.enabled {
+                continue;
+            }
+            let Ok(resolved) = self
+                .inner
+                .instance_resolver
+                .resolve_instance(&descriptor.instance_id)
+            else {
+                continue;
+            };
+            let Ok(adapter) = self.provider(&resolved.runtime_settings.provider) else {
+                continue;
+            };
+            let Ok(normalized) = normalize_catalog_settings(&*adapter, resolved.runtime_settings)
+            else {
+                continue;
+            };
+            let Some(disk_catalog) = adapter.load_cached_catalog(&normalized) else {
+                continue;
+            };
+            let key = provider_instance_key(&normalized);
+            let mut state = self.inner.state.lock().await;
+            let _ = state
+                .catalog_cache
+                .hydrate_instance_catalog(key, disk_catalog);
+        }
+    }
+
+    /// Invalidates cached provider catalogs and cached probe capabilities for one `instance_id` (or all when `None`).
     pub async fn invalidate_provider_catalog(&self, instance_id: Option<&str>) {
+        self.inner.invalidate_probe_capabilities(instance_id);
         self.inner
             .state
             .lock()
@@ -458,16 +613,7 @@ impl AgentRuntime {
         force_refresh: bool,
     ) -> Result<ProviderCatalogSnapshot, RuntimeError> {
         let adapter = self.provider(&settings.provider)?;
-        let mut normalized = adapter
-            .normalize_settings(settings)
-            .map_err(|_| RuntimeError::Core(crate::error::RuntimeCoreError::InvalidServerUrl))?;
-        if let Some(path) = normalized.executable_path.as_mut() {
-            if path.as_os_str().is_empty() {
-                normalized.executable_path = None;
-            } else if !path.is_absolute() {
-                *path = std::path::absolute(&*path)?;
-            }
-        }
+        let normalized = normalize_catalog_settings(&*adapter, settings)?;
         let resolved_workspace = match adapter.workspace_binding(&normalized) {
             WorkspaceBinding::Remote => {
                 if workspace.as_os_str().is_empty() {
@@ -495,15 +641,38 @@ impl AgentRuntime {
             if let Some(cached) = state.catalog_cache.get_fresh(&key) {
                 return Ok(cached);
             }
+            let check_disk = !state
+                .catalog_cache
+                .has_disk_seed(&key.provider_instance_key);
+            if check_disk {
+                state
+                    .catalog_cache
+                    .mark_disk_seeded(&key.provider_instance_key);
+                drop(state);
+                if let Some(disk_catalog) = adapter.load_cached_catalog(&normalized) {
+                    let mut state = self.inner.state.lock().await;
+                    if let Some(seeded) = state
+                        .catalog_cache
+                        .hydrate_instance_catalog(key.provider_instance_key.clone(), disk_catalog)
+                    {
+                        return Ok(seeded);
+                    }
+                }
+            }
         }
 
         // Release the runtime mutex while probing the external provider CLI so active turns stay responsive.
         let secret_values = normalized.runtime.secret_values.clone();
+        let normalized_for_cache = normalized.clone();
         let probe_result = adapter.list_catalog(resolved_workspace, normalized).await;
+        let has_disk_cache =
+            probe_result.is_ok() && adapter.load_cached_catalog(&normalized_for_cache).is_some();
 
         let mut state = self.inner.state.lock().await;
         let snapshot = match probe_result {
-            Ok(catalog) => state.catalog_cache.record_probe_success(&key, catalog),
+            Ok(catalog) => state
+                .catalog_cache
+                .record_probe_success(&key, catalog, has_disk_cache),
             Err(error) => {
                 let scrubbed = crate::redaction::redact_secrets_with_values(&error, &secret_values);
                 state.catalog_cache.record_probe_error(&key, scrubbed)

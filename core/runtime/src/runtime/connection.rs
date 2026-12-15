@@ -88,6 +88,21 @@ pub(in crate::runtime) fn sanitize_provider_notice(
             ),
             detail: sanitize_notice_text(&detail, known_secrets, MAX_PROVIDER_NOTICE_DETAIL_BYTES),
         },
+        ProviderNotice::ExternalMcpTransportUnsupported {
+            server_name,
+            transport,
+        } => ProviderNotice::ExternalMcpTransportUnsupported {
+            server_name: sanitize_notice_text(
+                &server_name,
+                known_secrets,
+                MAX_PROVIDER_NOTICE_NAME_BYTES,
+            ),
+            transport: sanitize_notice_text(
+                &transport,
+                known_secrets,
+                MAX_PROVIDER_NOTICE_NAME_BYTES,
+            ),
+        },
         ProviderNotice::RemoteMcpIsolationNotice {
             server_url,
             unsynced_servers,

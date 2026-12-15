@@ -5,11 +5,10 @@ use std::{path::PathBuf, time::Duration};
 
 use agent_client_protocol::{
     Client,
-    schema::ProtocolVersion,
     v1::{
         self,
         schema::{
-            InitializeRequest, SessionConfigOptionValue, SessionNotification, SessionUpdate,
+            SessionConfigOptionValue, SessionNotification, SessionUpdate,
             SetSessionConfigOptionRequest,
         },
     },
@@ -23,7 +22,7 @@ use tokio::time::timeout;
 use pamu_adapter_acp::{
     HANDSHAKE,
     catalog::{AcpConfigCatalog, extract_catalog_from_config_options, extract_slash_commands},
-    flavor::{AcpFlavor, build_spawn_command},
+    flavor::{AcpFlavor, build_initialize_request, build_spawn_command},
     transport,
 };
 
@@ -131,7 +130,7 @@ pub(crate) async fn probe_antigravity_catalog(
             .name("Pamu")
             .connect_with(peer, async |cx| {
                 let initialize = timeout(HANDSHAKE, async {
-                    cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    cx.send_request(build_initialize_request())
                         .block_task()
                         .await
                 })
@@ -195,12 +194,16 @@ pub(crate) async fn probe_antigravity_catalog(
                     refined_models = parsed.models;
                 }
 
+                let discovered_catalog = ProviderCatalog {
+                    models: refined_models.clone(),
+                    slash_commands: slash_commands.clone(),
+                };
+                let _ = save_model_catalog_cache(&profile_dir, auth_method, &discovered_catalog);
                 merge_custom_models(&mut refined_models, &custom_models);
                 let catalog = ProviderCatalog {
                     models: refined_models,
                     slash_commands,
                 };
-                let _ = save_model_catalog_cache(&profile_dir, auth_method, &catalog);
                 Ok::<ProviderCatalog, agent_client_protocol::Error>(catalog)
             })
             .await

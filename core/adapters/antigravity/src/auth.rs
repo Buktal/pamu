@@ -467,7 +467,6 @@ async fn finalize_login_outcome(
                 .await;
         }
         LoginProcessOutcome::Exited(Ok(status)) if status.success() => {
-            invalidate_model_catalog_cache(profile_dir);
             let auth = inspect_auth_status(settings, profile_dir);
             let _ = events
                 .send(AntigravityAuthEvent::Completed { instance_id, auth })

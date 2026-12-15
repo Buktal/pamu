@@ -268,10 +268,10 @@ mod policy {
         };
 
         let untrusted = WorkspaceSessionTrustPolicy::default();
-        assert!(
-            crate::session_config::build_acp_mcp_servers(&untrusted, &AgentCapabilities::default())
-                .is_empty()
-        );
+        let untrusted_built =
+            crate::session_config::build_acp_mcp_servers(&untrusted, &AgentCapabilities::default());
+        assert!(untrusted_built.servers.is_empty());
+        assert!(untrusted_built.notices.is_empty());
 
         let authorized = WorkspaceSessionTrustPolicy {
             workspace_extensions_trusted: false,
@@ -317,17 +317,32 @@ mod policy {
 
         let all_caps = AgentCapabilities::default()
             .mcp_capabilities(McpCapabilities::default().http(true).sse(true));
-        let all_servers = crate::session_config::build_acp_mcp_servers(&authorized, &all_caps);
+        let all_built = crate::session_config::build_acp_mcp_servers(&authorized, &all_caps);
+        assert!(all_built.notices.is_empty());
+        let all_servers = all_built.servers;
         assert_eq!(all_servers.len(), 3);
         assert!(matches!(&all_servers[0], McpServer::Stdio(s) if s.name == "github"));
         assert!(matches!(&all_servers[1], McpServer::Http(h) if h.name == "linear"));
         assert!(matches!(&all_servers[2], McpServer::Sse(s) if s.name == "legacy-sse"));
 
         let stdio_only_caps = AgentCapabilities::default();
-        let stdio_servers =
+        let stdio_built =
             crate::session_config::build_acp_mcp_servers(&authorized, &stdio_only_caps);
-        assert_eq!(stdio_servers.len(), 1);
-        assert!(matches!(&stdio_servers[0], McpServer::Stdio(s) if s.name == "github"));
+        assert_eq!(stdio_built.servers.len(), 1);
+        assert!(matches!(&stdio_built.servers[0], McpServer::Stdio(s) if s.name == "github"));
+        assert_eq!(
+            stdio_built.notices,
+            vec![
+                pamu_provider_api::ProviderNotice::ExternalMcpTransportUnsupported {
+                    server_name: "linear".into(),
+                    transport: "http".into(),
+                },
+                pamu_provider_api::ProviderNotice::ExternalMcpTransportUnsupported {
+                    server_name: "legacy-sse".into(),
+                    transport: "sse".into(),
+                },
+            ]
+        );
     }
 
     #[test]
@@ -482,5 +497,289 @@ mod transport {
             Pin::new(&mut sink).poll_ready(&mut cx),
             Poll::Ready(Ok(()))
         ));
+    }
+}
+
+mod elicitation {
+    use agent_client_protocol::v1::schema::{
+        BooleanPropertySchema, CreateElicitationRequest, ElicitationAction,
+        ElicitationContentValue, ElicitationFormMode, ElicitationPropertySchema, ElicitationSchema,
+        ElicitationSessionScope, ElicitationUrlMode, EnumOption, IntegerPropertySchema,
+        MultiSelectPropertySchema, NumberPropertySchema, OtherElicitationPropertySchema,
+        StringPropertySchema,
+    };
+    use pamu_provider_api::{Interaction, InteractionReply, ProviderDriverKind, QuestionAnswer};
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    use crate::{
+        elicitation::*,
+        flavor::{GENERIC_ACP_BASELINE_CAPABILITIES, build_initialize_request},
+        policy::build_acp_interaction,
+    };
+
+    /// Verifies single-source `question` capability alignment and unified client `initialize` capabilities.
+    #[test]
+    fn single_source_question_and_client_initialize_capabilities_match_spec() {
+        const {
+            assert!(GENERIC_ACP_BASELINE_CAPABILITIES.question);
+        }
+        assert!(ProviderDriverKind::Acp.baseline_capabilities().question);
+        assert!(
+            ProviderDriverKind::Antigravity
+                .baseline_capabilities()
+                .question
+        );
+
+        let init = build_initialize_request();
+        let json = serde_json::to_value(&init).unwrap();
+        assert!(json["clientCapabilities"]["elicitation"]["form"].is_object());
+        assert!(
+            json["clientCapabilities"]["elicitation"]
+                .get("url")
+                .is_none()
+        );
+        assert_eq!(json["clientCapabilities"]["_meta"]["terminal-auth"], true);
+    }
+
+    /// Verifies permission-mapped user-choice prompts disable free text (`allows_text = false`)
+    /// so typed text cannot fall through as `RequestPermissionOutcome::Cancelled`.
+    #[test]
+    fn permission_mapped_choice_disables_free_text_and_rejects_text_reply() {
+        use agent_client_protocol::v1::schema::{
+            self, PermissionOption, PermissionOptionId, PermissionOptionKind,
+            RequestPermissionRequest,
+        };
+
+        let mut fields = schema::ToolCallUpdateFields::new();
+        fields.kind = Some(schema::ToolKind::Other);
+        fields.raw_input = Some(json!({ "question": "Pick target" }));
+        let req = RequestPermissionRequest::new(
+            schema::SessionId::from("s1"),
+            schema::ToolCallUpdate::new(schema::ToolCallId::from("c1"), fields),
+            vec![
+                PermissionOption::new(
+                    PermissionOptionId::from("a"),
+                    "Alpha",
+                    PermissionOptionKind::AllowOnce,
+                ),
+                PermissionOption::new(
+                    PermissionOptionId::from("b"),
+                    "Beta",
+                    PermissionOptionKind::AllowOnce,
+                ),
+            ],
+        );
+
+        let interaction = build_acp_interaction(&req);
+        let Interaction::Question { ref questions } = interaction else {
+            panic!("expected Question interaction for user-choice permission prompt");
+        };
+        assert_eq!(questions.len(), 1);
+        assert!(!questions[0].multiple);
+        assert!(!questions[0].allows_text);
+
+        let text_reply = InteractionReply::Answer {
+            answers: BTreeMap::from([(
+                questions[0].id.clone(),
+                QuestionAnswer::Text {
+                    text: "custom".into(),
+                },
+            )]),
+        };
+        assert!(!interaction.accepts(&text_reply));
+
+        let choice_reply = InteractionReply::Answer {
+            answers: BTreeMap::from([(
+                questions[0].id.clone(),
+                QuestionAnswer::Choices {
+                    option_ids: vec!["a".into()],
+                },
+            )]),
+        };
+        assert!(interaction.accepts(&choice_reply));
+    }
+
+    /// Verifies deterministic sequential ordering, mixed single/multi/text/boolean/number schema
+    /// parsing, and typed `CreateElicitationResponse` serialization.
+    #[test]
+    fn parses_multi_question_form_in_order_and_serializes_typed_responses() {
+        let mut meta = serde_json::Map::new();
+        meta.insert("fieldOrder".into(), json!(["env", "tags", "notes"]));
+
+        let schema = ElicitationSchema::new()
+            .property("flag", BooleanPropertySchema::new().title("Confirm"), false)
+            .property(
+                "count",
+                IntegerPropertySchema::new()
+                    .title("Workers")
+                    .minimum(1)
+                    .maximum(8),
+                false,
+            )
+            .property(
+                "ratio",
+                NumberPropertySchema::new().title("Weight").minimum(0.5),
+                false,
+            )
+            .property(
+                "notes",
+                StringPropertySchema::new().title("Release notes"),
+                true,
+            )
+            .property(
+                "tags",
+                MultiSelectPropertySchema::new(vec!["fast".into(), "safe".into()]).title("Tags"),
+                false,
+            )
+            .property(
+                "env",
+                StringPropertySchema::new().title("Target Env").one_of(vec![
+                    EnumOption::new("prod", "Production"),
+                    EnumOption::new("dev", "Development"),
+                ]),
+                true,
+            )
+            .meta(meta);
+
+        let req = CreateElicitationRequest::new(
+            ElicitationFormMode::new(ElicitationSessionScope::new("sess-1"), schema),
+            "Configure run",
+        );
+
+        let (interaction, spec) = parse_elicitation_form(&req).expect("valid form schema");
+        let Interaction::Question { questions } = &interaction else {
+            panic!("expected Question interaction");
+        };
+        let ordered_ids: Vec<&str> = questions.iter().map(|q| q.id.as_str()).collect();
+        assert_eq!(
+            ordered_ids,
+            vec!["env", "tags", "notes", "count", "flag", "ratio"]
+        );
+        assert!(!questions[0].multiple && !questions[0].allows_text);
+        assert!(questions[1].multiple && !questions[1].allows_text);
+        assert!(!questions[2].multiple && questions[2].allows_text);
+        assert!(questions[3].prompt.contains("[1..8]"));
+        let flag_labels: Vec<&str> = questions[4]
+            .options
+            .iter()
+            .map(|o| o.label.as_str())
+            .collect();
+        assert_eq!(flag_labels, vec!["Yes", "No"]);
+
+        let reply = InteractionReply::Answer {
+            answers: BTreeMap::from([
+                (
+                    "env".into(),
+                    QuestionAnswer::Choices {
+                        option_ids: vec!["prod".into()],
+                    },
+                ),
+                (
+                    "tags".into(),
+                    QuestionAnswer::Choices {
+                        option_ids: vec!["safe".into(), "safe".into(), "fast".into()],
+                    },
+                ),
+                (
+                    "notes".into(),
+                    QuestionAnswer::Text {
+                        text: "ship it".into(),
+                    },
+                ),
+                ("count".into(), QuestionAnswer::Text { text: "4".into() }),
+                (
+                    "flag".into(),
+                    QuestionAnswer::Choices {
+                        option_ids: vec!["true".into()],
+                    },
+                ),
+                (
+                    "ratio".into(),
+                    QuestionAnswer::Text {
+                        text: "1.25".into(),
+                    },
+                ),
+            ]),
+        };
+        assert!(interaction.accepts(&reply));
+        let response = build_elicitation_response(&spec, reply);
+        let ElicitationAction::Accept(accepted) = response.action else {
+            panic!("expected Accept elicitation response");
+        };
+        let content = accepted.content.unwrap();
+        assert_eq!(
+            content.get("env"),
+            Some(&ElicitationContentValue::String("prod".into()))
+        );
+        assert_eq!(
+            content.get("tags"),
+            Some(&ElicitationContentValue::StringArray(vec![
+                "safe".into(),
+                "fast".into()
+            ]))
+        );
+        assert_eq!(
+            content.get("notes"),
+            Some(&ElicitationContentValue::String("ship it".into()))
+        );
+        assert_eq!(
+            content.get("count"),
+            Some(&ElicitationContentValue::Integer(4))
+        );
+        assert_eq!(
+            content.get("flag"),
+            Some(&ElicitationContentValue::Boolean(true))
+        );
+        assert_eq!(
+            content.get("ratio"),
+            Some(&ElicitationContentValue::Number(1.25))
+        );
+    }
+
+    /// Verifies exact `MAX_ELICITATION_QUESTIONS` bound, over-limit rejection, URL mode decline,
+    /// and unknown custom property schema decline.
+    #[test]
+    fn enforces_max_question_bound_and_declines_unsupported_schemas() {
+        let mut at_limit = ElicitationSchema::new();
+        for idx in 0..MAX_ELICITATION_QUESTIONS {
+            at_limit = at_limit.string(format!("q_{idx:02}"), false);
+        }
+        let req_ok = CreateElicitationRequest::new(
+            ElicitationFormMode::new(ElicitationSessionScope::new("s1"), at_limit.clone()),
+            "Limit check",
+        );
+        assert!(parse_elicitation_form(&req_ok).is_some());
+
+        let over_limit = at_limit.string("q_overflow", false);
+        let req_over = CreateElicitationRequest::new(
+            ElicitationFormMode::new(ElicitationSessionScope::new("s1"), over_limit),
+            "Over limit",
+        );
+        assert!(parse_elicitation_form(&req_over).is_none());
+
+        let req_url = CreateElicitationRequest::new(
+            ElicitationUrlMode::new(
+                ElicitationSessionScope::new("s1"),
+                "e1",
+                "https://example.com",
+            ),
+            "URL mode",
+        );
+        assert!(parse_elicitation_form(&req_url).is_none());
+
+        let unknown_schema = ElicitationSchema::new().property(
+            "loc",
+            ElicitationPropertySchema::Other(OtherElicitationPropertySchema::new(
+                "_custom",
+                BTreeMap::new(),
+            )),
+            true,
+        );
+        let req_unknown = CreateElicitationRequest::new(
+            ElicitationFormMode::new(ElicitationSessionScope::new("s1"), unknown_schema),
+            "Unknown schema",
+        );
+        assert!(parse_elicitation_form(&req_unknown).is_none());
     }
 }

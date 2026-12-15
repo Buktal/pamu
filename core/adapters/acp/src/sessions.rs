@@ -7,13 +7,9 @@ use std::{path::PathBuf, time::Duration};
 
 use agent_client_protocol::{
     Client,
-    schema::ProtocolVersion,
     v1::{
         self,
-        schema::{
-            ContentBlock, InitializeRequest, ListSessionsRequest, SessionNotification,
-            SessionUpdate,
-        },
+        schema::{ContentBlock, ListSessionsRequest, SessionNotification, SessionUpdate},
     },
 };
 use tokio::time::timeout;
@@ -27,7 +23,7 @@ use pamu_provider_api::{
 use crate::{
     HANDSHAKE,
     catalog::authenticate_if_configured,
-    flavor::{AcpFlavor, build_spawn_command},
+    flavor::{AcpFlavor, build_initialize_request, build_spawn_command},
     transport,
 };
 
@@ -113,7 +109,7 @@ pub(crate) async fn run_list_native_sessions(
             .name("Pamu")
             .connect_with(peer, async |cx| {
                 let initialize = timeout(HANDSHAKE, async {
-                    cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    cx.send_request(build_initialize_request())
                         .block_task()
                         .await
                 })
@@ -202,7 +198,7 @@ pub(crate) async fn run_read_native_session_history(
             .name("Pamu")
             .connect_with(peer, async |cx| {
                 let initialize = timeout(HANDSHAKE, async {
-                    cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    cx.send_request(build_initialize_request())
                         .block_task()
                         .await
                 })

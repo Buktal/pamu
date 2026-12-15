@@ -304,11 +304,8 @@ impl AgentRuntime {
         }
         validate_turn_execution_inputs(provider.as_ref(), &runtime_settings, &record, &input)?;
 
-        let effective_caps = state
-            .connections
-            .get(&thread_id)
-            .and_then(|conn| conn.negotiated_capabilities)
-            .unwrap_or_else(|| provider.description().capabilities);
+        let effective_caps =
+            self.effective_thread_capabilities(&state, thread_id, &runtime_settings, &*provider);
         let claimed_batch =
             state
                 .attachments

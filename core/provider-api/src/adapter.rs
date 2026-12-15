@@ -66,6 +66,11 @@ pub trait ProviderAdapter: Send + Sync {
         Box::pin(async { Ok(ProviderCatalog::default()) })
     }
 
+    /// Reads a lightweight persisted disk catalog cache without spawning external provider processes.
+    fn load_cached_catalog(&self, _settings: &ProviderSettings) -> Option<ProviderCatalog> {
+        None
+    }
+
     /// Lists external native sessions discoverable for this provider instance under optional workspace filtering.
     fn list_native_sessions(
         &self,

@@ -6,14 +6,13 @@ use std::{path::PathBuf, time::Duration};
 
 use agent_client_protocol::{
     Client,
-    schema::ProtocolVersion,
     v1::{
         self,
         schema::{
             AuthMethodId, AuthenticateRequest, AvailableCommandInput, AvailableCommandsUpdate,
-            InitializeRequest, SessionConfigId, SessionConfigKind, SessionConfigOption,
-            SessionConfigOptionCategory, SessionConfigSelectOption, SessionConfigSelectOptions,
-            SessionNotification, SessionUpdate,
+            SessionConfigId, SessionConfigKind, SessionConfigOption, SessionConfigOptionCategory,
+            SessionConfigSelectOption, SessionConfigSelectOptions, SessionNotification,
+            SessionUpdate,
         },
     },
 };
@@ -27,7 +26,7 @@ use pamu_provider_api::{
 
 use crate::{
     HANDSHAKE,
-    flavor::{AcpFlavor, build_spawn_command},
+    flavor::{AcpFlavor, build_initialize_request, build_spawn_command},
     transport,
 };
 
@@ -271,7 +270,7 @@ pub(crate) async fn run_list_catalog(
             .name("Pamu")
             .connect_with(peer, async |cx| {
                 let initialize = timeout(HANDSHAKE, async {
-                    cx.send_request(InitializeRequest::new(ProtocolVersion::V1))
+                    cx.send_request(build_initialize_request())
                         .block_task()
                         .await
                 })

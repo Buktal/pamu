@@ -345,3 +345,126 @@ mod version_cache {
         assert!(parsed[0].reset_at_ms.is_some());
     }
 }
+
+mod catalog_cache {
+    use std::fs;
+
+    use pamu_adapter_acp::flavor::AcpFlavor;
+    use pamu_provider_api::{
+        AntigravityAuthMethod, AntigravityInstanceConfig, ModelInfo, ProviderCatalog,
+        ProviderDriverConfig, ProviderSettings, ResolvedRuntimeContext, SlashCommandInfo,
+        SlashCommandSource,
+    };
+
+    use crate::{
+        AntigravityFlavor,
+        profile::{load_model_catalog_cache, resolve_profile_dir, save_model_catalog_cache},
+    };
+
+    /// Verifies disk catalog hydration, non-empty protection, auth-method isolation,
+    /// `on_catalog_observed` effort preservation, and lightweight `probe` isolation.
+    #[test]
+    fn hydrates_disk_catalog_cache_preserves_effort_and_ignores_empty_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = ProviderSettings {
+            provider: "antigravity".into(),
+            instance_id: Some("agy-cache-test".into()),
+            driver_config: Some(ProviderDriverConfig::Antigravity(
+                AntigravityInstanceConfig {
+                    auth_method: AntigravityAuthMethod::OauthPersonal,
+                    custom_models: vec!["gemini-2.5-pro".into(), "custom-agy-model".into()],
+                    ..AntigravityInstanceConfig::default()
+                },
+            )),
+            runtime: ResolvedRuntimeContext {
+                data_dir: Some(dir.path().to_path_buf()),
+                ..ResolvedRuntimeContext::default()
+            },
+            ..ProviderSettings::default()
+        };
+        let profile_dir = resolve_profile_dir(&settings);
+        fs::create_dir_all(&profile_dir).unwrap();
+
+        let seeded = ProviderCatalog {
+            models: vec![ModelInfo {
+                id: "gemini-2.5-pro".into(),
+                display_name: "Gemini 2.5 Pro".into(),
+                description: None,
+                supports_vision: true,
+                effort_levels: vec!["low".into(), "high".into()],
+                default_effort: Some("high".into()),
+                context_window: None,
+            }],
+            slash_commands: vec![SlashCommandInfo {
+                name: "plan".into(),
+                description: Some("Plan work".into()),
+                argument_hint: None,
+                source: SlashCommandSource::Native,
+            }],
+        };
+        save_model_catalog_cache(&profile_dir, AntigravityAuthMethod::OauthPersonal, &seeded)
+            .unwrap();
+
+        // Empty saves must never wipe an existing non-empty disk cache.
+        save_model_catalog_cache(
+            &profile_dir,
+            AntigravityAuthMethod::OauthPersonal,
+            &ProviderCatalog::default(),
+        )
+        .unwrap();
+
+        let flavor = AntigravityFlavor;
+        let hydrated = flavor
+            .load_cached_catalog(&settings)
+            .expect("disk cache should hydrate offline without spawning agy");
+        let model_ids: Vec<&str> = hydrated.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(model_ids, vec!["gemini-2.5-pro", "custom-agy-model"]);
+        assert_eq!(
+            hydrated.models[0].effort_levels,
+            vec!["low", "high"],
+            "effort levels must survive disk cache round-trip"
+        );
+        assert_eq!(hydrated.models[0].default_effort.as_deref(), Some("high"));
+        assert_eq!(hydrated.slash_commands.len(), 1);
+
+        // Switching auth method must not read stale cache from a different auth method.
+        let mut business_settings = settings.clone();
+        business_settings.driver_config = Some(ProviderDriverConfig::Antigravity(
+            AntigravityInstanceConfig {
+                auth_method: AntigravityAuthMethod::OauthBusiness,
+                ..AntigravityInstanceConfig::default()
+            },
+        ));
+        assert!(flavor.load_cached_catalog(&business_settings).is_none());
+
+        // Live session observation (even with uniform session effort levels) preserves prior
+        // per-model probed efforts, avoids baking custom_models into disk, and ignores empty observations.
+        flavor.on_catalog_observed(&settings, &ProviderCatalog::default());
+        assert!(
+            load_model_catalog_cache(&profile_dir, AntigravityAuthMethod::OauthPersonal).is_some()
+        );
+        flavor.on_catalog_observed(
+            &settings,
+            &ProviderCatalog {
+                models: vec![ModelInfo {
+                    id: "gemini-2.5-pro".into(),
+                    display_name: "Gemini 2.5 Pro Updated".into(),
+                    description: None,
+                    supports_vision: true,
+                    effort_levels: vec!["medium".into()],
+                    default_effort: Some("medium".into()),
+                    context_window: None,
+                }],
+                slash_commands: Vec::new(),
+            },
+        );
+        let updated =
+            load_model_catalog_cache(&profile_dir, AntigravityAuthMethod::OauthPersonal).unwrap();
+        let disk_ids: Vec<&str> = updated.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(disk_ids, vec!["gemini-2.5-pro"]);
+        assert_eq!(updated.models[0].display_name, "Gemini 2.5 Pro Updated");
+        assert_eq!(updated.models[0].effort_levels, vec!["low", "high"]);
+        assert_eq!(updated.models[0].default_effort.as_deref(), Some("high"));
+        assert_eq!(updated.slash_commands.len(), 1);
+    }
+}

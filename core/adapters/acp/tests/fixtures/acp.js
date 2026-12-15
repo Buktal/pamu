@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 // ACP v1 fixture: the process holds one session; the prompt text selects the script.
@@ -15,6 +16,13 @@ const SUPPORTS_COMMANDS = !process.argv.includes("--no-commands");
 const SUPPORTS_COMPACT = process.argv.includes("--with-compact");
 const SUPPORTS_FORK = process.argv.includes("--with-fork");
 const SUPPORTS_LIST = process.argv.includes("--with-list");
+const REJECT_MODE = process.argv.includes("--reject-mode");
+const REJECT_MODEL = process.argv.includes("--reject-model");
+const REJECT_THOUGHT = process.argv.includes("--reject-thought");
+const DELAY_MODEL = process.argv.includes("--delay-model");
+const ECHO_COMPACT_STATE = process.argv.includes("--echo-compact-state");
+const RECORD_INIT_ARG = process.argv.find((arg) => arg.startsWith("--record-init="));
+const RECORD_INIT_PATH = RECORD_INIT_ARG ? RECORD_INIT_ARG.slice("--record-init=".length) : null;
 
 const CAPABILITIES = {
   loadSession: SUPPORTS_LOAD,
@@ -61,6 +69,23 @@ function buildConfigOptions() {
   ];
 }
 
+function buildSessionSetupPayload(base = {}) {
+  const payload = { ...base };
+  if (SUPPORTS_MODES) {
+    payload.modes = {
+      availableModes: [
+        { id: "default", name: "Default" },
+        { id: "plan", name: "Plan" },
+      ],
+      currentModeId: currentMode,
+    };
+  }
+  if (SUPPORTS_CONFIG) {
+    payload.configOptions = buildConfigOptions();
+  }
+  return payload;
+}
+
 function send(message) {
   process.stdout.write(JSON.stringify(message) + "\n");
 }
@@ -72,6 +97,7 @@ function result(id, value) {
 let session = null;
 let currentMode = "default";
 let authenticatedMethodId = null;
+let lastInitializeParams = null;
 let cancelled = null;
 let cancellers = [];
 
@@ -81,6 +107,27 @@ function cancelledOnce() {
 
 function update(change) {
   send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: change } });
+}
+
+function sendAvailableCommands() {
+  if (!SUPPORTS_COMMANDS) {
+    return;
+  }
+  const availableCommands = [
+    { name: "plan", description: "Create a plan", input: { hint: "<goal>" } },
+    { name: "review", description: "Review workspace diff" },
+  ];
+  if (SUPPORTS_COMPACT) {
+    availableCommands.push({
+      name: "compact",
+      description: "Compact conversation context",
+      input: { hint: "[instructions]" },
+    });
+  }
+  update({
+    sessionUpdate: "available_commands_update",
+    availableCommands,
+  });
 }
 
 function chunk(text) {
@@ -211,6 +258,20 @@ function askPermission(toolCall, options) {
   });
 }
 
+function askElicitation(params) {
+  const id = randomUUID();
+  return new Promise((resolve) => {
+    cancellers.push(() => resolve({ action: "cancel" }));
+    send({
+      jsonrpc: "2.0",
+      id,
+      method: "elicitation/create",
+      params,
+    });
+    answers.set(id, resolve);
+  });
+}
+
 const answers = new Map();
 
 const WRITE_OPTIONS = [
@@ -320,6 +381,59 @@ async function runPrompt(id, text) {
       });
       return;
     }
+    if (text === "elicit-form") {
+      const formRes = await askElicitation({
+        sessionId: session,
+        mode: "form",
+        message: "Configure deployment",
+        requestedSchema: {
+          type: "object",
+          title: "Deployment Form",
+          _meta: { fieldOrder: ["target_env", "features", "notes", "confirm"] },
+          required: ["target_env", "notes"],
+          properties: {
+            confirm: { type: "boolean", title: "Proceed?" },
+            features: {
+              type: "array",
+              title: "Enabled features",
+              minItems: 1,
+              items: {
+                anyOf: [
+                  { const: "metrics", title: "Metrics" },
+                  { const: "tracing", title: "Tracing" },
+                ],
+              },
+            },
+            notes: { type: "string", title: "Release notes" },
+            target_env: {
+              type: "string",
+              title: "Environment",
+              oneOf: [
+                { const: "prod", title: "Production" },
+                { const: "staging", title: "Staging" },
+              ],
+            },
+          },
+        },
+      });
+      chunk(JSON.stringify(formRes));
+      return result(id, { stopReason: "end_turn" });
+    }
+    if (text === "elicit-url") {
+      const urlRes = await askElicitation({
+        sessionId: session,
+        mode: "url",
+        elicitationId: "elic-url-1",
+        url: "https://example.com/auth",
+        message: "Open browser",
+      });
+      chunk(JSON.stringify(urlRes));
+      return result(id, { stopReason: "end_turn" });
+    }
+    if (text === "inspect-init") {
+      chunk(JSON.stringify(lastInitializeParams));
+      return result(id, { stopReason: "end_turn" });
+    }
     if (text === "inspect-config") {
       chunk(JSON.stringify({ model: currentModel, thought: currentThought, mode: currentMode }));
       return result(id, { stopReason: "end_turn" });
@@ -334,7 +448,11 @@ async function runPrompt(id, text) {
     }
     if (text === "/compact" || text.startsWith("/compact ")) {
       const instructions = text.slice("/compact".length).trim();
-      chunk(instructions ? `acp-compacted:${instructions}` : "acp-compacted:default");
+      if (ECHO_COMPACT_STATE) {
+        chunk(JSON.stringify({ model: currentModel, thought: currentThought, mode: currentMode, instructions }));
+      } else {
+        chunk(instructions ? `acp-compacted:${instructions}` : "acp-compacted:default");
+      }
       return result(id, { stopReason: "end_turn" });
     }
     if (text.startsWith("/")) {
@@ -357,6 +475,10 @@ if (process.argv.includes("--version")) {
     if (message.id !== undefined && message.method !== undefined) {
       switch (message.method) {
         case "initialize":
+          lastInitializeParams = message.params ?? null;
+          if (RECORD_INIT_PATH) {
+            writeFileSync(RECORD_INIT_PATH, JSON.stringify(lastInitializeParams ?? {}));
+          }
           result(message.id, {
             protocolVersion: 1,
             agentCapabilities: CAPABILITIES,
@@ -373,44 +495,45 @@ if (process.argv.includes("--version")) {
           currentMode = "default";
           currentModel = "gemini-2.5-pro";
           currentThought = "medium";
-          const newResult = { sessionId: session };
-          if (SUPPORTS_MODES) {
-            newResult.modes = {
-              availableModes: [
-                { id: "default", name: "Default" },
-                { id: "plan", name: "Plan" },
-              ],
-              currentModeId: currentMode,
-            };
-          }
-          if (SUPPORTS_CONFIG) {
-            newResult.configOptions = buildConfigOptions();
-          }
-          result(message.id, newResult);
-          if (SUPPORTS_COMMANDS) {
-            const availableCommands = [
-              { name: "plan", description: "Create a plan", input: { hint: "<goal>" } },
-              { name: "review", description: "Review workspace diff" },
-            ];
-            if (SUPPORTS_COMPACT) {
-              availableCommands.push({
-                name: "compact",
-                description: "Compact conversation context",
-                input: { hint: "[instructions]" },
-              });
-            }
-            update({
-              sessionUpdate: "available_commands_update",
-              availableCommands,
-            });
-          }
+          result(message.id, buildSessionSetupPayload({ sessionId: session }));
+          sendAvailableCommands();
           break;
         }
         case "session/set_mode":
+          if (REJECT_MODE) {
+            send({
+              jsonrpc: "2.0",
+              id: message.id,
+              error: { code: -32602, message: "mode rejected by fixture" },
+            });
+            break;
+          }
           currentMode = message.params.modeId;
           result(message.id, {});
           break;
         case "session/set_config_option":
+          if (message.params.configId === "model" && DELAY_MODEL) {
+            setTimeout(() => {
+              result(message.id, { configOptions: buildConfigOptions() });
+            }, 6200);
+            break;
+          }
+          if (message.params.configId === "model" && REJECT_MODEL) {
+            send({
+              jsonrpc: "2.0",
+              id: message.id,
+              error: { code: -32602, message: "model rejected by fixture" },
+            });
+            break;
+          }
+          if (message.params.configId === "thought_level" && REJECT_THOUGHT) {
+            send({
+              jsonrpc: "2.0",
+              id: message.id,
+              error: { code: -32602, message: "thought rejected by fixture" },
+            });
+            break;
+          }
           if (message.params.configId === "model") {
             currentModel = message.params.value;
           } else if (message.params.configId === "thought_level") {
@@ -420,7 +543,8 @@ if (process.argv.includes("--version")) {
           break;
         case "session/resume":
           session = message.params.sessionId;
-          result(message.id, { configOptions: buildConfigOptions() });
+          result(message.id, buildSessionSetupPayload());
+          sendAvailableCommands();
           break;
         case "session/list":
           if (!SUPPORTS_LIST) {
@@ -470,7 +594,8 @@ if (process.argv.includes("--version")) {
             sessionUpdate: "agent_message_chunk",
             content: { type: "text", text: "ACP replays prior turns via session/update." },
           });
-          result(message.id, { configOptions: buildConfigOptions() });
+          result(message.id, buildSessionSetupPayload());
+          sendAvailableCommands();
           break;
         }
         case "session/fork":

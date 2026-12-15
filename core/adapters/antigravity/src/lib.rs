@@ -19,8 +19,8 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use pamu_adapter_support::process::{self, CliProbeError};
 use pamu_provider_api::{
-    PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderDriverKind, ProviderFuture,
-    ProviderSettings, ProviderStatus,
+    PermissionMode, ProviderCapabilities, ProviderCatalog, ProviderDriverConfig,
+    ProviderDriverKind, ProviderFuture, ProviderSettings, ProviderStatus,
 };
 
 use pamu_adapter_acp::{
@@ -143,10 +143,31 @@ impl AcpFlavor for AntigravityFlavor {
         }))
     }
 
+    /// Reads the persisted Antigravity model catalog cache without spawning `agy acp`.
+    fn load_cached_catalog(&self, settings: &ProviderSettings) -> Option<ProviderCatalog> {
+        let (profile_dir, auth_method) = catalog_cache_target(settings);
+        let mut catalog = load_model_catalog_cache(&profile_dir, auth_method)?;
+        let custom_models: Vec<String> = match &settings.driver_config {
+            Some(ProviderDriverConfig::Antigravity(cfg)) => cfg.custom_models.clone(),
+            _ => Vec::new(),
+        };
+        profile::merge_custom_models(&mut catalog.models, &custom_models);
+        (!catalog.models.is_empty() || !catalog.slash_commands.is_empty()).then_some(catalog)
+    }
+
+    /// Persists models or slash commands observed during live sessions into `<profile_dir>/model-catalog-cache.json`
+    /// while preserving existing per-model thought-level metadata and ignoring empty lists.
+    fn on_catalog_observed(&self, settings: &ProviderSettings, observed: &ProviderCatalog) {
+        let (profile_dir, auth_method) = catalog_cache_target(settings);
+        let existing = load_model_catalog_cache(&profile_dir, auth_method);
+        if let Some(merged) = profile::merge_observed_catalog_with_cache(existing, observed) {
+            let _ = profile::save_model_catalog_cache(&profile_dir, auth_method, &merged);
+        }
+    }
+
     /// Persists advertised ACP session mode IDs into the instance's profile directory.
     fn on_session_modes_observed(&self, settings: &ProviderSettings, modes: &[String]) {
-        let profile_dir = resolve_profile_dir(settings);
-        let auth_method = profile::configured_auth_method(settings);
+        let (profile_dir, auth_method) = catalog_cache_target(settings);
         let _ = profile::save_runtime_modes(&profile_dir, auth_method, modes);
     }
 
@@ -298,6 +319,16 @@ pub(crate) fn parse_antigravity_usage_json(
         });
     }
     out
+}
+
+/// Resolves the isolated profile directory and configured auth method governing an Antigravity disk cache.
+fn catalog_cache_target(
+    settings: &ProviderSettings,
+) -> (PathBuf, pamu_provider_api::AntigravityAuthMethod) {
+    (
+        resolve_profile_dir(settings),
+        profile::configured_auth_method(settings),
+    )
 }
 
 /// Spawns `agy --version` on a cold cache miss using a short per-run temp directory cleaned up on exit.

@@ -13,7 +13,7 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::schema::{
         AgentCapabilities, AuthMethod, AuthMethodId, AuthenticateRequest, ClientCapabilities,
-        InitializeRequest,
+        ElicitationCapabilities, ElicitationFormCapabilities, InitializeRequest,
     },
 };
 use tokio::time::timeout;
@@ -72,6 +72,14 @@ pub trait AcpFlavor: Send + Sync {
     ) -> Option<ProviderFuture<Result<ProviderCatalog, String>>> {
         None
     }
+
+    /// Reads a lightweight local disk catalog cache without spawning an ACP subprocess.
+    fn load_cached_catalog(&self, _settings: &ProviderSettings) -> Option<ProviderCatalog> {
+        None
+    }
+
+    /// Optional flavor hook invoked when a live ACP session observes models or slash commands.
+    fn on_catalog_observed(&self, _settings: &ProviderSettings, _catalog: &ProviderCatalog) {}
 
     /// Optional flavor hook invoked when ACP `session/new` or `session/resume` reports advertised mode IDs.
     fn on_session_modes_observed(&self, _settings: &ProviderSettings, _modes: &[String]) {}
@@ -433,11 +441,14 @@ pub(crate) struct AcpProbeHandshake {
     pub auth_methods: Vec<AcpAuthMethodInfo>,
 }
 
-/// Builds the ACP `InitializeRequest` advertising standard client capabilities including `terminal-auth`.
-pub(crate) fn build_initialize_request() -> InitializeRequest {
+/// Builds the ACP `InitializeRequest` advertising standard client capabilities including
+/// form-based elicitation and `terminal-auth`.
+pub fn build_initialize_request() -> InitializeRequest {
     let mut meta = serde_json::Map::new();
     meta.insert("terminal-auth".into(), serde_json::Value::Bool(true));
-    let client_caps = ClientCapabilities::default().meta(meta);
+    let client_caps = ClientCapabilities::default()
+        .elicitation(ElicitationCapabilities::new().form(ElicitationFormCapabilities::new()))
+        .meta(meta);
     InitializeRequest::new(ProtocolVersion::V1).client_capabilities(client_caps)
 }
 

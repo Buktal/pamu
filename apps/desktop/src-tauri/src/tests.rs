@@ -86,7 +86,7 @@ mod command_registry_tests {
 
         let mut declared = Vec::new();
         collect_declared_commands(&src_dir, &mut declared);
-        assert_eq!(registered.len(), 160);
+        assert_eq!(registered.len(), 161);
         assert_eq!(declared.len(), registered.len());
 
         for (name, has_main_window) in &declared {

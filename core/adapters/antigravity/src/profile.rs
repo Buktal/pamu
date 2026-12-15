@@ -275,11 +275,15 @@ pub fn load_runtime_modes(profile_dir: &Path, auth_method: AntigravityAuthMethod
 }
 
 /// Persists a probed Antigravity catalog (including per-model effort levels) to `<profile_dir>/model-catalog-cache.json`.
+/// Never overwrites an existing cache with an empty model list.
 pub fn save_model_catalog_cache(
     profile_dir: &Path,
     auth_method: AntigravityAuthMethod,
     catalog: &ProviderCatalog,
 ) -> Result<(), String> {
+    if catalog.models.is_empty() {
+        return Ok(());
+    }
     let path = profile_dir.join("model-catalog-cache.json");
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -291,6 +295,57 @@ pub fn save_model_catalog_cache(
         "catalog": catalog,
     });
     write_json_atomic(&path, &payload)
+}
+
+/// Merges a newly observed session catalog onto any existing disk cache without losing previously
+/// probed per-model `effort_levels`, slash commands, or wiping cached models with an empty list.
+pub(crate) fn merge_observed_catalog_with_cache(
+    existing: Option<ProviderCatalog>,
+    observed: &ProviderCatalog,
+) -> Option<ProviderCatalog> {
+    let models = if observed.models.is_empty() {
+        existing
+            .as_ref()
+            .map(|cached| cached.models.clone())
+            .unwrap_or_default()
+    } else {
+        let prior_models = existing
+            .as_ref()
+            .map(|cached| cached.models.as_slice())
+            .unwrap_or(&[]);
+        observed
+            .models
+            .iter()
+            .cloned()
+            .map(|mut model| {
+                if let Some(prev) = prior_models
+                    .iter()
+                    .find(|candidate| candidate.id.eq_ignore_ascii_case(&model.id))
+                    && !prev.effort_levels.is_empty()
+                {
+                    model.effort_levels = prev.effort_levels.clone();
+                    model.default_effort = prev.default_effort.clone();
+                }
+                model
+            })
+            .collect()
+    };
+
+    if models.is_empty() {
+        return None;
+    }
+
+    let slash_commands = if observed.slash_commands.is_empty() {
+        existing
+            .map(|cached| cached.slash_commands)
+            .unwrap_or_default()
+    } else {
+        observed.slash_commands.clone()
+    };
+    Some(ProviderCatalog {
+        models,
+        slash_commands,
+    })
 }
 
 /// Loads a cached Antigravity model catalog when it matches `auth_method`.

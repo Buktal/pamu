@@ -40,6 +40,10 @@ pub enum ProviderNotice {
         server_name: String,
         detail: String,
     },
+    ExternalMcpTransportUnsupported {
+        server_name: String,
+        transport: String,
+    },
     RemoteMcpIsolationNotice {
         server_url: String,
         unsynced_servers: Vec<String>,

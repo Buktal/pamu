@@ -181,6 +181,12 @@ impl State {
                     conn.negotiated_capabilities = Some(capabilities);
                     conn.supports_hot_switch_model = capabilities.hot_switch_model;
                     conn.supports_hot_switch_permission = capabilities.hot_switch_permission;
+                    if let Some(inner) = self.weak_inner.upgrade() {
+                        inner.record_negotiated_probe_capabilities(
+                            &conn.provider_settings,
+                            capabilities,
+                        );
+                    }
                 }
                 self.broadcast_change(
                     thread_id,

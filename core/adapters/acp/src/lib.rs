@@ -3,6 +3,7 @@
 //! `pamu-adapter-antigravity`), with dynamic capability negotiation after `initialize` and session setup.
 
 pub mod catalog;
+mod elicitation;
 mod events;
 pub mod flavor;
 mod fork;
@@ -35,7 +36,7 @@ use pamu_provider_api::{
 
 pub use flavor::{
     AcpFlavor, GENERIC_ACP_BASELINE_CAPABILITIES, GenericLocalFlavor, ResolvedAcpCommand,
-    negotiate_initialize_capabilities,
+    build_initialize_request, negotiate_initialize_capabilities,
 };
 
 /// Handshake timeout shared across ACP session setup and catalog probes.
@@ -101,6 +102,10 @@ impl ProviderAdapter for AcpAdapter {
         Box::pin(
             async move { catalog::run_list_catalog(flavor.as_ref(), workspace, settings).await },
         )
+    }
+
+    fn load_cached_catalog(&self, settings: &ProviderSettings) -> Option<ProviderCatalog> {
+        self.flavor.load_cached_catalog(settings)
     }
 
     fn fork_native_session(

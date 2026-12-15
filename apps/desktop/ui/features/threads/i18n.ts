@@ -116,6 +116,10 @@ export const threadsLocale = defineLocaleBundle({
       providerNoticeExternalMcpRegistrationFailedTitle: "外部 MCP 服务注册失败",
       providerNoticeExternalMcpRegistrationFailedDescription:
         "未能向当前会话注册外部 MCP 服务「{{serverName}}」：{{detail}}。",
+      providerNoticeExternalMcpTransportUnsupportedTitle:
+        "已跳过不支持的远程 MCP 传输类型",
+      providerNoticeExternalMcpTransportUnsupportedDescription:
+        "当前 ACP Agent 未宣告支持 {{transport}} MCP 传输，已跳过外部 MCP 服务「{{serverName}}」。",
       providerNoticeRemoteMcpIsolationTitle: "远端服务共享外部 MCP 状态",
       providerNoticeRemoteMcpIsolationDescription:
         "远端 OpenCode 服务（{{serverUrl}}）在多会话间共享 MCP 状态，变更或禁用外部 MCP 后若未隔离生效，请单独重启远端服务。",
@@ -406,6 +410,10 @@ export const threadsLocale = defineLocaleBundle({
         "External MCP registration failed",
       providerNoticeExternalMcpRegistrationFailedDescription:
         'Failed to register external MCP server "{{serverName}}" for this session: {{detail}}.',
+      providerNoticeExternalMcpTransportUnsupportedTitle:
+        "Skipped unsupported remote MCP transport",
+      providerNoticeExternalMcpTransportUnsupportedDescription:
+        'The ACP agent does not advertise {{transport}} MCP transport support; external MCP server "{{serverName}}" was skipped for this session.',
       providerNoticeRemoteMcpIsolationTitle:
         "Remote server shares external MCP state",
       providerNoticeRemoteMcpIsolationDescription:

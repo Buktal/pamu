@@ -388,7 +388,8 @@ impl AgentRuntime {
         let up_to_turn_ordinal = is_earlier_turn.then_some(binding_copied_turns.max(1) as u32);
         let effective_negotiated = (target_instance_id == source_thread.instance_id)
             .then_some(negotiated_caps)
-            .flatten();
+            .flatten()
+            .or_else(|| self.cached_probe_capabilities(&target_instance.runtime_settings));
         validate_fork_capabilities(
             target_adapter.as_ref(),
             effective_negotiated,

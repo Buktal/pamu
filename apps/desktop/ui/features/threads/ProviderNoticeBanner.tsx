@@ -74,6 +74,17 @@ function formatProviderNotice(
           },
         ),
       };
+    case "external_mcp_transport_unsupported":
+      return {
+        title: t("thread.providerNoticeExternalMcpTransportUnsupportedTitle"),
+        description: t(
+          "thread.providerNoticeExternalMcpTransportUnsupportedDescription",
+          {
+            serverName: notice.serverName,
+            transport: notice.transport.toUpperCase(),
+          },
+        ),
+      };
     case "remote_mcp_isolation_notice":
       return {
         title: t("thread.providerNoticeRemoteMcpIsolationTitle"),

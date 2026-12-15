@@ -2639,5 +2639,12 @@ describe("Streaming delta batching and frame coalescing", () => {
     ).toBe(
       "remote_mcp_isolation_notice:https://opencode.example.com:github,linear",
     );
+    expect(
+      providerNoticeKey({
+        kind: "external_mcp_transport_unsupported",
+        serverName: "linear",
+        transport: "http",
+      }),
+    ).toBe("external_mcp_transport_unsupported:linear:http");
   });
 });

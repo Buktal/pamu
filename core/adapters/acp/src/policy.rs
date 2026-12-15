@@ -9,7 +9,9 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
 };
 use pamu_adapter_support::path::is_path_within_canonical_root;
-use pamu_provider_api::PermissionMode;
+use pamu_provider_api::{
+    Interaction, InteractionOption, InteractionReply, PermissionMode, Question, QuestionAnswer,
+};
 use serde_json::Value;
 
 /// Outcome of evaluating an ACP permission request on the client side.
@@ -265,4 +267,103 @@ pub fn pick_read_only_mode_id(mode_ids: &[String]) -> Option<String> {
             lower.contains("read") || lower.contains("plan")
         })
         .cloned()
+}
+
+/// Converts an ACP `RequestPermissionRequest` into either a structured single-select
+/// `Interaction::Question` (with free-text disabled) or a standard `Interaction::Approval`.
+pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Interaction {
+    let fields = &request.tool_call.fields;
+    let options: Vec<InteractionOption> = request
+        .options
+        .iter()
+        .map(|option| InteractionOption {
+            id: option.option_id.to_string(),
+            label: option.name.clone(),
+            description: None,
+        })
+        .collect();
+
+    if !options.is_empty()
+        && is_user_choice_prompt(fields.kind, &request.options, fields.raw_input.as_ref())
+    {
+        let prompt = extract_question_prompt(fields.raw_input.as_ref())
+            .or_else(|| fields.title.clone())
+            .or_else(|| fields.name.clone())
+            .unwrap_or_else(|| "请选择".into());
+        return Interaction::Question {
+            questions: vec![Question {
+                id: "choice".into(),
+                prompt,
+                options,
+                multiple: false,
+                allows_text: false,
+                sensitive: false,
+            }],
+        };
+    }
+
+    let title = fields
+        .title
+        .clone()
+        .or_else(|| fields.name.clone())
+        .unwrap_or_else(|| "ACP 工具调用".into());
+    let detail = fields
+        .raw_input
+        .as_ref()
+        .map(|input| serde_json::to_string_pretty(input).unwrap_or_default())
+        .unwrap_or_default();
+    Interaction::Approval {
+        title,
+        detail,
+        options,
+    }
+}
+
+/// Extracts a human-readable question prompt from an ACP user-choice `raw_input` JSON payload.
+fn extract_question_prompt(raw_input: Option<&Value>) -> Option<String> {
+    let value = raw_input?;
+    if let Some(direct) = value["question"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(direct.to_string());
+    }
+    value["questions"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|item| {
+            item["question"]
+                .as_str()
+                .or_else(|| item["prompt"].as_str())
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+/// Constructs a cancelled ACP permission response.
+pub(crate) fn cancelled_permission_response() -> RequestPermissionResponse {
+    RequestPermissionResponse::new(RequestPermissionOutcome::Cancelled)
+}
+
+/// Translates a Pamu `InteractionReply` back into an ACP `RequestPermissionResponse`.
+pub(crate) fn build_permission_response(reply: InteractionReply) -> RequestPermissionResponse {
+    let outcome = match reply {
+        InteractionReply::Choose { option_id } => {
+            RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option_id))
+        }
+        InteractionReply::Answer { answers } => answers
+            .into_values()
+            .find_map(|answer| match answer {
+                QuestionAnswer::Choices { option_ids } => option_ids.into_iter().next(),
+                QuestionAnswer::Text { .. } => None,
+            })
+            .map(|option_id| {
+                RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option_id))
+            })
+            .unwrap_or(RequestPermissionOutcome::Cancelled),
+        InteractionReply::Dismiss => RequestPermissionOutcome::Cancelled,
+    };
+    RequestPermissionResponse::new(outcome)
 }

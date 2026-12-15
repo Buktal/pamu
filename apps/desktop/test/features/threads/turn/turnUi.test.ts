@@ -815,6 +815,11 @@ describe("ProviderNoticeBanner", () => {
         serverUrl: "http://127.0.0.1:4096",
         unsyncedServers: ["github-ext"],
       },
+      {
+        kind: "external_mcp_transport_unsupported",
+        serverName: "linear-http",
+        transport: "http",
+      },
     ];
 
     const html = renderToStaticMarkup(
@@ -834,8 +839,13 @@ describe("ProviderNoticeBanner", () => {
       'data-testid="provider-notice-external_mcp_registration_failed"',
     );
     expect(html).toContain(
+      'data-testid="provider-notice-external_mcp_transport_unsupported"',
+    );
+    expect(html).toContain(
       'data-testid="provider-notice-remote_mcp_isolation_notice"',
     );
+    expect(html).toContain("linear-http");
+    expect(html).toContain("HTTP");
     expect(html).toContain("github-ext");
     expect(html).toContain("linear-ext");
     expect(html).toContain("http://127.0.0.1:4096");

@@ -1695,5 +1695,560 @@ mod connection_notices {
         assert!(server_url.len() <= 256);
         assert_eq!(unsynced_servers.len(), 16);
         assert!(unsynced_servers.iter().all(|name| name.len() <= 128));
+
+        let sanitized_transport = sanitize_provider_notice(
+            ProviderNotice::ExternalMcpTransportUnsupported {
+                server_name: format!("my-super-secret-value-{}", "s".repeat(160)),
+                transport: format!("http-{}", "t".repeat(160)),
+            },
+            &known,
+        );
+        let ProviderNotice::ExternalMcpTransportUnsupported {
+            server_name: t_name,
+            transport: t_kind,
+        } = sanitized_transport
+        else {
+            panic!("expected ExternalMcpTransportUnsupported");
+        };
+        assert!(!t_name.contains("my-super-secret-value"));
+        assert!(t_name.len() <= 128);
+        assert!(t_kind.len() <= 128);
+    }
+}
+
+mod catalog_and_probe_cache {
+    use std::{
+        collections::BTreeMap,
+        path::PathBuf,
+        sync::{
+            Arc, Mutex as StdMutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    use pamu_provider_api::{
+        ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
+        ProviderCatalog, ProviderDescription, ProviderEvent, ProviderFuture,
+        ProviderInstanceDescriptor, ProviderInstanceResolver, ProviderSession, ProviderSettings,
+        ProviderStatus, ResolvedProviderInstance, SessionContext, TurnAttachmentDelivery,
+        TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
+    };
+    use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    use crate::{
+        AgentRuntime, CatalogCachePolicy, RuntimeOptions,
+        attachments::{StageAttachmentInput, StagedAttachment},
+        model::{CreateThread, MAX_PROVIDER_INSTANCES},
+        runtime::{
+            catalog::{CatalogCacheKey, ProviderCatalogCache},
+            services::{RuntimeServices, RuntimeServicesOptions},
+        },
+    };
+
+    struct DynamicCapabilityFixtureAdapter {
+        disk_catalog: StdMutex<Option<ProviderCatalog>>,
+        probe_caps: StdMutex<ProviderCapabilities>,
+        live_catalog_calls: AtomicUsize,
+    }
+
+    impl DynamicCapabilityFixtureAdapter {
+        fn new(disk_catalog: Option<ProviderCatalog>, probe_caps: ProviderCapabilities) -> Self {
+            Self {
+                disk_catalog: StdMutex::new(disk_catalog),
+                probe_caps: StdMutex::new(probe_caps),
+                live_catalog_calls: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl ProviderAdapter for DynamicCapabilityFixtureAdapter {
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "acp",
+                name: "ACP Test Fixture",
+                capabilities: ProviderCapabilities {
+                    text_streaming: true,
+                    interrupt: true,
+                    approval: true,
+                    question: true,
+                    image_inline: false,
+                    max_inline_attachment_bytes: None,
+                    max_inline_total_bytes: None,
+                    dynamic_capabilities: true,
+                    ..ProviderCapabilities::default()
+                },
+                supports_server_url: false,
+            }
+        }
+
+        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+            let caps = *self.probe_caps.lock().unwrap();
+            Box::pin(async move {
+                ProviderStatus::Available {
+                    version: "1.0.0".into(),
+                    executable_path: None,
+                    auth: ProviderAuthStatus::Authenticated {
+                        label: None,
+                        account: None,
+                    },
+                    diagnostics: None,
+                    capabilities: Some(caps),
+                    auth_methods: None,
+                }
+            })
+        }
+
+        fn load_cached_catalog(&self, _settings: &ProviderSettings) -> Option<ProviderCatalog> {
+            self.disk_catalog.lock().unwrap().clone()
+        }
+
+        fn list_catalog(
+            &self,
+            _workspace: PathBuf,
+            _settings: ProviderSettings,
+        ) -> ProviderFuture<Result<ProviderCatalog, String>> {
+            self.live_catalog_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                Ok(ProviderCatalog {
+                    models: vec![ModelInfo {
+                        id: "live-model".into(),
+                        display_name: "Live Model".into(),
+                        description: None,
+                        supports_vision: true,
+                        effort_levels: vec!["high".into()],
+                        default_effort: Some("high".into()),
+                        context_window: Some(64_000),
+                    }],
+                    slash_commands: Vec::new(),
+                })
+            })
+        }
+
+        fn connect(
+            &self,
+            context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, String>> {
+            Box::pin(async move {
+                let (cmd_tx, mut cmd_rx) = mpsc::channel(16);
+                let (evt_tx, evt_rx) = mpsc::channel(32);
+                let _workspace = context.workspace;
+                tokio::spawn(async move {
+                    while let Some(cmd) = cmd_rx.recv().await {
+                        match cmd {
+                            pamu_provider_api::ProviderCommand::Start { turn_id, .. } => {
+                                let _ = evt_tx
+                                    .send(pamu_provider_api::ProviderEvent::TurnStarted { turn_id })
+                                    .await;
+                                let _ = evt_tx
+                                    .send(ProviderEvent::TurnFinished {
+                                        turn_id,
+                                        status: TurnStatus::Completed,
+                                        error: None,
+                                        failure: None,
+                                    })
+                                    .await;
+                            }
+                            pamu_provider_api::ProviderCommand::Shutdown => break,
+                            _ => {}
+                        }
+                    }
+                    let _ = evt_tx
+                        .send(ProviderEvent::Disconnected {
+                            reason: "closed".into(),
+                        })
+                        .await;
+                });
+                Ok(ProviderSession {
+                    commands: cmd_tx,
+                    events: evt_rx,
+                })
+            })
+        }
+    }
+
+    struct MapResolver(BTreeMap<String, ResolvedProviderInstance>);
+
+    impl ProviderInstanceResolver for MapResolver {
+        fn resolve(&self, instance_id: &str) -> Result<ResolvedProviderInstance, String> {
+            self.0
+                .get(instance_id)
+                .cloned()
+                .ok_or_else(|| format!("missing {instance_id}"))
+        }
+
+        fn list_descriptors(&self) -> Vec<ProviderInstanceDescriptor> {
+            self.0
+                .values()
+                .map(|inst| ProviderInstanceDescriptor {
+                    instance_id: inst.instance_id.clone(),
+                    display_name: inst.display_name.clone(),
+                    provider: inst.runtime_settings.provider.clone(),
+                    enabled: inst.enabled,
+                })
+                .collect()
+        }
+    }
+
+    /// Verifies startup disk catalog hydration populates `list_instance_catalog(..., false)` without
+    /// spawning external CLIs, while `force_refresh = true` probes live.
+    #[tokio::test]
+    async fn startup_hydration_and_catalog_query_reuse_disk_cache_before_live_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("runtime.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let adapter = Arc::new(DynamicCapabilityFixtureAdapter::new(
+            Some(ProviderCatalog {
+                models: vec![ModelInfo {
+                    id: "cached-agy-model".into(),
+                    display_name: "Cached Model".into(),
+                    description: None,
+                    supports_vision: true,
+                    effort_levels: vec!["low".into(), "high".into()],
+                    default_effort: Some("high".into()),
+                    context_window: Some(128_000),
+                }],
+                slash_commands: Vec::new(),
+            }),
+            ProviderCapabilities::default(),
+        ));
+
+        let mut settings = ProviderSettings::new("acp");
+        settings.instance_id = Some("acp-cached".into());
+        let resolver = Arc::new(MapResolver(BTreeMap::from([(
+            "acp-cached".into(),
+            ResolvedProviderInstance {
+                instance_id: "acp-cached".into(),
+                display_name: "ACP Cached".into(),
+                accent_color: None,
+                enabled: true,
+                sanitized_settings: settings.clone(),
+                runtime_settings: settings,
+            },
+        )])));
+
+        let runtime = AgentRuntime::open_with_resolver(
+            &db_path,
+            [adapter.clone() as Arc<dyn ProviderAdapter>],
+            resolver,
+        )
+        .unwrap();
+
+        runtime.hydrate_cached_provider_catalogs().await;
+        let cold = runtime
+            .list_instance_catalog("acp-cached", ws.clone(), false)
+            .await
+            .unwrap();
+        assert_eq!(adapter.live_catalog_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(cold.models.len(), 1);
+        assert_eq!(cold.models[0].id, "cached-agy-model");
+        assert_eq!(cold.models[0].effort_levels, vec!["low", "high"]);
+
+        // Explicit `force_refresh = true` bypasses disk & memory caches and probes live.
+        let refreshed = runtime
+            .list_instance_catalog("acp-cached", ws, true)
+            .await
+            .unwrap();
+        assert_eq!(adapter.live_catalog_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(refreshed.models[0].id, "live-model");
+
+        runtime.shutdown().await;
+    }
+
+    /// Verifies probe-negotiated capabilities drive first-turn attachment delivery (`InlineImage` vs
+    /// `PathReference` byte-budget enforcement) before a live connection exists, and are cleared
+    /// cleanly by `invalidate_provider_catalog`.
+    #[tokio::test]
+    async fn probe_capabilities_drive_first_turn_attachment_delivery_and_budget() {
+        const SMALL_PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("runtime.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let adapter = Arc::new(DynamicCapabilityFixtureAdapter::new(
+            None,
+            ProviderCapabilities {
+                text_streaming: true,
+                interrupt: true,
+                approval: true,
+                question: true,
+                image_inline: true,
+                max_inline_attachment_bytes: Some(128),
+                max_inline_total_bytes: Some(256),
+                dynamic_capabilities: true,
+                ..ProviderCapabilities::default()
+            },
+        ));
+
+        let mut settings = ProviderSettings::new("acp");
+        settings.instance_id = Some("acp-probe-cap".into());
+        let resolver = Arc::new(MapResolver(BTreeMap::from([(
+            "acp-probe-cap".into(),
+            ResolvedProviderInstance {
+                instance_id: "acp-probe-cap".into(),
+                display_name: "ACP Probe Cap".into(),
+                accent_color: None,
+                enabled: true,
+                sanitized_settings: settings.clone(),
+                runtime_settings: settings.clone(),
+            },
+        )])));
+
+        let services = RuntimeServices::open_with_resolver(
+            &db_path,
+            [adapter as Arc<dyn ProviderAdapter>],
+            resolver,
+        )
+        .unwrap();
+        let runtime = services.runtime.clone();
+
+        // Populate cached probe capabilities before creating any thread or connection.
+        let status = runtime.probe_instance("acp-probe-cap").await.unwrap();
+        assert!(matches!(status, ProviderStatus::Available { .. }));
+
+        let thread_id = runtime
+            .create_thread(CreateThread {
+                workspace: ws,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: settings.clone(),
+                instance_id: Some("acp-probe-cap".into()),
+                permission_mode: Some(PermissionMode::Ask),
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap()
+            .id;
+
+        let staged_small = services
+            .attachments
+            .stage(
+                thread_id.to_string(),
+                None,
+                StageAttachmentInput::InlineBytes {
+                    file_name: "small.png".into(),
+                    mime_type: Some("image/png".into()),
+                    data_base64: SMALL_PNG_BASE64.into(),
+                    source: TurnAttachmentSource::Paste,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(staged_small.size_bytes <= 128);
+
+        // Oversized valid-header 200-byte PNG exceeds `max_inline_attachment_bytes = 128`.
+        let big_file = dir.path().join("big.png");
+        let mut big_bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        big_bytes.resize(200, 0);
+        std::fs::write(&big_file, &big_bytes).unwrap();
+        let staged_big = services
+            .attachments
+            .stage(
+                thread_id.to_string(),
+                None,
+                StageAttachmentInput::LocalFile {
+                    path: big_file.to_string_lossy().into_owned(),
+                    source: TurnAttachmentSource::Picker,
+                },
+            )
+            .await
+            .unwrap();
+
+        let to_meta = |s: &StagedAttachment| TurnAttachmentMeta {
+            id: s.id.clone(),
+            file_name: s.file_name.clone(),
+            mime_type: s.mime_type.clone(),
+            size_bytes: s.size_bytes,
+            source: s.source,
+            delivery: TurnAttachmentDelivery::PathReference,
+            claimed_path: None,
+            thumbnail_data_url: s.thumbnail_data_url.clone(),
+        };
+
+        let turn1 = Uuid::new_v4();
+        runtime
+            .send_turn(
+                thread_id,
+                turn1,
+                TurnInput {
+                    prompt: "check images".into(),
+                    attachments: vec![to_meta(&staged_small), to_meta(&staged_big)],
+                    references: Vec::new(),
+                    permission_mode: PermissionMode::Ask,
+                    model_id: None,
+                    reasoning_effort: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let snap = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let s = runtime.snapshot(thread_id).await.unwrap();
+                if s.turns
+                    .iter()
+                    .find(|t| t.id == turn1)
+                    .is_some_and(|t| t.status.is_terminal())
+                {
+                    return s;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let t1 = snap.turns.iter().find(|t| t.id == turn1).unwrap();
+        assert_eq!(
+            t1.attachments[0].delivery,
+            TurnAttachmentDelivery::InlineImage
+        );
+        assert_eq!(
+            t1.attachments[1].delivery,
+            TurnAttachmentDelivery::PathReference
+        );
+
+        // Invalidating instance cache drops stale probe capabilities so subsequent first turns fall back cleanly.
+        runtime
+            .invalidate_provider_catalog(Some("acp-probe-cap"))
+            .await;
+        assert!(runtime.cached_probe_capabilities(&settings).is_none());
+
+        runtime.shutdown().await;
+    }
+
+    /// Verifies disk-hydrated catalogs survive past the in-memory 5-minute TTL on `force_refresh = false`
+    /// without invoking `list_catalog`, while `force_refresh = true` probes live.
+    #[tokio::test]
+    async fn disk_hydrated_catalog_survives_past_ttl_until_forced_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("runtime.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let adapter = Arc::new(DynamicCapabilityFixtureAdapter::new(
+            Some(ProviderCatalog {
+                models: vec![ModelInfo {
+                    id: "disk-cached-model".into(),
+                    display_name: "Disk Cached".into(),
+                    description: None,
+                    supports_vision: true,
+                    effort_levels: vec!["high".into()],
+                    default_effort: Some("high".into()),
+                    context_window: None,
+                }],
+                slash_commands: Vec::new(),
+            }),
+            ProviderCapabilities::default(),
+        ));
+        let mut settings = ProviderSettings::new("acp");
+        settings.instance_id = Some("acp-ttl-disk".into());
+        let resolver = Arc::new(MapResolver(BTreeMap::from([(
+            "acp-ttl-disk".into(),
+            ResolvedProviderInstance {
+                instance_id: "acp-ttl-disk".into(),
+                display_name: "ACP TTL Disk".into(),
+                accent_color: None,
+                enabled: true,
+                sanitized_settings: settings.clone(),
+                runtime_settings: settings.clone(),
+            },
+        )])));
+
+        let services = RuntimeServices::open_with_options_and_resolver(
+            &db_path,
+            [adapter.clone() as Arc<dyn ProviderAdapter>],
+            RuntimeServicesOptions {
+                runtime: RuntimeOptions {
+                    catalog: CatalogCachePolicy {
+                        max_workspaces_per_provider: 16,
+                        ttl: Duration::from_millis(5),
+                    },
+                    ..RuntimeOptions::default()
+                },
+                ..RuntimeServicesOptions::default()
+            },
+            resolver,
+        )
+        .unwrap();
+        let runtime = services.runtime;
+
+        runtime.hydrate_cached_provider_catalogs().await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+
+        let catalog = runtime
+            .list_instance_catalog("acp-ttl-disk", ws.clone(), false)
+            .await
+            .unwrap();
+        assert_eq!(adapter.live_catalog_calls.load(Ordering::SeqCst), 0);
+        assert!(!catalog.stale);
+        assert_eq!(catalog.models[0].id, "disk-cached-model");
+
+        let refreshed = runtime
+            .list_instance_catalog("acp-ttl-disk", ws, true)
+            .await
+            .unwrap();
+        assert_eq!(adapter.live_catalog_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(refreshed.models[0].id, "live-model");
+
+        runtime.shutdown().await;
+    }
+
+    /// Verifies `hydrated_by_instance` and `disk_seeded_instances` enforce `MAX_PROVIDER_INSTANCES` (64)
+    /// across exact-at-cap and 65th over-cap insertions.
+    #[test]
+    fn provider_catalog_cache_enforces_max_provider_instances_bound_on_disk_hydration() {
+        let mut cache = ProviderCatalogCache::new(CatalogCachePolicy::default());
+        let sample = |id: &str| ProviderCatalog {
+            models: vec![ModelInfo {
+                id: id.into(),
+                display_name: id.into(),
+                description: None,
+                supports_vision: false,
+                effort_levels: Vec::new(),
+                default_effort: None,
+                context_window: None,
+            }],
+            slash_commands: Vec::new(),
+        };
+
+        for idx in 0..MAX_PROVIDER_INSTANCES {
+            let key = format!("inst-{idx:02}|acp|||");
+            assert!(
+                cache
+                    .hydrate_instance_catalog(key.clone(), sample(&format!("model-{idx}")))
+                    .is_some()
+            );
+            assert!(cache.has_disk_seed(&key));
+            assert_eq!(cache.hydrated_by_instance.len(), idx + 1);
+            assert_eq!(cache.disk_seeded_instances.len(), idx + 1);
+        }
+        assert_eq!(cache.hydrated_by_instance.len(), MAX_PROVIDER_INSTANCES);
+        assert_eq!(cache.disk_seeded_instances.len(), MAX_PROVIDER_INSTANCES);
+
+        // 65th instance evicts oldest hydrated entry and resets disk-seed set cleanly within bound.
+        let overflow_key = "inst-overflow|acp|||".to_string();
+        assert!(
+            cache
+                .hydrate_instance_catalog(overflow_key.clone(), sample("model-overflow"))
+                .is_some()
+        );
+        assert_eq!(cache.hydrated_by_instance.len(), MAX_PROVIDER_INSTANCES);
+        assert_eq!(cache.disk_seeded_instances.len(), 1);
+        assert!(cache.has_disk_seed(&overflow_key));
+
+        let lookup_ok = cache.get_fresh(&CatalogCacheKey {
+            provider_instance_key: overflow_key,
+            workspace_identity_key: "ws".into(),
+        });
+        assert_eq!(
+            lookup_ok.unwrap().models[0].id,
+            "model-overflow".to_string()
+        );
     }
 }
