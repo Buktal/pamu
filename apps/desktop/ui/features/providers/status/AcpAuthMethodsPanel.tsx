@@ -1,5 +1,6 @@
 /**
- * Three-way standard ACP authentication panel (`agent` / `terminal` / `env_var`) for external ACP Registry instances.
+ * Three-way standard ACP authentication panel (`agent` / `terminal` / `env_var`) for all ACP instances
+ * (official ACP Registry agents and custom local ACP agents).
  * Clearly decouples "CLI installed & launchable" from "Account authentication required",
  * handles native ACP `authenticate(methodId)`, Pamu integrated terminal handoff,
  * and zero-echo `env_var` secret submission stored strictly in Pamu's encrypted secrets store.
@@ -32,10 +33,10 @@ import { Button } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import type { ProviderInstanceState } from "@/features/providers";
 import { extractErrorMessage } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
 import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
+import type { ProviderInstanceState } from "./useProviderInstances";
 
 export interface AcpAuthMethodsPanelProps {
   instanceState: ProviderInstanceState;
@@ -268,7 +269,7 @@ function AcpAuthMethodCard({
     <div
       data-testid={`acp-auth-method-${method.id}`}
       data-auth-kind={method.kind}
-      className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-card p-3.5"
+      className="flex flex-col gap-3 rounded-md border border-border-subtle bg-card p-3.5"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
@@ -276,7 +277,7 @@ function AcpAuthMethodCard({
             <span className="text-sm font-medium text-foreground">
               {method.name}
             </span>
-            <span className="rounded-md bg-surface px-1.5 py-0.5 text-xs text-muted-foreground">
+            <span className="rounded-sm bg-surface px-1.5 py-0.5 text-xs text-muted-foreground">
               {tagLabel}
             </span>
           </div>
@@ -440,6 +441,16 @@ function AcpAuthMethodCard({
         <StatusAlert tone="destructive" density="compact" description={error} />
       )}
     </div>
+  );
+}
+
+// Returns whether the decoupled 3-way ACP authentication panel should be shown for an instance.
+export function shouldShowAcpAuthPanel(active: ProviderInstanceState): boolean {
+  return (
+    active.instance.driver === "acp" &&
+    (active.readiness.authMethods.length > 0 ||
+      active.readiness.auth?.status === "unauthenticated" ||
+      active.readiness.cliAvailable)
   );
 }
 

@@ -157,6 +157,64 @@ body";
     assert!(meta.description.contains("Second line"));
 }
 
+/// Verifies `append_provider_native_skills_bounded` deduplicates native commands, ignores non-native
+/// entries, and enforces `MAX_WORKSPACE_SKILLS` with a `skills_truncated` warning diagnostic.
+#[test]
+fn append_provider_native_skills_deduplicates_and_enforces_workspace_cap() {
+    use pamu_provider_api::{MAX_WORKSPACE_SKILLS, SlashCommandInfo, SlashCommandSource};
+
+    let mut out = crate::extensions::skills::DiscoveredSkills::default();
+    let mut commands = vec![SlashCommandInfo {
+        name: "/cmd-000".into(),
+        description: Some("Command 0".into()),
+        argument_hint: None,
+        source: SlashCommandSource::Native,
+    }];
+    commands.push(SlashCommandInfo {
+        name: "CMD-000".into(),
+        description: Some("Duplicate before cap".into()),
+        argument_hint: None,
+        source: SlashCommandSource::Native,
+    });
+    for idx in 1..=MAX_WORKSPACE_SKILLS {
+        commands.push(SlashCommandInfo {
+            name: format!("/cmd-{idx:03}"),
+            description: Some(format!("Command {idx}")),
+            argument_hint: None,
+            source: SlashCommandSource::Native,
+        });
+    }
+    commands.push(SlashCommandInfo {
+        name: "local-only".into(),
+        description: Some("Ignored local command".into()),
+        argument_hint: None,
+        source: SlashCommandSource::Local,
+    });
+
+    crate::extensions::skills::append_provider_native_skills_bounded(
+        &mut out,
+        &commands,
+        Some("acp"),
+        None,
+    );
+
+    assert_eq!(out.skills.len(), MAX_WORKSPACE_SKILLS);
+    assert_eq!(
+        out.skills
+            .iter()
+            .filter(|s| s.name.eq_ignore_ascii_case("cmd-000"))
+            .count(),
+        1
+    );
+    assert!(out.truncated);
+    assert!(
+        out.diagnostics
+            .iter()
+            .any(|diag| diag.code == "skills_truncated")
+    );
+    assert!(out.skills.iter().all(|s| s.name != "local-only"));
+}
+
 /// Verifies project trust digest includes `.claude/hooks/*` and `.pamu/worktree-setup.json`
 /// and fails closed on non-existent roots.
 #[test]

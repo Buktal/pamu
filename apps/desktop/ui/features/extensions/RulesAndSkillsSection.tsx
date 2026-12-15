@@ -7,6 +7,7 @@
 import type {
   ExtensionDiscoveryDiagnostic,
   ProjectRuleEntry,
+  ProviderInstanceConfig,
   SkillEntry,
   Workspace,
   WorkspaceExtensionsSnapshot,
@@ -25,7 +26,7 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setWorkspaceExtensionOverride } from "@/agent/extensions";
 import { openInExternalEditor } from "@/agent/shell";
@@ -46,15 +47,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toggleDisabledUserSkillList } from "@/lib/skillUtils";
-import {
-  appToast,
-  resolveExistingWorkspaceId,
-  useNavigationStore,
-  useSettingsStore,
-  useWorkspacesQuery,
-} from "@/state";
+import { appToast, useSettingsStore } from "@/state";
+import { ExtensionsProviderSelector } from "./ExtensionsProviderSelector";
 import { filterRulesAndSkills, summarizeDiagnostics } from "./skillHelpers";
-import { useWorkspaceExtensions } from "./useWorkspaceExtensions";
+import { useExtensionsScope } from "./useWorkspaceExtensions";
 
 export type OpenExtensionFileTarget =
   | { workspaceId: string; relativePath: string }
@@ -64,6 +60,10 @@ export interface RulesAndSkillsSectionBodyProps {
   workspaces: readonly Workspace[];
   selectedWorkspaceId: string | null;
   onSelectWorkspace: (workspaceId: string | null) => void;
+  providerInstances?: readonly ProviderInstanceConfig[];
+  selectedProviderInstanceId?: string;
+  defaultProviderInstanceId?: string | null;
+  onSelectProviderInstance?: (instanceId: string) => void;
   snapshot: WorkspaceExtensionsSnapshot;
   isFetching?: boolean;
   onRefresh: () => void;
@@ -416,6 +416,10 @@ export function RulesAndSkillsSectionBody({
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
+  providerInstances,
+  selectedProviderInstanceId,
+  defaultProviderInstanceId = null,
+  onSelectProviderInstance,
   snapshot,
   isFetching = false,
   onRefresh,
@@ -512,6 +516,13 @@ export function RulesAndSkillsSectionBody({
               </DropdownMenuGroup>
             </AppDropdownMenuContent>
           </DropdownMenu>
+
+          <ExtensionsProviderSelector
+            instances={providerInstances}
+            selectedInstanceId={selectedProviderInstanceId}
+            defaultInstanceId={defaultProviderInstanceId}
+            onSelectInstance={onSelectProviderInstance}
+          />
 
           <span className="text-sm text-muted-foreground">
             {t("extensions.summaryCounts", {
@@ -620,34 +631,18 @@ export function RulesAndSkillsSectionBody({
 
 // Connected Settings -> Extensions -> Rules & Skills container bound to app navigation and settings stores.
 export function RulesAndSkillsSection() {
-  const { workspaces, isLoading: workspacesLoading } = useWorkspacesQuery();
-  const selectedWorkspaceId = useNavigationStore(
-    (state) => state.selectedExtensionsWorkspaceId,
-  );
-  const setSelectedWorkspaceId = useNavigationStore(
-    (state) => state.setSelectedExtensionsWorkspaceId,
-  );
-  const effectiveWorkspaceId = useMemo(
-    () => resolveExistingWorkspaceId(selectedWorkspaceId, workspaces),
-    [selectedWorkspaceId, workspaces],
-  );
-  useEffect(() => {
-    if (
-      !workspacesLoading &&
-      selectedWorkspaceId !== null &&
-      effectiveWorkspaceId === null
-    ) {
-      setSelectedWorkspaceId(null);
-    }
-  }, [
-    effectiveWorkspaceId,
-    selectedWorkspaceId,
+  const {
+    workspaces,
+    validWorkspaceId,
     setSelectedWorkspaceId,
-    workspacesLoading,
-  ]);
-  const defaultProviderId = useSettingsStore(
-    (state) => state.settings.defaultProviderInstanceId,
-  );
+    providerInstances,
+    defaultProviderId,
+    effectiveProviderId,
+    setSelectedProviderId,
+    snapshot,
+    isFetching,
+    refresh,
+  } = useExtensionsScope();
   const disabledUserSkills = useSettingsStore(
     (state) => state.settings.disabledUserSkills,
   );
@@ -655,16 +650,15 @@ export function RulesAndSkillsSection() {
     (state) => state.setDisabledUserSkills,
   );
 
-  const { snapshot, isFetching, refresh } = useWorkspaceExtensions({
-    workspaceId: effectiveWorkspaceId,
-    providerInstanceId: defaultProviderId ?? "claude",
-  });
-
   return (
     <RulesAndSkillsSectionBody
       workspaces={workspaces}
-      selectedWorkspaceId={effectiveWorkspaceId}
+      selectedWorkspaceId={validWorkspaceId}
       onSelectWorkspace={setSelectedWorkspaceId}
+      providerInstances={providerInstances}
+      selectedProviderInstanceId={effectiveProviderId}
+      defaultProviderInstanceId={defaultProviderId}
+      onSelectProviderInstance={setSelectedProviderId}
       snapshot={snapshot}
       isFetching={isFetching}
       onRefresh={() => {

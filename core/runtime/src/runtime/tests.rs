@@ -1731,8 +1731,9 @@ mod catalog_and_probe_cache {
         ModelInfo, PermissionMode, ProviderAdapter, ProviderAuthStatus, ProviderCapabilities,
         ProviderCatalog, ProviderDescription, ProviderEvent, ProviderFuture,
         ProviderInstanceDescriptor, ProviderInstanceResolver, ProviderSession, ProviderSettings,
-        ProviderStatus, ResolvedProviderInstance, SessionContext, TurnAttachmentDelivery,
-        TurnAttachmentMeta, TurnAttachmentSource, TurnInput, TurnStatus,
+        ProviderStatus, ResolvedProviderInstance, SessionContext, SlashCommandInfo,
+        SlashCommandSource, TurnAttachmentDelivery, TurnAttachmentMeta, TurnAttachmentSource,
+        TurnInput, TurnStatus,
     };
     use tokio::sync::mpsc;
     use uuid::Uuid;
@@ -1740,6 +1741,7 @@ mod catalog_and_probe_cache {
     use crate::{
         AgentRuntime, CatalogCachePolicy, RuntimeOptions,
         attachments::{StageAttachmentInput, StagedAttachment},
+        extensions::{GetWorkspaceExtensionsRequest, SkillScope},
         model::{CreateThread, MAX_PROVIDER_INSTANCES},
         runtime::{
             catalog::{CatalogCacheKey, ProviderCatalogCache},
@@ -2250,6 +2252,126 @@ mod catalog_and_probe_cache {
             lookup_ok.unwrap().models[0].id,
             "model-overflow".to_string()
         );
+    }
+
+    /// Verifies `get_workspace_extensions` dynamically overlays ready native catalog commands as
+    /// `SkillScope::ProviderNative` (deduplicated and non-spawning) even over cached snapshots.
+    #[tokio::test]
+    async fn get_workspace_extensions_overlays_ready_catalog_native_skills_without_spawning() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("runtime.sqlite3");
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+
+        let adapter = Arc::new(DynamicCapabilityFixtureAdapter::new(
+            None,
+            ProviderCapabilities::default(),
+        ));
+        let mut settings = ProviderSettings::new("acp");
+        settings.instance_id = Some("acp-native".into());
+        let resolver = Arc::new(MapResolver(BTreeMap::from([(
+            "acp-native".into(),
+            ResolvedProviderInstance {
+                instance_id: "acp-native".into(),
+                display_name: "ACP Native Skills".into(),
+                accent_color: None,
+                enabled: true,
+                sanitized_settings: settings.clone(),
+                runtime_settings: settings.clone(),
+            },
+        )])));
+
+        let runtime = AgentRuntime::open_with_resolver(
+            &db_path,
+            [adapter.clone() as Arc<dyn ProviderAdapter>],
+            resolver,
+        )
+        .unwrap();
+
+        let thread = runtime
+            .create_thread(CreateThread {
+                workspace: ws,
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: settings,
+                instance_id: Some("acp-native".into()),
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        // Warm extension snapshot while catalog cache is empty: zero native skills, zero spawns.
+        let initial = runtime
+            .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+                workspace_id: thread.workspace_id,
+                worktree_path: None,
+                provider_instance_id: Some("acp-native".into()),
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+        assert!(
+            initial
+                .skills
+                .iter()
+                .all(|skill| skill.scope != SkillScope::ProviderNative)
+        );
+        assert_eq!(adapter.live_catalog_calls.load(Ordering::SeqCst), 0);
+
+        // Populate ready catalog commands and hydrate without spawning adapters.
+        *adapter.disk_catalog.lock().unwrap() = Some(ProviderCatalog {
+            models: Vec::new(),
+            slash_commands: vec![
+                SlashCommandInfo {
+                    name: "/review".into(),
+                    description: Some("Review current diff".into()),
+                    argument_hint: None,
+                    source: SlashCommandSource::Native,
+                },
+                SlashCommandInfo {
+                    name: "REVIEW".into(),
+                    description: Some("Case duplicate".into()),
+                    argument_hint: None,
+                    source: SlashCommandSource::Native,
+                },
+                SlashCommandInfo {
+                    name: "plan".into(),
+                    description: Some("Create execution plan".into()),
+                    argument_hint: None,
+                    source: SlashCommandSource::Native,
+                },
+                SlashCommandInfo {
+                    name: "local-helper".into(),
+                    description: Some("Local-only helper".into()),
+                    argument_hint: None,
+                    source: SlashCommandSource::Local,
+                },
+            ],
+        });
+        runtime.hydrate_cached_provider_catalogs().await;
+
+        let updated = runtime
+            .get_workspace_extensions(GetWorkspaceExtensionsRequest {
+                workspace_id: thread.workspace_id,
+                worktree_path: None,
+                provider_instance_id: Some("acp-native".into()),
+                force_refresh: false,
+            })
+            .await
+            .unwrap();
+        assert_eq!(adapter.live_catalog_calls.load(Ordering::SeqCst), 0);
+        let native_names: Vec<&str> = updated
+            .skills
+            .iter()
+            .filter(|skill| skill.scope == SkillScope::ProviderNative)
+            .map(|skill| skill.name.as_str())
+            .collect();
+        assert_eq!(native_names, vec!["review", "plan"]);
+
+        runtime.shutdown().await;
     }
 }
 

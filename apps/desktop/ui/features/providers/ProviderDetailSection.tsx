@@ -18,6 +18,7 @@ import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Input } from "@/components/ui/input";
+import type { TerminalExecutionRootRef } from "@/state";
 import { ProviderConfigForm } from "./config/ProviderConfigForm";
 import { useProviderInstanceForm } from "./config/useProviderInstanceForm";
 import {
@@ -25,6 +26,10 @@ import {
   PROVIDER_ACCENT_DOT_CLASS,
   resolveAccentDotClass,
 } from "./providerDrivers";
+import {
+  AcpAuthMethodsPanel,
+  shouldShowAcpAuthPanel,
+} from "./status/AcpAuthMethodsPanel";
 import { ProviderAuthSection } from "./status/ProviderAuthSection";
 import { ProviderCapabilityMatrix } from "./status/ProviderCapabilityMatrix";
 import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";
@@ -35,6 +40,7 @@ import type { ProviderInstanceState } from "./status/useProviderInstances";
 export interface ProviderDetailSectionProps {
   active: ProviderInstanceState;
   hostActionsAvailable: boolean;
+  terminalRoot?: TerminalExecutionRootRef | null;
   onRecheck: (instanceId: string) => Promise<void>;
   onUpdate: (
     input: UpdateProviderInstanceInput,
@@ -51,6 +57,7 @@ export interface ProviderDetailSectionProps {
 export function ProviderDetailSection({
   active,
   hostActionsAvailable,
+  terminalRoot = null,
   onRecheck,
   onUpdate,
   onToggleEnabled,
@@ -211,11 +218,20 @@ export function ProviderDetailSection({
         supportsGuidance={guidance.supportsGuidance}
         guidance={guidance.guidance}
         loadingGuidance={guidance.loading}
+        terminalRoot={terminalRoot}
         onRecheck={() => void onRecheck(active.instance.id)}
         onOpenDocs={() => void onOpenDocs(active.instance.driver)}
       />
 
-      {/* 2. Authentication & Antigravity In-App Login */}
+      {/* 2. Authentication & Antigravity Login (+ 3-way ACP Standard Auth for all ACP instances) */}
+      {shouldShowAcpAuthPanel(active) && (
+        <AcpAuthMethodsPanel
+          instanceState={active}
+          terminalRoot={terminalRoot}
+          onUpdateInstance={onUpdate}
+          onRecheck={onRecheck}
+        />
+      )}
       <ProviderAuthSection
         active={active}
         authMethod={form.draft.authMethod}

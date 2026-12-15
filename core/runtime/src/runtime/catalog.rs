@@ -20,6 +20,7 @@ use pamu_provider_api::{
 
 use crate::{
     RuntimeError,
+    extensions::{DiscoveredSkills, append_provider_native_skills_bounded},
     support::now_epoch_millis,
     workspace::{canonicalize_local_workspace, identity_key_for_stored_path},
 };
@@ -256,6 +257,63 @@ impl ProviderCatalogCache {
         self.hydrated_by_instance
             .get(&key.provider_instance_key)
             .and_then(|entry| find_in_models(&entry.models))
+    }
+
+    /// Reads cached or disk-hydrated native slash commands for `instance_id` without spawning CLIs.
+    pub(super) fn lookup_slash_commands(
+        &self,
+        instance_id: &str,
+        settings: Option<&ProviderSettings>,
+        workspace: Option<&Path>,
+    ) -> Vec<SlashCommandInfo> {
+        let ws_key = workspace.map(|path| identity_key_for_stored_path(&path.to_string_lossy()).1);
+        let pick_from_bucket = |bucket: &ProviderCatalogBucket| -> Option<Vec<SlashCommandInfo>> {
+            if let Some(wk) = ws_key.as_deref()
+                && let Some(entry) = bucket
+                    .entries
+                    .peek(wk)
+                    .filter(|entry| !entry.slash_commands.is_empty())
+            {
+                return Some(entry.slash_commands.clone());
+            }
+            bucket
+                .entries
+                .iter()
+                .find_map(|(_, entry)| (!entry.slash_commands.is_empty()).then_some(entry))
+                .map(|entry| entry.slash_commands.clone())
+        };
+
+        let lookup = |exact_key: Option<&str>,
+                      prefix: Option<&str>|
+         -> Option<Vec<SlashCommandInfo>> {
+            let match_key = |candidate: &str| {
+                exact_key.is_some_and(|key| candidate == key)
+                    || prefix.is_some_and(|pfx| candidate.starts_with(pfx))
+            };
+            self.buckets
+                .iter()
+                .filter(|(key, _)| match_key(key))
+                .find_map(|(_, bucket)| pick_from_bucket(bucket))
+                .or_else(|| {
+                    self.hydrated_by_instance
+                        .iter()
+                        .filter(|(key, entry)| match_key(key) && !entry.slash_commands.is_empty())
+                        .map(|(_, entry)| entry.slash_commands.clone())
+                        .next()
+                })
+        };
+
+        if let Some(settings) = settings {
+            let inst_key = provider_instance_key(settings);
+            if let Some(cmds) = lookup(Some(&inst_key), None) {
+                return cmds;
+            }
+        }
+        let trimmed = instance_id.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        lookup(None, Some(&format!("{trimmed}|"))).unwrap_or_default()
     }
 
     /// Updates one workspace LRU bucket entry and mirrors onto `hydrated_by_instance` only when tracked.
@@ -679,5 +737,60 @@ impl AgentRuntime {
             }
         };
         Ok(snapshot)
+    }
+
+    /// Resolves driver id, remote OpenCode flag, and sanitized settings for `provider_instance_id`.
+    pub(in crate::runtime) fn resolve_extension_driver(
+        &self,
+        provider_instance_id: Option<&str>,
+    ) -> (Option<String>, bool, Option<ProviderSettings>) {
+        match provider_instance_id {
+            Some(instance_id) => match self.inner.instance_resolver.resolve_instance(instance_id) {
+                Ok(resolved) => {
+                    let is_remote_oc = resolved.sanitized_settings.provider == "opencode"
+                        && resolved
+                            .sanitized_settings
+                            .server_url
+                            .as_deref()
+                            .is_some_and(|u| !u.trim().is_empty());
+                    (
+                        Some(resolved.sanitized_settings.provider.clone()),
+                        is_remote_oc,
+                        Some(resolved.sanitized_settings),
+                    )
+                }
+                Err(_) => (Some(instance_id.to_string()), false, None),
+            },
+            None => (None, false, None),
+        }
+    }
+
+    /// Overlays passive cached or disk-hydrated provider-native slash commands onto `skills_res`.
+    pub(in crate::runtime) async fn overlay_catalog_native_skills(
+        &self,
+        instance_id: Option<&str>,
+        settings: Option<&ProviderSettings>,
+        execution_path: Option<&Path>,
+        workspace_id: Option<uuid::Uuid>,
+        active_driver: Option<&str>,
+        skills_res: &mut DiscoveredSkills,
+    ) {
+        let Some(instance_id) = instance_id else {
+            return;
+        };
+        let commands = {
+            let state = self.inner.state.lock().await;
+            state
+                .catalog_cache
+                .lookup_slash_commands(instance_id, settings, execution_path)
+        };
+        if !commands.is_empty() {
+            append_provider_native_skills_bounded(
+                skills_res,
+                &commands,
+                active_driver,
+                workspace_id,
+            );
+        }
     }
 }

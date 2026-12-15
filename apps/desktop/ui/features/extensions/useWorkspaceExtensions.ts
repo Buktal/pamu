@@ -1,11 +1,20 @@
 /**
- * React Query hook fetching passive `WorkspaceExtensionsSnapshot` data for either User Global
- * scope or a registered workspace / managed worktree, with explicit cache-bypass refresh.
+ * React Query hooks resolving shared workspace/provider scope and fetching passive
+ * `WorkspaceExtensionsSnapshot` payloads across Rules & Skills and External MCP settings views.
  */
-import type { WorkspaceExtensionsSnapshot } from "@pamu/contracts";
+import type {
+  ProviderInstanceConfig,
+  WorkspaceExtensionsSnapshot,
+} from "@pamu/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { getWorkspaceExtensions } from "@/agent/extensions";
+import {
+  resolveExistingWorkspaceId,
+  useNavigationStore,
+  useSettingsStore,
+  useWorkspacesQuery,
+} from "@/state";
 
 export const EMPTY_EXTENSIONS_SNAPSHOT: WorkspaceExtensionsSnapshot = {
   workspaceId: null,
@@ -30,6 +39,23 @@ export interface UseWorkspaceExtensionsParams {
   worktreePath?: string | null;
   providerInstanceId?: string | null;
   enabled?: boolean;
+}
+
+// Resolves a valid configured provider instance ID from explicit selection, app default, or configured order.
+export function resolveSelectedExtensionsProviderId(
+  selectedId: string | null,
+  instances: readonly ProviderInstanceConfig[],
+  defaultId: string | null,
+): string {
+  if (selectedId && instances.some((inst) => inst.id === selectedId)) {
+    return selectedId;
+  }
+  if (defaultId && instances.some((inst) => inst.id === defaultId)) {
+    return defaultId;
+  }
+  return (
+    instances.find((inst) => inst.enabled)?.id ?? instances[0]?.id ?? "claude"
+  );
 }
 
 // Builds the deterministic React Query key for a workspace/provider extensions snapshot.
@@ -90,5 +116,86 @@ export function useWorkspaceExtensions({
     isFetching: query.isFetching,
     error: query.error,
     refresh,
+  };
+}
+
+// Shares workspace and Provider instance scope selection across Rules & Skills and External MCP pages.
+export function useExtensionsScope() {
+  const { workspaces, isLoading: workspacesLoading } = useWorkspacesQuery();
+  const selectedWorkspaceId = useNavigationStore(
+    (state) => state.selectedExtensionsWorkspaceId,
+  );
+  const setSelectedWorkspaceId = useNavigationStore(
+    (state) => state.setSelectedExtensionsWorkspaceId,
+  );
+  const selectedProviderId = useNavigationStore(
+    (state) => state.selectedExtensionsProviderInstanceId,
+  );
+  const setSelectedProviderId = useNavigationStore(
+    (state) => state.setSelectedExtensionsProviderInstanceId,
+  );
+  const providerInstancesRecord = useSettingsStore(
+    (state) => state.settings.providerInstances,
+  );
+  const defaultProviderId = useSettingsStore(
+    (state) => state.settings.defaultProviderInstanceId,
+  );
+
+  const providerInstances = useMemo(
+    () => Object.values(providerInstancesRecord),
+    [providerInstancesRecord],
+  );
+  const validWorkspaceId = useMemo(
+    () => resolveExistingWorkspaceId(selectedWorkspaceId, workspaces),
+    [selectedWorkspaceId, workspaces],
+  );
+  const effectiveProviderId = useMemo(
+    () =>
+      resolveSelectedExtensionsProviderId(
+        selectedProviderId,
+        providerInstances,
+        defaultProviderId,
+      ),
+    [defaultProviderId, providerInstances, selectedProviderId],
+  );
+
+  useEffect(() => {
+    if (
+      !workspacesLoading &&
+      selectedWorkspaceId !== null &&
+      validWorkspaceId === null
+    ) {
+      setSelectedWorkspaceId(null);
+    }
+  }, [
+    selectedWorkspaceId,
+    setSelectedWorkspaceId,
+    validWorkspaceId,
+    workspacesLoading,
+  ]);
+
+  useEffect(() => {
+    if (
+      selectedProviderId !== null &&
+      !providerInstances.some((inst) => inst.id === selectedProviderId)
+    ) {
+      setSelectedProviderId(null);
+    }
+  }, [providerInstances, selectedProviderId, setSelectedProviderId]);
+
+  const extensions = useWorkspaceExtensions({
+    workspaceId: validWorkspaceId,
+    providerInstanceId: effectiveProviderId,
+  });
+
+  return {
+    workspaces,
+    validWorkspaceId,
+    setSelectedWorkspaceId,
+    providerInstances,
+    defaultProviderId,
+    effectiveProviderId,
+    setSelectedProviderId,
+    ...extensions,
   };
 }

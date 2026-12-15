@@ -182,28 +182,6 @@ impl AgentRuntime {
         Ok((resolved_root, trusts, overrides))
     }
 
-    /// Resolves the provider driver identifier and whether `provider_instance_id` targets remote OpenCode.
-    fn resolve_extension_driver(
-        &self,
-        provider_instance_id: Option<&str>,
-    ) -> (Option<String>, bool) {
-        match provider_instance_id {
-            Some(instance_id) => match self.inner.instance_resolver.resolve_instance(instance_id) {
-                Ok(resolved) => {
-                    let is_remote_oc = resolved.sanitized_settings.provider == "opencode"
-                        && resolved
-                            .sanitized_settings
-                            .server_url
-                            .as_deref()
-                            .is_some_and(|u| !u.trim().is_empty());
-                    (Some(resolved.sanitized_settings.provider), is_remote_oc)
-                }
-                Err(_) => (Some(instance_id.to_string()), false),
-            },
-            None => (None, false),
-        }
-    }
-
     /// Returns a passive, secret-free snapshot of workspace rules, skills, external MCP servers,
     /// and diagnostics. Never spawns untrusted or disabled MCP servers on passive reads and NEVER
     /// injects project rules into turn prompts.
@@ -214,7 +192,7 @@ impl AgentRuntime {
         let (resolved_root, trusts, overrides) = self
             .resolve_extensions_context(request.workspace_id, request.worktree_path)
             .await?;
-        let (active_driver, is_remote_opencode) =
+        let (active_driver, is_remote_opencode, provider_settings) =
             self.resolve_extension_driver(request.provider_instance_id.as_deref());
         let user_configs = self.external_mcp_resolver().list_configs();
 
@@ -225,7 +203,7 @@ impl AgentRuntime {
                 .map(|r| r.execution_root_key.clone())
                 .unwrap_or_default(),
         );
-        let (rules_res, skills_res) = self
+        let (rules_res, mut skills_res) = self
             .load_or_discover_rules_and_skills(
                 cache_key,
                 resolved_root.as_ref().map(|r| r.workspace_id),
@@ -234,6 +212,15 @@ impl AgentRuntime {
                 request.force_refresh,
             )
             .await?;
+        self.overlay_catalog_native_skills(
+            request.provider_instance_id.as_deref(),
+            provider_settings.as_ref(),
+            resolved_root.as_ref().map(|r| r.execution_path.as_path()),
+            resolved_root.as_ref().map(|r| r.workspace_id),
+            active_driver.as_deref(),
+            &mut skills_res,
+        )
+        .await;
         let (workspace_mcp, native_config_notices, native_mcps) = discover_workspace_mcp_bundle(
             resolved_root.as_ref().map(|r| r.execution_path.clone()),
             active_driver.as_deref(),

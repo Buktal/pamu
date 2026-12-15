@@ -1,15 +1,8 @@
 /**
  * Public entry point for the Agent Marketplace sub-module (`store` / `detail` / `manage` views,
- * read-only official-channel command guidance dialogs, 3-way ACP auth panel,
- * pure catalog filtering & action helpers, and bilingual copy).
+ * read-only official-channel command guidance dialogs, pure catalog filtering & action helpers,
+ * and bilingual copy).
  */
-export {
-  AcpAuthMethodsPanel,
-  type AcpAuthMethodsPanelProps,
-  buildEnvVarSecretUpdateInput,
-  runAgentAuthFlow,
-  runTerminalAuthHandoff,
-} from "./AcpAuthMethodsPanel";
 export {
   AgentBrandIcon,
   type AgentBrandIconProps,

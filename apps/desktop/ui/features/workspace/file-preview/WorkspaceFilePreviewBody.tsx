@@ -11,7 +11,7 @@ import {
   FolderOpen,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { CodeView } from "@/components/code-view";
@@ -24,6 +24,7 @@ import {
   type ClassifiedFilePreview,
   formatFileByteSize,
   type PreviewViewMode,
+  resolvePendingPreviewLineScroll,
 } from "./filePreviewModel";
 
 export interface WorkspaceFilePreviewBodyProps {
@@ -57,9 +58,11 @@ export function WorkspaceFilePreviewBody({
   onRetry,
 }: WorkspaceFilePreviewBodyProps) {
   const { t } = useTranslation();
-  const codeViewerRef = useRef<CodeViewHandle<undefined, undefined> | null>(
-    null,
-  );
+  const [codeViewerHandle, setCodeViewerHandle] = useState<CodeViewHandle<
+    undefined,
+    undefined
+  > | null>(null);
+  const lastAppliedScrollKeyRef = useRef<string | null>(null);
   const codeTargetPath =
     !loading &&
     !error &&
@@ -74,30 +77,28 @@ export function WorkspaceFilePreviewBody({
   const targetLineNumber = targetLine?.line ?? null;
   const targetLineNonce = targetLine?.nonce ?? null;
 
-  // Scrolls the active CodeView instance to a requested grep match line after the source viewer mounts.
+  // Scrolls the active CodeView instance to a requested grep match line even if worker pool init was cold.
   useEffect(() => {
-    if (
-      !codeTargetPath ||
-      targetLineNumber === null ||
-      targetLineNonce === null
-    )
-      return;
-    const scrollTarget = {
-      type: "line" as const,
-      id: `file:${codeTargetPath}`,
-      lineNumber: targetLineNumber,
-      align: "center" as const,
-      behavior: "instant" as const,
-    };
-    if (codeViewerRef.current) {
-      codeViewerRef.current.scrollTo(scrollTarget);
+    const { nextAppliedScrollKey, scrollTarget } =
+      resolvePendingPreviewLineScroll({
+        codeTargetPath,
+        targetLineNumber,
+        targetLineNonce,
+        viewerReady: codeViewerHandle !== null,
+        lastAppliedScrollKey: lastAppliedScrollKeyRef.current,
+      });
+    lastAppliedScrollKeyRef.current = nextAppliedScrollKey;
+    if (!scrollTarget || !codeViewerHandle) {
       return;
     }
-    const raf = requestAnimationFrame(() => {
-      codeViewerRef.current?.scrollTo(scrollTarget);
+    codeViewerHandle.scrollTo({
+      type: "line",
+      id: scrollTarget.id,
+      lineNumber: scrollTarget.lineNumber,
+      align: "center",
+      behavior: "instant",
     });
-    return () => cancelAnimationFrame(raf);
-  }, [codeTargetPath, targetLineNonce, targetLineNumber]);
+  }, [codeTargetPath, codeViewerHandle, targetLineNonce, targetLineNumber]);
 
   if (loading) {
     return (
@@ -287,7 +288,7 @@ export function WorkspaceFilePreviewBody({
       ) : (
         <CodeView
           type="file"
-          viewerRef={codeViewerRef}
+          viewerRef={setCodeViewerHandle}
           path={classified.relativePath}
           content={classified.content}
           lineCount={classified.lineCount}

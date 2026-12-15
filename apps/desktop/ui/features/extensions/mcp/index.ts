@@ -14,7 +14,12 @@ export {
   type ExternalMcpFormDialogBodyProps,
   type ExternalMcpFormDialogProps,
 } from "./ExternalMcpFormDialog";
-export { ExternalMcpRow, type ExternalMcpRowProps } from "./ExternalMcpRow";
+export {
+  ExternalMcpRow,
+  type ExternalMcpRowProps,
+  McpToolsListPanel,
+  type McpToolsListPanelProps,
+} from "./ExternalMcpRow";
 export {
   ExternalMcpSection,
   ExternalMcpSectionBody,

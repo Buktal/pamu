@@ -122,27 +122,43 @@ pub fn discover_skills(
     let mut combined = Vec::with_capacity(ws_dedup.len() + user_dedup.len());
     combined.extend(ws_dedup);
     combined.extend(user_dedup);
-    append_provider_native_skills(
-        &mut combined,
+    out.skills = combined;
+    append_provider_native_skills_bounded(
+        &mut out,
         provider_native_commands,
         active_driver,
         workspace_id,
     );
-
-    if combined.len() > MAX_WORKSPACE_SKILLS {
-        combined.truncate(MAX_WORKSPACE_SKILLS);
-        out.truncated = true;
-        out.diagnostics.push(ExtensionDiscoveryDiagnostic {
-            code: "skills_truncated".into(),
-            severity: "warning".into(),
-            path: None,
-            message: format!(
-                "Discovered skills exceeded cap of {MAX_WORKSPACE_SKILLS}; remaining entries omitted"
-            ),
-        });
-    }
-    out.skills = combined;
     out
+}
+
+/// Appends deduplicated provider-native slash commands to `out` while enforcing `MAX_WORKSPACE_SKILLS`.
+pub fn append_provider_native_skills_bounded(
+    out: &mut DiscoveredSkills,
+    provider_native_commands: &[SlashCommandInfo],
+    active_driver: Option<&str>,
+    workspace_id: Option<Uuid>,
+) {
+    append_provider_native_skills(
+        &mut out.skills,
+        provider_native_commands,
+        active_driver,
+        workspace_id,
+    );
+    if out.skills.len() > MAX_WORKSPACE_SKILLS {
+        out.skills.truncate(MAX_WORKSPACE_SKILLS);
+        if !out.truncated {
+            out.truncated = true;
+            out.diagnostics.push(ExtensionDiscoveryDiagnostic {
+                code: "skills_truncated".into(),
+                severity: "warning".into(),
+                path: None,
+                message: format!(
+                    "Discovered skills exceeded cap of {MAX_WORKSPACE_SKILLS}; remaining entries omitted"
+                ),
+            });
+        }
+    }
 }
 
 /// Scans all workspace-level skill roots beneath `execution_root`.
@@ -243,7 +259,7 @@ fn append_provider_native_skills(
     active_driver: Option<&str>,
     workspace_id: Option<Uuid>,
 ) {
-    let existing_names: HashSet<String> = combined
+    let mut existing_names: HashSet<String> = combined
         .iter()
         .map(|s| s.name.to_ascii_lowercase())
         .collect();
@@ -253,13 +269,15 @@ fn append_provider_native_skills(
             continue;
         }
         let clean_name = cmd.name.trim().trim_start_matches('/').to_string();
-        if clean_name.is_empty() || existing_names.contains(&clean_name.to_ascii_lowercase()) {
+        let clean_lower = clean_name.to_ascii_lowercase();
+        if clean_name.is_empty() || existing_names.contains(&clean_lower) {
             continue;
         }
+        existing_names.insert(clean_lower.clone());
         let (description, description_truncated) =
             truncate_skill_description(cmd.description.as_deref().unwrap_or(""));
         combined.push(SkillEntry {
-            id: format!("native:{driver_label}:{}", clean_name.to_ascii_lowercase()),
+            id: format!("native:{driver_label}:{clean_lower}"),
             name: clean_name,
             description,
             description_truncated,

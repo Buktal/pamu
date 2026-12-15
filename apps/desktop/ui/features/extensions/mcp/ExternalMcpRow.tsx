@@ -8,9 +8,12 @@ import type {
   McpConflictState,
   McpServerState,
   McpServerStatus,
+  McpToolSummary,
 } from "@pamu/contracts";
 import { cn } from "cn";
 import {
+  ChevronDown,
+  ChevronRight,
   Copy,
   Pencil,
   PlugZap,
@@ -18,10 +21,57 @@ import {
   ShieldOff,
   Trash2,
 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { McpFailureDiagnosticPopover } from "./McpFailureDiagnosticPopover";
+
+export interface McpToolsListPanelProps {
+  serverId: string;
+  tools: readonly McpToolSummary[];
+}
+
+// Read-only expandable list of discovered MCP tools and descriptions for a connected server.
+export function McpToolsListPanel({ serverId, tools }: McpToolsListPanelProps) {
+  const { t } = useTranslation();
+  return (
+    <div
+      data-testid={`mcp-tools-list-${serverId}`}
+      className="rounded-lg border border-border-subtle bg-surface p-2.5"
+    >
+      <div className="mb-1.5 text-xs font-medium text-muted-foreground">
+        {t("extensions.mcp.toolsListTitle", {
+          count: tools.length,
+        })}
+      </div>
+      {tools.length === 0 ? (
+        <p className="text-xs text-subtle-foreground">
+          {t("extensions.mcp.toolsListEmpty")}
+        </p>
+      ) : (
+        <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pr-1">
+          {tools.map((tool) => (
+            <li
+              key={tool.name}
+              data-testid={`mcp-tool-item-${serverId}-${tool.name}`}
+              className="flex flex-col gap-0.5 rounded-md border border-border-subtle bg-card px-2.5 py-1.5"
+            >
+              <span className="font-mono text-xs font-medium text-foreground">
+                {tool.name}
+              </span>
+              {tool.description?.trim() && (
+                <p className="text-xs text-muted-foreground">
+                  {tool.description.trim()}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export interface ExternalMcpRowProps {
   server: McpServerState;
@@ -83,6 +133,7 @@ export function ExternalMcpRow({
   onDelete,
 }: ExternalMcpRowProps) {
   const { t } = useTranslation();
+  const [toolsExpanded, setToolsExpanded] = useState(false);
   const effectiveStatus: McpServerStatus = isProbing
     ? "connecting"
     : server.status;
@@ -157,12 +208,26 @@ export function ExternalMcpRow({
                 </span>
               )}
               {effectiveStatus === "connected" && server.toolCount !== null && (
-                <span
+                <button
+                  type="button"
+                  aria-expanded={toolsExpanded}
+                  aria-label={t("extensions.mcp.toggleToolsLabel", {
+                    name: server.name,
+                    count: server.toolCount,
+                  })}
                   data-testid={`mcp-tool-count-${server.id}`}
-                  className="rounded-md bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground"
+                  onClick={() => setToolsExpanded((prev) => !prev)}
+                  className="inline-flex items-center gap-1 rounded-md bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  {t("extensions.mcp.toolCount", { count: server.toolCount })}
-                </span>
+                  {toolsExpanded ? (
+                    <ChevronDown className="size-3 shrink-0" />
+                  ) : (
+                    <ChevronRight className="size-3 shrink-0" />
+                  )}
+                  <span>
+                    {t("extensions.mcp.toolCount", { count: server.toolCount })}
+                  </span>
+                </button>
               )}
             </div>
 
@@ -301,6 +366,12 @@ export function ExternalMcpRow({
           )}
         </div>
       </div>
+
+      {effectiveStatus === "connected" &&
+        server.toolCount !== null &&
+        toolsExpanded && (
+          <McpToolsListPanel serverId={server.id} tools={server.tools} />
+        )}
     </div>
   );
 }

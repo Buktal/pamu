@@ -27,7 +27,10 @@ export {
   resolveInstanceSwitcherLabel,
 } from "./providerDrivers";
 export {
+  AcpAuthMethodsPanel,
+  type AcpAuthMethodsPanelProps,
   buildCapabilityMatrix,
+  buildEnvVarSecretUpdateInput,
   type CapabilityMatrixItem,
   type CapabilitySupportState,
   CHECKING_READINESS,
@@ -44,6 +47,10 @@ export {
   readinessBadgeSpec,
   resolveActiveInstanceId,
   resolveEffectiveCapabilities,
+  runAgentAuthFlow,
+  runTerminalAuthHandoff,
+  shouldShowAcpAuthPanel,
   shouldShowFirstLaunchOnboarding,
   useProviderInstances,
+  useProviderTerminalRoot,
 } from "./status";

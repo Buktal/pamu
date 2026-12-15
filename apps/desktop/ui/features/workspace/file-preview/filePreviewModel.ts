@@ -208,3 +208,48 @@ export function sanitizePreviewErrorMessage(
   }
   return safe.trim() || raw;
 }
+
+export interface PendingPreviewLineScrollInput {
+  codeTargetPath: string | null;
+  targetLineNumber: number | null;
+  targetLineNonce: number | null;
+  viewerReady: boolean;
+  lastAppliedScrollKey: string | null;
+}
+
+export interface PendingPreviewLineScrollResult {
+  nextAppliedScrollKey: string | null;
+  scrollTarget: {
+    id: string;
+    lineNumber: number;
+  } | null;
+}
+
+// Reconciles pending grep line jumps across unready worker pools, idle rebuilds, and repeated clicks.
+export function resolvePendingPreviewLineScroll({
+  codeTargetPath,
+  targetLineNumber,
+  targetLineNonce,
+  viewerReady,
+  lastAppliedScrollKey,
+}: PendingPreviewLineScrollInput): PendingPreviewLineScrollResult {
+  if (
+    !codeTargetPath ||
+    targetLineNumber === null ||
+    targetLineNonce === null ||
+    !viewerReady
+  ) {
+    return { nextAppliedScrollKey: null, scrollTarget: null };
+  }
+  const scrollKey = `${codeTargetPath}:${targetLineNonce}:${targetLineNumber}`;
+  if (lastAppliedScrollKey === scrollKey) {
+    return { nextAppliedScrollKey: lastAppliedScrollKey, scrollTarget: null };
+  }
+  return {
+    nextAppliedScrollKey: scrollKey,
+    scrollTarget: {
+      id: `file:${codeTargetPath}`,
+      lineNumber: targetLineNumber,
+    },
+  };
+}

@@ -18,8 +18,16 @@ import {
   pickWorkspaceDirectory,
   subscribeProviderAuthChanged,
 } from "@/agent/shell";
+import { resolveWorkspaceMainExecutionRoot } from "@/lib/executionRoot";
 import { useSafeQueryClient } from "@/lib/queryClient";
-import { appToast, useSettingsStore } from "@/state";
+import {
+  appToast,
+  type TerminalExecutionRootRef,
+  useNavigationStore,
+  useSettingsStore,
+  useThreadsQuery,
+  useWorkspacesQuery,
+} from "@/state";
 import {
   groupProviderInstances,
   MAX_PROVIDER_INSTANCES,
@@ -338,4 +346,22 @@ export function useProviderInstances() {
     browseDirectory,
     openDocs,
   };
+}
+
+// Resolves the main-directory terminal root preferring the active thread's workspace when present.
+export function useProviderTerminalRoot(): TerminalExecutionRootRef | null {
+  const activeThreadId = useNavigationStore((state) => state.activeThreadId);
+  const activeWorkspaceId = useNavigationStore(
+    (state) => state.activeWorkspaceId,
+  );
+  const { threads } = useThreadsQuery();
+  const { workspaces } = useWorkspacesQuery();
+  const preferredWorkspaceId =
+    (activeThreadId
+      ? threads.find((thread) => thread.id === activeThreadId)?.workspaceId
+      : undefined) ?? activeWorkspaceId;
+  return useMemo(
+    () => resolveWorkspaceMainExecutionRoot(workspaces, preferredWorkspaceId),
+    [preferredWorkspaceId, workspaces],
+  );
 }

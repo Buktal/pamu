@@ -73,9 +73,11 @@ export interface TerminalStoreTransport {
 export interface TerminalStoreState {
   drawerOpen: boolean;
   drawerSize: number;
+  commandTargetRoot: TerminalExecutionRootRef | null;
   byRoot: Record<string, ExecutionRootTerminalState>;
   setDrawerOpen: (open: boolean) => void;
   setDrawerSize: (size: number) => void;
+  setCommandTargetRoot: (root: TerminalExecutionRootRef | null) => void;
   openDrawerForRoot: (target: TerminalExecutionRootRef | null) => Promise<void>;
   toggleDrawerForRoot: (
     target: TerminalExecutionRootRef | null,
@@ -395,15 +397,24 @@ export function createTerminalStore(
             initialState?.drawerSize !== undefined
               ? clampTerminalDrawerSize(initialState.drawerSize)
               : DEFAULT_TERMINAL_DRAWER_SIZE,
+          commandTargetRoot: null,
           byRoot: initialState?.byRoot ?? {},
 
           // Explicitly opens or collapses the bottom terminal drawer without affecting PTYs.
-          setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
+          setDrawerOpen: (drawerOpen) =>
+            set((state) => ({
+              drawerOpen,
+              commandTargetRoot: drawerOpen ? state.commandTargetRoot : null,
+            })),
 
           // Clamps and persists the dragged bottom terminal drawer height percentage.
           setDrawerSize: (size) => {
             set({ drawerSize: clampTerminalDrawerSize(size) });
           },
+
+          // Binds an explicit execution root override when launching a command outside the workspace stage.
+          setCommandTargetRoot: (commandTargetRoot) =>
+            set({ commandTargetRoot }),
 
           // Opens the drawer for an execution root, syncing live host sessions and lazily spawning the first tab.
           openDrawerForRoot: async (target) => {
@@ -616,6 +627,9 @@ export function createTerminalStore(
                 drawerOpen: transition.shouldCollapseDrawer
                   ? false
                   : state.drawerOpen,
+                commandTargetRoot: transition.shouldCollapseDrawer
+                  ? null
+                  : state.commandTargetRoot,
                 byRoot: nextByRoot,
               };
             });
@@ -641,7 +655,12 @@ export function createTerminalStore(
                 state.byRoot,
                 (key) => key === rootKey,
               );
-              return nextByRoot ? { byRoot: nextByRoot } : state;
+              const clearTarget = state.commandTargetRoot?.rootKey === rootKey;
+              if (!nextByRoot && !clearTarget) return state;
+              return {
+                ...(nextByRoot ? { byRoot: nextByRoot } : {}),
+                ...(clearTarget ? { commandTargetRoot: null } : {}),
+              };
             });
           },
 
@@ -652,7 +671,13 @@ export function createTerminalStore(
               const nextByRoot = omitRootsMatching(state.byRoot, (key) =>
                 key.startsWith(prefix),
               );
-              return nextByRoot ? { byRoot: nextByRoot } : state;
+              const clearTarget =
+                state.commandTargetRoot?.workspaceId === workspaceId;
+              if (!nextByRoot && !clearTarget) return state;
+              return {
+                ...(nextByRoot ? { byRoot: nextByRoot } : {}),
+                ...(clearTarget ? { commandTargetRoot: null } : {}),
+              };
             });
           },
 
@@ -661,6 +686,7 @@ export function createTerminalStore(
             set({
               drawerOpen: false,
               drawerSize: DEFAULT_TERMINAL_DRAWER_SIZE,
+              commandTargetRoot: null,
               byRoot: {},
             });
           },
@@ -688,18 +714,22 @@ export function createTerminalStore(
 
 export const useTerminalStore = createTerminalStore();
 
-// Opens the terminal drawer, spawns a labeled session tab, and writes a queued command.
+// Opens the terminal drawer, aligns any explicit root override, spawns a labeled tab, and writes a command.
 export async function dispatchPendingTerminalCommand(
   req: TerminalCommandLaunchRequest,
   store: Pick<
     TerminalStoreState,
     "setDrawerOpen" | "createTab" | "reportWriteError"
-  > = useTerminalStore.getState(),
+  > &
+    Partial<
+      Pick<TerminalStoreState, "setCommandTargetRoot">
+    > = useTerminalStore.getState(),
   writeCommand: (input: {
     terminalId: string;
     data: string;
   }) => Promise<void> = writeTerminal,
 ): Promise<void> {
+  store.setCommandTargetRoot?.(req.root);
   store.setDrawerOpen(true);
   const tab = await store.createTab(req.root, { label: req.title });
   if (!tab) return;

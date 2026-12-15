@@ -2,6 +2,14 @@
  * Narrow facade for provider instance runtime readiness, capability matrices, auth controls, and installer hooks.
  */
 export {
+  AcpAuthMethodsPanel,
+  type AcpAuthMethodsPanelProps,
+  buildEnvVarSecretUpdateInput,
+  runAgentAuthFlow,
+  runTerminalAuthHandoff,
+  shouldShowAcpAuthPanel,
+} from "./AcpAuthMethodsPanel";
+export {
   type AntigravityAuthControllerView,
   ProviderAuthSection,
   type ProviderAuthSectionProps,
@@ -47,4 +55,5 @@ export {
 export {
   type ProviderInstanceState,
   useProviderInstances,
+  useProviderTerminalRoot,
 } from "./useProviderInstances";

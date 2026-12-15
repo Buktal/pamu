@@ -16,6 +16,7 @@ import type {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createDefaultBuiltinInstances } from "@/agent/shell";
 import { Dialog } from "@/components/ui/dialog";
 import {
   buildCreateExternalMcpInput,
@@ -27,6 +28,7 @@ import {
   ExternalMcpSectionBody,
   groupMcpServers,
   McpFailureDiagnosticBody,
+  McpToolsListPanel,
   runMcpBusyMutation,
   validateExternalMcpDraft,
   WorkspaceTrustReviewDialogBody,
@@ -231,12 +233,17 @@ describe("Settings -> Extensions -> External MCP UI", () => {
     expect(html).toContain('data-testid="mcp-diagnostic-trigger"');
   });
 
-  test("renders connected tool count badge when not actively probing", () => {
+  test("renders connected tool count badge when not actively probing and renders provider selector", () => {
+    const builtins = Object.values(createDefaultBuiltinInstances());
     const html = renderHtml(
       createElement(ExternalMcpSectionBody, {
         workspaces: SAMPLE_WORKSPACES,
         selectedWorkspaceId: "ws-1",
         onSelectWorkspace: NOOP,
+        providerInstances: builtins,
+        selectedProviderInstanceId: "claude",
+        defaultProviderInstanceId: "claude",
+        onSelectProviderInstance: NOOP,
         snapshot: SAMPLE_SNAPSHOT,
         onRefresh: NOOP,
         onAddServer: NOOP,
@@ -251,8 +258,42 @@ describe("Settings -> Extensions -> External MCP UI", () => {
       }),
     );
 
+    expect(html).toContain('data-testid="extensions-provider-selector"');
     expect(html).toContain('data-testid="mcp-tool-count-user-gh"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain('data-testid="mcp-tools-list-user-gh"');
     expect(html).toContain("4");
+  });
+
+  test("renders expandable MCP tools list with tool names, descriptions, and empty notice", async () => {
+    await i18n.changeLanguage("zh-CN");
+    const populatedHtml = renderHtml(
+      createElement(McpToolsListPanel, {
+        serverId: "user-gh",
+        tools: [
+          { name: "search_issues", description: "Search issues across repos" },
+          { name: "get_me", description: null },
+        ],
+      }),
+    );
+    expect(populatedHtml).toContain('data-testid="mcp-tools-list-user-gh"');
+    expect(populatedHtml).toContain(
+      'data-testid="mcp-tool-item-user-gh-search_issues"',
+    );
+    expect(populatedHtml).toContain("search_issues");
+    expect(populatedHtml).toContain("Search issues across repos");
+    expect(populatedHtml).toContain(
+      'data-testid="mcp-tool-item-user-gh-get_me"',
+    );
+
+    const emptyHtml = renderHtml(
+      createElement(McpToolsListPanel, {
+        serverId: "user-empty",
+        tools: [],
+      }),
+    );
+    expect(emptyHtml).toContain('data-testid="mcp-tools-list-user-empty"');
+    expect(emptyHtml).toContain(i18n.t("extensions.mcp.toolsListEmpty"));
   });
 
   test("renders Failure Diagnostic popover body with stage, Pamu Error ID, missing env vars, and redacted stderr copy action", () => {

@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  type AcpAuthMethodInfo,
   type AntigravityAuthEvent,
   type CliCommandGuidance,
   DEFAULT_DRIVER_ACCENT_COLOR as CONTRACT_DEFAULT_ACCENT_COLOR,
@@ -39,6 +40,7 @@ import {
 } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { shouldShowAcpAuthPanel } from "@/features/providers";
 import { ProviderConfigForm } from "@/features/providers/config/ProviderConfigForm";
 import {
   compileCreateInstanceInput,
@@ -1140,6 +1142,139 @@ describe("Secret Redaction (Zero Plaintext Echo) & Honest Capability Matrix", ()
     );
     expect(acpPendingHtml).toContain(
       'data-testid="capability-row-dynamicCapabilities" data-capability-state="supported"',
+    );
+  });
+
+  test("decouples 3-way ACP auth panel for custom local ACP instances inside ProviderDetailSection and accepts terminalRoot", () => {
+    const builtins = createDefaultBuiltinInstances();
+    if (!builtins.claude) throw new Error("expected default claude instance");
+
+    const customAcpInput = compileCreateInstanceInput({
+      driver: "acp",
+      displayName: "Custom Local ACP",
+      accentColor: "cyan",
+      homePath: "",
+      serverUrl: "",
+      commandPath: "/usr/local/bin/custom-acp",
+      commandArgs: ["--acp"],
+    });
+    const customAcp: ProviderInstanceConfig = {
+      id: "custom-local-acp",
+      driver: "acp",
+      displayName: customAcpInput.displayName,
+      accentColor: customAcpInput.accentColor ?? null,
+      enabled: customAcpInput.enabled,
+      builtinDefault: false,
+      environment: [],
+      config: customAcpInput.config,
+      lastPermissionMode: null,
+      lastModelId: null,
+      lastReasoningEffort: null,
+    };
+
+    const authMethods: AcpAuthMethodInfo[] = [
+      {
+        id: "agent-oauth",
+        name: "Agent OAuth",
+        description: "OAuth via agent",
+        kind: "agent",
+        envVarName: null,
+        commandHint: null,
+      },
+      {
+        id: "term-login",
+        name: "Terminal Login",
+        description: "Login via terminal command",
+        kind: "terminal",
+        envVarName: null,
+        commandHint: "custom-acp login",
+      },
+      {
+        id: "api-key",
+        name: "API Key",
+        description: "Secret environment variable",
+        kind: "env_var",
+        envVarName: "CUSTOM_ACP_API_KEY",
+        commandHint: null,
+      },
+    ];
+
+    const customAcpState = makeInstanceState(customAcp, {
+      readiness: deriveProviderReadiness({
+        status: {
+          status: "available",
+          version: "1.2.0",
+          executablePath: "/usr/local/bin/custom-acp",
+          auth: { status: "unauthenticated", detail: null },
+          authMethods,
+        },
+        isFetching: false,
+        configuredPath: "/usr/local/bin/custom-acp",
+        probeError: null,
+      }),
+    });
+
+    expect(shouldShowAcpAuthPanel(customAcpState)).toBe(true);
+    expect(
+      shouldShowAcpAuthPanel(
+        makeInstanceState(
+          { ...customAcp, id: "acp-unavailable" },
+          {
+            readiness: deriveProviderReadiness({
+              status: {
+                status: "unavailable",
+                kind: "other",
+                reason: "missing binary",
+              },
+              isFetching: false,
+              configuredPath: null,
+              probeError: null,
+            }),
+          },
+        ),
+      ),
+    ).toBe(false);
+    expect(shouldShowAcpAuthPanel(makeInstanceState(builtins.claude))).toBe(
+      false,
+    );
+
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(ProviderDetailSection, {
+            active: customAcpState,
+            hostActionsAvailable: true,
+            terminalRoot: {
+              workspaceId: "ws-1",
+              worktreePath: null,
+              rootKey: "ws-1::main",
+              workspaceName: "pamu",
+            },
+            onRecheck: async () => {},
+            onUpdate: async () => null,
+            onToggleEnabled: async () => undefined,
+            onSetDefault: async () => {},
+            onRequestDelete: () => {},
+            onBrowseExecutable: async () => null,
+            onBrowseDirectory: async () => null,
+            onOpenDocs: async () => {},
+          }),
+        ),
+      ),
+    );
+    expect(html).toContain('data-testid="acp-auth-panel-custom-local-acp"');
+    expect(html).toContain(
+      'data-testid="acp-auth-method-agent-oauth" data-auth-kind="agent"',
+    );
+    expect(html).toContain(
+      'data-testid="acp-auth-method-term-login" data-auth-kind="terminal"',
+    );
+    expect(html).toContain(
+      'data-testid="acp-auth-method-api-key" data-auth-kind="env_var"',
     );
   });
 });

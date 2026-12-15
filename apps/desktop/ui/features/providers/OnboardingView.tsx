@@ -16,11 +16,15 @@ import { resolveAccentDotClass } from "./providerDrivers";
 import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";
 import { readinessBadgeSpec } from "./status/providerReadiness";
 import { useProviderCliGuidance } from "./status/useProviderCliGuidance";
-import { useProviderInstances } from "./status/useProviderInstances";
+import {
+  useProviderInstances,
+  useProviderTerminalRoot,
+} from "./status/useProviderInstances";
 
 // Centered first-launch onboarding canvas covering all 5 built-in Coding Agents with one-click install.
 export function OnboardingView() {
   const { t } = useTranslation();
+  const terminalRoot = useProviderTerminalRoot();
   const completeOnboarding = useSettingsStore(
     (state) => state.completeOnboarding,
   );
@@ -144,6 +148,7 @@ export function OnboardingView() {
               supportsGuidance={guidance.supportsGuidance}
               guidance={guidance.guidance}
               loadingGuidance={guidance.loading}
+              terminalRoot={terminalRoot}
               onRecheck={() => void recheckInstance(selectedEntry.instance.id)}
               onOpenDocs={() => void openDocs(selectedEntry.instance.driver)}
             />

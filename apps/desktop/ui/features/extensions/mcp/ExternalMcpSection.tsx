@@ -9,6 +9,7 @@ import type {
   CreateExternalMcpServerInput,
   ExternalMcpServerConfig,
   McpServerState,
+  ProviderInstanceConfig,
   UpdateExternalMcpServerInput,
   Workspace,
   WorkspaceExtensionsSnapshot,
@@ -29,7 +30,7 @@ import {
   ShieldAlert,
   ShieldOff,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cloneExternalMcpServer,
@@ -59,14 +60,9 @@ import {
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  appToast,
-  resolveExistingWorkspaceId,
-  useNavigationStore,
-  useSettingsStore,
-  useWorkspacesQuery,
-} from "@/state";
-import { useWorkspaceExtensions } from "../useWorkspaceExtensions";
+import { appToast } from "@/state";
+import { ExtensionsProviderSelector } from "../ExtensionsProviderSelector";
+import { useExtensionsScope } from "../useWorkspaceExtensions";
 import { ExternalMcpFormDialog } from "./ExternalMcpFormDialog";
 import { ExternalMcpRow } from "./ExternalMcpRow";
 import { groupMcpServers, runMcpBusyMutation } from "./mcpHelpers";
@@ -76,6 +72,10 @@ export interface ExternalMcpSectionBodyProps {
   workspaces: readonly Workspace[];
   selectedWorkspaceId: string | null;
   onSelectWorkspace: (workspaceId: string | null) => void;
+  providerInstances?: readonly ProviderInstanceConfig[];
+  selectedProviderInstanceId?: string;
+  defaultProviderInstanceId?: string | null;
+  onSelectProviderInstance?: (instanceId: string) => void;
   snapshot: WorkspaceExtensionsSnapshot;
   isFetching?: boolean;
   probingServerIds?: ReadonlySet<string>;
@@ -99,6 +99,10 @@ export function ExternalMcpSectionBody({
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
+  providerInstances,
+  selectedProviderInstanceId,
+  defaultProviderInstanceId = null,
+  onSelectProviderInstance,
   snapshot,
   isFetching = false,
   probingServerIds = EMPTY_SET,
@@ -236,6 +240,13 @@ export function ExternalMcpSectionBody({
               </DropdownMenuGroup>
             </AppDropdownMenuContent>
           </DropdownMenu>
+
+          <ExtensionsProviderSelector
+            instances={providerInstances}
+            selectedInstanceId={selectedProviderInstanceId}
+            defaultInstanceId={defaultProviderInstanceId}
+            onSelectInstance={onSelectProviderInstance}
+          />
 
           <AppInputGroup className="h-8 w-56">
             <InputGroupAddon align="inline-start">
@@ -470,40 +481,18 @@ export function ExternalMcpSectionBody({
 export function ExternalMcpSection() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { workspaces, isLoading: workspacesLoading } = useWorkspacesQuery();
-  const selectedWorkspaceId = useNavigationStore(
-    (state) => state.selectedExtensionsWorkspaceId,
-  );
-  const setSelectedWorkspaceId = useNavigationStore(
-    (state) => state.setSelectedExtensionsWorkspaceId,
-  );
-  const defaultProviderId = useSettingsStore(
-    (state) => state.settings.defaultProviderInstanceId,
-  );
-
-  const validWorkspaceId = useMemo(
-    () => resolveExistingWorkspaceId(selectedWorkspaceId, workspaces),
-    [selectedWorkspaceId, workspaces],
-  );
-  useEffect(() => {
-    if (
-      !workspacesLoading &&
-      selectedWorkspaceId !== null &&
-      validWorkspaceId === null
-    ) {
-      setSelectedWorkspaceId(null);
-    }
-  }, [
-    selectedWorkspaceId,
-    setSelectedWorkspaceId,
+  const {
+    workspaces,
     validWorkspaceId,
-    workspacesLoading,
-  ]);
-
-  const { snapshot, isFetching, refresh } = useWorkspaceExtensions({
-    workspaceId: validWorkspaceId,
-    providerInstanceId: defaultProviderId ?? "claude",
-  });
+    setSelectedWorkspaceId,
+    providerInstances,
+    defaultProviderId,
+    effectiveProviderId,
+    setSelectedProviderId,
+    snapshot,
+    isFetching,
+    refresh,
+  } = useExtensionsScope();
 
   const userConfigsQuery = useQuery({
     queryKey: ["external-mcp-user-configs"],
@@ -674,6 +663,10 @@ export function ExternalMcpSection() {
         workspaces={workspaces}
         selectedWorkspaceId={validWorkspaceId}
         onSelectWorkspace={setSelectedWorkspaceId}
+        providerInstances={providerInstances}
+        selectedProviderInstanceId={effectiveProviderId}
+        defaultProviderInstanceId={defaultProviderId}
+        onSelectProviderInstance={setSelectedProviderId}
         snapshot={snapshot}
         isFetching={isFetching}
         probingServerIds={probingIds}

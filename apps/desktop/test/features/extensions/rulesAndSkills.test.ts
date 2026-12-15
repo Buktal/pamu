@@ -8,11 +8,13 @@ import type { Workspace, WorkspaceExtensionsSnapshot } from "@pamu/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
+import { createDefaultBuiltinInstances } from "@/agent/shell";
 import type { ShellTransport } from "@/agent/transport";
 import {
   filterRulesAndSkills,
   openWorkspaceExtensionFile,
   RulesAndSkillsSectionBody,
+  resolveSelectedExtensionsProviderId,
   summarizeDiagnostics,
 } from "@/features/extensions";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
@@ -317,5 +319,88 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     expect(
       resolveExistingWorkspaceId("ws-deleted", SAMPLE_WORKSPACES),
     ).toBeNull();
+  });
+
+  test("resolves extensions provider instance selection, displays selector + native skills, and reconciles deleted instances", async () => {
+    const builtins = createDefaultBuiltinInstances();
+    const instances = Object.values(builtins);
+    expect(
+      resolveSelectedExtensionsProviderId("codex", instances, "claude"),
+    ).toBe("codex");
+    expect(
+      resolveSelectedExtensionsProviderId("deleted-id", instances, "pi"),
+    ).toBe("pi");
+    expect(resolveSelectedExtensionsProviderId("missing", [], null)).toBe(
+      "claude",
+    );
+
+    useNavigationStore
+      .getState()
+      .openExtensionsSettings("rules-skills", "ws-1");
+    useNavigationStore
+      .getState()
+      .setSelectedExtensionsProviderInstanceId("codex");
+    expect(
+      useNavigationStore.getState().selectedExtensionsProviderInstanceId,
+    ).toBe("codex");
+    useNavigationStore
+      .getState()
+      .setSelectedExtensionsProviderInstanceId("opencode");
+    expect(
+      useNavigationStore.getState().selectedExtensionsProviderInstanceId,
+    ).toBe("opencode");
+    useNavigationStore
+      .getState()
+      .reconcileDeletedInstance("opencode", ["claude", "codex"]);
+    expect(
+      useNavigationStore.getState().selectedExtensionsProviderInstanceId,
+    ).toBeNull();
+
+    await i18n.changeLanguage("zh-CN");
+    const nativeSnapshot: WorkspaceExtensionsSnapshot = {
+      ...SAMPLE_SNAPSHOT,
+      providerInstanceId: "codex",
+      skills: [
+        ...SAMPLE_SNAPSHOT.skills,
+        {
+          id: "native:codex:review",
+          name: "review",
+          description: "Native code review command",
+          descriptionTruncated: false,
+          scope: "provider_native",
+          sourceLabel: "Provider Built-in",
+          displayPath: null,
+          relativePath: null,
+          workspaceId: null,
+          shadowedByWorkspace: false,
+          shadowsUserGlobal: false,
+          disabledInWorkspace: false,
+          recognizedBy: ["codex"],
+        },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(
+        I18nextProvider,
+        { i18n },
+        createElement(RulesAndSkillsSectionBody, {
+          workspaces: SAMPLE_WORKSPACES,
+          selectedWorkspaceId: "ws-1",
+          onSelectWorkspace: () => {},
+          providerInstances: instances,
+          selectedProviderInstanceId: "codex",
+          defaultProviderInstanceId: "claude",
+          onSelectProviderInstance: () => {},
+          snapshot: nativeSnapshot,
+          onRefresh: () => {},
+          onOpenFile: () => {},
+        }),
+      ),
+    );
+    expect(html).toContain('data-testid="extensions-provider-selector"');
+    expect(html).toContain("Codex");
+    expect(html).toContain("review");
+    expect(html).toContain("Native code review command");
   });
 });

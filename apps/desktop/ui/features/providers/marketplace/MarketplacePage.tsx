@@ -18,14 +18,13 @@ import {
   DeleteProviderInstanceDialog,
   ProviderSetupPanel,
   useProviderInstances,
+  useProviderTerminalRoot,
 } from "@/features/providers";
 import { openNativeSessionImportDialog } from "@/features/providers/session-import";
-import { buildExecutionRootKey } from "@/lib/executionRoot";
 import {
   type MarketplaceView,
   type TerminalExecutionRootRef,
   useNavigationStore,
-  useWorkspacesQuery,
 } from "@/state";
 import { MarketplaceCommandDialog } from "./MarketplaceCommandDialog";
 import { MarketplaceDetailView } from "./MarketplaceDetailView";
@@ -48,9 +47,11 @@ export interface MarketplacePageProps {
 
 // Renders the global instance management view (`manage`) reusing ProviderSetupPanel and native session import.
 export function MarketplaceManageView({
+  terminalRoot,
   onBackToStore,
   onOpenNativeSessionImport = openNativeSessionImportDialog,
 }: {
+  terminalRoot?: TerminalExecutionRootRef | null;
   onBackToStore: () => void;
   onOpenNativeSessionImport?: () => void;
 }) {
@@ -129,6 +130,7 @@ export function MarketplaceManageView({
       <ProviderSetupPanel
         addDialogOpen={addInstanceOpen}
         onAddDialogOpenChange={setAddInstanceOpen}
+        terminalRoot={terminalRoot}
       />
     </div>
   );
@@ -144,9 +146,6 @@ export function MarketplacePage({
   const activeView = viewOverride ?? storeView;
   const selectedAgentId = useNavigationStore(
     (state) => state.selectedMarketplaceAgentId,
-  );
-  const activeWorkspaceId = useNavigationStore(
-    (state) => state.activeWorkspaceId,
   );
   const setMarketplaceView = useNavigationStore(
     (state) => state.setMarketplaceView,
@@ -169,21 +168,7 @@ export function MarketplacePage({
 
   const catalog = useMarketplaceCatalog();
   const providers = useProviderInstances();
-  const { workspaces } = useWorkspacesQuery();
-
-  const terminalRoot: TerminalExecutionRootRef | null = useMemo(() => {
-    const target =
-      workspaces.find((ws) => ws.id === activeWorkspaceId) ??
-      workspaces[0] ??
-      null;
-    if (!target) return null;
-    return {
-      workspaceId: target.id,
-      worktreePath: null,
-      rootKey: buildExecutionRootKey(target.id, null),
-      workspaceName: target.name,
-    };
-  }, [activeWorkspaceId, workspaces]);
+  const terminalRoot = useProviderTerminalRoot();
 
   const selectedEntry = useMemo(
     () =>
@@ -345,6 +330,7 @@ export function MarketplacePage({
 
       {activeView === "manage" && (
         <MarketplaceManageView
+          terminalRoot={terminalRoot}
           onBackToStore={() => setMarketplaceView("store")}
           onOpenNativeSessionImport={onOpenNativeSessionImport}
         />

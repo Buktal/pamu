@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Spinner } from "@/components/ui/spinner";
-import { useNavigationStore } from "@/state";
+import { type TerminalExecutionRootRef, useNavigationStore } from "@/state";
 import { AddProviderInstanceDialog } from "./dialogs/AddProviderInstanceDialog";
 import { DeleteProviderInstanceDialog } from "./dialogs/DeleteProviderInstanceDialog";
 import { ProviderDetailSection } from "./ProviderDetailSection";
@@ -27,11 +27,13 @@ import { readinessBadgeSpec } from "./status/providerReadiness";
 import {
   type ProviderInstanceState,
   useProviderInstances,
+  useProviderTerminalRoot,
 } from "./status/useProviderInstances";
 
 export interface ProviderSetupPanelProps {
   addDialogOpen?: boolean;
   onAddDialogOpenChange?: (open: boolean) => void;
+  terminalRoot?: TerminalExecutionRootRef | null;
 }
 
 export interface ProviderSetupPanelViewProps {
@@ -43,6 +45,7 @@ export interface ProviderSetupPanelViewProps {
   instanceCount: number;
   atInstanceLimit: boolean;
   hostActionsAvailable: boolean;
+  terminalRoot?: TerminalExecutionRootRef | null;
   onSelectInstance: (instanceId: string) => void;
   onToggleEnabled: (instanceId: string, enabled: boolean) => void;
   onOpenAddDialog: () => void;
@@ -64,6 +67,7 @@ export function ProviderSetupPanelView({
   instanceCount,
   atInstanceLimit,
   hostActionsAvailable,
+  terminalRoot = null,
   onSelectInstance,
   onToggleEnabled,
   onOpenAddDialog,
@@ -164,6 +168,7 @@ export function ProviderSetupPanelView({
           key={active.instance.id}
           active={active}
           hostActionsAvailable={hostActionsAvailable}
+          terminalRoot={terminalRoot}
           onRecheck={onRecheck}
           onUpdate={onUpdate}
           onToggleEnabled={async (id, enabled) => onToggleEnabled(id, enabled)}
@@ -277,6 +282,7 @@ function ProviderInstanceRailRow({
 export function ProviderSetupPanel({
   addDialogOpen: controlledAddOpen,
   onAddDialogOpenChange,
+  terminalRoot,
 }: ProviderSetupPanelProps) {
   const selectedId = useNavigationStore(
     (state) => state.selectedSettingsInstanceId,
@@ -284,6 +290,9 @@ export function ProviderSetupPanel({
   const setSelectedId = useNavigationStore(
     (state) => state.setSelectedSettingsInstanceId,
   );
+  const fallbackTerminalRoot = useProviderTerminalRoot();
+  const effectiveTerminalRoot =
+    terminalRoot !== undefined ? terminalRoot : fallbackTerminalRoot;
   const [internalAddOpen, setInternalAddOpen] = useState(false);
   const [pendingDelete, setPendingDelete] =
     useState<ProviderInstanceConfig | null>(null);
@@ -322,6 +331,7 @@ export function ProviderSetupPanel({
         instanceCount={instanceCount}
         atInstanceLimit={atInstanceLimit}
         hostActionsAvailable={hostActionsAvailable}
+        terminalRoot={effectiveTerminalRoot}
         onSelectInstance={setSelectedId}
         onToggleEnabled={(id, checked) =>
           void toggleInstanceEnabled(id, checked)

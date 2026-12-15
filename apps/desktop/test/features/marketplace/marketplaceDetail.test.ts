@@ -25,17 +25,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import {
+  AcpAuthMethodsPanel,
+  buildEnvVarSecretUpdateInput,
   DEFAULT_DRIVER_CAPABILITIES,
   PROVIDER_DRIVER_CATALOG,
   type ProviderInstanceState,
-} from "@/features/providers";
-import {
-  AcpAuthMethodsPanel,
-  buildEnvVarSecretUpdateInput,
-  MarketplaceCommandDialogBody,
-  MarketplaceDetailView,
   runAgentAuthFlow,
   runTerminalAuthHandoff,
+} from "@/features/providers";
+import {
+  MarketplaceCommandDialogBody,
+  MarketplaceDetailView,
 } from "@/features/providers/marketplace";
 import i18n from "@/i18n";
 
@@ -219,8 +219,10 @@ describe("MarketplaceDetailView — metadata, external links, embedded instances
     expect(html).toContain("从 Pamu 移除实例");
     expect(html).toContain('data-testid="marketplace-detail-more-menu"');
 
-    // Embedded ACP auth panel and ProviderDetailSection
-    expect(html).toContain('data-testid="acp-auth-panel-acp-goose"');
+    // Embedded ACP auth panel and ProviderDetailSection (strictly single instance, no duplication)
+    expect(html.match(/data-testid="acp-auth-panel-acp-goose"/g)).toHaveLength(
+      1,
+    );
     expect(html).toContain('data-testid="provider-detail-section"');
   });
 

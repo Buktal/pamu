@@ -37,6 +37,7 @@ export interface NavigationStoreState {
   settingsSection: SettingsSection;
   usageSettingsTab: UsageSettingsTab;
   selectedExtensionsWorkspaceId: string | null;
+  selectedExtensionsProviderInstanceId: string | null;
   selectedSettingsInstanceId: string;
   settingsSearch: string;
   setActiveView: (view: ShellView) => void;
@@ -50,6 +51,7 @@ export interface NavigationStoreState {
   setUsageSettingsTab: (tab: UsageSettingsTab) => void;
   openUsageSettings: (tab?: UsageSettingsTab) => void;
   setSelectedExtensionsWorkspaceId: (workspaceId: string | null) => void;
+  setSelectedExtensionsProviderInstanceId: (instanceId: string | null) => void;
   openExtensionsSettings: (
     tab: "mcp" | "rules-skills",
     workspaceId?: string | null,
@@ -78,6 +80,7 @@ const INITIAL_NAVIGATION_STATE = {
   settingsSection: "appearance" as SettingsSection,
   usageSettingsTab: "app-usage" as UsageSettingsTab,
   selectedExtensionsWorkspaceId: null as string | null,
+  selectedExtensionsProviderInstanceId: null as string | null,
   selectedSettingsInstanceId: "claude",
   settingsSearch: "",
 };
@@ -174,7 +177,12 @@ export const useNavigationStore = create<NavigationStoreState>((set) => ({
   setSelectedExtensionsWorkspaceId: (selectedExtensionsWorkspaceId) =>
     set({ selectedExtensionsWorkspaceId }),
 
-  // Jumps directly to Settings -> Extensions (External MCP or Rules & Skills) scoped to an optional workspace.
+  // Selects which provider instance is inspected in Settings -> Extensions (Rules & Skills / External MCP).
+  setSelectedExtensionsProviderInstanceId: (
+    selectedExtensionsProviderInstanceId,
+  ) => set({ selectedExtensionsProviderInstanceId }),
+
+  // Jumps directly to Settings -> Extensions (External MCP or Rules & Skills) with optional workspace scope.
   openExtensionsSettings: (tab, workspaceId) =>
     set((state) => ({
       activeView: "settings",
@@ -226,11 +234,16 @@ export const useNavigationStore = create<NavigationStoreState>((set) => ({
 
   // Adjusts selected settings instance cleanly if the currently viewed provider instance was deleted.
   reconcileDeletedInstance: (deletedInstanceId, remainingInstanceIds) =>
-    set((state) =>
-      state.selectedSettingsInstanceId === deletedInstanceId
-        ? { selectedSettingsInstanceId: remainingInstanceIds[0] ?? "claude" }
-        : state,
-    ),
+    set((state) => ({
+      selectedSettingsInstanceId:
+        state.selectedSettingsInstanceId === deletedInstanceId
+          ? (remainingInstanceIds[0] ?? "claude")
+          : state.selectedSettingsInstanceId,
+      selectedExtensionsProviderInstanceId:
+        state.selectedExtensionsProviderInstanceId === deletedInstanceId
+          ? null
+          : state.selectedExtensionsProviderInstanceId,
+    })),
 
   // Resets all navigation state cleanly (primarily for test isolation).
   reset: () => set({ ...INITIAL_NAVIGATION_STATE }),

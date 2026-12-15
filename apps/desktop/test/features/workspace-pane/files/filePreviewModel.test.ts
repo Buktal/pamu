@@ -7,6 +7,7 @@ import { HIGH_LINE_COUNT_THRESHOLD } from "@/components/code-view/codeViewModel"
 import {
   classifyWorkspaceFilePreview,
   formatFileByteSize,
+  resolvePendingPreviewLineScroll,
   sanitizePreviewErrorMessage,
   splitBreadcrumbSegments,
 } from "@/features/workspace/file-preview/filePreviewModel";
@@ -188,5 +189,93 @@ describe("filePreviewModel", () => {
         "D:\\Project\\Pamu",
       ),
     ).toBe("Failed to read \\secret.txt");
+  });
+
+  test("preserves initial grep scroll request across cold worker pool start, idle rebuilds, and nonce repeats", () => {
+    // 1. Cold start: viewer is still on RawCodeFallback -> do NOT consume or drop request.
+    const cold = resolvePendingPreviewLineScroll({
+      codeTargetPath: "src/main.rs",
+      targetLineNumber: 42,
+      targetLineNonce: 1,
+      viewerReady: false,
+      lastAppliedScrollKey: null,
+    });
+    expect(cold).toEqual({ nextAppliedScrollKey: null, scrollTarget: null });
+
+    // 2. Worker pool ready: mounts PierreCodeView -> executes queued jump.
+    const ready = resolvePendingPreviewLineScroll({
+      codeTargetPath: "src/main.rs",
+      targetLineNumber: 42,
+      targetLineNonce: 1,
+      viewerReady: true,
+      lastAppliedScrollKey: cold.nextAppliedScrollKey,
+    });
+    expect(ready).toEqual({
+      nextAppliedScrollKey: "src/main.rs:1:42",
+      scrollTarget: { id: "file:src/main.rs", lineNumber: 42 },
+    });
+
+    // 3. Re-render with same applied key is idempotent (no duplicate jump).
+    const repeatRender = resolvePendingPreviewLineScroll({
+      codeTargetPath: "src/main.rs",
+      targetLineNumber: 42,
+      targetLineNonce: 1,
+      viewerReady: true,
+      lastAppliedScrollKey: ready.nextAppliedScrollKey,
+    });
+    expect(repeatRender).toEqual({
+      nextAppliedScrollKey: "src/main.rs:1:42",
+      scrollTarget: null,
+    });
+
+    // 4. 30s idle worker pool rebuild: unmounts back to fallback then re-mounts -> re-applies jump.
+    const poolDisposed = resolvePendingPreviewLineScroll({
+      codeTargetPath: "src/main.rs",
+      targetLineNumber: 42,
+      targetLineNonce: 1,
+      viewerReady: false,
+      lastAppliedScrollKey: repeatRender.nextAppliedScrollKey,
+    });
+    expect(poolDisposed).toEqual({
+      nextAppliedScrollKey: null,
+      scrollTarget: null,
+    });
+    const poolRebuilt = resolvePendingPreviewLineScroll({
+      codeTargetPath: "src/main.rs",
+      targetLineNumber: 42,
+      targetLineNonce: 1,
+      viewerReady: true,
+      lastAppliedScrollKey: poolDisposed.nextAppliedScrollKey,
+    });
+    expect(poolRebuilt.scrollTarget).toEqual({
+      id: "file:src/main.rs",
+      lineNumber: 42,
+    });
+
+    // 5. Clicking same match again increments nonce -> re-triggers jump cleanly.
+    const nextNonce = resolvePendingPreviewLineScroll({
+      codeTargetPath: "src/main.rs",
+      targetLineNumber: 42,
+      targetLineNonce: 2,
+      viewerReady: true,
+      lastAppliedScrollKey: poolRebuilt.nextAppliedScrollKey,
+    });
+    expect(nextNonce).toEqual({
+      nextAppliedScrollKey: "src/main.rs:2:42",
+      scrollTarget: { id: "file:src/main.rs", lineNumber: 42 },
+    });
+
+    // 6. Rendered Markdown preview (`codeTargetPath: null`) clears state safely.
+    const renderedMd = resolvePendingPreviewLineScroll({
+      codeTargetPath: null,
+      targetLineNumber: 42,
+      targetLineNonce: 2,
+      viewerReady: true,
+      lastAppliedScrollKey: nextNonce.nextAppliedScrollKey,
+    });
+    expect(renderedMd).toEqual({
+      nextAppliedScrollKey: null,
+      scrollTarget: null,
+    });
   });
 });

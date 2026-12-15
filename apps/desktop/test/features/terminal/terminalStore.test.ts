@@ -9,8 +9,10 @@ import {
   MAX_ACTIVE_TERMINALS_GLOBAL,
   MAX_TERMINALS_PER_WORKSPACE,
   type TerminalSessionInfo,
+  type Workspace,
 } from "@pamu/contracts";
 import { CommandFailure } from "@/agent/errors";
+import { resolveShellTerminalExecutionRoot } from "@/features/shell/ShellCanvasLayout";
 import {
   allocateNextTabLabel,
   clampTerminalDrawerSize,
@@ -25,7 +27,10 @@ import {
   type TerminalExecutionRootRef,
   type TerminalStoreTransport,
 } from "@/features/terminal/terminalStore";
-import { buildExecutionRootKey } from "@/lib/executionRoot";
+import {
+  buildExecutionRootKey,
+  deriveExecutionRootContext,
+} from "@/lib/executionRoot";
 
 // Creates a main execution-root terminal ref fixture.
 function mainRootRef(
@@ -512,5 +517,123 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     ).notice;
     expect(notice?.kind).toBe("error");
     expect(notice?.message).toContain("PTY pipe closed");
+  });
+
+  test("tracks commandTargetRoot across Settings/Onboarding command handoff and restores worktree bucket on Home", async () => {
+    const backend = createFakeTerminalBackend();
+    const store = createTerminalStore(backend.transport);
+    const ws1: Workspace = {
+      id: "ws-1",
+      path: "/repo/pamu",
+      name: "Pamu",
+      available: true,
+      isGitRepo: true,
+      gitBranch: "main",
+      lastOpenedAt: 1000,
+    };
+    const mainRoot = mainRootRef("ws-1", "Pamu");
+    const wtRoot = deriveExecutionRootContext({
+      workspace: ws1,
+      thread: {
+        id: "thread-wt",
+        workspaceId: "ws-1",
+        workspace: "/repo/.wt/feat-a",
+        worktreePath: "/repo/.wt/feat-a",
+        worktreeBranch: "feat-a",
+        executionRootAvailable: true,
+        provider: {
+          provider: "claude",
+          instanceId: "claude",
+          executablePath: null,
+          serverUrl: null,
+          driverConfig: null,
+        },
+        instanceId: "claude",
+        instanceDisplayName: null,
+        instanceAccentColor: null,
+        instanceDeleted: false,
+        title: "Worktree Thread",
+        titleLocked: false,
+        nativeSession: null,
+        forkedFromThreadId: null,
+        forkedFromTurnId: null,
+        forkedFromTurnOrdinal: null,
+        importedFromNative: false,
+        importSourceProvider: null,
+        importHistoryTruncated: false,
+        importedAt: null,
+        contextUsage: null,
+        contextUsagePending: false,
+        permissionMode: "auto_edit",
+        modelId: null,
+        reasoningEffort: null,
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: 1000,
+        updatedAt: 1000,
+      },
+    });
+    if (!wtRoot)
+      throw new Error("expected derived worktree ExecutionRootContext");
+
+    // Dispatched command records commandTargetRoot so drawer switches away from an active worktree thread.
+    await dispatchPendingTerminalCommand(
+      {
+        seq: 2,
+        root: mainRoot,
+        title: "Claude Install",
+        command: "npm i -g @anthropic-ai/claude-code",
+      },
+      store.getState(),
+      async () => {},
+    );
+    expect(store.getState().commandTargetRoot).toEqual(mainRoot);
+    expect(
+      resolveShellTerminalExecutionRoot({
+        activeView: "settings",
+        showOnboarding: false,
+        commandTargetRoot: store.getState().commandTargetRoot,
+        activeExecutionRoot: wtRoot,
+        workspaces: [ws1],
+      })?.rootKey,
+    ).toBe(mainRoot.rootKey);
+    expect(
+      resolveShellTerminalExecutionRoot({
+        activeView: "home",
+        showOnboarding: true,
+        commandTargetRoot: store.getState().commandTargetRoot,
+        activeExecutionRoot: wtRoot,
+        workspaces: [ws1],
+      })?.rootKey,
+    ).toBe(mainRoot.rootKey);
+
+    // Closing drawer or returning to Home clears override and restores active worktree bucket.
+    store.getState().setDrawerOpen(false);
+    expect(store.getState().commandTargetRoot).toBeNull();
+    expect(
+      resolveShellTerminalExecutionRoot({
+        activeView: "home",
+        showOnboarding: false,
+        commandTargetRoot: store.getState().commandTargetRoot,
+        activeExecutionRoot: wtRoot,
+        workspaces: [ws1],
+      })?.rootKey,
+    ).toBe(wtRoot.rootKey);
+
+    // Closing the last tab via closeTab collapses the drawer and clears commandTargetRoot too.
+    store.getState().setCommandTargetRoot(mainRoot);
+    const [lastSessionId] = backend.sessions.keys();
+    if (!lastSessionId) throw new Error("expected remaining terminal session");
+    await store.getState().closeTab(mainRoot.rootKey, lastSessionId);
+    expect(store.getState().drawerOpen).toBe(false);
+    expect(store.getState().commandTargetRoot).toBeNull();
+
+    // Pruning the root or workspace also clears matching commandTargetRoot.
+    store.getState().setCommandTargetRoot(mainRoot);
+    store.getState().pruneExecutionRoot(mainRoot.rootKey);
+    expect(store.getState().commandTargetRoot).toBeNull();
+    store.getState().setCommandTargetRoot(mainRoot);
+    store.getState().pruneWorkspaceRoots(mainRoot.workspaceId);
+    expect(store.getState().commandTargetRoot).toBeNull();
   });
 });

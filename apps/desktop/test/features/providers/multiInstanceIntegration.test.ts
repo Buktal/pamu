@@ -6,6 +6,7 @@
  * - ComposerToolbar honors live/instance capabilities; ThreadComposerArea renders deleted-instance read-only notice.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
@@ -66,7 +67,16 @@ afterEach(() => {
 describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capability Enforcement", () => {
   test("OnboardingView displays all 5 built-in first-class providers instead of a hardcoded 3-provider list", () => {
     resetAppStateForTests();
-    const html = renderToStaticMarkup(createElement(OnboardingView));
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(OnboardingView),
+      ),
+    );
     expect(html).toContain("onboarding-provider-card-claude");
     expect(html).toContain("onboarding-provider-card-codex");
     expect(html).toContain("onboarding-provider-card-antigravity");

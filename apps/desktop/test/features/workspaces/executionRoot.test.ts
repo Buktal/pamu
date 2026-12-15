@@ -8,6 +8,10 @@ import {
   normalizeExecutionRootPathKey,
   resolveThreadExecutionPath,
 } from "@/features/workspace";
+import {
+  deriveCommandTargetExecutionRoot,
+  resolveWorkspaceMainExecutionRoot,
+} from "@/lib/executionRoot";
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -207,5 +211,59 @@ describe("executionRoot", () => {
         executionRootKey: "c:\\wt\\b\\pamu",
       }),
     ).toBe(false);
+  });
+
+  test("resolves main workspace execution root for host terminal handoff with fallback and empty guard", () => {
+    const ws1 = makeWorkspace({ id: "ws-1", name: "pamu" });
+    const ws2 = makeWorkspace({
+      id: "ws-2",
+      name: "other",
+      path: "/repos/other",
+    });
+
+    expect(resolveWorkspaceMainExecutionRoot([], null)).toBeNull();
+    expect(resolveWorkspaceMainExecutionRoot([ws1, ws2], "ws-2")).toEqual(
+      deriveExecutionRootContext({ workspace: ws2, thread: null }),
+    );
+    expect(resolveWorkspaceMainExecutionRoot([ws1, ws2], "missing")).toEqual(
+      deriveExecutionRootContext({ workspace: ws1, thread: null }),
+    );
+  });
+
+  test("reconstructs command-target ExecutionRootContext for registered main/worktree and fallback roots", () => {
+    const ws1 = makeWorkspace({ id: "ws-1", name: "pamu" });
+    const expectedMain = deriveExecutionRootContext({
+      workspace: ws1,
+      thread: null,
+    });
+    if (!expectedMain) throw new Error("expected derived main context");
+    expect(
+      deriveCommandTargetExecutionRoot(
+        {
+          workspaceId: "ws-1",
+          worktreePath: null,
+          rootKey: "ws-1::main",
+          workspaceName: "pamu",
+        },
+        [ws1],
+      ),
+    ).toEqual(expectedMain);
+
+    const unregistered = deriveCommandTargetExecutionRoot(
+      {
+        workspaceId: "ws-x",
+        worktreePath: "/wt/feat-x",
+        rootKey: "ws-x::wt::/wt/feat-x",
+        workspaceName: "Temp",
+      },
+      [ws1],
+    );
+    expect(unregistered).toMatchObject({
+      workspaceId: "ws-x",
+      workspaceName: "Temp",
+      worktreePath: "/wt/feat-x",
+      executionPath: "/wt/feat-x",
+      isWorktree: true,
+    });
   });
 });

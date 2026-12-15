@@ -2,6 +2,10 @@
  * Public entry point for workspace extensions UI: Rules & Skills settings view,
  * workspace extensions query hook, editor opener, and skill ranking helpers.
  */
+export {
+  ExtensionsProviderSelector,
+  type ExtensionsProviderSelectorProps,
+} from "./ExtensionsProviderSelector";
 export { extensionsLocale } from "./i18n";
 export {
   buildCreateExternalMcpInput,
@@ -33,6 +37,8 @@ export {
   type McpFailureDiagnosticBodyProps,
   McpFailureDiagnosticPopover,
   type McpFailureDiagnosticPopoverProps,
+  McpToolsListPanel,
+  type McpToolsListPanelProps,
   runMcpBusyMutation,
   type SecretEditAction,
   useExtensionUnreadStore,
@@ -55,6 +61,7 @@ export {
 } from "./skillHelpers";
 export {
   EMPTY_EXTENSIONS_SNAPSHOT,
+  resolveSelectedExtensionsProviderId,
   type UseWorkspaceExtensionsParams,
   useWorkspaceExtensions,
   workspaceExtensionsQueryKey,

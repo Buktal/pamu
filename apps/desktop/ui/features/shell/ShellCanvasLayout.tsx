@@ -3,6 +3,7 @@
  * - `ShellWorkspaceBody`: routes between Settings, first-launch Onboarding, and the workspace stage + terminal drawer.
  * - `ShellHorizontalCanvas`: pairs the floating main sheet beside the sibling `WorkspaceSidePane`.
  */
+import type { Workspace } from "@pamu/contracts";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DiffWorkerPoolProvider } from "@/components/code-view";
@@ -38,10 +39,15 @@ import {
   WorkspaceFilesPane,
   WorkspaceSidePane,
 } from "@/features/workspace/pane";
-import type { ExecutionRootContext } from "@/lib/executionRoot";
+import {
+  deriveCommandTargetExecutionRoot,
+  type ExecutionRootContext,
+} from "@/lib/executionRoot";
 import {
   type ShellView,
+  type TerminalExecutionRootRef,
   useLayoutStore,
+  useWorkspacesQuery,
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "@/state";
 
@@ -55,6 +61,31 @@ export interface ShellWorkspaceBodyProps {
   stageContent: ReactNode;
 }
 
+export interface ResolveShellTerminalRootParams {
+  activeView: ShellView;
+  showOnboarding: boolean;
+  activeExecutionRoot: ExecutionRootContext | null;
+  commandTargetRoot: TerminalExecutionRootRef | null;
+  workspaces: readonly Workspace[];
+}
+
+// Resolves the execution root backing `<TerminalDrawer>`, honoring Settings/Onboarding command launches over thread roots.
+export function resolveShellTerminalExecutionRoot({
+  activeView,
+  showOnboarding,
+  activeExecutionRoot,
+  commandTargetRoot,
+  workspaces,
+}: ResolveShellTerminalRootParams): ExecutionRootContext | null {
+  if (activeView !== "settings" && !showOnboarding) {
+    return activeExecutionRoot;
+  }
+  if (!commandTargetRoot) {
+    return activeExecutionRoot;
+  }
+  return deriveCommandTargetExecutionRoot(commandTargetRoot, workspaces);
+}
+
 // Renders the main workspace body: Settings, first-launch Onboarding, or the Home/Thread stage with optional vertical terminal drawer.
 export function ShellWorkspaceBody({
   activeView,
@@ -66,13 +97,31 @@ export function ShellWorkspaceBody({
   stageContent,
 }: ShellWorkspaceBodyProps) {
   const { t } = useTranslation();
+  const { workspaces } = useWorkspacesQuery();
   const terminalDrawerOpen = useTerminalStore((state) => state.drawerOpen);
   const terminalDrawerSize = useTerminalStore((state) => state.drawerSize);
+  const commandTargetRoot = useTerminalStore(
+    (state) => state.commandTargetRoot,
+  );
+  const setCommandTargetRoot = useTerminalStore(
+    (state) => state.setCommandTargetRoot,
+  );
   const setTerminalDrawerSize = useTerminalStore(
     (state) => state.setDrawerSize,
   );
   const [isDraggingTerminalResize, setIsDraggingTerminalResize] =
     useState(false);
+
+  // Clears any Settings/Onboarding command target override as soon as the user returns to the Home workspace stage.
+  useEffect(() => {
+    if (
+      activeView === "home" &&
+      !showOnboarding &&
+      commandTargetRoot !== null
+    ) {
+      setCommandTargetRoot(null);
+    }
+  }, [activeView, commandTargetRoot, setCommandTargetRoot, showOnboarding]);
 
   // Releases drag-resizing throttle state as soon as the pointer releases anywhere on the window.
   useEffect(() => {
@@ -87,7 +136,16 @@ export function ShellWorkspaceBody({
   }, [isDraggingTerminalResize]);
 
   const showBottomTerminal =
-    activeView === "settings" ? terminalDrawerOpen : showTerminalDrawer;
+    activeView === "settings" || showOnboarding
+      ? terminalDrawerOpen
+      : showTerminalDrawer;
+  const drawerExecutionRoot = resolveShellTerminalExecutionRoot({
+    activeView,
+    showOnboarding,
+    activeExecutionRoot,
+    commandTargetRoot,
+    workspaces,
+  });
   const primaryContent =
     activeView === "settings" ? (
       <SettingsView
@@ -115,22 +173,19 @@ export function ShellWorkspaceBody({
           />
         )}
       />
+    ) : showOnboarding ? (
+      <OnboardingView />
     ) : (
       stageContent
     );
 
-  if (activeView !== "settings") {
-    if (initialProbing && !onboardingEngaged) {
-      return (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 pb-12 text-muted-foreground">
-          <Spinner className="size-5" />
-          <span className="text-sm">{t("onboarding.checking")}</span>
-        </div>
-      );
-    }
-    if (showOnboarding) {
-      return <OnboardingView />;
-    }
+  if (activeView !== "settings" && initialProbing && !onboardingEngaged) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 pb-12 text-muted-foreground">
+        <Spinner className="size-5" />
+        <span className="text-sm">{t("onboarding.checking")}</span>
+      </div>
+    );
   }
   if (!showBottomTerminal) {
     return primaryContent;
@@ -176,7 +231,7 @@ export function ShellWorkspaceBody({
         className="flex min-h-0 min-w-0 flex-col"
       >
         <TerminalDrawer
-          executionRoot={activeExecutionRoot}
+          executionRoot={drawerExecutionRoot}
           isResizing={isDraggingTerminalResize}
         />
       </ResizablePanel>

@@ -155,6 +155,76 @@ export function deriveExecutionRootContext(params: {
   };
 }
 
+// Resolves the main directory `ExecutionRootContext` for the active or first registered workspace.
+export function resolveWorkspaceMainExecutionRoot(
+  workspaces: readonly Workspace[],
+  activeWorkspaceId: string | null,
+): ExecutionRootContext | null {
+  const target =
+    workspaces.find((ws) => ws.id === activeWorkspaceId) ??
+    workspaces[0] ??
+    null;
+  return deriveExecutionRootContext({ workspace: target, thread: null });
+}
+
+export interface CommandTargetRootLike {
+  workspaceId: string;
+  worktreePath: string | null;
+  rootKey: string;
+  workspaceName?: string | null;
+}
+
+// Reconstructs a full ExecutionRootContext for an ad-hoc terminal command target root.
+export function deriveCommandTargetExecutionRoot(
+  commandTargetRoot: CommandTargetRootLike,
+  workspaces: readonly Workspace[],
+): ExecutionRootContext {
+  const matchedWorkspace =
+    workspaces.find((ws) => ws.id === commandTargetRoot.workspaceId) ?? null;
+  const cleanWorktree = normalizeWorktreePath(commandTargetRoot.worktreePath);
+  if (matchedWorkspace) {
+    if (!cleanWorktree) {
+      const derived = deriveExecutionRootContext({
+        workspace: matchedWorkspace,
+        thread: null,
+      });
+      if (derived) return derived;
+    }
+    const execPath = cleanWorktree ?? matchedWorkspace.path;
+    return {
+      workspaceId: matchedWorkspace.id,
+      workspaceName: matchedWorkspace.name,
+      workspacePath: matchedWorkspace.path,
+      worktreePath: cleanWorktree,
+      executionPath: execPath,
+      rootKey: commandTargetRoot.rootKey,
+      executionRootKey: normalizeExecutionRootPathKey(execPath),
+      isWorktree: cleanWorktree !== null,
+      workspaceAvailable: matchedWorkspace.available,
+      available: cleanWorktree !== null ? true : matchedWorkspace.available,
+      isGitRepo: matchedWorkspace.isGitRepo,
+      gitBranch: null,
+    };
+  }
+  return {
+    workspaceId: commandTargetRoot.workspaceId,
+    workspaceName:
+      commandTargetRoot.workspaceName ?? commandTargetRoot.workspaceId,
+    workspacePath: cleanWorktree ?? "",
+    worktreePath: cleanWorktree,
+    executionPath: cleanWorktree ?? "",
+    rootKey: commandTargetRoot.rootKey,
+    executionRootKey: cleanWorktree
+      ? normalizeExecutionRootPathKey(cleanWorktree)
+      : "",
+    isWorktree: cleanWorktree !== null,
+    workspaceAvailable: true,
+    available: true,
+    isGitRepo: false,
+    gitBranch: null,
+  };
+}
+
 // Checks whether a backend watcher event or snapshot belongs to the exact target execution root.
 export function matchesExecutionRootEvent(
   root: Pick<

@@ -5,7 +5,7 @@
  *   and top-right `⋯` dropdown menu strictly separating local CLI uninstall command guidance from
  *   "Remove from Pamu".
  * - Lower workbench: owned Pamu instance tabs, Clone/Add Instance, explicit "Remove from Pamu",
- *   3-way standard ACP auth panel (`AcpAuthMethodsPanel`), and embedded `ProviderDetailSection`.
+ *   and embedded `ProviderDetailSection` (hosting `AcpAuthMethodsPanel` when supported).
  */
 import type {
   CliGuidanceAction,
@@ -45,7 +45,6 @@ import {
 } from "@/features/providers";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { appToast, type TerminalExecutionRootRef } from "@/state";
-import { AcpAuthMethodsPanel } from "./AcpAuthMethodsPanel";
 import { AgentBrandIcon } from "./AgentBrandIcon";
 import {
   resolveConfiguredInstanceIds,
@@ -392,14 +391,6 @@ export function MarketplaceDetailView({
     ownedInstances[0] ??
     null;
 
-  const showAcpAuthPanel = Boolean(
-    activeInstance &&
-      activeInstance.instance.driver === "acp" &&
-      (activeInstance.readiness.authMethods.length > 0 ||
-        activeInstance.readiness.auth?.status === "unauthenticated" ||
-        activeInstance.readiness.cliAvailable),
-  );
-
   return (
     <div
       data-testid={`marketplace-detail-view-${entry.id}`}
@@ -527,21 +518,13 @@ export function MarketplaceDetailView({
               </div>
             )}
 
-            {showAcpAuthPanel && activeInstance && (
-              <AcpAuthMethodsPanel
-                instanceState={activeInstance}
-                terminalRoot={terminalRoot}
-                onUpdateInstance={onUpdateInstance}
-                onRecheck={onRecheckInstance}
-              />
-            )}
-
             {activeInstance && (
-              <div className="overflow-hidden rounded-lg border border-border-subtle bg-card">
+              <div className="overflow-hidden rounded-xl border border-border-subtle bg-card">
                 <ProviderDetailSection
                   key={activeInstance.instance.id}
                   active={activeInstance}
                   hostActionsAvailable={hostActionsAvailable}
+                  terminalRoot={terminalRoot}
                   onRecheck={onRecheckInstance}
                   onUpdate={onUpdateInstance}
                   onToggleEnabled={onToggleInstanceEnabled}
