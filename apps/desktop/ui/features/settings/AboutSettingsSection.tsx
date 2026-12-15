@@ -42,7 +42,7 @@ import {
   PAMU_PRIVACY_DOC_URL,
   PAMU_THIRD_PARTY_NOTICES_URL,
 } from "@/lib/feedbackLinks";
-import { openBugReport, useSettingsStore } from "@/state";
+import { appToast, openBugReport, useSettingsStore } from "@/state";
 
 export interface AboutSettingsSectionViewProps {
   hostInfo: HostInfo;
@@ -585,7 +585,11 @@ export function AboutSettingsSection({
       onToggleAutoCheckUpdates={(enabled) => void setAutoCheckUpdates(enabled)}
       onCheckForUpdates={() => void checkForUpdates()}
       onOpenUpdateDialog={() => setDialogOpen(true)}
-      onOpenExternalUrl={(url) => void openExternalUrl(url)}
+      onOpenExternalUrl={(url) =>
+        void openExternalUrl(url).catch((error) => {
+          appToast.errorFromUnknown(error, "errors.openDocsFailed");
+        })
+      }
       onReportBug={() => openBugReport()}
       onReportUpdateError={() =>
         openBugReport({

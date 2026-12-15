@@ -38,7 +38,12 @@ import {
   PAMU_DISCUSSIONS_IDEAS_URL,
   PAMU_INSTALL_GUIDE_URL,
 } from "@/features/shell/diagnostics/feedbackLinks";
-import { useDialogStore, useNavigationStore, useSettingsStore } from "@/state";
+import {
+  appToast,
+  useDialogStore,
+  useNavigationStore,
+  useSettingsStore,
+} from "@/state";
 
 export type HelpMenuUpdateAction =
   | "open-update-dialog"
@@ -235,10 +240,16 @@ export function TitleBarHelpMenu() {
   return (
     <TitleBarHelpMenuView
       hasLogDir={Boolean(hostInfo.logDir)}
-      onOpenInstallGuide={() => void openExternalUrl(PAMU_INSTALL_GUIDE_URL)}
+      onOpenInstallGuide={() =>
+        void openExternalUrl(PAMU_INSTALL_GUIDE_URL).catch((error) => {
+          appToast.errorFromUnknown(error, "errors.openDocsFailed");
+        })
+      }
       onReportBug={() => openBugReport()}
       onOpenFeatureIdeas={() =>
-        void openExternalUrl(PAMU_DISCUSSIONS_IDEAS_URL)
+        void openExternalUrl(PAMU_DISCUSSIONS_IDEAS_URL).catch((error) => {
+          appToast.errorFromUnknown(error, "errors.openDocsFailed");
+        })
       }
       onExportDiagnosticBundle={() => setDiagnosticBundleOpen(true)}
       onCheckForUpdates={handleCheckForUpdates}

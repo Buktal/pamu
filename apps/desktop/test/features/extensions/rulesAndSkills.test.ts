@@ -22,7 +22,12 @@ import {
 } from "@/features/threads/composer-editor/tokenTriggers";
 import i18n from "@/i18n";
 import { formatInsertedSkillToken, rankComposerSkills } from "@/lib/skillUtils";
-import { getToastSnapshot, useLayoutStore, useNavigationStore } from "@/state";
+import {
+  getToastSnapshot,
+  resolveExistingWorkspaceId,
+  useLayoutStore,
+  useNavigationStore,
+} from "@/state";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import {
   createCommandFailure,
@@ -279,6 +284,21 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     expect(getToastSnapshot().latestError).toBe(
       "Cannot open workspace file\nERR-OPEN",
     );
+
+    installTestTransports({
+      shell: {
+        openInExternalEditor: async () => {
+          throw new Error("");
+        },
+      },
+    });
+    await openWorkspaceExtensionFile({
+      workspaceId: "ws-1",
+      relativePath: "CLAUDE.md",
+    });
+    expect(getToastSnapshot().latestErrorKey).toBe(
+      "errors.openExternalEditorFailed",
+    );
   });
 
   test("indexes External MCP and Rules & Skills in Settings sidebar search", async () => {
@@ -289,5 +309,13 @@ describe("Settings Rules & Skills view, diagnostics, and external-file opening",
     expect(
       rulesHits.some((item) => item.id === "extensions-rules-skills"),
     ).toBe(true);
+  });
+
+  test("filters deleted workspace IDs from Rules & Skills workspace selection", () => {
+    expect(resolveExistingWorkspaceId(null, SAMPLE_WORKSPACES)).toBeNull();
+    expect(resolveExistingWorkspaceId("ws-1", SAMPLE_WORKSPACES)).toBe("ws-1");
+    expect(
+      resolveExistingWorkspaceId("ws-deleted", SAMPLE_WORKSPACES),
+    ).toBeNull();
   });
 });

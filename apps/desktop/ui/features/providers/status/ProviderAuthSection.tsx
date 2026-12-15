@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import type { SimpleTranslateFn, TranslationKey } from "@/i18n";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { appToast } from "@/state";
 import { SecretField, type SecretFieldDraft } from "../config/SecretField";
 import type { AntigravityLoginPhase } from "./useAntigravityAuth";
 import type { ProviderInstanceState } from "./useProviderInstances";
@@ -361,7 +362,11 @@ export function ProviderAuthSection({
                   variant="ghost"
                   size="icon-xs"
                   aria-label={t("provider.openAuthUrl")}
-                  onClick={() => void openExternalUrl(agyAuthUrl)}
+                  onClick={() => {
+                    void openExternalUrl(agyAuthUrl).catch((error) => {
+                      appToast.errorFromUnknown(error, "errors.openDocsFailed");
+                    });
+                  }}
                 >
                   <ExternalLink />
                 </Button>

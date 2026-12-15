@@ -46,6 +46,7 @@ import {
   useDraftStore,
   useNavigationStore,
   useSettingsStore,
+  useWorkbenchSyncStore,
 } from "@/state";
 import { requestFolderTrustConfirmation } from "./folderTrustStore";
 import { selectNextActiveThreadAfterRemoval } from "./workspaceUtils";
@@ -231,6 +232,9 @@ export async function removeEmptyWorkspace(
     async () => {
       await removeWorkspace(workspaceId);
       useWorkspaceFilePreviewStore.getState().closeWorkspaceTabs(workspaceId);
+      useWorkbenchSyncStore
+        .getState()
+        .notifyExecutionRootRemoved({ workspaceId, worktreePath: null });
       await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
       const nav = useNavigationStore.getState();
       if (nav.activeWorkspaceId === workspaceId) {
@@ -398,6 +402,10 @@ export async function deleteWorkspaceThread(
             .closeExecutionRootTabs(
               buildExecutionRootKey(thread.workspaceId, thread.worktreePath),
             );
+          useWorkbenchSyncStore.getState().notifyExecutionRootRemoved({
+            workspaceId: thread.workspaceId,
+            worktreePath: thread.worktreePath,
+          });
         }
       } else {
         notifyKeptWorktreeAfterDelete(result.worktreeRemoval);

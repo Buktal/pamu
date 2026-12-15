@@ -82,7 +82,12 @@ export function registerGlobalShellShortcuts(
     registry.register(
       "quit-app",
       () => {
-        void requestExit();
+        void useDraftStore
+          .getState()
+          .flushAllPendingDrafts()
+          .finally(() => {
+            void requestExit();
+          });
       },
       { scope: "global", allowWhenModalOpen: true },
     ),
@@ -240,7 +245,12 @@ export function useShellRuntime(params: {
         useThreadActivityStore.getState().markThreadViewed(nav.activeThreadId);
       }
     };
+    const handleFlushAllDrafts = () => {
+      void useDraftStore.getState().flushAllPendingDrafts();
+    };
     window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("blur", handleFlushAllDrafts);
+    window.addEventListener("pagehide", handleFlushAllDrafts);
     const stopShortcuts = registerGlobalShellShortcuts({
       canShowTerminal: () => canShowTerminalRef.current,
       getActiveExecutionRoot: () => activeExecutionRootRef.current,
@@ -260,6 +270,8 @@ export function useShellRuntime(params: {
       stopUnreadClear();
       stopDeletedActivityClear();
       window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("blur", handleFlushAllDrafts);
+      window.removeEventListener("pagehide", handleFlushAllDrafts);
       stopShortcuts();
       stopWindowKeydown();
     };

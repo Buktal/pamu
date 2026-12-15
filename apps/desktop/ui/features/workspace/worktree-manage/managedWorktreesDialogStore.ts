@@ -31,7 +31,7 @@ import { useWorkspaceFilePreviewStore } from "@/features/workspace/file-preview"
 import i18n, { extractErrorMessage } from "@/i18n";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import { appQueryClient } from "@/lib/queryClient";
-import { useDialogStore } from "@/state";
+import { useDialogStore, useWorkbenchSyncStore } from "@/state";
 import { requiresWorktreeForceConfirmation } from "./worktreeManageModel";
 
 export interface WorktreeRowError {
@@ -63,6 +63,10 @@ export interface ManagedWorktreesDialogDeps {
     workspaceId: string,
   ) => Promise<PruneManagedWorktreesResult>;
   closeExecutionRootTabs: (rootKey: string) => void;
+  notifyExecutionRootRemoved?: (input: {
+    workspaceId: string;
+    worktreePath: string | null;
+  }) => void;
   invalidateWorkspaceQueries: () => Promise<void>;
   syncRemovedWorktreeActiveThread?: (
     workspaceId: string,
@@ -120,6 +124,9 @@ const defaultDeps: ManagedWorktreesDialogDeps = {
   pruneManagedWorktrees,
   closeExecutionRootTabs: (rootKey) => {
     useWorkspaceFilePreviewStore.getState().closeExecutionRootTabs(rootKey);
+  },
+  notifyExecutionRootRemoved: (input) => {
+    useWorkbenchSyncStore.getState().notifyExecutionRootRemoved(input);
   },
   invalidateWorkspaceQueries: async () => {
     await Promise.all([
@@ -255,6 +262,22 @@ function applyRemovalFailureState(
   return false;
 }
 
+// Clears local preview tabs & terminal slices and notifies active projections after a worktree disappears.
+function notifyRemovedWorktreeEffects(
+  deps: ManagedWorktreesDialogDeps,
+  workspaceId: string,
+  worktreePath: string,
+): void {
+  deps.closeExecutionRootTabs(buildExecutionRootKey(workspaceId, worktreePath));
+  (
+    deps.notifyExecutionRootRemoved ??
+    useWorkbenchSyncStore.getState().notifyExecutionRootRemoved
+  )({
+    workspaceId,
+    worktreePath,
+  });
+}
+
 // Reconciles backend `RemoveManagedWorktreeResult` status into dialog state, editor cleanup, and active thread refresh.
 async function settleRemoveResult(
   deps: ManagedWorktreesDialogDeps,
@@ -266,9 +289,7 @@ async function settleRemoveResult(
 ): Promise<boolean> {
   switch (result.status) {
     case "removed": {
-      deps.closeExecutionRootTabs(
-        buildExecutionRootKey(workspaceId, target.worktree.path),
-      );
+      notifyRemovedWorktreeEffects(deps, workspaceId, target.worktree.path);
       const syncActive =
         deps.syncRemovedWorktreeActiveThread ??
         syncActiveThreadIfMatchingWorktree;
@@ -352,6 +373,7 @@ async function executePruneWorktree(
   });
   try {
     await deps.pruneManagedWorktrees(workspaceId);
+    notifyRemovedWorktreeEffects(deps, workspaceId, worktree.path);
     const syncActive =
       deps.syncRemovedWorktreeActiveThread ??
       syncActiveThreadIfMatchingWorktree;

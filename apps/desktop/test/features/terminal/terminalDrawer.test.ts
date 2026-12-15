@@ -451,12 +451,12 @@ describe("scripted transport end-to-end terminal store + viewport controller flo
     expect(restarted?.status).toBe("running");
     expect(restarted?.exitCode).toBeNull();
 
-    // Closing the last tab terminates PTY and collapses the drawer.
+    // Closing the last tab terminates PTY, collapses the drawer, and reclaims the idle root slice.
     await useTerminalStore.getState().closeTab(SAMPLE_ROOT.rootKey, terminalId);
     expect(useTerminalStore.getState().drawerOpen).toBe(false);
     expect(
-      useTerminalStore.getState().byRoot[SAMPLE_ROOT.rootKey]?.tabs,
-    ).toHaveLength(0);
+      useTerminalStore.getState().byRoot[SAMPLE_ROOT.rootKey],
+    ).toBeUndefined();
 
     controller.dispose();
   });

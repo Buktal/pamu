@@ -19,6 +19,12 @@ export interface TerminalCommandLaunchRequest {
   command: string;
 }
 
+export interface ExecutionRootRemovedSignal {
+  seq: number;
+  workspaceId: string;
+  worktreePath: string | null;
+}
+
 export interface CheckpointMutationSignal {
   seq: number;
   executionRoot: string;
@@ -34,6 +40,7 @@ export interface HostUpdateMetadata {
 export interface WorkbenchSyncStoreState {
   pendingTerminalCommand: TerminalCommandLaunchRequest | null;
   lastCheckpointMutation: CheckpointMutationSignal | null;
+  lastExecutionRootRemoved: ExecutionRootRemovedSignal | null;
   hostUpdateMetadata: HostUpdateMetadata;
   requestRunInTerminal: (params: {
     root: TerminalExecutionRootRef;
@@ -45,6 +52,10 @@ export interface WorkbenchSyncStoreState {
     executionRoot: string;
     affectedPaths: readonly string[];
     refreshFileTree?: boolean;
+  }) => void;
+  notifyExecutionRootRemoved: (params: {
+    workspaceId: string;
+    worktreePath?: string | null;
   }) => void;
   setHostUpdateMetadata: (meta: HostUpdateMetadata) => void;
   reset: () => void;
@@ -58,6 +69,7 @@ const INITIAL_HOST_UPDATE_METADATA: HostUpdateMetadata = {
 export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
   pendingTerminalCommand: null,
   lastCheckpointMutation: null,
+  lastExecutionRootRemoved: null,
   hostUpdateMetadata: INITIAL_HOST_UPDATE_METADATA,
 
   // Queues one official-channel CLI or ACP auth command for the integrated terminal domain to execute.
@@ -94,6 +106,16 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
       },
     })),
 
+  // Broadcasts removed workspace or worktree execution root so terminal slices are reclaimed.
+  notifyExecutionRootRemoved: ({ workspaceId, worktreePath = null }) =>
+    set((state) => ({
+      lastExecutionRootRemoved: {
+        seq: (state.lastExecutionRootRemoved?.seq ?? 0) + 1,
+        workspaceId,
+        worktreePath,
+      },
+    })),
+
   // Updates mirrored updater version and packaging metadata for host feedback URL generation.
   setHostUpdateMetadata: (meta) =>
     set((state) =>
@@ -108,6 +130,7 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
     set({
       pendingTerminalCommand: null,
       lastCheckpointMutation: null,
+      lastExecutionRootRemoved: null,
       hostUpdateMetadata: INITIAL_HOST_UPDATE_METADATA,
     }),
 }));

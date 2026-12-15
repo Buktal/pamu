@@ -47,7 +47,7 @@ import {
   WorktreeCreationStage,
 } from "@/features/workspace/worktree-creation";
 import type { TranslationKey } from "@/i18n";
-import { useNavigationStore, useSettingsStore } from "@/state";
+import { appToast, useNavigationStore, useSettingsStore } from "@/state";
 import { HomeHeaderControls } from "./HomeHeaderControls";
 import { HomeProviderSwitcher } from "./HomeProviderSwitcher";
 import { HomeStarterChips } from "./HomeStarterChips";
@@ -104,20 +104,19 @@ export function HomeView() {
   const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
   const clearAttachmentsRef = useRef<() => void>(() => {});
 
-  // Clears Home draft, rich tokens, and submitted attachments once a new-Worktree thread is handed off.
-  const handleClearSubmittedWorktreeDraft = useCallback(
-    (hasAttachments: boolean) => {
-      setDraft("");
-      setRichDraft(null);
-      setComposerError(null);
-      composerEditorRef.current?.clear();
-      setNoticeVisible(false);
-      if (hasAttachments) {
-        clearAttachmentsRef.current();
-      }
-    },
-    [],
-  );
+  // Clears Home text and rich draft immediately on handoff while retaining attachments until sendTurn succeeds.
+  const handleClearSubmittedWorktreeDraft = useCallback(() => {
+    setDraft("");
+    setRichDraft(null);
+    setComposerError(null);
+    composerEditorRef.current?.clear();
+    setNoticeVisible(false);
+  }, []);
+
+  // Releases submitted Home attachments only after the first turn actually dispatches cleanly.
+  const handleClearSubmittedWorktreeAttachments = useCallback(() => {
+    clearAttachmentsRef.current();
+  }, []);
 
   // Restores a discarded Worktree launch's prompt and rich tokens back into HomeView's composer.
   const handleRestoreWorktreeDraft = useCallback(
@@ -133,6 +132,7 @@ export function HomeView() {
   const worktreeState = useHomeWorktreeState({
     activeWorkspaceId: activeWorkspace?.id ?? null,
     onClearSubmittedHomeDraft: handleClearSubmittedWorktreeDraft,
+    onClearSubmittedHomeAttachments: handleClearSubmittedWorktreeAttachments,
     onRestoreHomeDraft: handleRestoreWorktreeDraft,
     onHandoffFailedSubmission: handoffFailedHomeSubmission,
   });
@@ -197,7 +197,9 @@ export function HomeView() {
         .then(() =>
           queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY }),
         )
-        .catch(() => {});
+        .catch((error) => {
+          appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+        });
     },
     [
       activeInstanceId,

@@ -4,7 +4,7 @@
  * Agent turn metadata refreshes, `workspaceId: null` teardown, and mid-start disposal safety.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import type { GitChangedEvent, GitStatusSnapshot } from "@pamu/contracts";
 import { MAX_CACHED_GIT_DIFFS } from "@/features/workspace/git/gitModel";
 import { createWorkspaceGitSyncController } from "@/features/workspace/git/useWorkspaceGitSync";
@@ -14,6 +14,11 @@ import {
 } from "@/features/workspace/git/workspaceGitStore";
 import { createWorkspaceWriteLeaseStore } from "@/features/workspace/git/writeLeaseStore";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
+import { appToast, getToastSnapshot } from "@/state";
+
+afterEach(() => {
+  appToast.dismissAll();
+});
 
 // Builds a minimal Git status snapshot fixture for sync controller tests.
 function makeSnapshot(
@@ -262,5 +267,45 @@ describe("createWorkspaceGitSyncController", () => {
     });
     await startPromise;
     expect(lateDisposed).toBe(true);
+  });
+
+  test("surfaces gitWatchFailed toast when watchGit rejects on an active execution root", async () => {
+    const gitStore = createWorkspaceGitStore({
+      getGitStatus: async (workspaceId) => makeSnapshot(workspaceId),
+      getGitDiff: async ({ path, scope }) => ({
+        path,
+        scope,
+        patch: "",
+        oldContent: null,
+        newContent: null,
+        isBinary: false,
+        truncated: false,
+        byteLength: 0,
+        limitBytes: 8 * 1024 * 1024,
+      }),
+      stageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+      unstageGitFiles: async ({ workspaceId }) => makeSnapshot(workspaceId),
+    });
+
+    const controller = createWorkspaceGitSyncController({
+      executionRoot: createExecutionRootTarget({
+        workspaceId: "ws-watch-err",
+        workspacePath: "/tmp/watch-err",
+      }),
+      gitStore,
+      watchGit: async () => {
+        throw new Error("");
+      },
+      externalSources: {
+        subscribeWindowFocus: () => () => {},
+        subscribeTurnMetadata: () => () => {},
+        subscribeWatcher: async () => () => {},
+      },
+    });
+
+    await controller.start();
+    await Promise.resolve();
+    expect(getToastSnapshot().latestErrorKey).toBe("errors.gitWatchFailed");
+    controller.dispose();
   });
 });

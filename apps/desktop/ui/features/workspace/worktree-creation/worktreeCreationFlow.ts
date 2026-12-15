@@ -67,6 +67,7 @@ export interface ExecuteNewWorktreeLaunchParams {
   onProgress: (record: WorktreeCreationRecord) => void;
   onPhaseChange: (phase: "starting_session") => void;
   onThreadCreatedAndCleared?: (thread: Thread) => void;
+  onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
   queryClient?: QueryClient;
 }
@@ -81,6 +82,7 @@ export interface ContinueInMainWorkspaceParams {
   attachments: TurnAttachmentMeta[];
   references: WorkspaceReference[];
   onThreadCreatedAndCleared?: (thread: Thread) => void;
+  onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
   queryClient?: QueryClient;
 }
@@ -143,6 +145,7 @@ async function finishCreatedThreadHandoff(params: {
   attachments: TurnAttachmentMeta[];
   references: WorkspaceReference[];
   onThreadCreatedAndCleared?: (thread: Thread) => void;
+  onFirstTurnSucceeded?: (thread: Thread, hasAttachments: boolean) => void;
   onHandoffFailedSubmission?: (params: FailedWorktreeTurnHandoffParams) => void;
   queryClient: QueryClient;
 }): Promise<void> {
@@ -172,6 +175,7 @@ async function finishCreatedThreadHandoff(params: {
         reasoningEffort: execution.reasoningEffort,
       },
     });
+    params.onFirstTurnSucceeded?.(thread, attachments.length > 0);
     void useSettingsStore
       .getState()
       .setProviderExecutionDefaults(execution.instanceId, {
@@ -179,7 +183,9 @@ async function finishCreatedThreadHandoff(params: {
         lastModelId: execution.modelId,
         lastReasoningEffort: execution.reasoningEffort,
       })
-      .catch(() => {});
+      .catch((error) => {
+        appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+      });
   } catch (error) {
     const errorMessage =
       extractErrorMessage(error) || String(i18n.t("errors.sendTurnFailed"));
@@ -395,6 +401,7 @@ export async function executeNewWorktreeThreadLaunch(
       attachments: params.attachments,
       references: params.references,
       onThreadCreatedAndCleared: params.onThreadCreatedAndCleared,
+      onFirstTurnSucceeded: params.onFirstTurnSucceeded,
       onHandoffFailedSubmission: params.onHandoffFailedSubmission,
       queryClient,
     });
@@ -431,6 +438,7 @@ export async function continuePendingCreationInMainWorkspace(
     attachments: params.attachments,
     references: params.references,
     onThreadCreatedAndCleared: params.onThreadCreatedAndCleared,
+    onFirstTurnSucceeded: params.onFirstTurnSucceeded,
     onHandoffFailedSubmission: params.onHandoffFailedSubmission,
     queryClient,
   });

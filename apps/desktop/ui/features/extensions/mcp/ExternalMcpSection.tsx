@@ -28,7 +28,7 @@ import {
   ShieldAlert,
   ShieldOff,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   cloneExternalMcpServer,
@@ -59,6 +59,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   appToast,
+  resolveExistingWorkspaceId,
   useNavigationStore,
   useSettingsStore,
   useWorkspacesQuery,
@@ -458,7 +459,7 @@ export function ExternalMcpSectionBody({
 export function ExternalMcpSection() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { workspaces } = useWorkspacesQuery();
+  const { workspaces, isLoading: workspacesLoading } = useWorkspacesQuery();
   const selectedWorkspaceId = useNavigationStore(
     (state) => state.selectedExtensionsWorkspaceId,
   );
@@ -469,11 +470,24 @@ export function ExternalMcpSection() {
     (state) => state.settings.defaultProviderInstanceId,
   );
 
-  const validWorkspaceId =
-    selectedWorkspaceId &&
-    workspaces.some((ws) => ws.id === selectedWorkspaceId)
-      ? selectedWorkspaceId
-      : null;
+  const validWorkspaceId = useMemo(
+    () => resolveExistingWorkspaceId(selectedWorkspaceId, workspaces),
+    [selectedWorkspaceId, workspaces],
+  );
+  useEffect(() => {
+    if (
+      !workspacesLoading &&
+      selectedWorkspaceId !== null &&
+      validWorkspaceId === null
+    ) {
+      setSelectedWorkspaceId(null);
+    }
+  }, [
+    selectedWorkspaceId,
+    setSelectedWorkspaceId,
+    validWorkspaceId,
+    workspacesLoading,
+  ]);
 
   const { snapshot, isFetching, refresh } = useWorkspaceExtensions({
     workspaceId: validWorkspaceId,
@@ -655,7 +669,7 @@ export function ExternalMcpSection() {
         busy={busy}
         onRefresh={() => {
           void invalidateAll().catch((error) => {
-            appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
+            appToast.errorFromUnknown(error, "errors.refreshExtensionsFailed");
           });
         }}
         onAddServer={() => {

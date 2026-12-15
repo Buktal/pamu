@@ -5,19 +5,34 @@
  * - Enforcing 4 tabs per execution root and 8 active PTYs globally without closing existing PTYs
  * - Routing live `applySessionUpdate` events to the exact execution root bucket
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   type CreateTerminalInput,
   MAX_ACTIVE_TERMINALS_GLOBAL,
   MAX_TERMINALS_PER_WORKSPACE,
   type TerminalSessionInfo,
 } from "@pamu/contracts";
+import { QueryClient } from "@tanstack/react-query";
 import {
   createTerminalStore,
   getExecutionRootTerminalState,
+  useTerminalStore,
 } from "@/features/terminal/terminalStore";
+import {
+  deleteWorkspaceThread,
+  removeEmptyWorkspace,
+} from "@/features/workspace";
 import { createExecutionRootTarget } from "@/lib/executionRoot";
-import { createCommandFailure } from "../../support/transportHarness";
+import { resetAppStateForTests } from "../../support/resetAppState";
+import {
+  createCommandFailure,
+  installTestTransports,
+} from "../../support/transportHarness";
+
+afterEach(() => {
+  useTerminalStore.getState().resetForTests();
+  resetAppStateForTests();
+});
 
 describe("ExecutionRoot integrated terminal isolation", () => {
   test("maintains independent tab buckets per execution root within one workspace and forwards worktreePath", async () => {
@@ -259,5 +274,221 @@ describe("ExecutionRoot integrated terminal isolation", () => {
         mainRoot.rootKey,
       ).tabs.map((s) => s.terminalId),
     ).toEqual(["term-main"]);
+  });
+
+  test("prunes removed workspace/worktree slices and sweeps exited inactive roots", async () => {
+    const wtRootA = createExecutionRootTarget({
+      workspaceId: "ws-clean",
+      workspaceName: "Clean",
+      workspacePath: "/repos/clean",
+      worktreePath: "/wt/a/clean",
+    });
+    const mainClean = createExecutionRootTarget({
+      workspaceId: "ws-clean",
+      workspaceName: "Clean",
+      workspacePath: "/repos/clean",
+      worktreePath: null,
+    });
+    const siblingRoot = createExecutionRootTarget({
+      workspaceId: "ws-keep",
+      workspaceName: "Keep",
+      workspacePath: "/repos/keep",
+      worktreePath: null,
+    });
+
+    const exitedTab: TerminalSessionInfo = {
+      terminalId: "term-exited",
+      workspaceId: "ws-clean",
+      worktreePath: "/wt/a/clean",
+      executionRootKey: "/wt/a/clean",
+      cwd: "/wt/a/clean",
+      shell: "/bin/bash",
+      label: "Clean",
+      status: "exited",
+      pid: null,
+      exitCode: 0,
+      exitSignal: null,
+      cols: 80,
+      rows: 24,
+      error: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+
+    // 1. Seed production terminalStore with main + worktree + sibling roots and remove worktree via deleteWorkspaceThread.
+    useTerminalStore.setState({
+      byRoot: {
+        [wtRootA.rootKey]: {
+          tabs: [{ ...exitedTab, status: "running", exitCode: null }],
+          activeTerminalId: "term-exited",
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+        [mainClean.rootKey]: {
+          tabs: [
+            {
+              ...exitedTab,
+              terminalId: "term-main",
+              worktreePath: null,
+              status: "running",
+              exitCode: null,
+            },
+          ],
+          activeTerminalId: "term-main",
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+        [siblingRoot.rootKey]: {
+          tabs: [
+            {
+              ...exitedTab,
+              terminalId: "term-sib",
+              workspaceId: "ws-keep",
+              worktreePath: null,
+              status: "running",
+              exitCode: null,
+            },
+          ],
+          activeTerminalId: "term-sib",
+          creating: false,
+          notice: null,
+          creationError: null,
+        },
+      },
+    });
+
+    installTestTransports({
+      agent: {
+        deleteThread: async (threadId) => ({
+          threadId,
+          stoppedActiveTurn: false,
+          closedPendingInteractions: 0,
+          reclaimedPages: 0,
+          worktreeRemoval: {
+            status: "removed",
+            worktreePath: "/wt/a/clean",
+            branchPreserved: "pamu/a",
+            deletedBranch: null,
+            failureCode: null,
+            errorMessage: null,
+            blockers: [],
+            dirty: null,
+            locked: false,
+            lockReason: null,
+            hasSubmodules: false,
+          },
+        }),
+        removeWorkspace: async () => {},
+      },
+    });
+
+    const queryClient = new QueryClient();
+    await deleteWorkspaceThread(
+      {
+        id: "thread-wt-del",
+        workspaceId: "ws-clean",
+        workspace: "/wt/a/clean",
+        worktreePath: "/wt/a/clean",
+        worktreeBranch: "pamu/a",
+        executionRootAvailable: true,
+        provider: {
+          provider: "claude",
+          instanceId: "claude",
+          executablePath: null,
+          serverUrl: null,
+          driverConfig: null,
+        },
+        instanceId: "claude",
+        instanceDisplayName: "Claude",
+        instanceAccentColor: null,
+        instanceDeleted: false,
+        title: "WT thread",
+        titleLocked: false,
+        nativeSession: null,
+        forkedFromThreadId: null,
+        forkedFromTurnId: null,
+        forkedFromTurnOrdinal: null,
+        importedFromNative: false,
+        importSourceProvider: null,
+        importHistoryTruncated: false,
+        importedAt: null,
+        contextUsage: null,
+        contextUsagePending: false,
+        permissionMode: "read_only",
+        modelId: null,
+        reasoningEffort: null,
+        pinnedAt: null,
+        archivedAt: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        queryClient,
+        options: { removeWorktree: true, forceRemoveWorktree: false },
+      },
+    );
+
+    expect(useTerminalStore.getState().byRoot[wtRootA.rootKey]).toBeUndefined();
+    expect(useTerminalStore.getState().byRoot[mainClean.rootKey]).toBeDefined();
+    expect(
+      useTerminalStore.getState().byRoot[siblingRoot.rootKey],
+    ).toBeDefined();
+
+    // 2. Removing the workspace prunes all remaining slices for that workspace while preserving siblings.
+    await removeEmptyWorkspace("ws-clean", { queryClient });
+    expect(
+      useTerminalStore.getState().byRoot[mainClean.rootKey],
+    ).toBeUndefined();
+    expect(
+      useTerminalStore.getState().byRoot[siblingRoot.rootKey],
+    ).toBeDefined();
+
+    // 3. Closing last tab deletes empty root slice, and syncing another root sweeps exited inactive slices.
+    const isolatedStore = createTerminalStore(
+      {
+        createTerminal: async () => exitedTab,
+        listTerminals: async () => [],
+        stopTerminal: async () => exitedTab,
+        restartTerminal: async () => exitedTab,
+        clearTerminal: async () => {},
+        closeTerminal: async () => {},
+      },
+      {
+        byRoot: {
+          [wtRootA.rootKey]: {
+            tabs: [exitedTab],
+            activeTerminalId: "term-exited",
+            creating: false,
+            notice: null,
+            creationError: null,
+          },
+          [mainClean.rootKey]: {
+            tabs: [
+              {
+                ...exitedTab,
+                terminalId: "term-last",
+                worktreePath: null,
+                status: "running",
+                exitCode: null,
+              },
+            ],
+            activeTerminalId: "term-last",
+            creating: false,
+            notice: null,
+            creationError: null,
+          },
+        },
+      },
+    );
+
+    isolatedStore
+      .getState()
+      .handleSessionClosed(mainClean.rootKey, "term-last");
+    expect(isolatedStore.getState().byRoot[mainClean.rootKey]).toBeUndefined();
+
+    await isolatedStore.getState().syncTerminalsForRoot(siblingRoot);
+    expect(isolatedStore.getState().byRoot[wtRootA.rootKey]).toBeUndefined();
   });
 });

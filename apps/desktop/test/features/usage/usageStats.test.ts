@@ -15,7 +15,6 @@ import { I18nextProvider } from "react-i18next";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import {
   RuntimeStatusBody,
-  resolveEffectiveUsageWorkspaceId,
   shouldShowUsageTabLoading,
   UsageTrendChartSlot,
 } from "@/features/usage";
@@ -29,7 +28,7 @@ import {
   formatUsageUsd,
   resolveRemainingRateLimitMs,
 } from "@/lib/format";
-import { useNavigationStore } from "@/state";
+import { resolveExistingWorkspaceId, useNavigationStore } from "@/state";
 
 function makeCost(overrides: Partial<UsageCostSummary> = {}): UsageCostSummary {
   return {
@@ -558,16 +557,13 @@ describe("Settings navigation and sidebar search for Usage Stats", () => {
 
   test("falls back deleted workspace filters to all workspaces, guards per-tab loading, and tracks concurrent reprobes", async () => {
     expect(
-      resolveEffectiveUsageWorkspaceId("ws-deleted", [
+      resolveExistingWorkspaceId("ws-deleted", [
         { id: "ws-1" },
         { id: "ws-2" },
       ]),
     ).toBeNull();
     expect(
-      resolveEffectiveUsageWorkspaceId("ws-2", [
-        { id: "ws-1" },
-        { id: "ws-2" },
-      ]),
+      resolveExistingWorkspaceId("ws-2", [{ id: "ws-1" }, { id: "ws-2" }]),
     ).toBe("ws-2");
 
     // Switching to unloaded Runtime Status while App Usage already has cached data still shows loading.

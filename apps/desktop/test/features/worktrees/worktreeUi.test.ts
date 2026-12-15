@@ -235,6 +235,31 @@ describe("HomeWorktreeControls", () => {
     );
     expect(emptyHtml).toContain("暂无可复用的受管 Worktree");
     expect(emptyHtml).toContain("改为新建独立 Worktree");
+
+    const errorHtml = await renderInLocale(
+      "en-US",
+      createElement(HomeWorktreePickerPanel, {
+        selection: {
+          enabled: true,
+          mode: "new",
+          startRef: null,
+          branchName: "",
+        },
+        currentBranchLabel: "main",
+        startRefs: null,
+        reusableWorktrees: [],
+        loading: false,
+        loadError: "Could not load branches and managed Worktrees.",
+        onRetryLoad: NOOP,
+        onChangeSelection: NOOP,
+        onClose: NOOP,
+      }),
+    );
+    expect(errorHtml).toContain('data-testid="worktree-options-load-error"');
+    expect(errorHtml).toContain(
+      "Could not load branches and managed Worktrees.",
+    );
+    expect(errorHtml).toContain("Retry");
   });
 
   test("shows Worktree toggle and in-place picker only on local Git workspaces, hiding on plain folders", async () => {

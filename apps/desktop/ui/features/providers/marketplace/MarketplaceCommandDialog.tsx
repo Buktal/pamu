@@ -28,7 +28,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage } from "@/i18n";
 import { classifyExternalUrl } from "@/lib/externalUrl";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
-import { type TerminalExecutionRootRef, useWorkbenchSyncStore } from "@/state";
+import {
+  appToast,
+  type TerminalExecutionRootRef,
+  useWorkbenchSyncStore,
+} from "@/state";
 
 export interface MarketplaceCommandDialogProps {
   open: boolean;
@@ -180,7 +184,11 @@ export function MarketplaceCommandDialogBody({
               variant="outline"
               size="sm"
               data-testid="marketplace-command-open-docs"
-              onClick={() => void onOpenExternalUrl(docsUrl)}
+              onClick={() => {
+                void onOpenExternalUrl(docsUrl).catch((error) => {
+                  appToast.errorFromUnknown(error, "errors.openDocsFailed");
+                });
+              }}
             >
               <ExternalLink data-icon="inline-start" />
               {t("marketplace.detailActionDialogOpenWebsite")}

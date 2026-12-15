@@ -535,7 +535,14 @@ export const errorsLocale = defineLocaleBundle({
       interruptTurnFailed: "停止当前轮次失败，请重试。",
       loadSettingsFailed: "无法读取桌面设置，当前使用默认配置。",
       saveSettingsFailed: "无法保存设置更改，请检查用户数据目录权限后重试。",
+      loadDraftFailed: "无法从本地数据库加载该会话的未发送草稿。",
+      saveDraftFailed: "无法将未发送草稿保存到本地数据库。",
       openLogDirFailed: "无法打开本地日志目录。",
+      revealPathFailed: "无法在系统文件管理器中打开目标路径。",
+      gitWatchFailed: "无法启动工作区 Git 状态监听，请手动刷新变更视图。",
+      windowControlFailed: "无法执行桌面窗口控制操作。",
+      refreshExtensionsFailed:
+        "刷新工作区规则、技能或外部 MCP 状态失败，请重试。",
       pickExecutableFailed: "无法打开系统文件选择对话框。",
       pickWorkspaceFailed: "无法打开系统目录选择对话框。",
       registerWorkspaceFailed: "无法登记所选工作区目录，请确认该目录可访问。",
@@ -572,7 +579,17 @@ export const errorsLocale = defineLocaleBundle({
         "Could not read desktop settings; using defaults for now.",
       saveSettingsFailed:
         "Could not save settings; check permissions on your data directory.",
+      loadDraftFailed:
+        "Could not load the saved draft for this session from the local database.",
+      saveDraftFailed: "Could not save your draft to the local database.",
       openLogDirFailed: "Could not open the local log directory.",
+      revealPathFailed:
+        "Could not reveal the target path in your system file manager.",
+      gitWatchFailed:
+        "Could not start the Git status file watcher; use manual refresh in the Changes pane.",
+      windowControlFailed: "Could not complete the desktop window action.",
+      refreshExtensionsFailed:
+        "Could not refresh workspace rules, skills, or external MCP status. Please retry.",
       pickExecutableFailed: "Could not open the system file picker.",
       pickWorkspaceFailed: "Could not open the system folder picker.",
       registerWorkspaceFailed:

@@ -23,6 +23,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { appToast } from "@/state";
 import {
   observeTerminalTheme,
   readTerminalTheme,
@@ -110,7 +111,9 @@ function createXtermInstance(host: HTMLDivElement): {
   });
   const fitAddon = new FitAddon();
   const webLinksAddon = new WebLinksAddon((_event, uri) => {
-    void openTerminalWebLink(uri, openExternalUrl).catch(() => {});
+    void openTerminalWebLink(uri, openExternalUrl).catch((error) => {
+      appToast.errorFromUnknown(error, "errors.openDocsFailed");
+    });
   });
   term.loadAddon(fitAddon);
   term.loadAddon(webLinksAddon);

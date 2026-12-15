@@ -21,12 +21,14 @@ export {
   type ComposerRichDraft,
   type ComposerRichDraftPayload,
   clearDraftTruncatedNotice,
+  DRAFT_PERSIST_DEBOUNCE_MS,
   type DraftStoreState,
   type DraftTruncationResult,
   MAX_THREAD_DRAFT_BYTES,
   MAX_THREAD_DRAFTS,
   type PendingReferenceInsert,
   removeBoundedDraft,
+  type ThreadDraftError,
   truncateDraftToUtf8ByteLimit,
   upsertBoundedDraft,
   useDraftStore,
@@ -96,6 +98,7 @@ export {
 } from "./toast";
 export {
   type CheckpointMutationSignal,
+  type ExecutionRootRemovedSignal,
   type TerminalCommandLaunchRequest,
   type TerminalExecutionRootRef,
   useWorkbenchSyncStore,
@@ -103,6 +106,7 @@ export {
 } from "./workbenchSyncStore";
 export {
   ARCHIVED_THREADS_QUERY_KEY,
+  resolveExistingWorkspaceId,
   THREADS_QUERY_KEY,
   useArchivedThreadsQuery,
   useThreadsQuery,

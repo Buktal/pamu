@@ -37,6 +37,7 @@ import {
   SwitchStrip,
   type ThreadProviderSwitchBinding,
 } from "@/features/threads/provider-switch";
+import type { ThreadDraftError } from "@/state";
 import {
   MAX_QUEUED_FOLLOWUPS,
   type QueuedFollowupItem,
@@ -66,6 +67,7 @@ export interface ThreadComposerAreaProps {
   draft: string;
   richDraft?: ComposerRichDraftPayload | null;
   draftTruncated: boolean;
+  draftError?: ThreadDraftError | null;
   sendError: string | null;
   attachments?: ComposerTrayAttachments;
   canRestoreArchived: boolean;
@@ -79,7 +81,9 @@ export interface ThreadComposerAreaProps {
     reasoningEffort: string | null;
   }) => void;
   onDraftChange: (change: ComposerEditorChange) => void;
+  onFlushDraft?: () => void;
   onDismissDraftTruncated: () => void;
+  onDismissDraftError?: () => void;
   onDismissSendError: () => void;
   onInterrupt: () => void;
   onSend: () => void;
@@ -119,6 +123,7 @@ export function ThreadComposerArea({
   draft,
   richDraft = null,
   draftTruncated,
+  draftError = null,
   sendError,
   attachments,
   canRestoreArchived,
@@ -129,7 +134,9 @@ export function ThreadComposerArea({
   onPermissionModeChange,
   onExecutionSettingsChange,
   onDraftChange,
+  onFlushDraft,
   onDismissDraftTruncated,
+  onDismissDraftError,
   onDismissSendError,
   onInterrupt,
   onSend,
@@ -192,6 +199,15 @@ export function ThreadComposerArea({
     <div
       data-testid="thread-composer-area"
       aria-hidden={isHiddenByInteraction || undefined}
+      onBlur={(event) => {
+        if (
+          onFlushDraft &&
+          (!event.relatedTarget ||
+            !event.currentTarget.contains(event.relatedTarget as Node))
+        ) {
+          onFlushDraft();
+        }
+      }}
       className={cn("shrink-0 px-6 pb-5", isHiddenByInteraction && "hidden")}
     >
       {activity.composerMode === "archived" ? (
@@ -419,23 +435,49 @@ export function ThreadComposerArea({
             providerSwitcher={providerSwitcher}
             className="relative mx-auto flex w-full max-w-3xl flex-col rounded-2xl border border-border bg-panel shadow-composer-soft transition-colors focus-within:border-border-hover"
             topNotices={
-              draftTruncated ? (
-                <div
-                  data-testid="draft-truncated-notice"
-                  className="flex items-start justify-between gap-2 border-b border-border-subtle bg-warning-surface px-4 py-2 text-xs text-warning-surface-foreground"
-                >
-                  <span className="min-w-0 whitespace-pre-wrap break-words">
-                    {t("thread.draftTruncatedNotice")}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={t("errors.dismiss")}
-                    onClick={onDismissDraftTruncated}
-                    className="shrink-0 rounded-sm p-0.5 text-warning-surface-foreground hover:bg-surface-hover"
-                  >
-                    <X className="size-3" />
-                  </button>
-                </div>
+              draftTruncated || draftError ? (
+                <>
+                  {draftTruncated && (
+                    <div
+                      data-testid="draft-truncated-notice"
+                      className="flex items-start justify-between gap-2 border-b border-border-subtle bg-warning-surface px-4 py-2 text-xs text-warning-surface-foreground"
+                    >
+                      <span className="min-w-0 whitespace-pre-wrap break-words">
+                        {t("thread.draftTruncatedNotice")}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={t("errors.dismiss")}
+                        onClick={onDismissDraftTruncated}
+                        className="shrink-0 rounded-sm p-0.5 text-warning-surface-foreground hover:bg-surface-hover"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  )}
+                  {draftError && (
+                    <div
+                      data-testid="draft-storage-error-notice"
+                      className="flex items-start justify-between gap-2 border-b border-border-subtle bg-destructive-surface px-4 py-2 text-xs text-destructive-surface-foreground"
+                    >
+                      <span className="min-w-0 whitespace-pre-wrap break-words">
+                        {draftError.detail
+                          ? `${t(draftError.key)}: ${draftError.detail}`
+                          : t(draftError.key)}
+                      </span>
+                      {onDismissDraftError && (
+                        <button
+                          type="button"
+                          aria-label={t("errors.dismiss")}
+                          onClick={onDismissDraftError}
+                          className="shrink-0 rounded-sm p-0.5 text-destructive-surface-foreground hover:bg-surface-hover"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
               ) : null
             }
             errorMessage={sendError}

@@ -20,7 +20,10 @@ import {
 } from "@/agent/client";
 import { hasCommandFailureCode } from "@/agent/errors";
 import { extractErrorMessage } from "@/i18n";
-import { buildExecutionRootKey } from "@/lib/executionRoot";
+import {
+  buildExecutionRootKey,
+  normalizeWorktreePath,
+} from "@/lib/executionRoot";
 import {
   type TerminalCommandLaunchRequest,
   type TerminalExecutionRootRef,
@@ -103,6 +106,8 @@ export interface TerminalStoreState {
   handleSessionClosed: (rootKey: string, terminalId: string) => void;
   dismissNotice: (rootKey: string) => void;
   clearCreationError: (rootKey: string) => void;
+  pruneExecutionRoot: (rootKey: string) => void;
+  pruneWorkspaceRoots: (workspaceId: string) => void;
   resetForTests: () => void;
 }
 
@@ -285,6 +290,62 @@ function computeClosedTabTransition(
   };
 }
 
+// Returns whether an execution-root slice has no tabs and no active creation or error banner.
+function isSliceEmptyAndIdle(slice: ExecutionRootTerminalState): boolean {
+  return (
+    !slice.creating &&
+    slice.notice === null &&
+    slice.creationError === null &&
+    slice.tabs.length === 0
+  );
+}
+
+// Returns whether a background root holds no live/starting tabs and no active creation/error state.
+function isInactiveExitedSlice(slice: ExecutionRootTerminalState): boolean {
+  return (
+    !slice.creating &&
+    slice.notice === null &&
+    slice.creationError === null &&
+    (slice.tabs.length === 0 || slice.tabs.every((t) => t.status === "exited"))
+  );
+}
+
+// Reconciles `byRoot` after syncing `activeRootKey`, sweeping empty or exited inactive background slices.
+function reconcileByRootAfterSync(
+  prevByRoot: Record<string, ExecutionRootTerminalState>,
+  activeRootKey: string,
+  nextActiveSlice: ExecutionRootTerminalState,
+): Record<string, ExecutionRootTerminalState> {
+  const nextByRoot: Record<string, ExecutionRootTerminalState> = {};
+  for (const [key, slice] of Object.entries(prevByRoot)) {
+    if (key === activeRootKey) continue;
+    if (!isInactiveExitedSlice(slice)) {
+      nextByRoot[key] = slice;
+    }
+  }
+  if (!isSliceEmptyAndIdle(nextActiveSlice)) {
+    nextByRoot[activeRootKey] = nextActiveSlice;
+  }
+  return nextByRoot;
+}
+
+// Removes all matching execution-root slices from `byRoot`.
+function omitRootsMatching(
+  prevByRoot: Record<string, ExecutionRootTerminalState>,
+  predicate: (key: string) => boolean,
+): Record<string, ExecutionRootTerminalState> | null {
+  let changed = false;
+  const nextByRoot: Record<string, ExecutionRootTerminalState> = {};
+  for (const [key, slice] of Object.entries(prevByRoot)) {
+    if (predicate(key)) {
+      changed = true;
+    } else {
+      nextByRoot[key] = slice;
+    }
+  }
+  return changed ? nextByRoot : null;
+}
+
 // Builds a testable Zustand store bound to an injectable `TerminalStoreTransport`.
 export function createTerminalStore(
   transport: TerminalStoreTransport = defaultTerminalTransport,
@@ -304,10 +365,17 @@ export function createTerminalStore(
         ) => {
           set((state) => {
             const current = state.byRoot[rootKey] ?? EMPTY_ROOT_TERMINAL_STATE;
+            const nextSlice = updater(current);
+            if (isSliceEmptyAndIdle(nextSlice)) {
+              if (!(rootKey in state.byRoot)) return state;
+              const nextByRoot = { ...state.byRoot };
+              delete nextByRoot[rootKey];
+              return { byRoot: nextByRoot };
+            }
             return {
               byRoot: {
                 ...state.byRoot,
-                [rootKey]: updater(current),
+                [rootKey]: nextSlice,
               },
             };
           });
@@ -374,9 +442,18 @@ export function createTerminalStore(
                     session.worktreePath,
                   ) === target.rootKey,
               );
-              updateRoot(target.rootKey, (current) =>
-                reconcileSyncedSlice(current, sessions),
-              );
+              set((state) => {
+                const current =
+                  state.byRoot[target.rootKey] ?? EMPTY_ROOT_TERMINAL_STATE;
+                const reconciled = reconcileSyncedSlice(current, sessions);
+                return {
+                  byRoot: reconcileByRootAfterSync(
+                    state.byRoot,
+                    target.rootKey,
+                    reconciled,
+                  ),
+                };
+              });
               return sessions;
             } catch {
               return getExecutionRootTerminalState(get().byRoot, target.rootKey)
@@ -529,14 +606,17 @@ export function createTerminalStore(
                 terminalId,
               );
               if (!transition) return state;
+              const nextByRoot = { ...state.byRoot };
+              if (isSliceEmptyAndIdle(transition.nextSlice)) {
+                delete nextByRoot[rootKey];
+              } else {
+                nextByRoot[rootKey] = transition.nextSlice;
+              }
               return {
                 drawerOpen: transition.shouldCollapseDrawer
                   ? false
                   : state.drawerOpen,
-                byRoot: {
-                  ...state.byRoot,
-                  [rootKey]: transition.nextSlice,
-                },
+                byRoot: nextByRoot,
               };
             });
           },
@@ -552,6 +632,28 @@ export function createTerminalStore(
               ...slice,
               creationError: null,
             }));
+          },
+
+          // Reclaims cached terminal slice state for a removed managed worktree execution root.
+          pruneExecutionRoot: (rootKey) => {
+            set((state) => {
+              const nextByRoot = omitRootsMatching(
+                state.byRoot,
+                (key) => key === rootKey,
+              );
+              return nextByRoot ? { byRoot: nextByRoot } : state;
+            });
+          },
+
+          // Reclaims cached terminal slices (main and worktree roots) belonging to a deleted workspace.
+          pruneWorkspaceRoots: (workspaceId) => {
+            const prefix = `${workspaceId}::`;
+            set((state) => {
+              const nextByRoot = omitRootsMatching(state.byRoot, (key) =>
+                key.startsWith(prefix),
+              );
+              return nextByRoot ? { byRoot: nextByRoot } : state;
+            });
           },
 
           // Resets in-memory terminal store state cleanly between unit tests.
@@ -613,7 +715,20 @@ export async function dispatchPendingTerminalCommand(
 
 useWorkbenchSyncStore.subscribe((state, prev) => {
   const req = state.pendingTerminalCommand;
-  if (!req || req === prev.pendingTerminalCommand) return;
-  useWorkbenchSyncStore.getState().consumePendingTerminalCommand(req.seq);
-  void dispatchPendingTerminalCommand(req);
+  if (req && req !== prev.pendingTerminalCommand) {
+    useWorkbenchSyncStore.getState().consumePendingTerminalCommand(req.seq);
+    void dispatchPendingTerminalCommand(req);
+  }
+  const removed = state.lastExecutionRootRemoved;
+  if (removed && removed !== prev.lastExecutionRootRemoved) {
+    const terminal = useTerminalStore.getState();
+    const worktreePath = normalizeWorktreePath(removed.worktreePath);
+    if (worktreePath) {
+      terminal.pruneExecutionRoot(
+        buildExecutionRootKey(removed.workspaceId, worktreePath),
+      );
+    } else {
+      terminal.pruneWorkspaceRoots(removed.workspaceId);
+    }
+  }
 });

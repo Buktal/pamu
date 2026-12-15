@@ -44,7 +44,8 @@ export interface StartNewWorktreeCreationRequest {
 
 export interface UseHomeWorktreeStateParams {
   activeWorkspaceId: string | null;
-  onClearSubmittedHomeDraft: (hasAttachments: boolean) => void;
+  onClearSubmittedHomeDraft: () => void;
+  onClearSubmittedHomeAttachments: () => void;
   onRestoreHomeDraft: (
     promptText: string,
     richDraft: ComposerRichDraftPayload | null,
@@ -150,6 +151,7 @@ function useHomeWorktreeSelectionSync(
 export function useHomeWorktreeState({
   activeWorkspaceId,
   onClearSubmittedHomeDraft,
+  onClearSubmittedHomeAttachments,
   onRestoreHomeDraft,
   onHandoffFailedSubmission,
 }: UseHomeWorktreeStateParams) {
@@ -219,7 +221,12 @@ export function useHomeWorktreeState({
           );
         },
         onThreadCreatedAndCleared: () => {
-          onClearSubmittedHomeDraft(request.attachments.length > 0);
+          onClearSubmittedHomeDraft();
+        },
+        onFirstTurnSucceeded: (_thread, hasAttachments) => {
+          if (hasAttachments) {
+            onClearSubmittedHomeAttachments();
+          }
         },
         onHandoffFailedSubmission,
       });
@@ -236,7 +243,11 @@ export function useHomeWorktreeState({
         applyTerminalLaunchOutcome(prev, operationId, outcome),
       );
     },
-    [onClearSubmittedHomeDraft, onHandoffFailedSubmission],
+    [
+      onClearSubmittedHomeAttachments,
+      onClearSubmittedHomeDraft,
+      onHandoffFailedSubmission,
+    ],
   );
 
   // Initiates a fresh managed Worktree creation stage from HomeView submission.
@@ -285,9 +296,12 @@ export function useHomeWorktreeState({
       attachments: pendingPayloadRef.current.attachments,
       references: pendingPayloadRef.current.references,
       onThreadCreatedAndCleared: () => {
-        onClearSubmittedHomeDraft(
-          pendingPayloadRef.current.attachments.length > 0,
-        );
+        onClearSubmittedHomeDraft();
+      },
+      onFirstTurnSucceeded: (_thread, hasAttachments) => {
+        if (hasAttachments) {
+          onClearSubmittedHomeAttachments();
+        }
       },
       onHandoffFailedSubmission,
     });
@@ -312,6 +326,7 @@ export function useHomeWorktreeState({
     );
   }, [
     creationActionBusy,
+    onClearSubmittedHomeAttachments,
     onClearSubmittedHomeDraft,
     onHandoffFailedSubmission,
     pendingCreation,

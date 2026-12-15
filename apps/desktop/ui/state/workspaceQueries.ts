@@ -18,6 +18,17 @@ export const ARCHIVED_THREADS_QUERY_KEY = ["archived-threads"] as const;
 const EMPTY_WORKSPACES: Workspace[] = [];
 const EMPTY_THREADS: Thread[] = [];
 
+// Drops deleted workspace IDs from a persisted/selected filter so views revert cleanly to all/global scope.
+export function resolveExistingWorkspaceId(
+  selectedWorkspaceId: string | null,
+  workspaces: readonly Pick<Workspace, "id">[],
+): string | null {
+  if (!selectedWorkspaceId) return null;
+  return workspaces.some((ws) => ws.id === selectedWorkspaceId)
+    ? selectedWorkspaceId
+    : null;
+}
+
 // Subscribes to the recent workspaces list via React Query.
 export function useWorkspacesQuery() {
   const query = useQuery({

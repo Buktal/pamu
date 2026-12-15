@@ -81,7 +81,7 @@ afterEach(() => {
 });
 
 describe("registerGlobalShellShortcuts", () => {
-  test("dispatches global shell shortcuts, gates close-view on Settings & modal state, and respects canShowTerminal", () => {
+  test("dispatches global shell shortcuts, gates close-view on Settings & modal state, and respects canShowTerminal", async () => {
     const registry = createShortcutRegistry();
     let canShowTerminal = false;
     let exitCalls = 0;
@@ -161,11 +161,12 @@ describe("registerGlobalShellShortcuts", () => {
       ).toBeNull();
       expect(homeEsc.prevented).toBe(false);
 
-      // Mod+Q triggers host exit request.
+      // Mod+Q flushes drafts and triggers host exit request.
       registry.dispatch(keyEvent({ key: "q", ctrlKey: true }), {
         platform: "windows",
         modalOpen: false,
       });
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
       expect(exitCalls).toBe(1);
 
       // Mod+J executes when terminal is permitted.

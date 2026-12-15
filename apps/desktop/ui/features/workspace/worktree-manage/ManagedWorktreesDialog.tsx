@@ -26,7 +26,7 @@ import { Dialog, DialogHeader } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 
 import { useWorkspacesQuery } from "@/features/workspace";
-import { useModalScope, useNavigationStore } from "@/state";
+import { appToast, useModalScope, useNavigationStore } from "@/state";
 import {
   useManagedWorktreesDialogStore,
   type WorktreeRowError,
@@ -235,7 +235,9 @@ function useManagedWorktreesNavigationHandlers(
       workspaceId: worktree.workspaceId,
       relativePath: "",
       worktreePath: worktree.path,
-    }).catch(() => {});
+    }).catch((error) => {
+      appToast.errorFromUnknown(error, "errors.revealPathFailed");
+    });
   };
 
   return { handleOpenThread, handleStartThreadInWorktree, handleRevealPath };

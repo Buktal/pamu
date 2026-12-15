@@ -25,7 +25,7 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setWorkspaceExtensionOverride } from "@/agent/extensions";
 import { openInExternalEditor } from "@/agent/shell";
@@ -48,6 +48,7 @@ import {
 import { toggleDisabledUserSkillList } from "@/lib/skillUtils";
 import {
   appToast,
+  resolveExistingWorkspaceId,
   useNavigationStore,
   useSettingsStore,
   useWorkspacesQuery,
@@ -83,7 +84,7 @@ export async function openWorkspaceExtensionFile(
   try {
     await openInExternalEditor(params);
   } catch (error) {
-    appToast.errorFromUnknown(error, "errors.openDocsFailed");
+    appToast.errorFromUnknown(error, "errors.openExternalEditorFailed");
   }
 }
 
@@ -619,13 +620,31 @@ export function RulesAndSkillsSectionBody({
 
 // Connected Settings -> Extensions -> Rules & Skills container bound to app navigation and settings stores.
 export function RulesAndSkillsSection() {
-  const { workspaces } = useWorkspacesQuery();
+  const { workspaces, isLoading: workspacesLoading } = useWorkspacesQuery();
   const selectedWorkspaceId = useNavigationStore(
     (state) => state.selectedExtensionsWorkspaceId,
   );
   const setSelectedWorkspaceId = useNavigationStore(
     (state) => state.setSelectedExtensionsWorkspaceId,
   );
+  const effectiveWorkspaceId = useMemo(
+    () => resolveExistingWorkspaceId(selectedWorkspaceId, workspaces),
+    [selectedWorkspaceId, workspaces],
+  );
+  useEffect(() => {
+    if (
+      !workspacesLoading &&
+      selectedWorkspaceId !== null &&
+      effectiveWorkspaceId === null
+    ) {
+      setSelectedWorkspaceId(null);
+    }
+  }, [
+    effectiveWorkspaceId,
+    selectedWorkspaceId,
+    setSelectedWorkspaceId,
+    workspacesLoading,
+  ]);
   const defaultProviderId = useSettingsStore(
     (state) => state.settings.defaultProviderInstanceId,
   );
@@ -637,18 +656,22 @@ export function RulesAndSkillsSection() {
   );
 
   const { snapshot, isFetching, refresh } = useWorkspaceExtensions({
-    workspaceId: selectedWorkspaceId,
+    workspaceId: effectiveWorkspaceId,
     providerInstanceId: defaultProviderId ?? "claude",
   });
 
   return (
     <RulesAndSkillsSectionBody
       workspaces={workspaces}
-      selectedWorkspaceId={selectedWorkspaceId}
+      selectedWorkspaceId={effectiveWorkspaceId}
       onSelectWorkspace={setSelectedWorkspaceId}
       snapshot={snapshot}
       isFetching={isFetching}
-      onRefresh={() => void refresh()}
+      onRefresh={() => {
+        void refresh().catch((error) => {
+          appToast.errorFromUnknown(error, "errors.refreshExtensionsFailed");
+        });
+      }}
       onOpenFile={(params) => void openWorkspaceExtensionFile(params)}
       disabledUserSkills={disabledUserSkills}
       onToggleUserSkill={(skillName) =>

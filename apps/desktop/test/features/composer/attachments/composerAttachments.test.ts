@@ -403,6 +403,185 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
     expect(state.scopes["bounded-scope-0"]).toBeUndefined();
     expect(state.scopeErrors["bounded-scope-0"]).toBeUndefined();
   });
+
+  test("pumps queued items and rebinds in-flight staging callbacks to toScope on handoffScope", async () => {
+    const resolvers: Array<() => void> = [];
+    installTestTransports({
+      agent: {
+        stageAttachment: async ({ input, stagingId }) => {
+          await new Promise<void>((resolve) => {
+            resolvers.push(resolve);
+          });
+          return {
+            id: stagingId ?? `pending-${crypto.randomUUID()}`,
+            fileName:
+              input.kind === "localFile"
+                ? (input.path.split(/[\\/]/).pop() ?? "file")
+                : "file.txt",
+            mimeType: "text/plain",
+            sizeBytes: 256,
+            source: input.source,
+            thumbnailDataUrl: null,
+          };
+        },
+        cancelStagedAttachment: async () => {},
+      },
+    });
+
+    const store = useComposerAttachmentStore.getState();
+    store.enqueueLocalPaths(
+      HOME_ATTACHMENT_SCOPE,
+      ["/tmp/a.txt", "/tmp/b.txt", "/tmp/c.txt"],
+      "picker",
+    );
+    await flushAsync();
+    expect(resolvers).toHaveLength(2);
+
+    store.handoffScope(HOME_ATTACHMENT_SCOPE, "thread-live-handoff");
+    expect(
+      useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE],
+    ).toBeUndefined();
+    expect(
+      useComposerAttachmentStore.getState().scopes["thread-live-handoff"]
+        ?.length,
+    ).toBe(3);
+
+    for (let i = 0; i < 6; i += 1) {
+      while (resolvers.length > 0) {
+        resolvers.shift()?.();
+      }
+      await flushAsync();
+    }
+
+    expect(
+      useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE],
+    ).toBeUndefined();
+    const moved =
+      useComposerAttachmentStore.getState().scopes["thread-live-handoff"] ?? [];
+    expect(moved).toHaveLength(3);
+    expect(moved.every((item) => item.status === "ready")).toBe(true);
+    expect(getActiveStagingScopeCount()).toBe(0);
+  });
+
+  test("removes an in-flight handed-off item cleanly, frees slot to pump queued items, and clears fromScope error", async () => {
+    const resolvers: Array<() => void> = [];
+    const cancelledIds: string[] = [];
+    installTestTransports({
+      agent: {
+        stageAttachment: async ({ input, stagingId }) => {
+          await new Promise<void>((resolve) => {
+            resolvers.push(resolve);
+          });
+          return {
+            id: stagingId ?? `pending-${crypto.randomUUID()}`,
+            fileName:
+              input.kind === "localFile"
+                ? (input.path.split(/[\\/]/).pop() ?? "file")
+                : "file.txt",
+            mimeType: "text/plain",
+            sizeBytes: 256,
+            source: input.source,
+            thumbnailDataUrl: null,
+          };
+        },
+        cancelStagedAttachment: async (stagedId) => {
+          cancelledIds.push(stagedId);
+        },
+      },
+    });
+
+    const store = useComposerAttachmentStore.getState();
+    store.enqueueLocalPaths(
+      HOME_ATTACHMENT_SCOPE,
+      ["/tmp/a.txt", "/tmp/b.txt", "/tmp/c.txt", "/tmp/d.txt"],
+      "picker",
+    );
+    store.setScopeError(
+      HOME_ATTACHMENT_SCOPE,
+      "attachments.countLimitExceeded",
+    );
+    await flushAsync();
+    expect(resolvers).toHaveLength(2);
+
+    store.handoffScope(HOME_ATTACHMENT_SCOPE, "thread-remove-after-handoff");
+    expect(
+      useComposerAttachmentStore.getState().scopeErrors[HOME_ATTACHMENT_SCOPE],
+    ).toBeUndefined();
+
+    const handedOff =
+      useComposerAttachmentStore.getState().scopes[
+        "thread-remove-after-handoff"
+      ] ?? [];
+    const activeFirst = handedOff.find((item) => item.status === "staging");
+    expect(activeFirst).toBeDefined();
+    if (!activeFirst) throw new Error("Expected active staging item");
+
+    // Removing one actively staging item frees its slot so queued #3 starts immediately.
+    store.removeAttachment("thread-remove-after-handoff", activeFirst.id);
+    await flushAsync();
+    expect(resolvers).toHaveLength(3);
+
+    // Clearing the remaining scope frees all active slots so newly enqueued items start immediately.
+    store.clearScope("thread-remove-after-handoff", { cancelRemote: true });
+    store.enqueueLocalPaths(
+      "thread-remove-after-handoff",
+      ["/tmp/fresh.txt"],
+      "picker",
+    );
+    await flushAsync();
+    expect(resolvers).toHaveLength(4);
+
+    while (resolvers.length > 0) {
+      resolvers.shift()?.();
+      await flushAsync();
+    }
+
+    const finalItems =
+      useComposerAttachmentStore.getState().scopes[
+        "thread-remove-after-handoff"
+      ] ?? [];
+    expect(finalItems).toHaveLength(1);
+    expect(finalItems[0]?.fileName).toBe("fresh.txt");
+    expect(finalItems[0]?.status).toBe("ready");
+    expect(cancelledIds.length).toBeGreaterThanOrEqual(1);
+    expect(getActiveStagingScopeCount()).toBe(0);
+  });
+
+  test("cancels staged backend temp files when LRU eviction drops oldest attachment scopes", async () => {
+    const cancelledIds: string[] = [];
+    installTestTransports({
+      agent: {
+        stageAttachment: async ({ input, stagingId }) => ({
+          id: stagingId ?? `pending-${crypto.randomUUID()}`,
+          fileName:
+            input.kind === "localFile"
+              ? (input.path.split(/[\\/]/).pop() ?? "file")
+              : "file.txt",
+          mimeType: "text/plain",
+          sizeBytes: 128,
+          source: input.source,
+          thumbnailDataUrl: null,
+        }),
+        cancelStagedAttachment: async (stagedId) => {
+          cancelledIds.push(stagedId);
+        },
+      },
+    });
+
+    const store = useComposerAttachmentStore.getState();
+    const totalScopes = MAX_CACHED_THREADS + 2;
+    for (let i = 0; i < totalScopes; i += 1) {
+      store.enqueueLocalPaths(
+        `evict-scope-${i}`,
+        [`/tmp/doc-${i}.txt`],
+        "picker",
+      );
+      await flushAsync(5);
+    }
+    await flushAsync(20);
+
+    expect(cancelledIds.length).toBeGreaterThanOrEqual(2);
+  });
 });
 
 describe("AttachmentStrip, ComposerDropOverlay, and UserMessageRow rendering", () => {

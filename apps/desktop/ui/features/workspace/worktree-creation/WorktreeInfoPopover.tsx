@@ -36,6 +36,7 @@ import {
   resolveThreadExecutionPath,
 } from "@/lib/executionRoot";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
+import { appToast } from "@/state";
 import {
   dispatchOpenManageWorktrees,
   formatWorktreeLabel,
@@ -384,7 +385,9 @@ export function TitleBarWorkspaceBadge({
       workspaceId,
       worktreePath: normalizedWorktree,
       relativePath: "",
-    }).catch(() => {});
+    }).catch((error) => {
+      appToast.errorFromUnknown(error, "errors.revealPathFailed");
+    });
   };
 
   const handleManageWorktrees = () => {

@@ -12,6 +12,7 @@ import {
   subscribeExitSettling,
 } from "@/agent/shell";
 import { useDialogStore } from "./dialogStore";
+import { useDraftStore } from "./draftStore";
 import { appToast } from "./toast";
 
 export const MAX_DISMISSED_RECOVERY_IDS = 200;
@@ -65,15 +66,19 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
       for (const dispose of unlisteners) dispose();
     };
   },
-  openExitPrompt: (exitPrompt) =>
-    set({ exitPrompt, exitSettling: exitPrompt.shuttingDown }),
-  markExitSettling: () =>
+  openExitPrompt: (exitPrompt) => {
+    void useDraftStore.getState().flushAllPendingDrafts();
+    set({ exitPrompt, exitSettling: exitPrompt.shuttingDown });
+  },
+  markExitSettling: () => {
+    void useDraftStore.getState().flushAllPendingDrafts();
     set((state) => ({
       exitSettling: true,
       exitPrompt: state.exitPrompt
         ? { ...state.exitPrompt, shuttingDown: true }
         : null,
-    })),
+    }));
+  },
   clearExitSettling: () =>
     set((state) => ({
       exitSettling: false,
@@ -92,8 +97,14 @@ export const useLifecycleStore = create<LifecycleStoreState>((set, get) => ({
   },
   confirmExit: async (overrides) => {
     if (get().exitSettling) return;
-    get().markExitSettling();
+    set((state) => ({
+      exitSettling: true,
+      exitPrompt: state.exitPrompt
+        ? { ...state.exitPrompt, shuttingDown: true }
+        : null,
+    }));
     try {
+      await useDraftStore.getState().flushAllPendingDrafts();
       await (overrides?.confirmHostExitFn ?? confirmAppExit)();
     } catch (error) {
       get().clearExitSettling();

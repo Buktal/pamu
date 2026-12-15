@@ -34,7 +34,7 @@ import {
 import { Dialog, DialogFooter, DialogHeader } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { openBugReport } from "@/state";
+import { appToast, openBugReport } from "@/state";
 import { UpdaterErrorBanner } from "./UpdaterErrorBanner";
 import {
   extractUpdateDialogReleaseNotes,
@@ -486,7 +486,11 @@ export function UpdateStatusDialog() {
           onRequestInstall={() => void installUpdateAndRestart(false)}
           onConfirmInstall={() => void installUpdateAndRestart(true)}
           onCancelConfirmation={clearPendingInstallConfirmation}
-          onOpenExternalUrl={(url) => void openExternalUrl(url)}
+          onOpenExternalUrl={(url) =>
+            void openExternalUrl(url).catch((error) => {
+              appToast.errorFromUnknown(error, "errors.openDocsFailed");
+            })
+          }
           onReportUpdateError={() =>
             openBugReport({
               area: "Auto-Updater & Diagnostics",

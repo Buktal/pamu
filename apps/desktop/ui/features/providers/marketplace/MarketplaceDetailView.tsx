@@ -44,7 +44,7 @@ import {
   type ProviderInstanceState,
 } from "@/features/providers";
 import { classifyExternalUrl } from "@/lib/externalUrl";
-import type { TerminalExecutionRootRef } from "@/state";
+import { appToast, type TerminalExecutionRootRef } from "@/state";
 import { AcpAuthMethodsPanel } from "./AcpAuthMethodsPanel";
 import { AgentBrandIcon } from "./AgentBrandIcon";
 import {
@@ -173,7 +173,14 @@ function MarketplaceDetailHeaderCard({
                     variant="ghost"
                     size="xs"
                     data-testid="marketplace-detail-website-link"
-                    onClick={() => void onOpenExternalUrl(safeWebsite)}
+                    onClick={() => {
+                      void onOpenExternalUrl(safeWebsite).catch((error) => {
+                        appToast.errorFromUnknown(
+                          error,
+                          "errors.openDocsFailed",
+                        );
+                      });
+                    }}
                   >
                     <ExternalLink data-icon="inline-start" />
                     {t("marketplace.detailWebsiteLink")}
@@ -185,7 +192,14 @@ function MarketplaceDetailHeaderCard({
                     variant="ghost"
                     size="xs"
                     data-testid="marketplace-detail-repo-link"
-                    onClick={() => void onOpenExternalUrl(safeRepository)}
+                    onClick={() => {
+                      void onOpenExternalUrl(safeRepository).catch((error) => {
+                        appToast.errorFromUnknown(
+                          error,
+                          "errors.openDocsFailed",
+                        );
+                      });
+                    }}
                   >
                     <ExternalLink data-icon="inline-start" />
                     {t("marketplace.detailRepositoryLink")}

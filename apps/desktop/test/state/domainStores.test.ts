@@ -17,6 +17,7 @@ import {
   appToast,
   clampSidePaneSize,
   DEFAULT_SIDE_PANE_SIZE,
+  DRAFT_PERSIST_DEBOUNCE_MS,
   getToastSnapshot,
   MAX_SIDE_PANE_SIZE,
   MAX_THREAD_DRAFT_BYTES,
@@ -25,12 +26,14 @@ import {
   truncateDraftToUtf8ByteLimit,
   useDraftStore,
   useLayoutStore,
+  useLifecycleStore,
   useNavigationStore,
   useSettingsStore,
   utf8ByteLength,
 } from "@/state";
 import { installFakeTauriBridge } from "../support/fakeTauriBridge";
 import {
+  createCommandFailure,
   installTestTransports,
   resetTestTransports,
 } from "../support/transportHarness";
@@ -441,5 +444,188 @@ describe("settingsStore.openProviderSettings & keyed ephemeral cleaner registrat
     const failed = await useSettingsStore.getState().adjustUiZoom(10);
     expect(failed).toBe(false);
     expect(getToastSnapshot().latestErrorKey).toBe("errors.saveSettingsFailed");
+  });
+});
+
+describe("draftStore 300ms ADR alignment, forced flush, and persistence error surfacing", () => {
+  test("uses 300ms debounce, flushes pending drafts immediately on demand and before confirmExit", async () => {
+    expect(DRAFT_PERSIST_DEBOUNCE_MS).toBe(300);
+
+    const fakeBridge = installFakeTauriBridge();
+    const events: string[] = [];
+    installTestTransports({
+      agent: {
+        upsertComposerDraft: async (input) => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          events.push(`upsert:${input.threadId}:${input.text}`);
+          return {
+            threadId: input.threadId,
+            text: input.text,
+            richDocJson: input.richDocJson ?? null,
+            referencesJson: input.referencesJson ?? null,
+            truncated: false,
+            updatedAt: Date.now(),
+          };
+        },
+        deleteComposerDraft: async () => true,
+      },
+    });
+
+    try {
+      useDraftStore.getState().reset();
+      useLifecycleStore.setState({ exitPrompt: null, exitSettling: false });
+
+      useDraftStore.getState().setThreadDraft("t-flush-1", "first unsent");
+      useDraftStore.getState().setThreadDraft("t-flush-2", "second unsent");
+      expect(events).toEqual([]);
+
+      await useDraftStore.getState().flushThreadDraft("t-flush-1");
+      expect(events).toEqual(["upsert:t-flush-1:first unsent"]);
+
+      await useLifecycleStore.getState().confirmExit({
+        confirmHostExitFn: async () => {
+          events.push("confirmExit");
+        },
+      });
+      expect(events).toEqual([
+        "upsert:t-flush-1:first unsent",
+        "upsert:t-flush-2:second unsent",
+        "confirmExit",
+      ]);
+    } finally {
+      useLifecycleStore.setState({ exitPrompt: null, exitSettling: false });
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
+    }
+  });
+
+  test("surfaces draft read and write failures visibly and ignores thread_not_found on delete", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    let failGet = true;
+    const failUpsert = true;
+    let deleteError: unknown = createCommandFailure("thread_not_found");
+
+    installTestTransports({
+      agent: {
+        getComposerDraft: async (threadId) => {
+          if (failGet)
+            throw createCommandFailure("database_error", "read locked");
+          return {
+            threadId,
+            text: "recovered",
+            richDocJson: null,
+            referencesJson: null,
+            truncated: false,
+            updatedAt: 100,
+          };
+        },
+        upsertComposerDraft: async (input) => {
+          if (failUpsert) throw new Error("");
+          return {
+            threadId: input.threadId,
+            text: input.text,
+            richDocJson: input.richDocJson ?? null,
+            referencesJson: input.referencesJson ?? null,
+            truncated: false,
+            updatedAt: 200,
+          };
+        },
+        deleteComposerDraft: async () => {
+          if (deleteError) throw deleteError;
+          return true;
+        },
+      },
+    });
+
+    try {
+      useDraftStore.getState().reset();
+
+      await useDraftStore.getState().hydrateThreadDraft("t-err-read");
+      expect(useDraftStore.getState().threadDraftErrors["t-err-read"]).toEqual({
+        key: "errors.loadDraftFailed",
+        detail: expect.stringContaining("read locked"),
+      });
+      expect(getToastSnapshot().latestError).toContain("read locked");
+
+      appToast.dismissAll();
+      failGet = false;
+      await useDraftStore.getState().hydrateThreadDraft("t-err-read");
+      expect(
+        useDraftStore.getState().threadDraftErrors["t-err-read"],
+      ).toBeUndefined();
+
+      useDraftStore.getState().setThreadDraft("t-err-write", "pending save");
+      await useDraftStore.getState().flushThreadDraft("t-err-write");
+      expect(useDraftStore.getState().threadDraftErrors["t-err-write"]).toEqual(
+        {
+          key: "errors.saveDraftFailed",
+          detail: null,
+        },
+      );
+      expect(getToastSnapshot().latestErrorKey).toBe("errors.saveDraftFailed");
+
+      // Repeated failing saves on the same thread keep persistent status without spamming toasts.
+      appToast.dismissAll();
+      useDraftStore.getState().setThreadDraft("t-err-write", "pending save 2");
+      await useDraftStore.getState().flushThreadDraft("t-err-write");
+      expect(
+        useDraftStore.getState().threadDraftErrors["t-err-write"]?.key,
+      ).toBe("errors.saveDraftFailed");
+      expect(getToastSnapshot().latestErrorKey).toBeNull();
+
+      // Clearing an already-deleted thread ignores `thread_not_found`, whereas `database_error` surfaces.
+      appToast.dismissAll();
+      useDraftStore.getState().clearThreadEphemeralState("t-err-write");
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getToastSnapshot().latestErrorKey).toBeNull();
+      expect(getToastSnapshot().latestError).toBeNull();
+
+      deleteError = new Error("");
+      useDraftStore.getState().clearThreadEphemeralState("t-err-write");
+      await new Promise((r) => setTimeout(r, 10));
+      expect(getToastSnapshot().latestErrorKey).toBe("errors.saveDraftFailed");
+      expect(
+        useDraftStore.getState().threadDraftErrors["t-err-write"]?.key,
+      ).toBe("errors.saveDraftFailed");
+    } finally {
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
+    }
+  });
+
+  test("serializes delete and upsert draft SQLite writes per thread in FIFO order", async () => {
+    const fakeBridge = installFakeTauriBridge();
+    const order: string[] = [];
+    installTestTransports({
+      agent: {
+        deleteComposerDraft: async (threadId) => {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          order.push(`delete:${threadId}`);
+          return true;
+        },
+        upsertComposerDraft: async (input) => {
+          order.push(`upsert:${input.threadId}:${input.text}`);
+          return {
+            threadId: input.threadId,
+            text: input.text,
+            richDocJson: input.richDocJson ?? null,
+            referencesJson: input.referencesJson ?? null,
+            truncated: false,
+            updatedAt: Date.now(),
+          };
+        },
+      },
+    });
+
+    try {
+      useDraftStore.getState().reset();
+      useDraftStore.getState().clearThreadEphemeralState("t-serial");
+      useDraftStore.getState().setThreadDraft("t-serial", "retyped");
+      await useDraftStore.getState().flushThreadDraft("t-serial");
+      expect(order).toEqual(["delete:t-serial", "upsert:t-serial:retyped"]);
+    } finally {
+      useDraftStore.getState().reset();
+      fakeBridge.restore();
+    }
   });
 });

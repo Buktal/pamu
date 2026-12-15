@@ -12,7 +12,7 @@ import type {
 } from "@pamu/contracts";
 import { cn } from "cn";
 import { Check, ChevronDown, FolderGit2, GitBranch, Plus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listManagedWorktrees, listWorktreeStartRefs } from "@/agent/client";
 import { Button } from "@/components/Button";
@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
+import i18n, { extractErrorMessage } from "@/i18n";
 import { formatWorktreeLabel } from "../worktreeShared";
 import {
   filterReusableWorktrees,
@@ -80,6 +81,8 @@ export interface HomeWorktreePickerPanelProps {
   startRefs: WorktreeStartRefsResult | null;
   reusableWorktrees: readonly ManagedWorktreeInfo[];
   loading: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
   onChangeSelection: (next: EnabledWorktreeSelection) => void;
   onClose: () => void;
 }
@@ -176,6 +179,8 @@ export function HomeWorktreePickerPanel({
   startRefs,
   reusableWorktrees,
   loading,
+  loadError = null,
+  onRetryLoad,
   onChangeSelection,
   onClose,
 }: HomeWorktreePickerPanelProps) {
@@ -194,6 +199,27 @@ export function HomeWorktreePickerPanel({
         reusableWorktrees={reusableWorktrees}
         onChangeSelection={onChangeSelection}
       />
+
+      {!loading && loadError && (
+        <div
+          data-testid="worktree-options-load-error"
+          className="mx-2 mt-2 flex items-start justify-between gap-2 rounded-lg border border-destructive bg-destructive-surface px-2.5 py-2 text-xs text-destructive-surface-foreground"
+        >
+          <span className="min-w-0 whitespace-pre-wrap break-words">
+            {loadError}
+          </span>
+          {onRetryLoad && (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={onRetryLoad}
+            >
+              {t("worktreeFlow.retryLoadOptions")}
+            </Button>
+          )}
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center gap-2 px-3 py-6 text-sm text-muted-foreground">
@@ -542,6 +568,8 @@ function useHomeWorktreeOptions(
   loading: boolean;
   startRefs: WorktreeStartRefsResult | null;
   reusableWorktrees: ManagedWorktreeInfo[];
+  loadError: string | null;
+  retry: () => void;
 } {
   const [loading, setLoading] = useState(false);
   const [startRefs, setStartRefs] = useState<WorktreeStartRefsResult | null>(
@@ -550,34 +578,57 @@ function useHomeWorktreeOptions(
   const [reusableWorktrees, setReusableWorktrees] = useState<
     ManagedWorktreeInfo[]
   >([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const retry = useCallback(() => {
+    setReloadSeq((n) => n + 1);
+  }, []);
 
   // Resets cached branches and worktrees immediately when switching workspaces or disabling Worktree mode.
   useEffect(() => {
+    void reloadSeq;
     setStartRefs(null);
     setReusableWorktrees([]);
+    setLoadError(null);
     if (!enabled) {
       setLoading(false);
       return;
     }
     let disposed = false;
     setLoading(true);
-    void Promise.all([
-      listWorktreeStartRefs(workspaceId).catch(() => null),
-      listManagedWorktrees(workspaceId).catch(() => null),
-    ]).then(([refsResult, listResult]) => {
+    void Promise.allSettled([
+      listWorktreeStartRefs(workspaceId),
+      listManagedWorktrees(workspaceId),
+    ]).then(([refsOutcome, listOutcome]) => {
       if (disposed) return;
-      setStartRefs(refsResult);
+      setStartRefs(
+        refsOutcome.status === "fulfilled" ? refsOutcome.value : null,
+      );
       setReusableWorktrees(
-        listResult ? filterReusableWorktrees(listResult.worktrees) : [],
+        listOutcome.status === "fulfilled"
+          ? filterReusableWorktrees(listOutcome.value.worktrees)
+          : [],
+      );
+      const firstError =
+        refsOutcome.status === "rejected"
+          ? refsOutcome.reason
+          : listOutcome.status === "rejected"
+            ? listOutcome.reason
+            : null;
+      setLoadError(
+        firstError !== null
+          ? (extractErrorMessage(firstError) ??
+              String(i18n.t("worktreeFlow.loadOptionsFailed")))
+          : null,
       );
       setLoading(false);
     });
     return () => {
       disposed = true;
     };
-  }, [enabled, workspaceId]);
+  }, [enabled, reloadSeq, workspaceId]);
 
-  return { loading, startRefs, reusableWorktrees };
+  return { loading, startRefs, reusableWorktrees, loadError, retry };
 }
 
 // Renders the in-place Home composer Worktree selector popover trigger, matching GitBranchSwitcher's h-7 geometry.
@@ -591,10 +642,8 @@ export function HomeWorktreePicker({
 }: HomeWorktreePickerProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const { loading, startRefs, reusableWorktrees } = useHomeWorktreeOptions(
-    workspaceId,
-    open || selection.mode === "existing",
-  );
+  const { loading, startRefs, reusableWorktrees, loadError, retry } =
+    useHomeWorktreeOptions(workspaceId, open || selection.mode === "existing");
 
   const triggerLabel = useMemo(() => {
     if (selection.mode === "existing") {
@@ -656,6 +705,8 @@ export function HomeWorktreePicker({
           startRefs={startRefs}
           reusableWorktrees={reusableWorktrees}
           loading={loading}
+          loadError={loadError}
+          onRetryLoad={retry}
           onChangeSelection={onChangeSelection}
           onClose={() => setOpen(false)}
         />

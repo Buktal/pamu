@@ -8,11 +8,18 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type {
   CreateThreadInput,
   RebuildThreadWorktreeResult,
+  StagedAttachment,
   Thread,
+  TurnAttachmentMeta,
   Workspace,
   WorktreeCreationProgressEvent,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
+import {
+  HOME_ATTACHMENT_SCOPE,
+  useComposerAttachmentStore,
+} from "@/features/threads/composer-attachments/composerAttachmentStore";
+import { handoffFailedHomeSubmission } from "@/features/threads/submission/turnSubmission";
 import {
   continuePendingCreationInMainWorkspace,
   executeNewWorktreeThreadLaunch,
@@ -85,6 +92,7 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 afterEach(() => {
+  useComposerAttachmentStore.getState().resetAll();
   resetAppStateForTests();
 });
 
@@ -415,6 +423,153 @@ describe("worktreeCreationFlow", () => {
         expect(err.errorId).toBe("ERR-REBUILD-404");
         expect(err.errorMessage).toContain("ERR-REBUILD-404");
       }
+    } finally {
+      restore();
+    }
+  });
+
+  test("preserves Home attachments for lossless thread handoff on first-turn failure and clears only after sendTurn succeeds", async () => {
+    const progressChannel = createEventChannel<WorktreeCreationProgressEvent>();
+    const createdThread = makeThread({ id: "thread-wt-attach-handoff" });
+    let shouldFailSend = true;
+
+    const restore = installTestTransports({
+      agent: {
+        onWorktreeCreationProgress: progressChannel.subscribe,
+        listWorktreeCreations: async () => [],
+        createThread: async () => createdThread,
+        sendTurn: async () => {
+          if (shouldFailSend) {
+            throw createCommandFailure(
+              "connection_unavailable",
+              "offline",
+              "ERR-CONN-ATTACH",
+            );
+          }
+        },
+        stageAttachment: async ({ input, stagingId }) =>
+          ({
+            id: stagingId ?? "staged-1",
+            fileName: input.kind === "localFile" ? "spec.pdf" : "file.txt",
+            mimeType: "application/pdf",
+            sizeBytes: 2048,
+            source: input.source,
+            thumbnailDataUrl: null,
+          }) satisfies StagedAttachment,
+        cancelStagedAttachment: async () => {},
+      },
+      shell: {
+        updateDesktopSettings: async (patch) => ({ ...patch }) as never,
+      },
+    });
+
+    const flushAsync = () => new Promise<void>((r) => setTimeout(r, 20));
+    try {
+      const store = useComposerAttachmentStore.getState();
+      store.enqueueLocalPaths(
+        HOME_ATTACHMENT_SCOPE,
+        ["/tmp/spec.pdf"],
+        "picker",
+      );
+      await flushAsync();
+      const stagedHome =
+        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE] ??
+        [];
+      expect(stagedHome).toHaveLength(1);
+      const metas: TurnAttachmentMeta[] = stagedHome.map((item) => ({
+        id: item.stagedId || item.id,
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        sizeBytes: item.sizeBytes,
+        source: item.source,
+        delivery: "inline_pdf",
+        claimedPath: null,
+        thumbnailDataUrl: item.thumbnailDataUrl,
+      }));
+
+      let clearedDraftCalls = 0;
+      let clearedAttachmentCalls = 0;
+      await executeNewWorktreeThreadLaunch({
+        operationId: "op-attach-fail",
+        workspace: makeWorkspace(),
+        startRef: null,
+        branchName: null,
+        promptText: "Send with attachment",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: metas,
+        references: [],
+        onProgress: () => {},
+        onPhaseChange: () => {},
+        onThreadCreatedAndCleared: () => {
+          clearedDraftCalls += 1;
+        },
+        onFirstTurnSucceeded: (_thread, hasAttachments) => {
+          if (hasAttachments) {
+            clearedAttachmentCalls += 1;
+            useComposerAttachmentStore
+              .getState()
+              .clearScope(HOME_ATTACHMENT_SCOPE, { cancelRemote: false });
+          }
+        },
+        onHandoffFailedSubmission: handoffFailedHomeSubmission,
+        queryClient: new QueryClient(),
+      });
+
+      expect(clearedDraftCalls).toBe(1);
+      expect(clearedAttachmentCalls).toBe(0);
+      expect(
+        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE],
+      ).toBeUndefined();
+      expect(
+        useComposerAttachmentStore.getState().scopes[createdThread.id],
+      ).toHaveLength(1);
+      expect(
+        useComposerAttachmentStore.getState().scopes[createdThread.id]?.[0]
+          ?.fileName,
+      ).toBe("spec.pdf");
+
+      // Succeeding first turn triggers onFirstTurnSucceeded to clear Home attachments.
+      shouldFailSend = false;
+      useComposerAttachmentStore.getState().resetAll();
+      useComposerAttachmentStore
+        .getState()
+        .enqueueLocalPaths(HOME_ATTACHMENT_SCOPE, ["/tmp/spec.pdf"], "picker");
+      await flushAsync();
+      await continuePendingCreationInMainWorkspace({
+        workspace: makeWorkspace(),
+        promptText: "Send succeeded",
+        richDraft: null,
+        hasDraft: true,
+        execution: {
+          instanceId: "claude",
+          permissionMode: "read_only",
+          modelId: null,
+          reasoningEffort: null,
+        },
+        attachments: metas,
+        references: [],
+        onFirstTurnSucceeded: (_thread, hasAttachments) => {
+          if (hasAttachments) {
+            clearedAttachmentCalls += 1;
+            useComposerAttachmentStore
+              .getState()
+              .clearScope(HOME_ATTACHMENT_SCOPE, { cancelRemote: false });
+          }
+        },
+        onHandoffFailedSubmission: handoffFailedHomeSubmission,
+        queryClient: new QueryClient(),
+      });
+      expect(clearedAttachmentCalls).toBe(1);
+      expect(
+        useComposerAttachmentStore.getState().scopes[HOME_ATTACHMENT_SCOPE],
+      ).toBeUndefined();
     } finally {
       restore();
     }

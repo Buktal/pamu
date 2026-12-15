@@ -27,7 +27,12 @@ import {
 import { WindowControls } from "@/components/WindowControls";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
-import { type SidePaneTab, useLayoutStore, useSettingsStore } from "@/state";
+import {
+  appToast,
+  type SidePaneTab,
+  useLayoutStore,
+  useSettingsStore,
+} from "@/state";
 
 const TOGGLE_SIDE_PANE_SPEC = getShortcutSpec("toggle-side-pane");
 
@@ -173,7 +178,12 @@ export function WorkspaceSidePane({
                       void openInExternalEditor({
                         workspaceId: executionRoot.workspaceId,
                         worktreePath: executionRoot.worktreePath,
-                      }).catch(() => {});
+                      }).catch((error) => {
+                        appToast.errorFromUnknown(
+                          error,
+                          "errors.openExternalEditorFailed",
+                        );
+                      });
                     }}
                     className="text-muted-foreground hover:text-foreground"
                   />

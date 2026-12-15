@@ -150,8 +150,14 @@ export function ThreadView({
   const draftTruncated = useDraftStore((state) =>
     Boolean(state.threadDraftTruncated[thread.id]),
   );
+  const draftError = useDraftStore(
+    (state) => state.threadDraftErrors[thread.id] ?? null,
+  );
   const composerEditorRef = useRef<ComposerEditorHandle | null>(null);
   const setThreadDraft = useDraftStore((state) => state.setThreadDraft);
+  const clearThreadDraftError = useDraftStore(
+    (state) => state.clearThreadDraftError,
+  );
   const dismissThreadDraftTruncated = useDraftStore(
     (state) => state.dismissThreadDraftTruncated,
   );
@@ -162,6 +168,9 @@ export function ThreadView({
 
   useEffect(() => {
     void useDraftStore.getState().hydrateThreadDraft(thread.id);
+    return () => {
+      void useDraftStore.getState().flushThreadDraft(thread.id);
+    };
   }, [thread.id]);
 
   const openProviderSettings = useSettingsStore(
@@ -718,6 +727,7 @@ export function ThreadView({
         draft={draft}
         richDraft={richDraft}
         draftTruncated={draftTruncated}
+        draftError={draftError}
         sendError={sendError}
         attachments={attachments}
         canRestoreArchived={Boolean(onRestoreThread)}
@@ -746,6 +756,10 @@ export function ThreadView({
           }
         }}
         onDismissDraftTruncated={() => dismissThreadDraftTruncated(thread.id)}
+        onDismissDraftError={() => clearThreadDraftError(thread.id)}
+        onFlushDraft={() => {
+          void useDraftStore.getState().flushThreadDraft(thread.id);
+        }}
         onDismissSendError={() => setThreadSendError(thread.id, null)}
         onInterrupt={() => void actions.handleInterrupt()}
         onSend={() =>

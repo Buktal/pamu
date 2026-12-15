@@ -15,6 +15,7 @@ import {
 import { extractErrorMessage } from "@/i18n";
 import {
   useDialogStore,
+  useDraftStore,
   useLifecycleStore,
   useWorkbenchSyncStore,
 } from "@/state";
@@ -151,6 +152,7 @@ export const useUpdaterStore = create<UpdaterStoreState>((set, get) => ({
     if (get().actionPending) return { kind: "failed", state: get().state };
     set({ actionPending: true });
     try {
+      await useDraftStore.getState().flushAllPendingDrafts();
       const outcome = await installHostUpdateAndRestart({ confirmed });
       if (outcome.kind === "needs_confirmation") {
         set({

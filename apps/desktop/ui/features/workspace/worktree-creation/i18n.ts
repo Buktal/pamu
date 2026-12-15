@@ -20,6 +20,8 @@ export const worktreeFlowLocale = defineLocaleBundle({
       localBranchesHeading: "本地分支",
       remoteBranchesHeading: "远端分支",
       loadingOptions: "正在读取分支与受管 Worktree…",
+      loadOptionsFailed: "无法读取分支或受管 Worktree 列表。",
+      retryLoadOptions: "重试",
       customBranchLabel: "自定义分支名（可选）",
       customBranchPlaceholder: "留空自动生成 pamu/<8位标识>",
       customBranchInvalidChars:
@@ -90,6 +92,8 @@ export const worktreeFlowLocale = defineLocaleBundle({
       localBranchesHeading: "Local branches",
       remoteBranchesHeading: "Remote branches",
       loadingOptions: "Loading branches and managed Worktrees…",
+      loadOptionsFailed: "Could not load branches or managed Worktrees.",
+      retryLoadOptions: "Retry",
       customBranchLabel: "Custom branch name (optional)",
       customBranchPlaceholder: "Leave blank for auto pamu/<8-hex>",
       customBranchInvalidChars:

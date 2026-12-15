@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  resolveExistingWorkspaceId,
   type UsageSettingsTab,
   useModalScope,
   useNavigationStore,
@@ -47,17 +48,6 @@ import {
 } from "@/state";
 import { AppUsageBody } from "./AppUsageBody";
 import { RuntimeStatusBody } from "./RuntimeStatusBody";
-
-// Drops deleted workspace IDs from the usage filter so queries and UI revert cleanly to all workspaces.
-export function resolveEffectiveUsageWorkspaceId(
-  selectedWorkspaceId: string | null,
-  workspaces: readonly Pick<Workspace, "id">[],
-): string | null {
-  if (!selectedWorkspaceId) return null;
-  return workspaces.some((ws) => ws.id === selectedWorkspaceId)
-    ? selectedWorkspaceId
-    : null;
-}
 
 // Shows the loading placeholder whenever the currently visible usage tab still lacks data.
 export function shouldShowUsageTabLoading(params: {
@@ -262,7 +252,7 @@ export function UsageStatsSection() {
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
 
-  const effectiveWorkspaceId = resolveEffectiveUsageWorkspaceId(
+  const effectiveWorkspaceId = resolveExistingWorkspaceId(
     workspaceId,
     workspaces,
   );

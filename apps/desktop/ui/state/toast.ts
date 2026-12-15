@@ -24,7 +24,14 @@ export type NoticeErrorKey =
   | "errors.interruptTurnFailed"
   | "errors.loadSettingsFailed"
   | "errors.saveSettingsFailed"
+  | "errors.loadDraftFailed"
+  | "errors.saveDraftFailed"
   | "errors.openLogDirFailed"
+  | "errors.openExternalEditorFailed"
+  | "errors.revealPathFailed"
+  | "errors.gitWatchFailed"
+  | "errors.windowControlFailed"
+  | "errors.refreshExtensionsFailed"
   | "errors.pickExecutableFailed"
   | "errors.pickWorkspaceFailed"
   | "errors.registerWorkspaceFailed"
@@ -91,7 +98,7 @@ function extractFailureEnvelope(
 }
 
 // Zero-i18n fallback extracting plain messages from CommandFailure envelopes, Errors, and strings.
-function extractPlainErrorMessage(error: unknown): string | null {
+export function extractPlainErrorMessage(error: unknown): string | null {
   if (isCommandFailure(error) || isCommandFailureEnvelope(error)) {
     const message = error.message.trim();
     if (!message) return null;

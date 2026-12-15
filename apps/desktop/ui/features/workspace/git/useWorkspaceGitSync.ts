@@ -23,6 +23,7 @@ import {
   type ExecutionRootTarget,
   matchesExecutionRootEvent,
 } from "@/lib/executionRoot";
+import { appToast } from "@/state";
 import { projectGitStatusByPath } from "./gitModel";
 import {
   useWorkspaceGitStore,
@@ -102,7 +103,11 @@ export function createWorkspaceGitSyncController(
       void watchGit(
         executionRoot?.workspaceId ?? null,
         executionRoot?.worktreePath ?? null,
-      ).catch(() => {});
+      ).catch((error) => {
+        if (!disposed && executionRoot !== null) {
+          appToast.errorFromUnknown(error, "errors.gitWatchFailed");
+        }
+      });
       if (externalSignals) {
         await externalSignals.start();
       }

@@ -373,8 +373,11 @@ export function ThreadSearchDialog() {
                 void openInExternalEditor({
                   workspaceId: activeWorkspace.id,
                   worktreePath: activeWorktreePath,
-                }).catch(() => {
-                  appToast.error(t("errors.openExternalEditorFailed"));
+                }).catch((error) => {
+                  appToast.errorFromUnknown(
+                    error,
+                    "errors.openExternalEditorFailed",
+                  );
                 });
               })
           : undefined,

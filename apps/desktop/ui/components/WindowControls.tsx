@@ -13,7 +13,7 @@ import {
   toggleMaximizeWindow,
 } from "@/agent/shell";
 import { Button } from "@/components/Button";
-import { useSettingsStore } from "@/state";
+import { appToast, useDraftStore, useSettingsStore } from "@/state";
 
 // Renders custom Win/Linux window caption buttons synchronized with native maximize state.
 export function WindowControls() {
@@ -38,7 +38,11 @@ export function WindowControls() {
           dispose();
         }
       })
-      .catch(() => {});
+      .catch((error) => {
+        if (active) {
+          appToast.errorFromUnknown(error, "errors.windowControlFailed");
+        }
+      });
     return () => {
       active = false;
       unlisten?.();
@@ -57,7 +61,11 @@ export function WindowControls() {
         variant="ghost"
         size="icon"
         aria-label={t("titlebar.minimize")}
-        onClick={() => void minimizeWindow().catch(() => {})}
+        onClick={() =>
+          void minimizeWindow().catch((error) => {
+            appToast.errorFromUnknown(error, "errors.windowControlFailed");
+          })
+        }
         className="text-muted-foreground"
       >
         <Minus className="size-3.5" />
@@ -70,7 +78,9 @@ export function WindowControls() {
         onClick={() =>
           void toggleMaximizeWindow()
             .then(setMaximized)
-            .catch(() => {})
+            .catch((error) => {
+              appToast.errorFromUnknown(error, "errors.windowControlFailed");
+            })
         }
         className="text-muted-foreground"
       >
@@ -85,7 +95,16 @@ export function WindowControls() {
         variant="ghost"
         size="icon"
         aria-label={t("titlebar.close")}
-        onClick={() => void closeWindow().catch(() => {})}
+        onClick={() => {
+          void useDraftStore
+            .getState()
+            .flushAllPendingDrafts()
+            .finally(() => {
+              void closeWindow().catch((error) => {
+                appToast.errorFromUnknown(error, "errors.windowControlFailed");
+              });
+            });
+        }}
         className="text-muted-foreground hover:bg-destructive hover:text-destructive-foreground"
       >
         <X className="size-3.5" />
