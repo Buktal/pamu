@@ -104,8 +104,10 @@ export {
 export {
   type CheckpointMutationSignal,
   type ExecutionRootRemovedSignal,
+  type PendingComposerTextInsert,
   type TerminalCommandLaunchRequest,
   type TerminalExecutionRootRef,
+  type TerminalFileOpenRequest,
   useWorkbenchSyncStore,
   type WorkbenchSyncStoreState,
 } from "./workbenchSyncStore";

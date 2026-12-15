@@ -1,7 +1,7 @@
 /**
  * Lightweight declarative cross-domain coordination signals in `ui/state/`.
- * Decouples terminal command launches (providers -> terminal) and checkpoint post-mutation
- * workbench refreshes (threads -> workspace) without cross-domain sibling imports or global callbacks.
+ * Decouples terminal command launches, clicked terminal workspace file opens, quoted terminal
+ * composer inserts, and checkpoint/worktree workbench refreshes without cross-domain sibling imports.
  */
 import type { DesktopUpdatePackagingKind } from "@pamu/contracts";
 import { create } from "zustand";
@@ -37,8 +37,25 @@ export interface HostUpdateMetadata {
   packagingKind: DesktopUpdatePackagingKind | null;
 }
 
+export interface TerminalFileOpenRequest {
+  seq: number;
+  workspaceId: string;
+  worktreePath: string | null;
+  rootKey: string;
+  relativePath: string;
+  line?: number;
+}
+
+export interface PendingComposerTextInsert {
+  seq: number;
+  text: string;
+  source: "terminal";
+}
+
 export interface WorkbenchSyncStoreState {
   pendingTerminalCommand: TerminalCommandLaunchRequest | null;
+  pendingFileOpen: TerminalFileOpenRequest | null;
+  pendingComposerTextInsert: PendingComposerTextInsert | null;
   lastCheckpointMutation: CheckpointMutationSignal | null;
   lastExecutionRootRemoved: ExecutionRootRemovedSignal | null;
   hostUpdateMetadata: HostUpdateMetadata;
@@ -48,6 +65,19 @@ export interface WorkbenchSyncStoreState {
     command: string;
   }) => void;
   consumePendingTerminalCommand: (seq: number) => void;
+  requestOpenWorkspaceFile: (params: {
+    workspaceId: string;
+    worktreePath: string | null;
+    rootKey: string;
+    relativePath: string;
+    line?: number;
+  }) => void;
+  consumePendingFileOpen: (seq: number) => void;
+  requestComposerTextInsert: (params: {
+    text: string;
+    source: "terminal";
+  }) => void;
+  consumePendingComposerTextInsert: (seq: number) => void;
   notifyCheckpointMutation: (params: {
     executionRoot: string;
     affectedPaths: readonly string[];
@@ -68,6 +98,8 @@ const INITIAL_HOST_UPDATE_METADATA: HostUpdateMetadata = {
 
 export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
   pendingTerminalCommand: null,
+  pendingFileOpen: null,
+  pendingComposerTextInsert: null,
   lastCheckpointMutation: null,
   lastExecutionRootRemoved: null,
   hostUpdateMetadata: INITIAL_HOST_UPDATE_METADATA,
@@ -88,6 +120,49 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
     set((state) =>
       state.pendingTerminalCommand?.seq === seq
         ? { pendingTerminalCommand: null }
+        : state,
+    ),
+
+  // Queues opening a validated execution-root file (and optional line) in the Files read-only preview pane.
+  requestOpenWorkspaceFile: ({
+    workspaceId,
+    worktreePath,
+    rootKey,
+    relativePath,
+    line,
+  }) =>
+    set((state) => ({
+      pendingFileOpen: {
+        seq: (state.pendingFileOpen?.seq ?? 0) + 1,
+        workspaceId,
+        worktreePath,
+        rootKey,
+        relativePath,
+        line,
+      },
+    })),
+
+  // Clears a queued workspace file open request once consumed by `WorkspaceFilesPane`.
+  consumePendingFileOpen: (seq) =>
+    set((state) =>
+      state.pendingFileOpen?.seq === seq ? { pendingFileOpen: null } : state,
+    ),
+
+  // Queues normalized text (such as a quoted terminal selection) for insertion into the active composer draft.
+  requestComposerTextInsert: ({ text, source }) =>
+    set((state) => ({
+      pendingComposerTextInsert: {
+        seq: (state.pendingComposerTextInsert?.seq ?? 0) + 1,
+        text,
+        source,
+      },
+    })),
+
+  // Clears a queued composer text insert once applied by `ComposerTray`.
+  consumePendingComposerTextInsert: (seq) =>
+    set((state) =>
+      state.pendingComposerTextInsert?.seq === seq
+        ? { pendingComposerTextInsert: null }
         : state,
     ),
 
@@ -129,6 +204,8 @@ export const useWorkbenchSyncStore = create<WorkbenchSyncStoreState>((set) => ({
   reset: () =>
     set({
       pendingTerminalCommand: null,
+      pendingFileOpen: null,
+      pendingComposerTextInsert: null,
       lastCheckpointMutation: null,
       lastExecutionRootRemoved: null,
       hostUpdateMetadata: INITIAL_HOST_UPDATE_METADATA,

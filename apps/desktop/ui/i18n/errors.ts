@@ -82,8 +82,8 @@ const zhErrorCodes = {
     "当前会话或执行根目录存在冲突操作，暂时无法执行检查点恢复。",
   checkpoint_restore_failed:
     "执行检查点恢复时发生错误，系统已尝试回退到恢复前状态。",
-  terminal_workspace_limit_reached:
-    "当前工作区终端会话数量已达上限（最多 4 个）。",
+  terminal_execution_root_limit_reached:
+    "当前执行根目录活跃终端会话数量已达上限（最多 4 个），请先停止或关闭不再使用的终端。",
   terminal_global_limit_reached: "全局活跃终端会话数量已达上限（最多 8 个）。",
   terminal_write_too_large: "单次终端输入不能超过 64 KiB。",
   terminal_not_found: "终端会话不存在。",
@@ -334,8 +334,8 @@ const enErrorCodes = {
     "Checkpoint restore is currently blocked by an active operation on this thread or execution root.",
   checkpoint_restore_failed:
     "Checkpoint restore failed. Pamu attempted to roll back to the pre-restore state.",
-  terminal_workspace_limit_reached:
-    "This workspace has reached the maximum of 4 terminal sessions.",
+  terminal_execution_root_limit_reached:
+    "This execution root has reached the maximum of 4 active terminal sessions. Stop or close an unused terminal first.",
   terminal_global_limit_reached:
     "The global limit of 8 active terminal sessions has been reached.",
   terminal_write_too_large:

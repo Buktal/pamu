@@ -8,7 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import "@/i18n";
 import {
-  MAX_TERMINALS_PER_WORKSPACE,
+  MAX_TERMINALS_PER_EXECUTION_ROOT,
   type TerminalSessionInfo,
   type TerminalStreamEvent,
   type Workspace,
@@ -128,11 +128,13 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
   });
 
   test("renders active running tab with shell basename, Stop action, and inline concurrency-limit notice without dropping tabs", () => {
-    const tabs = Array.from({ length: MAX_TERMINALS_PER_WORKSPACE }, (_, idx) =>
-      makeSession({
-        terminalId: `term-${idx + 1}`,
-        label: idx === 0 ? "Pamu" : `Pamu ${idx + 1}`,
-      }),
+    const tabs = Array.from(
+      { length: MAX_TERMINALS_PER_EXECUTION_ROOT },
+      (_, idx) =>
+        makeSession({
+          terminalId: `term-${idx + 1}`,
+          label: idx === 0 ? "Pamu" : `Pamu ${idx + 1}`,
+        }),
     );
     const store = createTerminalStore(undefined, {
       drawerOpen: true,
@@ -142,7 +144,7 @@ describe("TitleBar & TerminalDrawer rendered states", () => {
           activeTerminalId: "term-2",
           creating: false,
           notice: {
-            kind: "workspaceLimit",
+            kind: "executionRootLimit",
             message: "limit reached",
           },
           creationError: null,

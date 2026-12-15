@@ -21,7 +21,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import type { TranslationKey } from "@/i18n";
-import { useDraftStore } from "@/state";
+import { useDraftStore, useWorkbenchSyncStore } from "@/state";
 import {
   AttachmentStrip,
   type ComposerAttachmentItem,
@@ -165,6 +165,9 @@ export function ComposerTray({
   const pendingReferenceInsert = useDraftStore(
     (state) => state.pendingReferenceInsert,
   );
+  const pendingComposerTextInsert = useWorkbenchSyncStore(
+    (state) => state.pendingComposerTextInsert,
+  );
 
   // Declares this mounted editable composer as active so the File Explorer can queue `@` references.
   useEffect(() => {
@@ -192,6 +195,27 @@ export function ComposerTray({
     editorDisabled,
     editorRef,
     pendingReferenceInsert,
+    referenceInserterEnabled,
+  ]);
+
+  // Consumes queued normalized text inserts (such as quoted terminal selections) from `useWorkbenchSyncStore`.
+  useEffect(() => {
+    if (
+      !pendingComposerTextInsert ||
+      !referenceInserterEnabled ||
+      editorDisabled ||
+      !editorRef?.current
+    ) {
+      return;
+    }
+    editorRef.current.insertText(pendingComposerTextInsert.text);
+    useWorkbenchSyncStore
+      .getState()
+      .consumePendingComposerTextInsert(pendingComposerTextInsert.seq);
+  }, [
+    editorDisabled,
+    editorRef,
+    pendingComposerTextInsert,
     referenceInserterEnabled,
   ]);
 

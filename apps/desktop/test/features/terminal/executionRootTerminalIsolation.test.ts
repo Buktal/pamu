@@ -9,7 +9,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   type CreateTerminalInput,
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_WORKSPACE,
+  MAX_TERMINALS_PER_EXECUTION_ROOT,
   type TerminalSessionInfo,
 } from "@pamu/contracts";
 import { QueryClient } from "@tanstack/react-query";
@@ -74,8 +74,8 @@ describe("ExecutionRoot integrated terminal isolation", () => {
             s.executionRootKey === rootKey &&
             (s.status === "running" || s.status === "starting"),
         ).length;
-        if (activeInRoot >= MAX_TERMINALS_PER_WORKSPACE) {
-          throw createCommandFailure("terminal_workspace_limit_reached");
+        if (activeInRoot >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
+          throw createCommandFailure("terminal_execution_root_limit_reached");
         }
         const activeGlobal = [...sessions.values()].filter(
           (s) => s.status === "running" || s.status === "starting",
@@ -159,7 +159,7 @@ describe("ExecutionRoot integrated terminal isolation", () => {
     expect(
       getExecutionRootTerminalState(store.getState().byRoot, mainRoot.rootKey)
         .notice?.kind,
-    ).toBe("workspaceLimit");
+    ).toBe("executionRootLimit");
 
     // Worktree A in the SAME workspace still has its own 4-tab quota (bringing global total to 8).
     for (let i = 0; i < 4; i += 1) {

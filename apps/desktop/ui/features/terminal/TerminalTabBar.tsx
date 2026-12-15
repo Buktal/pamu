@@ -1,11 +1,24 @@
 /**
  * Header strip for the integrated terminal drawer hosting keyboard-navigable Base UI Tabs
- * (non-nested TabsTrigger and sibling close buttons), active shell/status badges, and actions.
+ * (non-nested TabsTrigger and sibling close buttons), active shell/status badges, collaboration
+ * actions (search, quote selection, horizontal/vertical split, unsplit), and session controls.
  */
 
 import type { TerminalSessionInfo } from "@pamu/contracts";
 import { cn } from "cn";
-import { ChevronDown, Eraser, Plus, RotateCw, Square } from "lucide-react";
+import {
+  ChevronDown,
+  Columns2,
+  Eraser,
+  Maximize2,
+  MessageSquareQuote,
+  Plus,
+  RotateCw,
+  Rows2,
+  Search,
+  Square,
+} from "lucide-react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
@@ -20,7 +33,10 @@ import {
   formatSessionStatusLabel,
   getTerminalStatusTokens,
 } from "./terminalStatusStyle";
-import { formatShellDisplayName } from "./terminalStore";
+import {
+  formatShellDisplayName,
+  type TerminalSplitOrientation,
+} from "./terminalStore";
 import type { TerminalConnectionState } from "./terminalViewportController";
 
 export interface TerminalTabBarProps {
@@ -29,9 +45,16 @@ export interface TerminalTabBarProps {
   activeSession: TerminalSessionInfo | null;
   creating: boolean;
   connectionState: TerminalConnectionState;
+  focusedHasSelection?: boolean;
+  splitOrientation?: TerminalSplitOrientation | null;
   onSelectTab: (terminalId: string) => void;
   onCloseTab: (terminalId: string) => void;
   onCreateTab: () => void;
+  onSearchActive?: () => void;
+  onQuoteActiveSelection?: () => void;
+  onSplitHorizontal?: () => void;
+  onSplitVertical?: () => void;
+  onUnsplit?: () => void;
   onStopActive: () => void;
   onRestartActive: () => void;
   onClearActive: () => void;
@@ -51,6 +74,51 @@ function resolveTerminalStatusBadgeTone(
     Boolean(session.exitSignal) ||
     (session.exitCode !== null && session.exitCode !== 0);
   return hasFailureExit ? "destructive" : "neutral";
+}
+
+// Compact tooltip-wrapped icon action button shared across terminal tab-bar controls.
+function TerminalHeaderIconButton({
+  testId,
+  label,
+  disabled = false,
+  active = false,
+  onClick,
+  icon,
+}: {
+  testId: string;
+  label: string;
+  disabled?: boolean;
+  active?: boolean;
+  onClick: () => void;
+  icon: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            variant={active ? "secondary" : "ghost"}
+            size="icon-xs"
+            data-testid={testId}
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+            className={cn(
+              active
+                ? "bg-surface text-foreground"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          />
+        }
+      >
+        {icon}
+      </TooltipTrigger>
+      <TooltipContent side="top">
+        <span className="text-sm">{label}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 // Renders one terminal tab item with a keyboard-navigable TabsTrigger and a sibling close Button.
@@ -84,16 +152,32 @@ function TerminalTabItem({
   );
 }
 
-// Renders shell basename, live StatusBadge, and stop/restart/clear controls for the active terminal session.
+// Renders shell basename, live StatusBadge, search/quote/split actions, and stop/restart/clear controls.
 function ActiveSessionControls({
   session,
+  creating,
   connectionState,
+  focusedHasSelection,
+  splitOrientation,
+  onSearch,
+  onQuoteSelection,
+  onSplitHorizontal,
+  onSplitVertical,
+  onUnsplit,
   onStop,
   onRestart,
   onClear,
 }: {
   session: TerminalSessionInfo;
+  creating: boolean;
   connectionState: TerminalConnectionState;
+  focusedHasSelection: boolean;
+  splitOrientation: TerminalSplitOrientation | null;
+  onSearch?: () => void;
+  onQuoteSelection?: () => void;
+  onSplitHorizontal?: () => void;
+  onSplitVertical?: () => void;
+  onUnsplit?: () => void;
   onStop: () => void;
   onRestart: () => void;
   onClear: () => void;
@@ -126,6 +210,56 @@ function ActiveSessionControls({
         {showSpinner && <Spinner className="size-3" />}
         <span>{formatSessionStatusLabel(session, connectionState, t)}</span>
       </StatusBadge>
+
+      {onSearch && (
+        <TerminalHeaderIconButton
+          testId="terminal-search-button"
+          label={t("terminal.searchLabel")}
+          onClick={onSearch}
+          icon={<Search className="size-3.5" />}
+        />
+      )}
+
+      {onQuoteSelection && (
+        <TerminalHeaderIconButton
+          testId="terminal-quote-selection-button"
+          label={t("terminal.quoteSelectionAction")}
+          disabled={!focusedHasSelection}
+          onClick={onQuoteSelection}
+          icon={<MessageSquareQuote className="size-3.5" />}
+        />
+      )}
+
+      {onSplitHorizontal && (
+        <TerminalHeaderIconButton
+          testId="terminal-split-horizontal-button"
+          label={t("terminal.splitHorizontal")}
+          disabled={creating}
+          active={splitOrientation === "horizontal"}
+          onClick={onSplitHorizontal}
+          icon={<Columns2 className="size-3.5" />}
+        />
+      )}
+
+      {onSplitVertical && (
+        <TerminalHeaderIconButton
+          testId="terminal-split-vertical-button"
+          label={t("terminal.splitVertical")}
+          disabled={creating}
+          active={splitOrientation === "vertical"}
+          onClick={onSplitVertical}
+          icon={<Rows2 className="size-3.5" />}
+        />
+      )}
+
+      {splitOrientation !== null && onUnsplit && (
+        <TerminalHeaderIconButton
+          testId="terminal-unsplit-button"
+          label={t("terminal.unsplit")}
+          onClick={onUnsplit}
+          icon={<Maximize2 className="size-3.5" />}
+        />
+      )}
 
       {isRunning ? (
         <Tooltip>
@@ -162,40 +296,33 @@ function ActiveSessionControls({
         </Button>
       )}
 
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              data-testid="terminal-clear-button"
-              aria-label={t("terminal.clear")}
-              onClick={onClear}
-              className="text-muted-foreground hover:text-foreground"
-            />
-          }
-        >
-          <Eraser className="size-3.5" />
-        </TooltipTrigger>
-        <TooltipContent side="top">
-          <span className="text-sm">{t("terminal.clear")}</span>
-        </TooltipContent>
-      </Tooltip>
+      <TerminalHeaderIconButton
+        testId="terminal-clear-button"
+        label={t("terminal.clear")}
+        onClick={onClear}
+        icon={<Eraser className="size-3.5" />}
+      />
     </>
   );
 }
 
-// Top header strip of the bottom terminal drawer combining Base UI Tabs, create button, session actions, and collapse.
+// Top header strip of the bottom terminal drawer combining Base UI Tabs, create button, collaboration & session actions, and collapse.
 export function TerminalTabBar({
   hasExecutionRoot,
   tabs,
   activeSession,
   creating,
   connectionState,
+  focusedHasSelection = false,
+  splitOrientation = null,
   onSelectTab,
   onCloseTab,
   onCreateTab,
+  onSearchActive,
+  onQuoteActiveSelection,
+  onSplitHorizontal,
+  onSplitVertical,
+  onUnsplit,
   onStopActive,
   onRestartActive,
   onClearActive,
@@ -225,65 +352,47 @@ export function TerminalTabBar({
         </ClosableTabs>
 
         {hasExecutionRoot && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  data-testid="terminal-new-tab"
-                  aria-label={t("terminal.newTab")}
-                  disabled={creating}
-                  onClick={onCreateTab}
-                  className="shrink-0 text-muted-foreground hover:text-foreground"
-                />
-              }
-            >
-              {creating ? (
+          <TerminalHeaderIconButton
+            testId="terminal-new-tab"
+            label={t("terminal.newTab")}
+            disabled={creating}
+            onClick={onCreateTab}
+            icon={
+              creating ? (
                 <Spinner className="size-3" />
               ) : (
                 <Plus className="size-3.5" />
-              )}
-            </TooltipTrigger>
-            <TooltipContent side="top">
-              <span className="text-sm">{t("terminal.newTab")}</span>
-            </TooltipContent>
-          </Tooltip>
+              )
+            }
+          />
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1">
         {activeSession && (
           <ActiveSessionControls
             session={activeSession}
+            creating={creating}
             connectionState={connectionState}
+            focusedHasSelection={focusedHasSelection}
+            splitOrientation={splitOrientation}
+            onSearch={onSearchActive}
+            onQuoteSelection={onQuoteActiveSelection}
+            onSplitHorizontal={onSplitHorizontal}
+            onSplitVertical={onSplitVertical}
+            onUnsplit={onUnsplit}
             onStop={onStopActive}
             onRestart={onRestartActive}
             onClear={onClearActive}
           />
         )}
 
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                data-testid="terminal-collapse-drawer"
-                aria-label={t("terminal.collapseDrawer")}
-                onClick={onCollapseDrawer}
-                className="text-muted-foreground hover:text-foreground"
-              />
-            }
-          >
-            <ChevronDown className="size-3.5" />
-          </TooltipTrigger>
-          <TooltipContent side="top">
-            <span className="text-sm">{t("terminal.collapseDrawer")}</span>
-          </TooltipContent>
-        </Tooltip>
+        <TerminalHeaderIconButton
+          testId="terminal-collapse-drawer"
+          label={t("terminal.collapseDrawer")}
+          onClick={onCollapseDrawer}
+          icon={<ChevronDown className="size-3.5" />}
+        />
       </div>
     </header>
   );

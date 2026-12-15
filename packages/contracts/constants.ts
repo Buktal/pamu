@@ -28,7 +28,7 @@ export const OVERSIZED_PASTE_TEXT_THRESHOLD_BYTES = 15360;
 export const COMPOSER_DRAFT_MAX_BYTES = 262144;
 export const MAX_COMPOSER_DRAFTS = 64;
 export const MAX_STAGING_CONCURRENCY_PER_SCOPE = 2;
-export const MAX_TERMINALS_PER_WORKSPACE = 4;
+export const MAX_TERMINALS_PER_EXECUTION_ROOT = 4;
 export const MAX_ACTIVE_TERMINALS_GLOBAL = 8;
 export const TERMINAL_SCROLLBACK_MAX_LINES = 10000;
 export const TERMINAL_SCROLLBACK_MAX_BYTES = 4194304;
@@ -236,7 +236,7 @@ export const COMMAND_FAILURE_CODES = [
   "checkpoint_restore_failed",
   "terminal_not_found",
   "terminal_not_running",
-  "terminal_workspace_limit_reached",
+  "terminal_execution_root_limit_reached",
   "terminal_global_limit_reached",
   "terminal_write_too_large",
   "terminal_invalid_size",

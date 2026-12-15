@@ -130,7 +130,7 @@ describe("CommandFailure single-point decoder and type guards", () => {
     const localizedCodes = [
       "disk_full",
       "git_write_lease_busy",
-      "terminal_workspace_limit_reached",
+      "terminal_execution_root_limit_reached",
       "terminal_global_limit_reached",
       "terminal_write_too_large",
       "terminal_not_found",

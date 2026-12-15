@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_WORKSPACE,
+  MAX_TERMINALS_PER_EXECUTION_ROOT,
   type StreamMessage,
   TERMINAL_MAX_WRITE_BYTES,
   TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES,
@@ -250,9 +250,9 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
           const wsSessions = sessions.filter(
             (s) => s.workspaceId === input.workspaceId,
           );
-          if (wsSessions.length >= MAX_TERMINALS_PER_WORKSPACE) {
+          if (wsSessions.length >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
             throw createCommandFailure(
-              "terminal_workspace_limit_reached",
+              "terminal_execution_root_limit_reached",
               "Workspace terminal limit reached",
             );
           }
@@ -300,7 +300,7 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
 
     // Fill Alpha to exact per-workspace limit (4).
     const alphaTabs: TerminalSessionInfo[] = [];
-    for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE; i += 1) {
+    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
       const created = await store.getState().createTab(ROOT_ALPHA);
       expect(created).not.toBeNull();
       if (created) alphaTabs.push(created);
@@ -312,18 +312,18 @@ describe("Integrated terminal four-class frontend acceptance matrix", () => {
       "Alpha 4",
     ]);
 
-    // Over-limit 5th tab in Alpha rejected with `workspaceLimit` notice without killing existing 4 tabs.
+    // Over-limit 5th tab in Alpha rejected with `executionRootLimit` notice without killing existing 4 tabs.
     expect(await store.getState().createTab(ROOT_ALPHA)).toBeNull();
     const alphaOver = getExecutionRootTerminalState(
       store.getState().byRoot,
       ROOT_ALPHA.rootKey,
     );
-    expect(alphaOver.notice?.kind).toBe("workspaceLimit");
-    expect(alphaOver.tabs).toHaveLength(MAX_TERMINALS_PER_WORKSPACE);
+    expect(alphaOver.notice?.kind).toBe("executionRootLimit");
+    expect(alphaOver.tabs).toHaveLength(MAX_TERMINALS_PER_EXECUTION_ROOT);
 
     // Fill Beta to exact 4 -> global reaches exact 8 active PTYs.
     const betaTabs: TerminalSessionInfo[] = [];
-    for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE; i += 1) {
+    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
       const created = await store.getState().createTab(ROOT_BETA);
       expect(created).not.toBeNull();
       if (created) betaTabs.push(created);

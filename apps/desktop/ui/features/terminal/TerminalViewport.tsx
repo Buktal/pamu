@@ -1,6 +1,7 @@
 /**
- * Pure `@xterm/xterm` viewport wrapping FitAddon, WebLinksAddon, semantic theme observation,
- * right-click context menu, clipboard ergonomics, and `TerminalViewportController`.
+ * Pure `@xterm/xterm` viewport wrapping FitAddon, Unicode11Addon, SearchAddon, WebLinksAddon,
+ * workspace file-path link provider, right-click context menu (including selection quoting),
+ * semantic theme observation, and `TerminalViewportController`.
  * Owns zero PTY lifecycle state; detaches cleanly on unmount so sessions stay alive in Rust.
  */
 
@@ -10,6 +11,8 @@ import {
   type TerminalSessionInfo,
 } from "@pamu/contracts";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal } from "@xterm/xterm";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -23,7 +26,15 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { appToast } from "@/state";
+import type { ExecutionRootContext } from "@/lib/executionRoot";
+import { appToast, isBlockingModalOpen } from "@/state";
+import {
+  createTerminalPathValidator,
+  createTerminalWorkspaceLinkProvider,
+  quoteTerminalSelectionToComposer,
+  TerminalSearchBar,
+  useTerminalSearch,
+} from "./collaboration";
 import {
   observeTerminalTheme,
   readTerminalTheme,
@@ -40,8 +51,15 @@ import {
 export interface TerminalViewportProps {
   terminalId: string;
   session: TerminalSessionInfo;
+  executionRoot?: ExecutionRootContext | null;
   platform: HostPlatform;
   isResizing?: boolean;
+  autoFocus?: boolean;
+  focusRequestNonce?: number;
+  searchRequestNonce?: number;
+  quoteRequestNonce?: number;
+  onFocusPane?: () => void;
+  onSelectionStateChange?: (hasSelection: boolean) => void;
   onSessionChange: (session: TerminalSessionInfo) => void;
   onConnectionStateChange: (
     state: TerminalConnectionState,
@@ -53,6 +71,8 @@ export interface TerminalViewportProps {
   onStop: () => void;
   onRestart: () => void;
 }
+
+const SEARCH_HIGHLIGHT_LIMIT = 1_000;
 
 // Writes plain text to the system clipboard while tolerating unavailable browser permissions cleanly.
 async function writeClipboardText(text: string): Promise<void> {
@@ -93,10 +113,19 @@ function fitTerminalToHost(
   return { cols: term.cols, rows: term.rows };
 }
 
-// Instantiates an xterm.js Terminal with semantic theme tokens, FitAddon, and safe WebLinksAddon.
-function createXtermInstance(host: HTMLDivElement): {
+// Activates Unicode 11 width calculation, FitAddon, SearchAddon, WebLinksAddon, and workspace path links.
+function createXtermInstance(
+  host: HTMLDivElement,
+  options: {
+    getExecutionRoot: () => ExecutionRootContext | null;
+    onSearchResultsChange: (resultIndex: number, resultCount: number) => void;
+    onHoverPathLinkChange: (hovering: boolean) => void;
+  },
+): {
   term: Terminal;
   fitAddon: FitAddon;
+  searchAddon: SearchAddon;
+  disposeAddons: () => void;
 } {
   const typography = readTerminalTypography();
   const term = new Terminal({
@@ -107,31 +136,73 @@ function createXtermInstance(host: HTMLDivElement): {
     lineHeight: typography.lineHeight,
     scrollback: TERMINAL_SCROLLBACK_MAX_LINES,
     theme: readTerminalTheme(),
-    allowProposedApi: false,
+    // Disable xterm Alt+Click cursor moves so Alt+Click cleanly opens workspace file links in external editor.
+    altClickMovesCursor: false,
+    // Proposed API is required by official `@xterm/addon-unicode11` (`term.unicode.activeVersion = "11"`).
+    allowProposedApi: true,
   });
   const fitAddon = new FitAddon();
+  const unicode11Addon = new Unicode11Addon();
+  const searchAddon = new SearchAddon({
+    highlightLimit: SEARCH_HIGHLIGHT_LIMIT,
+  });
   const webLinksAddon = new WebLinksAddon((_event, uri) => {
     void openTerminalWebLink(uri, openExternalUrl).catch((error) => {
       appToast.errorFromUnknown(error, "errors.openDocsFailed");
     });
   });
+
   term.loadAddon(fitAddon);
+  term.loadAddon(unicode11Addon);
+  term.unicode.activeVersion = "11";
+  term.loadAddon(searchAddon);
   term.loadAddon(webLinksAddon);
+
+  const searchResultsDisposable = searchAddon.onDidChangeResults((event) => {
+    options.onSearchResultsChange(event.resultIndex, event.resultCount);
+  });
+
+  const validator = createTerminalPathValidator();
+  const linkProviderDisposable = term.registerLinkProvider(
+    createTerminalWorkspaceLinkProvider({
+      term,
+      getExecutionRoot: options.getExecutionRoot,
+      validator,
+      onHoverLinkChange: options.onHoverPathLinkChange,
+      clickDeps: {
+        onExternalError: (error) => {
+          appToast.errorFromUnknown(error, "errors.openExternalEditorFailed");
+        },
+      },
+    }),
+  );
+
   term.open(host);
-  return { term, fitAddon };
+  return {
+    term,
+    fitAddon,
+    searchAddon,
+    disposeAddons: () => {
+      linkProviderDisposable.dispose();
+      searchResultsDisposable.dispose();
+      validator.clear();
+    },
+  };
 }
 
-// Installs IME-safe shortcut bubbling and single-paste clipboard handlers on an xterm instance.
+// Installs IME-safe shortcut bubbling, Mod+F search trigger, and single-paste clipboard handlers on xterm.
 function attachKeyboardPolicy(
   term: Terminal,
   controller: TerminalViewportController,
   platformRef: { current: HostPlatform },
+  onOpenFind: () => void,
 ): void {
   term.attachCustomKeyEventHandler((event) => {
     const decision = evaluateTerminalKeyEvent({
       event,
       platform: platformRef.current,
       hasSelection: term.hasSelection(),
+      modalOpen: isBlockingModalOpen(),
     });
     if (decision.preventDefault) {
       event.preventDefault();
@@ -142,17 +213,21 @@ function attachKeyboardPolicy(
       void readClipboardText().then((text) => {
         if (text) void controller.writeInput(text);
       });
+    } else if (decision.action === "find") {
+      onOpenFind();
     }
     return decision.allowXterm;
   });
 }
 
-// Renders the terminal right-click context menu items for copy, paste, clear, stop, and restart.
+// Renders the terminal right-click context menu items for copy, quote, paste, search, clear, stop, and restart.
 function TerminalContextMenuItems({
   menuHasSelection,
   isRunning,
   onCopy,
+  onQuoteSelection,
   onPaste,
+  onOpenSearch,
   onClear,
   onStop,
   onRestart,
@@ -160,7 +235,9 @@ function TerminalContextMenuItems({
   menuHasSelection: boolean;
   isRunning: boolean;
   onCopy: () => void;
+  onQuoteSelection: () => void;
   onPaste: () => void;
+  onOpenSearch: () => void;
   onClear: () => void;
   onStop: () => void;
   onRestart: () => void;
@@ -176,11 +253,27 @@ function TerminalContextMenuItems({
         {t("terminal.contextCopy")}
       </ContextMenuItem>
       <ContextMenuItem
+        data-testid="terminal-context-quote"
+        disabled={!menuHasSelection}
+        onClick={onQuoteSelection}
+        className="text-sm"
+      >
+        {t("terminal.contextQuoteSelection")}
+      </ContextMenuItem>
+      <ContextMenuItem
         disabled={!isRunning}
         onClick={onPaste}
         className="text-sm"
       >
         {t("terminal.contextPaste")}
+      </ContextMenuItem>
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        data-testid="terminal-context-find"
+        onClick={onOpenSearch}
+        className="text-sm"
+      >
+        {t("terminal.contextFind")}
       </ContextMenuItem>
       <ContextMenuItem onClick={onClear} className="text-sm">
         {t("terminal.contextClear")}
@@ -203,12 +296,19 @@ function TerminalContextMenuItems({
   );
 }
 
-// Single xterm.js canvas mounted for the active workspace terminal tab, with context menu and live theming.
+// Single xterm.js canvas mounted for one terminal pane with search, Unicode 11, path links, and quoting.
 export function TerminalViewport({
   terminalId,
   session,
+  executionRoot = null,
   platform,
   isResizing = false,
+  autoFocus = true,
+  focusRequestNonce = 0,
+  searchRequestNonce = 0,
+  quoteRequestNonce = 0,
+  onFocusPane,
+  onSelectionStateChange,
   onSessionChange,
   onConnectionStateChange,
   onClosed,
@@ -217,34 +317,96 @@ export function TerminalViewport({
   onStop,
   onRestart,
 }: TerminalViewportProps) {
+  const { t } = useTranslation();
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
+  const searchAddonRef = useRef<SearchAddon | null>(null);
   const controllerRef = useRef<TerminalViewportController | null>(null);
   const isResizingRef = useRef(isResizing);
   const platformRef = useRef(platform);
+  const executionRootRef = useRef(executionRoot);
+  const sessionLabelRef = useRef(session.label);
+  const autoFocusRef = useRef(autoFocus);
+  const prevAutoFocusRef = useRef(autoFocus);
+  const lastHandledFocusNonceRef = useRef(focusRequestNonce);
+  const lastHandledQuoteNonceRef = useRef(quoteRequestNonce);
   const callbacksRef = useRef({
     onSessionChange,
     onConnectionStateChange,
     onClosed,
     onWriteError,
+    onSelectionStateChange,
   });
 
   const [menuHasSelection, setMenuHasSelection] = useState(false);
+  const [hoveringPathLink, setHoveringPathLink] = useState(false);
 
   callbacksRef.current = {
     onSessionChange,
     onConnectionStateChange,
     onClosed,
     onWriteError,
+    onSelectionStateChange,
   };
   platformRef.current = platform;
+  executionRootRef.current = executionRoot;
+  sessionLabelRef.current = session.label;
+  autoFocusRef.current = autoFocus;
 
-  // Initializes one xterm instance, addons, semantic theme observer, and drag-throttled ResizeObserver.
+  const search = useTerminalSearch({
+    searchRequestNonce,
+    containerRef,
+    termRef,
+    searchAddonRef,
+  });
+  const searchCallbacksRef = useRef({
+    openSearchBar: search.openSearchBar,
+    refreshThemeDecorations: search.refreshThemeDecorations,
+    resetSearchResults: search.resetSearchResults,
+    handleResultsChange: search.handleResultsChange,
+  });
+  searchCallbacksRef.current = {
+    openSearchBar: search.openSearchBar,
+    refreshThemeDecorations: search.refreshThemeDecorations,
+    resetSearchResults: search.resetSearchResults,
+    handleResultsChange: search.handleResultsChange,
+  };
+
+  // Quotes the active xterm selection into the mounted thread composer via unified workbench sync.
+  const quoteCurrentSelection = useCallback(() => {
+    const term = termRef.current;
+    if (!term?.hasSelection()) return;
+    const outcome = quoteTerminalSelectionToComposer(
+      term.getSelection(),
+      sessionLabelRef.current,
+    );
+    if (outcome.status === "no_composer") {
+      appToast.info(t("terminal.quoteNoActiveComposer"));
+    } else if (outcome.status === "inserted") {
+      appToast.success(
+        outcome.truncated
+          ? t("terminal.quoteTruncatedNotice")
+          : t("terminal.quotedToComposerNotice"),
+      );
+    }
+    term.focus();
+  }, [t]);
+
+  // Initializes one xterm instance, addons, selection listener, theme observer, and ResizeObserver.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
 
-    const { term, fitAddon } = createXtermInstance(host);
+    const { term, fitAddon, searchAddon, disposeAddons } = createXtermInstance(
+      host,
+      {
+        getExecutionRoot: () => executionRootRef.current,
+        onSearchResultsChange: (index, count) =>
+          searchCallbacksRef.current.handleResultsChange(index, count),
+        onHoverPathLinkChange: setHoveringPathLink,
+      },
+    );
     const controller = new TerminalViewportController({
       term,
       transport: { attachTerminal, writeTerminal, resizeTerminal },
@@ -257,12 +419,20 @@ export function TerminalViewport({
       onWriteError: (error) => callbacksRef.current.onWriteError?.(error),
     });
 
-    attachKeyboardPolicy(term, controller, platformRef);
+    attachKeyboardPolicy(term, controller, platformRef, () =>
+      searchCallbacksRef.current.openSearchBar(),
+    );
+    const selectionDisposable = term.onSelectionChange(() => {
+      callbacksRef.current.onSelectionStateChange?.(term.hasSelection());
+    });
+
     termRef.current = term;
+    searchAddonRef.current = searchAddon;
     controllerRef.current = controller;
 
     const disposeThemeObserver = observeTerminalTheme((nextTheme) => {
       term.options.theme = nextTheme;
+      searchCallbacksRef.current.refreshThemeDecorations();
     });
 
     let resizeObserver: ResizeObserver | null = null;
@@ -276,29 +446,58 @@ export function TerminalViewport({
     return () => {
       resizeObserver?.disconnect();
       disposeThemeObserver();
+      selectionDisposable.dispose();
+      disposeAddons();
       controller.dispose();
       term.dispose();
       termRef.current = null;
+      searchAddonRef.current = null;
       controllerRef.current = null;
     };
   }, []);
 
-  // Attaches to the active backend terminal session whenever `terminalId` changes.
+  // Attaches to the backend terminal session whenever `terminalId` changes.
   useEffect(() => {
     const controller = controllerRef.current;
     if (!controller) return;
     let active = true;
+    setHoveringPathLink(false);
+    searchCallbacksRef.current.resetSearchResults();
+    callbacksRef.current.onSelectionStateChange?.(false);
     void controller.attach(terminalId).then(() => {
       if (!active) return;
       controller.flushFit();
-      termRef.current?.focus();
+      if (autoFocusRef.current) {
+        termRef.current?.focus();
+      }
     });
     return () => {
       active = false;
     };
   }, [terminalId]);
 
-  // Flushes both `fitAddon.fit()` and final PTY dimensions immediately once a vertical drawer drag ends.
+  // Transfers keyboard focus directly into xterm when this pane becomes active or receives an explicit focus request.
+  useEffect(() => {
+    const becameFocused = !prevAutoFocusRef.current && autoFocus;
+    prevAutoFocusRef.current = autoFocus;
+    const explicitFocus = focusRequestNonce > lastHandledFocusNonceRef.current;
+    if (explicitFocus) {
+      lastHandledFocusNonceRef.current = focusRequestNonce;
+    }
+    if (becameFocused || explicitFocus) {
+      termRef.current?.focus();
+    }
+  }, [autoFocus, focusRequestNonce]);
+
+  // Responds to external quote-selection triggers only when `quoteRequestNonce` strictly advances.
+  useEffect(() => {
+    if (quoteRequestNonce > lastHandledQuoteNonceRef.current) {
+      lastHandledQuoteNonceRef.current = quoteRequestNonce;
+      quoteCurrentSelection();
+    }
+  }, [quoteCurrentSelection, quoteRequestNonce]);
+
+  // Flushes both `fitAddon.fit()` and final PTY dimensions immediately once a drag resize ends.
   useEffect(() => {
     const wasResizing = isResizingRef.current;
     isResizingRef.current = isResizing;
@@ -336,32 +535,72 @@ export function TerminalViewport({
     session.status === "running" || session.status === "starting";
 
   return (
-    <ContextMenu
-      onOpenChange={(open) => {
-        if (open) {
-          setMenuHasSelection(termRef.current?.hasSelection() ?? false);
-        }
-      }}
+    <div
+      ref={containerRef}
+      data-testid={`terminal-pane-container-${terminalId}`}
+      onFocusCapture={onFocusPane}
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-terminal-background"
     >
-      <ContextMenuTrigger
-        data-testid="terminal-viewport-trigger"
-        className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-terminal-background"
+      {search.open && (
+        <div className="absolute top-2 right-3 z-20">
+          <TerminalSearchBar
+            query={search.query}
+            caseSensitive={search.caseSensitive}
+            regex={search.regex}
+            resultIndex={search.result.index}
+            resultCount={search.result.count}
+            focusNonce={search.focusNonce}
+            onQueryChange={search.setQuery}
+            onToggleCaseSensitive={search.toggleCaseSensitive}
+            onToggleRegex={search.toggleRegex}
+            onClear={search.clearQuery}
+            onNext={search.findNext}
+            onPrev={search.findPrev}
+            onClose={search.closeSearchBar}
+          />
+        </div>
+      )}
+
+      <ContextMenu
+        onOpenChange={(open) => {
+          if (open) {
+            setMenuHasSelection(termRef.current?.hasSelection() ?? false);
+          }
+        }}
       >
-        <div
-          ref={hostRef}
-          data-testid="terminal-xterm-host"
-          className="pamu-xterm-host pamu-terminal-body min-h-0 min-w-0 flex-1 overflow-hidden bg-terminal-background text-terminal-foreground"
+        <ContextMenuTrigger
+          data-testid="terminal-viewport-trigger"
+          className="flex min-h-0 min-w-0 flex-1 overflow-hidden bg-terminal-background"
+        >
+          <div
+            ref={hostRef}
+            data-testid="terminal-xterm-host"
+            className="pamu-xterm-host pamu-terminal-body min-h-0 min-w-0 flex-1 overflow-hidden bg-terminal-background text-terminal-foreground"
+          />
+        </ContextMenuTrigger>
+
+        <TerminalContextMenuItems
+          menuHasSelection={menuHasSelection}
+          isRunning={isRunning}
+          onCopy={handleContextCopy}
+          onQuoteSelection={quoteCurrentSelection}
+          onPaste={handleContextPaste}
+          onOpenSearch={search.openSearchBar}
+          onClear={handleContextClear}
+          onStop={onStop}
+          onRestart={onRestart}
         />
-      </ContextMenuTrigger>
-      <TerminalContextMenuItems
-        menuHasSelection={menuHasSelection}
-        isRunning={isRunning}
-        onCopy={handleContextCopy}
-        onPaste={handleContextPaste}
-        onClear={handleContextClear}
-        onStop={onStop}
-        onRestart={onRestart}
-      />
-    </ContextMenu>
+      </ContextMenu>
+
+      {hoveringPathLink && (
+        <div
+          data-testid="terminal-path-link-hint"
+          aria-live="polite"
+          className="pointer-events-none absolute right-3 bottom-2 z-20 rounded-md border border-border bg-popover px-2 py-0.5 text-xs text-popover-foreground shadow-sm"
+        >
+          {t("terminal.pathLinkHoverHint")}
+        </div>
+      )}
+    </div>
   );
 }

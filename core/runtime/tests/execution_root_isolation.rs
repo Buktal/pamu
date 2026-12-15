@@ -18,8 +18,9 @@ use std::{
 };
 
 use pamu_agent_runtime::{
-    CommandFailureCode, ExecutionRoot, MAX_TERMINALS_PER_WORKSPACE, RuntimeCoreError, RuntimeError,
-    RuntimeServices, RuntimeServicesOptions, StaticManagedWorktreeRoots, TerminalPolicy,
+    CommandFailureCode, ExecutionRoot, MAX_TERMINALS_PER_EXECUTION_ROOT, RuntimeCoreError,
+    RuntimeError, RuntimeServices, RuntimeServicesOptions, StaticManagedWorktreeRoots,
+    TerminalPolicy,
     git::{GitCommitRequest, GitDiffScope},
     model::{
         CreateThread, PermissionMode, ProviderAuthStatus, ProviderCapabilities,
@@ -260,7 +261,7 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
         [],
         RuntimeServicesOptions {
             terminal: TerminalPolicy {
-                max_per_workspace: 2,
+                max_per_execution_root: 2,
                 max_global_active: 8,
                 ..TerminalPolicy::default()
             },
@@ -546,7 +547,7 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
         .unwrap_err();
     assert_eq!(
         main_cap_err.code(),
-        CommandFailureCode::TerminalWorkspaceLimitReached
+        CommandFailureCode::TerminalExecutionRootLimitReached
     );
 
     // ...yet creating a terminal in the managed worktree succeeds in its own execution-root bucket!
@@ -597,7 +598,7 @@ async fn execution_root_isolates_files_git_and_terminals_and_blocks_unauthorized
         .unwrap_err();
     assert_eq!(bad_term.code(), CommandFailureCode::InvalidExecutionRoot);
 
-    assert_eq!(MAX_TERMINALS_PER_WORKSPACE, 4);
+    assert_eq!(MAX_TERMINALS_PER_EXECUTION_ROOT, 4);
     services.runtime.shutdown().await;
 }
 

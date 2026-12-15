@@ -5,7 +5,7 @@
 
 import {
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_WORKSPACE,
+  MAX_TERMINALS_PER_EXECUTION_ROOT,
   TERMINAL_MAX_WRITE_BYTES,
   type TerminalSessionInfo,
 } from "@pamu/contracts";
@@ -62,9 +62,9 @@ export function formatTerminalNoticeText(
   notice: TerminalInlineNotice,
   t: TFunction,
 ): string {
-  if (notice.kind === "workspaceLimit") {
-    return t("terminal.workspaceLimitNotice", {
-      limit: MAX_TERMINALS_PER_WORKSPACE,
+  if (notice.kind === "executionRootLimit") {
+    return t("terminal.executionRootLimitNotice", {
+      limit: MAX_TERMINALS_PER_EXECUTION_ROOT,
     });
   }
   if (notice.kind === "globalLimit") {

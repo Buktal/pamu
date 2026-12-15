@@ -25,9 +25,9 @@ use std::{
 
 use pamu_adapter_support::process::reclaim_all_managed_processes;
 use pamu_agent_runtime::{
-    CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINALS_PER_WORKSPACE, RuntimeError,
-    RuntimeServices, RuntimeServicesOptions, ScrollbackBuffer, TERMINAL_MAX_WRITE_BYTES,
-    TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
+    CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINALS_PER_EXECUTION_ROOT,
+    RuntimeError, RuntimeServices, RuntimeServicesOptions, ScrollbackBuffer,
+    TERMINAL_MAX_WRITE_BYTES, TERMINAL_RECONNECT_SNAPSHOT_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES,
     TERMINAL_SCROLLBACK_MAX_LINES, TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalPolicy,
     TerminalSubscription,
     model::{
@@ -287,7 +287,7 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
 
     // Fill ws1 to exact limit (4) and verify stable sequential labels.
     let mut ws1_sessions = Vec::new();
-    for _ in 0..MAX_TERMINALS_PER_WORKSPACE {
+    for _ in 0..MAX_TERMINALS_PER_EXECUTION_ROOT {
         ws1_sessions.push(
             services
                 .terminals
@@ -312,16 +312,16 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
         .unwrap_err();
     assert!(matches!(
         ws_over,
-        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::WorkspaceLimitReached)
+        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::ExecutionRootLimitReached)
     ));
     assert_eq!(
         ws_over.code(),
-        CommandFailureCode::TerminalWorkspaceLimitReached
+        CommandFailureCode::TerminalExecutionRootLimitReached
     );
 
     // Fill ws2 to exact limit (4) -> global active reaches exact cap (8).
     let mut ws2_sessions = Vec::new();
-    for _ in 0..MAX_TERMINALS_PER_WORKSPACE {
+    for _ in 0..MAX_TERMINALS_PER_EXECUTION_ROOT {
         ws2_sessions.push(
             services
                 .terminals
@@ -373,7 +373,7 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
     assert_eq!(ws1_fifth.status, TerminalStatus::Running);
     assert_eq!(ws1_fifth.label, "alpha 5");
 
-    // Restarting exited ws1[0] while ws1 already has 4 active PTYs must fail with WorkspaceLimitReached
+    // Restarting exited ws1[0] while ws1 already has 4 active PTYs must fail with ExecutionRootLimitReached
     // without corrupting ws1[0]'s preserved Exited state.
     let restart_ws_over = services
         .terminals
@@ -382,7 +382,7 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
         .unwrap_err();
     assert!(matches!(
         restart_ws_over,
-        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::WorkspaceLimitReached)
+        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::ExecutionRootLimitReached)
     ));
     let preserved = services
         .terminals

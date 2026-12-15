@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   type CreateTerminalInput,
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_WORKSPACE,
+  MAX_TERMINALS_PER_EXECUTION_ROOT,
   type TerminalSessionInfo,
   type Workspace,
 } from "@pamu/contracts";
@@ -85,10 +85,10 @@ function createFakeTerminalBackend(): FakeTerminalBackend {
         const wsCount = [...sessions.values()].filter(
           (s) => s.workspaceId === input.workspaceId,
         ).length;
-        if (wsCount >= MAX_TERMINALS_PER_WORKSPACE) {
+        if (wsCount >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
           throw new CommandFailure({
-            code: "terminal_workspace_limit_reached",
-            message: "当前工作区终端标签数量已达上限",
+            code: "terminal_execution_root_limit_reached",
+            message: "当前执行根目录活跃终端数量已达上限",
           });
         }
         const activeGlobal = [...sessions.values()].filter(
@@ -329,7 +329,7 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     const root3 = mainRootRef("ws-3", "Gamma");
 
     // Fill workspace 1 to exact limit (4 tabs).
-    for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE; i += 1) {
+    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
       expect(await store.getState().createTab(root1)).not.toBeNull();
     }
     const existingIds = getExecutionRootTerminalState(
@@ -338,18 +338,18 @@ describe("terminalStore lifecycle & workspace isolation", () => {
     ).tabs.map((t) => t.terminalId);
     expect(existingIds).toHaveLength(4);
 
-    // 5th tab in workspace 1 triggers workspaceLimit inline notice without closing existing tabs.
+    // 5th tab in workspace 1 triggers executionRootLimit inline notice without closing existing tabs.
     expect(await store.getState().createTab(root1)).toBeNull();
     const slice1 = getExecutionRootTerminalState(
       store.getState().byRoot,
       root1.rootKey,
     );
-    expect(slice1.notice?.kind).toBe("workspaceLimit");
+    expect(slice1.notice?.kind).toBe("executionRootLimit");
     expect(slice1.tabs.map((t) => t.terminalId)).toEqual(existingIds);
     expect(backend.closeCalls).toHaveLength(0);
 
     // Fill workspace 2 with 4 tabs (reaching exact global cap of 8 active PTYs).
-    for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE; i += 1) {
+    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
       expect(await store.getState().createTab(root2)).not.toBeNull();
     }
     expect(backend.sessions.size).toBe(MAX_ACTIVE_TERMINALS_GLOBAL);

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   MAX_ACTIVE_TERMINALS_GLOBAL,
-  MAX_TERMINALS_PER_WORKSPACE,
+  MAX_TERMINALS_PER_EXECUTION_ROOT,
   TERMINAL_MAX_WRITE_BYTES,
   type TerminalSessionInfo,
   type TerminalStreamEvent,
@@ -260,9 +260,9 @@ describe("frontend terminal transport facade", () => {
           const wsCount = sessions.filter(
             (s) => s.workspaceId === input.workspaceId,
           ).length;
-          if (wsCount >= MAX_TERMINALS_PER_WORKSPACE) {
+          if (wsCount >= MAX_TERMINALS_PER_EXECUTION_ROOT) {
             throw createCommandFailure(
-              "terminal_workspace_limit_reached",
+              "terminal_execution_root_limit_reached",
               "Workspace terminal limit reached",
             );
           }
@@ -313,7 +313,7 @@ describe("frontend terminal transport facade", () => {
     const ws2 = await registerWorkspace("/work/two");
     const ws3 = await registerWorkspace("/work/three");
 
-    for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE; i += 1) {
+    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
       await createTerminal({
         workspaceId: ws1.id,
         cwd: null,
@@ -337,10 +337,13 @@ describe("frontend terminal transport facade", () => {
       wsLimitErr = error;
     }
     expect(
-      hasCommandFailureCode(wsLimitErr, "terminal_workspace_limit_reached"),
+      hasCommandFailureCode(
+        wsLimitErr,
+        "terminal_execution_root_limit_reached",
+      ),
     ).toBe(true);
 
-    for (let i = 0; i < MAX_TERMINALS_PER_WORKSPACE; i += 1) {
+    for (let i = 0; i < MAX_TERMINALS_PER_EXECUTION_ROOT; i += 1) {
       await createTerminal({
         workspaceId: ws2.id,
         cwd: null,

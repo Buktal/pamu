@@ -12,7 +12,7 @@ use crate::model::CONTRACTS_FILE;
 /// Maximum simultaneously active (`starting` or `running`) PTY processes within a single execution root.
 /// Exited tabs do not count toward this active concurrency cap.
 /// Generated into the `constants.ts` contract consumed by the frontend.
-pub const MAX_TERMINALS_PER_WORKSPACE: usize = 4;
+pub const MAX_TERMINALS_PER_EXECUTION_ROOT: usize = 4;
 
 /// Maximum simultaneously active (`starting` or `running`) PTY processes across all workspaces.
 /// Generated into the `constants.ts` contract consumed by the frontend.
@@ -85,7 +85,7 @@ pub const TERMINAL_MAX_ROWS: u16 = 500;
 /// Production uses `Default` (the authoritative ADR 0008 bounds); tests may override tightly via this seam.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalPolicy {
-    pub max_per_workspace: usize,
+    pub max_per_execution_root: usize,
     pub max_global_active: usize,
     pub scrollback_max_lines: usize,
     pub scrollback_max_bytes: usize,
@@ -103,7 +103,7 @@ impl Default for TerminalPolicy {
     /// Returns the production terminal policy defined in ADR 0008.
     fn default() -> Self {
         Self {
-            max_per_workspace: MAX_TERMINALS_PER_WORKSPACE,
+            max_per_execution_root: MAX_TERMINALS_PER_EXECUTION_ROOT,
             max_global_active: MAX_ACTIVE_TERMINALS_GLOBAL,
             scrollback_max_lines: TERMINAL_SCROLLBACK_MAX_LINES,
             scrollback_max_bytes: TERMINAL_SCROLLBACK_MAX_BYTES,

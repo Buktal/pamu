@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/tooltip";
 import type { GitFileStatusKind } from "@/features/workspace/workspacePath";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
-import { appToast, useDraftStore } from "@/state";
+import { appToast, useDraftStore, useWorkbenchSyncStore } from "@/state";
 import {
   getExecutionRootFilePreviewSlice,
   useWorkspaceFilePreviewStore,
@@ -102,6 +102,20 @@ export function WorkspaceFilesPane({
   const pendingFileReveal = useFileTreeRevealStore(
     (state) => state.pendingReveal,
   );
+
+  const pendingFileOpen = useWorkbenchSyncStore(
+    (state) => state.pendingFileOpen,
+  );
+
+  // Consumes cross-domain file open requests (such as clicked terminal path links) for this execution root.
+  useEffect(() => {
+    if (!executionRoot || !pendingFileOpen) return;
+    if (pendingFileOpen.rootKey !== executionRoot.rootKey) return;
+    useWorkbenchSyncStore
+      .getState()
+      .consumePendingFileOpen(pendingFileOpen.seq);
+    handleSelectFile(pendingFileOpen.relativePath, pendingFileOpen.line);
+  }, [executionRoot, handleSelectFile, pendingFileOpen]);
 
   // Consumes cross-pane "Reveal in File Tree" requests triggered from the Changes tab for this execution root.
   useEffect(() => {

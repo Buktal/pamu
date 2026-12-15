@@ -2,6 +2,7 @@
  * Resolves live xterm.js color themes and typography strictly from App.css semantic CSS custom properties.
  * Contains zero raw color literals and synchronizes live theme updates via MutationObserver on root `.dark`.
  */
+import type { ISearchOptions } from "@xterm/addon-search";
 import type { ITheme } from "@xterm/xterm";
 
 export interface CssTokenSource {
@@ -140,6 +141,47 @@ export function readTerminalTypography(
     fontFamily,
     fontSize,
     lineHeight: Number((lineHeightPx / fontSize).toFixed(3)),
+  };
+}
+
+/** Semantic App.css custom properties feeding `@xterm/addon-search` match decorations. */
+export const TERMINAL_SEARCH_DECORATION_TOKENS = {
+  matchBackground: "--terminal-search-match-bg",
+  matchBorder: "--terminal-search-match-border",
+  activeMatchBackground: "--terminal-search-active-bg",
+  activeMatchBorder: "--terminal-search-active-border",
+} as const;
+
+// Builds `@xterm/addon-search` decoration colors strictly from App.css `#RRGGBB` semantic tokens.
+export function readTerminalSearchDecorations(
+  styleSource: CssTokenSource | null = getDefaultStyleSource(),
+): ISearchOptions["decorations"] | undefined {
+  const matchBackground = readCssToken(
+    styleSource,
+    TERMINAL_SEARCH_DECORATION_TOKENS.matchBackground,
+  );
+  const matchBorder = readCssToken(
+    styleSource,
+    TERMINAL_SEARCH_DECORATION_TOKENS.matchBorder,
+  );
+  const activeMatchBackground = readCssToken(
+    styleSource,
+    TERMINAL_SEARCH_DECORATION_TOKENS.activeMatchBackground,
+  );
+  const activeMatchBorder = readCssToken(
+    styleSource,
+    TERMINAL_SEARCH_DECORATION_TOKENS.activeMatchBorder,
+  );
+  if (!matchBackground || !activeMatchBackground) {
+    return undefined;
+  }
+  return {
+    matchBackground,
+    matchBorder,
+    matchOverviewRuler: matchBorder ?? matchBackground,
+    activeMatchBackground,
+    activeMatchBorder,
+    activeMatchColorOverviewRuler: activeMatchBorder ?? activeMatchBackground,
   };
 }
 

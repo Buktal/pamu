@@ -8,9 +8,9 @@
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use pamu_agent_runtime::{
-    CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINALS_PER_WORKSPACE, RuntimeError,
-    RuntimeServices, RuntimeServicesOptions, ScrollbackBuffer, TERMINAL_MAX_WRITE_BYTES,
-    TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_LINES,
+    CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINALS_PER_EXECUTION_ROOT,
+    RuntimeError, RuntimeServices, RuntimeServicesOptions, ScrollbackBuffer,
+    TERMINAL_MAX_WRITE_BYTES, TERMINAL_SCROLLBACK_MAX_BYTES, TERMINAL_SCROLLBACK_MAX_LINES,
     TERMINAL_SUBSCRIBER_MAX_PENDING_BYTES, TerminalPolicy, TerminalSubscription,
     terminal::{CreateTerminalInput, TerminalStatus, TerminalStreamEvent},
 };
@@ -440,7 +440,7 @@ async fn enforces_4_per_workspace_and_8_global_active_caps_without_evicting_exis
 
     // Workspace 1: 4 succeed, 5th rejected without killing any existing tab.
     let mut ws1_ids = Vec::new();
-    for _ in 0..MAX_TERMINALS_PER_WORKSPACE {
+    for _ in 0..MAX_TERMINALS_PER_EXECUTION_ROOT {
         let info = services
             .terminals
             .create(
@@ -477,11 +477,11 @@ async fn enforces_4_per_workspace_and_8_global_active_caps_without_evicting_exis
         .unwrap_err();
     assert!(matches!(
         ws1_over,
-        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::WorkspaceLimitReached)
+        RuntimeError::Terminal(pamu_agent_runtime::TerminalError::ExecutionRootLimitReached)
     ));
     assert_eq!(
         ws1_over.code(),
-        CommandFailureCode::TerminalWorkspaceLimitReached
+        CommandFailureCode::TerminalExecutionRootLimitReached
     );
     assert_eq!(
         services
@@ -490,11 +490,11 @@ async fn enforces_4_per_workspace_and_8_global_active_caps_without_evicting_exis
             .iter()
             .filter(|s| s.status == TerminalStatus::Running)
             .count(),
-        MAX_TERMINALS_PER_WORKSPACE
+        MAX_TERMINALS_PER_EXECUTION_ROOT
     );
 
     // Workspace 2: 4 more succeed (reaching global cap of 8 active PTYs).
-    for _ in 0..MAX_TERMINALS_PER_WORKSPACE {
+    for _ in 0..MAX_TERMINALS_PER_EXECUTION_ROOT {
         let _ = services
             .terminals
             .create(

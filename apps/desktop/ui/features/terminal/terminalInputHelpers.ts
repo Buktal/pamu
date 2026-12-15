@@ -15,16 +15,17 @@ import {
 export interface TerminalKeyDecision {
   allowXterm: boolean;
   preventDefault: boolean;
-  action: "none" | "copy" | "paste" | "bubble-app-shortcut";
+  action: "none" | "copy" | "paste" | "find" | "bubble-app-shortcut";
 }
 
-// Evaluates keyboard events inside xterm.js for IME safety, app shortcut bubbling, Ctrl+C copy/SIGINT, and single Ctrl+V paste.
+// Evaluates keyboard events inside xterm.js for IME safety, app shortcut bubbling, Mod+F find, Ctrl+C copy/SIGINT, and single Ctrl+V paste.
 export function evaluateTerminalKeyEvent(params: {
   event: KeyboardEvent;
   platform: HostPlatform;
   hasSelection: boolean;
+  modalOpen?: boolean;
 }): TerminalKeyDecision {
-  const { event, platform, hasSelection } = params;
+  const { event, platform, hasSelection, modalOpen = false } = params;
   if (isImeComposing(event)) {
     return { allowXterm: true, preventDefault: false, action: "none" };
   }
@@ -40,6 +41,15 @@ export function evaluateTerminalKeyEvent(params: {
       allowXterm: false,
       preventDefault: false,
       action: "bubble-app-shortcut",
+    };
+  }
+
+  // Mod+F (`find-in-thread`): open/focus in-terminal search unless a blocking modal dialog owns focus.
+  if (!modalOpen && matchedAppShortcut === "find-in-thread") {
+    return {
+      allowXterm: false,
+      preventDefault: true,
+      action: isKeyDown ? "find" : "none",
     };
   }
 

@@ -84,6 +84,7 @@ export interface ComposerEditorHandle {
   loadDraft: (payload: ComposerLoadPayload) => ComposerLoadedSnapshot | null;
   insertMentionTrigger: () => void;
   insertSlashTrigger: () => void;
+  insertText: (text: string) => void;
   insertWorkspaceReference: (reference: WorkspaceReference) => void;
   applyReferenceValidations: (
     validations: readonly WorkspaceReferenceValidation[],
@@ -463,6 +464,32 @@ function ComposerInnerBridge({
           run();
         }
       },
+      // Appends normalized plain-text paragraphs (such as quoted terminal selections) and moves caret to end.
+      insertText: (text: string) => {
+        if (!text) return;
+        const lines = text.replace(/\r\n?/g, "\n").split("\n");
+        editor.update(() => {
+          const root = $getRoot();
+          const hasExistingText = root.getTextContent().trim().length > 0;
+          const paragraphs = lines.map((line) => {
+            const p = $createParagraphNode();
+            if (line.length > 0) {
+              p.append($createTextNode(line));
+            }
+            return p;
+          });
+          if (!hasExistingText) {
+            root.clear();
+          }
+          for (const p of paragraphs) {
+            root.append(p);
+          }
+          const trailing = $createParagraphNode();
+          root.append(trailing);
+          trailing.selectEnd();
+        });
+        editor.focus();
+      },
       insertWorkspaceReference: (reference: WorkspaceReference) => {
         editor.update(() => {
           const refNode = $createWorkspaceReferenceNode(reference);
@@ -559,6 +586,7 @@ export const ComposerEditor = forwardRef<
       insertMentionTrigger: () =>
         innerHandleRef.current?.insertMentionTrigger(),
       insertSlashTrigger: () => innerHandleRef.current?.insertSlashTrigger(),
+      insertText: (text) => innerHandleRef.current?.insertText(text),
       insertWorkspaceReference: (ref) =>
         innerHandleRef.current?.insertWorkspaceReference(ref),
       applyReferenceValidations: (validations) =>

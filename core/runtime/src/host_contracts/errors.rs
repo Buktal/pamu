@@ -143,7 +143,7 @@ define_command_failure_codes!(
     CheckpointRestoreFailed => "checkpoint_restore_failed",
     TerminalNotFound => "terminal_not_found",
     TerminalNotRunning => "terminal_not_running",
-    TerminalWorkspaceLimitReached => "terminal_workspace_limit_reached",
+    TerminalExecutionRootLimitReached => "terminal_execution_root_limit_reached",
     TerminalGlobalLimitReached => "terminal_global_limit_reached",
     TerminalWriteTooLarge => "terminal_write_too_large",
     TerminalInvalidSize => "terminal_invalid_size",

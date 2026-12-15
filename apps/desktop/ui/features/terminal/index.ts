@@ -17,18 +17,24 @@ export {
   formatShellDisplayName,
   getActiveTerminalCountForRoot,
   getExecutionRootTerminalState,
+  getVisibleTerminalPanes,
   MAX_TERMINAL_DRAWER_SIZE,
   MIN_TERMINAL_DRAWER_SIZE,
+  reconcileSplitLayout,
   type TerminalExecutionRootRef,
   type TerminalInlineNotice,
+  type TerminalSplitLayout,
+  type TerminalSplitOrientation,
   type TerminalStoreState,
   type TerminalStoreTransport,
   useTerminalStore,
 } from "./terminalStore";
 export {
   observeTerminalTheme,
+  readTerminalSearchDecorations,
   readTerminalTheme,
   readTerminalTypography,
+  TERMINAL_SEARCH_DECORATION_TOKENS,
   TERMINAL_THEME_TOKEN_MAP,
 } from "./terminalTheme";
 export {

@@ -1,5 +1,5 @@
 //! Host-decoupled `TerminalManager` owning interactive PTY session lifecycles, concurrency upper
-//! bounds (4 tabs per workspace, 8 active PTYs globally), unified workspace path boundary `cwd`
+//! bounds (4 active PTYs per execution root, 8 active PTYs globally), unified workspace path boundary `cwd`
 //! validation, 64 KiB write validation, and parallel shutdown reclamation.
 
 use std::{
@@ -580,9 +580,9 @@ impl TerminalManager {
                     && session.is_active_pty()
             })
             .count();
-        if count >= self.inner.policy.max_per_workspace {
+        if count >= self.inner.policy.max_per_execution_root {
             return Err(RuntimeError::Terminal(
-                crate::error::TerminalError::WorkspaceLimitReached,
+                crate::error::TerminalError::ExecutionRootLimitReached,
             ));
         }
         Ok(())

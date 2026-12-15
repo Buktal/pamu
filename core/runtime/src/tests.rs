@@ -106,8 +106,8 @@ fn terminal_errors_map_to_stable_codes_and_sanitized_summaries() {
             CommandFailureCode::TerminalNotRunning,
         ),
         (
-            TerminalError::WorkspaceLimitReached.into(),
-            CommandFailureCode::TerminalWorkspaceLimitReached,
+            TerminalError::ExecutionRootLimitReached.into(),
+            CommandFailureCode::TerminalExecutionRootLimitReached,
         ),
         (
             TerminalError::GlobalLimitReached.into(),
