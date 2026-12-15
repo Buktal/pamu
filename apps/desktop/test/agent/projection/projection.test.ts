@@ -17,11 +17,14 @@ import type {
 } from "@pamu/contracts";
 import {
   appendHistoryPage,
+  applyStreamDeltaBatch,
   applyStreamMessage,
   createThreadProjectionStore,
   MAX_CACHED_THREAD_PROJECTIONS,
+  MAX_PENDING_DELTA_BATCH_SIZE,
   prependHistoryPage,
   reconcileIncomingSnapshot,
+  type StreamFrameScheduler,
   type ThreadStreamTransport,
   turnItemDetailKey,
 } from "@/agent/projection";
@@ -1638,5 +1641,897 @@ describe("ThreadProjectionStore recovery and history concurrency guards", () => 
     });
     expect(await firstSlow).toBe(false);
     expect(store.getState().projections.t1?.anchoredTurnId).toBe("u-second");
+  });
+
+  test("jumpToLatestHistory discards stale snapshots when superseded by anchor jump, fast-path anchor jump, or thread switch", async () => {
+    const fetchResolvers: Array<(snap: ThreadSnapshot) => void> = [];
+    let fetchCount = 0;
+
+    const transport: ThreadStreamTransport = {
+      async subscribeThread(threadId, onMessage) {
+        onMessage({
+          type: "snapshot",
+          snapshot:
+            threadId === "t1"
+              ? makeSnapshot(
+                  threadId,
+                  5,
+                  [makeTurn("u-live", "live")],
+                  null,
+                  null,
+                  {
+                    olderCursor: "c0",
+                    hasMoreHistory: true,
+                    totalTurnCount: 10,
+                  },
+                )
+              : makeSnapshot(threadId, 2, [makeTurn("u-t2", "t2")]),
+        });
+        return { subscriptionId: `sub-${threadId}`, async unsubscribe() {} };
+      },
+      async fetchThreadSnapshot() {
+        fetchCount += 1;
+        return new Promise<ThreadSnapshot>((resolve) => {
+          fetchResolvers.push(resolve);
+        });
+      },
+      async getThreadHistoryPage() {
+        throw new Error("unused");
+      },
+      async getThreadHistoryAroundTurn(params) {
+        return {
+          threadId: params.threadId,
+          seq: 5,
+          turns: [
+            makeTurn(params.turnId, "anchored"),
+            makeTurn("u-cached", "cached"),
+          ],
+          olderCursor: null,
+          hasMoreHistory: false,
+          newerCursor: "c-newer",
+          hasNewerHistory: true,
+          totalTurnCount: 10,
+          anchorTurnId: params.turnId,
+        };
+      },
+      async getTurnItemDetail() {
+        throw new Error("unused");
+      },
+    };
+
+    // Case 1: slow jumpToLatestHistory is superseded by async loadHistoryAroundTurn.
+    const store = createThreadProjectionStore(transport);
+    await store.getState().activateThread("t1");
+    await store.getState().loadHistoryAroundTurn("t1", "u-initial");
+
+    const slowLatest1 = store.getState().jumpToLatestHistory("t1");
+    await store.getState().loadHistoryAroundTurn("t1", "u-anchor");
+    const anchorNonceAfterAsync =
+      store.getState().projections.t1?.anchorNonce ?? 0;
+
+    fetchResolvers.shift()?.(
+      makeSnapshot("t1", 9, [makeTurn("u-latest-1", "stale latest")]),
+    );
+    await slowLatest1;
+    const afterRace1 = store.getState().projections.t1;
+    expect(afterRace1?.anchoredTurnId).toBe("u-anchor");
+    expect(afterRace1?.hasNewerHistory).toBe(true);
+    expect(afterRace1?.anchorNonce).toBeGreaterThanOrEqual(1);
+    expect(afterRace1?.anchorNonce).toBe(anchorNonceAfterAsync);
+    expect(afterRace1?.snapshot?.turns.map((t) => t.id)).toEqual([
+      "u-anchor",
+      "u-cached",
+    ]);
+
+    // Case 2: slow jumpToLatestHistory with lagging first fetch is superseded by fast-path anchor hit;
+    // second follow-up fetch must not be triggered.
+    fetchCount = 0;
+    const slowLatest2 = store.getState().jumpToLatestHistory("t1");
+    const fastHit = await store
+      .getState()
+      .loadHistoryAroundTurn("t1", "u-cached");
+    expect(fastHit).toBe(true);
+    fetchResolvers.shift()?.(
+      makeSnapshot("t1", 1, [makeTurn("u-stale-lag", "lagging")]),
+    );
+    await slowLatest2;
+    expect(fetchCount).toBe(1);
+    const afterRace2 = store.getState().projections.t1;
+    expect(afterRace2?.anchoredTurnId).toBe("u-cached");
+    expect(afterRace2?.hasNewerHistory).toBe(true);
+    expect(afterRace2?.snapshot?.turns.map((t) => t.id)).toEqual([
+      "u-anchor",
+      "u-cached",
+    ]);
+
+    // Case 3: slow jumpToLatestHistory superseded by activateThread("t2") must not mutate t1.
+    const slowLatest3 = store.getState().jumpToLatestHistory("t1");
+    await store.getState().activateThread("t2");
+    fetchResolvers.shift()?.(
+      makeSnapshot("t1", 12, [makeTurn("u-latest-3", "after switch")]),
+    );
+    await slowLatest3;
+    expect(store.getState().activeThreadId).toBe("t2");
+    expect(store.getState().projections.t1?.anchoredTurnId).toBe("u-cached");
+    expect(store.getState().projections.t1?.hasNewerHistory).toBe(true);
+    expect(
+      store.getState().projections.t1?.snapshot?.turns.map((t) => t.id),
+    ).toEqual(["u-anchor", "u-cached"]);
+  });
+
+  test("jumpToLatestHistory supersedes earlier jumps, clears loadingOlder on failure, and consumes mid-anchor deltas cleanly", async () => {
+    const manual = createManualFrameScheduler();
+    const fetchResolvers: Array<{
+      resolve: (snap: ThreadSnapshot) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    const anchorResolvers: Array<(page: ThreadHistoryPage) => void> = [];
+    const listeners = new Map<string, (message: StreamMessage) => void>();
+
+    const transport: ThreadStreamTransport = {
+      async subscribeThread(threadId, onMessage) {
+        listeners.set(threadId, onMessage);
+        onMessage({
+          type: "snapshot",
+          snapshot: makeSnapshot(
+            threadId,
+            5,
+            [makeTurn("u-live", "live", "A", "running")],
+            null,
+            null,
+            { olderCursor: "c0", hasMoreHistory: true, totalTurnCount: 10 },
+          ),
+        });
+        return { subscriptionId: "sub-race", async unsubscribe() {} };
+      },
+      async fetchThreadSnapshot() {
+        return new Promise<ThreadSnapshot>((resolve, reject) => {
+          fetchResolvers.push({ resolve, reject });
+        });
+      },
+      async getThreadHistoryPage() {
+        throw new Error("unused");
+      },
+      async getThreadHistoryAroundTurn() {
+        return new Promise<ThreadHistoryPage>((resolve) => {
+          anchorResolvers.push(resolve);
+        });
+      },
+      async getTurnItemDetail() {
+        throw new Error("unused");
+      },
+    };
+
+    const store = createThreadProjectionStore(transport, undefined, undefined, {
+      frameScheduler: manual.scheduler,
+    });
+    await store.getState().activateThread("t1");
+
+    // (a) Superseded jumpToLatestHistory #1 is discarded when #2 commits first.
+    const jump1 = store.getState().jumpToLatestHistory("t1");
+    const jump2 = store.getState().jumpToLatestHistory("t1");
+    fetchResolvers[1]?.resolve(
+      makeSnapshot("t1", 10, [makeTurn("u-second", "newer jump")]),
+    );
+    await jump2;
+    fetchResolvers[0]?.resolve(
+      makeSnapshot("t1", 8, [makeTurn("u-first", "stale jump")]),
+    );
+    await jump1;
+    expect(
+      store.getState().projections.t1?.snapshot?.turns.map((t) => t.id),
+    ).toEqual(["u-second"]);
+
+    // (b) Superseded loadHistoryAroundTurn + failing jumpToLatestHistory resets loadingOlder cleanly.
+    const staleAnchor = store
+      .getState()
+      .loadHistoryAroundTurn("t1", "u-missing-1");
+    expect(store.getState().projections.t1?.loadingOlder).toBe(true);
+    const failedLatest = store.getState().jumpToLatestHistory("t1");
+    fetchResolvers[2]?.reject(new Error("Network lost"));
+    await failedLatest;
+    expect(store.getState().projections.t1?.loadingOlder).toBe(false);
+    expect(store.getState().projections.t1?.historyError).toContain(
+      "Network lost",
+    );
+    anchorResolvers.shift()?.({
+      threadId: "t1",
+      seq: 10,
+      turns: [makeTurn("u-missing-1", "stale")],
+      olderCursor: null,
+      hasMoreHistory: false,
+      newerCursor: null,
+      hasNewerHistory: false,
+      totalTurnCount: 10,
+      anchorTurnId: "u-missing-1",
+    });
+    expect(await staleAnchor).toBe(false);
+
+    // (c) Buffered deltas arriving during getThreadHistoryAroundTurn are flushed before applying the page.
+    // Open frame window with leading delta seq 11, then buffer delta seq 12 while anchor fetch is in flight.
+    listeners.get("t1")?.({
+      type: "event",
+      seq: 11,
+      change: {
+        type: "textDelta",
+        turnId: "u-second",
+        itemId: "t",
+        text: "A",
+      },
+    });
+    const anchorInFlight = store
+      .getState()
+      .loadHistoryAroundTurn("t1", "u-live-mid");
+    listeners.get("t1")?.({
+      type: "event",
+      seq: 12,
+      change: {
+        type: "textDelta",
+        turnId: "u-second",
+        itemId: "t",
+        text: "B",
+      },
+    });
+    anchorResolvers.shift()?.({
+      threadId: "t1",
+      seq: 12,
+      turns: [
+        makeTurn("u-live-mid", "mid", "done", "completed"),
+        makeTurn("u-second", "newer jump", "AB", "running"),
+      ],
+      olderCursor: null,
+      hasMoreHistory: false,
+      newerCursor: null,
+      hasNewerHistory: false,
+      totalTurnCount: 10,
+      anchorTurnId: "u-live-mid",
+    });
+    expect(await anchorInFlight).toBe(true);
+    manual.flushNextFrame();
+    expect(store.getState().projections.t1?.snapshot?.seq).toBe(12);
+    expect(store.getState().projections.t1?.snapshot?.turns[1]?.response).toBe(
+      "AB",
+    );
+  });
+});
+
+// Creates a controllable synchronous frame scheduler to test animation-frame batching windows and cancellations.
+function createManualFrameScheduler(): {
+  scheduler: StreamFrameScheduler;
+  pendingCount: () => number;
+  getCancelCount: () => number;
+  flushNextFrame: () => void;
+} {
+  let nextId = 1;
+  const active = new Map<number, () => void>();
+  let cancelCount = 0;
+
+  return {
+    scheduler: {
+      schedule(callback) {
+        const id = nextId++;
+        active.set(id, callback);
+        return () => {
+          if (active.delete(id)) {
+            cancelCount += 1;
+          }
+        };
+      },
+    },
+    pendingCount: () => active.size,
+    getCancelCount: () => cancelCount,
+    flushNextFrame() {
+      const first = active.entries().next();
+      if (first.done) return;
+      const [id, callback] = first.value;
+      active.delete(id);
+      callback();
+    },
+  };
+}
+
+describe("Streaming delta batching and frame coalescing", () => {
+  test("applyStreamDeltaBatch matches sequential applyStreamMessage bit-for-bit across replace combinations, stale seqs, and mid-batch gaps", () => {
+    const makeSpan = (text: string, fg?: string) => ({
+      text,
+      ...(fg ? { fg } : {}),
+      bold: false,
+      dim: false,
+      italic: false,
+      underline: false,
+      strikethrough: false,
+    });
+    const initial = makeSnapshot("t-batch", 1, [
+      makeTurn("u1", "Build", "", "running", null, [
+        {
+          kind: "reasoning",
+          id: "reason-1",
+          text: "",
+          truncated: false,
+          hasMoreDetail: false,
+          createdAt: 1_005,
+          completedAt: null,
+        },
+        {
+          kind: "tool_call",
+          id: "tool-1",
+          callId: "c1",
+          toolKind: "command",
+          toolName: "Bash",
+          title: "cargo test",
+          status: "running",
+          command: "cargo test",
+          input: null,
+          inputTruncated: false,
+          output: "old-",
+          outputSpans: [makeSpan("old-", "dim")],
+          outputTruncated: false,
+          result: null,
+          resultTruncated: false,
+          exitCode: null,
+          error: null,
+          hasMoreDetail: false,
+          startedAt: 1_010,
+          completedAt: null,
+        },
+      ]),
+    ]);
+
+    const burst: Array<Extract<StreamMessage, { type: "event" }>> = [
+      {
+        type: "event",
+        seq: 1,
+        change: {
+          type: "textDelta",
+          turnId: "u1",
+          itemId: "text-1",
+          text: "stale",
+        },
+      },
+      {
+        type: "event",
+        seq: 2,
+        change: {
+          type: "textDelta",
+          turnId: "u1",
+          itemId: "text-1",
+          text: "Hello ",
+        },
+      },
+      {
+        type: "event",
+        seq: 3,
+        change: {
+          type: "textDelta",
+          turnId: "u1",
+          itemId: "text-1",
+          text: "world",
+        },
+      },
+      {
+        type: "event",
+        seq: 4,
+        change: {
+          type: "turnItemDelta",
+          turnId: "u1",
+          itemId: "reason-1",
+          field: "reasoning_text",
+          text: "step 1; ",
+          replace: false,
+          truncated: false,
+        },
+      },
+      {
+        type: "event",
+        seq: 5,
+        change: {
+          type: "turnItemDelta",
+          turnId: "u1",
+          itemId: "reason-1",
+          field: "reasoning_text",
+          text: "step 2",
+          replace: false,
+          truncated: true,
+        },
+      },
+      {
+        type: "event",
+        seq: 6,
+        change: {
+          type: "turnItemDelta",
+          turnId: "u1",
+          itemId: "tool-1",
+          field: "tool_output",
+          text: "a",
+          spans: [makeSpan("a", "green")],
+          replace: false,
+          truncated: false,
+        },
+      },
+      {
+        type: "event",
+        seq: 7,
+        change: {
+          type: "turnItemDelta",
+          turnId: "u1",
+          itemId: "tool-1",
+          field: "tool_output",
+          text: "b",
+          replace: false,
+          truncated: false,
+        },
+      },
+      {
+        type: "event",
+        seq: 8,
+        change: {
+          type: "turnItemDelta",
+          turnId: "u1",
+          itemId: "tool-1",
+          field: "tool_output",
+          text: "RESET:",
+          spans: [makeSpan("RESET:", "red")],
+          replace: true,
+          truncated: true,
+        },
+      },
+      {
+        type: "event",
+        seq: 9,
+        change: {
+          type: "turnItemDelta",
+          turnId: "u1",
+          itemId: "tool-1",
+          field: "tool_output",
+          text: "tail",
+          spans: [makeSpan("tail", "blue")],
+          replace: false,
+          truncated: false,
+        },
+      },
+    ];
+
+    let sequential = initial;
+    for (const msg of burst) {
+      const res = applyStreamMessage(sequential, msg, 9_999);
+      if (res.kind === "applied" || res.kind === "ignored-stale") {
+        sequential = res.snapshot;
+      }
+    }
+
+    const batched = applyStreamDeltaBatch(initial, burst, 9_999);
+    expect(batched.kind).toBe("applied");
+    if (batched.kind === "applied") {
+      expect(batched.snapshot).toEqual(sequential);
+    }
+
+    // Stale-only batch leaves snapshot untouched.
+    const staleOnly = applyStreamDeltaBatch(
+      sequential,
+      burst.slice(0, 2),
+      9_999,
+    );
+    expect(staleOnly).toEqual({ kind: "ignored-stale", snapshot: sequential });
+
+    // Mid-batch gap preserves contiguous applied prefix cleanly.
+    const gapped = applyStreamDeltaBatch(
+      initial,
+      [
+        ...burst.slice(1, 3),
+        {
+          type: "event",
+          seq: 10,
+          change: {
+            type: "textDelta",
+            turnId: "u1",
+            itemId: "text-1",
+            text: "gap",
+          },
+        },
+      ],
+      9_999,
+    );
+    expect(gapped.kind).toBe("gap-detected");
+    if (gapped.kind === "gap-detected") {
+      expect(gapped.expectedSeq).toBe(4);
+      expect(gapped.receivedSeq).toBe(10);
+      expect(gapped.appliedSnapshot?.seq).toBe(3);
+      expect(gapped.appliedSnapshot?.turns[0]?.response).toBe("Hello world");
+    }
+  });
+
+  test("coalesces high-throughput deltas via leading+trailing animation frame without losing chunks", async () => {
+    const manual = createManualFrameScheduler();
+    const fake = createFakeTransport();
+    fake.snapshots.set(
+      "t-fast",
+      makeSnapshot("t-fast", 1, [
+        makeTurn("u1", "Stream a huge response", "", "running", null, [
+          {
+            kind: "tool_call",
+            id: "tool-1",
+            callId: "c1",
+            toolKind: "command",
+            toolName: "Bash",
+            title: "long log",
+            status: "running",
+            command: "long log",
+            input: null,
+            inputTruncated: false,
+            output: null,
+            outputSpans: [],
+            outputTruncated: false,
+            result: null,
+            resultTruncated: false,
+            exitCode: null,
+            error: null,
+            hasMoreDetail: false,
+            startedAt: 1_000,
+            completedAt: null,
+          },
+        ]),
+      ]),
+    );
+
+    const store = createThreadProjectionStore(
+      fake.transport,
+      undefined,
+      undefined,
+      {
+        frameScheduler: manual.scheduler,
+      },
+    );
+    await store.getState().activateThread("t-fast");
+
+    let notifyCount = 0;
+    const unsub = store.subscribe(() => {
+      notifyCount += 1;
+    });
+
+    // Push 100 deltas synchronously in a tight loop (50 textDelta + 50 tool_output).
+    for (let i = 0; i < 100; i += 1) {
+      const seq = i + 2;
+      fake.push("t-fast", {
+        type: "event",
+        seq,
+        change:
+          i % 2 === 0
+            ? {
+                type: "textDelta",
+                turnId: "u1",
+                itemId: "text-1",
+                text: `t${i}-`,
+              }
+            : {
+                type: "turnItemDelta",
+                turnId: "u1",
+                itemId: "tool-1",
+                field: "tool_output",
+                text: `o${i}\n`,
+                replace: false,
+                truncated: false,
+              },
+      });
+    }
+
+    // Leading-edge paints immediately (1 commit); remaining 99 deltas wait for the scheduled frame.
+    expect(notifyCount).toBe(1);
+    expect(manual.pendingCount()).toBe(1);
+    expect(store.getState().projections["t-fast"]?.snapshot?.seq).toBe(2);
+
+    // Flushing the frame commits all 99 buffered deltas in a single Zustand write and arms cooldown.
+    manual.flushNextFrame();
+    expect(notifyCount).toBe(2);
+    expect(manual.pendingCount()).toBe(1);
+    const snapAfterBurst1 = store.getState().projections["t-fast"]?.snapshot;
+    expect(snapAfterBurst1?.seq).toBe(101);
+    const expectedText1 = Array.from({ length: 100 }, (_, i) =>
+      i % 2 === 0 ? `t${i}-` : "",
+    ).join("");
+    const expectedOut1 = Array.from({ length: 100 }, (_, i) =>
+      i % 2 === 1 ? `o${i}\n` : "",
+    ).join("");
+    expect(snapAfterBurst1?.turns[0]?.response).toBe(expectedText1);
+    const tool1After = snapAfterBurst1?.turns[0]?.items[0];
+    expect(tool1After?.kind).toBe("tool_call");
+    if (tool1After?.kind === "tool_call") {
+      expect(tool1After.output).toBe(expectedOut1);
+    }
+
+    // Subsequent burst during cooldown stays coalesced until the cooldown frame fires.
+    for (let i = 100; i < 120; i += 1) {
+      fake.push("t-fast", {
+        type: "event",
+        seq: i + 2,
+        change: {
+          type: "textDelta",
+          turnId: "u1",
+          itemId: "text-1",
+          text: `t${i}-`,
+        },
+      });
+    }
+    expect(notifyCount).toBe(2);
+    manual.flushNextFrame();
+    expect(notifyCount).toBe(3);
+    expect(store.getState().projections["t-fast"]?.snapshot?.seq).toBe(121);
+
+    // Quiet trailing frame closes the window completely with zero extra store commits.
+    manual.flushNextFrame();
+    expect(notifyCount).toBe(3);
+    expect(manual.pendingCount()).toBe(0);
+    unsub();
+  });
+
+  test("flushes buffered deltas synchronously before interactionOpened and terminal turnState and cancels open frames", async () => {
+    const manual = createManualFrameScheduler();
+    const fake = createFakeTransport();
+    fake.snapshots.set(
+      "t-flush",
+      makeSnapshot("t-flush", 1, [makeTurn("u1", "Run tool", "", "running")]),
+    );
+
+    const store = createThreadProjectionStore(
+      fake.transport,
+      undefined,
+      undefined,
+      {
+        frameScheduler: manual.scheduler,
+      },
+    );
+    await store.getState().activateThread("t-flush");
+
+    let notifyCount = 0;
+    let metadataEvents = 0;
+    store.subscribe(() => {
+      notifyCount += 1;
+    });
+    store.getState().subscribeMetadataChanges(() => {
+      metadataEvents += 1;
+    });
+
+    // Leading delta + 20 buffered deltas inside open frame window.
+    for (let i = 0; i < 21; i += 1) {
+      fake.push("t-flush", {
+        type: "event",
+        seq: i + 2,
+        change: {
+          type: "textDelta",
+          turnId: "u1",
+          itemId: "text-1",
+          text: `p${i}|`,
+        },
+      });
+    }
+    expect(notifyCount).toBe(1);
+    expect(manual.pendingCount()).toBe(1);
+
+    // Interaction prompt must flush all 20 buffered deltas atomically right now.
+    fake.push("t-flush", {
+      type: "event",
+      seq: 23,
+      change: {
+        type: "interactionOpened",
+        request: {
+          id: "req-1",
+          turnId: "u1",
+          kind: "approval",
+          title: "Allow write?",
+          detail: "{}",
+          options: [{ id: "allow", label: "Allow", description: null }],
+        },
+      },
+    });
+    expect(notifyCount).toBe(2);
+    expect(store.getState().projections["t-flush"]?.snapshot?.seq).toBe(23);
+    expect(
+      store
+        .getState()
+        .projections["t-flush"]?.snapshot?.requests.map((r) => r.id),
+    ).toEqual(["req-1"]);
+    expect(
+      store.getState().projections["t-flush"]?.snapshot?.turns[0]?.response,
+    ).toBe(Array.from({ length: 21 }, (_, i) => `p${i}|`).join(""));
+
+    // Buffer 10 more deltas during open cooldown frame, then finish turn synchronously.
+    for (let i = 21; i < 31; i += 1) {
+      fake.push("t-flush", {
+        type: "event",
+        seq: i + 3,
+        change: {
+          type: "textDelta",
+          turnId: "u1",
+          itemId: "text-1",
+          text: `p${i}|`,
+        },
+      });
+    }
+    expect(notifyCount).toBe(2);
+    const cancelsBeforeTerminal = manual.getCancelCount();
+    fake.push("t-flush", {
+      type: "event",
+      seq: 34,
+      change: {
+        type: "turnState",
+        turnId: "u1",
+        status: "completed",
+        queue: null,
+        error: null,
+        failure: null,
+        completedAt: 5_000,
+      },
+    });
+    expect(notifyCount).toBe(3);
+    expect(metadataEvents).toBe(1);
+    expect(manual.getCancelCount()).toBeGreaterThan(cancelsBeforeTerminal);
+    expect(manual.pendingCount()).toBe(0);
+    const finalSnap = store.getState().projections["t-flush"]?.snapshot;
+    expect(finalSnap?.seq).toBe(34);
+    expect(finalSnap?.turns[0]?.status).toBe("completed");
+    expect(finalSnap?.turns[0]?.response).toBe(
+      Array.from({ length: 31 }, (_, i) => `p${i}|`).join(""),
+    );
+  });
+
+  test("cancels pending buffered frames cleanly on snapshot replacement, thread switch, and eviction", async () => {
+    const manual = createManualFrameScheduler();
+    const fake = createFakeTransport();
+    fake.snapshots.set(
+      "t-1",
+      makeSnapshot("t-1", 1, [makeTurn("u1", "hi", "", "running")]),
+    );
+    fake.snapshots.set(
+      "t-2",
+      makeSnapshot("t-2", 1, [makeTurn("u2", "other", "done", "completed")]),
+    );
+
+    const store = createThreadProjectionStore(
+      fake.transport,
+      undefined,
+      undefined,
+      {
+        frameScheduler: manual.scheduler,
+      },
+    );
+    await store.getState().activateThread("t-1");
+
+    fake.push("t-1", {
+      type: "event",
+      seq: 2,
+      change: { type: "textDelta", turnId: "u1", itemId: "t", text: "first-" },
+    });
+    fake.push("t-1", {
+      type: "event",
+      seq: 3,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "t",
+        text: "buffered-stale",
+      },
+    });
+    expect(manual.pendingCount()).toBe(1);
+
+    // Incoming snapshot clears pending buffered deltas and cancels frame.
+    const cancelsBeforeSnap = manual.getCancelCount();
+    fake.push("t-1", {
+      type: "snapshot",
+      snapshot: makeSnapshot("t-1", 10, [
+        makeTurn("u1", "hi", "authoritative", "completed"),
+      ]),
+    });
+    expect(manual.getCancelCount()).toBeGreaterThan(cancelsBeforeSnap);
+    expect(manual.pendingCount()).toBe(0);
+    expect(
+      store.getState().projections["t-1"]?.snapshot?.turns[0]?.response,
+    ).toBe("authoritative");
+
+    // Switching threads cancels pending buffered deltas for previous thread.
+    fake.push("t-1", {
+      type: "event",
+      seq: 11,
+      change: { type: "textDelta", turnId: "u1", itemId: "t", text: "lead-" },
+    });
+    fake.push("t-1", {
+      type: "event",
+      seq: 12,
+      change: { type: "textDelta", turnId: "u1", itemId: "t", text: "drop-me" },
+    });
+    expect(manual.pendingCount()).toBe(1);
+    const cancelsBeforeSwitch = manual.getCancelCount();
+    await store.getState().activateThread("t-2");
+    expect(manual.getCancelCount()).toBeGreaterThan(cancelsBeforeSwitch);
+    expect(manual.pendingCount()).toBe(0);
+    expect(
+      store.getState().projections["t-1"]?.snapshot?.turns[0]?.response,
+    ).toBe("authoritativelead-");
+
+    // Evicting active thread cancels pending buffered deltas for t-2 as well.
+    fake.push("t-2", {
+      type: "event",
+      seq: 2,
+      change: { type: "textDelta", turnId: "u2", itemId: "t2", text: "lead2-" },
+    });
+    fake.push("t-2", {
+      type: "event",
+      seq: 3,
+      change: { type: "textDelta", turnId: "u2", itemId: "t2", text: "drop2" },
+    });
+    expect(manual.pendingCount()).toBe(1);
+    const cancelsBeforeEvict = manual.getCancelCount();
+    await store.getState().evictThread("t-2");
+    expect(manual.getCancelCount()).toBeGreaterThan(cancelsBeforeEvict);
+    expect(manual.pendingCount()).toBe(0);
+    expect(store.getState().projections["t-2"]).toBeUndefined();
+  });
+
+  test("enforces MAX_PENDING_DELTA_BATCH_SIZE upper bound by flushing overflow synchronously", async () => {
+    const manual = createManualFrameScheduler();
+    const fake = createFakeTransport();
+    fake.snapshots.set(
+      "t-cap",
+      makeSnapshot("t-cap", 1, [makeTurn("u1", "Stream flood", "", "running")]),
+    );
+
+    const store = createThreadProjectionStore(
+      fake.transport,
+      undefined,
+      undefined,
+      { frameScheduler: manual.scheduler },
+    );
+    await store.getState().activateThread("t-cap");
+
+    let notifyCount = 0;
+    store.subscribe(() => {
+      notifyCount += 1;
+    });
+
+    // Leading delta commits immediately (seq 2).
+    fake.push("t-cap", {
+      type: "event",
+      seq: 2,
+      change: { type: "textDelta", turnId: "u1", itemId: "t", text: "0|" },
+    });
+    expect(notifyCount).toBe(1);
+
+    // At-limit: MAX_PENDING_DELTA_BATCH_SIZE - 1 buffered deltas remain queued inside the frame window.
+    for (let i = 1; i < MAX_PENDING_DELTA_BATCH_SIZE; i += 1) {
+      fake.push("t-cap", {
+        type: "event",
+        seq: i + 2,
+        change: { type: "textDelta", turnId: "u1", itemId: "t", text: `${i}|` },
+      });
+    }
+    expect(notifyCount).toBe(1);
+    expect(store.getState().projections["t-cap"]?.snapshot?.seq).toBe(2);
+
+    // Over-limit: reaching MAX_PENDING_DELTA_BATCH_SIZE flushes synchronously without dropping chunks.
+    fake.push("t-cap", {
+      type: "event",
+      seq: MAX_PENDING_DELTA_BATCH_SIZE + 2,
+      change: {
+        type: "textDelta",
+        turnId: "u1",
+        itemId: "t",
+        text: `${MAX_PENDING_DELTA_BATCH_SIZE}|`,
+      },
+    });
+    expect(notifyCount).toBe(2);
+    expect(store.getState().projections["t-cap"]?.snapshot?.seq).toBe(
+      MAX_PENDING_DELTA_BATCH_SIZE + 2,
+    );
+    expect(
+      store.getState().projections["t-cap"]?.snapshot?.turns[0]?.response,
+    ).toBe(
+      Array.from(
+        { length: MAX_PENDING_DELTA_BATCH_SIZE + 1 },
+        (_, idx) => `${idx}|`,
+      ).join(""),
+    );
+
+    // Trailing frame closes cleanly when no extra deltas arrived.
+    manual.flushNextFrame();
+    expect(notifyCount).toBe(2);
+    expect(manual.pendingCount()).toBe(0);
   });
 });

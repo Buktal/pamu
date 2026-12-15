@@ -342,7 +342,7 @@ export function applyStreamMessage(
     };
   }
 
-  const next = applyThreadChange(
+  const next = applyThreadChangeAtSeq(
     current,
     message.seq,
     message.change,
@@ -659,7 +659,7 @@ function applyTurnScopedChange(
 }
 
 // Applies one contiguous ThreadChange onto an existing snapshot, returning null if a target turn or item is missing.
-function applyThreadChange(
+export function applyThreadChangeAtSeq(
   current: ThreadSnapshot,
   nextSeq: number,
   change: ThreadChange,

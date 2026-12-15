@@ -1,7 +1,7 @@
 /**
  * Public interface for the Thread projection module.
  * Exposes pure projection reducers, bounded LRU store, and React selectors while hiding
- * internal history-paging action wiring (`historyActions.ts`).
+ * internal history-paging and frame-batching implementation details (`historyActions.ts`, `streamBatcher.ts`).
  */
 export {
   type ApplyStreamOptions,
@@ -30,6 +30,7 @@ export {
 } from "./reducer";
 export {
   type ActivateThreadOptions,
+  type CreateThreadProjectionStoreOptions,
   createThreadProjectionStore,
   type ThreadProjectionStoreState,
   type ThreadStreamTransport,
@@ -37,3 +38,9 @@ export {
   useThreadProjection,
   useTurnItemDetail,
 } from "./store";
+export {
+  type ApplyStreamBatchResult,
+  applyStreamDeltaBatch,
+  MAX_PENDING_DELTA_BATCH_SIZE,
+  type StreamFrameScheduler,
+} from "./streamBatcher";

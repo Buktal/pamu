@@ -30,6 +30,7 @@ import {
 import {
   applyStreamMessage,
   changeAffectsThreadMetadata,
+  isTurnStatusTerminal,
   MAX_CACHED_ITEM_DETAILS_PER_THREAD,
   MAX_CACHED_THREAD_PROJECTIONS,
   reconcileIncomingSnapshot,
@@ -37,6 +38,14 @@ import {
   type TurnItemDetailEntry,
   turnItemDetailKey,
 } from "./reducer";
+import {
+  applyStreamDeltaBatch,
+  createStreamDeltaBatcher,
+  defaultStreamFrameScheduler,
+  isBatchableDeltaMessage,
+  type StreamEventMessage,
+  type StreamFrameScheduler,
+} from "./streamBatcher";
 
 export interface ThreadStreamTransport extends ProjectionHistoryTransport {
   subscribeThread: (
@@ -52,6 +61,10 @@ export interface ThreadStreamTransport extends ProjectionHistoryTransport {
 
 export interface ActivateThreadOptions {
   anchorTurnId?: string | null;
+}
+
+export interface CreateThreadProjectionStoreOptions {
+  frameScheduler?: StreamFrameScheduler;
 }
 
 export interface ThreadProjectionStoreState extends ProjectionHistoryActions {
@@ -80,6 +93,7 @@ export function createThreadProjectionStore(
   transport: ThreadStreamTransport,
   maxCachedThreads: number = MAX_CACHED_THREAD_PROJECTIONS,
   maxCachedItemDetailsPerThread: number = MAX_CACHED_ITEM_DETAILS_PER_THREAD,
+  options?: CreateThreadProjectionStoreOptions,
 ) {
   // Generation counter discards stale async completions when threads switch rapidly.
   let generation = 0;
@@ -171,11 +185,15 @@ export function createThreadProjectionStore(
       nextStatus: (
         prev: ThreadProjection | undefined,
       ) => ThreadProjection["status"],
-      options?: { resetToLatest?: boolean },
+      options?: { resetToLatest?: boolean; shouldCommit?: () => boolean },
     ): Promise<ThreadSnapshot | null> {
-      let fetched = await transport.fetchThreadSnapshot(threadId);
-      if (generation !== expectedGen) return null;
+      const canCommit = (): boolean =>
+        generation === expectedGen && (options?.shouldCommit?.() ?? true);
 
+      let fetched = await transport.fetchThreadSnapshot(threadId);
+      if (!canCommit()) return null;
+
+      flushPendingDeltas(threadId);
       let prevProjection = get().projections[threadId];
       let current = prevProjection?.snapshot ?? null;
       if (
@@ -184,7 +202,8 @@ export function createThreadProjectionStore(
         current.seq > fetched.seq
       ) {
         fetched = await transport.fetchThreadSnapshot(threadId);
-        if (generation !== expectedGen) return null;
+        if (!canCommit()) return null;
+        flushPendingDeltas(threadId);
         prevProjection = get().projections[threadId];
         current = prevProjection?.snapshot ?? null;
       }
@@ -208,6 +227,11 @@ export function createThreadProjectionStore(
         (options?.resetToLatest && authoritative === fetched) ||
         replacedDetachedWindow;
 
+      if (!canCommit()) return null;
+      if (authoritative !== current || shouldResetTail) {
+        deltaBatcher.clear();
+      }
+
       writeProjection(threadId, (prev) =>
         buildProjectionEntry(threadId, prev, {
           snapshot: authoritative,
@@ -223,7 +247,13 @@ export function createThreadProjectionStore(
                 historyError: null,
                 anchoredTurnId: null,
               }
-            : {}),
+            : options?.resetToLatest
+              ? {
+                  loadingOlder: false,
+                  loadingNewer: false,
+                  historyError: null,
+                }
+              : {}),
         }),
       );
       notifyMetadataChanged(threadId);
@@ -301,6 +331,143 @@ export function createThreadProjectionStore(
       }
     }
 
+    // Writes an authoritative live snapshot update for `threadId`.
+    function writeLiveSnapshot(
+      threadId: string,
+      snapshot: ThreadSnapshot,
+    ): void {
+      writeProjection(threadId, (prev) =>
+        buildProjectionEntry(threadId, prev, {
+          snapshot,
+          status: "live",
+          error: null,
+        }),
+      );
+    }
+
+    // Commits any partial contiguous prefix, clears open delta batch frames, and initiates gap recovery.
+    function handleStreamGap(
+      threadId: string,
+      expectedGen: number,
+      receivedSeq: number,
+      partialSnapshot?: ThreadSnapshot | null,
+    ): void {
+      if (partialSnapshot) {
+        writeLiveSnapshot(threadId, partialSnapshot);
+      }
+      deltaBatcher.clear();
+      void recoverGap(threadId, expectedGen, receivedSeq);
+    }
+
+    // Commits a coalesced batch of contiguous streaming deltas onto `threadId` in one Zustand store write.
+    function commitDeltaBatch(
+      threadId: string,
+      expectedGen: number,
+      messages: StreamEventMessage[],
+    ): void {
+      if (generation !== expectedGen || messages.length === 0) return;
+      const existing = get().projections[threadId];
+      const current = existing?.snapshot ?? null;
+      const detachedTail = existing?.hasNewerHistory ?? false;
+      const result = applyStreamDeltaBatch(current, messages, Date.now(), {
+        detachedTail,
+      });
+
+      if (result.kind === "applied") {
+        writeLiveSnapshot(threadId, result.snapshot);
+        return;
+      }
+
+      if (result.kind === "gap-detected") {
+        handleStreamGap(
+          threadId,
+          expectedGen,
+          result.receivedSeq,
+          result.appliedSnapshot,
+        );
+      }
+    }
+
+    const deltaBatcher = createStreamDeltaBatcher({
+      frameScheduler: options?.frameScheduler ?? defaultStreamFrameScheduler,
+      getGeneration: () => generation,
+      onCommitBatch: commitDeltaBatch,
+    });
+
+    // Synchronously commits any frame-buffered deltas for `threadId` before snapshot/history operations read state.
+    function flushPendingDeltas(threadId: string): void {
+      const buffered = deltaBatcher.drainFor(generation, threadId);
+      if (buffered.length > 0) {
+        commitDeltaBatch(threadId, generation, buffered);
+      }
+    }
+
+    // Folds any buffered deltas ahead of an immediate non-delta event and applies it atomically.
+    function applyImmediateEvent(
+      threadId: string,
+      expectedGen: number,
+      message: StreamEventMessage,
+    ): void {
+      const nowMs = Date.now();
+      const buffered = deltaBatcher.drainFor(expectedGen, threadId);
+      const existing = get().projections[threadId];
+      let current = existing?.snapshot ?? null;
+      const detachedTail = existing?.hasNewerHistory ?? false;
+      let flushedPrefix = false;
+
+      if (buffered.length > 0) {
+        const batchResult = applyStreamDeltaBatch(current, buffered, nowMs, {
+          detachedTail,
+        });
+        if (batchResult.kind === "applied") {
+          current = batchResult.snapshot;
+          flushedPrefix = true;
+        } else if (batchResult.kind === "gap-detected") {
+          handleStreamGap(
+            threadId,
+            expectedGen,
+            Math.max(batchResult.receivedSeq, message.seq),
+            batchResult.appliedSnapshot,
+          );
+          return;
+        }
+      }
+
+      const result = applyStreamMessage(current, message, nowMs, {
+        detachedTail,
+      });
+
+      if (result.kind === "applied") {
+        writeLiveSnapshot(threadId, result.snapshot);
+        if (changeAffectsThreadMetadata(result.change)) {
+          notifyMetadataChanged(threadId);
+        }
+        if (
+          message.change.type === "turnState" &&
+          isTurnStatusTerminal(message.change.status)
+        ) {
+          deltaBatcher.clear();
+        }
+        return;
+      }
+
+      if (result.kind === "ignored-stale") {
+        if (flushedPrefix && current) {
+          writeLiveSnapshot(threadId, current);
+        }
+        return;
+      }
+
+      if (result.kind === "gap-detected") {
+        handleStreamGap(
+          threadId,
+          expectedGen,
+          result.receivedSeq,
+          flushedPrefix ? current : null,
+        );
+      }
+    }
+
     // Handles each incoming stream frame strictly for the current subscription generation.
     function handleStreamMessage(
       threadId: string,
@@ -308,14 +475,17 @@ export function createThreadProjectionStore(
       message: StreamMessage,
     ): void {
       if (generation !== expectedGen) return;
-      const existing = get().projections[threadId];
-      const current = existing?.snapshot ?? null;
-      const detachedTail = existing?.hasNewerHistory ?? false;
-      const result = applyStreamMessage(current, message, Date.now(), {
-        detachedTail,
-      });
 
-      if (result.kind === "replaced") {
+      if (message.type === "snapshot") {
+        deltaBatcher.clear();
+        const existing = get().projections[threadId];
+        const result = applyStreamMessage(
+          existing?.snapshot ?? null,
+          message,
+          Date.now(),
+          { detachedTail: existing?.hasNewerHistory ?? false },
+        );
+        if (result.kind !== "replaced") return;
         highestGapSeq = Math.max(highestGapSeq, result.snapshot.seq);
         writeProjection(threadId, (prev) =>
           buildProjectionEntry(threadId, prev, {
@@ -340,23 +510,26 @@ export function createThreadProjectionStore(
         return;
       }
 
-      if (result.kind === "applied") {
-        writeProjection(threadId, (prev) =>
-          buildProjectionEntry(threadId, prev, {
-            snapshot: result.snapshot,
-            status: "live",
-            error: null,
-          }),
+      if (isBatchableDeltaMessage(message)) {
+        const effectiveSeq = deltaBatcher.getEffectiveSeq(
+          expectedGen,
+          threadId,
+          get().projections[threadId]?.snapshot?.seq ?? null,
         );
-        if (changeAffectsThreadMetadata(result.change)) {
-          notifyMetadataChanged(threadId);
+        if (effectiveSeq !== null && message.seq <= effectiveSeq) {
+          return;
         }
+        if (effectiveSeq === null || message.seq !== effectiveSeq + 1) {
+          flushPendingDeltas(threadId);
+          deltaBatcher.clear();
+          void recoverGap(threadId, expectedGen, message.seq);
+          return;
+        }
+        deltaBatcher.enqueue(expectedGen, threadId, message);
         return;
       }
 
-      if (result.kind === "gap-detected") {
-        void recoverGap(threadId, expectedGen, result.receivedSeq);
-      }
+      applyImmediateEvent(threadId, expectedGen, message);
     }
 
     // Opens a subscription for one thread under the current generation token.
@@ -398,6 +571,7 @@ export function createThreadProjectionStore(
     ): Promise<void> {
       generation += 1;
       const currentGen = generation;
+      deltaBatcher.clear();
       recoveringGeneration = null;
       highestGapSeq = 0;
       pendingAnchor =
@@ -429,6 +603,7 @@ export function createThreadProjectionStore(
       getActiveThreadId: () => get().activeThreadId,
       getProjection: (threadId) => get().projections[threadId],
       hasProjection: (threadId) => threadId in get().projections,
+      flushPendingDeltas,
       writeProjection,
       syncActiveThreadSnapshot,
       fetchAndCommitMonotonicSnapshot,
@@ -460,6 +635,7 @@ export function createThreadProjectionStore(
       evictThread: async (threadId) => {
         if (get().activeThreadId === threadId) {
           generation += 1;
+          deltaBatcher.clear();
           recoveringGeneration = null;
           highestGapSeq = 0;
           pendingAnchor = null;

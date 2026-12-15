@@ -107,6 +107,7 @@ export function createProjectionHistoryActions(deps: {
   getActiveThreadId: () => string | null;
   getProjection: (threadId: string) => ThreadProjection | undefined;
   hasProjection: (threadId: string) => boolean;
+  flushPendingDeltas: (threadId: string) => void;
   writeProjection: (
     threadId: string,
     updater: (previous: ThreadProjection | undefined) => ThreadProjection,
@@ -118,7 +119,7 @@ export function createProjectionHistoryActions(deps: {
     nextStatus: (
       prev: ThreadProjection | undefined,
     ) => ThreadProjection["status"],
-    options?: { resetToLatest?: boolean },
+    options?: { resetToLatest?: boolean; shouldCommit?: () => boolean },
   ) => Promise<ThreadSnapshot | null>;
 }): ProjectionHistoryActions {
   const {
@@ -127,6 +128,7 @@ export function createProjectionHistoryActions(deps: {
     getActiveThreadId,
     getProjection,
     hasProjection,
+    flushPendingDeltas,
     writeProjection,
     syncActiveThreadSnapshot,
     fetchAndCommitMonotonicSnapshot,
@@ -136,6 +138,7 @@ export function createProjectionHistoryActions(deps: {
   return {
     // Loads the next older history page via cursor and prepends it ahead of currently loaded turns.
     loadOlderHistory: async (threadId) => {
+      flushPendingDeltas(threadId);
       const currentProj = getProjection(threadId);
       const snapshot = currentProj?.snapshot;
       if (
@@ -161,6 +164,7 @@ export function createProjectionHistoryActions(deps: {
           cursor: requestCursor,
           direction: "older",
         });
+        flushPendingDeltas(threadId);
         const latestProj = getProjection(threadId);
         if (!latestProj?.snapshot) return false;
         // Discard stale page completion if the thread was replaced with a different anchor window mid-flight.
@@ -201,6 +205,7 @@ export function createProjectionHistoryActions(deps: {
 
     // Loads the next newer history page from an anchored window and re-syncs live tail once reached.
     loadNewerHistory: async (threadId) => {
+      flushPendingDeltas(threadId);
       const currentProj = getProjection(threadId);
       const snapshot = currentProj?.snapshot;
       if (
@@ -227,6 +232,7 @@ export function createProjectionHistoryActions(deps: {
           cursor: requestCursor,
           direction: "newer",
         });
+        flushPendingDeltas(threadId);
         const latestProj = getProjection(threadId);
         if (!latestProj?.snapshot) return false;
         if (latestProj.newerCursor !== requestCursor) {
@@ -271,6 +277,7 @@ export function createProjectionHistoryActions(deps: {
 
     // Loads a contiguous history window centered on turnId (or bumps anchorNonce if already loaded for repeat jumps).
     loadHistoryAroundTurn: async (threadId, turnId) => {
+      flushPendingDeltas(threadId);
       const expectedGen = getGeneration();
       const requestSeq = ++anchorRequestSeq;
       const existing = getProjection(threadId);
@@ -315,6 +322,7 @@ export function createProjectionHistoryActions(deps: {
         ) {
           return false;
         }
+        flushPendingDeltas(threadId);
         const latestSnapshot =
           getProjection(threadId)?.snapshot ?? baseSnapshot;
         const anchored = applyAnchoredHistoryPage(latestSnapshot, page);
@@ -357,6 +365,7 @@ export function createProjectionHistoryActions(deps: {
 
     // Resets an anchored historical window back to the authoritative latest live snapshot.
     jumpToLatestHistory: async (threadId) => {
+      flushPendingDeltas(threadId);
       const expectedGen = getGeneration();
       const requestSeq = ++anchorRequestSeq;
       try {
@@ -365,7 +374,12 @@ export function createProjectionHistoryActions(deps: {
           expectedGen,
           (prev) =>
             prev?.status === "error" ? "live" : (prev?.status ?? "live"),
-          { resetToLatest: true },
+          {
+            resetToLatest: true,
+            shouldCommit: () =>
+              getGeneration() === expectedGen &&
+              requestSeq === anchorRequestSeq,
+          },
         );
       } catch (error) {
         if (
@@ -379,6 +393,8 @@ export function createProjectionHistoryActions(deps: {
           buildProjectionEntry(threadId, prev, {
             status: prev?.status ?? "live",
             error: prev?.error ?? null,
+            loadingOlder: false,
+            loadingNewer: false,
             historyError: extractErrorMessage(error),
           }),
         );
