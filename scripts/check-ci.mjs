@@ -1,24 +1,61 @@
 /**
  * Mirrors `.github/workflows/ci.yml` locally with dependency-safe parallel DAG stages:
- * Stage 1 (parallel): Biome lint, design tokens, structure rules, and rustfmt.
+ * Stage 1 (parallel): Biome lint, design tokens, structure rules, bidirectional contract/IPC
+ * symmetry, and rustfmt.
  * Stage 2 (sequential): TypeScript contract generation and clean-diff verification.
  * Stage 3 (parallel DAG): Claude bridge -> license check & TypeScript tests, 3-way TypeScript
  * type-checks, and Rust Clippy -> workspace tests (`cargo nextest` once Clippy and Claude bridge succeed).
  */
 import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const IS_WINDOWS = process.platform === "win32";
 
-// Resolves platform-safe executable and arguments for Bun shims on Windows without `shell: true`.
-export function resolveCommand(command, args) {
-  const isBunShim = IS_WINDOWS && (command === "bun" || command === "bunx");
-  const executable = isBunShim ? (process.env.ComSpec ?? "cmd.exe") : command;
-  const spawnArgs = isBunShim
-    ? ["/d", "/s", "/c", `${command}.cmd`, ...args]
-    : args;
+// Locates a candidate executable filename inside `env.PATH` (or `env.Path` on Windows).
+function findExecutableOnPath(
+  fileName,
+  env = process.env,
+  exists = fs.existsSync,
+) {
+  const pathValue = env.PATH ?? env.Path ?? "";
+  for (const dir of pathValue.split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, fileName);
+    if (exists(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+// Resolves platform-safe executable and arguments for Bun binaries/shims on Windows without `shell: true`.
+export function resolveCommand(
+  command,
+  args,
+  { isWindows = IS_WINDOWS, env = process.env, exists = fs.existsSync } = {},
+) {
+  const isBunCommand = isWindows && (command === "bun" || command === "bunx");
+  if (!isBunCommand) {
+    return { executable: command, spawnArgs: args };
+  }
+
+  // Prefer native `bun.exe`/`bunx.exe` directly when installed, falling back to `bun.exe x` for `bunx`.
+  const directExe = findExecutableOnPath(`${command}.exe`, env, exists);
+  if (directExe) {
+    return { executable: directExe, spawnArgs: args };
+  }
+  if (command === "bunx") {
+    const bunExe = findExecutableOnPath("bun.exe", env, exists);
+    if (bunExe) {
+      return { executable: bunExe, spawnArgs: ["x", ...args] };
+    }
+  }
+
+  const executable = env.ComSpec ?? "cmd.exe";
+  const spawnArgs = ["/d", "/s", "/c", `${command}.cmd`, ...args];
   return { executable, spawnArgs };
 }
 
@@ -36,13 +73,13 @@ export function buildRustTestSteps(useNextest) {
   if (useNextest) {
     return [
       {
-        index: 15,
+        index: 16,
         name: "Run Rust workspace tests (cargo-nextest)",
         command: "cargo",
         args: ["nextest", "run", "--locked", "--workspace", "--no-fail-fast"],
       },
       {
-        index: 15,
+        index: 16,
         name: "Run Rust doc tests",
         command: "cargo",
         args: ["test", "--locked", "--workspace", "--exclude", "pamu", "--doc"],
@@ -51,7 +88,7 @@ export function buildRustTestSteps(useNextest) {
   }
   return [
     {
-      index: 15,
+      index: 16,
       name: "Run Rust workspace tests",
       command: "cargo",
       args: ["test", "--locked", "--workspace", "--no-fail-fast"],
@@ -80,6 +117,12 @@ export const STAGE1_STATIC_STEPS = [
   },
   {
     index: 4,
+    name: "Check bidirectional IPC and contract symmetry",
+    command: "bun",
+    args: ["run", "check:contracts"],
+  },
+  {
+    index: 5,
     name: "Check Rust formatting",
     command: "cargo",
     args: ["fmt", "--all", "--check"],
@@ -91,13 +134,13 @@ const CONTRACTS_CLEAN_SCRIPT =
 
 export const STAGE2_CONTRACT_STEPS = [
   {
-    index: 5,
+    index: 6,
     name: "Build generated TypeScript contracts",
     command: "bun",
     args: ["run", "build:contracts"],
   },
   {
-    index: 6,
+    index: 7,
     name: "Verify generated TypeScript contracts are clean",
     command: "bun",
     args: ["-e", CONTRACTS_CLEAN_SCRIPT],
@@ -105,14 +148,14 @@ export const STAGE2_CONTRACT_STEPS = [
 ];
 
 const STAGE3_BRIDGE_STEP = {
-  index: 7,
+  index: 8,
   name: "Build Claude bridge",
   command: "bun",
   args: ["run", "build:claude"],
 };
 
 const STAGE3_LICENSES_STEP = {
-  index: 8,
+  index: 9,
   name: "Check third-party licenses and notices",
   command: "bun",
   args: ["run", "check:licenses"],
@@ -120,19 +163,19 @@ const STAGE3_LICENSES_STEP = {
 
 export const STAGE3_TYPECHECK_STEPS = [
   {
-    index: 9,
+    index: 10,
     name: "Type-check the app",
     command: "bunx",
     args: ["--no-install", "tsc", "-b"],
   },
   {
-    index: 10,
+    index: 11,
     name: "Type-check app tests",
     command: "bunx",
     args: ["--no-install", "tsc", "-p", "apps/desktop/tsconfig.test.json"],
   },
   {
-    index: 11,
+    index: 12,
     name: "Type-check scripts and tests",
     command: "bunx",
     args: ["--no-install", "tsc", "-p", "scripts/tsconfig.json"],
@@ -140,14 +183,14 @@ export const STAGE3_TYPECHECK_STEPS = [
 ];
 
 export const STAGE3_TS_TEST_STEP = {
-  index: 12,
+  index: 13,
   name: "Run TypeScript tests",
   command: "bun",
   args: ["test"],
 };
 
 const RUST_CLIPPY_STEP = {
-  index: 13,
+  index: 14,
   name: "Check Rust lints",
   command: "cargo",
   args: [
@@ -162,7 +205,7 @@ const RUST_CLIPPY_STEP = {
 };
 
 export const RUST_CLIPPY_PROD_STEP = {
-  index: 14,
+  index: 15,
   name: "Check Rust 100-line function limit",
   command: "cargo",
   args: [
@@ -179,7 +222,7 @@ export const RUST_CLIPPY_PROD_STEP = {
   ],
 };
 
-const TOTAL_LOGICAL_STEPS = 15;
+const TOTAL_LOGICAL_STEPS = 16;
 
 // Runs a single CI step asynchronously, optionally buffering output when running in parallel with another track.
 export function runStepAsync(step, { bufferOutput = true } = {}) {

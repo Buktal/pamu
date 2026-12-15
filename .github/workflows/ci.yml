@@ -33,6 +33,8 @@ jobs:
         run: bun run check:design
       - name: Check architecture and structure rules
         run: bun run check:structure
+      - name: Check bidirectional IPC and contract symmetry
+        run: bun run check:contracts
       - name: Build Claude bridge
         run: bun run build:claude
       - name: Type-check the app, scripts, and tests

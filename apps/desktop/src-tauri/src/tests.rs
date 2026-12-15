@@ -30,17 +30,29 @@ mod command_registry_tests {
             .collect()
     }
 
-    /// Recursively collects all `#[tauri::command]` declarations and verifies each accepts `MainWindow`.
-    fn collect_declared_commands(dir: &Path, out: &mut Vec<(String, bool)>) {
+    /// Recursively collects `.rs` source paths under `dir`, optionally skipping `tests.rs` files.
+    fn walk_rs_files(dir: &Path, skip_tests_rs: bool, out: &mut Vec<PathBuf>) {
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
-                collect_declared_commands(&path, out);
+                walk_rs_files(&path, skip_tests_rs, out);
                 continue;
             }
             if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
                 continue;
             }
+            if skip_tests_rs && path.file_name().and_then(|n| n.to_str()) == Some("tests.rs") {
+                continue;
+            }
+            out.push(path);
+        }
+    }
+
+    /// Recursively collects all `#[tauri::command]` declarations and verifies each accepts `MainWindow`.
+    fn collect_declared_commands(dir: &Path, out: &mut Vec<(String, bool)>) {
+        let mut files = Vec::new();
+        walk_rs_files(dir, false, &mut files);
+        for path in files {
             let src = fs::read_to_string(&path).unwrap();
             let lines: Vec<&str> = src.lines().collect();
             for (idx, line) in lines.iter().enumerate() {
@@ -124,6 +136,132 @@ mod command_registry_tests {
             assert!(
                 !seen.contains(retired),
                 "retired command must not be registered: {retired}"
+            );
+        }
+    }
+
+    /// Recursively collects every Tauri managed state type extracted via `State<'_, T>` or
+    /// `.state::<T>()` across `src/commands/` and `src/providers/` to catch unmanaged state panics.
+    fn collect_extracted_state_types(dir: &Path, out: &mut HashSet<String>) {
+        let mut files = Vec::new();
+        walk_rs_files(dir, true, &mut files);
+        for path in files {
+            let src = fs::read_to_string(&path).unwrap();
+            for marker in ["State<'_, ", ".state::<", ".try_state::<"] {
+                let mut rest = src.as_str();
+                while let Some(pos) = rest.find(marker) {
+                    rest = &rest[pos + marker.len()..];
+                    let mut depth = 1usize;
+                    let mut end = 0usize;
+                    for (idx, ch) in rest.char_indices() {
+                        match ch {
+                            '<' => depth += 1,
+                            '>' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = idx;
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if end > 0 {
+                        let raw = rest[..end].trim();
+                        // Strip module qualification (`crate::updater::UpdateManager` -> `UpdateManager`).
+                        let normalized = if let Some(inner) =
+                            raw.strip_prefix("Arc<").and_then(|s| s.strip_suffix('>'))
+                        {
+                            format!("Arc<{}>", inner.rsplit("::").next().unwrap_or(inner).trim())
+                        } else {
+                            raw.rsplit("::").next().unwrap_or(raw).trim().to_string()
+                        };
+                        out.insert(normalized);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Verifies every Tauri managed state type injected by any IPC command in `commands/` or `providers/`
+    /// is explicitly registered via `.manage(...)` in `lib.rs` or `lifecycle/startup.rs`.
+    #[test]
+    fn every_command_state_extractor_is_managed_by_host() {
+        let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut extracted = HashSet::new();
+        collect_extracted_state_types(&src_dir.join("commands"), &mut extracted);
+        collect_extracted_state_types(&src_dir.join("providers"), &mut extracted);
+        assert!(
+            extracted.len() >= 15,
+            "expected at least 15 managed state types, found: {extracted:?}"
+        );
+
+        let bootstrap_sources = format!(
+            "{}\n{}",
+            fs::read_to_string(src_dir.join("lib.rs")).unwrap(),
+            fs::read_to_string(src_dir.join("lifecycle/startup.rs")).unwrap()
+        );
+
+        // Map each extracted managed state type to the exact `.manage(...)` registration expression in host bootstrap.
+        let managed_registrations: &[(&str, &str)] = &[
+            ("Startup", ".manage(lifecycle::startup::Startup::default())"),
+            (
+                "ExitCoordinator",
+                ".manage(lifecycle::exit::ExitCoordinator::default())",
+            ),
+            (
+                "TrayState",
+                ".manage(lifecycle::tray::TrayState::default())",
+            ),
+            (
+                "AntigravityAuthManager",
+                ".manage(providers::antigravity_auth::AntigravityAuthManager::default())",
+            ),
+            (
+                "MarketplaceManager",
+                ".manage(providers::marketplace::MarketplaceManager::default())",
+            ),
+            ("LocalLogs", "app.manage(logs)"),
+            (
+                "UpdateManager",
+                "app.manage(crate::updater::UpdateManager::new(",
+            ),
+            ("Arc<SettingsStore>", "app.manage(settings)"),
+            ("Arc<InstanceSecretStore>", "app.manage(secrets)"),
+            ("Arc<DesktopInstanceResolver>", "app.manage(resolver)"),
+            ("AgentRuntime", "app.manage(services.runtime)"),
+            ("TerminalManager", "app.manage(services.terminals)"),
+            ("GitService", "app.manage(services.git)"),
+            ("PullRequestService", "app.manage(services.pull_requests)"),
+            (
+                "WorkspaceFilesService",
+                "app.manage(services.workspace_files)",
+            ),
+            ("AttachmentService", "app.manage(services.attachments)"),
+            ("ManagedWorktreeService", "app.manage(services.worktrees)"),
+            ("CheckpointService", "app.manage(services.checkpoints)"),
+            (
+                "IpcSubscriptions",
+                "app.manage(IpcSubscriptions::default())",
+            ),
+            (
+                "TerminalSubscriptions",
+                "app.manage(TerminalSubscriptions::default())",
+            ),
+        ];
+
+        let registry: std::collections::HashMap<&str, &str> =
+            managed_registrations.iter().copied().collect();
+
+        for state_ty in &extracted {
+            let needle = registry.get(state_ty.as_str()).unwrap_or_else(|| {
+                panic!(
+                    "IPC command extracts unmanaged state `{state_ty}`; register it in lib.rs/startup.rs and this table"
+                )
+            });
+            assert!(
+                bootstrap_sources.contains(needle),
+                "expected host bootstrap to register `{state_ty}` via `{needle}`"
             );
         }
     }

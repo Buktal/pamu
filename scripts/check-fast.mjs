@@ -1,12 +1,13 @@
 /**
- * Runs all fast sub-second static gates (Biome lint/format, DESIGN.md tokens, and architecture/structure rules)
- * in parallel for tight-loop development self-checks before running the full `check:ci` suite.
+ * Runs all fast sub-second static gates (Biome lint/format, DESIGN.md tokens, architecture/structure
+ * rules, and bidirectional IPC/contract symmetry) in parallel for tight-loop development self-checks
+ * before running the full `check:ci` suite.
  */
 import process from "node:process";
 
 import { runStepAsync, STAGE1_STATIC_STEPS } from "./check-ci.mjs";
 
-const FAST_CHECKS = STAGE1_STATIC_STEPS.slice(0, 3);
+const FAST_CHECKS = STAGE1_STATIC_STEPS.slice(0, 4);
 
 // Executes all fast static gates concurrently and exits non-zero if any gate fails.
 async function main() {

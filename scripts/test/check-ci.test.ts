@@ -20,14 +20,14 @@ describe("check-ci.mjs", () => {
   test("selects cargo-nextest plus doc tests when nextest is enabled and falls back to cargo test otherwise", () => {
     const nextestSteps = buildRustTestSteps(true);
     expect(nextestSteps).toHaveLength(2);
-    expect(nextestSteps.every((s) => s.index === 15)).toBe(true);
+    expect(nextestSteps.every((s) => s.index === 16)).toBe(true);
     expect(nextestSteps[0]?.command).toBe("cargo");
     expect(nextestSteps[0]?.args.slice(0, 2)).toEqual(["nextest", "run"]);
     expect(nextestSteps[1]?.args).toContain("--doc");
 
     const fallbackSteps = buildRustTestSteps(false);
     expect(fallbackSteps).toHaveLength(1);
-    expect(fallbackSteps[0]?.index).toBe(15);
+    expect(fallbackSteps[0]?.index).toBe(16);
     expect(fallbackSteps[0]?.command).toBe("cargo");
     expect(fallbackSteps[0]?.args).toEqual([
       "test",
@@ -36,7 +36,7 @@ describe("check-ci.mjs", () => {
       "--no-fail-fast",
     ]);
 
-    expect(RUST_CLIPPY_PROD_STEP.index).toBe(14);
+    expect(RUST_CLIPPY_PROD_STEP.index).toBe(15);
     expect(RUST_CLIPPY_PROD_STEP.command).toBe("cargo");
     expect(RUST_CLIPPY_PROD_STEP.args).toContain("--lib");
     expect(RUST_CLIPPY_PROD_STEP.args).toContain("--bins");
@@ -48,28 +48,59 @@ describe("check-ci.mjs", () => {
   });
 
   test("exposes fast static gates, 3-way parallel type-checks, and separate TS test step", () => {
-    expect(STAGE1_STATIC_STEPS.slice(0, 3).map((s) => s.index)).toEqual([
-      1, 2, 3,
+    expect(STAGE1_STATIC_STEPS.slice(0, 4).map((s) => s.index)).toEqual([
+      1, 2, 3, 4,
     ]);
-    expect(STAGE3_TYPECHECK_STEPS.map((s) => s.index)).toEqual([9, 10, 11]);
+    expect(STAGE1_STATIC_STEPS[3]?.args).toEqual(["run", "check:contracts"]);
+    expect(STAGE3_TYPECHECK_STEPS.map((s) => s.index)).toEqual([10, 11, 12]);
     expect(
       STAGE3_TYPECHECK_STEPS.some(
         (s) => s.args.includes("build:claude") || s.args.includes("test"),
       ),
     ).toBe(false);
-    expect(STAGE3_TS_TEST_STEP.index).toBe(12);
+    expect(STAGE3_TS_TEST_STEP.index).toBe(13);
     expect(STAGE3_TS_TEST_STEP.command).toBe("bun");
     expect(STAGE3_TS_TEST_STEP.args).toEqual(["test"]);
   });
 
-  test("resolves non-bun commands directly on every platform", () => {
+  test("resolves non-bun commands directly and supports both bun.exe and bun.cmd on Windows", () => {
     const resolved = resolveCommand("cargo", ["fmt", "--all", "--check"]);
     expect(resolved.executable).toBe("cargo");
     expect(resolved.spawnArgs).toEqual(["fmt", "--all", "--check"]);
+
+    const winNativeBun = resolveCommand("bun", ["run", "check:contracts"], {
+      isWindows: true,
+      env: { PATH: "C:\\bun-bin" },
+      exists: (candidate) => String(candidate).endsWith("bun.exe"),
+    });
+    expect(winNativeBun.executable).toContain("bun.exe");
+    expect(winNativeBun.spawnArgs).toEqual(["run", "check:contracts"]);
+
+    const winNativeBunx = resolveCommand("bunx", ["--no-install", "tsc"], {
+      isWindows: true,
+      env: { PATH: "C:\\bun-bin" },
+      exists: (candidate) => String(candidate).endsWith("bun.exe"),
+    });
+    expect(winNativeBunx.executable).toContain("bun.exe");
+    expect(winNativeBunx.spawnArgs).toEqual(["x", "--no-install", "tsc"]);
+
+    const winCmdFallback = resolveCommand("bun", ["test"], {
+      isWindows: true,
+      env: { PATH: "C:\\npm-bin", ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+      exists: () => false,
+    });
+    expect(winCmdFallback.executable).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(winCmdFallback.spawnArgs).toEqual([
+      "/d",
+      "/s",
+      "/c",
+      "bun.cmd",
+      "test",
+    ]);
   });
 
   test("verifies contracts cleanliness with git status --porcelain and runs cleanly under bun", async () => {
-    const verifyStep = STAGE2_CONTRACT_STEPS.find((s) => s.index === 6);
+    const verifyStep = STAGE2_CONTRACT_STEPS.find((s) => s.index === 7);
     expect(verifyStep).toBeDefined();
     expect(verifyStep?.command).toBe("bun");
     expect(verifyStep?.args[0]).toBe("-e");

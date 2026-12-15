@@ -655,13 +655,11 @@ pub async fn shell_delete_provider_instance(
     Ok(())
 }
 
-/// Sets or clears the default active provider instance identifier in desktop settings.
-#[tauri::command]
-pub fn shell_set_default_provider_instance(
-    main: MainWindow,
+/// Persists or clears the default active provider instance identifier in `settings.json`.
+pub fn set_default_instance(
+    settings: &SettingsStore,
     instance_id: Option<String>,
-) -> HostResult<DesktopSettings> {
-    let settings = main.app_handle().state::<Arc<SettingsStore>>();
+) -> Result<DesktopSettings, ProviderInstanceStoreError> {
     let _mutation_guard = settings.lock_mutation();
     let normalized = instance_id
         .as_deref()
@@ -679,12 +677,21 @@ pub fn shell_set_default_provider_instance(
             Ok(())
         })
         .map(|(updated, ())| updated)
-        .map_err(|err| {
-            HostCommandError::host_with_message(
-                err.code,
-                stage::PROVIDER,
-                "设置默认 Provider 实例失败",
-                err.message,
-            )
-        })
+}
+
+/// Sets or clears the default active provider instance identifier in desktop settings.
+#[tauri::command]
+pub fn shell_set_default_provider_instance(
+    main: MainWindow,
+    instance_id: Option<String>,
+) -> HostResult<DesktopSettings> {
+    let settings = main.app_handle().state::<Arc<SettingsStore>>();
+    set_default_instance(settings.inner(), instance_id).map_err(|err| {
+        HostCommandError::host_with_message(
+            err.code,
+            stage::PROVIDER,
+            "设置默认 Provider 实例失败",
+            err.message,
+        )
+    })
 }

@@ -17,6 +17,7 @@
     "build:claude": "cd core/adapters/claude/bridge && bun install --frozen-lockfile --omit=optional --ignore-scripts && bun run build",
     "build:contracts": "cargo test --locked -p pamu-provider-api -p pamu-agent-runtime --lib export_bindings",
     "check:ci": "node scripts/check-ci.mjs",
+    "check:contracts": "node scripts/check-contracts-symmetry.mjs",
     "check:fast": "node scripts/check-fast.mjs",
     "check:design": "node scripts/check-design-tokens.mjs",
     "check:licenses": "node scripts/check-licenses.mjs --check",

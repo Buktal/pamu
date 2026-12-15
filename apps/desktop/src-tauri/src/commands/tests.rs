@@ -1,4 +1,4 @@
-//! Unit tests for desktop host IPC commands (`entry`, `shell`, `dialogs`, and `terminal`).
+//! Unit tests for desktop host IPC commands (`entry`, `shell`, `dialogs`, `terminal`, and `ipc_glue_and_state_injection_tests`).
 
 mod entry_tests {
     use std::{
@@ -853,5 +853,464 @@ mod terminal_tests {
             .expect("cancelled forward_terminal_stream must exit promptly")
             .unwrap();
         terminals.shutdown_all().await;
+    }
+}
+
+#[allow(clippy::disallowed_methods)]
+mod ipc_glue_and_state_injection_tests {
+    use std::{fs, future::Future, path::Path, sync::Arc};
+
+    use pamu_agent_runtime::{
+        AgentRuntime, AttachmentService, CommandFailureCode, ExecutionRoot, ManagedWorktreeService,
+        PullRequestService, RuntimeServices, WorkspaceFilesService,
+        attachments::StageAttachmentInput,
+        export::{ThreadExportFormat, ThreadExportResult},
+        model::{CreateThread, ReconciledTurn},
+        pull_requests::ThreadPullRequestLink,
+        worktrees::WorktreeStartRefsResult,
+    };
+    use pamu_provider_api::{
+        ProviderAdapter, ProviderAuthStatus, ProviderCapabilities, ProviderDescription,
+        ProviderFuture, ProviderSession, ProviderSettings, ProviderStatus, SessionContext,
+        TurnAttachmentSource,
+    };
+    use tauri::State;
+    use uuid::Uuid;
+
+    use super::super::{
+        HostCommandError, HostResult, MainWindow,
+        dialogs::shell_pick_provider_executable,
+        lifecycle::{
+            shell_cancel_exit, shell_confirm_exit, shell_request_exit, shell_startup_recovery,
+        },
+        pull_requests::pr_list_thread_links,
+        runtime::{attachments::agent_get_attachment_preview, threads::agent_export_thread},
+        shell::{
+            allowlisted_provider_docs_url,
+            settings_ops::{resolve_openable_log_dir, shell_open_log_dir},
+            system_ops::{
+                shell_open_provider_docs, shell_request_unfocused_attention,
+                shell_reveal_workspace_path,
+            },
+        },
+        worktrees::agent_list_worktree_start_refs,
+    };
+    use crate::{
+        host_store::settings::{DesktopSettings, SettingsStore},
+        lifecycle::{exit::ExitCoordinator, local_logs::LocalLogs},
+        providers::instances::{set_default_instance, shell_set_default_provider_instance},
+    };
+
+    /// Minimal stub adapter for host IPC glue tests that optionally hangs on `connect` to test crash recovery.
+    struct StubAdapter {
+        hang_connect: bool,
+    }
+
+    impl StubAdapter {
+        /// Builds a non-spawning stub adapter that immediately returns a connect error.
+        const fn failing() -> Self {
+            Self {
+                hang_connect: false,
+            }
+        }
+
+        /// Builds a stub adapter whose `connect` stays pending so an in-flight turn survives until reopen.
+        const fn hanging() -> Self {
+            Self { hang_connect: true }
+        }
+    }
+
+    impl ProviderAdapter for StubAdapter {
+        /// Returns static stub provider metadata matching the `claude` driver ID.
+        fn description(&self) -> ProviderDescription {
+            ProviderDescription {
+                id: "claude",
+                name: "Claude Stub",
+                supports_server_url: false,
+                capabilities: ProviderCapabilities::default(),
+            }
+        }
+
+        /// Reports the stub provider as immediately available with unknown auth status.
+        fn probe(&self, _settings: ProviderSettings) -> ProviderFuture<ProviderStatus> {
+            Box::pin(async {
+                ProviderStatus::available(
+                    "1.0.0",
+                    None,
+                    ProviderAuthStatus::Unknown { detail: None },
+                )
+            })
+        }
+
+        /// Either stays pending (for cold-start recovery tests) or rejects spawning immediately.
+        fn connect(
+            &self,
+            _context: SessionContext,
+        ) -> ProviderFuture<Result<ProviderSession, String>> {
+            if self.hang_connect {
+                Box::pin(std::future::pending())
+            } else {
+                Box::pin(async { Err("stub adapter does not spawn".into()) })
+            }
+        }
+    }
+
+    /// Compiles exact handler signatures for the 14 host IPC commands covering exit lifecycle,
+    /// startup recovery, external path/docs/dialog actions, thread export, attachment preview,
+    /// PR thread links, and managed worktree start refs.
+    #[test]
+    fn ipc_glue_command_signatures_match_expected_extractors_and_contracts() {
+        fn check_sync<Args, F: Fn(MainWindow) -> HostResult<Args>>(_f: F) {}
+        fn check_sync_1<A, R, F: Fn(MainWindow, A) -> HostResult<R>>(_f: F) {}
+        fn check_sync_5<A, B, C, D, E, R, F: Fn(MainWindow, A, B, C, D, E) -> HostResult<R>>(
+            _f: F,
+        ) {
+        }
+        fn check_async_0<R, Fut: Future<Output = HostResult<R>>, F: Fn(MainWindow) -> Fut>(_f: F) {}
+        fn check_async_state_1<
+            'a,
+            S: Send + Sync + 'static,
+            A,
+            R,
+            Fut: Future<Output = HostResult<R>>,
+            F: Fn(MainWindow, State<'a, S>, A) -> Fut,
+        >(
+            _f: F,
+        ) {
+        }
+        fn check_async_state_2<
+            'a,
+            S: Send + Sync + 'static,
+            A,
+            B,
+            R,
+            Fut: Future<Output = HostResult<R>>,
+            F: Fn(MainWindow, State<'a, S>, A, B) -> Fut,
+        >(
+            _f: F,
+        ) {
+        }
+
+        check_sync::<(), _>(shell_request_exit);
+        check_sync::<(), _>(shell_cancel_exit);
+        check_sync::<(), _>(shell_confirm_exit);
+        check_sync::<Vec<ReconciledTurn>, _>(shell_startup_recovery);
+        check_sync::<(), _>(shell_open_log_dir);
+        check_sync_1::<String, (), _>(shell_open_provider_docs);
+        check_sync_1::<Option<String>, DesktopSettings, _>(shell_set_default_provider_instance);
+        check_sync_5::<bool, Option<String>, Option<String>, Option<Uuid>, Option<Uuid>, bool, _>(
+            shell_request_unfocused_attention,
+        );
+        check_async_0::<Option<String>, _, _>(shell_pick_provider_executable);
+        check_async_state_2::<WorkspaceFilesService, Uuid, String, (), _, _>(
+            |main, files, ws, rel| shell_reveal_workspace_path(main, files, ws, rel, None),
+        );
+        check_async_state_2::<AgentRuntime, Uuid, ThreadExportFormat, ThreadExportResult, _, _>(
+            agent_export_thread,
+        );
+        check_async_state_2::<AttachmentService, Option<Uuid>, String, Option<String>, _, _>(
+            agent_get_attachment_preview,
+        );
+        check_async_state_1::<PullRequestService, Uuid, Vec<ThreadPullRequestLink>, _, _>(
+            pr_list_thread_links,
+        );
+        check_async_state_1::<ManagedWorktreeService, Uuid, WorktreeStartRefsResult, _, _>(
+            agent_list_worktree_start_refs,
+        );
+    }
+
+    /// Verifies `shell_set_default_provider_instance` glue persists valid IDs, trims whitespace,
+    /// clears on empty/`None`, and rejects unknown IDs with `ProviderInstanceNotFound`.
+    #[test]
+    fn set_default_provider_instance_persists_clears_and_rejects_unknown_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = SettingsStore::load(dir.path()).unwrap();
+
+        let updated = set_default_instance(&settings, Some("  codex  ".into())).unwrap();
+        assert_eq!(
+            updated.default_provider_instance_id.as_deref(),
+            Some("codex")
+        );
+
+        let cleared_blank = set_default_instance(&settings, Some("   ".into())).unwrap();
+        assert_eq!(cleared_blank.default_provider_instance_id, None);
+
+        let updated_agy = set_default_instance(&settings, Some("antigravity".into())).unwrap();
+        assert_eq!(
+            updated_agy.default_provider_instance_id.as_deref(),
+            Some("antigravity")
+        );
+
+        let cleared_none = set_default_instance(&settings, None).unwrap();
+        assert_eq!(cleared_none.default_provider_instance_id, None);
+
+        let err = set_default_instance(&settings, Some("nonexistent-instance".into())).unwrap_err();
+        assert_eq!(err.code, CommandFailureCode::ProviderInstanceNotFound);
+    }
+
+    /// Verifies `shell_open_provider_docs`, `LocalLogs` availability, and `ExitCoordinator` prompt transitions.
+    #[test]
+    fn provider_docs_all_builtins_log_dir_state_and_exit_prompt_transitions() {
+        for builtin in ["claude", "codex", "antigravity", "opencode", "pi"] {
+            let url = allowlisted_provider_docs_url(builtin)
+                .unwrap_or_else(|| panic!("expected docs URL for built-in {builtin}"));
+            assert!(url.starts_with("https://"), "non-HTTPS docs URL: {url}");
+        }
+        assert_eq!(allowlisted_provider_docs_url("acp"), None);
+
+        // `resolve_openable_log_dir` returns the active log path or `HostOpenFailed` when degraded.
+        let log_temp = tempfile::tempdir().unwrap();
+        let active_logs = LocalLogs {
+            run_id: Uuid::new_v4(),
+            directory: Some(log_temp.path().to_path_buf()),
+            log_failure_id: None,
+        };
+        assert_eq!(
+            resolve_openable_log_dir(&active_logs).unwrap(),
+            log_temp.path()
+        );
+        let degraded_logs = LocalLogs {
+            run_id: Uuid::new_v4(),
+            directory: None,
+            log_failure_id: Some(Uuid::new_v4()),
+        };
+        assert_eq!(
+            resolve_openable_log_dir(&degraded_logs).unwrap_err().code(),
+            CommandFailureCode::HostOpenFailed
+        );
+
+        // Exit prompt -> cancel -> re-prompt -> begin_shutdown matches `shell_{request,cancel,confirm}_exit`.
+        let coordinator = ExitCoordinator::default();
+        assert!(coordinator.begin_prompt());
+        assert!(!coordinator.begin_prompt());
+        assert!(coordinator.cancel_prompt());
+        assert!(coordinator.begin_prompt());
+        assert!(coordinator.begin_shutdown());
+        assert!(coordinator.is_shutting_down());
+    }
+
+    /// Initializes a minimal temporary Git repository with one commit for worktree start-ref tests.
+    fn init_temp_git_repo(repo: &Path) {
+        fs::create_dir_all(repo).unwrap();
+        let run_git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .current_dir(repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Pamu Test")
+                .env("GIT_AUTHOR_EMAIL", "test@pamu.local")
+                .env("GIT_COMMITTER_NAME", "Pamu Test")
+                .env("GIT_COMMITTER_EMAIL", "test@pamu.local")
+                .status()
+                .expect("git executable required");
+            assert!(status.success(), "git {:?} failed", args);
+        };
+        run_git(&["init", "-b", "main"]);
+        fs::write(repo.join("README.md"), "# Pamu\n").unwrap();
+        run_git(&["add", "README.md"]);
+        run_git(&["commit", "-m", "init"]);
+    }
+
+    /// Verifies runtime/service glue backing `shell_startup_recovery`, `agent_export_thread`,
+    /// `agent_get_attachment_preview`, `shell_reveal_workspace_path`, `pr_list_thread_links`,
+    /// and `agent_list_worktree_start_refs` including structured `HostCommandError` conversions.
+    #[tokio::test]
+    async fn runtime_service_glue_covers_recovery_export_preview_reveal_pr_and_worktree_refs() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        init_temp_git_repo(&repo);
+        let non_git = dir.path().join("plain-folder");
+        fs::create_dir_all(&non_git).unwrap();
+        fs::write(non_git.join("notes.txt"), "hello").unwrap();
+
+        let db_path = dir.path().join("agent.sqlite3");
+
+        // 1. `shell_startup_recovery`: cold-start reopen after an unclean exit reconciles unfinished turns.
+        let (crashed_thread_id, crashed_turn_id) = {
+            let crash_services = RuntimeServices::open(
+                &db_path,
+                [Arc::new(StubAdapter::hanging()) as Arc<dyn ProviderAdapter>],
+            )
+            .unwrap();
+            assert!(crash_services.runtime.reconciled_turns().is_empty());
+            let crashed_thread = crash_services
+                .runtime
+                .create_thread(CreateThread {
+                    workspace: repo.clone(),
+                    worktree_path: None,
+                    worktree_branch: None,
+                    worktree_strategy: None,
+                    provider: ProviderSettings::new("claude"),
+                    instance_id: None,
+                    permission_mode: None,
+                    model_id: None,
+                    reasoning_effort: None,
+                })
+                .await
+                .unwrap();
+            let turn_id = Uuid::new_v4();
+            crash_services
+                .runtime
+                .send(crashed_thread.id, turn_id, "unfinished before crash".into())
+                .await
+                .unwrap();
+            // Drop without calling `shutdown()` to simulate an unclean desktop host exit.
+            (crashed_thread.id, turn_id)
+        };
+
+        let services = RuntimeServices::open(
+            &db_path,
+            [Arc::new(StubAdapter::failing()) as Arc<dyn ProviderAdapter>],
+        )
+        .unwrap();
+        assert_eq!(
+            services.runtime.reconciled_turns(),
+            vec![ReconciledTurn {
+                thread_id: crashed_thread_id,
+                turn_id: crashed_turn_id,
+                previous_status: pamu_provider_api::TurnStatus::Starting,
+                has_native_session: false,
+            }]
+        );
+
+        let ws_git = services
+            .runtime
+            .register_workspace(repo.clone())
+            .await
+            .unwrap();
+        let ws_plain = services
+            .runtime
+            .register_workspace(non_git.clone())
+            .await
+            .unwrap();
+
+        let thread = services
+            .runtime
+            .create_thread(CreateThread {
+                workspace: repo.clone(),
+                worktree_path: None,
+                worktree_branch: None,
+                worktree_strategy: None,
+                provider: ProviderSettings::new("claude"),
+                instance_id: None,
+                permission_mode: None,
+                model_id: None,
+                reasoning_effort: None,
+            })
+            .await
+            .unwrap();
+
+        // 2. `agent_export_thread`: Markdown & JSON exports succeed; unknown thread maps to ThreadNotFound.
+        let md = services
+            .runtime
+            .export_thread_content(thread.id, ThreadExportFormat::Markdown)
+            .await
+            .unwrap();
+        assert!(md.suggested_file_name.ends_with(".md"));
+        let json = services
+            .runtime
+            .export_thread_content(thread.id, ThreadExportFormat::Json)
+            .await
+            .unwrap();
+        assert!(json.suggested_file_name.ends_with(".json"));
+        let missing_export = services
+            .runtime
+            .export_thread_content(Uuid::new_v4(), ThreadExportFormat::Markdown)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            HostCommandError::from(missing_export).code(),
+            CommandFailureCode::ThreadNotFound
+        );
+
+        // 3. `agent_get_attachment_preview`: staged 1x1 PNG returns base64 data URL; missing returns None.
+        const TINY_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+        let staged = services
+            .attachments
+            .stage(
+                thread.id.to_string(),
+                None,
+                StageAttachmentInput::InlineBytes {
+                    file_name: "pixel.png".into(),
+                    mime_type: Some("image/png".into()),
+                    data_base64: TINY_PNG_B64.into(),
+                    source: TurnAttachmentSource::Paste,
+                },
+            )
+            .await
+            .unwrap();
+        let preview = services
+            .attachments
+            .read_preview(None, &staged.id)
+            .await
+            .unwrap();
+        assert!(
+            preview
+                .as_deref()
+                .is_some_and(|url| url.starts_with("data:image/png;base64,"))
+        );
+        assert_eq!(
+            services
+                .attachments
+                .read_preview(None, "nonexistent-attachment")
+                .await
+                .unwrap(),
+            None
+        );
+
+        // 4. `shell_reveal_workspace_path`: valid file resolves; path traversal maps to InvalidWorkspacePath.
+        let resolved = services
+            .workspace_files
+            .resolve_entry_path(ExecutionRoot::new(ws_plain.id, None), "notes.txt".into())
+            .await
+            .unwrap();
+        assert!(resolved.ends_with("notes.txt"));
+        let escape_err = services
+            .workspace_files
+            .resolve_entry_path(
+                ExecutionRoot::new(ws_plain.id, None),
+                "../repo/README.md".into(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            HostCommandError::from(escape_err).code(),
+            CommandFailureCode::InvalidWorkspacePath
+        );
+
+        // 5. `pr_list_thread_links`: empty on fresh thread, ThreadNotFound on unknown thread.
+        assert!(
+            services
+                .pull_requests
+                .list_thread_pull_requests(thread.id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let pr_missing = services
+            .pull_requests
+            .list_thread_pull_requests(Uuid::new_v4())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            HostCommandError::from(pr_missing).code(),
+            CommandFailureCode::ThreadNotFound
+        );
+
+        // 6. `agent_list_worktree_start_refs`: lists `main` on Git repo and reports non-Git honestly.
+        let refs = services.worktrees.list_start_refs(ws_git.id).await.unwrap();
+        assert!(refs.is_git_repo);
+        assert!(refs.local_branches.iter().any(|branch| branch == "main"));
+        assert_eq!(
+            refs.head.as_ref().and_then(|h| h.branch.as_deref()),
+            Some("main")
+        );
+        let plain_refs = services
+            .worktrees
+            .list_start_refs(ws_plain.id)
+            .await
+            .unwrap();
+        assert!(!plain_refs.is_git_repo);
+
+        services.runtime.shutdown().await;
     }
 }

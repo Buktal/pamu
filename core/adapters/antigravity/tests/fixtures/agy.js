@@ -5,9 +5,12 @@ import { createInterface } from "node:readline";
 
 // Dedicated Antigravity (`agy`) CLI & ACP v1 test fixture:
 // - `--version`: optionally records each spawn to `AGY_VERSION_COUNTER_FILE` (proves zero-unpack cache).
+// - `usage --json`: emits per-model quota utilization payloads (or exits non-zero when `AGY_USAGE_FAIL=1`).
 // - `acp --login`: emits validated/malformed OAuth URLs, supports normal completion, hang/cancel/timeout, and error.
-// - `acp`: enforces `agy` quirks (rejects `yolo`/`auto_edit` in `session/set_mode`, varies `thought_level` per model,
-//   reports `--gemini-dir`, scrubbed env vars, `SSH_CONNECTION`, `TEMP`, and auth env).
+// - `acp`: handles `initialize`, `session/{new,resume,load,set_mode,set_config_option,prompt,cancel}`,
+//   `session/request_permission`, and `elicitation/create` (`mode: "form"`), enforcing `agy` quirks
+//   (rejects `yolo`/`auto_edit` in `session/set_mode`, varies `thought_level` per model, and reports
+//   `--gemini-dir`, scrubbed env vars, `SSH_CONNECTION`, `TEMP`, inline images, external MCP, and auth env).
 
 function readArgValue(flag) {
   for (let i = 0; i < process.argv.length; i += 1) {
@@ -29,6 +32,33 @@ if (process.argv.includes("--version")) {
     appendFileSync(counterFile, `${process.env.TEMP ?? process.env.TMPDIR ?? ""}\n`);
   }
   console.log(process.env.AGY_FIXTURE_VERSION ?? "1.5.2 (Antigravity fixture)");
+  process.exit(0);
+}
+
+if (process.argv.includes("usage")) {
+  if (process.env.AGY_USAGE_FAIL === "1") {
+    console.error("usage command unavailable");
+    process.exit(1);
+  }
+  console.log(
+    JSON.stringify({
+      geminiDir,
+      models: [
+        {
+          id: "gemini-2.5-pro",
+          label: "Gemini 2.5 Pro",
+          usedPercent: 42.5,
+          resetAt: "2026-07-01T12:00:00Z",
+        },
+        {
+          id: "gemini-2.5-flash",
+          label: "Gemini 2.5 Flash",
+          remainingFraction: 0.25,
+          resetAt: "2026-07-01T14:00:00Z",
+        },
+      ],
+    }),
+  );
   process.exit(0);
 }
 
@@ -84,6 +114,8 @@ if (process.argv.includes("--login")) {
   let currentMode = "default";
   let currentModel = "gemini-2.5-pro";
   let currentThought = "medium";
+  let capturedMcpServers = [];
+  let pendingCancelResolve = null;
 
   function buildConfigOptions() {
     const options = [
@@ -136,16 +168,45 @@ if (process.argv.includes("--login")) {
     { optionId: "reject_once", name: "Reject", kind: "reject_once" },
   ];
 
-  function askPermission(toolCall, options) {
+  const DEFAULT_MODES = {
+    availableModes: [
+      { id: "default", name: "Default" },
+      { id: "read_only", name: "Read Only" },
+    ],
+  };
+
+  function resetSessionState(nextSessionId, mcpServers) {
+    session = nextSessionId;
+    currentMode = "default";
+    currentModel = "gemini-2.5-pro";
+    currentThought = "medium";
+    capturedMcpServers = mcpServers ?? [];
+  }
+
+  function askRpc(method, params) {
     const id = randomUUID();
     return new Promise((resolve) => {
-      send({
-        jsonrpc: "2.0",
-        id,
-        method: "session/request_permission",
-        params: { sessionId: session, toolCall, options },
-      });
+      send({ jsonrpc: "2.0", id, method, params });
       answers.set(id, resolve);
+    });
+  }
+
+  function askPermission(toolCall, options) {
+    return askRpc("session/request_permission", {
+      sessionId: session,
+      toolCall,
+      options,
+    });
+  }
+
+  function askElicitation(params) {
+    return askRpc("elicitation/create", params);
+  }
+
+  function replyPermission(promptId, toolCall) {
+    void askPermission(toolCall, WRITE_OPTIONS).then((res) => {
+      chunk(JSON.stringify({ outcome: res.outcome, mode: currentMode }));
+      result(promptId, { stopReason: "end_turn" });
     });
   }
 
@@ -160,7 +221,7 @@ if (process.argv.includes("--login")) {
             agentCapabilities: {
               loadSession: true,
               promptCapabilities: { image: true },
-              mcpCapabilities: {},
+              mcpCapabilities: { http: true, sse: true },
               sessionCapabilities: { resume: {} },
               auth: {},
             },
@@ -169,19 +230,10 @@ if (process.argv.includes("--login")) {
           });
           break;
         case "session/new": {
-          session = randomUUID();
-          currentMode = "default";
-          currentModel = "gemini-2.5-pro";
-          currentThought = "medium";
+          resetSessionState(randomUUID(), message.params?.mcpServers);
           const modes = process.env.AGY_OMIT_MODES === "1"
             ? undefined
-            : {
-                availableModes: [
-                  { id: "default", name: "Default" },
-                  { id: "read_only", name: "Read Only" },
-                ],
-                currentModeId: currentMode,
-              };
+            : { ...DEFAULT_MODES, currentModeId: currentMode };
           result(message.id, {
             sessionId: session,
             ...(modes ? { modes } : {}),
@@ -192,6 +244,19 @@ if (process.argv.includes("--login")) {
             availableCommands: [
               { name: "plan", description: "Create a plan" },
             ],
+          });
+          break;
+        }
+        case "session/resume":
+        case "session/load": {
+          resetSessionState(
+            message.params.sessionId ?? randomUUID(),
+            message.params?.mcpServers,
+          );
+          result(message.id, {
+            sessionId: session,
+            modes: { ...DEFAULT_MODES, currentModeId: currentMode },
+            configOptions: buildConfigOptions(),
           });
           break;
         }
@@ -251,21 +316,116 @@ if (process.argv.includes("--login")) {
             );
             result(message.id, { stopReason: "end_turn" });
           } else if (text === "perm-edit-in") {
-            void askPermission(
-              { toolCallId: "edit-in", title: "Edit inside", kind: "edit", locations: [{ path: "inside.txt" }] },
-              WRITE_OPTIONS,
-            ).then((res) => {
-              chunk(JSON.stringify({ outcome: res.outcome, mode: currentMode }));
-              result(message.id, { stopReason: "end_turn" });
+            replyPermission(message.id, {
+              toolCallId: "edit-in",
+              title: "Edit inside",
+              kind: "edit",
+              locations: [{ path: "inside.txt" }],
+            });
+          } else if (text === "perm-edit-out") {
+            const outsidePath = process.env.AGY_OUTSIDE_FILE ?? "../outside.txt";
+            replyPermission(message.id, {
+              toolCallId: "edit-out",
+              title: "Edit outside",
+              kind: "edit",
+              locations: [{ path: outsidePath }],
             });
           } else if (text === "perm-exec") {
+            replyPermission(message.id, {
+              toolCallId: "exec-1",
+              title: "Run shell",
+              kind: "execute",
+              rawInput: { command: "echo hi" },
+            });
+          } else if (text === "tool-progress") {
+            update({
+              sessionUpdate: "tool_call",
+              toolCallId: "tc-read-1",
+              title: "Read Cargo.toml",
+              kind: "read",
+              status: "pending",
+              rawInput: { path: "Cargo.toml" },
+            });
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "tc-read-1",
+              status: "in_progress",
+            });
+            update({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "tc-read-1",
+              status: "completed",
+              content: [{ type: "content", content: { type: "text", text: "[package]\nname = \"demo\"" } }],
+            });
+            chunk("tool-done");
+            result(message.id, { stopReason: "end_turn" });
+          } else if (text === "ask-choice") {
             void askPermission(
-              { toolCallId: "exec-1", title: "Run shell", kind: "execute", rawInput: { command: "echo hi" } },
-              WRITE_OPTIONS,
+              {
+                toolCallId: "q-1",
+                title: "Select framework",
+                kind: "other",
+                rawInput: { question: "Which target framework?" },
+              },
+              [
+                { optionId: "opt-react", name: "React", kind: "allow_once" },
+                { optionId: "opt-vue", name: "Vue", kind: "allow_once" },
+              ],
             ).then((res) => {
-              chunk(JSON.stringify({ outcome: res.outcome, mode: currentMode }));
+              chunk(JSON.stringify({ chosenOption: res.outcome?.optionId ?? null }));
               result(message.id, { stopReason: "end_turn" });
             });
+          } else if (text === "ask-form") {
+            void askElicitation({
+              sessionId: session,
+              mode: "form",
+              message: "Configure release",
+              requestedSchema: {
+                type: "object",
+                title: "Release Form",
+                _meta: { fieldOrder: ["target_env", "notes"] },
+                required: ["target_env", "notes"],
+                properties: {
+                  target_env: {
+                    type: "string",
+                    title: "Target Environment",
+                    oneOf: [
+                      { const: "prod", title: "Production" },
+                      { const: "staging", title: "Staging" },
+                    ],
+                  },
+                  notes: { type: "string", title: "Release Notes" },
+                },
+              },
+            }).then((formRes) => {
+              chunk(JSON.stringify(formRes));
+              result(message.id, { stopReason: "end_turn" });
+            });
+          } else if (text === "inspect-state") {
+            chunk(
+              JSON.stringify({
+                sessionId: session,
+                model: currentModel,
+                thought: currentThought,
+                mode: currentMode,
+                mcpServers: capturedMcpServers,
+              }),
+            );
+            result(message.id, { stopReason: "end_turn" });
+          } else if (text.includes("inspect-image")) {
+            const images = blocks
+              .filter((b) => b?.type === "image")
+              .map((b) => ({
+                mimeType: b.mimeType ?? null,
+                base64Len: typeof b.data === "string" ? b.data.length : 0,
+              }));
+            chunk(JSON.stringify({ text, images }));
+            result(message.id, { stopReason: "end_turn" });
+          } else if (text === "hang-turn") {
+            chunk("working...");
+            pendingCancelResolve = () => {
+              result(message.id, { stopReason: "cancelled" });
+            };
           } else {
             chunk(`agy:${text}`);
             result(message.id, { stopReason: "end_turn" });
@@ -274,6 +434,12 @@ if (process.argv.includes("--login")) {
         }
         default:
           send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "no such method" } });
+      }
+    } else if (message.method === "session/cancel") {
+      if (pendingCancelResolve) {
+        const resolve = pendingCancelResolve;
+        pendingCancelResolve = null;
+        resolve();
       }
     } else if (message.id !== undefined && message.result !== undefined) {
       answers.get(message.id)?.(message.result);

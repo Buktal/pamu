@@ -64,6 +64,6 @@
 
 ## 门禁与提交
 
-- 开发迭代跑 `bun run check:fast`（Biome、设计令牌、结构门禁）；推送或合入主分支前须通过 `bun run check:ci`。
+- 开发迭代跑 `bun run check:fast`（Biome、设计令牌、结构门禁、双向契约门禁）；推送或合入主分支前须通过 `bun run check:ci`。
 - 可静态判定的约束固化为 `scripts/` 门禁并纳入 `bun run check:ci`。
 - 提交信息：单行正式英文 Conventional Commits（`type: <summary>`）。

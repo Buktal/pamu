@@ -378,6 +378,7 @@ impl AcpConversation {
 
     /// Merges updated config option identifiers, current values, and catalog models from an ACP response.
     pub(crate) async fn merge_config_update(&mut self, parsed: AcpConfigCatalog) {
+        let has_model_snapshot = parsed.model_config_id.is_some();
         if parsed.model_config_id.is_some() {
             self.model_config_id = parsed.model_config_id;
         }
@@ -389,12 +390,17 @@ impl AcpConversation {
         }
         if parsed.thought_config_id.is_some() {
             self.thought_config_id = parsed.thought_config_id;
-        }
-        if let Some(current_effort) = parsed.current_thought_level {
-            if !self.effort_overridden && self.default_effort.is_none() {
-                self.default_effort = Some(current_effort.clone());
+            if let Some(current_effort) = parsed.current_thought_level {
+                if !self.effort_overridden && self.default_effort.is_none() {
+                    self.default_effort = Some(current_effort.clone());
+                }
+                self.applied_effort = Some(current_effort);
             }
-            self.applied_effort = Some(current_effort);
+        } else if has_model_snapshot {
+            // The newly active model exposes no `thought_level` config option; clear active effort tracking.
+            self.thought_config_id = None;
+            self.applied_effort = None;
+            self.effort_overridden = false;
         }
         if !parsed.models.is_empty() {
             self.flavor.on_catalog_observed(

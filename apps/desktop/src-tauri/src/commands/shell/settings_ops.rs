@@ -215,17 +215,24 @@ pub fn shell_host_info(main: MainWindow) -> HostResult<HostInfo> {
     })
 }
 
+/// Resolves the host-owned diagnostic log directory or returns `HostOpenFailed` when file logging is unavailable.
+pub(in crate::commands) fn resolve_openable_log_dir(
+    logs: &LocalLogs,
+) -> HostResult<std::path::PathBuf> {
+    logs.directory.clone().ok_or_else(|| {
+        HostCommandError::host(
+            CommandFailureCode::HostOpenFailed,
+            stage::LOGGING,
+            "本地日志目录当前不可用",
+        )
+    })
+}
+
 /// Opens the host-owned diagnostic log directory in the system file manager.
 #[tauri::command]
 pub fn shell_open_log_dir(main: MainWindow) -> HostResult<()> {
     let app = main.app_handle();
-    let Some(path) = app.state::<LocalLogs>().directory.clone() else {
-        return Err(HostCommandError::host(
-            CommandFailureCode::HostOpenFailed,
-            stage::LOGGING,
-            "本地日志目录当前不可用",
-        ));
-    };
+    let path = resolve_openable_log_dir(&app.state::<LocalLogs>())?;
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(|_| {

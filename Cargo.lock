@@ -3705,6 +3705,7 @@ dependencies = [
  "pamu-agent-runtime",
  "pamu-provider-api",
  "pamu-runtime-testing",
+ "serde_json",
  "tempfile",
  "tokio",
 ]
