@@ -67,17 +67,8 @@ function maskRangesPreservingNewlines(content, ranges) {
   return parts.join("");
 }
 
-// Strips real TS/TSX/JSX comments via the TypeScript CST while keeping JSX prose and string/regex literals intact.
-export function stripTsAndJsxComments(filePath, content) {
-  if (!content.includes("//") && !content.includes("/*")) {
-    return content;
-  }
-  const sf = ts.createSourceFile(
-    filePath,
-    content,
-    ts.ScriptTarget.Latest,
-    true,
-  );
+// Strips real TS/TSX/JSX comments from an already-parsed SourceFile while preserving line numbers.
+function stripCommentsFromSourceFile(sf, content) {
   const ranges = [];
   const stack = [sf];
 
@@ -101,6 +92,20 @@ export function stripTsAndJsxComments(filePath, content) {
   }
 
   return maskRangesPreservingNewlines(content, ranges);
+}
+
+// Strips real TS/TSX/JSX comments via the TypeScript CST while keeping JSX prose and string/regex literals intact.
+export function stripTsAndJsxComments(filePath, content) {
+  if (!content.includes("//") && !content.includes("/*")) {
+    return content;
+  }
+  const sf = ts.createSourceFile(
+    filePath,
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  return stripCommentsFromSourceFile(sf, content);
 }
 
 // Strips CSS block comments while preserving quoted strings and newline positions.
@@ -153,16 +158,8 @@ function formatViolation(rootDir, file, line, rule, match) {
   return `${rel}:${line} [${rule}] ${token}`;
 }
 
-// Finds raw HTML `<button>` JSX elements via the TypeScript AST so comments and string literals are ignored.
-function collectRawButtonViolations(rootDir, file, raw, violations) {
-  if (!file.endsWith(".tsx") || !raw.includes("<button")) return;
-  const sf = ts.createSourceFile(
-    file,
-    raw,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
-  );
+// Finds raw HTML `<button>` JSX elements in a parsed TypeScript SourceFile so comments and strings are ignored.
+function collectRawButtonViolations(rootDir, file, sf, violations) {
   const visit = (node) => {
     if (
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
@@ -183,7 +180,14 @@ function collectRawButtonViolations(rootDir, file, raw, violations) {
 // Scans one comment-stripped TS/TSX UI file for disallowed typography, color classes, and raw `<button>` elements.
 function checkScriptFile(rootDir, file, violations) {
   const raw = fs.readFileSync(file, "utf8");
-  const stripped = stripTsAndJsxComments(file, raw);
+  const hasComments = raw.includes("//") || raw.includes("/*");
+  const needsButtonScan = file.endsWith(".tsx") && raw.includes("<button");
+  const sf =
+    hasComments || needsButtonScan
+      ? ts.createSourceFile(file, raw, ts.ScriptTarget.Latest, true)
+      : null;
+  const stripped =
+    hasComments && sf ? stripCommentsFromSourceFile(sf, raw) : raw;
   const lines = stripped.split(/\r?\n/);
 
   lines.forEach((line, index) => {
@@ -194,7 +198,9 @@ function checkScriptFile(rootDir, file, violations) {
       }
     }
   });
-  collectRawButtonViolations(rootDir, file, raw, violations);
+  if (needsButtonScan && sf) {
+    collectRawButtonViolations(rootDir, file, sf, violations);
+  }
 }
 
 // Verifies no CSS file outside `App.css` redeclares custom design tokens.

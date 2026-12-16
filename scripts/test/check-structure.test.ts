@@ -116,8 +116,14 @@ describe("check-structure.mjs", () => {
         "#[cfg(test)]",
         "mod tests;",
         "#[cfg(test)]",
+        "#[allow(dead_code)]",
         "mod contracts_export;",
         "",
+        "// #[cfg(test)] fn commented_out() {}",
+        "/* #[cfg(test)]\n   fn block_commented() {} */",
+        'const RAW_EXAMPLE: &str = r#"#[cfg(test)] fn raw_string() {}"#;',
+        '#[cfg(feature = "test-util")]',
+        "pub fn feature_gated() {}",
         "pub fn prod_line() {}",
         "",
       ].join("\n"),
@@ -189,12 +195,27 @@ describe("check-structure.mjs", () => {
     writeFixture(
       failRoot,
       "core/runtime/src/platform_test_gate.rs",
-      "#[cfg(any(windows, test))]\npub(crate) fn win_only() {}\n",
+      [
+        "#[cfg(",
+        "    any(windows, test)",
+        ")]",
+        "pub(crate) fn win_only() {}",
+        "#[cfg_attr(test, allow(dead_code))]",
+        "fn cfg_attr_leak() {}",
+        "#[allow(dead_code)] #[cfg(test)] fn inline_attr_leak() {}",
+        "pub fn runtime_branch() -> bool { cfg!(test) }",
+        "",
+      ].join("\n"),
+    );
+    writeFixture(
+      failRoot,
+      "core/runtime/src/inner_attr/lib.rs",
+      "#![cfg(test)]\npub fn inner_gated() {}\n",
     );
 
     const failResult = validateStructure(failRoot);
     expect(failResult.ok).toBe(false);
-    expect(failResult.violations).toHaveLength(8);
+    expect(failResult.violations).toHaveLength(12);
     for (const violation of failResult.violations) {
       expect(violation).toContain("[test-isolation]");
     }
@@ -206,6 +227,26 @@ describe("check-structure.mjs", () => {
     expect(
       failResult.violations.some((v) =>
         v.includes("core/runtime/src/platform_test_gate.rs:1"),
+      ),
+    ).toBe(true);
+    expect(
+      failResult.violations.some((v) =>
+        v.includes("core/runtime/src/platform_test_gate.rs:5"),
+      ),
+    ).toBe(true);
+    expect(
+      failResult.violations.some((v) =>
+        v.includes("core/runtime/src/platform_test_gate.rs:7"),
+      ),
+    ).toBe(true);
+    expect(
+      failResult.violations.some((v) =>
+        v.includes("core/runtime/src/platform_test_gate.rs:8"),
+      ),
+    ).toBe(true);
+    expect(
+      failResult.violations.some((v) =>
+        v.includes("core/runtime/src/inner_attr/lib.rs:1"),
       ),
     ).toBe(true);
     expect(

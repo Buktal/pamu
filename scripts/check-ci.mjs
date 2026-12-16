@@ -2,9 +2,10 @@
  * Mirrors `.github/workflows/ci.yml` locally with dependency-safe parallel DAG stages:
  * Stage 1 (parallel): Biome lint, design tokens, structure rules, bidirectional contract/IPC
  * symmetry, and rustfmt.
- * Stage 2 (sequential): TypeScript contract generation and clean-diff verification.
- * Stage 3 (parallel DAG): Claude bridge -> license check & TypeScript tests, 3-way TypeScript
- * type-checks, and Rust Clippy -> workspace tests (`cargo nextest` once Clippy and Claude bridge succeed).
+ * Stage 2 (sequential): Claude bridge build (required by `pamu` Tauri resources), TypeScript
+ * contract generation, and clean-diff verification.
+ * Stage 3 (parallel DAG): license check, 3-way TypeScript type-checks, TypeScript tests, and
+ * Rust Clippy + workspace/doc tests.
  */
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -68,30 +69,76 @@ export function hasCargoNextest(env = process.env) {
   return !result.error && result.status === 0;
 }
 
-// Builds the Rust workspace test step list, using `cargo nextest` + doctests when available.
-export function buildRustTestSteps(useNextest) {
+// Builds the Rust Clippy step pair (`--all-targets` + production 100-line cap) for `targetFlags`.
+export function buildRustClippySteps(targetFlags = ["--workspace"]) {
+  return [
+    {
+      index: 14,
+      name: "Check Rust lints",
+      command: "cargo",
+      args: [
+        "clippy",
+        "--locked",
+        ...targetFlags,
+        "--all-targets",
+        "--keep-going",
+        "--",
+        "-D",
+        "warnings",
+      ],
+    },
+    {
+      index: 15,
+      name: "Check Rust 100-line function limit",
+      command: "cargo",
+      args: [
+        "clippy",
+        "--locked",
+        ...targetFlags,
+        "--lib",
+        "--bins",
+        "--keep-going",
+        "--",
+        "-D",
+        "warnings",
+        "-D",
+        "clippy::too_many_lines",
+      ],
+    },
+  ];
+}
+
+// Builds the Rust test step list for `targetFlags`, using `cargo nextest` + doctests when available.
+export function buildRustTestSteps(
+  useNextest,
+  targetFlags = ["--workspace"],
+  { includeDocTests = true } = {},
+) {
   if (useNextest) {
-    return [
+    const steps = [
       {
         index: 16,
         name: "Run Rust workspace tests (cargo-nextest)",
         command: "cargo",
-        args: ["nextest", "run", "--locked", "--workspace", "--no-fail-fast"],
+        args: ["nextest", "run", "--locked", ...targetFlags, "--no-fail-fast"],
       },
-      {
+    ];
+    if (includeDocTests) {
+      steps.push({
         index: 16,
         name: "Run Rust doc tests",
         command: "cargo",
-        args: ["test", "--locked", "--workspace", "--doc"],
-      },
-    ];
+        args: ["test", "--locked", ...targetFlags, "--doc"],
+      });
+    }
+    return steps;
   }
   return [
     {
       index: 16,
       name: "Run Rust workspace tests",
       command: "cargo",
-      args: ["test", "--locked", "--workspace", "--no-fail-fast"],
+      args: ["test", "--locked", ...targetFlags, "--no-fail-fast"],
     },
   ];
 }
@@ -132,27 +179,30 @@ export const STAGE1_STATIC_STEPS = [
 const CONTRACTS_CLEAN_SCRIPT =
   "import { execFileSync } from 'node:child_process'; const dirty = execFileSync('git', ['status', '--porcelain', '--', 'packages/contracts'], { encoding: 'utf8' }).trim(); if (dirty) { console.error('Generated contracts out of sync:\\n' + dirty); process.exit(1); }";
 
-export const STAGE2_CONTRACT_STEPS = [
-  {
-    index: 6,
-    name: "Build generated TypeScript contracts",
-    command: "bun",
-    args: ["run", "build:contracts"],
-  },
-  {
-    index: 7,
-    name: "Verify generated TypeScript contracts are clean",
-    command: "bun",
-    args: ["-e", CONTRACTS_CLEAN_SCRIPT],
-  },
-];
-
-const STAGE3_BRIDGE_STEP = {
-  index: 8,
+export const STAGE2_BRIDGE_STEP = {
+  index: 6,
   name: "Build Claude bridge",
   command: "bun",
   args: ["run", "build:claude"],
 };
+
+export const CONTRACTS_CLEAN_STEP = {
+  index: 8,
+  name: "Verify generated TypeScript contracts are clean",
+  command: "bun",
+  args: ["-e", CONTRACTS_CLEAN_SCRIPT],
+};
+
+export const STAGE2_CONTRACT_STEPS = [
+  STAGE2_BRIDGE_STEP,
+  {
+    index: 7,
+    name: "Build generated TypeScript contracts",
+    command: "bun",
+    args: ["run", "build:contracts"],
+  },
+  CONTRACTS_CLEAN_STEP,
+];
 
 const STAGE3_LICENSES_STEP = {
   index: 9,
@@ -189,40 +239,9 @@ export const STAGE3_TS_TEST_STEP = {
   args: ["test"],
 };
 
-const RUST_CLIPPY_STEP = {
-  index: 14,
-  name: "Check Rust lints",
-  command: "cargo",
-  args: [
-    "clippy",
-    "--locked",
-    "--workspace",
-    "--all-targets",
-    "--keep-going",
-    "--",
-    "-D",
-    "warnings",
-  ],
-};
+const [RUST_CLIPPY_STEP, RUST_CLIPPY_PROD_STEP] = buildRustClippySteps();
 
-export const RUST_CLIPPY_PROD_STEP = {
-  index: 15,
-  name: "Check Rust 100-line function limit",
-  command: "cargo",
-  args: [
-    "clippy",
-    "--locked",
-    "--workspace",
-    "--lib",
-    "--bins",
-    "--keep-going",
-    "--",
-    "-D",
-    "warnings",
-    "-D",
-    "clippy::too_many_lines",
-  ],
-};
+export { RUST_CLIPPY_PROD_STEP };
 
 const TOTAL_LOGICAL_STEPS = 16;
 
@@ -311,8 +330,36 @@ function reportBufferedResults(results) {
   }
 }
 
-// Runs Rust Clippy immediately in Stage 3, then awaits the Claude bridge bundle before starting workspace tests.
-async function runRustTrack(useNextest, bridgePromise) {
+// Executes an independent list of steps concurrently and exits non-zero if any step fails.
+export async function runParallelStepsCli(steps, { label }) {
+  const suiteStartMs = Date.now();
+  const results = await Promise.all(
+    steps.map((step) => runStepAsync(step, { bufferOutput: true })),
+  );
+  let failed = false;
+
+  for (const result of results) {
+    if (result.ok) {
+      console.log(`Passed ${result.step.name} (${result.elapsedSec}s)`);
+    } else {
+      failed = true;
+      console.error(`\nFailed ${result.step.name} (${result.elapsedSec}s):`);
+      if (result.output.trim().length > 0) {
+        process.stderr.write(result.output);
+      }
+    }
+  }
+
+  const totalSec = ((Date.now() - suiteStartMs) / 1000).toFixed(2);
+  if (failed) {
+    console.error(`\n${label} failed in ${totalSec}s.`);
+    process.exit(1);
+  }
+  console.log(`\nAll ${steps.length} ${label} passed in ${totalSec}s.`);
+}
+
+// Runs Rust Clippy (`--all-targets` + 100-line production limit) followed by workspace/doc tests.
+async function runRustTrack(useNextest) {
   const clippyResult = await runStepAsync(RUST_CLIPPY_STEP, {
     bufferOutput: false,
   });
@@ -336,15 +383,6 @@ async function runRustTrack(useNextest, bridgePromise) {
       ok: false,
       results: [clippyResult, clippyProdResult],
       failed: clippyProdResult,
-    };
-  }
-
-  const bridgeResult = await bridgePromise;
-  if (!bridgeResult.ok) {
-    return {
-      ok: true,
-      results: [clippyResult, clippyProdResult],
-      failed: null,
     };
   }
 
@@ -373,7 +411,9 @@ async function runCli() {
   );
   reportBufferedResults(stage1Results);
 
-  console.log("\nStage 2/3: Syncing generated TypeScript contracts...");
+  console.log(
+    "\nStage 2/3: Building Claude bridge and syncing generated TypeScript contracts...",
+  );
   const stage2 = await runTrackSequential(STAGE2_CONTRACT_STEPS, {
     bufferOutput: false,
   });
@@ -386,45 +426,35 @@ async function runCli() {
 
   const useNextest = hasCargoNextest();
   console.log(
-    `\nStage 3/3: Running Bridge -> Licenses/TS tests, 3-way type-checks, and Rust track (${useNextest ? "cargo-nextest" : "cargo test"}) in parallel...`,
+    `\nStage 3/3: Running Licenses, 3-way type-checks, TS tests, and Rust track (${useNextest ? "cargo-nextest" : "cargo test"}) in parallel...`,
   );
 
-  const bridgePromise = runStepAsync(STAGE3_BRIDGE_STEP, {
+  const licensesPromise = runStepAsync(STAGE3_LICENSES_STEP, {
     bufferOutput: true,
   });
-  const licensesPromise = bridgePromise.then((res) =>
-    res.ok ? runStepAsync(STAGE3_LICENSES_STEP, { bufferOutput: true }) : null,
-  );
-  const tsTestPromise = bridgePromise.then((res) =>
-    res.ok ? runStepAsync(STAGE3_TS_TEST_STEP, { bufferOutput: true }) : null,
-  );
+  const tsTestPromise = runStepAsync(STAGE3_TS_TEST_STEP, {
+    bufferOutput: true,
+  });
   const typecheckResultsPromise = Promise.all(
     STAGE3_TYPECHECK_STEPS.map((step) =>
       runStepAsync(step, { bufferOutput: true }),
     ),
   );
-  const rustOutcomePromise = runRustTrack(useNextest, bridgePromise);
+  const rustOutcomePromise = runRustTrack(useNextest);
 
-  const [
-    bridgeResult,
-    licensesResult,
-    typecheckResults,
-    tsTestResult,
-    rustOutcome,
-  ] = await Promise.all([
-    bridgePromise,
-    licensesPromise,
-    typecheckResultsPromise,
-    tsTestPromise,
-    rustOutcomePromise,
-  ]);
+  const [licensesResult, typecheckResults, tsTestResult, rustOutcome] =
+    await Promise.all([
+      licensesPromise,
+      typecheckResultsPromise,
+      tsTestPromise,
+      rustOutcomePromise,
+    ]);
 
   console.log("\nFrontend & license summary:");
   const frontendFailure = printBufferedResults([
-    bridgeResult,
-    ...(licensesResult ? [licensesResult] : []),
+    licensesResult,
     ...typecheckResults,
-    ...(tsTestResult ? [tsTestResult] : []),
+    tsTestResult,
   ]);
 
   if (!rustOutcome.ok && rustOutcome.failed) {

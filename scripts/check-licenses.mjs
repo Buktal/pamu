@@ -404,60 +404,60 @@ export function runCargoDenyLicenses(rootDir, runners = {}) {
 
 // Executes `--write` (regenerate notices) or `--check` (policy + drift verification).
 function runCli() {
-  const rootDir = process.cwd();
-  const mode = process.argv.includes("--write") ? "write" : "check";
-  if (mode === "check") {
-    try {
+  try {
+    const rootDir = process.cwd();
+    const mode = process.argv.includes("--write") ? "write" : "check";
+    if (mode === "check") {
       runCargoDenyLicenses(rootDir);
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
+    }
+    const rustDeps = collectRustProductionDeps(rootDir);
+    const jsDeps = collectJsProductionDeps(rootDir);
+    const allDeps = [...rustDeps, ...jsDeps];
+
+    const audit = validateDependencies(allDeps);
+    if (!audit.ok) {
+      console.error("Third-party license policy check failed:");
+      for (const violation of audit.violations) {
+        console.error(`  - ${violation}`);
+      }
       process.exit(1);
     }
-  }
-  const rustDeps = collectRustProductionDeps(rootDir);
-  const jsDeps = collectJsProductionDeps(rootDir);
-  const allDeps = [...rustDeps, ...jsDeps];
 
-  const audit = validateDependencies(allDeps);
-  if (!audit.ok) {
-    console.error("Third-party license policy check failed:");
-    for (const violation of audit.violations) {
-      console.error(`  - ${violation}`);
+    const expectedContent = renderThirdPartyNotices(rustDeps, jsDeps);
+    const noticesPath = path.join(rootDir, NOTICES_FILENAME);
+
+    if (mode === "write") {
+      fs.writeFileSync(noticesPath, expectedContent, "utf8");
+      console.log(
+        `Generated ${NOTICES_FILENAME} (${rustDeps.length} Rust crates, ${jsDeps.length} JavaScript packages).`,
+      );
+      return;
     }
-    process.exit(1);
-  }
 
-  const expectedContent = renderThirdPartyNotices(rustDeps, jsDeps);
-  const noticesPath = path.join(rootDir, NOTICES_FILENAME);
+    if (!fs.existsSync(noticesPath)) {
+      console.error(
+        `Missing ${NOTICES_FILENAME}. Run \`bun run licenses:generate\` to create it.`,
+      );
+      process.exit(1);
+    }
 
-  if (mode === "write") {
-    fs.writeFileSync(noticesPath, expectedContent, "utf8");
+    const actualContent = fs
+      .readFileSync(noticesPath, "utf8")
+      .replace(/\r\n/g, "\n");
+    if (actualContent !== expectedContent) {
+      console.error(
+        `${NOTICES_FILENAME} is out of date. Run \`bun run licenses:generate\` and commit the updated file.`,
+      );
+      process.exit(1);
+    }
+
     console.log(
-      `Generated ${NOTICES_FILENAME} (${rustDeps.length} Rust crates, ${jsDeps.length} JavaScript packages).`,
+      `Third-party license check passed (${rustDeps.length} Rust crates, ${jsDeps.length} JavaScript packages).`,
     );
-    return;
-  }
-
-  if (!fs.existsSync(noticesPath)) {
-    console.error(
-      `Missing ${NOTICES_FILENAME}. Run \`bun run licenses:generate\` to create it.`,
-    );
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
     process.exit(1);
   }
-
-  const actualContent = fs
-    .readFileSync(noticesPath, "utf8")
-    .replace(/\r\n/g, "\n");
-  if (actualContent !== expectedContent) {
-    console.error(
-      `${NOTICES_FILENAME} is out of date. Run \`bun run licenses:generate\` and commit the updated file.`,
-    );
-    process.exit(1);
-  }
-
-  console.log(
-    `Third-party license check passed (${rustDeps.length} Rust crates, ${jsDeps.length} JavaScript packages).`,
-  );
 }
 
 const currentFile = fileURLToPath(import.meta.url);

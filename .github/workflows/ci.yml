@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   packages: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,8 +25,6 @@ jobs:
       docs: ${{ steps.filter.outputs.docs }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -34,6 +33,7 @@ jobs:
               - 'apps/desktop/ui/**'
               - 'apps/desktop/test/**'
               - 'apps/desktop/package.json'
+              - 'apps/desktop/index.html'
               - 'apps/desktop/tsconfig*.json'
               - 'apps/desktop/vite.config.ts'
               - 'packages/contracts/**'
@@ -41,6 +41,7 @@ jobs:
               - 'core/adapters/claude/bridge/**'
               - 'package.json'
               - 'bun.lock'
+              - 'bunfig.toml'
               - 'biome.json'
               - 'tsconfig*.json'
               - 'DESIGN.md'
@@ -56,20 +57,43 @@ jobs:
               - 'deny.toml'
               - '.cargo/**'
               - '.config/**'
+              - 'package.json'
+              - 'apps/desktop/package.json'
+              - 'bun.lock'
+              - 'scripts/build-claude-bridge.mjs'
               - 'scripts/check-licenses.mjs'
-              - 'scripts/check-contracts-symmetry.mjs'
-              - 'scripts/contracts-symmetry/**'
-              - 'scripts/check-structure.mjs'
               - 'THIRD-PARTY-NOTICES.md'
+              - 'docker/ci.Dockerfile'
               - '.github/workflows/ci.yml'
             docs:
               - 'docs/**'
               - '*.md'
 
+  docs:
+    name: Docs & Release Invariants
+    needs: changes
+    if: needs.changes.outputs.docs == 'true' && needs.changes.outputs.frontend != 'true' && needs.changes.outputs.rust != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Install JavaScript dependencies
+        run: bun install --frozen-lockfile
+      - name: Verify docs and release invariants
+        run: bun test scripts/test/early-preview-docs.test.ts scripts/test/release-scripts.test.ts
+
   frontend:
     name: Frontend & Static Checks
     needs: changes
-    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true' || needs.changes.outputs.docs == 'true'
+    if: needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -77,6 +101,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
@@ -86,7 +112,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/tsc
-          key: tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'scripts/tsconfig.json') }}-${{ github.sha }}
+          key: tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'scripts/tsconfig.json') }}-${{ hashFiles('apps/desktop/ui/**', 'apps/desktop/test/**', 'packages/contracts/**', 'scripts/**') }}
           restore-keys: |
             tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'tsconfig*.json', 'apps/desktop/tsconfig*.json', 'scripts/tsconfig.json') }}-
             tsc-${{ runner.os }}-
@@ -119,7 +145,7 @@ jobs:
         continue-on-error: true
         run: bun test
       - name: Summarize frontend & static checks
-        if: always()
+        if: ${{ !cancelled() && steps.biome.outcome != 'skipped' }}
         run: |
           failed=0
           check() {
@@ -144,6 +170,9 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/buktal/pamu-ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -156,6 +185,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-rust-lint-v2
+          cache-bin: false
           cache-on-failure: true
       - name: Check Rust formatting
         id: fmt
@@ -166,7 +196,11 @@ jobs:
         continue-on-error: true
         run: |
           bun run build:contracts
-          git diff --exit-code -- packages/contracts
+          if [[ -n "$(git status --porcelain -- packages/contracts)" ]]; then
+            git status --short -- packages/contracts
+            git diff -- packages/contracts
+            exit 1
+          fi
       - name: Check third-party licenses and notices
         id: licenses
         continue-on-error: true
@@ -180,7 +214,7 @@ jobs:
         continue-on-error: true
         run: cargo clippy --locked --workspace --lib --bins --keep-going -- -D warnings -D clippy::too_many_lines
       - name: Summarize Rust lint checks
-        if: always()
+        if: ${{ !cancelled() && steps.fmt.outcome != 'skipped' }}
         run: |
           failed=0
           check() {
@@ -203,6 +237,9 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/buktal/pamu-ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -215,6 +252,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: ci-rust-test-v2
+          cache-bin: false
           cache-on-failure: true
       - name: Run Rust workspace tests
         id: nextest
@@ -225,7 +263,7 @@ jobs:
         continue-on-error: true
         run: cargo test --locked --workspace --doc
       - name: Summarize Rust test checks
-        if: always()
+        if: ${{ !cancelled() && steps.nextest.outcome != 'skipped' }}
         run: |
           failed=0
           if [[ "${{ steps.nextest.outcome }}" != "success" ]]; then
@@ -285,7 +323,7 @@ jobs:
         continue-on-error: true
         run: cargo clippy --locked --workspace --lib --bins --keep-going -- -D warnings -D clippy::too_many_lines
       - name: Summarize cross-platform Clippy
-        if: always()
+        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
         shell: bash
         run: |
           failed=0
@@ -301,7 +339,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [changes, frontend, rust-lint, rust-test, rust-cross-clippy]
+    needs: [changes, docs, frontend, rust-lint, rust-test, rust-cross-clippy]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -311,6 +349,7 @@ jobs:
           failed=0
           for result in \
             "changes:${{ needs.changes.result }}" \
+            "docs:${{ needs.docs.result }}" \
             "frontend:${{ needs.frontend.result }}" \
             "rust-lint:${{ needs.rust-lint.result }}" \
             "rust-test:${{ needs.rust-test.result }}" \

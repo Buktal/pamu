@@ -1,0 +1,3 @@
+*
+!scripts/release/install-ubuntu-build-dependencies.sh
+!rust-toolchain.toml

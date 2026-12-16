@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import ts from "typescript";
 
+import { stripRustCommentsAndStrings } from "./contracts-symmetry/rust.mjs";
 import {
   inspectTsCodeRules,
   MAX_FN_LINES,
@@ -41,10 +42,14 @@ const EXCLUDED_REL_DIRS = new Set([
 const PROD_EXTENSIONS = new Set([".ts", ".tsx", ".rs", ".js", ".mjs", ".css"]);
 const FORBIDDEN_TS_TEST_FILE =
   /(?:\.(?:test|spec)\.(?:ts|tsx|js|mjs)|^testing\.(?:ts|tsx|js|mjs))$/;
-const RUST_ANY_CFG_TEST_ATTR = /^\s*#\[cfg\([^\]]*\btest\b[^\]]*\)\]/;
-const RUST_EXACT_CFG_TEST_ATTR = /^\s*#\[cfg\(\s*test\s*\)\]/;
+const DELIMITER_PAIRS = { "(": ")", "[": "]", "{": "}" };
+const RUST_CFG_ATTR_HEADER =
+  /^\s*(?:[A-Za-z_][A-Za-z0-9_]*::)*cfg(?:_attr)?\s*\(/;
+const RUST_EXACT_CFG_TEST_BODY = /^\s*cfg\s*\(\s*test\s*\)\s*$/;
+const RUST_CFG_MACRO_PATTERN = /(?:^|[^A-Za-z0-9_])cfg!\s*([([{])/g;
+const RUST_TEST_IDENT = /\btest\b/;
 const OUT_OF_LINE_RUST_MOD =
-  /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[a-zA-Z_][a-zA-Z0-9_]*\s*;/;
+  /^(?:pub(?:\([^)]*\))?\s+)?mod\s+[a-zA-Z_][a-zA-Z0-9_]*\s*;/;
 const RUST_ENTRY_FILES = new Set(["mod.rs", "lib.rs"]);
 
 // Converts an absolute path to a POSIX-style path relative to `rootDir`.
@@ -109,42 +114,101 @@ export function countProductionLines(content) {
   return content.replace(/\r?\n$/, "").split(/\r?\n/).length;
 }
 
-// Returns 1-based line numbers of disallowed `#[cfg(...test...)]` attributes in a production Rust file.
-// Only exact `#[cfg(test)]` attached to an out-of-line `mod <name>;` inside `mod.rs` or `lib.rs` is allowed.
+// Finds the matching closing delimiter index for `(`, `[`, or `{` at `openIndex` in stripped Rust source.
+function findClosingDelimiter(source, openIndex) {
+  const open = source[openIndex];
+  const close = DELIMITER_PAIRS[open];
+  if (!close) return -1;
+  let depth = 0;
+  for (let i = openIndex; i < source.length; i += 1) {
+    if (source[i] === open) {
+      depth += 1;
+    } else if (source[i] === close) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+// Returns the 1-based line number for a character offset in a newline-preserved source string.
+function lineNumberAt(source, index) {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) {
+    if (source[i] === "\n") line += 1;
+  }
+  return line;
+}
+
+// Checks whether `cleaned` at `startIndex` is followed (across whitespace and outer attributes) by `mod <name>;`.
+function isFollowedByOutOfLineMod(cleaned, startIndex) {
+  let cursor = startIndex;
+  while (cursor < cleaned.length) {
+    while (cursor < cleaned.length && /\s/.test(cleaned[cursor])) {
+      cursor += 1;
+    }
+    if (cleaned[cursor] === "#" && cleaned[cursor + 1] === "[") {
+      const closeIdx = findClosingDelimiter(cleaned, cursor + 1);
+      if (closeIdx === -1) return false;
+      cursor = closeIdx + 1;
+      continue;
+    }
+    return OUT_OF_LINE_RUST_MOD.test(cleaned.slice(cursor));
+  }
+  return false;
+}
+
+// Returns 1-based line numbers of disallowed `#[cfg(...test...)]`, `#[cfg_attr(...test...)]`, and `cfg!(...test...)`
+// forms in a production Rust file. Only outer `#[cfg(test)]` attached to an out-of-line `mod <name>;` in `mod.rs`/`lib.rs` is allowed.
 export function findDisallowedRustCfgTestLines(fileName, content) {
   if (content.length === 0) return [];
-  const lines = content.replace(/\r?\n$/, "").split(/\r?\n/);
-  const violations = [];
+  const cleaned = stripRustCommentsAndStrings(content);
+  const violationLines = new Set();
   const isEntryFile = RUST_ENTRY_FILES.has(fileName);
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const attrMatch = lines[i].match(RUST_ANY_CFG_TEST_ATTR);
-    if (!attrMatch) continue;
-
-    const exactMatch = lines[i].match(RUST_EXACT_CFG_TEST_ATTR);
-    if (isEntryFile && exactMatch) {
-      const remainder = lines[i].slice(exactMatch[0].length);
-      if (OUT_OF_LINE_RUST_MOD.test(remainder)) continue;
-
-      let j = i + 1;
-      while (j < lines.length) {
-        const trimmed = lines[j].trim();
-        if (
-          trimmed === "" ||
-          trimmed.startsWith("//") ||
-          trimmed.startsWith("#[")
-        ) {
-          j += 1;
-          continue;
-        }
-        break;
-      }
-      if (j < lines.length && OUT_OF_LINE_RUST_MOD.test(lines[j])) continue;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    if (cleaned[i] !== "#") continue;
+    let isInner = false;
+    let openBracket = -1;
+    if (cleaned[i + 1] === "[") {
+      openBracket = i + 1;
+    } else if (cleaned[i + 1] === "!" && cleaned[i + 2] === "[") {
+      isInner = true;
+      openBracket = i + 2;
+    } else {
+      continue;
     }
 
-    violations.push(i + 1);
+    const closeBracket = findClosingDelimiter(cleaned, openBracket);
+    if (closeBracket === -1) continue;
+    const body = cleaned.slice(openBracket + 1, closeBracket);
+    if (RUST_CFG_ATTR_HEADER.test(body) && RUST_TEST_IDENT.test(body)) {
+      const allowed =
+        !isInner &&
+        isEntryFile &&
+        RUST_EXACT_CFG_TEST_BODY.test(body) &&
+        isFollowedByOutOfLineMod(cleaned, closeBracket + 1);
+      if (!allowed) {
+        violationLines.add(lineNumberAt(cleaned, i));
+      }
+      i = closeBracket;
+    }
   }
-  return violations;
+
+  for (const match of cleaned.matchAll(RUST_CFG_MACRO_PATTERN)) {
+    const delimPos = match.index + match[0].length - 1;
+    const closePos = findClosingDelimiter(cleaned, delimPos);
+    const body =
+      closePos === -1
+        ? cleaned.slice(delimPos + 1)
+        : cleaned.slice(delimPos + 1, closePos);
+    if (RUST_TEST_IDENT.test(body)) {
+      const cfgStart = match.index + match[0].indexOf("cfg!");
+      violationLines.add(lineNumberAt(cleaned, cfgStart));
+    }
+  }
+
+  return [...violationLines].sort((a, b) => a - b);
 }
 
 // Extracts module import/export specifiers with 1-based line numbers using the TypeScript compiler AST.

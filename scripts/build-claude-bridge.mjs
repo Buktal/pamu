@@ -1,9 +1,9 @@
 /**
  * Builds the standalone Claude adapter bridge bundle (`core/adapters/claude/bridge/dist/claude-bridge.mjs`).
- * Skips redundant `bun install` runs locally when `node_modules` already matches `package.json` + `bun.lock`,
- * and skips rebuilding when the bundle is already newer than all inputs (unless `--force` or `CI` is set).
+ * Skips redundant `bun install` runs locally when `node_modules` already matches dependency manifests,
+ * and skips rebuilding when a non-empty bundle is strictly newer than all bridge and `@pamu/contracts` inputs
+ * (unless `--force` or `CI` is set).
  */
-
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -13,20 +13,32 @@ import { fileURLToPath } from "node:url";
 
 import { resolveCommand } from "./check-ci.mjs";
 
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 const BRIDGE_REL_DIR = path.join("core", "adapters", "claude", "bridge");
+const CONTRACTS_REL_DIR = path.join("packages", "contracts");
 const INSTALL_STAMP_FILE = ".pamu-install.sha256";
 const BUNDLE_REL_PATH = path.join("dist", "claude-bridge.mjs");
 
-// Computes a deterministic hash of bridge dependency manifests to detect when `bun install` is required.
-export function computeBridgeManifestHash(bridgeDir) {
+// Computes a deterministic hash of bridge dependency manifests (failing closed if required files are missing).
+export function computeBridgeManifestHash(
+  bridgeDir,
+  repoRoot = path.resolve(bridgeDir, "..", "..", "..", ".."),
+) {
   const hash = createHash("sha256");
   for (const rel of ["package.json", "bun.lock"]) {
     const full = path.join(bridgeDir, rel);
-    if (fs.existsSync(full)) {
-      hash.update(rel);
-      hash.update("\0");
-      hash.update(fs.readFileSync(full));
+    if (!fs.existsSync(full)) {
+      throw new Error(`Missing required Claude bridge manifest: ${full}`);
     }
+    hash.update(rel);
+    hash.update("\0");
+    hash.update(fs.readFileSync(full));
+  }
+  const bunfigPath = path.join(repoRoot, "bunfig.toml");
+  if (fs.existsSync(bunfigPath)) {
+    hash.update("bunfig.toml\0");
+    hash.update(fs.readFileSync(bunfigPath));
   }
   return hash.digest("hex");
 }
@@ -44,14 +56,26 @@ function newestMtimeMs(targetPath) {
   return maxMs;
 }
 
-// Returns whether the compiled bridge bundle is already newer than all bridge inputs.
-export function isBridgeBundleFresh(bridgeDir) {
+// Returns whether the compiled bridge bundle is non-empty and strictly newer than all bridge & contract inputs.
+export function isBridgeBundleFresh(
+  bridgeDir,
+  repoRoot = path.resolve(bridgeDir, "..", "..", "..", ".."),
+) {
   const bundlePath = path.join(bridgeDir, BUNDLE_REL_PATH);
   if (!fs.existsSync(bundlePath)) return false;
-  const bundleMtime = fs.statSync(bundlePath).mtimeMs;
-  const inputs = ["package.json", "bun.lock", "tsconfig.json", "src"];
-  for (const rel of inputs) {
-    if (newestMtimeMs(path.join(bridgeDir, rel)) > bundleMtime) {
+  const bundleStat = fs.statSync(bundlePath);
+  if (!bundleStat.isFile() || bundleStat.size === 0) return false;
+  const bundleMtime = bundleStat.mtimeMs;
+
+  const inputPaths = [
+    path.join(bridgeDir, "package.json"),
+    path.join(bridgeDir, "bun.lock"),
+    path.join(bridgeDir, "tsconfig.json"),
+    path.join(bridgeDir, "src"),
+    path.join(repoRoot, CONTRACTS_REL_DIR),
+  ];
+  for (const inputPath of inputPaths) {
+    if (newestMtimeMs(inputPath) >= bundleMtime) {
       return false;
     }
   }
@@ -79,10 +103,10 @@ function runCli() {
     process.argv.includes("--force") ||
     process.env.CI === "true" ||
     process.env.CI === "1";
-  const bridgeDir = path.resolve(process.cwd(), BRIDGE_REL_DIR);
+  const bridgeDir = path.join(DEFAULT_REPO_ROOT, BRIDGE_REL_DIR);
   const nodeModulesDir = path.join(bridgeDir, "node_modules");
   const stampPath = path.join(nodeModulesDir, INSTALL_STAMP_FILE);
-  const manifestHash = computeBridgeManifestHash(bridgeDir);
+  const manifestHash = computeBridgeManifestHash(bridgeDir, DEFAULT_REPO_ROOT);
 
   const installCurrent =
     !force &&
@@ -101,7 +125,7 @@ function runCli() {
     fs.writeFileSync(stampPath, `${manifestHash}\n`, "utf8");
   }
 
-  if (installCurrent && isBridgeBundleFresh(bridgeDir)) {
+  if (installCurrent && isBridgeBundleFresh(bridgeDir, DEFAULT_REPO_ROOT)) {
     console.log("Claude bridge bundle is up to date.");
     return;
   }
@@ -111,5 +135,10 @@ function runCli() {
 
 const currentFile = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === currentFile) {
-  runCli();
+  try {
+    runCli();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 }

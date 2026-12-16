@@ -100,8 +100,9 @@ describe("check-ci.mjs", () => {
     ]);
   });
 
-  test("verifies contracts cleanliness with git status --porcelain and runs cleanly under bun", async () => {
-    const verifyStep = STAGE2_CONTRACT_STEPS.find((s) => s.index === 7);
+  test("verifies Claude bridge runs before contracts and cleanliness check runs cleanly under bun", async () => {
+    expect(STAGE2_CONTRACT_STEPS[0]?.args).toEqual(["run", "build:claude"]);
+    const verifyStep = STAGE2_CONTRACT_STEPS.find((s) => s.index === 8);
     expect(verifyStep).toBeDefined();
     expect(verifyStep?.command).toBe("bun");
     expect(verifyStep?.args[0]).toBe("-e");

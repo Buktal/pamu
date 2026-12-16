@@ -7,15 +7,41 @@ pre-commit:
   commands:
     biome:
       glob: "*.{js,mjs,cjs,ts,tsx,jsx,json,jsonc,css}"
-      run: ./node_modules/.bin/biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      run: ./node_modules/.bin/biome check --error-on-warnings --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
     design-tokens:
-      glob: "apps/desktop/ui/**/*.{ts,tsx,css}"
+      glob:
+        - "apps/desktop/ui/*.{ts,tsx,css}"
+        - "apps/desktop/ui/**/*.{ts,tsx,css}"
       run: node scripts/check-design-tokens.mjs
     structure:
-      glob: "{apps/desktop/ui,packages,core,apps/desktop/src-tauri/src,scripts}/**/*.{ts,tsx,js,mjs,css,rs}"
+      glob:
+        - "apps/desktop/ui/*.{ts,tsx,js,mjs,css}"
+        - "apps/desktop/ui/**/*.{ts,tsx,js,mjs,css}"
+        - "packages/*.{ts,tsx,js,mjs}"
+        - "packages/**/*.{ts,tsx,js,mjs}"
+        - "core/*.{rs,js,mjs,ts,tsx}"
+        - "core/**/*.{rs,js,mjs,ts,tsx}"
+        - "core/provider-api/Cargo.toml"
+        - "apps/desktop/src-tauri/src/*.rs"
+        - "apps/desktop/src-tauri/src/**/*.rs"
+        - "scripts/*.{ts,tsx,js,mjs}"
+        - "scripts/**/*.{ts,tsx,js,mjs}"
       run: node scripts/check-structure.mjs
     contracts-symmetry:
-      glob: "{apps/desktop/ui,apps/desktop/src-tauri/src,packages/contracts,core/provider-api/src,core/runtime/src}/**/*.{ts,tsx,rs}"
+      glob:
+        - "apps/desktop/ui/*.{ts,tsx}"
+        - "apps/desktop/ui/**/*.{ts,tsx}"
+        - "apps/desktop/test/*.{ts,tsx}"
+        - "apps/desktop/test/**/*.{ts,tsx}"
+        - "apps/desktop/src-tauri/src/*.rs"
+        - "apps/desktop/src-tauri/src/**/*.rs"
+        - "packages/contracts/*.ts"
+        - "packages/contracts/**/*.ts"
+        - "core/provider-api/src/*.rs"
+        - "core/provider-api/src/**/*.rs"
+        - "core/runtime/src/*.rs"
+        - "core/runtime/src/**/*.rs"
+        - "core/adapters/**/*.rs"
       run: node scripts/check-contracts-symmetry.mjs
     rustfmt:
       glob: "*.rs"
@@ -24,4 +50,4 @@ pre-commit:
 pre-push:
   commands:
     check-changed:
-      run: node scripts/check-changed.mjs
+      run: node scripts/check-changed.mjs --pre-push

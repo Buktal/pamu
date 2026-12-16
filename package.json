@@ -15,7 +15,7 @@
     "tauri": "bun run --cwd apps/desktop tauri",
     "build": "tsc -b && bun run --cwd apps/desktop build",
     "build:claude": "node scripts/build-claude-bridge.mjs",
-    "build:contracts": "cargo test --locked --workspace --lib export_bindings",
+    "build:contracts": "node scripts/build-claude-bridge.mjs && cargo test --locked --workspace --lib export_bindings",
     "check:changed": "node scripts/check-changed.mjs",
     "check:ci": "node scripts/check-ci.mjs",
     "check:contracts": "node scripts/check-contracts-symmetry.mjs",

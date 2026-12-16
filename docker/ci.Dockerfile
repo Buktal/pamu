@@ -6,9 +6,13 @@ FROM ubuntu:24.04
 ARG DEBIAN_FRONTEND=noninteractive
 ARG NODE_MAJOR=24
 ARG BUN_VERSION=1.4.4
+ARG CARGO_DENY_VERSION=0.22.3
+ARG NEXTEST_VERSION=0.9.154
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C link-arg=-fuse-ld=mold" \
     PATH="/usr/local/cargo/bin:/usr/local/bin:${PATH}"
 
 COPY scripts/release/install-ubuntu-build-dependencies.sh /tmp/install-ubuntu-build-dependencies.sh
@@ -16,7 +20,7 @@ COPY rust-toolchain.toml /tmp/rust-toolchain.toml
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-      build-essential ca-certificates curl git pkg-config unzip xz-utils \
+      build-essential ca-certificates curl git pkg-config unzip xz-utils zstd \
     && bash /tmp/install-ubuntu-build-dependencies.sh \
     # Node.js 24 LTS
     && curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - \
@@ -30,11 +34,12 @@ RUN apt-get update \
     && RUST_CHANNEL="$(tr -d '\r' < /tmp/rust-toolchain.toml | sed -n 's/^channel *= *"\([^"]*\)"/\1/p')" \
     && test -n "${RUST_CHANNEL}" \
     && curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "${RUST_CHANNEL}" --component rustfmt,clippy \
-    # Prebuilt cargo-nextest and cargo-deny in /usr/local/bin (outside CARGO_HOME cache)
-    && curl -fsSL https://get.nexte.st/latest/linux | tar -xz -C /usr/local/bin \
-    && DENY_TAG="$(curl -fsSL https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)" \
-    && test -n "${DENY_TAG}" \
-    && curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY_TAG}/cargo-deny-${DENY_TAG}-x86_64-unknown-linux-musl.tar.gz" \
+    # Pinned prebuilt cargo-nextest and cargo-deny in /usr/local/bin (outside CARGO_HOME cache)
+    && curl -fsSL "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${NEXTEST_VERSION}/cargo-nextest-${NEXTEST_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+      | tar -xz -C /usr/local/bin \
+    && curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
       | tar -xz --strip-components=1 -C /usr/local/bin --wildcards '*/cargo-deny' \
     && git config --system --add safe.directory '*' \
+    && cargo --version && cargo nextest --version && cargo deny --version \
+    && bun --version && node --version && mold --version \
     && rm -rf /tmp/bun.zip /tmp/bun-extract /tmp/install-ubuntu-build-dependencies.sh /tmp/rust-toolchain.toml /var/lib/apt/lists/*

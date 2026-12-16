@@ -4,28 +4,42 @@ on:
   push:
     branches: [main]
     paths:
+      - ".cargo/config.toml"
+      - "Cargo.toml"
       - "Cargo.lock"
+      - "package.json"
       - "bun.lock"
+      - "apps/desktop/package.json"
+      - "apps/desktop/vite.config.ts"
       - "core/adapters/claude/bridge/bun.lock"
       - "rust-toolchain.toml"
       - "apps/desktop/src-tauri/Cargo.toml"
       - "apps/desktop/src-tauri/build.rs"
       - "apps/desktop/src-tauri/tauri*.conf.json"
       - "apps/desktop/src-tauri/capabilities/**"
+      - "apps/desktop/src-tauri/icons/**"
       - "apps/desktop/src-tauri/windows/**"
+      - "scripts/build-claude-bridge.mjs"
       - "scripts/release/**"
       - ".github/workflows/desktop-packages.yml"
   pull_request:
     paths:
+      - ".cargo/config.toml"
+      - "Cargo.toml"
       - "Cargo.lock"
+      - "package.json"
       - "bun.lock"
+      - "apps/desktop/package.json"
+      - "apps/desktop/vite.config.ts"
       - "core/adapters/claude/bridge/bun.lock"
       - "rust-toolchain.toml"
       - "apps/desktop/src-tauri/Cargo.toml"
       - "apps/desktop/src-tauri/build.rs"
       - "apps/desktop/src-tauri/tauri*.conf.json"
       - "apps/desktop/src-tauri/capabilities/**"
+      - "apps/desktop/src-tauri/icons/**"
       - "apps/desktop/src-tauri/windows/**"
+      - "scripts/build-claude-bridge.mjs"
       - "scripts/release/**"
       - ".github/workflows/desktop-packages.yml"
   schedule:
@@ -45,20 +59,21 @@ jobs:
     name: Check whether packaging run is needed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 20
-          persist-credentials: false
       - name: Evaluate schedule freshness
         id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ "${{ github.event_name }}" == "schedule" ]]; then
-            recent="$(git log -1 --since='25 hours ago' --format='%H')"
-            if [[ -z "$recent" ]]; then
-              echo "No commits in the last 25 hours; skipping nightly package build."
+            last_sha="$(gh api "repos/${{ github.repository }}/actions/workflows/desktop-packages.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')"
+            if [[ -n "$last_sha" && "$last_sha" == "${{ github.sha }}" ]]; then
+              echo "HEAD (${{ github.sha }}) already succeeded in a prior packaging run; skipping nightly build."
               echo "should_run=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -104,6 +119,8 @@ jobs:
         with:
           node-version: 24
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
       - name: Read Rust toolchain version
         id: rust-toolchain
         shell: bash
@@ -124,6 +141,8 @@ jobs:
         working-directory: apps/desktop
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-fuse-ld=mold
         run: npm run tauri build -- --config src-tauri/tauri.ci.conf.json --target ${{ matrix.target }} -- --locked
       - name: Verify locked dependencies
         run: git diff --exit-code -- Cargo.lock bun.lock core/adapters/claude/bridge/bun.lock

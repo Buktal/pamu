@@ -1,27 +1,30 @@
 /**
  * Incremental local verification gate (`bun run check:changed`) that inspects Git changes
- * and runs only the affected frontend, script, contract, and Cargo crate checks in parallel,
- * falling back to full workspace verification whenever shared foundations change.
+ * and runs only the affected frontend, script, contract, and Cargo crate checks in dependency-safe
+ * stages, falling back to full workspace verification whenever shared foundations change.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { hasCargoNextest, runStepAsync } from "./check-ci.mjs";
+import {
+  buildRustClippySteps,
+  buildRustTestSteps,
+  CONTRACTS_CLEAN_STEP,
+  hasCargoNextest,
+  runStepAsync,
+  STAGE2_BRIDGE_STEP,
+} from "./check-ci.mjs";
 
 const RUST_CRATE_RULES = [
   { prefix: "core/provider-api/", packages: null, contracts: true },
+  { prefix: "core/runtime/", packages: null, contracts: true },
   { prefix: "core/testing/", packages: null, contracts: false },
   { prefix: "core/adapters/support/", packages: null, contracts: false },
   {
-    prefix: "core/runtime/",
-    packages: ["pamu-agent-runtime", "pamu"],
-    contracts: true,
-  },
-  {
     prefix: "core/adapters/acp/",
-    packages: ["pamu-adapter-acp", "pamu-adapters"],
+    packages: ["pamu-adapter-acp", "pamu-adapter-antigravity", "pamu-adapters"],
     contracts: false,
   },
   {
@@ -72,6 +75,7 @@ const RUST_GLOBAL_FILES = new Set([
 const FRONTEND_GLOBAL_FILES = new Set([
   "package.json",
   "bun.lock",
+  "bunfig.toml",
   "biome.json",
   "tsconfig.json",
   "tsconfig.base.json",
@@ -101,49 +105,92 @@ function normalizePaths(rawPaths) {
   ].sort();
 }
 
-// Runs a Git subcommand and returns stdout lines, or an empty array when the ref does not exist.
-function runGitLines(args, cwd) {
-  try {
-    const out = execFileSync("git", args, {
+// Returns whether `ref` resolves to a valid Git commit in `cwd`.
+function gitRefExists(ref, cwd) {
+  const result = spawnSync(
+    "git",
+    ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
+    {
       cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    return out.split(/\r?\n/).filter((line) => line.trim().length > 0);
-  } catch {
-    return [];
-  }
+      stdio: "ignore",
+    },
+  );
+  return !result.error && result.status === 0;
 }
 
-// Collects changed repository paths from working tree edits or, when clean, commits ahead of base.
-export function collectChangedFiles(cwd = process.cwd(), baseRef = null) {
-  const workingTree = [
-    ...runGitLines(["diff", "--name-only", "HEAD"], cwd),
-    ...runGitLines(["ls-files", "--others", "--exclude-standard"], cwd),
-  ];
+// Runs a NUL-delimited Git file-listing command and returns decoded path strings.
+function runGitZPaths(args, cwd) {
+  const out = execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return out.split("\0").filter((entry) => entry.length > 0);
+}
 
-  if (baseRef) {
-    const againstBase = runGitLines(
-      ["diff", "--name-only", `${baseRef}...HEAD`],
+// Resolves the first existing base ref from `candidates`, or null when none exist.
+function resolveFirstBaseRef(candidates, cwd) {
+  for (const ref of candidates) {
+    if (gitRefExists(ref, cwd)) {
+      return ref;
+    }
+  }
+  return null;
+}
+
+/**
+ * Collects changed repository paths for default local iteration, `--base <ref>`, or `--pre-push`.
+ * @param {string} [cwd]
+ * @param {{ baseRef?: string | null; prePush?: boolean }} [options]
+ */
+export function collectChangedFiles(
+  cwd = process.cwd(),
+  { baseRef = null, prePush = false } = {},
+) {
+  if (baseRef !== null) {
+    if (!gitRefExists(baseRef, cwd)) {
+      throw new Error(`Invalid --base Git ref: ${baseRef}`);
+    }
+    const againstBase = runGitZPaths(
+      ["diff", "--name-only", "--no-renames", "-z", `${baseRef}...HEAD`],
       cwd,
     );
+    if (prePush) {
+      return normalizePaths(againstBase);
+    }
+    const workingTree = [
+      ...runGitZPaths(
+        ["diff", "--name-only", "--no-renames", "-z", "HEAD"],
+        cwd,
+      ),
+      ...runGitZPaths(
+        ["ls-files", "--others", "--exclude-standard", "-z"],
+        cwd,
+      ),
+    ];
     return normalizePaths([...againstBase, ...workingTree]);
   }
 
-  if (workingTree.length > 0) {
-    return normalizePaths(workingTree);
+  const resolvedBase = resolveFirstBaseRef(
+    ["@{upstream}", "origin/main", "HEAD~1"],
+    cwd,
+  );
+  const committed = resolvedBase
+    ? runGitZPaths(
+        ["diff", "--name-only", "--no-renames", "-z", `${resolvedBase}...HEAD`],
+        cwd,
+      )
+    : [];
+
+  if (prePush) {
+    return normalizePaths(committed);
   }
 
-  for (const fallbackBase of ["@{upstream}", "origin/main", "HEAD~1"]) {
-    const committed = runGitLines(
-      ["diff", "--name-only", `${fallbackBase}..HEAD`],
-      cwd,
-    );
-    if (committed.length > 0) {
-      return normalizePaths(committed);
-    }
-  }
-  return [];
+  const workingTree = [
+    ...runGitZPaths(["diff", "--name-only", "--no-renames", "-z", "HEAD"], cwd),
+    ...runGitZPaths(["ls-files", "--others", "--exclude-standard", "-z"], cwd),
+  ];
+  return normalizePaths([...committed, ...workingTree]);
 }
 
 // Returns whether `file` belongs to the desktop frontend, contracts, or UI design spec surface.
@@ -153,6 +200,7 @@ function isFrontendPath(file) {
     file.startsWith("apps/desktop/test/") ||
     file.startsWith("packages/contracts/") ||
     file === "apps/desktop/package.json" ||
+    file === "apps/desktop/index.html" ||
     file === "apps/desktop/tsconfig.json" ||
     file === "apps/desktop/tsconfig.test.json" ||
     file === "apps/desktop/vite.config.ts" ||
@@ -167,8 +215,10 @@ function applyChangedFile(scopes, file) {
   }
   if (file.startsWith("core/adapters/claude/bridge/")) {
     scopes.buildClaudeBridge = true;
+    scopes.bridgeTests = true;
     scopes.fastStatic = true;
     scopes.rustPackages.add("pamu-adapter-claude");
+    scopes.rustPackages.add("pamu-adapters");
     return;
   }
   if (
@@ -194,6 +244,10 @@ function applyChangedFile(scopes, file) {
     scopes.fastStatic = true;
     scopes.frontendTypecheck = true;
     scopes.frontendTests = true;
+    if (file.startsWith("packages/contracts/")) {
+      scopes.buildClaudeBridge = true;
+      scopes.bridgeTests = true;
+    }
     if (file === "DESIGN.md") scopes.scriptsTests = true;
     return;
   }
@@ -228,6 +282,7 @@ export function classifyChangedScopes(changedFiles) {
     fastStatic: false,
     frontendTypecheck: false,
     frontendTests: false,
+    bridgeTests: false,
     scriptsTypecheck: false,
     scriptsTests: false,
     docsTests: false,
@@ -245,33 +300,8 @@ export function classifyChangedScopes(changedFiles) {
   return scopes;
 }
 
-// Builds concrete verification step lists from classified change scopes.
-export function planChangedChecks(changedFiles, { useNextest = true } = {}) {
-  const scopes = classifyChangedScopes(changedFiles);
-  const steps = [];
-  let nextIndex = 1;
-  const add = (name, command, args) => {
-    steps.push({ index: nextIndex++, name, command, args });
-  };
-
-  if (scopes.fastStatic) {
-    add("Fast static gates", "bun", ["run", "check:fast"]);
-  }
-  if (scopes.rustFmt) {
-    add("Check Rust formatting", "cargo", ["fmt", "--all", "--check"]);
-  }
-  if (scopes.buildClaudeBridge) {
-    add("Build Claude bridge", "bun", ["run", "build:claude"]);
-  }
-  if (scopes.contractsSync) {
-    add("Verify generated TypeScript contracts", "bun", [
-      "run",
-      "build:contracts",
-    ]);
-  }
-  if (scopes.licenses) {
-    add("Check third-party licenses", "bun", ["run", "check:licenses"]);
-  }
+// Appends TypeScript type-check and test steps for `scopes`.
+function appendTypeScriptSteps(scopes, add) {
   if (scopes.frontendTypecheck) {
     add("Type-check desktop app and tests", "bun", ["run", "typecheck"]);
   } else if (scopes.scriptsTypecheck) {
@@ -284,81 +314,151 @@ export function planChangedChecks(changedFiles, { useNextest = true } = {}) {
   }
   if (scopes.frontendTests && scopes.scriptsTests) {
     add("Run TypeScript tests", "bun", ["test"]);
-  } else if (scopes.frontendTests) {
-    add("Run desktop TypeScript tests", "bun", ["test", "apps/desktop/test"]);
-  } else if (scopes.scriptsTests) {
-    add("Run scripts TypeScript tests", "bun", ["test", "scripts/test"]);
-  } else if (scopes.docsTests) {
-    add("Verify docs and release invariants", "bun", [
-      "test",
-      "scripts/test/early-preview-docs.test.ts",
-      "scripts/test/release-scripts.test.ts",
-    ]);
+  } else {
+    if (scopes.frontendTests) {
+      add("Run desktop TypeScript tests", "bun", ["test", "apps/desktop/test"]);
+    }
+    if (scopes.scriptsTests) {
+      add("Run scripts TypeScript tests", "bun", ["test", "scripts/test"]);
+    }
+    if (scopes.bridgeTests) {
+      add("Run Claude bridge TypeScript tests", "bun", [
+        "test",
+        "core/adapters/claude/bridge/test",
+      ]);
+    }
+    if (
+      !scopes.frontendTests &&
+      !scopes.scriptsTests &&
+      !scopes.bridgeTests &&
+      scopes.docsTests
+    ) {
+      add("Verify docs and release invariants", "bun", [
+        "test",
+        "scripts/test/early-preview-docs.test.ts",
+        "scripts/test/release-scripts.test.ts",
+      ]);
+    }
   }
+}
+
+// Builds dependency-safe staged verification steps from classified change scopes.
+export function planChangedChecks(changedFiles, { useNextest = true } = {}) {
+  const scopes = classifyChangedScopes(changedFiles);
+  const preSteps = [];
+  const parallelSteps = [];
+  const cargoSteps = [];
+  let nextIndex = 1;
+
+  const pushStep = (bucket, name, command, args) => {
+    bucket.push({ index: nextIndex++, name, command, args });
+  };
 
   const runRust = scopes.rustFullWorkspace || scopes.rustPackages.size > 0;
+  const needsBridgeFirst =
+    scopes.buildClaudeBridge ||
+    scopes.contractsSync ||
+    scopes.rustFullWorkspace ||
+    scopes.rustPackages.has("pamu") ||
+    scopes.rustPackages.has("pamu-adapter-claude");
+
+  if (needsBridgeFirst) {
+    pushStep(
+      preSteps,
+      STAGE2_BRIDGE_STEP.name,
+      STAGE2_BRIDGE_STEP.command,
+      STAGE2_BRIDGE_STEP.args,
+    );
+  }
+  if (scopes.contractsSync) {
+    pushStep(preSteps, "Build generated TypeScript contracts", "bun", [
+      "run",
+      "build:contracts",
+    ]);
+    pushStep(
+      preSteps,
+      CONTRACTS_CLEAN_STEP.name,
+      CONTRACTS_CLEAN_STEP.command,
+      CONTRACTS_CLEAN_STEP.args,
+    );
+  }
+
+  if (scopes.fastStatic) {
+    pushStep(parallelSteps, "Fast static gates", "bun", ["run", "check:fast"]);
+  }
+  if (scopes.licenses) {
+    pushStep(parallelSteps, "Check third-party licenses", "bun", [
+      "run",
+      "check:licenses",
+    ]);
+  }
+  appendTypeScriptSteps(scopes, (name, cmd, args) =>
+    pushStep(parallelSteps, name, cmd, args),
+  );
+
+  if (scopes.rustFmt) {
+    pushStep(cargoSteps, "Check Rust formatting", "cargo", [
+      "fmt",
+      "--all",
+      "--check",
+    ]);
+  }
   if (runRust) {
     const targetFlags = scopes.rustFullWorkspace
       ? ["--workspace"]
       : [...scopes.rustPackages].sort().flatMap((pkg) => ["-p", pkg]);
-    add("Check Rust lints", "cargo", [
-      "clippy",
-      "--locked",
-      ...targetFlags,
-      "--all-targets",
-      "--keep-going",
-      "--",
-      "-D",
-      "warnings",
-    ]);
-    add("Check Rust 100-line function limit", "cargo", [
-      "clippy",
-      "--locked",
-      ...targetFlags,
-      "--lib",
-      "--bins",
-      "--keep-going",
-      "--",
-      "-D",
-      "warnings",
-      "-D",
-      "clippy::too_many_lines",
-    ]);
-    if (useNextest) {
-      add("Run affected Rust tests (cargo-nextest)", "cargo", [
-        "nextest",
-        "run",
-        "--locked",
-        ...targetFlags,
-        "--no-fail-fast",
-      ]);
-    } else {
-      add("Run affected Rust tests", "cargo", [
-        "test",
-        "--locked",
-        ...targetFlags,
-        "--no-fail-fast",
-      ]);
+    for (const clippyStep of buildRustClippySteps(targetFlags)) {
+      pushStep(
+        cargoSteps,
+        clippyStep.name,
+        clippyStep.command,
+        clippyStep.args,
+      );
+    }
+    for (const testStep of buildRustTestSteps(useNextest, targetFlags, {
+      includeDocTests: scopes.rustFullWorkspace,
+    })) {
+      pushStep(cargoSteps, testStep.name, testStep.command, testStep.args);
     }
   }
 
-  return { scopes, steps };
+  const steps = [...preSteps, ...parallelSteps, ...cargoSteps];
+  return { scopes, preSteps, parallelSteps, cargoSteps, steps };
 }
 
-// Parses optional `--base <ref>` CLI flag.
-function parseBaseRef(argv) {
-  const flagIndex = argv.indexOf("--base");
-  if (flagIndex !== -1 && argv[flagIndex + 1]) {
-    return argv[flagIndex + 1];
+// Parses CLI flags (`--pre-push`, `--base <ref>`, `--base=<ref>`), failing closed on malformed input.
+export function parseChangedArgs(argv) {
+  let baseRef = null;
+  let prePush = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--pre-push") {
+      prePush = true;
+    } else if (arg === "--base") {
+      const value = argv[i + 1];
+      if (!value || value.startsWith("-")) {
+        throw new Error("Missing Git ref value after --base");
+      }
+      baseRef = value;
+      i += 1;
+    } else if (arg.startsWith("--base=")) {
+      const value = arg.slice("--base=".length);
+      if (!value) {
+        throw new Error("Missing Git ref value after --base=");
+      }
+      baseRef = value;
+    } else {
+      throw new Error(`Unknown check:changed argument: ${arg}`);
+    }
   }
-  return null;
+  return { baseRef, prePush };
 }
 
-// Runs incremental verification steps for all currently changed files and prints a unified summary.
+// Runs staged incremental verification for all changed files and prints a unified summary.
 async function runCli() {
   const startMs = Date.now();
-  const baseRef = parseBaseRef(process.argv.slice(2));
-  const changedFiles = collectChangedFiles(process.cwd(), baseRef);
+  const options = parseChangedArgs(process.argv.slice(2));
+  const changedFiles = collectChangedFiles(process.cwd(), options);
 
   if (changedFiles.length === 0) {
     console.log("No changed files detected; nothing to verify.");
@@ -366,7 +466,10 @@ async function runCli() {
   }
 
   const useNextest = hasCargoNextest();
-  const { steps } = planChangedChecks(changedFiles, { useNextest });
+  const { preSteps, parallelSteps, cargoSteps, steps } = planChangedChecks(
+    changedFiles,
+    { useNextest },
+  );
   if (steps.length === 0) {
     console.log(
       `Detected ${changedFiles.length} changed file(s) outside verification scopes; skipping.`,
@@ -378,11 +481,19 @@ async function runCli() {
     `check:changed detected ${changedFiles.length} file(s); running ${steps.length} targeted check(s)...`,
   );
 
-  // Separate Cargo steps (serialized on Cargo lock) from independent JS/Bun steps (parallel).
-  const cargoSteps = steps.filter(
-    (step) => step.command === "cargo" || step.args.includes("build:contracts"),
-  );
-  const nonCargoSteps = steps.filter((step) => !cargoSteps.includes(step));
+  const preResults = [];
+  for (const step of preSteps) {
+    const res = await runStepAsync(step, { bufferOutput: true });
+    preResults.push(res);
+    if (!res.ok) {
+      console.error(
+        `\nFailed ${res.step.name} (${res.elapsedSec}s, exit ${res.exitCode}):`,
+      );
+      if (res.output.trim().length > 0) process.stderr.write(res.output);
+      process.exit(res.exitCode || 1);
+    }
+    console.log(`Passed ${res.step.name} (${res.elapsedSec}s)`);
+  }
 
   const runCargoSequential = async () => {
     const outcomes = [];
@@ -392,18 +503,18 @@ async function runCli() {
     return outcomes;
   };
 
-  const [nonCargoResults, cargoResults] = await Promise.all([
+  const [parallelResults, cargoResults] = await Promise.all([
     Promise.all(
-      nonCargoSteps.map((step) => runStepAsync(step, { bufferOutput: true })),
+      parallelSteps.map((step) => runStepAsync(step, { bufferOutput: true })),
     ),
     runCargoSequential(),
   ]);
 
-  const allResults = [...nonCargoResults, ...cargoResults].sort(
+  const stageResults = [...parallelResults, ...cargoResults].sort(
     (a, b) => a.step.index - b.step.index,
   );
   const failures = [];
-  for (const result of allResults) {
+  for (const result of stageResults) {
     if (result.ok) {
       console.log(`Passed ${result.step.name} (${result.elapsedSec}s)`);
     } else {
@@ -420,7 +531,7 @@ async function runCli() {
   const totalSec = ((Date.now() - startMs) / 1000).toFixed(1);
   if (failures.length > 0) {
     console.error(
-      `\ncheck:changed failed (${failures.length}/${allResults.length} checks failed in ${totalSec}s):`,
+      `\ncheck:changed failed (${failures.length}/${steps.length} checks failed in ${totalSec}s):`,
     );
     for (const fail of failures) {
       console.error(`  - ${fail.step.name} (exit ${fail.exitCode})`);
@@ -429,11 +540,16 @@ async function runCli() {
   }
 
   console.log(
-    `\nAll ${allResults.length} targeted changed checks passed in ${totalSec}s.`,
+    `\nAll ${steps.length} targeted changed checks passed in ${totalSec}s.`,
   );
 }
 
 const currentFile = fileURLToPath(import.meta.url);
 if (process.argv[1] && path.resolve(process.argv[1]) === currentFile) {
-  await runCli();
+  try {
+    await runCli();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
 }
