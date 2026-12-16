@@ -243,8 +243,7 @@ impl AgentRuntime {
         };
         let runtime_settings = self.inner.instance_resolver.resolve_for_turn(&record)?;
         let provider = self.provider(&runtime_settings.provider)?;
-        let (external_mcp_servers, external_mcp_fingerprint) =
-            self.prepare_session_mcp_servers(&record).await;
+        let prepared_mcps = self.prepare_session_mcp_servers(&record).await;
 
         let mut state = self.inner.state.lock().await;
         let record = validate_compact_preconditions(&mut state, thread_id)?;
@@ -292,21 +291,25 @@ impl AgentRuntime {
             );
         }
 
-        start_immediate_compaction_turn(
+        let result = start_immediate_compaction_turn(
             &mut state,
             CompactionDispatchContext {
                 thread_id,
                 record,
                 runtime_settings,
                 provider,
-                external_mcp_servers,
-                external_mcp_fingerprint,
+                external_mcp_servers: prepared_mcps.servers,
+                external_mcp_fingerprint: prepared_mcps.fingerprint,
                 trigger: request.trigger,
                 custom_instructions,
                 timeout: self.inner.compaction.timeout,
             },
             tokens_before,
-        )
+        )?;
+        for notice in prepared_mcps.notices {
+            let _ = state.receive_provider_notice(thread_id, result.turn_id, notice);
+        }
+        Ok(result)
     }
 
     /// Cancels an active or queued context compaction on `thread_id`.

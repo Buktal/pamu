@@ -495,12 +495,12 @@ impl AgentRuntime {
         })?
     }
 
-    /// Resolves authorized, hydrated, and env-expanded external MCP servers plus their SHA-256
-    /// fingerprint for direct native pass-through into a provider session.
+    /// Resolves authorized, hydrated, and env-expanded external MCP servers, their SHA-256
+    /// fingerprint, and any per-server exclusion notices for direct native pass-through.
     pub(in crate::runtime) async fn prepare_session_mcp_servers(
         &self,
         record: &Thread,
-    ) -> (Vec<ResolvedExternalMcpServer>, String) {
+    ) -> PreparedSessionMcps {
         prepare_session_mcp_servers_inner(&self.inner, record).await
     }
 
@@ -589,13 +589,21 @@ struct SessionMcpTarget<'a> {
     workspace_decl: Option<&'a WorkspaceMcpDeclaration>,
 }
 
+/// Resolved session-level external MCP payload alongside non-fatal exclusion notices.
+#[derive(Default)]
+pub(in crate::runtime) struct PreparedSessionMcps {
+    pub servers: Vec<ResolvedExternalMcpServer>,
+    pub fingerprint: String,
+    pub notices: Vec<pamu_provider_api::ProviderNotice>,
+}
+
 /// Hydrates and env-expands one external MCP server for session injection, isolating failures per server.
 async fn resolve_single_session_mcp(
     inner: &super::super::state::RuntimeInner,
     resolver: &dyn ExternalMcpResolver,
     scope: SessionMcpScope<'_>,
     target: SessionMcpTarget<'_>,
-) -> Option<ResolvedExternalMcpServer> {
+) -> Result<ResolvedExternalMcpServer, pamu_provider_api::ProviderNotice> {
     let outcome = resolve_server_for_connect(target.server_id, target.workspace_decl, resolver)
         .and_then(|resolved| expand_server_for_connect(&resolved, resolver));
     match outcome {
@@ -604,9 +612,10 @@ async fn resolve_single_session_mcp(
                 .external_mcp_router
                 .clear_stale_resolution_failure(scope.execution_root_key, target.server_id)
                 .await;
-            Some(expanded)
+            Ok(expanded)
         }
         Err(diag) => {
+            let detail = format!("{} ({})", diag.summary, diag.error_id);
             log::warn!(
                 target: "pamu::extensions",
                 "Excluding external MCP '{}' ({}) from session injection: {}",
@@ -625,16 +634,21 @@ async fn resolve_single_session_mcp(
                     diag,
                 )
                 .await;
-            None
+            Err(
+                pamu_provider_api::ProviderNotice::ExternalMcpRegistrationFailed {
+                    server_name: target.server_name.to_string(),
+                    detail,
+                },
+            )
         }
     }
 }
 
-/// Resolves enabled/trusted external MCP servers and computes their deterministic SHA-256 fingerprint.
+/// Resolves enabled/trusted external MCP servers, deterministic SHA-256 fingerprint, and exclusion notices.
 pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
     inner: &super::super::state::RuntimeInner,
     record: &Thread,
-) -> (Vec<ResolvedExternalMcpServer>, String) {
+) -> PreparedSessionMcps {
     let resolver = inner
         .external_mcp_resolver
         .read()
@@ -655,7 +669,7 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
                 .await
             {
                 Ok(pair) => pair,
-                Err(_) => return (Vec::new(), String::new()),
+                Err(_) => return PreparedSessionMcps::default(),
             }
         }
         None => (Vec::new(), Vec::new()),
@@ -676,6 +690,7 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
         execution_root_key: &execution_root_key,
     };
     let mut servers = Vec::new();
+    let mut notices = Vec::new();
     let mut user_names = BTreeSet::new();
 
     for cfg in &user_configs {
@@ -693,10 +708,9 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
             transport_kind: cfg.transport.kind(),
             workspace_decl: None,
         };
-        if let Some(expanded) =
-            resolve_single_session_mcp(inner, resolver.as_ref(), scope, target).await
-        {
-            servers.push(expanded);
+        match resolve_single_session_mcp(inner, resolver.as_ref(), scope, target).await {
+            Ok(expanded) => servers.push(expanded),
+            Err(notice) => notices.push(notice),
         }
     }
 
@@ -726,15 +740,18 @@ pub(in crate::runtime) async fn prepare_session_mcp_servers_inner(
             transport_kind: decl.transport_kind,
             workspace_decl: Some(decl),
         };
-        if let Some(expanded) =
-            resolve_single_session_mcp(inner, resolver.as_ref(), scope, target).await
-        {
-            servers.push(expanded);
+        match resolve_single_session_mcp(inner, resolver.as_ref(), scope, target).await {
+            Ok(expanded) => servers.push(expanded),
+            Err(notice) => notices.push(notice),
         }
     }
 
     let fingerprint = compute_external_mcp_fingerprint(&servers);
-    (servers, fingerprint)
+    PreparedSessionMcps {
+        servers,
+        fingerprint,
+        notices,
+    }
 }
 
 impl super::super::state::State {

@@ -71,6 +71,7 @@ function readQuestions(input: unknown): Question[] {
         multiple: item.multiSelect === true,
         allowsText: true,
         sensitive: false,
+        required: true,
       },
     ];
   });

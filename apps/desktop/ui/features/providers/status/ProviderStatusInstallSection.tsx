@@ -35,6 +35,7 @@ export interface ProviderStatusInstallSectionProps {
   guidance: CliCommandGuidance | null;
   loadingGuidance: boolean;
   terminalRoot?: TerminalExecutionRootRef | null;
+  onResolveTerminalRoot?: () => Promise<TerminalExecutionRootRef | null>;
   onRecheck: () => void;
   onOpenDocs: () => void;
 }
@@ -47,6 +48,7 @@ export function ProviderStatusInstallSection({
   guidance,
   loadingGuidance,
   terminalRoot = null,
+  onResolveTerminalRoot,
   onRecheck,
   onOpenDocs,
 }: ProviderStatusInstallSectionProps) {
@@ -54,15 +56,25 @@ export function ProviderStatusInstallSection({
   const [copiedPath, copyPath] = useCopyFeedback();
   const [copiedCommand, copyCommand] = useCopyFeedback();
   const [launchedInTerminal, setLaunchedInTerminal] = useState(false);
+  const [resolvingTerminal, setResolvingTerminal] = useState(false);
   const badge = readinessBadgeSpec(active.readiness.kind);
 
   const errorText = active.readiness.errorReason;
 
   // Opens Pamu's integrated terminal drawer and sends the official CLI command transparently.
-  const handleRunInTerminal = (command: string) => {
-    if (!terminalRoot) return;
+  const handleRunInTerminal = async (command: string) => {
+    let targetRoot = terminalRoot;
+    if (!targetRoot && onResolveTerminalRoot) {
+      setResolvingTerminal(true);
+      try {
+        targetRoot = await onResolveTerminalRoot();
+      } finally {
+        setResolvingTerminal(false);
+      }
+    }
+    if (!targetRoot) return;
     useWorkbenchSyncStore.getState().requestRunInTerminal({
-      root: terminalRoot,
+      root: targetRoot,
       title: active.instance.displayName,
       command,
     });
@@ -276,11 +288,12 @@ export function ProviderStatusInstallSection({
                       <Copy />
                     )}
                   </Button>
-                  {terminalRoot && (
+                  {(terminalRoot || onResolveTerminalRoot) && (
                     <Button
                       type="button"
                       variant="outline"
                       size="xs"
+                      disabled={resolvingTerminal}
                       data-testid="provider-cli-guidance-run-terminal"
                       onClick={() => {
                         if (guidance.command) {

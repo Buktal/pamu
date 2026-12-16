@@ -59,6 +59,7 @@ pub use instances::{
 };
 pub use interactions::{
     Interaction, InteractionOption, InteractionReply, InteractionRequest, Question, QuestionAnswer,
+    QuestionTextFormat,
 };
 pub use protocol::{ProviderCommand, ProviderEvent, ProviderNotice};
 pub use session_ops::{

@@ -545,7 +545,8 @@ impl CheckpointService {
         }
     }
 
-    /// Enforces FIFO checkpoint pruning, marking DB rows pruned only after all Git ref deletions succeed.
+    /// Enforces FIFO checkpoint pruning per repository so SQLite only marks pruned those turns
+    /// whose Git hidden refs actually succeeded in deleting (avoiding multi-repo DB/Git desync).
     async fn prune_thread_checkpoints_if_needed(
         &self,
         thread_id: Uuid,
@@ -564,40 +565,38 @@ impl CheckpointService {
         }
 
         let mut prunable_turn_ids = plan.db_only_turn_ids;
-        for batch in plan.repo_batches.values() {
-            prunable_turn_ids.extend_from_slice(&batch.turn_ids);
-        }
-
         let cli = Arc::clone(&self.inner.cli);
         let repo_batches = plan.repo_batches;
-        let all_repos_deleted = match self
+        let deleted_repo_turn_ids = match self
             .run_blocking("checkpoint fifo prune refs", move || {
-                let mut all_succeeded = true;
+                let mut deleted_turn_ids = Vec::new();
                 for (repo_root, batch) in repo_batches {
                     if !repo_root.is_dir() {
+                        deleted_turn_ids.extend_from_slice(&batch.turn_ids);
                         continue;
                     }
-                    if let Err(err) = delete_checkpoint_refs(&cli, &repo_root, &batch.refs) {
-                        log::warn!(
+                    match delete_checkpoint_refs(&cli, &repo_root, &batch.refs) {
+                        Ok(_) => deleted_turn_ids.extend_from_slice(&batch.turn_ids),
+                        Err(err) => log::warn!(
                             target: "pamu::checkpoints",
                             "checkpoint FIFO ref delete failed for {}: {err}",
                             repo_root.display()
-                        );
-                        all_succeeded = false;
+                        ),
                     }
                 }
-                Ok(all_succeeded)
+                Ok(deleted_turn_ids)
             })
             .await
         {
-            Ok(succeeded) => succeeded,
+            Ok(ids) => ids,
             Err(err) => {
                 log::warn!(target: "pamu::checkpoints", "checkpoint FIFO prune task failed: {err}");
                 return Vec::new();
             }
         };
 
-        if !all_repos_deleted {
+        prunable_turn_ids.extend(deleted_repo_turn_ids);
+        if prunable_turn_ids.is_empty() {
             return Vec::new();
         }
         match self

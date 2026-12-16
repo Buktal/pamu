@@ -87,7 +87,7 @@ pub(super) fn fail_pending_context_handoffs_in_tx(
 }
 
 /// Inserts a context handoff audit record inside an open write transaction and returns it.
-pub(super) fn insert_context_handoff_in_tx(
+pub(in crate::storage) fn insert_context_handoff_in_tx(
     tx: &Transaction<'_>,
     input: &NewContextHandoffInput<'_>,
 ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
@@ -122,20 +122,6 @@ pub(super) fn insert_context_handoff_in_tx(
 }
 
 impl Store {
-    /// Persists a newly created context handoff audit record in a standalone test transaction.
-    #[cfg(test)]
-    pub(crate) fn insert_context_handoff(
-        &mut self,
-        input: &NewContextHandoffInput<'_>,
-    ) -> Result<ThreadContextHandoffRecord, RuntimeError> {
-        let _ = self.thread(input.thread_id)?;
-        let tx = self.write_tx()?;
-        let record = insert_context_handoff_in_tx(&tx, input)?;
-        tx.commit()?;
-        self.record_write_tx();
-        Ok(record)
-    }
-
     /// Updates a context handoff record's status and optional turn/completion metadata.
     pub(crate) fn update_context_handoff_status(
         &mut self,

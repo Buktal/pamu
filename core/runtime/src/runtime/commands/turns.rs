@@ -191,8 +191,7 @@ impl AgentRuntime {
         } else {
             false
         };
-        let (external_mcp_servers, external_mcp_fingerprint) =
-            self.prepare_session_mcp_servers(&record).await;
+        let prepared_mcps = self.prepare_session_mcp_servers(&record).await;
         let mut state = self.inner.state.lock().await;
         let still_starting = !state.shutting_down
             && !state.deleting_threads.contains(&thread_id)
@@ -218,9 +217,12 @@ impl AgentRuntime {
             runtime_settings,
             provider,
             input,
-            external_mcp_servers,
-            external_mcp_fingerprint,
+            prepared_mcps.servers,
+            prepared_mcps.fingerprint,
         )?;
+        for notice in prepared_mcps.notices {
+            let _ = state.receive_provider_notice(thread_id, Some(turn_id), notice);
+        }
         Ok(())
     }
 

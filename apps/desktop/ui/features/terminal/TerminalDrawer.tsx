@@ -43,14 +43,22 @@ export interface TerminalDrawerProps {
   terminalStore?: UseBoundStore<StoreApi<TerminalStoreState>>;
 }
 
-interface PaneConnectionStatus {
-  state: TerminalConnectionState;
+interface PaneTransientState {
+  connectionState: TerminalConnectionState;
   error: string | null;
+  hasSelection: boolean;
+  searchNonce: number;
+  quoteNonce: number;
+  focusNonce: number;
 }
 
-const DEFAULT_PANE_CONNECTION: PaneConnectionStatus = {
-  state: "idle",
+const DEFAULT_PANE_STATE: PaneTransientState = {
+  connectionState: "idle",
   error: null,
+  hasSelection: false,
+  searchNonce: 0,
+  quoteNonce: 0,
+  focusNonce: 0,
 };
 
 // Prunes a per-terminal-ID state record down to currently live tab IDs so maps stay strictly bounded.
@@ -184,21 +192,9 @@ export function TerminalDrawer({
   );
   const dismissNotice = terminalStore((state) => state.dismissNotice);
 
-  const [connectionById, setConnectionById] = useState<
-    Record<string, PaneConnectionStatus>
+  const [paneStateById, setPaneStateById] = useState<
+    Record<string, PaneTransientState>
   >({});
-  const [hasSelectionById, setHasSelectionById] = useState<
-    Record<string, boolean>
-  >({});
-  const [searchNonceById, setSearchNonceById] = useState<
-    Record<string, number>
-  >({});
-  const [quoteNonceById, setQuoteNonceById] = useState<Record<string, number>>(
-    {},
-  );
-  const [focusNonceById, setFocusNonceById] = useState<Record<string, number>>(
-    {},
-  );
   const [isSplitResizing, setIsSplitResizing] = useState(false);
 
   const workspaceId = executionRoot?.workspaceId ?? null;
@@ -218,14 +214,10 @@ export function TerminalDrawer({
     [slice.tabs],
   );
 
-  // Prunes transient per-pane UI maps whenever tabs close or the execution root changes.
+  // Prunes transient per-pane UI state whenever tabs close or the execution root changes.
   useEffect(() => {
     const liveIds = new Set(liveTabIdKey ? liveTabIdKey.split("\0") : []);
-    setConnectionById((prev) => pruneRecordToLiveIds(prev, liveIds));
-    setHasSelectionById((prev) => pruneRecordToLiveIds(prev, liveIds));
-    setSearchNonceById((prev) => pruneRecordToLiveIds(prev, liveIds));
-    setQuoteNonceById((prev) => pruneRecordToLiveIds(prev, liveIds));
-    setFocusNonceById((prev) => pruneRecordToLiveIds(prev, liveIds));
+    setPaneStateById((prev) => pruneRecordToLiveIds(prev, liveIds));
   }, [liveTabIdKey]);
 
   // Read-only sync when switching execution roots while the drawer is open; never auto-spawns a PTY.
@@ -246,6 +238,21 @@ export function TerminalDrawer({
     };
   }, [isSplitResizing]);
 
+  // Updates one mounted pane's consolidated transient UI state record.
+  const updatePaneState = useCallback(
+    (
+      terminalId: string,
+      updater: (current: PaneTransientState) => PaneTransientState,
+    ) => {
+      setPaneStateById((prev) => {
+        const current = prev[terminalId] ?? DEFAULT_PANE_STATE;
+        const next = updater(current);
+        return next === current ? prev : { ...prev, [terminalId]: next };
+      });
+    },
+    [],
+  );
+
   // Updates transient connection and error state for one mounted pane.
   const handlePaneConnectionChange = useCallback(
     (
@@ -253,55 +260,61 @@ export function TerminalDrawer({
       nextState: TerminalConnectionState,
       detail?: { droppedBytes?: number; errorMessage?: string },
     ) => {
-      setConnectionById((prev) => ({
-        ...prev,
-        [terminalId]: {
-          state: nextState,
-          error: nextState === "error" ? (detail?.errorMessage ?? null) : null,
-        },
-      }));
+      const nextError =
+        nextState === "error" ? (detail?.errorMessage ?? null) : null;
+      updatePaneState(terminalId, (current) =>
+        current.connectionState === nextState && current.error === nextError
+          ? current
+          : { ...current, connectionState: nextState, error: nextError },
+      );
     },
-    [],
+    [updatePaneState],
   );
 
   // Records whether one mounted terminal pane currently holds a text selection.
   const handlePaneSelectionChange = useCallback(
     (terminalId: string, hasSelection: boolean) => {
-      setHasSelectionById((prev) =>
-        prev[terminalId] === hasSelection
-          ? prev
-          : { ...prev, [terminalId]: hasSelection },
+      updatePaneState(terminalId, (current) =>
+        current.hasSelection === hasSelection
+          ? current
+          : { ...current, hasSelection },
       );
     },
-    [],
+    [updatePaneState],
   );
 
   // Signals one mounted terminal pane to open and focus its search bar.
-  const triggerPaneSearch = useCallback((terminalId: string) => {
-    setSearchNonceById((prev) => ({
-      ...prev,
-      [terminalId]: (prev[terminalId] ?? 0) + 1,
-    }));
-  }, []);
+  const triggerPaneSearch = useCallback(
+    (terminalId: string) => {
+      updatePaneState(terminalId, (current) => ({
+        ...current,
+        searchNonce: current.searchNonce + 1,
+      }));
+    },
+    [updatePaneState],
+  );
 
   // Signals one mounted terminal pane to quote its current selection into the composer.
-  const triggerPaneQuote = useCallback((terminalId: string) => {
-    setQuoteNonceById((prev) => ({
-      ...prev,
-      [terminalId]: (prev[terminalId] ?? 0) + 1,
-    }));
-  }, []);
+  const triggerPaneQuote = useCallback(
+    (terminalId: string) => {
+      updatePaneState(terminalId, (current) => ({
+        ...current,
+        quoteNonce: current.quoteNonce + 1,
+      }));
+    },
+    [updatePaneState],
+  );
 
   // Selects a tab and transfers keyboard focus directly into that pane's xterm instance.
   const focusAndSelectTab = useCallback(
     (terminalId: string) => {
       if (rootKey) selectTab(rootKey, terminalId);
-      setFocusNonceById((prev) => ({
-        ...prev,
-        [terminalId]: (prev[terminalId] ?? 0) + 1,
+      updatePaneState(terminalId, (current) => ({
+        ...current,
+        focusNonce: current.focusNonce + 1,
       }));
     },
-    [rootKey, selectTab],
+    [rootKey, selectTab, updatePaneState],
   );
 
   // Removes a backend-closed terminal session from the store.
@@ -354,22 +367,23 @@ export function TerminalDrawer({
     }
   }, [activeSession, restartSession, rootKey]);
 
-  const activeConnection = activeTerminalId
-    ? (connectionById[activeTerminalId] ?? DEFAULT_PANE_CONNECTION)
-    : DEFAULT_PANE_CONNECTION;
+  const activePaneState = activeTerminalId
+    ? (paneStateById[activeTerminalId] ?? DEFAULT_PANE_STATE)
+    : DEFAULT_PANE_STATE;
   const anyReconnecting = visiblePanes.some(
-    (pane) => connectionById[pane.terminalId]?.state === "reconnecting",
+    (pane) =>
+      paneStateById[pane.terminalId]?.connectionState === "reconnecting",
   );
-  const focusedHasSelection = activeTerminalId
-    ? Boolean(hasSelectionById[activeTerminalId])
-    : false;
+  const focusedHasSelection = activePaneState.hasSelection;
   const combinedResizing = isResizing || isSplitResizing;
 
   // Renders one terminal pane (with optional split header) bound to its live session controls.
   const renderPane = (pane: TerminalSessionInfo, isSplit: boolean) => {
-    const paneConn = connectionById[pane.terminalId] ?? DEFAULT_PANE_CONNECTION;
+    const paneState = paneStateById[pane.terminalId] ?? DEFAULT_PANE_STATE;
     const paneError =
-      pane.status === "error" ? (pane.error ?? paneConn.error) : paneConn.error;
+      pane.status === "error"
+        ? (pane.error ?? paneState.error)
+        : paneState.error;
     const isFocused = pane.terminalId === activeTerminalId;
 
     return (
@@ -384,8 +398,8 @@ export function TerminalDrawer({
           <TerminalSplitPaneHeader
             session={pane}
             focused={isFocused}
-            isReconnecting={paneConn.state === "reconnecting"}
-            hasSelection={Boolean(hasSelectionById[pane.terminalId])}
+            isReconnecting={paneState.connectionState === "reconnecting"}
+            hasSelection={paneState.hasSelection}
             onFocus={() => focusAndSelectTab(pane.terminalId)}
             onSearch={() => {
               if (rootKey && !isFocused) selectTab(rootKey, pane.terminalId);
@@ -404,9 +418,9 @@ export function TerminalDrawer({
           platform={platform}
           isResizing={combinedResizing}
           autoFocus={isFocused}
-          focusRequestNonce={focusNonceById[pane.terminalId] ?? 0}
-          searchRequestNonce={searchNonceById[pane.terminalId] ?? 0}
-          quoteRequestNonce={quoteNonceById[pane.terminalId] ?? 0}
+          focusRequestNonce={paneState.focusNonce}
+          searchRequestNonce={paneState.searchNonce}
+          quoteRequestNonce={paneState.quoteNonce}
           onFocusPane={() => {
             if (rootKey && !isFocused) selectTab(rootKey, pane.terminalId);
           }}
@@ -457,7 +471,7 @@ export function TerminalDrawer({
         tabs={slice.tabs}
         activeSession={activeSession}
         creating={slice.creating}
-        connectionState={activeConnection.state}
+        connectionState={activePaneState.connectionState}
         focusedHasSelection={focusedHasSelection}
         splitOrientation={splitLayout?.orientation ?? null}
         onSelectTab={focusAndSelectTab}

@@ -1756,26 +1756,33 @@ fn context_handoffs_persist_verbatim_text_and_status() {
 
     let handoff_id = Uuid::new_v4();
     let verbatim = "## Carried Context\n- Decision 1: keep SQLite linear\n- Literal `code`\n";
-    let inserted = store
-        .insert_context_handoff(&NewContextHandoffInput {
-            id: handoff_id,
-            thread_id: thread.id,
-            turn_id: None,
-            from_instance_id: "claude",
-            from_provider: "claude",
-            from_model_id: Some("claude-sonnet"),
-            to_instance_id: "codex",
-            to_provider: "codex",
-            to_model_id: Some("gpt-5"),
-            strategy: ContextHandoffStrategy::FullSummary,
-            status: ContextHandoffStatus::Pending,
-            carried_turn_count: 6,
-            omitted_turn_count: 8,
-            carried_text: verbatim,
-            created_at: 500,
-            completed_at: None,
-        })
-        .unwrap();
+    let handoff_input = NewContextHandoffInput {
+        id: handoff_id,
+        thread_id: thread.id,
+        turn_id: None,
+        from_instance_id: "claude",
+        from_provider: "claude",
+        from_model_id: Some("claude-sonnet"),
+        to_instance_id: "codex",
+        to_provider: "codex",
+        to_model_id: Some("gpt-5"),
+        strategy: ContextHandoffStrategy::FullSummary,
+        status: ContextHandoffStatus::Pending,
+        carried_turn_count: 6,
+        omitted_turn_count: 8,
+        carried_text: verbatim,
+        created_at: 500,
+        completed_at: None,
+    };
+    let inserted = {
+        let tx = store.write_tx().unwrap();
+        let record =
+            super::session_ops::handoffs::insert_context_handoff_in_tx(&tx, &handoff_input)
+                .unwrap();
+        tx.commit().unwrap();
+        store.record_write_tx();
+        record
+    };
     assert_eq!(inserted.id, handoff_id);
 
     let turn_id = Uuid::new_v4();

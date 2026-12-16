@@ -18,6 +18,7 @@ import {
   summarizeApprovalRequest,
   toggleQuestionOption,
   updateQuestionText,
+  validateQuestionDraft,
 } from "@/features/threads/interactions/interactionModel";
 import { useQuestionDraftStore } from "@/features/threads/interactions/questionDraftStore";
 import {
@@ -36,6 +37,7 @@ const SAMPLE_QUESTIONS: [Question, Question, Question] = [
     multiple: false,
     allowsText: true,
     sensitive: false,
+    required: true,
   },
   {
     id: "q-checks",
@@ -47,6 +49,7 @@ const SAMPLE_QUESTIONS: [Question, Question, Question] = [
     multiple: true,
     allowsText: false,
     sensitive: false,
+    required: true,
   },
   {
     id: "q-secret",
@@ -55,6 +58,7 @@ const SAMPLE_QUESTIONS: [Question, Question, Question] = [
     multiple: false,
     allowsText: true,
     sensitive: true,
+    required: true,
   },
 ];
 
@@ -213,6 +217,7 @@ describe("multi-question drafts and verbatim reply building", () => {
       multiple: true,
       allowsText: true,
       sensitive: false,
+      required: true,
     };
     let mt = toggleQuestionOption(multiWithText, undefined, "a");
     mt = toggleQuestionOption(multiWithText, mt, "b");
@@ -221,6 +226,92 @@ describe("multi-question drafts and verbatim reply building", () => {
     expect(mt).toEqual({ mode: "text", optionIds: [], text: "custom-tag" });
     mt = toggleQuestionOption(multiWithText, mt, "a");
     expect(mt).toEqual({ mode: "choices", optionIds: ["a"], text: "" });
+  });
+
+  test("validates optional fields, numeric bounds, and multi-select item counts before submission", () => {
+    const formQuestions: Question[] = [
+      {
+        id: "replicas",
+        prompt: "Replicas [1..5]",
+        options: [],
+        multiple: false,
+        allowsText: true,
+        sensitive: false,
+        required: true,
+        textFormat: "integer",
+        minValue: 1,
+        maxValue: 5,
+      },
+      {
+        id: "ratio",
+        prompt: "Sample ratio [0..1]",
+        options: [],
+        multiple: false,
+        allowsText: true,
+        sensitive: false,
+        required: false,
+        textFormat: "number",
+        minValue: 0,
+        maxValue: 1,
+      },
+      {
+        id: "tags",
+        prompt: "Tags [select 2..2]",
+        options: [
+          { id: "a", label: "A", description: null },
+          { id: "b", label: "B", description: null },
+          { id: "c", label: "C", description: null },
+        ],
+        multiple: true,
+        allowsText: false,
+        sensitive: false,
+        required: false,
+        minItems: 2,
+        maxItems: 2,
+      },
+    ];
+
+    // Invalid integer and out-of-range numeric values surface exact validation issues and block submit.
+    expect(
+      validateQuestionDraft(formQuestions[0] as Question, {
+        mode: "text",
+        optionIds: [],
+        text: "2.5",
+      }),
+    ).toEqual({ key: "thread.questionValidationInteger" });
+    expect(
+      validateQuestionDraft(formQuestions[0] as Question, {
+        mode: "text",
+        optionIds: [],
+        text: "9",
+      }),
+    ).toEqual({ key: "thread.questionValidationMaxValue", params: { max: 5 } });
+    expect(
+      validateQuestionDraft(formQuestions[1] as Question, {
+        mode: "text",
+        optionIds: [],
+        text: "not-a-number",
+      }),
+    ).toEqual({ key: "thread.questionValidationNumber" });
+    expect(
+      validateQuestionDraft(formQuestions[2] as Question, {
+        mode: "choices",
+        optionIds: ["a"],
+        text: "",
+      }),
+    ).toEqual({ key: "thread.questionValidationMinItems", params: { min: 2 } });
+
+    // Optional fields omitted cleanly pass validation and are omitted from the submitted reply.
+    const minimalValid: QuestionRequestDraft = {
+      replicas: { mode: "text", optionIds: [], text: "3" },
+    };
+    expect(areAllQuestionsAnswered(formQuestions, minimalValid)).toBe(true);
+    expect(buildQuestionInteractionReply(formQuestions, minimalValid)).toEqual({
+      type: "answer",
+      answers: {
+        replicas: { type: "text", text: "3" },
+      },
+    });
   });
 });
 

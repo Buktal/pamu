@@ -49,6 +49,7 @@ pub(super) fn decode(event: &Value) -> Interaction {
             multiple: false,
             allows_text: event["method"] != "select",
             sensitive: false,
+            ..Question::default()
         }],
     }
 }

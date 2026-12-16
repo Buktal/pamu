@@ -219,9 +219,7 @@ impl StderrCapture {
                 match stderr.read(&mut chunk).await {
                     Ok(0) => break,
                     Ok(n) => {
-                        let mut guard = ring
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let mut guard = ring.lock().expect("stderr ring lock poisoned");
                         guard.push_bytes(&chunk[..n]);
                     }
                     Err(error) => {
@@ -276,10 +274,7 @@ impl StderrCapture {
         max_chars: Option<usize>,
     ) -> Option<String> {
         let (raw, truncated) = {
-            let guard = self
-                .buffer
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let guard = self.buffer.lock().expect("stderr ring lock poisoned");
             (guard.snapshot_bytes(), guard.is_truncated())
         };
         format_redacted_stderr_bytes(&raw, truncated, extra_secrets, max_chars)

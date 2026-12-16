@@ -165,12 +165,6 @@ impl SettingsStore {
         self.mutation_lock.lock().expect("lock poisoned")
     }
 
-    /// Inspects and commits `settings.json` in one step for unit tests.
-    #[cfg(test)]
-    pub fn load(data_directory: &Path) -> Result<Self, SettingsError> {
-        PendingSettings::inspect(data_directory)?.commit()
-    }
-
     /// Returns the Pamu user data directory containing `settings.json`.
     pub fn data_directory(&self) -> PathBuf {
         self.path

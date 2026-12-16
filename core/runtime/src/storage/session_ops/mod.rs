@@ -3,7 +3,7 @@
 //! handoffs (`thread_context_handoffs`), provider switching, and thread-level context usage.
 
 mod fork;
-mod handoffs;
+pub(in crate::storage) mod handoffs;
 mod import;
 mod schema;
 

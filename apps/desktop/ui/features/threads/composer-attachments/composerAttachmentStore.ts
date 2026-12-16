@@ -114,11 +114,16 @@ function retireItemTracking(
   return freedLive || freedFallback;
 }
 
-// Retires tracking and deletes host temp files for scopes evicted by bounded LRU retention.
+// Retires tracking, prunes protected-ID retention, and deletes host temp files for LRU-evicted scopes.
 function cleanupEvictedItems(evicted: EvictedScopeItem[]): void {
+  const evictedScopes = new Set<string>();
   for (const { scopeKey, item } of evicted) {
+    evictedScopes.add(scopeKey);
     retireItemTracking(item.id, scopeKey, item.status === "staging");
     void cancelStagedAttachment(item.stagedId).catch(() => {});
+  }
+  for (const scopeKey of evictedScopes) {
+    protectedStagedIdsByScope.delete(scopeKey);
   }
 }
 
@@ -622,6 +627,18 @@ export const useComposerAttachmentStore = create<ComposerAttachmentStoreState>(
       if (fromScope === toScope) return;
       const sourceItems = get().scopes[fromScope];
       if (!sourceItems || sourceItems.length === 0) return;
+      const fromProtected = protectedStagedIdsByScope.get(fromScope);
+      if (fromProtected) {
+        protectedStagedIdsByScope.delete(fromScope);
+        const existingProtected = protectedStagedIdsByScope.get(toScope);
+        if (existingProtected) {
+          for (const stagedId of fromProtected) {
+            existingProtected.add(stagedId);
+          }
+        } else {
+          protectedStagedIdsByScope.set(toScope, new Set(fromProtected));
+        }
+      }
       const fromActive = activeStagingByScope.get(fromScope);
       const toActive = activeSetForScope(toScope);
       for (const item of sourceItems) {

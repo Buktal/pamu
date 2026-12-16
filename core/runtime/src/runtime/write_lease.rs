@@ -500,11 +500,11 @@ pub(super) async fn finish_promoted_turn_dispatch(
     } else {
         false
     };
-    let (external_mcp_servers, external_mcp_fingerprint) = match resolved.as_ref() {
+    let prepared_mcps = match resolved.as_ref() {
         Ok(_) => {
             super::commands::extensions::prepare_session_mcp_servers_inner(&inner, &record).await
         }
-        Err(_) => (Vec::new(), String::new()),
+        Err(_) => super::commands::extensions::PreparedSessionMcps::default(),
     };
     let mut state = inner.state.lock().await;
     let still_starting = !state.shutting_down
@@ -558,7 +558,10 @@ pub(super) async fn finish_promoted_turn_dispatch(
         runtime_settings,
         provider,
         next.input,
-        external_mcp_servers,
-        external_mcp_fingerprint,
+        prepared_mcps.servers,
+        prepared_mcps.fingerprint,
     );
+    for notice in prepared_mcps.notices {
+        let _ = state.receive_provider_notice(next.thread_id, Some(next.turn_id), notice);
+    }
 }

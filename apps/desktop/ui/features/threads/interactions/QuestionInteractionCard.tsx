@@ -36,6 +36,7 @@ import {
   type QuestionRequestDraft,
   toggleQuestionOption,
   updateQuestionText,
+  validateQuestionDraft,
 } from "./interactionModel";
 import { SubagentOriginBadge } from "./SubagentOriginBadge";
 
@@ -126,6 +127,10 @@ export function QuestionInteractionCard({
   if (!currentQuestion) return null;
 
   const currentAnswer = draft[currentQuestion.id];
+  const currentValidation = validateQuestionDraft(
+    currentQuestion,
+    currentAnswer,
+  );
   const selectedOptionIds =
     currentAnswer?.mode === "choices" ? currentAnswer.optionIds : [];
   const customText = currentAnswer?.text ?? "";
@@ -262,6 +267,11 @@ export function QuestionInteractionCard({
                 ? t("thread.questionMultiHint")
                 : t("thread.questionSingleHint")}
           </StatusBadge>
+          {!currentQuestion.required && (
+            <StatusBadge tone="neutral" className="font-normal">
+              {t("thread.questionOptionalHint")}
+            </StatusBadge>
+          )}
           {currentQuestion.sensitive && (
             <StatusBadge tone="warning">
               {t("thread.questionSensitiveHint")}
@@ -377,6 +387,18 @@ export function QuestionInteractionCard({
               />
             )}
           </div>
+        )}
+        {currentValidation && (
+          <StatusAlert
+            tone="destructive"
+            density="compact"
+            data-testid="question-validation-error"
+            description={
+              currentValidation.params
+                ? t(currentValidation.key, currentValidation.params)
+                : t(currentValidation.key)
+            }
+          />
         )}
       </div>
 

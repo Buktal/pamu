@@ -470,7 +470,7 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
         );
     }
     assert_eq!(
-        registry.len(),
+        registry.entries.len(),
         crate::session::mcp::MAX_REMOTE_MCP_REGISTRY_ENDPOINTS
     );
     assert!(
@@ -485,7 +485,7 @@ fn hardens_local_server_pool_pruning_sse_backoff_and_malformed_frame_diagnostics
         .collect();
     registry.update("https://remote-overflow.example.com", overflow_names);
     assert_eq!(
-        registry.len(),
+        registry.entries.len(),
         crate::session::mcp::MAX_REMOTE_MCP_REGISTRY_ENDPOINTS
     );
     assert!(

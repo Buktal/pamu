@@ -303,30 +303,141 @@ export function updateQuestionText(
   };
 }
 
+export interface QuestionValidationIssue {
+  key:
+    | "thread.questionValidationInteger"
+    | "thread.questionValidationNumber"
+    | "thread.questionValidationMinValue"
+    | "thread.questionValidationMaxValue"
+    | "thread.questionValidationMinItems"
+    | "thread.questionValidationMaxItems";
+  params?: Record<string, number>;
+}
+
+const STRICT_INTEGER_RE = /^[+-]?\d+$/;
+
+// Returns whether a question's draft currently contains no user-entered answer.
+function isQuestionDraftEmpty(draft: QuestionAnswerDraft | undefined): boolean {
+  if (!draft) return true;
+  if (draft.mode === "text") return draft.text.trim().length === 0;
+  return draft.optionIds.length === 0;
+}
+
+// Validates non-empty user input against typed numeric and multi-select count constraints.
+export function validateQuestionDraft(
+  question: Question,
+  draft: QuestionAnswerDraft | undefined,
+): QuestionValidationIssue | null {
+  if (!draft || isQuestionDraftEmpty(draft)) return null;
+  if (draft.mode === "text") {
+    const trimmed = draft.text.trim();
+    const format = question.textFormat ?? "text";
+    if (format === "integer") {
+      if (!STRICT_INTEGER_RE.test(trimmed)) {
+        return { key: "thread.questionValidationInteger" };
+      }
+      const parsed = Number(trimmed);
+      if (!Number.isSafeInteger(parsed)) {
+        return { key: "thread.questionValidationInteger" };
+      }
+      if (
+        question.minValue !== null &&
+        question.minValue !== undefined &&
+        parsed < question.minValue
+      ) {
+        return {
+          key: "thread.questionValidationMinValue",
+          params: { min: question.minValue },
+        };
+      }
+      if (
+        question.maxValue !== null &&
+        question.maxValue !== undefined &&
+        parsed > question.maxValue
+      ) {
+        return {
+          key: "thread.questionValidationMaxValue",
+          params: { max: question.maxValue },
+        };
+      }
+    } else if (format === "number") {
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed)) {
+        return { key: "thread.questionValidationNumber" };
+      }
+      if (
+        question.minValue !== null &&
+        question.minValue !== undefined &&
+        parsed < question.minValue
+      ) {
+        return {
+          key: "thread.questionValidationMinValue",
+          params: { min: question.minValue },
+        };
+      }
+      if (
+        question.maxValue !== null &&
+        question.maxValue !== undefined &&
+        parsed > question.maxValue
+      ) {
+        return {
+          key: "thread.questionValidationMaxValue",
+          params: { max: question.maxValue },
+        };
+      }
+    }
+    return null;
+  }
+
+  const uniqueCount = new Set(draft.optionIds).size;
+  if (
+    question.minItems !== null &&
+    question.minItems !== undefined &&
+    uniqueCount < question.minItems
+  ) {
+    return {
+      key: "thread.questionValidationMinItems",
+      params: { min: question.minItems },
+    };
+  }
+  if (
+    question.maxItems !== null &&
+    question.maxItems !== undefined &&
+    uniqueCount > question.maxItems
+  ) {
+    return {
+      key: "thread.questionValidationMaxItems",
+      params: { max: question.maxItems },
+    };
+  }
+  return null;
+}
+
 // Validates one question's draft against the exact contract enforced by Rust Interaction::accepts.
 export function isQuestionAnswered(
   question: Question,
   draft: QuestionAnswerDraft | undefined,
 ): boolean {
-  if (!draft) return false;
+  if (isQuestionDraftEmpty(draft)) {
+    return !question.required;
+  }
+  if (!draft || validateQuestionDraft(question, draft) !== null) return false;
   if (draft.mode === "text") {
     return question.allowsText && draft.text.trim().length > 0;
   }
-  if (draft.optionIds.length === 0) return false;
   if (!question.multiple && draft.optionIds.length !== 1) return false;
   const validIds = new Set(question.options.map((option) => option.id));
   return draft.optionIds.every((id) => validIds.has(id));
 }
 
-// Counts how many questions in a request currently have valid answers.
+// Counts how many questions in a request currently have valid answers (or are optional and cleanly left blank).
 export function countAnsweredQuestions(
   questions: readonly Question[],
   drafts: QuestionRequestDraft | undefined,
 ): number {
-  if (!drafts) return 0;
   let count = 0;
   for (const question of questions) {
-    if (isQuestionAnswered(question, drafts[question.id])) {
+    if (isQuestionAnswered(question, drafts?.[question.id])) {
       count += 1;
     }
   }
@@ -344,17 +455,21 @@ export function areAllQuestionsAnswered(
   );
 }
 
-// Builds a validated InteractionReply::Answer preserving verbatim question and option IDs, or null if incomplete.
+// Builds a validated InteractionReply::Answer preserving verbatim IDs while omitting empty optional fields.
 export function buildQuestionInteractionReply(
   questions: readonly Question[],
   drafts: QuestionRequestDraft | undefined,
 ): InteractionReply | null {
-  if (!drafts || !areAllQuestionsAnswered(questions, drafts)) {
+  if (!areAllQuestionsAnswered(questions, drafts)) {
     return null;
   }
   const answers: Record<string, QuestionAnswer> = {};
   for (const question of questions) {
-    const draft = drafts[question.id];
+    const draft = drafts?.[question.id];
+    if (isQuestionDraftEmpty(draft)) {
+      if (!question.required) continue;
+      return null;
+    }
     if (!draft) return null;
     if (draft.mode === "text") {
       answers[question.id] = { type: "text", text: draft.text.trim() };

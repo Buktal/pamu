@@ -735,6 +735,59 @@ mod elicitation {
             content.get("ratio"),
             Some(&ElicitationContentValue::Number(1.25))
         );
+
+        // Optional fields (`tags`, `count`, `flag`, `ratio`) may be omitted without declining,
+        // while missing required `notes` or invalid numeric values (`count = "99"`) are rejected by `accepts()`.
+        let minimal_reply = InteractionReply::Answer {
+            answers: BTreeMap::from([
+                (
+                    "env".into(),
+                    QuestionAnswer::Choices {
+                        option_ids: vec!["dev".into()],
+                    },
+                ),
+                (
+                    "notes".into(),
+                    QuestionAnswer::Text {
+                        text: "ready".into(),
+                    },
+                ),
+            ]),
+        };
+        assert!(interaction.accepts(&minimal_reply));
+        let minimal_res = build_elicitation_response(&spec, minimal_reply);
+        let ElicitationAction::Accept(minimal_accepted) = minimal_res.action else {
+            panic!("expected Accept when optional fields are omitted");
+        };
+        let minimal_content = minimal_accepted.content.unwrap();
+        assert_eq!(minimal_content.len(), 2);
+        assert_eq!(
+            minimal_content.get("env"),
+            Some(&ElicitationContentValue::String("dev".into()))
+        );
+        assert_eq!(
+            minimal_content.get("notes"),
+            Some(&ElicitationContentValue::String("ready".into()))
+        );
+
+        let out_of_range_reply = InteractionReply::Answer {
+            answers: BTreeMap::from([
+                (
+                    "env".into(),
+                    QuestionAnswer::Choices {
+                        option_ids: vec!["dev".into()],
+                    },
+                ),
+                (
+                    "notes".into(),
+                    QuestionAnswer::Text {
+                        text: "ready".into(),
+                    },
+                ),
+                ("count".into(), QuestionAnswer::Text { text: "99".into() }),
+            ]),
+        };
+        assert!(!interaction.accepts(&out_of_range_reply));
     }
 
     /// Verifies exact `MAX_ELICITATION_QUESTIONS` bound, over-limit rejection, URL mode decline,

@@ -19,6 +19,21 @@ pub struct InteractionOption {
     pub description: Option<String>,
 }
 
+// Expected textual input format for a free-text `Question` field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = CONTRACTS_FILE)]
+pub enum QuestionTextFormat {
+    Text,
+    Integer,
+    Number,
+}
+
+/// Serde default helper marking `Question::required` as `true` when omitted by legacy payloads.
+const fn default_question_required() -> bool {
+    true
+}
+
 // One question prompt within a `Question` interaction request.
 #[derive(Clone, Debug, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +46,94 @@ pub struct Question {
     pub allows_text: bool,
     #[serde(default)]
     pub sensitive: bool,
+    #[serde(default = "default_question_required")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub text_format: Option<QuestionTextFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub min_value: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub max_value: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub min_items: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub max_items: Option<u32>,
+}
+
+impl Default for Question {
+    /// Constructs a required free-text-disabled default `Question` for ergonomic struct updates.
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            prompt: String::new(),
+            options: Vec::new(),
+            multiple: false,
+            allows_text: false,
+            sensitive: false,
+            required: true,
+            text_format: None,
+            min_value: None,
+            max_value: None,
+            min_items: None,
+            max_items: None,
+        }
+    }
+}
+
+impl Question {
+    /// Validates one optional user answer against this question's schema constraints.
+    pub fn accepts_answer(&self, answer: Option<&QuestionAnswer>) -> bool {
+        match answer {
+            None => !self.required,
+            Some(QuestionAnswer::Text { text }) => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    return !self.required;
+                }
+                if !self.allows_text {
+                    return false;
+                }
+                match self.text_format.unwrap_or(QuestionTextFormat::Text) {
+                    QuestionTextFormat::Text => true,
+                    QuestionTextFormat::Integer => trimmed.parse::<i64>().ok().is_some_and(|n| {
+                        let as_f64 = n as f64;
+                        self.min_value.is_none_or(|lo| as_f64 >= lo)
+                            && self.max_value.is_none_or(|hi| as_f64 <= hi)
+                    }),
+                    QuestionTextFormat::Number => trimmed.parse::<f64>().ok().is_some_and(|n| {
+                        n.is_finite()
+                            && self.min_value.is_none_or(|lo| n >= lo)
+                            && self.max_value.is_none_or(|hi| n <= hi)
+                    }),
+                }
+            }
+            Some(QuestionAnswer::Choices { option_ids }) => {
+                if option_ids.is_empty() {
+                    return !self.required && self.min_items.unwrap_or(0) == 0;
+                }
+                if !self.multiple && option_ids.len() != 1 {
+                    return false;
+                }
+                if !option_ids
+                    .iter()
+                    .all(|id| self.options.iter().any(|option| &option.id == id))
+                {
+                    return false;
+                }
+                let unique_count = option_ids
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len() as u32;
+                self.min_items.is_none_or(|lo| unique_count >= lo)
+                    && self.max_items.is_none_or(|hi| unique_count <= hi)
+            }
+        }
+    }
 }
 
 // Discriminated interaction payload representing either an approval prompt or a question form.
@@ -98,7 +201,7 @@ pub enum InteractionReply {
 
 impl Interaction {
     /// Validates that a reply matches the interaction: `Dismiss` always passes, approvals require
-    /// a listed option, and questions require a valid answer for every question.
+    /// a listed option, and questions reject unknown keys while validating every question's schema.
     pub fn accepts(&self, reply: &InteractionReply) -> bool {
         match (self, reply) {
             (_, InteractionReply::Dismiss) => true,
@@ -106,22 +209,12 @@ impl Interaction {
                 options.iter().any(|option| option.id == *option_id)
             }
             (Self::Question { questions }, InteractionReply::Answer { answers }) => {
-                answers.len() == questions.len()
+                answers
+                    .keys()
+                    .all(|key| questions.iter().any(|question| &question.id == key))
                     && questions
                         .iter()
-                        .all(|question| match answers.get(&question.id) {
-                            Some(QuestionAnswer::Text { text }) => {
-                                question.allows_text && !text.trim().is_empty()
-                            }
-                            Some(QuestionAnswer::Choices { option_ids }) => {
-                                !option_ids.is_empty()
-                                    && (question.multiple || option_ids.len() == 1)
-                                    && option_ids.iter().all(|id| {
-                                        question.options.iter().any(|option| &option.id == id)
-                                    })
-                            }
-                            None => false,
-                        })
+                        .all(|question| question.accepts_answer(answers.get(&question.id)))
             }
             _ => false,
         }

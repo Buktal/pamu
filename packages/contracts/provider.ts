@@ -281,9 +281,11 @@ export type ProviderStatus = { "status": "available", version: string, executabl
  */
 export type ProviderUnavailableKind = "executableNotFound" | "notOnPath" | "launchFailed" | "other";
 
-export type Question = { id: string, prompt: string, options: Array<InteractionOption>, multiple: boolean, allowsText: boolean, sensitive: boolean, };
+export type Question = { id: string, prompt: string, options: Array<InteractionOption>, multiple: boolean, allowsText: boolean, sensitive: boolean, required: boolean, textFormat?: QuestionTextFormat | null, minValue?: number | null, maxValue?: number | null, minItems?: number | null, maxItems?: number | null, };
 
 export type QuestionAnswer = { "type": "choices", optionIds: Array<string>, } | { "type": "text", text: string, };
+
+export type QuestionTextFormat = "text" | "integer" | "number";
 
 /**
  * Passive in-band quota window reported by a provider (e.g. Claude `rate_limit_event`,

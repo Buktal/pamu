@@ -26,6 +26,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { writeClipboardText as writeSystemClipboardText } from "@/lib/clipboard";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { appToast, isBlockingModalOpen } from "@/state";
 import {
@@ -74,16 +75,10 @@ export interface TerminalViewportProps {
 
 const SEARCH_HIGHLIGHT_LIMIT = 1_000;
 
-// Writes plain text to the system clipboard while tolerating unavailable browser permissions cleanly.
+// Writes non-empty plain text to the system clipboard while tolerating unavailable browser permissions cleanly.
 async function writeClipboardText(text: string): Promise<void> {
-  if (!text || typeof navigator === "undefined" || !navigator.clipboard) {
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // Ignore clipboard write rejection outside secure desktop focus.
-  }
+  if (!text) return;
+  await writeSystemClipboardText(text);
 }
 
 // Reads plain text from the system clipboard without throwing when permissions are unavailable.

@@ -298,6 +298,7 @@ pub(crate) fn build_acp_interaction(request: &RequestPermissionRequest) -> Inter
                 multiple: false,
                 allows_text: false,
                 sensitive: false,
+                ..Question::default()
             }],
         };
     }

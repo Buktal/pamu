@@ -111,7 +111,7 @@ pub(crate) fn bridge_with_eof_flag(
     Lines::new(Box::pin(LineSink::new(outgoing_tx)), Box::pin(incoming_rx))
 }
 
-/// Bounded outbound line sink enforcing single-line byte limits and async channel backpressure.
+/// Bounded outbound line sink enforcing async channel backpressure for ACP request/reply lines.
 pub(crate) struct LineSink {
     tx: mpsc::Sender<String>,
 }

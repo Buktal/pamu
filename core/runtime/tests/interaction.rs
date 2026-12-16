@@ -231,6 +231,7 @@ fn build_multi_question_request(turn_id: Uuid) -> InteractionRequest {
                     multiple: false,
                     allows_text: false,
                     sensitive: false,
+                    ..Question::default()
                 },
                 Question {
                     id: "q-checks".into(),
@@ -250,6 +251,7 @@ fn build_multi_question_request(turn_id: Uuid) -> InteractionRequest {
                     multiple: true,
                     allows_text: true,
                     sensitive: false,
+                    ..Question::default()
                 },
                 Question {
                     id: "q-token".into(),
@@ -258,6 +260,7 @@ fn build_multi_question_request(turn_id: Uuid) -> InteractionRequest {
                     multiple: false,
                     allows_text: true,
                     sensitive: true,
+                    ..Question::default()
                 },
             ],
         },

@@ -30,6 +30,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
 import {
   CONTEXT_COMPACTION_REMINDER_THRESHOLD,
@@ -520,44 +521,52 @@ export function ThreadComposerArea({
               draftTruncated || draftError ? (
                 <>
                   {draftTruncated && (
-                    <div
+                    <StatusAlert
+                      tone="warning"
+                      density="compact"
                       data-testid="draft-truncated-notice"
-                      className="flex items-start justify-between gap-2 border-b border-border-subtle bg-warning-surface px-4 py-2 text-xs text-warning-surface-foreground"
-                    >
-                      <span className="min-w-0 whitespace-pre-wrap break-words">
-                        {t("thread.draftTruncatedNotice")}
-                      </span>
-                      <button
-                        type="button"
-                        aria-label={t("errors.dismiss")}
-                        onClick={onDismissDraftTruncated}
-                        className="shrink-0 rounded-sm p-0.5 text-warning-surface-foreground hover:bg-surface-hover"
-                      >
-                        <X className="size-3" />
-                      </button>
-                    </div>
-                  )}
-                  {draftError && (
-                    <div
-                      data-testid="draft-storage-error-notice"
-                      className="flex items-start justify-between gap-2 border-b border-border-subtle bg-destructive-surface px-4 py-2 text-xs text-destructive-surface-foreground"
-                    >
-                      <span className="min-w-0 whitespace-pre-wrap break-words">
-                        {draftError.detail
-                          ? `${t(draftError.key)}: ${draftError.detail}`
-                          : t(draftError.key)}
-                      </span>
-                      {onDismissDraftError && (
-                        <button
+                      description={t("thread.draftTruncatedNotice")}
+                      className="rounded-none border-0 border-b border-border-subtle px-4 py-2"
+                      action={
+                        <Button
                           type="button"
+                          variant="ghost"
+                          size="icon-xs"
                           aria-label={t("errors.dismiss")}
-                          onClick={onDismissDraftError}
-                          className="shrink-0 rounded-sm p-0.5 text-destructive-surface-foreground hover:bg-surface-hover"
+                          onClick={onDismissDraftTruncated}
+                          className="text-warning-surface-foreground hover:bg-surface-hover"
                         >
                           <X className="size-3" />
-                        </button>
-                      )}
-                    </div>
+                        </Button>
+                      }
+                    />
+                  )}
+                  {draftError && (
+                    <StatusAlert
+                      tone="destructive"
+                      density="compact"
+                      data-testid="draft-storage-error-notice"
+                      description={
+                        draftError.detail
+                          ? `${t(draftError.key)}: ${draftError.detail}`
+                          : t(draftError.key)
+                      }
+                      className="rounded-none border-0 border-b border-border-subtle px-4 py-2"
+                      action={
+                        onDismissDraftError ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={t("errors.dismiss")}
+                            onClick={onDismissDraftError}
+                            className="text-destructive-surface-foreground hover:bg-surface-hover"
+                          >
+                            <X className="size-3" />
+                          </Button>
+                        ) : undefined
+                      }
+                    />
                   )}
                 </>
               ) : null

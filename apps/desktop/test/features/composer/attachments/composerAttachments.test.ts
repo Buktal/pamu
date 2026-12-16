@@ -582,6 +582,69 @@ describe("composerAttachmentStore concurrency, cancellation, retry, paste, and h
 
     expect(cancelledIds.length).toBeGreaterThanOrEqual(2);
   });
+
+  test("prunes protectedStagedIdsByScope on LRU eviction and migrates protection across handoffScope", async () => {
+    const cancelledIds: string[] = [];
+    installTestTransports({
+      agent: {
+        cancelStagedAttachment: async (stagedId) => {
+          cancelledIds.push(stagedId);
+        },
+      },
+    });
+
+    const store = useComposerAttachmentStore.getState();
+    const makeReady = (
+      id: string,
+      stagedId: string,
+    ): ComposerAttachmentItem => ({
+      id,
+      stagedId,
+      fileName: `${id}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 64,
+      source: "picker",
+      status: "ready",
+      error: null,
+      thumbnailDataUrl: null,
+      retryInput: {
+        kind: "localFile",
+        path: `/tmp/${id}.txt`,
+        source: "picker",
+      },
+      order: 1,
+    });
+
+    // 1. Protect staged IDs on scope-0, then hand off to scope-moved: removal there keeps disk file protected.
+    store.replaceScopeItems("prot-from", [makeReady("item-h", "staged-h")], {
+      protectExistingStagedIds: true,
+    });
+    store.handoffScope("prot-from", "prot-to");
+    store.removeAttachment("prot-to", "item-h");
+    await flushAsync();
+    expect(cancelledIds).not.toContain("staged-h");
+
+    // 2. Protect scope-evict, overflow LRU past MAX_CACHED_THREADS, then re-add same stagedId -> no longer protected.
+    store.replaceScopeItems(
+      "prot-evict",
+      [makeReady("item-e", "staged-evict")],
+      { protectExistingStagedIds: true },
+    );
+    for (let i = 0; i <= MAX_CACHED_THREADS; i += 1) {
+      store.replaceScopeItems(`filler-${i}`, [
+        makeReady(`f-${i}`, `staged-f-${i}`),
+      ]);
+    }
+    await flushAsync();
+    cancelledIds.length = 0;
+
+    store.replaceScopeItems("prot-evict", [
+      makeReady("item-e2", "staged-evict"),
+    ]);
+    store.removeAttachment("prot-evict", "item-e2");
+    await flushAsync();
+    expect(cancelledIds).toContain("staged-evict");
+  });
 });
 
 describe("AttachmentStrip, ComposerDropOverlay, and UserMessageRow rendering", () => {

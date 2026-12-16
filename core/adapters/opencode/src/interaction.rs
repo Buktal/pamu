@@ -87,6 +87,7 @@ pub(crate) fn decode_form(
                 options: choices,
                 multiple,
                 sensitive: false,
+                ..Question::default()
             })
         })
         .collect::<Option<Vec<_>>>()?;

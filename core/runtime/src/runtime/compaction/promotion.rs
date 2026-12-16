@@ -170,12 +170,12 @@ pub(super) async fn finish_promoted_compaction_dispatch(
     let resolved = record
         .as_ref()
         .map(|rec| inner.instance_resolver.resolve_for_turn(rec));
-    let (external_mcp_servers, external_mcp_fingerprint) = match (&record, &resolved) {
+    let prepared_mcps = match (&record, &resolved) {
         (Some(rec), Some(Ok(_))) => {
             crate::runtime::commands::extensions::prepare_session_mcp_servers_inner(&inner, rec)
                 .await
         }
-        _ => (Vec::new(), String::new()),
+        _ => crate::runtime::commands::extensions::PreparedSessionMcps::default(),
     };
 
     let mut state = inner.state.lock().await;
@@ -228,13 +228,16 @@ pub(super) async fn finish_promoted_compaction_dispatch(
             record,
             runtime_settings,
             provider,
-            external_mcp_servers,
-            external_mcp_fingerprint,
+            external_mcp_servers: prepared_mcps.servers,
+            external_mcp_fingerprint: prepared_mcps.fingerprint,
             trigger: queued.trigger,
             custom_instructions: queued.custom_instructions,
             timeout: inner.compaction.timeout,
         },
     );
+    for notice in prepared_mcps.notices {
+        let _ = state.receive_provider_notice(thread_id, Some(queued.turn_id), notice);
+    }
 }
 
 /// Resolved provider binding, checkpoint hook, and RAII pre-dispatch guard for dispatching one
@@ -260,12 +263,11 @@ async fn dispatch_promoted_post_compaction_turn(
             .workspace_binding(&prepared.runtime_settings)
             == WorkspaceBinding::Local
         && prepared.record.provider.server_url.is_none();
-    let (external_mcp_servers, external_mcp_fingerprint) =
-        crate::runtime::commands::extensions::prepare_session_mcp_servers_inner(
-            &inner,
-            &prepared.record,
-        )
-        .await;
+    let prepared_mcps = crate::runtime::commands::extensions::prepare_session_mcp_servers_inner(
+        &inner,
+        &prepared.record,
+    )
+    .await;
     let captured_before =
         if should_capture_before && let Some(hook) = prepared.checkpoint_hook.as_ref() {
             let workspace_id = prepared.record.workspace_id;
@@ -303,9 +305,12 @@ async fn dispatch_promoted_post_compaction_turn(
         prepared.runtime_settings,
         prepared.provider,
         next.input,
-        external_mcp_servers,
-        external_mcp_fingerprint,
+        prepared_mcps.servers,
+        prepared_mcps.fingerprint,
     );
+    for notice in prepared_mcps.notices {
+        let _ = state.receive_provider_notice(thread_id, Some(next.turn_id), notice);
+    }
 }
 
 /// Settles a failed promoted post-compaction turn and advances the thread's promotion queue.

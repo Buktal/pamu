@@ -12,7 +12,7 @@ use agent_client_protocol::v1::schema::{
     ElicitationSchema, EnumOption, MultiSelectItems,
 };
 use pamu_provider_api::{
-    Interaction, InteractionOption, InteractionReply, Question, QuestionAnswer,
+    Interaction, InteractionOption, InteractionReply, Question, QuestionAnswer, QuestionTextFormat,
 };
 
 /// Upper bound on structured form questions accepted from a single ACP `elicitation/create` request.
@@ -42,7 +42,7 @@ pub(crate) enum ElicitationFieldKind {
 /// an ACP `CreateElicitationResponse` payload matching the requested JSON Schema types.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ElicitationFormSpec {
-    pub(crate) fields: Vec<(String, ElicitationFieldKind)>,
+    pub(crate) fields: Vec<(String, ElicitationFieldKind, bool)>,
 }
 
 /// Converts an ACP `elicitation/create` request into a Pamu `Interaction::Question` and field spec.
@@ -60,6 +60,11 @@ pub(crate) fn parse_elicitation_form(
     }
 
     let ordered_keys = resolve_field_order(schema);
+    let required_keys: HashSet<&str> = schema
+        .required
+        .as_ref()
+        .map(|list| list.iter().map(String::as_str).collect())
+        .unwrap_or_default();
     let total_fields = ordered_keys.len();
     let header_message = request.message.trim();
     let mut questions = Vec::with_capacity(total_fields);
@@ -72,15 +77,24 @@ pub(crate) fn parse_elicitation_form(
         } else {
             None
         };
-        let (question, kind) = convert_property_to_question(&key, property, form_intro)?;
+        let required = required_keys.contains(key.as_str());
+        let (question, kind) = convert_property_to_question(&key, property, form_intro, required)?;
         questions.push(question);
-        fields.push((key, kind));
+        fields.push((key, kind, required));
     }
 
     Some((
         Interaction::Question { questions },
         ElicitationFormSpec { fields },
     ))
+}
+
+/// Returns whether a supplied answer is empty and should be omitted for an optional schema field.
+fn is_empty_answer(answer: &QuestionAnswer) -> bool {
+    match answer {
+        QuestionAnswer::Text { text } => text.trim().is_empty(),
+        QuestionAnswer::Choices { option_ids } => option_ids.is_empty(),
+    }
 }
 
 /// Converts a user's `InteractionReply` into an ACP `CreateElicitationResponse` matching `spec`.
@@ -93,10 +107,16 @@ pub(crate) fn build_elicitation_response(
     };
 
     let mut content = BTreeMap::new();
-    for (field_id, kind) in &spec.fields {
+    for (field_id, kind, required) in &spec.fields {
         let Some(answer) = answers.remove(field_id) else {
+            if !*required {
+                continue;
+            }
             return CreateElicitationResponse::new(ElicitationAction::Decline);
         };
+        if !*required && is_empty_answer(&answer) {
+            continue;
+        }
         let Some(value) = convert_answer_value(kind, answer) else {
             return CreateElicitationResponse::new(ElicitationAction::Decline);
         };
@@ -155,12 +175,15 @@ fn convert_property_to_question(
     key: &str,
     property: &ElicitationPropertySchema,
     form_intro: Option<&str>,
+    required: bool,
 ) -> Option<(Question, ElicitationFieldKind)> {
     match property {
         ElicitationPropertySchema::String(schema) => {
-            convert_string_property(key, schema, form_intro)
+            convert_string_property(key, schema, form_intro, required)
         }
-        ElicitationPropertySchema::Array(schema) => convert_array_property(key, schema, form_intro),
+        ElicitationPropertySchema::Array(schema) => {
+            convert_array_property(key, schema, form_intro, required)
+        }
         ElicitationPropertySchema::Boolean(schema) => {
             let prompt = format_field_prompt(
                 key,
@@ -188,6 +211,8 @@ fn convert_property_to_question(
                     multiple: false,
                     allows_text: false,
                     sensitive: false,
+                    required,
+                    ..Question::default()
                 },
                 ElicitationFieldKind::Boolean,
             ))
@@ -199,6 +224,7 @@ fn convert_property_to_question(
             form_intro,
             schema.minimum,
             schema.maximum,
+            required,
             ElicitationFieldKind::Integer {
                 min: schema.minimum,
                 max: schema.maximum,
@@ -211,6 +237,7 @@ fn convert_property_to_question(
             form_intro,
             schema.minimum,
             schema.maximum,
+            required,
             ElicitationFieldKind::Number {
                 min: schema.minimum,
                 max: schema.maximum,
@@ -220,7 +247,8 @@ fn convert_property_to_question(
     }
 }
 
-/// Builds one text-input numeric question paired with a neutral range hint and typed kind.
+/// Builds one text-input numeric question paired with typed validation metadata and a neutral range hint.
+#[allow(clippy::too_many_arguments)]
 fn numeric_question<T: Display>(
     key: &str,
     title: Option<&str>,
@@ -228,10 +256,20 @@ fn numeric_question<T: Display>(
     form_intro: Option<&str>,
     min: Option<T>,
     max: Option<T>,
+    required: bool,
     kind: ElicitationFieldKind,
 ) -> Option<(Question, ElicitationFieldKind)> {
     let range_hint = format_bound_hint("", min, max);
     let prompt = format_field_prompt(key, title, description, form_intro, range_hint.as_deref());
+    let (text_format, min_value, max_value) = match &kind {
+        ElicitationFieldKind::Integer { min, max } => (
+            Some(QuestionTextFormat::Integer),
+            min.map(|v| v as f64),
+            max.map(|v| v as f64),
+        ),
+        ElicitationFieldKind::Number { min, max } => (Some(QuestionTextFormat::Number), *min, *max),
+        _ => (Some(QuestionTextFormat::Text), None, None),
+    };
     Some((
         Question {
             id: key.to_string(),
@@ -240,6 +278,11 @@ fn numeric_question<T: Display>(
             multiple: false,
             allows_text: true,
             sensitive: false,
+            required,
+            text_format,
+            min_value,
+            max_value,
+            ..Question::default()
         },
         kind,
     ))
@@ -250,6 +293,7 @@ fn convert_string_property(
     key: &str,
     schema: &agent_client_protocol::v1::schema::StringPropertySchema,
     form_intro: Option<&str>,
+    required: bool,
 ) -> Option<(Question, ElicitationFieldKind)> {
     let prompt = format_field_prompt(
         key,
@@ -275,6 +319,8 @@ fn convert_string_property(
                 multiple: false,
                 allows_text: false,
                 sensitive: false,
+                required,
+                ..Question::default()
             },
             ElicitationFieldKind::SingleChoice,
         ));
@@ -292,6 +338,8 @@ fn convert_string_property(
                 multiple: false,
                 allows_text: false,
                 sensitive: false,
+                required,
+                ..Question::default()
             },
             ElicitationFieldKind::SingleChoice,
         ));
@@ -305,6 +353,9 @@ fn convert_string_property(
             multiple: false,
             allows_text: true,
             sensitive,
+            required,
+            text_format: Some(QuestionTextFormat::Text),
+            ..Question::default()
         },
         ElicitationFieldKind::StringText,
     ))
@@ -315,6 +366,7 @@ fn convert_array_property(
     key: &str,
     schema: &agent_client_protocol::v1::schema::MultiSelectPropertySchema,
     form_intro: Option<&str>,
+    required: bool,
 ) -> Option<(Question, ElicitationFieldKind)> {
     let options = match &schema.items {
         MultiSelectItems::Titled(titled) => map_titled_options(&titled.options)?,
@@ -342,6 +394,10 @@ fn convert_array_property(
             multiple: true,
             allows_text: false,
             sensitive: false,
+            required,
+            min_items: schema.min_items.and_then(|v| u32::try_from(v).ok()),
+            max_items: schema.max_items.and_then(|v| u32::try_from(v).ok()),
+            ..Question::default()
         },
         ElicitationFieldKind::MultiChoice {
             min_items: schema.min_items,

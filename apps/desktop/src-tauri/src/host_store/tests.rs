@@ -1,5 +1,16 @@
 //! Unit tests for desktop host persistent storage (`settings` and `secrets`).
 
+use std::path::Path;
+
+use super::settings::{PendingSettings, SettingsError, SettingsStore};
+
+impl SettingsStore {
+    /// Inspects and commits `settings.json` in one step for crate-internal unit tests.
+    pub(crate) fn load(data_directory: &Path) -> Result<Self, SettingsError> {
+        PendingSettings::inspect(data_directory)?.commit()
+    }
+}
+
 mod data_reset_tests {
     use std::fs;
 

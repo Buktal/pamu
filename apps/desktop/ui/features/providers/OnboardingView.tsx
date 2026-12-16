@@ -4,14 +4,23 @@
  * supports one-click in-app installation or Settings configuration, and unlocks the workbench once any is ready.
  */
 
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { ArrowRight, Globe, Settings } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { registerWorkspace } from "@/agent/client";
+import { pickWorkspaceDirectory } from "@/agent/shell";
 import { BrandWatermark } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
-import { useNavigationStore, useSettingsStore } from "@/state";
+import { buildExecutionRootKey } from "@/lib/executionRoot";
+import {
+  type TerminalExecutionRootRef,
+  useNavigationStore,
+  useSettingsStore,
+  WORKSPACES_QUERY_KEY,
+} from "@/state";
 import { resolveAccentDotClass } from "./providerDrivers";
 import { ProviderStatusInstallSection } from "./status/ProviderStatusInstallSection";
 import { readinessBadgeSpec } from "./status/providerReadiness";
@@ -24,6 +33,7 @@ import {
 // Centered first-launch onboarding canvas covering all 5 built-in Coding Agents with one-click install.
 export function OnboardingView() {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const terminalRoot = useProviderTerminalRoot();
   const completeOnboarding = useSettingsStore(
     (state) => state.completeOnboarding,
@@ -54,6 +64,22 @@ export function OnboardingView() {
     driver: selectedEntry?.instance.driver ?? "claude",
     installed: selectedEntry?.readiness.cliAvailable ?? false,
   });
+
+  // Prompts for a workspace folder when onboarding has none yet so CLI commands can still run in-app.
+  const handleResolveTerminalRoot =
+    async (): Promise<TerminalExecutionRootRef | null> => {
+      if (terminalRoot) return terminalRoot;
+      const picked = await pickWorkspaceDirectory();
+      if (!picked) return null;
+      const workspace = await registerWorkspace(picked);
+      await queryClient.invalidateQueries({ queryKey: WORKSPACES_QUERY_KEY });
+      useNavigationStore.getState().selectWorkspace(workspace.id);
+      return {
+        workspaceId: workspace.id,
+        worktreePath: null,
+        rootKey: buildExecutionRootKey(workspace.id, null),
+      };
+    };
 
   // Atomically persists the chosen ready instance and dismisses onboarding in a single settings write.
   const handleEnterWorkbench = async () => {
@@ -149,6 +175,9 @@ export function OnboardingView() {
               guidance={guidance.guidance}
               loadingGuidance={guidance.loading}
               terminalRoot={terminalRoot}
+              onResolveTerminalRoot={
+                hostActionsAvailable ? handleResolveTerminalRoot : undefined
+              }
               onRecheck={() => void recheckInstance(selectedEntry.instance.id)}
               onOpenDocs={() => void openDocs(selectedEntry.instance.driver)}
             />

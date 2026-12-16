@@ -104,6 +104,7 @@ fn question(params: &Value) -> Option<(Interaction, PendingKind)> {
                 sensitive: item["isSecret"].as_bool().unwrap_or_default(),
                 options,
                 multiple: false,
+                ..Question::default()
             })
         })
         .collect::<Option<Vec<_>>>()?;

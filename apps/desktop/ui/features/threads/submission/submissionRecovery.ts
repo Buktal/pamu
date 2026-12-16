@@ -10,6 +10,7 @@ import type {
   WorkspaceReference,
   WorkspaceReferenceValidation,
 } from "@pamu/contracts";
+import { writeClipboardText } from "@/lib/clipboard";
 import { appToast, TOAST_PERSISTENT_TIMEOUT_MS, useDraftStore } from "@/state";
 import {
   type ComposerAttachmentItem,
@@ -106,14 +107,7 @@ export type RecoverFailedSubmissionResult =
 
 // Writes text to the system clipboard when available in the desktop/browser runtime.
 async function defaultCopyText(text: string): Promise<void> {
-  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // Ignore clipboard write rejection outside secure contexts.
-  }
+  await writeClipboardText(text);
 }
 
 // Checks whether two attachment arrays contain the exact same ordered attachment identifiers.

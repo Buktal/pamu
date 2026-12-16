@@ -211,8 +211,10 @@ export function ExternalMcpRow({
                 </span>
               )}
               {effectiveStatus === "connected" && server.toolCount !== null && (
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="xs"
                   aria-expanded={toolsExpanded}
                   aria-label={t("extensions.mcp.toggleToolsLabel", {
                     name: server.name,
@@ -220,7 +222,7 @@ export function ExternalMcpRow({
                   })}
                   data-testid={`mcp-tool-count-${server.id}`}
                   onClick={() => setToolsExpanded((prev) => !prev)}
-                  className="inline-flex items-center gap-1 rounded-md bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground transition-colors hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-auto gap-1 rounded-md bg-success-surface px-2 py-0.5 text-xs font-medium text-success-surface-foreground hover:bg-success-surface hover:opacity-90"
                 >
                   {toolsExpanded ? (
                     <ChevronDown className="size-3 shrink-0" />
@@ -230,7 +232,7 @@ export function ExternalMcpRow({
                   <span>
                     {t("extensions.mcp.toolCount", { count: server.toolCount })}
                   </span>
-                </button>
+                </Button>
               )}
             </div>
 

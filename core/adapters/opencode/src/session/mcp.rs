@@ -26,7 +26,7 @@ pub(crate) const MAX_REMOTE_MCP_SERVERS_PER_ENDPOINT: usize =
 #[derive(Debug, Default)]
 pub(crate) struct RemoteMcpRegistryState {
     order: VecDeque<String>,
-    entries: HashMap<String, BTreeSet<String>>,
+    pub(crate) entries: HashMap<String, BTreeSet<String>>,
 }
 
 impl RemoteMcpRegistryState {
@@ -56,12 +56,6 @@ impl RemoteMcpRegistryState {
             self.order.push_back(origin.to_string());
         }
         self.entries.insert(origin.to_string(), bounded);
-    }
-
-    /// Returns the count of currently tracked remote server origins.
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
     }
 }
 

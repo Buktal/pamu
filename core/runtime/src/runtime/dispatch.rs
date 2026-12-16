@@ -129,8 +129,8 @@ impl State {
         self.persist_live_turn(thread_id)
     }
 
-    /// Sanitizes, records, logs, and broadcasts one non-fatal `ProviderNotice` emitted by an adapter.
-    fn receive_provider_notice(
+    /// Sanitizes, records, logs, and broadcasts one non-fatal `ProviderNotice` emitted by an adapter or runtime guard.
+    pub(in crate::runtime) fn receive_provider_notice(
         &mut self,
         thread_id: Uuid,
         turn_id: Option<Uuid>,

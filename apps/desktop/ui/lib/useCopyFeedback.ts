@@ -2,6 +2,7 @@
  * Shared clipboard copy hook with transient confirmation feedback and automatic unmount timer cleanup.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { writeClipboardText } from "./clipboard";
 
 const COPY_FEEDBACK_DURATION_MS = 2000;
 
@@ -23,23 +24,19 @@ export function useCopyFeedback(
 
   const copy = useCallback(
     async (text: string) => {
-      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+      const ok = await writeClipboardText(text);
+      if (!ok) {
         setCopied(false);
         return;
       }
-      try {
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        if (timerRef.current !== null) {
-          window.clearTimeout(timerRef.current);
-        }
-        timerRef.current = window.setTimeout(() => {
-          setCopied(false);
-          timerRef.current = null;
-        }, durationMs);
-      } catch {
-        setCopied(false);
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
       }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, durationMs);
     },
     [durationMs],
   );
