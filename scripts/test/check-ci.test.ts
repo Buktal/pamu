@@ -40,6 +40,7 @@ describe("check-ci.mjs", () => {
     expect(RUST_CLIPPY_PROD_STEP.command).toBe("cargo");
     expect(RUST_CLIPPY_PROD_STEP.args).toContain("--lib");
     expect(RUST_CLIPPY_PROD_STEP.args).toContain("--bins");
+    expect(RUST_CLIPPY_PROD_STEP.args).toContain("--keep-going");
     expect(RUST_CLIPPY_PROD_STEP.args).toContain("clippy::too_many_lines");
   });
 

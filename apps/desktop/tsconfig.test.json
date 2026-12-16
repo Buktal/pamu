@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "incremental": true,
+    "tsBuildInfoFile": "../../node_modules/.cache/tsc/desktop-test.tsbuildinfo",
     "lib": ["ES2020", "DOM"],
     "types": ["@types/bun", "vite/client"],
     "paths": {

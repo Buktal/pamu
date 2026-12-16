@@ -20,6 +20,7 @@ import {
   isAllowedLicenseExpression,
   NOTICES_FILENAME,
   renderThirdPartyNotices,
+  runCargoDenyLicenses,
   validateDependencies,
 } from "../check-licenses.mjs";
 
@@ -220,5 +221,32 @@ describe("check-licenses.mjs", () => {
       }),
     );
     expect(() => collectJsProductionDeps(root)).toThrow(/missing-req-pkg/);
+  });
+
+  test("fails closed when cargo-deny is missing instead of silently skipping license checks", () => {
+    expect(() =>
+      runCargoDenyLicenses(REPO_ROOT, {
+        runProbe: () => ({ status: 1, error: new Error("ENOENT") }),
+        runCheck: () => {
+          throw new Error(
+            "should not invoke cargo deny check when probe fails",
+          );
+        },
+      }),
+    ).toThrow(/Missing required tool `cargo-deny`/);
+
+    let invokedArgs: string[] | null = null;
+    runCargoDenyLicenses(REPO_ROOT, {
+      runProbe: () => ({ status: 0 }),
+      runCheck: (_cmd, args) => {
+        invokedArgs = args;
+      },
+    });
+    expect(invokedArgs as string[] | null).toEqual([
+      "deny",
+      "--locked",
+      "check",
+      "licenses",
+    ]);
   });
 });

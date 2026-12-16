@@ -198,6 +198,7 @@ const RUST_CLIPPY_STEP = {
     "--locked",
     "--workspace",
     "--all-targets",
+    "--keep-going",
     "--",
     "-D",
     "warnings",
@@ -214,6 +215,7 @@ export const RUST_CLIPPY_PROD_STEP = {
     "--workspace",
     "--lib",
     "--bins",
+    "--keep-going",
     "--",
     "-D",
     "warnings",
@@ -280,8 +282,8 @@ async function runTrackSequential(steps, { bufferOutput }) {
   return { ok: true, results, failed: null };
 }
 
-// Prints buffered outcomes for a completed parallel batch and exits if any step failed.
-function reportBufferedResults(results) {
+// Prints buffered outcomes for a completed parallel batch and returns the first failure (if any).
+function printBufferedResults(results) {
   let firstFailure = null;
   for (const result of results) {
     if (result.ok) {
@@ -298,6 +300,12 @@ function reportBufferedResults(results) {
       }
     }
   }
+  return firstFailure;
+}
+
+// Prints buffered outcomes for a completed parallel batch and exits if any step failed.
+function reportBufferedResults(results) {
+  const firstFailure = printBufferedResults(results);
   if (firstFailure) {
     process.exit(firstFailure.exitCode || 1);
   }
@@ -412,7 +420,7 @@ async function runCli() {
   ]);
 
   console.log("\nFrontend & license summary:");
-  reportBufferedResults([
+  const frontendFailure = printBufferedResults([
     bridgeResult,
     ...(licensesResult ? [licensesResult] : []),
     ...typecheckResults,
@@ -423,7 +431,10 @@ async function runCli() {
     console.error(
       `\nCI check failed at [${rustOutcome.failed.step.index}/${TOTAL_LOGICAL_STEPS}] ${rustOutcome.failed.step.name} (exit code ${rustOutcome.failed.exitCode}).`,
     );
-    process.exit(rustOutcome.failed.exitCode || 1);
+  }
+  const failingResult = frontendFailure ?? rustOutcome.failed;
+  if (failingResult) {
+    process.exit(failingResult.exitCode || 1);
   }
 
   const totalSec = ((Date.now() - suiteStartMs) / 1000).toFixed(1);

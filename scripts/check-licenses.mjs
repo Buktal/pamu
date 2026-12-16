@@ -379,16 +379,24 @@ export function renderThirdPartyNotices(rustDeps, jsDeps) {
   return lines.join("\n");
 }
 
-// Runs `cargo deny check licenses` when `cargo-deny` is installed locally or in CI.
-function runCargoDenyLicenses(rootDir) {
-  const probe = spawnSync("cargo", ["deny", "--version"], {
+/**
+ * Runs `cargo deny check licenses`, failing closed whenever `cargo-deny` is missing or reports a violation.
+ * @param {string} rootDir
+ * @param {{ runProbe?: (cmd: string, args: string[], opts: object) => { status: number | null; error?: Error }; runCheck?: (cmd: string, args: string[], opts: object) => unknown }} [runners]
+ */
+export function runCargoDenyLicenses(rootDir, runners = {}) {
+  const runProbe = runners.runProbe ?? spawnSync;
+  const runCheck = runners.runCheck ?? execFileSync;
+  const probe = runProbe("cargo", ["deny", "--version"], {
     cwd: rootDir,
     stdio: "ignore",
   });
   if (probe.error || probe.status !== 0) {
-    return;
+    throw new Error(
+      "Missing required tool `cargo-deny`. Install it (e.g. `cargo install --locked cargo-deny` or a prebuilt release binary) so local license checks match CI.",
+    );
   }
-  execFileSync("cargo", ["deny", "--locked", "check", "licenses"], {
+  runCheck("cargo", ["deny", "--locked", "check", "licenses"], {
     cwd: rootDir,
     stdio: "inherit",
   });
@@ -399,7 +407,12 @@ function runCli() {
   const rootDir = process.cwd();
   const mode = process.argv.includes("--write") ? "write" : "check";
   if (mode === "check") {
-    runCargoDenyLicenses(rootDir);
+    try {
+      runCargoDenyLicenses(rootDir);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+    }
   }
   const rustDeps = collectRustProductionDeps(rootDir);
   const jsDeps = collectJsProductionDeps(rootDir);

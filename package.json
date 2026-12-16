@@ -14,8 +14,9 @@
     "tauri:build": "bun run --cwd apps/desktop tauri build",
     "tauri": "bun run --cwd apps/desktop tauri",
     "build": "tsc -b && bun run --cwd apps/desktop build",
-    "build:claude": "cd core/adapters/claude/bridge && bun install --frozen-lockfile --omit=optional --ignore-scripts && bun run build",
+    "build:claude": "node scripts/build-claude-bridge.mjs",
     "build:contracts": "cargo test --locked -p pamu-provider-api -p pamu-agent-runtime --lib export_bindings",
+    "check:changed": "node scripts/check-changed.mjs",
     "check:ci": "node scripts/check-ci.mjs",
     "check:contracts": "node scripts/check-contracts-symmetry.mjs",
     "check:fast": "node scripts/check-fast.mjs",
@@ -25,7 +26,8 @@
     "licenses:generate": "node scripts/check-licenses.mjs --write",
     "lint": "biome check",
     "lint:fix": "biome check --write",
-    "test": "bun test"
+    "test": "bun test",
+    "typecheck": "node scripts/typecheck.mjs"
   },
   "dependencies": {},
   "devDependencies": {
