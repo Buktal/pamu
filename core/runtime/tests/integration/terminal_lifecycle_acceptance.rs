@@ -7,8 +7,6 @@
 //!    garbled replay, plus exact 64 KiB vs 64 KiB + 1 byte real-PTY write enforcement.
 //! 3. High-volume real-PTY flood triggering 256 KiB slow-subscriber `ResyncRequired` resync while
 //!    proving concurrent Agent conversation timeline projection events remain completely unblocked.
-//! 4. Host 15-second exit watchdog reclamation (`reclaim_all_managed_processes`) killing live PTY
-//!    shells and grandchildren with zero orphans even if `services.runtime.shutdown()` is bypassed.
 #![allow(clippy::disallowed_methods)]
 
 use crate::common;
@@ -17,13 +15,12 @@ use std::{
     fs,
     path::Path,
     sync::{
-        Arc, OnceLock,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 
-use pamu_adapter_support::process::reclaim_all_managed_processes;
 use pamu_agent_runtime::{
     CommandFailureCode, MAX_ACTIVE_TERMINALS_GLOBAL, MAX_TERMINALS_PER_EXECUTION_ROOT,
     RuntimeError, RuntimeServices, RuntimeServicesOptions, ScrollbackBuffer,
@@ -40,14 +37,8 @@ use pamu_provider_api::{
     ProviderAdapter, ProviderCommand, ProviderEvent, ProviderFuture, ProviderSession,
     SessionContext,
 };
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::mpsc;
 use uuid::Uuid;
-
-/// Coordinates process-wide reclamation in the watchdog test with concurrent real-PTY tests in this binary.
-fn process_registry_lock() -> &'static RwLock<()> {
-    static LOCK: OnceLock<RwLock<()>> = OnceLock::new();
-    LOCK.get_or_init(|| RwLock::new(()))
-}
 
 /// Returns a deterministic fast shell available on the current test OS (`cmd.exe` on Windows, `/bin/sh` on Unix).
 fn test_shell() -> String {
@@ -147,53 +138,6 @@ async fn wait_for_exited(
     panic!("timed out waiting for terminal session to exit");
 }
 
-/// Reports whether an OS process with `pid` is still alive.
-fn is_pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let output = std::process::Command::new("tasklist")
-            .args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
-            .output()
-            .expect("tasklist must execute on Windows");
-        let text = String::from_utf8_lossy(&output.stdout);
-        text.contains(&format!("\"{pid}\""))
-    }
-    #[cfg(unix)]
-    {
-        std::process::Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-}
-
-/// Waits up to `timeout` for a grandchild PID file to appear and parse to a positive integer.
-async fn wait_for_pid_file(path: &Path, timeout: Duration) -> u32 {
-    let deadline = tokio::time::Instant::now() + timeout;
-    while tokio::time::Instant::now() < deadline {
-        if let Ok(content) = fs::read_to_string(path)
-            && let Ok(pid) = content.trim().parse::<u32>()
-            && pid > 0
-        {
-            return pid;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("timed out waiting for pid file at {}", path.display());
-}
-
-/// Waits up to `timeout` for `pid` to disappear from the OS process table.
-async fn wait_until_pid_dead(pid: u32, timeout: Duration) {
-    let deadline = tokio::time::Instant::now() + timeout;
-    while is_pid_alive(pid) && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(
-        !is_pid_alive(pid),
-        "expected process {pid} to be completely reclaimed"
-    );
-}
-
 /// Streaming test provider emitting ordered text deltas so tests can verify Agent conversation
 /// projection consumption remains unblocked during heavy real-PTY terminal output floods.
 struct StreamingConversationProvider;
@@ -270,7 +214,6 @@ impl ProviderAdapter for StreamingConversationProvider {
 /// slot & smallest-label recovery after closing tabs).
 #[tokio::test]
 async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
-    let _guard = process_registry_lock().read().await;
     let db_dir = tempfile::tempdir().unwrap();
     let ws_root = tempfile::tempdir().unwrap();
     let dir1 = ws_root.path().join("alpha");
@@ -463,7 +406,6 @@ async fn four_class_concurrency_caps_exited_semantics_and_recovery() {
 /// 64 KiB vs 64 KiB + 1 byte real-PTY write bounds and writes to exited sessions.
 #[tokio::test]
 async fn four_class_scrollback_and_write_limits_with_cjk_ansi_replay_integrity() {
-    let _guard = process_registry_lock().read().await;
     assert_eq!(TERMINAL_SCROLLBACK_MAX_LINES, 10_000);
     assert_eq!(TERMINAL_SCROLLBACK_MAX_BYTES, 4 * 1024 * 1024);
     assert_eq!(TERMINAL_MAX_WRITE_BYTES, 64 * 1024);
@@ -606,7 +548,6 @@ async fn four_class_scrollback_and_write_limits_with_cjk_ansi_replay_integrity()
 /// resync NEVER blocks or drops live Agent conversation timeline projection events on the same services.runtime.
 #[tokio::test]
 async fn real_pty_flood_256kib_backpressure_isolates_agent_conversation_projection() {
-    let _guard = process_registry_lock().read().await;
     let db_dir = tempfile::tempdir().unwrap();
     let ws_dir = tempfile::tempdir().unwrap();
     let provider: Arc<dyn ProviderAdapter> = Arc::new(StreamingConversationProvider);
@@ -763,67 +704,4 @@ pump();
     drop(slow_sub);
     drop(thread_sub);
     services.runtime.shutdown().await;
-}
-
-/// Simulates the desktop host's 15-second exit watchdog path (`exit.rs` calling
-/// `reclaim_all_managed_processes` directly when shutdown stalls) and proves both live PTY shells
-/// and nested grandchildren are terminated with zero orphan processes.
-#[tokio::test]
-async fn watchdog_reclamation_reclaims_pty_shell_and_grandchild_without_runtime_shutdown() {
-    let _guard = process_registry_lock().write().await;
-    let db_dir = tempfile::tempdir().unwrap();
-    let ws_dir = tempfile::tempdir().unwrap();
-    let services = open_services(db_dir.path(), Vec::new(), TerminalPolicy::default());
-    let ws = services
-        .runtime
-        .register_workspace(ws_dir.path().to_path_buf())
-        .await
-        .unwrap();
-
-    let spawner_js = ws_dir.path().join("watchdog_grandchild.cjs");
-    fs::write(
-        &spawner_js,
-        r#"
-const fs = require("node:fs");
-const { spawn } = require("node:child_process");
-const outFile = process.argv[2];
-const grand = spawn(process.execPath, ["-e", "setInterval(() => {}, 60000);"], { stdio: "ignore" });
-fs.writeFileSync(outFile, String(grand.pid));
-setInterval(() => {}, 60000);
-"#,
-    )
-    .unwrap();
-
-    let session = services
-        .terminals
-        .create(shell_input(ws.id), None)
-        .await
-        .unwrap();
-    let shell_pid = session.pid.expect("spawned shell must expose pid");
-    let pid_file = ws_dir.path().join("watchdog.pid");
-    services
-        .terminals
-        .write(
-            session.terminal_id,
-            format!("node watchdog_grandchild.cjs watchdog.pid{}", nl()),
-        )
-        .await
-        .unwrap();
-
-    let grandchild_pid = wait_for_pid_file(&pid_file, Duration::from_secs(10)).await;
-    assert!(is_pid_alive(shell_pid));
-    assert!(is_pid_alive(grandchild_pid));
-
-    // Trigger the exact global process-tree reclamation helper invoked by the 15-second exit watchdog
-    // in `apps/desktop/src-tauri/src/exit.rs` without calling `services.runtime.shutdown()` first.
-    let reclaimed = reclaim_all_managed_processes();
-    assert!(
-        reclaimed >= 1,
-        "watchdog reclamation must terminate the registered PTY process tree"
-    );
-    wait_until_pid_dead(shell_pid, Duration::from_secs(5)).await;
-    wait_until_pid_dead(grandchild_pid, Duration::from_secs(5)).await;
-
-    // Subsequent runtime cleanup remains completely safe and idempotent.
-    services.terminals.shutdown_all().await;
 }

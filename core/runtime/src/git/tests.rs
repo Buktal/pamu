@@ -346,6 +346,7 @@ mod repo_cache {
             cli.resolve_repository(&sub_dir).unwrap_err(),
             GitUnavailableReason::NotRepository
         );
+        assert!(cli.repo_cache.lock().unwrap().entries.is_empty());
     }
 
     /// Verifies `RepoResolutionCache` enforces `MAX_CACHED_REPOSITORIES` via LRU eviction.

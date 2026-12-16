@@ -1,5 +1,5 @@
 //! Exclusive SQLite persistence subsystem owning `agent.sqlite3`, process file locking,
-//! single-baseline initialization, connection ownership, pager metrics, and storage submodule re-exports.
+//! single-baseline initialization, connection ownership, and storage submodule re-exports.
 //!
 //! `Store.connection` stays `pub(super)` so no module outside `storage/` can issue ad-hoc SQL.
 

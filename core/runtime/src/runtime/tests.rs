@@ -597,24 +597,34 @@ mod streaming {
     async fn batches_high_frequency_streaming_and_serves_full_item_details_on_demand() {
         let dir = tempfile::tempdir().unwrap();
         let (adapter, _, _) = StructuredReplayAdapter::new();
-        /// Counts committed SQLite write transactions recorded in a WAL file (`db_size_pages > 0` frames).
+        /// Counts valid committed SQLite write transactions in the active WAL generation
+        /// (verifying WAL header magic, page size, and frame salt match per the SQLite WAL format).
         fn count_wal_commit_frames(db_path: &std::path::Path) -> usize {
             let wal_path = std::path::PathBuf::from(format!("{}-wal", db_path.display()));
-            let Ok(bytes) = std::fs::read(&wal_path) else {
-                return 0;
-            };
-            if bytes.len() < 32 {
-                return 0;
-            }
+            let bytes = std::fs::read(&wal_path).expect("WAL file must exist after SQLite writes");
+            assert!(bytes.len() >= 32, "WAL header must be at least 32 bytes");
+            let magic = u32::from_be_bytes(bytes[0..4].try_into().unwrap());
+            assert!(
+                magic == 0x377f_0682 || magic == 0x377f_0683,
+                "unexpected SQLite WAL magic: {magic:#x}"
+            );
             let page_size = u32::from_be_bytes(bytes[8..12].try_into().unwrap()) as usize;
+            assert!(
+                page_size >= 512,
+                "invalid SQLite WAL page size: {page_size}"
+            );
+            let header_salt = &bytes[16..24];
             let frame_size = 24 + page_size;
-            if page_size == 0 || frame_size == 24 {
-                return 0;
+            let mut commits = 0usize;
+            for frame in bytes[32..].chunks_exact(frame_size) {
+                if &frame[8..16] != header_salt {
+                    break;
+                }
+                if u32::from_be_bytes(frame[4..8].try_into().unwrap()) > 0 {
+                    commits += 1;
+                }
             }
-            bytes[32..]
-                .chunks_exact(frame_size)
-                .filter(|frame| u32::from_be_bytes(frame[4..8].try_into().unwrap()) > 0)
-                .count()
+            commits
         }
 
         let db_path = dir.path().join("batch.sqlite3");
@@ -663,6 +673,10 @@ mod streaming {
         .unwrap();
 
         let tx_after = count_wal_commit_frames(&db_path);
+        assert!(
+            tx_after > tx_before,
+            "expected SQLite WAL commit frames to advance during turn (before={tx_before}, after={tx_after})"
+        );
         let total_tx = tx_after - tx_before;
         // 360+ streaming chunks must coalesce into a tiny handful of broadcast events and SQLite commits.
         assert!(
@@ -674,7 +688,7 @@ mod streaming {
             "expected coalesced tool output events, got {output_delta_events}"
         );
         assert!(
-            total_tx <= 10,
+            (2..=10).contains(&total_tx),
             "expected boundary/finish SQLite transactions instead of per-chunk commits, got {total_tx}"
         );
 

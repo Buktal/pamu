@@ -18,11 +18,11 @@ const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_TRACE_BYTES: usize = 64 * 1024;
 
 /// Non-poisoning RAII guard serializing independent panic-hook writes to `crash.log`.
-struct CrashWriteGuard;
+pub(super) struct CrashWriteGuard;
 
 impl CrashWriteGuard {
     /// Acquires the non-blocking crash-log write flag or returns `None` when another panic holds it.
-    fn try_acquire() -> Option<Self> {
+    pub(super) fn try_acquire() -> Option<Self> {
         WRITE_IN_PROGRESS
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .ok()

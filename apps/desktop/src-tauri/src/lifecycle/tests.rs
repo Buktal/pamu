@@ -181,6 +181,19 @@ mod crash_tests {
     // Serializes tests that touch the process-global panic hook or crash file write lock under `cargo test`.
     static CRASH_TEST_LOCK: Mutex<()> = Mutex::new(());
 
+    type PanicHook = Box<dyn Fn(&panic::PanicHookInfo<'_>) + Sync + Send + 'static>;
+
+    /// RAII guard restoring the previous process-wide panic hook even if a test assertion panics.
+    struct PanicHookRestore(Option<PanicHook>);
+
+    impl Drop for PanicHookRestore {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                panic::set_hook(previous);
+            }
+        }
+    }
+
     /// Records a caught host panic through the installed hook without persisting the secret payload.
     #[test]
     fn panic_hook_records_location_and_stack_without_payload() {
@@ -189,10 +202,10 @@ mod crash_tests {
         // A blocked ordinary sink must not prevent independent crash output.
         fs::create_dir(directory.path().join("pamu.log")).unwrap();
         let run_id = uuid::Uuid::new_v4();
-        let previous = panic::take_hook();
+        let _restore = PanicHookRestore(Some(panic::take_hook()));
         super::super::crash::install(Some(directory.path().to_path_buf()), "0.1.0".into(), run_id);
         let outcome = panic::catch_unwind(|| panic!("api_key=private-panic-payload"));
-        panic::set_hook(previous);
+        drop(_restore);
         assert!(outcome.is_err());
         let raw = fs::read_to_string(directory.path().join("crash.log")).unwrap();
         let record: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -269,6 +282,33 @@ mod crash_tests {
         assert_eq!(
             fs::read(nested.join("crash.log")).unwrap(),
             b"{\"stage\":\"host\"}\n"
+        );
+    }
+
+    /// Verifies the non-poisoning `CrashWriteGuard` rejects concurrent re-entry and always releases on drop/unwind.
+    #[test]
+    fn crash_write_guard_rejects_reentry_and_releases_after_unwind() {
+        use super::super::crash::{CrashWriteGuard, append};
+        let _guard = CRASH_TEST_LOCK.lock().expect("crash test lock poisoned");
+        let directory = tempfile::tempdir().unwrap();
+
+        let active = CrashWriteGuard::try_acquire().expect("first acquire must succeed");
+        assert!(CrashWriteGuard::try_acquire().is_none());
+        let busy_err = append(directory.path(), b"blocked").unwrap_err();
+        assert_eq!(busy_err.kind(), std::io::ErrorKind::Other);
+        drop(active);
+
+        let panicked = panic::catch_unwind(|| {
+            let _held = CrashWriteGuard::try_acquire().expect("acquire before unwind must succeed");
+            panic!("simulated panic while holding crash write guard");
+        });
+        assert!(panicked.is_err());
+
+        // Guard must be cleanly released after unwind without poisoning subsequent crash writes.
+        append(directory.path(), b"after-unwind\n").unwrap();
+        assert_eq!(
+            fs::read(directory.path().join("crash.log")).unwrap(),
+            b"after-unwind\n"
         );
     }
 }

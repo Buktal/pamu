@@ -14,12 +14,13 @@ slow-timeout = { period = "60s", terminate-after = 5 }
 [[profile.default.overrides]]
 filter = "package(pamu-agent-runtime) & binary(integration) & test(=git_delivery_acceptance::pr_cache_128_129_lru_eviction_and_failure_backoff)"
 test-group = "heavy-git-io"
-threads-required = 4
+threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
 filter = """
   (package(pamu-agent-runtime) & binary(integration) & (
       test(/^checkpoint_boundary_acceptance::/)
+    | test(/^git::/)
     | test(/^git_delivery_acceptance::/)
     | test(/^managed_worktrees::/)
     | test(/^worktree_boundary_acceptance::/)
@@ -28,7 +29,10 @@ filter = """
     | test(/^thread_fork::/)
     | test(/^session_ops_acceptance::/)
     | test(/^soak_and_regression::/)
+    | test(/^terminal_lifecycle_acceptance::/)
+    | test(/^terminal_pty_acceptance::/)
   ))
+  | (package(pamu-agent-runtime) & binary(watchdog_reclamation))
   | test(pull_requests::tests::)
   | package(pamu-adapter-acp)
 """

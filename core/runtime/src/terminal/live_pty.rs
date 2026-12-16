@@ -296,7 +296,6 @@ pub(super) fn spawn_reader_thread(
                             }
                             bytes
                         } else {
-                            let _ = &live;
                             buf[..n].to_vec()
                         };
                         if !chunk.is_empty() && raw_tx.send(chunk).is_err() {

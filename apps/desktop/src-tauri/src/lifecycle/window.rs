@@ -548,7 +548,9 @@ pub fn available_physical_monitor_rects(app: &AppHandle) -> Vec<PhysicalMonitorR
         .available_monitors()
         .map(|monitors| monitors.iter().map(monitor_to_physical_rect).collect())
         .unwrap_or_default();
-    order_monitor_rects(primary, available)
+    order_monitor_rects_by(primary, available, |a, b| {
+        a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
+    })
 }
 
 /// Converts a Tauri `Monitor` into its logical work-area rectangle.
@@ -563,22 +565,35 @@ fn monitor_to_rect(monitor: &tauri::Monitor) -> MonitorRect {
     }
 }
 
-/// Orders connected work areas so the primary monitor leads fallback centering without duplicates.
-pub(super) fn order_monitor_rects<T: PartialEq>(primary: Option<T>, available: Vec<T>) -> Vec<T> {
+/// Orders connected work areas so the primary monitor leads fallback centering without duplicates,
+/// comparing monitor identity with `same_monitor` and pushing `primary` upfront in O(1).
+fn order_monitor_rects_by<T>(
+    primary: Option<T>,
+    available: Vec<T>,
+    same_monitor: impl Fn(&T, &T) -> bool,
+) -> Vec<T> {
     let Some(primary) = primary else {
         return available;
     };
     let mut ordered = Vec::with_capacity(available.len() + 1);
+    ordered.push(primary);
     let mut skipped_primary = false;
     for rect in available {
-        if !skipped_primary && rect == primary {
+        if !skipped_primary && same_monitor(&rect, &ordered[0]) {
             skipped_primary = true;
             continue;
         }
         ordered.push(rect);
     }
-    ordered.insert(0, primary);
     ordered
+}
+
+/// Orders connected logical work areas so the primary monitor leads fallback centering without duplicates.
+pub(super) fn order_monitor_rects(
+    primary: Option<MonitorRect>,
+    available: Vec<MonitorRect>,
+) -> Vec<MonitorRect> {
+    order_monitor_rects_by(primary, available, |a, b| a == b)
 }
 
 /// Collects logical work areas for all monitors currently reported by the host windowing layer,

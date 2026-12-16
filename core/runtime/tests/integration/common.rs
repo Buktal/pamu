@@ -1,8 +1,6 @@
-//! Shared test helpers for black-box `pamu-agent-runtime` integration tests under `core/runtime/tests/`.
+//! Shared test helpers for black-box `pamu-agent-runtime` integration tests under `core/runtime/tests/integration/`.
 //! Helpers exercise public runtime behavior and inspect owned fixture files, with one explicit
 //! cold-database turn seeder for pagination/export setup before opening a runtime.
-
-#![allow(dead_code)]
 
 use std::{
     path::{Path, PathBuf},
