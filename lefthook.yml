@@ -1,0 +1,27 @@
+# Git hook orchestration via Lefthook.
+# Pre-commit runs sub-second static guardrails in parallel; pre-push runs affected-scope checks.
+# Local-only overrides belong in gitignored `lefthook-local.yml`.
+
+pre-commit:
+  parallel: true
+  commands:
+    biome:
+      glob: "*.{js,mjs,cjs,ts,tsx,jsx,json,jsonc,css}"
+      run: ./node_modules/.bin/biome check --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+    design-tokens:
+      glob: "apps/desktop/ui/**/*.{ts,tsx,css}"
+      run: node scripts/check-design-tokens.mjs
+    structure:
+      glob: "{apps/desktop/ui,packages,core,apps/desktop/src-tauri/src,scripts}/**/*.{ts,tsx,js,mjs,css,rs}"
+      run: node scripts/check-structure.mjs
+    contracts-symmetry:
+      glob: "{apps/desktop/ui,apps/desktop/src-tauri/src,packages/contracts,core/provider-api/src,core/runtime/src}/**/*.{ts,tsx,rs}"
+      run: node scripts/check-contracts-symmetry.mjs
+    rustfmt:
+      glob: "*.rs"
+      run: cargo fmt --all --check
+
+pre-push:
+  commands:
+    check-changed:
+      run: node scripts/check-changed.mjs
