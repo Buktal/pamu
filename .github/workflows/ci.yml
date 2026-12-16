@@ -223,7 +223,7 @@ jobs:
       - name: Run Rust doc tests
         id: doctest
         continue-on-error: true
-        run: cargo test --locked --workspace --exclude pamu --doc
+        run: cargo test --locked --workspace --doc
       - name: Summarize Rust test checks
         if: always()
         run: |

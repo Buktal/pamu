@@ -82,7 +82,7 @@ export function buildRustTestSteps(useNextest) {
         index: 16,
         name: "Run Rust doc tests",
         command: "cargo",
-        args: ["test", "--locked", "--workspace", "--exclude", "pamu", "--doc"],
+        args: ["test", "--locked", "--workspace", "--doc"],
       },
     ];
   }
