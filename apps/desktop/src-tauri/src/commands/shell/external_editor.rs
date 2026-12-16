@@ -79,14 +79,20 @@ fn is_windows_batch_script(path: &Path) -> bool {
 
 /// Accepts native executables plus `.cmd`/`.bat` CLI shims on Windows (e.g. VS Code `code.cmd`).
 pub(in crate::commands) fn external_editor_entry(path: &Path) -> Option<PathBuf> {
-    if let Some(native) = pamu_adapter_support::process::native_entry(path) {
-        return Some(native);
-    }
     #[cfg(windows)]
-    if is_windows_batch_script(path) && path.is_file() {
-        return std::path::absolute(path).ok();
+    {
+        if let Some(native) = pamu_adapter_support::process::native_entry(path) {
+            return Some(native);
+        }
+        if is_windows_batch_script(path) && path.is_file() {
+            return std::path::absolute(path).ok();
+        }
+        None
     }
-    None
+    #[cfg(not(windows))]
+    {
+        pamu_adapter_support::process::native_entry(path)
+    }
 }
 
 /// Returns whether `path` points to a macOS `.app` application bundle directory.
