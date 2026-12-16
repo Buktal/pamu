@@ -13,7 +13,7 @@ import { cn } from "cn";
 import { ChevronRight, Undo2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -334,7 +334,7 @@ function CheckpointHeaderTrigger({
   return (
     <CollapsibleTrigger
       render={
-        <button
+        <Pressable
           type="button"
           data-testid="turn-checkpoint-toggle"
           aria-label={t(

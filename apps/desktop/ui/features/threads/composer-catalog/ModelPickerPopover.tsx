@@ -13,6 +13,7 @@ import type {
 import { ChevronDown, Cpu } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -433,7 +434,7 @@ export function ModelPickerPopover({
       <PopoverTrigger
         disabled={disabled}
         render={
-          <button
+          <Pressable
             type="button"
             disabled={disabled}
             data-testid="model-picker-trigger"

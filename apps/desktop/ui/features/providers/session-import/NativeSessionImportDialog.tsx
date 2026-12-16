@@ -13,7 +13,7 @@ import { cn } from "cn";
 import { AlertCircle, Download, Info, RefreshCw, Search } from "lucide-react";
 import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import {
   AppDialogContent,
@@ -115,7 +115,7 @@ function ProviderInstanceRail({
         {instances.map((entry) => {
           const isSelected = entry.instance.id === selectedInstanceId;
           return (
-            <button
+            <Pressable
               key={entry.instance.id}
               type="button"
               disabled={disabled}
@@ -139,7 +139,7 @@ function ProviderInstanceRail({
                 )}
               />
               <span className="truncate">{entry.instance.displayName}</span>
-            </button>
+            </Pressable>
           );
         })}
       </div>

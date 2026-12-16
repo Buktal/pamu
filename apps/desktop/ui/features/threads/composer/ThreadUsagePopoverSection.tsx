@@ -6,6 +6,7 @@ import type { CostConfidence, ThreadUsageSummary } from "@pamu/contracts";
 import { cn } from "cn";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import {
   confidenceBadgeClass,
   formatCompactTokens,
@@ -158,7 +159,7 @@ export function ThreadUsagePopoverSection({
       )}
 
       {onOpenFullStats && (
-        <button
+        <Pressable
           type="button"
           data-testid="popover-view-full-stats"
           onClick={onOpenFullStats}
@@ -166,7 +167,7 @@ export function ThreadUsagePopoverSection({
         >
           <span>{t("usage.popoverViewFullStats")}</span>
           <ChevronRight className="size-3.5" />
-        </button>
+        </Pressable>
       )}
     </div>
   );

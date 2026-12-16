@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -149,7 +150,7 @@ function ComposerGitActionRow({
 }) {
   if (disabled) {
     const disabledButton = (
-      <button
+      <Pressable
         type="button"
         disabled
         data-testid={testId}
@@ -160,7 +161,7 @@ function ComposerGitActionRow({
           <span className="truncate">{label}</span>
         </span>
         {trailing}
-      </button>
+      </Pressable>
     );
     if (!disabledTooltip) return disabledButton;
     return (
@@ -176,7 +177,7 @@ function ComposerGitActionRow({
   }
 
   return (
-    <button
+    <Pressable
       type="button"
       data-testid={testId}
       onClick={onClick}
@@ -189,7 +190,7 @@ function ComposerGitActionRow({
         <span className="truncate">{label}</span>
       </span>
       {trailing}
-    </button>
+    </Pressable>
   );
 }
 
@@ -206,7 +207,7 @@ function ComposerGitFileRow({
   const { fileName, parentDir } = splitChangePath(displayPath);
 
   return (
-    <button
+    <Pressable
       type="button"
       data-testid={`composer-git-file-${entry.path}`}
       onClick={() => onOpenFileDiff(entry.path, entry.preferredScope)}
@@ -239,7 +240,7 @@ function ComposerGitFileRow({
           </>
         )}
       </div>
-    </button>
+    </Pressable>
   );
 }
 

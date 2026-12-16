@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { FolderGit2, FolderOpen, GitFork } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -80,7 +81,7 @@ export function ForkDestinationMenu({
         <TooltipTrigger
           render={
             <span className="inline-flex">
-              <button
+              <Pressable
                 type="button"
                 data-testid="turn-fork-button"
                 data-turn-id={turnId}
@@ -95,7 +96,7 @@ export function ForkDestinationMenu({
                 className={triggerButtonClass}
               >
                 {triggerContent}
-              </button>
+              </Pressable>
             </span>
           }
         />
@@ -113,7 +114,7 @@ export function ForkDestinationMenu({
           render={
             <DropdownMenuTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   data-testid="turn-fork-button"
                   data-turn-id={turnId}

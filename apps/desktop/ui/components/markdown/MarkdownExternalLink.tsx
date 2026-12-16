@@ -8,6 +8,7 @@ import { Check, Copy } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
+import { Pressable } from "@/components/Button";
 import {
   Tooltip,
   TooltipContent,
@@ -69,7 +70,7 @@ export function MarkdownExternalLink({
       <Tooltip>
         <TooltipTrigger
           render={
-            <button
+            <Pressable
               type="button"
               aria-label={copyLabel}
               onClick={() => void copyText(classified.url)}

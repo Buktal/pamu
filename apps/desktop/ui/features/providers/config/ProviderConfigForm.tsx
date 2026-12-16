@@ -8,7 +8,7 @@ import { cn } from "cn";
 import { FolderSearch, Plus, RotateCcw, Save, X } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   FormField,
   FormFieldError,
@@ -240,7 +240,7 @@ export function ProviderConfigForm({
                 className="inline-flex items-center gap-1 px-2 py-0.5 font-mono text-foreground"
               >
                 <span>{model}</span>
-                <button
+                <Pressable
                   type="button"
                   aria-label={t("provider.removeModel")}
                   disabled={saving}
@@ -255,7 +255,7 @@ export function ProviderConfigForm({
                   className="rounded-sm text-muted-foreground hover:text-destructive"
                 >
                   <X className="size-3" />
-                </button>
+                </Pressable>
               </StatusBadge>
             ))}
           </div>

@@ -13,7 +13,7 @@ import { cn } from "cn";
 import { Check, Copy, RefreshCw, Store } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { Progress } from "@/components/ui/progress";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
@@ -111,7 +111,7 @@ function InstanceFailureAlert({
         <span className="font-mono">
           {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
         </span>
-        <button
+        <Pressable
           type="button"
           onClick={() => void copyText(failure.errorId)}
           className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
@@ -124,7 +124,7 @@ function InstanceFailureAlert({
           {copiedErrorId
             ? t("usage.runtimeCopied")
             : t("usage.runtimeCopyErrorId")}
-        </button>
+        </Pressable>
       </div>
     </div>
   );

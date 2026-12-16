@@ -30,6 +30,7 @@ import {
 import { AlertCircle, FileText, Folder, X } from "lucide-react";
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import {
   buildInvalidReferenceIssueMap,
   buildWorkspaceReferenceMarkdown,
@@ -122,7 +123,7 @@ function WorkspaceReferenceChip({
         </span>
       )}
       {isInvalid && (
-        <button
+        <Pressable
           type="button"
           data-testid="workspace-reference-remove"
           aria-label={t("composer.removeInvalidReference", { label })}
@@ -131,7 +132,7 @@ function WorkspaceReferenceChip({
           className="ml-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-sm text-destructive-surface-foreground transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X className="size-3" />
-        </button>
+        </Pressable>
       )}
     </span>
   );

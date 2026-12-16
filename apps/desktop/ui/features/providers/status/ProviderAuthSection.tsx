@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { FormField, FormFieldLabel } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
@@ -188,7 +188,7 @@ export function ProviderAuthSection({
               {ANTIGRAVITY_AUTH_METHODS.map((option) => {
                 const selected = authMethod === option.id;
                 return (
-                  <button
+                  <Pressable
                     key={option.id}
                     type="button"
                     data-testid={`agy-auth-method-${option.id}`}
@@ -203,7 +203,7 @@ export function ProviderAuthSection({
                   >
                     <span className="truncate">{t(option.labelKey)}</span>
                     {selected && <Check className="size-3.5 shrink-0" />}
-                  </button>
+                  </Pressable>
                 );
               })}
             </div>

@@ -13,7 +13,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
@@ -57,7 +57,7 @@ function PullRequestLinkedThreadRow({
     thread.threadTitle?.trim() || t("pullRequests.linkedThreadUntitled");
 
   return (
-    <button
+    <Pressable
       type="button"
       data-testid={`pr-linked-thread-${thread.threadId}`}
       aria-current={isCurrent ? "true" : undefined}
@@ -97,7 +97,7 @@ function PullRequestLinkedThreadRow({
           </span>
         </div>
       )}
-    </button>
+    </Pressable>
   );
 }
 

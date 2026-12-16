@@ -22,7 +22,7 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TurnItemDetailEntry } from "@/agent/projection";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   Tooltip,
@@ -180,7 +180,7 @@ export function ToolCallRow({
       )}
     >
       <div className="group/tool-row flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-surface">
-        <button
+        <Pressable
           type="button"
           aria-expanded={expanded}
           disabled={!hasExpandableDetail}
@@ -228,7 +228,7 @@ export function ToolCallRow({
               )}
             />
           )}
-        </button>
+        </Pressable>
 
         {isInterrupted && (
           <span className="shrink-0 text-xs text-subtle-foreground">
@@ -241,7 +241,7 @@ export function ToolCallRow({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <button
+                  <Pressable
                     type="button"
                     data-testid="tool-error-badge"
                     onClick={() => {
@@ -260,7 +260,7 @@ export function ToolCallRow({
                 {errorPreview.slice(0, 320)}
               </TooltipContent>
             </Tooltip>
-            <button
+            <Pressable
               type="button"
               aria-label={t("thread.toolCopyError")}
               title={
@@ -277,7 +277,7 @@ export function ToolCallRow({
               ) : (
                 <Copy className="size-3" />
               )}
-            </button>
+            </Pressable>
           </div>
         )}
       </div>
@@ -394,7 +394,7 @@ function ToolCallDetailPanel({
                 </span>
               )}
               {commandIsLong && (
-                <button
+                <Pressable
                   type="button"
                   onClick={() => setCommandExpanded((value) => !value)}
                   className="text-xs text-muted-foreground hover:text-foreground"
@@ -402,7 +402,7 @@ function ToolCallDetailPanel({
                   {commandExpanded
                     ? t("thread.toolCommandCollapse")
                     : t("thread.toolCommandExpand")}
-                </button>
+                </Pressable>
               )}
             </div>
           </div>

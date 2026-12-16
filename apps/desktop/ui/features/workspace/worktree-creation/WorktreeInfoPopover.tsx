@@ -22,7 +22,7 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { revealWorkspacePath } from "@/agent/shell";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
@@ -97,7 +97,7 @@ export function SidebarWorktreeIndicator({
     <Tooltip>
       <TooltipTrigger
         render={
-          <button
+          <Pressable
             type="button"
             data-testid="sidebar-worktree-indicator"
             aria-label={
@@ -322,7 +322,7 @@ function TitleBarWorkspaceTrigger({
           <span className="hidden sm:inline-flex">
             <PopoverTrigger
               render={
-                <button
+                <Pressable
                   type="button"
                   data-testid="titlebar-workspace-badge"
                   data-worktree={isWorktree ? "true" : "false"}

@@ -13,7 +13,7 @@ import type {
 import { cn } from "cn";
 import { Info, Star, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
@@ -182,7 +182,7 @@ export function ProviderDetailSection({
             {PROVIDER_ACCENT_COLORS.map((color: ProviderAccentColor) => {
               const selected = form.draft.accentColor === color;
               return (
-                <button
+                <Pressable
                   key={color}
                   type="button"
                   data-testid={`detail-accent-${color}`}
@@ -204,7 +204,7 @@ export function ProviderDetailSection({
                       PROVIDER_ACCENT_DOT_CLASS[color],
                     )}
                   />
-                </button>
+                </Pressable>
               );
             })}
           </div>

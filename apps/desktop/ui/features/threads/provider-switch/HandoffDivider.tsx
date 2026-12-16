@@ -14,6 +14,7 @@ import { ArrowRightLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadContextHandoff } from "@/agent/client";
+import { Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import { extractErrorMessage } from "@/i18n";
 import type { PendingProviderSwitchDraft } from "./providerSwitchStore";
@@ -107,7 +108,7 @@ export function HandoffDividerBody({
     <div data-testid="handoff-divider" className="my-1.5 flex flex-col gap-1.5">
       <div className="flex items-center gap-3">
         <div className="h-px flex-1 bg-border-subtle" />
-        <button
+        <Pressable
           type="button"
           data-testid="handoff-divider-toggle"
           aria-expanded={expanded}
@@ -153,7 +154,7 @@ export function HandoffDividerBody({
               expanded && "rotate-90 text-foreground",
             )}
           />
-        </button>
+        </Pressable>
         <div className="h-px flex-1 bg-border-subtle" />
       </div>
 

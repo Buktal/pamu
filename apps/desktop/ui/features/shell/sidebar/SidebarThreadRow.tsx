@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -261,7 +261,7 @@ export function SidebarThreadRow({
           : "text-muted-foreground",
       )}
     >
-      <button
+      <Pressable
         type="button"
         onClick={onSelect}
         onContextMenu={handleContextMenu}
@@ -292,7 +292,7 @@ export function SidebarThreadRow({
           />
         )}
         <span className="truncate">{displayTitle}</span>
-      </button>
+      </Pressable>
 
       <SidebarWorktreeIndicator thread={thread} />
 

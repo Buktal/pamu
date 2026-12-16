@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -198,7 +198,7 @@ export function ArchiveGroupCard({
                   data-thread-id={thread.id}
                   className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 py-3 sm:flex-nowrap"
                 >
-                  <button
+                  <Pressable
                     type="button"
                     onClick={() => onOpenThread(thread)}
                     className="group/row flex min-w-0 flex-1 basis-full flex-col gap-0.5 rounded-md text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:basis-auto"
@@ -225,7 +225,7 @@ export function ArchiveGroupCard({
                     >
                       {formatArchiveTimestamp(timestamp, locale)}
                     </time>
-                  </button>
+                  </Pressable>
 
                   <div className="ml-auto flex shrink-0 items-center gap-2">
                     {renderThreadExtraActions?.(thread, { busy })}

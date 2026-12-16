@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import { registerWorkspace } from "@/agent/client";
 import { pickWorkspaceDirectory } from "@/agent/shell";
 import { BrandWatermark } from "@/components/BrandMark";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import { buildExecutionRootKey } from "@/lib/executionRoot";
 import {
@@ -117,7 +117,7 @@ export function OnboardingView() {
             const badge = readinessBadgeSpec(entry.readiness.kind);
             const isSelected = selectedEntry?.instance.id === entry.instance.id;
             return (
-              <button
+              <Pressable
                 key={entry.instance.id}
                 type="button"
                 data-testid={`onboarding-provider-card-${entry.instance.id}`}
@@ -160,7 +160,7 @@ export function OnboardingView() {
                   )}
                   <span className="truncate">{t(badge.labelKey)}</span>
                 </div>
-              </button>
+              </Pressable>
             );
           })}
         </div>

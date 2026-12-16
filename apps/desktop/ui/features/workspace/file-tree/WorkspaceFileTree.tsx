@@ -26,7 +26,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { AppContextMenuContent } from "@/components/Overlays";
@@ -171,7 +171,7 @@ function WorkspaceFileTreeRow({
         style={{ paddingLeft }}
       >
         {isDir ? (
-          <button
+          <Pressable
             type="button"
             tabIndex={-1}
             data-tree-chevron="true"
@@ -197,7 +197,7 @@ function WorkspaceFileTreeRow({
                 )}
               />
             )}
-          </button>
+          </Pressable>
         ) : (
           <span className="mr-1 inline-block size-4 shrink-0" />
         )}

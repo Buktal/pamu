@@ -15,7 +15,7 @@ import { Check, ChevronDown, FolderGit2, GitBranch, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listManagedWorktrees, listWorktreeStartRefs } from "@/agent/client";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -108,7 +108,7 @@ function WorktreeModeTabs({
 
   return (
     <div className="grid grid-cols-2 gap-1 border-b border-border-subtle p-1.5">
-      <button
+      <Pressable
         type="button"
         data-testid="worktree-mode-new"
         aria-pressed={mode === "new"}
@@ -125,9 +125,9 @@ function WorktreeModeTabs({
         className={tabClass(mode === "new")}
       >
         {t("worktreeFlow.modeNew")}
-      </button>
+      </Pressable>
 
-      <button
+      <Pressable
         type="button"
         data-testid="worktree-mode-existing"
         aria-pressed={mode === "existing"}
@@ -147,7 +147,7 @@ function WorktreeModeTabs({
               count: reusableWorktrees.length,
             })
           : t("worktreeFlow.modeExisting")}
-      </button>
+      </Pressable>
     </div>
   );
 }
@@ -411,7 +411,7 @@ function StartRefOptionRow({
   onSelect: () => void;
 }) {
   return (
-    <button
+    <Pressable
       type="button"
       onClick={onSelect}
       className={cn(
@@ -426,7 +426,7 @@ function StartRefOptionRow({
         {label}
       </span>
       {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
-    </button>
+    </Pressable>
   );
 }
 
@@ -443,7 +443,7 @@ function ExistingWorktreeOptionRow({
   const { t } = useTranslation();
   const shortLabel = formatWorktreeLabel(item.path) ?? item.repoName;
   return (
-    <button
+    <Pressable
       type="button"
       onClick={onSelect}
       className={cn(
@@ -473,7 +473,7 @@ function ExistingWorktreeOptionRow({
         </div>
       </div>
       {selected && <Check className="size-3.5 shrink-0 text-foreground" />}
-    </button>
+    </Pressable>
   );
 }
 
@@ -670,7 +670,7 @@ export function HomeWorktreePicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button
+          <Pressable
             type="button"
             data-testid="home-worktree-picker"
             disabled={disabled}

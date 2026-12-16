@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 import {
@@ -80,7 +81,7 @@ function AttachmentCard({
           </div>
         )}
 
-        <button
+        <Pressable
           type="button"
           data-testid={`attachment-remove-${item.id}`}
           aria-label={t("attachments.removeAction", { name: item.fileName })}
@@ -88,7 +89,7 @@ function AttachmentCard({
           className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full border border-border bg-popover text-muted-foreground opacity-0 transition-opacity hover:bg-surface-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
         >
           <X className="size-2.5" />
-        </button>
+        </Pressable>
       </div>
     );
   }
@@ -139,7 +140,7 @@ function AttachmentCard({
       </div>
 
       {isFailed && (
-        <button
+        <Pressable
           type="button"
           data-testid={`attachment-retry-${item.id}`}
           aria-label={t("attachments.retryAction", { name: item.fileName })}
@@ -148,10 +149,10 @@ function AttachmentCard({
           className="flex size-5 shrink-0 items-center justify-center rounded-md text-destructive-surface-foreground hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <RotateCcw className="size-3" />
-        </button>
+        </Pressable>
       )}
 
-      <button
+      <Pressable
         type="button"
         data-testid={`attachment-remove-${item.id}`}
         aria-label={t("attachments.removeAction", { name: item.fileName })}
@@ -164,7 +165,7 @@ function AttachmentCard({
         )}
       >
         <X className="size-2.5" />
-      </button>
+      </Pressable>
     </div>
   );
 }
@@ -211,14 +212,14 @@ export function AttachmentStrip({
             <AlertTriangle className="size-3.5 shrink-0 text-destructive" />
             <span className="min-w-0 break-words">{t(scopeError)}</span>
           </div>
-          <button
+          <Pressable
             type="button"
             aria-label={t("errors.dismiss")}
             onClick={onDismissError}
             className="shrink-0 rounded-sm p-0.5 text-destructive-surface-foreground hover:bg-surface-hover"
           >
             <X className="size-3" />
-          </button>
+          </Pressable>
         </div>
       )}
 

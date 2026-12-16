@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import { isImeComposing } from "@/lib/shortcuts";
 import type { ThreadForkContext } from "../fork";
@@ -464,7 +465,7 @@ export function ConversationTimeline({
 
       {!pinnedToBottom && rows.length > 0 && (
         <div className="pointer-events-none absolute right-0 bottom-3 left-0 flex justify-center">
-          <button
+          <Pressable
             type="button"
             data-testid="scroll-to-bottom-button"
             onClick={scrollToBottom}
@@ -477,7 +478,7 @@ export function ConversationTimeline({
                 ? t("thread.scrollToBottomStreaming")
                 : t("thread.scrollToBottom")}
             </span>
-          </button>
+          </Pressable>
         </div>
       )}
     </div>

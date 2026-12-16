@@ -9,7 +9,7 @@ import { cn } from "cn";
 import { Bot, ChevronRight, Square } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
 
@@ -110,7 +110,7 @@ export function SubagentSummaryRow({
       className="flex flex-col gap-1"
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <button
+        <Pressable
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
@@ -150,7 +150,7 @@ export function SubagentSummaryRow({
                 : "opacity-0 group-hover/subagent:opacity-100 group-focus-visible/subagent:opacity-100",
             )}
           />
-        </button>
+        </Pressable>
 
         {showCancelButton && (
           <Button

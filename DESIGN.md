@@ -4,13 +4,14 @@ Scope: `apps/desktop/ui/`. Numeric theme values live solely in [App.css](apps/de
 
 ## Hard Constraints
 
-First three rules are statically enforced by `bun run check:design`:
+First four rules (semantic tokens, type scale, single token source, and zero raw `<button>` elements) are statically enforced by `bun run check:design`:
 
 1. **Semantic tokens only.** Style surfaces, text, borders, and states exclusively via [App.css](apps/desktop/ui/App.css) tokens (Tailwind utilities in TSX; `var(--*)` only in CSS/inline style objects). Use semantic translucent tokens (`--surface`, `--surface-hover`, `--selected`, `--muted`, `--*-surface`) or semantic opacity modifiers (`bg-primary/10`, `border-border/50`). Reject raw color literals (`#...`, `rgb()`, `oklch()`, `hsl()`), Tailwind palette classes (`bg-blue-500`), and raw `white`/`black` utilities (`bg-white/10`, `bg-black/50`).
 2. **Native Tailwind type scale bound to `--ui-font-size`.** Use exclusively `text-{xs,sm,base,lg,xl}` (mapped to `calc(var(--ui-font-size) ...)` in [App.css](apps/desktop/ui/App.css)). Reject `text-2xl`–`text-9xl`, arbitrary `text-[...]`, and retired `text-ui-*`.
 3. **Single token source.** Declare custom CSS variables exclusively in [App.css](apps/desktop/ui/App.css).
-4. **Class merging & variants.** Use the `cn` package directly in hand-written UI (`import { cn } from "cn"`; zero custom `clsx`/`tailwind-merge` wrapper; [utils.ts](apps/desktop/ui/lib/utils.ts) only re-exports `cn` for `shadcn` CLI aliases); define variants with `class-variance-authority`.
-5. **CLI-owned primitives & zero hand-rolled widgets.** Manage `apps/desktop/ui/components/ui/` exclusively via `bunx shadcn` (`base-nova`); place custom wrappers in `apps/desktop/ui/components/`. Before building any interactive widget, tabs, dialog, toast, popover, table, or chart, adopt the matching `shadcn` / `@base-ui/react` / `recharts` primitive — never hand-roll custom markup or `<svg>` substitutes.
+4. **Zero raw `<button>` elements.** Never write raw HTML `<button>` tags in hand-written `apps/desktop/ui/` code (outside CLI-owned `components/ui/`). Use `Button` for action CTAs and `Pressable` for unstyled interactive rows, cards, disclosures, and Base UI triggers — both exported from [Button.tsx](apps/desktop/ui/components/Button.tsx).
+5. **Class merging & variants.** Use the `cn` package directly in hand-written UI (`import { cn } from "cn"`; zero custom `clsx`/`tailwind-merge` wrapper; [utils.ts](apps/desktop/ui/lib/utils.ts) only re-exports `cn` for `shadcn` CLI aliases); define variants with `class-variance-authority`.
+6. **CLI-owned primitives & zero hand-rolled widgets.** Manage `apps/desktop/ui/components/ui/` exclusively via `bunx shadcn` (`base-nova`); place custom wrappers in `apps/desktop/ui/components/`. Before building any interactive widget, tabs, dialog, toast, popover, table, or chart, adopt the matching `shadcn` / `@base-ui/react` / `recharts` primitive — never hand-roll custom markup or `<svg>` substitutes.
 
 ## Themes & Color Tokens
 
@@ -61,7 +62,7 @@ First three rules are statically enforced by `bun run check:design`:
 
 - **Base UI (`base-nova`)**: use `render` props on triggers (never `asChild`); pass array values to `ToggleGroup`.
 - **Shared wrappers first**: import from `apps/desktop/ui/components/` (`Button`, `Overlays`, `FormField`, `ConfirmDialog`, `EmptyState`, `ClosableTabs`, `StatusAlert`, `StatusBadge`, `SegmentedControl`, `ToggleSwitch`, `AppToaster`) before raw `components/ui/`.
-- **Buttons**: always import `Button` from [Button.tsx](apps/desktop/ui/components/Button.tsx); keep icon-only buttons square; one primary CTA per action group.
+- **Buttons & pressables**: always import `Button` (for CTAs/action buttons) or `Pressable` (for interactive rows, cards, disclosures, and custom Base UI triggers) from [Button.tsx](apps/desktop/ui/components/Button.tsx); never write raw `<button>` tags; keep icon-only buttons square; one primary CTA per action group.
 - **Inputs, overlays & feedback**: inputs use `bg-input border-input-border` + `--ring` focus (destructive solely for validation errors); compact overlay rows use `bg-surface-hover` + trailing checkmark/indicator; transient notices route through `appToast` (`@base-ui/react/toast`).
 - **Charts & dev surfaces**: lazy-load `recharts` via `shadcn` `ChartContainer` (`components/ui/chart.tsx`); user bubbles right-aligned `bg-message-user`; assistant prose directly on `bg-background`; `.pamu-shimmer-text` for active turns; monospace bordered cards for code, tables, and tool output.
 

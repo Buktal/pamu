@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -152,7 +152,7 @@ export function WorkspaceSidebarGroup({
             {isCollapsed ? <ChevronRight /> : <ChevronDown />}
           </CollapsibleTrigger>
 
-          <button
+          <Pressable
             type="button"
             title={workspace.path}
             onClick={onSelectWorkspace}
@@ -164,7 +164,7 @@ export function WorkspaceSidebarGroup({
               <AlertTriangle className="size-3.5 shrink-0 text-warning" />
             )}
             <span className="truncate">{workspace.name}</span>
-          </button>
+          </Pressable>
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">

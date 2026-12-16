@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import {
@@ -222,7 +222,7 @@ export function ApprovalInteractionCard({
             >
               <CollapsibleTrigger
                 render={
-                  <button
+                  <Pressable
                     type="button"
                     className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                   />
@@ -254,7 +254,7 @@ export function ApprovalInteractionCard({
           const tone = classifyApprovalOptionTone(option);
           const highlighted = index === boundedSelectedIndex;
           return (
-            <button
+            <Pressable
               key={option.id}
               ref={(node) => {
                 optionRefs.current[index] = node;
@@ -276,7 +276,7 @@ export function ApprovalInteractionCard({
                   </span>
                 )}
               </span>
-            </button>
+            </Pressable>
           );
         })}
       </div>

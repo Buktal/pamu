@@ -14,6 +14,7 @@ import { cn } from "cn";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import type * as React from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -112,7 +113,7 @@ function RestoreFileRowSummaryButton({
   const reasonKey = getRestoreFileReasonKey(file.classification, file.reason);
 
   return (
-    <button
+    <Pressable
       type="button"
       data-testid={`checkpoint-restore-expand-${file.path}`}
       aria-expanded={expanded}
@@ -176,7 +177,7 @@ function RestoreFileRowSummaryButton({
           {t(reasonKey)}
         </span>
       )}
-    </button>
+    </Pressable>
   );
 }
 

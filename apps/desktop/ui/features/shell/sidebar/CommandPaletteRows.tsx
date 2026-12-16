@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatRelativeTime } from "@/lib/format";
 import type {
@@ -116,7 +117,7 @@ export function CommandPaletteEntryRow({
   const primaryLabel = entry.kind === "workspace" ? entry.name : entry.label;
 
   return (
-    <button
+    <Pressable
       id={`${listboxId}-option-${linearIndex}`}
       type="button"
       role="option"
@@ -161,7 +162,7 @@ export function CommandPaletteEntryRow({
           </kbd>
         )}
       </div>
-    </button>
+    </Pressable>
   );
 }
 
@@ -192,7 +193,7 @@ export function ThreadSearchHitRow({
   const isMessageHit = hit.kind !== "title";
 
   return (
-    <button
+    <Pressable
       id={`${listboxId}-option-${linearIndex}`}
       type="button"
       role="option"
@@ -233,7 +234,7 @@ export function ThreadSearchHitRow({
           <HighlightedSnippet text={hit.snippet} query={trimmedQuery} />
         </p>
       )}
-    </button>
+    </Pressable>
   );
 }
 
@@ -257,7 +258,7 @@ export function WorkspaceFileHitRow({
 }) {
   const Icon = entry.kind === "directory" ? Folder : FileText;
   return (
-    <button
+    <Pressable
       id={`${listboxId}-option-${linearIndex}`}
       type="button"
       role="option"
@@ -283,7 +284,7 @@ export function WorkspaceFileHitRow({
       <span className="max-w-56 shrink-0 truncate font-mono text-xs text-subtle-foreground">
         <HighlightedSnippet text={entry.relativePath} query={trimmedQuery} />
       </span>
-    </button>
+    </Pressable>
   );
 }
 

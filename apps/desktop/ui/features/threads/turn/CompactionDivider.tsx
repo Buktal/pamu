@@ -9,6 +9,7 @@ import type { CompactionStatus, Turn, TurnItem } from "@pamu/contracts";
 import { cn } from "cn";
 import { AlertCircle, Ban, ChevronRight, Clock, Minimize2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
 import { Spinner } from "@/components/ui/spinner";
 import { formatCompactTokenCount } from "@/features/threads/composer";
@@ -188,7 +189,7 @@ export function CompactionDivider({
         <div className="h-px flex-1 bg-border" />
         <div className="flex max-w-full min-w-0 items-center gap-2 text-xs text-muted-foreground">
           {hasExpandableSummary ? (
-            <button
+            <Pressable
               type="button"
               data-testid="compaction-summary-toggle"
               aria-expanded={expanded}
@@ -203,7 +204,7 @@ export function CompactionDivider({
                   expanded && "rotate-90",
                 )}
               />
-            </button>
+            </Pressable>
           ) : (
             <div className="inline-flex min-w-0 items-center gap-1.5 px-1 py-0.5">
               {labelNode}
@@ -211,7 +212,7 @@ export function CompactionDivider({
           )}
 
           {isActive && onCancel && (
-            <button
+            <Pressable
               type="button"
               data-testid="compaction-cancel-button"
               disabled={cancelling}
@@ -220,7 +221,7 @@ export function CompactionDivider({
             >
               {cancelling && <Spinner className="size-3" />}
               <span>{t("thread.compactionCancelAction")}</span>
-            </button>
+            </Pressable>
           )}
         </div>
         <div className="h-px flex-1 bg-border" />

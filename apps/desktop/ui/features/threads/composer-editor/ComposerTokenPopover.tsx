@@ -6,6 +6,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { cn } from "cn";
 import { AlertCircle, FileText, Folder, Terminal } from "lucide-react";
 import { type ReactNode, useEffect, useRef } from "react";
+import { Pressable } from "@/components/Button";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
@@ -142,7 +143,7 @@ export function ComposerTokenPopover({
                     transform: `translateY(${virtualRow.start}px)`,
                   }}
                 >
-                  <button
+                  <Pressable
                     type="button"
                     role="option"
                     aria-selected={isSelected}
@@ -186,7 +187,7 @@ export function ComposerTokenPopover({
                         {item.badge}
                       </StatusBadge>
                     )}
-                  </button>
+                  </Pressable>
                 </div>
               );
             })}

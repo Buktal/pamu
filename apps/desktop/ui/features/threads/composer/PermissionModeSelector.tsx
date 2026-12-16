@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuRadioItem,
@@ -135,7 +136,7 @@ export function PermissionModeSelector({
         <DropdownMenuTrigger
           disabled={disabled}
           render={
-            <button
+            <Pressable
               type="button"
               disabled={disabled}
               data-testid="permission-mode-trigger"

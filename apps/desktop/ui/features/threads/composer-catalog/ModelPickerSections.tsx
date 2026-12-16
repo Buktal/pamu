@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { type RefObject, useId } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
@@ -72,7 +72,7 @@ export function ModelPickerHeader({
   return (
     <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-3 py-2.5">
       {canSwitchProvider && onOpenProviderSwitcher ? (
-        <button
+        <Pressable
           type="button"
           data-testid="model-picker-provider-switch-trigger"
           disabled={switchDisabled}
@@ -92,7 +92,7 @@ export function ModelPickerHeader({
             {providerLabel}
           </span>
           <ChevronRight className="ml-auto size-3.5 shrink-0 text-subtle-foreground" />
-        </button>
+        </Pressable>
       ) : (
         <div className="flex min-w-0 items-center gap-2">
           <span
@@ -153,7 +153,7 @@ export function ModelPickerInstanceList({
       className="flex flex-col overflow-hidden"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-2.5 py-2">
-        <button
+        <Pressable
           type="button"
           data-testid="model-picker-instance-back"
           onClick={onBack}
@@ -163,7 +163,7 @@ export function ModelPickerInstanceList({
           <span className="truncate">
             {t("providerSwitch.switchProviderHeading")}
           </span>
-        </button>
+        </Pressable>
         {onOpenProviderSettings && (
           <Button
             type="button"
@@ -184,7 +184,7 @@ export function ModelPickerInstanceList({
         {switcher.options.map((option) => {
           const isCurrent = option.instanceId === switcher.currentInstanceId;
           return (
-            <button
+            <Pressable
               key={option.instanceId}
               type="button"
               role="option"
@@ -217,7 +217,7 @@ export function ModelPickerInstanceList({
               {isCurrent && (
                 <Check className="size-3.5 shrink-0 text-foreground" />
               )}
-            </button>
+            </Pressable>
           );
         })}
       </div>
@@ -359,7 +359,7 @@ export function ModelOptionList({
       className="max-h-56 overflow-y-auto px-1.5 pb-1.5"
     >
       {showDefaultOption && (
-        <button
+        <Pressable
           type="button"
           role="option"
           aria-selected={modelId === null}
@@ -383,14 +383,14 @@ export function ModelOptionList({
           {modelId === null && (
             <Check className="size-3.5 shrink-0 text-foreground" />
           )}
-        </button>
+        </Pressable>
       )}
 
       {filteredModels.map((model) => {
         const isSelected =
           modelId !== null && model.id.toLowerCase() === modelId.toLowerCase();
         return (
-          <button
+          <Pressable
             key={model.id}
             type="button"
             role="option"
@@ -429,7 +429,7 @@ export function ModelOptionList({
             {isSelected && (
               <Check className="size-3.5 shrink-0 text-foreground" />
             )}
-          </button>
+          </Pressable>
         );
       })}
 

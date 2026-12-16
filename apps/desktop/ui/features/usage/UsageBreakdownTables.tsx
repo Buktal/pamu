@@ -11,6 +11,7 @@ import type {
 import { USAGE_THREAD_RANKING_LIMIT } from "@pamu/contracts";
 import { cn } from "cn";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { Progress } from "@/components/ui/progress";
 import {
   confidenceBadgeClass,
@@ -238,13 +239,13 @@ function ThreadBreakdownRow({
       <td className="max-w-xs py-2.5 pr-3">
         <div className="flex items-center gap-2">
           {canJump ? (
-            <button
+            <Pressable
               type="button"
               onClick={() => row.threadId && onOpenThread?.(row.threadId)}
               className="truncate text-left font-medium text-foreground hover:underline"
             >
               {title}
-            </button>
+            </Pressable>
           ) : (
             <span className="truncate font-medium text-muted-foreground">
               {title}

@@ -26,7 +26,7 @@ import {
   setWorkspaceExtensionOverride,
   updateExternalMcpServer,
 } from "@/agent/extensions";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { StatusAlert } from "@/components/StatusAlert";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
@@ -387,7 +387,7 @@ export function ComposerExtensionsButton({
     >
       <PopoverTrigger
         render={
-          <button
+          <Pressable
             type="button"
             disabled={disabled}
             aria-label={ariaLabel}

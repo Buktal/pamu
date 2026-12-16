@@ -14,7 +14,7 @@ import { CaseSensitive, ExternalLink, Regex, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { grepWorkspaceFiles } from "@/agent/workspaceClient";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -64,7 +64,7 @@ export function GrepMatchGroupCard({
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-0.5 rounded-lg border border-border-subtle bg-panel p-1.5">
-      <button
+      <Pressable
         type="button"
         onClick={() => onSelectFile(group.relativePath)}
         title={group.relativePath}
@@ -79,13 +79,13 @@ export function GrepMatchGroupCard({
         <span className="ml-auto shrink-0 font-mono text-subtle-foreground">
           {group.matches.length}
         </span>
-      </button>
+      </Pressable>
       {group.matches.map((match) => (
         <div
           key={`${group.relativePath}:${match.lineNumber}`}
           className="group/match flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-surface-hover"
         >
-          <button
+          <Pressable
             type="button"
             data-testid={`grep-match-line-${match.lineNumber}`}
             onClick={() => onSelectFile(group.relativePath, match.lineNumber)}
@@ -97,8 +97,8 @@ export function GrepMatchGroupCard({
             <span className="min-w-0 truncate text-muted-foreground">
               {match.lineText.trim()}
             </span>
-          </button>
-          <button
+          </Pressable>
+          <Pressable
             type="button"
             aria-label={t("files.grepOpenLineExternal")}
             title={t("files.grepOpenLineExternal")}
@@ -108,7 +108,7 @@ export function GrepMatchGroupCard({
             className="shrink-0 rounded-sm p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/match:opacity-100 focus-visible:opacity-100"
           >
             <ExternalLink className="size-3" />
-          </button>
+          </Pressable>
         </div>
       ))}
     </div>
@@ -198,14 +198,14 @@ export function WorkspaceGrepPanel({
             className="h-7 bg-input pr-6 pl-7 text-sm"
           />
           {query && (
-            <button
+            <Pressable
               type="button"
               aria-label={t("files.clearSearch")}
               onClick={() => setQuery("")}
               className="absolute right-1.5 rounded-sm p-0.5 text-muted-foreground hover:bg-surface-hover hover:text-foreground"
             >
               <X className="size-3" />
-            </button>
+            </Pressable>
           )}
         </div>
 

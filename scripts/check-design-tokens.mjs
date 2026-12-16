@@ -2,7 +2,7 @@
  * Enforces DESIGN.md static rules across hand-written desktop UI code.
  * Uses TypeScript's AST parser to strip TS/JSX comments before scanning so comment examples
  * never trigger false positives, while catching duplicate CSS token declarations, raw colors,
- * raw palette/white/black classes, and out-of-scale or retired `text-*` utilities.
+ * raw palette/white/black classes, out-of-scale or retired `text-*` utilities, and raw `<button>` tags.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -153,7 +153,34 @@ function formatViolation(rootDir, file, line, rule, match) {
   return `${rel}:${line} [${rule}] ${token}`;
 }
 
-// Scans one comment-stripped TS/TSX UI file for disallowed typography and color classes.
+// Finds raw HTML `<button>` JSX elements via the TypeScript AST so comments and string literals are ignored.
+function collectRawButtonViolations(rootDir, file, raw, violations) {
+  if (!file.endsWith(".tsx") || !raw.includes("<button")) return;
+  const sf = ts.createSourceFile(
+    file,
+    raw,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  const visit = (node) => {
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      ts.isIdentifier(node.tagName) &&
+      node.tagName.text === "button"
+    ) {
+      const lineNo =
+        sf.getLineAndCharacterOfPosition(node.tagName.getStart(sf)).line + 1;
+      violations.push(
+        formatViolation(rootDir, file, lineNo, "no-raw-button", "<button>"),
+      );
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+}
+
+// Scans one comment-stripped TS/TSX UI file for disallowed typography, color classes, and raw `<button>` elements.
 function checkScriptFile(rootDir, file, violations) {
   const raw = fs.readFileSync(file, "utf8");
   const stripped = stripTsAndJsxComments(file, raw);
@@ -167,6 +194,7 @@ function checkScriptFile(rootDir, file, violations) {
       }
     }
   });
+  collectRawButtonViolations(rootDir, file, raw, violations);
 }
 
 // Verifies no CSS file outside `App.css` redeclares custom design tokens.

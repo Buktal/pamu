@@ -18,6 +18,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { searchWorkspaceFiles } from "@/agent/client";
+import { Pressable } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
@@ -281,7 +282,7 @@ export function WorkspaceFileSearchBar({
                   const parentDir = parentDirectoryLabel(entry.relativePath);
                   const isActive = index === activeIndex;
                   return (
-                    <button
+                    <Pressable
                       key={entry.relativePath}
                       type="button"
                       role="option"
@@ -314,7 +315,7 @@ export function WorkspaceFileSearchBar({
                           </span>
                         )}
                       </div>
-                    </button>
+                    </Pressable>
                   );
                 })
               )}

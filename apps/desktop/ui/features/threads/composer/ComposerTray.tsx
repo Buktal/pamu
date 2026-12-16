@@ -20,6 +20,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import type { TranslationKey } from "@/i18n";
 import { useDraftStore, useWorkbenchSyncStore } from "@/state";
 import {
@@ -261,14 +262,14 @@ export function ComposerTray({
             {errorMessage}
           </span>
           {onDismissError && (
-            <button
+            <Pressable
               type="button"
               aria-label={t("errors.dismiss")}
               onClick={onDismissError}
               className="shrink-0 rounded-sm p-0.5 text-destructive hover:bg-surface-hover"
             >
               <X className="size-3" />
-            </button>
+            </Pressable>
           )}
         </div>
       )}

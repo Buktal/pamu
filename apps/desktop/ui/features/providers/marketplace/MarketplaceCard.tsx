@@ -13,7 +13,7 @@ import {
   Plus,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import { PROVIDER_DRIVER_CATALOG } from "@/features/providers";
 import { AgentBrandIcon } from "./AgentBrandIcon";
@@ -96,7 +96,7 @@ export function MarketplaceCard({
       data-busy={busy ? "true" : "false"}
       className="group flex flex-col justify-between gap-3 rounded-xl border border-border-subtle bg-panel p-4 transition-colors hover:border-border-hover"
     >
-      <button
+      <Pressable
         type="button"
         data-testid={`marketplace-card-open-${entry.id}`}
         onClick={() => onOpenDetail(entry.id)}
@@ -146,7 +146,7 @@ export function MarketplaceCard({
               </p>
             )}
         </div>
-      </button>
+      </Pressable>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">

@@ -14,7 +14,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
 import { HandoffDivider } from "@/features/threads/provider-switch";
 import type { TranslationKey } from "@/i18n";
@@ -132,7 +132,7 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
 
   return (
     <div data-testid="reasoning-row" className="flex flex-col gap-1.5">
-      <button
+      <Pressable
         type="button"
         aria-expanded={expanded}
         onClick={toggleExpanded}
@@ -167,7 +167,7 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
               : "opacity-0 group-hover/reasoning:opacity-100 group-focus-visible/reasoning:opacity-100",
           )}
         />
-      </button>
+      </Pressable>
 
       {expanded && (
         <div className="ml-5 flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2">
@@ -306,7 +306,7 @@ function ActivityGroupRow({
       data-disclosure-key={segment.id}
       className="flex flex-col gap-1"
     >
-      <button
+      <Pressable
         type="button"
         aria-expanded={expanded}
         aria-label={t("thread.toolGroupToggle", {
@@ -330,7 +330,7 @@ function ActivityGroupRow({
             expanded && "rotate-90 text-muted-foreground",
           )}
         />
-      </button>
+      </Pressable>
 
       {expanded && (
         <div
@@ -523,7 +523,7 @@ export function CompletedWorkFoldRow({
       data-disclosure-key={fold.id}
       className="flex flex-col gap-1.5"
     >
-      <button
+      <Pressable
         type="button"
         aria-expanded={expanded}
         aria-label={t("thread.workFoldToggle", { count: fold.workItemCount })}
@@ -537,7 +537,7 @@ export function CompletedWorkFoldRow({
             expanded && "rotate-90",
           )}
         />
-      </button>
+      </Pressable>
 
       {expanded && (
         <div className="ml-1.5 border-l border-border-subtle pl-3">

@@ -28,7 +28,7 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openExternalUrl } from "@/agent/shell";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
@@ -499,7 +499,7 @@ export function MarketplaceDetailView({
                   const isSelected =
                     activeInstance?.instance.id === item.instance.id;
                   return (
-                    <button
+                    <Pressable
                       key={item.instance.id}
                       type="button"
                       aria-pressed={isSelected}
@@ -512,7 +512,7 @@ export function MarketplaceDetailView({
                       )}
                     >
                       {item.instance.displayName}
-                    </button>
+                    </Pressable>
                   );
                 })}
               </div>

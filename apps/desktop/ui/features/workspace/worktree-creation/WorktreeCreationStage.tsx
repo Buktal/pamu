@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import type { PendingWorktreeCreationState } from "./worktreeCreationModel";
 
@@ -113,7 +113,7 @@ function WorktreeCreationOutputSection({
   const { t } = useTranslation();
   return (
     <div className="flex flex-col gap-1.5">
-      <button
+      <Pressable
         type="button"
         aria-expanded={expanded}
         onClick={onToggle}
@@ -130,7 +130,7 @@ function WorktreeCreationOutputSection({
             ? t("worktreeFlow.creationHideOutput")
             : t("worktreeFlow.creationShowOutput")}
         </span>
-      </button>
+      </Pressable>
       {expanded && (
         <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-foreground">
           {output}

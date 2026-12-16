@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -102,7 +102,7 @@ function PullRequestCheckRow({
           {t(statusMeta.labelKey)}
         </span>
         {check.detailsUrl && (
-          <button
+          <Pressable
             type="button"
             data-testid={`pr-check-details-${check.name}`}
             onClick={() => onOpenExternalUrl(check.detailsUrl as string)}
@@ -110,7 +110,7 @@ function PullRequestCheckRow({
           >
             <span>{t("pullRequests.checksDetailsAction")}</span>
             <ExternalLink className="size-3" />
-          </button>
+          </Pressable>
         )}
       </div>
     </li>

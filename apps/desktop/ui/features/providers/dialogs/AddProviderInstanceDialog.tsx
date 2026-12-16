@@ -13,7 +13,7 @@ import { cn } from "cn";
 import { AlertCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   FormField,
   FormFieldError,
@@ -153,7 +153,7 @@ export function AddProviderInstanceDialogBody({
             const meta = PROVIDER_DRIVER_CATALOG[driverId];
             const selected = draft.driver === driverId;
             return (
-              <button
+              <Pressable
                 key={driverId}
                 type="button"
                 data-testid={`add-driver-option-${driverId}`}
@@ -175,7 +175,7 @@ export function AddProviderInstanceDialogBody({
                     {t(meta.protocolTagKey)}
                   </StatusBadge>
                 </div>
-              </button>
+              </Pressable>
             );
           })}
         </div>
@@ -221,7 +221,7 @@ export function AddProviderInstanceDialogBody({
           {PROVIDER_ACCENT_COLORS.map((color: ProviderAccentColor) => {
             const selected = draft.accentColor === color;
             return (
-              <button
+              <Pressable
                 key={color}
                 type="button"
                 data-testid={`add-accent-${color}`}
@@ -244,7 +244,7 @@ export function AddProviderInstanceDialogBody({
                     PROVIDER_ACCENT_DOT_CLASS[color],
                   )}
                 />
-              </button>
+              </Pressable>
             );
           })}
         </div>

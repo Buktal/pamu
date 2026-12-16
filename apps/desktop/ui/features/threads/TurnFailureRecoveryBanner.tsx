@@ -18,7 +18,7 @@ import {
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { probeProviderInstance } from "@/agent/client";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 
 const RECOVERABLE_FAILURE_CATEGORIES = new Set<FailureCategory>([
@@ -168,7 +168,7 @@ export function TurnFailureRecoveryBanner({
             )}
           </div>
         </div>
-        <button
+        <Pressable
           type="button"
           data-testid="recovery-banner-dismiss"
           aria-label={t("usage.recoveryDismiss")}
@@ -176,7 +176,7 @@ export function TurnFailureRecoveryBanner({
           className="shrink-0 rounded-sm p-0.5 opacity-80 transition-opacity hover:opacity-100"
         >
           <X className="size-3.5" />
-        </button>
+        </Pressable>
       </div>
 
       {probeFeedback && (

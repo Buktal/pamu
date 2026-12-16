@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { ArrowRight, CheckCircle2, Circle, ListTodo } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 
@@ -90,7 +91,7 @@ export function ExecutionPlanCapsule({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button
+          <Pressable
             type="button"
             data-testid="execution-plan-capsule"
             aria-label={t("thread.planCapsuleAria", {

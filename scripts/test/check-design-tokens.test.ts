@@ -141,4 +141,37 @@ describe("check-design-tokens.mjs", () => {
     expect(result.violations).toEqual([]);
     expect(result.stats.scannedFiles).toBe(3);
   });
+
+  test("rejects raw <button> JSX tags in hand-written UI while ignoring comments, prose, and components/ui/", () => {
+    const root = makeTempWorkspace();
+    writeFile(
+      root,
+      "apps/desktop/ui/components/ui/button.tsx",
+      'export const Button = () => <button type="button" />;',
+    );
+    writeFile(
+      root,
+      "apps/desktop/ui/features/ButtonAudit.tsx",
+      [
+        "// Never write <button> directly",
+        "export function ButtonAudit() {",
+        "  return (",
+        "    <div>",
+        '      {/* <button type="button">commented</button> */}',
+        '      <span>{"<button>"}</span>',
+        '      <button type="button">Raw</button>',
+        '      <button type="button" />',
+        "    </div>",
+        "  );",
+        "}",
+      ].join("\n"),
+    );
+
+    const result = validateDesignTokens(root);
+    expect(result.ok).toBe(false);
+    expect(result.violations).toEqual([
+      "apps/desktop/ui/features/ButtonAudit.tsx:7 [no-raw-button] <button>",
+      "apps/desktop/ui/features/ButtonAudit.tsx:8 [no-raw-button] <button>",
+    ]);
+  });
 });

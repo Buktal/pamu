@@ -7,6 +7,7 @@ import type { GitStatusSnapshot, PullRequestSnapshot } from "@pamu/contracts";
 import { CloudUpload, FileDiff, GitPullRequest } from "lucide-react";
 import { type ComponentProps, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useLayoutStore } from "@/state";
@@ -178,7 +179,7 @@ export function ComposerGitChangesPillTrigger({
         : t("git.composerPillCleanAria", { branch: branchDisplay });
 
   return (
-    <button
+    <Pressable
       type="button"
       data-testid="composer-git-changes-pill"
       aria-label={ariaLabel}
@@ -194,7 +195,7 @@ export function ComposerGitChangesPillTrigger({
         openPr={openPr}
         branchDisplay={branchDisplay}
       />
-    </button>
+    </Pressable>
   );
 }
 

@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
@@ -207,7 +207,7 @@ export function GitBranchListPanel({
           </div>
         ) : (
           filteredBranches.map((branch) => (
-            <button
+            <Pressable
               key={branch.name}
               type="button"
               data-testid={`git-branch-item-${branch.name}`}
@@ -237,7 +237,7 @@ export function GitBranchListPanel({
               {branch.isCurrent && (
                 <Check className="size-3.5 shrink-0 text-foreground" />
               )}
-            </button>
+            </Pressable>
           ))
         )}
       </div>

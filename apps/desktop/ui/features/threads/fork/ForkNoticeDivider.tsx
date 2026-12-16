@@ -7,6 +7,7 @@
 import type { TurnItem } from "@pamu/contracts";
 import { ArrowUpRight, GitFork } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { useThreadNavigationStore } from "@/state";
 
 export type ForkNoticeTurnItem = Extract<TurnItem, { kind: "fork_notice" }>;
@@ -62,7 +63,7 @@ export function ForkNoticeDivider({
             <GitFork className="size-3 shrink-0 text-subtle-foreground" />
             <span className="truncate">{provenanceLabel}</span>
           </div>
-          <button
+          <Pressable
             type="button"
             data-testid="fork-notice-jump-parent"
             onClick={handleJump}
@@ -70,7 +71,7 @@ export function ForkNoticeDivider({
           >
             <span>{t("thread.forkNoticeJumpToParent")}</span>
             <ArrowUpRight className="size-3 shrink-0" />
-          </button>
+          </Pressable>
         </div>
         <div className="h-px flex-1 bg-border" />
       </div>

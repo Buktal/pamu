@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
@@ -240,7 +240,7 @@ export function QuestionInteractionCard({
                   ? "answered"
                   : "idle";
             return (
-              <button
+              <Pressable
                 key={question.id}
                 type="button"
                 disabled={submitting}
@@ -249,7 +249,7 @@ export function QuestionInteractionCard({
               >
                 <span>{index + 1}</span>
                 {answered && <Check className="size-3" />}
-              </button>
+              </Pressable>
             );
           })}
         </div>
@@ -284,7 +284,7 @@ export function QuestionInteractionCard({
             {currentQuestion.options.map((option) => {
               const selected = selectedOptionIds.includes(option.id);
               return (
-                <button
+                <Pressable
                   key={option.id}
                   type="button"
                   disabled={submitting}
@@ -310,7 +310,7 @@ export function QuestionInteractionCard({
                       </span>
                     )}
                   </span>
-                </button>
+                </Pressable>
               );
             })}
           </div>

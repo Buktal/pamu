@@ -12,7 +12,7 @@ import { cn } from "cn";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { Spinner } from "@/components/ui/spinner";
 import { type TerminalExecutionRootRef, useNavigationStore } from "@/state";
@@ -209,7 +209,7 @@ function ProviderInstanceRailRow({
           : "border-transparent hover:bg-surface-hover",
       )}
     >
-      <button
+      <Pressable
         type="button"
         onClick={onSelect}
         aria-pressed={selected}
@@ -264,7 +264,7 @@ function ProviderInstanceRailRow({
             </span>
           </div>
         </div>
-      </button>
+      </Pressable>
 
       <ToggleSwitch
         checked={entry.instance.enabled}

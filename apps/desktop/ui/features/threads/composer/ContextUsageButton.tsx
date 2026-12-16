@@ -11,7 +11,7 @@ import { BarChart3, Minimize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadUsageSummary } from "@/agent/usage";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
@@ -542,7 +542,7 @@ export function ContextUsageButton({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <button
+          <Pressable
             type="button"
             data-testid="context-usage-trigger"
             data-context-pending={pending ? "true" : undefined}

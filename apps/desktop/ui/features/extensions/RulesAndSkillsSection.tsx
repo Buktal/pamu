@@ -30,7 +30,7 @@ import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { setWorkspaceExtensionOverride } from "@/agent/extensions";
 import { openInExternalEditor } from "@/agent/shell";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   AppInputGroup,
   AppInputGroupInput,
@@ -134,7 +134,7 @@ function DiagnosticsCollapsibleBanner({
       data-testid="extensions-diagnostics-banner"
       className="rounded-xl border border-border-subtle bg-warning-surface text-warning-surface-foreground"
     >
-      <button
+      <Pressable
         type="button"
         onClick={() => setExpanded((prev) => !prev)}
         aria-expanded={expanded}
@@ -152,7 +152,7 @@ function DiagnosticsCollapsibleBanner({
             warnings: counts.warnings,
           })}
         </span>
-      </button>
+      </Pressable>
       {expanded && (
         <ul className="flex flex-col gap-1.5 border-t border-border-subtle px-4 py-3 text-xs">
           {diagnostics.map((item, index) => (
@@ -263,7 +263,7 @@ function ProjectRuleRow({
 
   if (openTarget) {
     return (
-      <button
+      <Pressable
         type="button"
         data-testid={`rule-row-${rule.id}`}
         aria-label={`${rule.title} - ${t("extensions.openInExternalApp")}`}
@@ -271,7 +271,7 @@ function ProjectRuleRow({
         className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
       >
         {content}
-      </button>
+      </Pressable>
     );
   }
 

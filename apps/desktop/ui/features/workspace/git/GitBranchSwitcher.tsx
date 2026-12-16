@@ -7,6 +7,7 @@ import { cn } from "cn";
 import { ChevronDown, GitBranch } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Pressable } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
@@ -89,7 +90,7 @@ export function GitBranchSwitcher({
     mutationPending || (variant === "dialog" && writeLeaseBusy);
 
   const triggerButton = (
-    <button
+    <Pressable
       type="button"
       data-testid={`git-branch-switcher-${variant}`}
       disabled={triggerDisabled}
