@@ -71,6 +71,7 @@ pub struct MonitorRect {
 }
 
 /// Physical work area rectangle paired with its display DPI scale factor for mixed-DPI Windows placement.
+#[cfg(any(windows, test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PhysicalMonitorRect {
     pub x: i32,
@@ -447,6 +448,7 @@ pub fn resolve_window_placement(
 
 /// Fits the full window inside a mixed-DPI physical work area on Windows without cross-monitor overlap,
 /// returning physical virtual-screen position and logical dimensions clamped to the matched monitor.
+#[cfg(any(windows, test))]
 pub fn resolve_physical_window_placement(
     saved: Option<WindowState>,
     monitors: &[PhysicalMonitorRect],
@@ -742,6 +744,7 @@ pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
 }
 
 /// Checks whether a scaled draggable strip near the top-left of the saved window sits on a physical monitor.
+#[cfg(any(windows, test))]
 fn is_physical_titlebar_reachable(x: i32, y: i32, monitor: &PhysicalMonitorRect) -> bool {
     let scale = monitor.scale_factor.max(1.0);
     let probe_w = (f64::from(TITLEBAR_PROBE_WIDTH) * scale).round() as i64;
