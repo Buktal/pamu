@@ -1113,6 +1113,34 @@ describe("workflows, packaging config, and release docs invariants", () => {
     );
     expect(releaseWorkflow).toContain("--notes-file release-notes.md");
     expect(releaseWorkflow).not.toContain('--notes "Pamu ');
+
+    const ciWorkflow = Bun.YAML.parse(
+      readFileSync(join(REPO_ROOT, ".github", "workflows", "ci.yml"), "utf8"),
+    ) as {
+      jobs: Record<
+        string,
+        {
+          defaults?: { run?: { shell?: string } };
+          container?: { image?: string; options?: string };
+          steps?: Array<{ uses?: string; with?: Record<string, unknown> }>;
+        }
+      >;
+    };
+    for (const jobId of ["rust-lint", "rust-test"]) {
+      const job = ciWorkflow.jobs[jobId];
+      expect(job?.defaults?.run?.shell).toBe("bash");
+      expect(job?.container?.options).toContain("--init");
+      const rustCacheStep = job?.steps?.find((step) =>
+        step.uses?.startsWith("Swatinem/rust-cache@"),
+      );
+      expect(rustCacheStep?.with?.["cache-bin"]).toBe(false);
+    }
+
+    const ciDockerfile = readFileSync(
+      join(REPO_ROOT, "docker", "ci.Dockerfile"),
+      "utf8",
+    );
+    expect(ciDockerfile).toMatch(/^USER\s+runner$/m);
   });
 
   test("doctor-macos-release.sh enforces codesign, spctl, and stapler validate", () => {

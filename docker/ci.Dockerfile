@@ -40,6 +40,11 @@ RUN apt-get update \
     && curl -fsSL "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
       | tar -xz --strip-components=1 -C /usr/local/bin --wildcards '*/cargo-deny' \
     && git config --system --add safe.directory '*' \
+    && groupadd --gid 1001 runner \
+    && useradd --uid 1001 --gid 1001 --create-home --shell /bin/bash runner \
+    && chown -R 1001:1001 /usr/local/cargo /usr/local/rustup \
     && cargo --version && cargo nextest --version && cargo deny --version \
     && bun --version && node --version && mold --version \
     && rm -rf /tmp/bun.zip /tmp/bun-extract /tmp/install-ubuntu-build-dependencies.sh /tmp/rust-toolchain.toml /var/lib/apt/lists/*
+
+USER runner
