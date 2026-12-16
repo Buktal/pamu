@@ -46,10 +46,14 @@ pub(in crate::commands) fn build_external_editor_args(
     line: Option<u32>,
 ) -> Vec<String> {
     let target_str = target.to_string_lossy().into_owned();
-    let stem = Path::new(editor_name_or_path)
+    let file_name = editor_name_or_path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(editor_name_or_path);
+    let stem = Path::new(file_name)
         .file_stem()
         .and_then(|s| s.to_str())
-        .unwrap_or(editor_name_or_path)
+        .unwrap_or(file_name)
         .to_ascii_lowercase();
     let Some(line_num) = line.filter(|n| *n > 0) else {
         return vec![target_str];

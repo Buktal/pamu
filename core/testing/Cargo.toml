@@ -2,6 +2,7 @@
 name = "pamu-runtime-testing"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
 publish = false
 
 # Runtime integration replay harness: drives replay acceptance for each protocol adapter through the real AgentRuntime, shared only as a dev-dependency.

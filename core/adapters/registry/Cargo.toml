@@ -2,6 +2,7 @@
 name = "pamu-adapters"
 version = "0.1.0"
 edition = "2024"
+license.workspace = true
 publish = false
 
 # Built-in adapter assembly crate: centralizes provider selection and ACP launch declarations; the host only supplies resource paths.

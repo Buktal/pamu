@@ -6,10 +6,11 @@ pub mod system_ops;
 
 #[cfg(test)]
 pub(super) use external_editor::{
-    build_external_editor_args, build_external_editor_command, external_editor_entry,
-    is_macos_app_bundle, resolve_allowlisted_user_extension_path, resolve_external_editor,
-    resolve_macos_app_bundle_cli,
+    build_external_editor_args, is_macos_app_bundle, resolve_allowlisted_user_extension_path,
+    resolve_external_editor, resolve_macos_app_bundle_cli,
 };
+#[cfg(all(test, windows))]
+pub(super) use external_editor::{build_external_editor_command, external_editor_entry};
 #[cfg(test)]
 pub(super) use pamu_agent_runtime::host_contracts::{DesktopSettingsPatch, ProviderPathPatch};
 #[cfg(test)]

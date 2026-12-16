@@ -108,16 +108,13 @@ pub fn local_bin_dir() -> Option<PathBuf> {
 
 /// Returns whether `path` points inside Windows' `Microsoft\WindowsApps` execution-alias directory.
 pub fn is_windows_apps_dir(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
     let mut saw_microsoft = false;
-    for component in path.components() {
-        let Some(name) = component.as_os_str().to_str() else {
-            saw_microsoft = false;
-            continue;
-        };
-        if saw_microsoft && name.eq_ignore_ascii_case("WindowsApps") {
+    for segment in raw.split(['/', '\\']).filter(|segment| !segment.is_empty()) {
+        if saw_microsoft && segment.eq_ignore_ascii_case("WindowsApps") {
             return true;
         }
-        saw_microsoft = name.eq_ignore_ascii_case("Microsoft");
+        saw_microsoft = segment.eq_ignore_ascii_case("Microsoft");
     }
     false
 }

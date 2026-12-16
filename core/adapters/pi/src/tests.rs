@@ -186,6 +186,12 @@ fn pi_respects_binary_path_precedence_bounds_history_and_normalizes_thinking() {
     let top_bin = dir.path().join("pi-fallback.exe");
     std::fs::write(&cfg_bin, "echo configured").unwrap();
     std::fs::write(&top_bin, "echo fallback").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&cfg_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&top_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 
     let settings = ProviderSettings {
         provider: "pi".into(),
