@@ -3,7 +3,34 @@ name: Desktop packages
 on:
   push:
     branches: [main]
+    paths:
+      - "Cargo.lock"
+      - "bun.lock"
+      - "core/adapters/claude/bridge/bun.lock"
+      - "rust-toolchain.toml"
+      - "apps/desktop/src-tauri/Cargo.toml"
+      - "apps/desktop/src-tauri/build.rs"
+      - "apps/desktop/src-tauri/tauri*.conf.json"
+      - "apps/desktop/src-tauri/capabilities/**"
+      - "apps/desktop/src-tauri/windows/**"
+      - "scripts/release/**"
+      - ".github/workflows/desktop-packages.yml"
   pull_request:
+    paths:
+      - "Cargo.lock"
+      - "bun.lock"
+      - "core/adapters/claude/bridge/bun.lock"
+      - "rust-toolchain.toml"
+      - "apps/desktop/src-tauri/Cargo.toml"
+      - "apps/desktop/src-tauri/build.rs"
+      - "apps/desktop/src-tauri/tauri*.conf.json"
+      - "apps/desktop/src-tauri/capabilities/**"
+      - "apps/desktop/src-tauri/windows/**"
+      - "scripts/release/**"
+      - ".github/workflows/desktop-packages.yml"
+  schedule:
+    # Nightly full four-platform packaging smoke build at 20:00 UTC (04:00 UTC+8).
+    - cron: "0 20 * * *"
   workflow_dispatch:
 
 permissions:
@@ -14,8 +41,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  preflight:
+    name: Check whether packaging run is needed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 20
+          persist-credentials: false
+      - name: Evaluate schedule freshness
+        id: check
+        run: |
+          if [[ "${{ github.event_name }}" == "schedule" ]]; then
+            recent="$(git log -1 --since='25 hours ago' --format='%H')"
+            if [[ -z "$recent" ]]; then
+              echo "No commits in the last 25 hours; skipping nightly package build."
+              echo "should_run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "should_run=true" >> "$GITHUB_OUTPUT"
+
   package:
     name: Package ${{ matrix.platform }}
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -64,7 +117,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          key: package-${{ matrix.target }}
+          key: package-${{ matrix.target }}-v2
           cache-on-failure: true
       - run: bun install --frozen-lockfile
       - name: Build native package

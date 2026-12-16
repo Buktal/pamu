@@ -1028,6 +1028,8 @@ describe("workflows, packaging config, and release docs invariants", () => {
       ),
       "utf8",
     );
+    expect(depsScript).toContain("clang");
+    expect(depsScript).toContain("mold");
     expect(depsScript).toContain("patchelf");
     expect(depsScript).toContain("xdg-utils");
 
@@ -1062,6 +1064,7 @@ describe("workflows, packaging config, and release docs invariants", () => {
 
     for (const workflowName of [
       "ci.yml",
+      "ci-image.yml",
       "desktop-packages.yml",
       "release.yml",
     ]) {

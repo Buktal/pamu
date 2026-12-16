@@ -54,7 +54,7 @@
 
 - 按领域语义命名并固定唯一落点：
   - TypeScript：测试与辅助统一置于包根 `test/`；生产源码零测试代码与测试钩子（`__test*`、`*TestOnly*`、`*ForTesting*`）。
-  - Rust：验收测试置于 crate 根 `tests/`；模块单测集中置于 `tests.rs`（于 `mod.rs`/`lib.rs` 声明 `#[cfg(test)] mod tests;`），生产文件不内联测试块。
+  - Rust：验收测试置于 crate 根 `tests/`（多文件套件收口为单一入口 `tests/integration/main.rs`）；模块单测集中置于 `tests.rs`（于 `mod.rs`/`lib.rs` 声明 `#[cfg(test)] mod tests;`），生产 `.rs` 文件严禁内联测试块或任何非 `mod <name>;` 的 `#[cfg(...test...)]` 辅助代码。
 - 优先经公共门面与传输接缝测外部可观测行为，仅私有不变式用内部单测。
 
 ## 文档规范
@@ -64,6 +64,6 @@
 
 ## 门禁与提交
 
-- 开发迭代跑 `bun run check:fast`（Biome、设计令牌、结构门禁、双向契约门禁）；推送或合入主分支前须通过 `bun run check:ci`。
+- 开发迭代跑 `bun run check:fast`（Biome、设计令牌与零裸 `<button>`、结构门禁、双向契约门禁）与增量门禁 `bun run check:changed`；本地提交/推送经 `lefthook.yml` 自动拦截；推送或合入主分支前须通过 `bun run check:ci`（含 Fail-Closed `cargo-deny` 许可检查）。
 - 可静态判定的约束固化为 `scripts/` 门禁并纳入 `bun run check:ci`。
 - 提交信息：单行正式英文 Conventional Commits（`type: <summary>`）。
