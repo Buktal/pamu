@@ -4,10 +4,11 @@
  * or a linked open/draft Pull Request. Clicking opens `ComposerGitChangesPopoverBody` or inline branch switching.
  */
 import type { GitStatusSnapshot, PullRequestSnapshot } from "@pamu/contracts";
+import { cn } from "cn";
 import { CloudUpload, FileDiff, GitPullRequest } from "lucide-react";
-import { type ComponentProps, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable } from "@/components/Button";
+import { Pressable, type PressableProps } from "@/components/Button";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { useLayoutStore } from "@/state";
@@ -132,9 +133,9 @@ function ComposerGitPillTriggerContent({
 export function ComposerGitChangesPillTrigger({
   status,
   activeBranchPullRequest,
+  className,
   ...buttonProps
-}: ComposerGitChangesPillTriggerProps &
-  Omit<ComponentProps<"button">, "children">) {
+}: ComposerGitChangesPillTriggerProps & Omit<PressableProps, "children">) {
   const { t } = useTranslation();
   const visible = shouldShowComposerGitPill(status, activeBranchPullRequest);
   const combinedFiles = useMemo(
@@ -178,12 +179,19 @@ export function ComposerGitChangesPillTrigger({
           })
         : t("git.composerPillCleanAria", { branch: branchDisplay });
 
+  const pillBaseClass =
+    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-panel px-2.5 text-sm text-foreground hover:border-border-hover hover:bg-surface-hover";
+  const mergedClassName =
+    typeof className === "function"
+      ? (state: Parameters<typeof className>[0]) =>
+          cn(pillBaseClass, className(state))
+      : cn(pillBaseClass, className);
+
   return (
     <Pressable
-      type="button"
       data-testid="composer-git-changes-pill"
       aria-label={ariaLabel}
-      className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-panel px-2.5 text-sm text-foreground transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className={mergedClassName}
       {...buttonProps}
     >
       <ComposerGitPillTriggerContent

@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BrandBadge, BrandWatermark } from "@/components/BrandMark";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
 import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
@@ -54,6 +54,41 @@ describe("components/ composition layer", () => {
     );
     expect(destructiveOutline).toContain("text-sm");
     expect(destructiveOutline).toContain("bg-destructive-surface");
+  });
+
+  test("Pressable preserves Base UI button semantics, callback className, and non-blocking disabled tooltips", () => {
+    const nativeHtml = renderToStaticMarkup(
+      createElement(
+        Pressable,
+        {
+          disabled: true,
+          title: "Blocked while turn is running",
+          className: (state) => (state.disabled ? "cursor-not-allowed" : ""),
+        },
+        "Row",
+      ),
+    );
+    expect(nativeHtml).toContain('data-slot="pressable"');
+    expect(nativeHtml).toContain('type="button"');
+    expect(nativeHtml).toContain('title="Blocked while turn is running"');
+    expect(nativeHtml).toContain("cursor-not-allowed");
+    expect(nativeHtml).toContain("focus-visible:ring-2");
+    expect(nativeHtml).not.toContain("disabled:pointer-events-none");
+    expect(nativeHtml).not.toContain("disabled:opacity-50");
+
+    const anchorHtml = renderToStaticMarkup(
+      createElement(
+        Pressable,
+        {
+          nativeButton: false,
+          render: createElement("a", { href: "#details" }),
+        },
+        "Details",
+      ),
+    );
+    expect(anchorHtml).toContain("<a ");
+    expect(anchorHtml).toContain('role="button"');
+    expect(anchorHtml).not.toContain('type="button"');
   });
 
   test("StatusAlert maps destructive/warning to role=alert and info/neutral to role=status", () => {

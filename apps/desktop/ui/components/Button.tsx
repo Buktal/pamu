@@ -2,7 +2,7 @@
  * Pamu design-system Button and Pressable compositions over CLI-owned `@/components/ui/button`
  * and `@base-ui/react/button`.
  * Centralizes CTA button variants/sizing and unstyled interactive triggers (rows, cards, disclosures)
- * so feature code never writes raw `<button>` elements or duplicates focus-ring/disabled chrome.
+ * so feature code never writes raw `<button>` elements or duplicates focus-ring and transition chrome.
  */
 
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
@@ -81,42 +81,23 @@ export function Button({
   );
 }
 
-export const pressableVariants = cva(
-  "outline-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
-  {
-    variants: {
-      variant: {
-        plain: "",
-        row: "flex w-full items-center text-left",
-        card: "flex flex-col rounded-xl border text-left",
-      },
-    },
-    defaultVariants: {
-      variant: "plain",
-    },
-  },
-);
+const PRESSABLE_BASE_CLASS =
+  "outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring";
 
-export type PressableVariant = NonNullable<
-  VariantProps<typeof pressableVariants>["variant"]
->;
-
-export interface PressableProps extends ButtonPrimitive.Props {
-  variant?: PressableVariant;
-}
+export type PressableProps = ButtonPrimitive.Props;
 
 // Renders an unstyled, accessible design-system button primitive for rows, cards, disclosures, and custom triggers.
-export function Pressable({
-  variant = "plain",
-  type = "button",
-  className,
-  ...props
-}: PressableProps) {
+export function Pressable({ className, ...props }: PressableProps) {
+  const resolvedClassName =
+    typeof className === "function"
+      ? (state: ButtonPrimitive.State) =>
+          cn(PRESSABLE_BASE_CLASS, className(state))
+      : cn(PRESSABLE_BASE_CLASS, className);
+
   return (
     <ButtonPrimitive
       data-slot="pressable"
-      type={type}
-      className={cn(pressableVariants({ variant }), className)}
+      className={resolvedClassName}
       {...props}
     />
   );
