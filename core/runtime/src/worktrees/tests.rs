@@ -20,7 +20,7 @@ use super::{
     },
     removal::{
         remove_entry_no_follow, remove_worktree_directory_git_last,
-        remove_worktree_directory_git_last_with_rmdir,
+        remove_worktree_directory_git_last_with,
     },
     removal_gate::WorktreeRemovalGate,
     types::WorktreeDirtySummary,
@@ -229,7 +229,7 @@ fn git_last_removal_restores_dot_git_on_partial_failure_and_allows_retry() {
     fs::write(wt_root.join(".git"), dot_git_content).unwrap();
 
     // Simulate OS failure when removing the outer worktree directory after `.git` was unlinked.
-    let err = remove_worktree_directory_git_last_with_rmdir(&wt_root, |_| {
+    let err = remove_worktree_directory_git_last_with(&wt_root, |_| {
         Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "busy handle",

@@ -154,7 +154,6 @@ impl Store {
         let sql = format!("SELECT {HANDOFF_COLUMNS} FROM thread_context_handoffs WHERE id = ?");
         let record = tx.query_row(&sql, [handoff_id], read_handoff)?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(record)
     }
 

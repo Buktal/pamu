@@ -17,14 +17,14 @@ use super::model::{TerminalSnapshot, TerminalStreamEvent};
 /// active subscriber accumulates pending output above `high_water_bytes`.
 #[derive(Clone)]
 pub(crate) struct ReaderBackpressure {
-    state: Arc<(Mutex<BackpressureState>, Condvar)>,
+    pub(super) state: Arc<(Mutex<BackpressureState>, Condvar)>,
     pause_max: Duration,
 }
 
 /// Guarded throttling and shutdown flags for `ReaderBackpressure`.
-struct BackpressureState {
-    throttled: bool,
-    closed: bool,
+pub(super) struct BackpressureState {
+    pub(super) throttled: bool,
+    pub(super) closed: bool,
 }
 
 impl ReaderBackpressure {
@@ -53,14 +53,6 @@ impl ReaderBackpressure {
         let _ = cv
             .wait_timeout(guard, self.pause_max)
             .expect("lock poisoned");
-    }
-
-    /// Returns whether the backpressure gate is currently throttling PTY reads.
-    #[cfg(test)]
-    pub(crate) fn is_throttled(&self) -> bool {
-        let (lock, _) = &*self.state;
-        let guard = lock.lock().expect("lock poisoned");
-        guard.throttled && !guard.closed
     }
 
     /// Updates throttling state using hysteresis (`high_water` to enter, `low_water` to leave).

@@ -81,7 +81,6 @@ use self::{
 /// Owned exclusively by the runtime so no other process or module writes `agent.sqlite3`.
 pub(crate) struct Store {
     pub(super) connection: Connection,
-    write_tx_count: usize,
     read_only: bool,
     origin: Option<Arc<StoreOrigin>>,
 }
@@ -201,7 +200,6 @@ impl Store {
             .map_err(classify_storage_open_error)?;
         let mut store = Self {
             connection,
-            write_tx_count: 0,
             read_only: false,
             origin: StoreOrigin::capture(path)?,
         };
@@ -226,7 +224,6 @@ impl Store {
         )?;
         Ok(Self {
             connection,
-            write_tx_count: 0,
             read_only: false,
             origin: None,
         })
@@ -239,7 +236,6 @@ impl Store {
     ) -> Self {
         Self {
             connection,
-            write_tx_count: 0,
             read_only: true,
             origin: Some(origin),
         }
@@ -264,17 +260,6 @@ impl Store {
     pub(super) fn write_tx(&mut self) -> Result<Transaction<'_>, rusqlite::Error> {
         self.connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-    }
-
-    /// Increments the committed write transaction counter from sibling storage submodules.
-    pub(super) fn record_write_tx(&mut self) {
-        self.write_tx_count += 1;
-    }
-
-    /// Returns the number of committed runtime write transactions since this store was opened.
-    #[cfg(test)]
-    pub fn write_tx_count(&self) -> usize {
-        self.write_tx_count
     }
 }
 

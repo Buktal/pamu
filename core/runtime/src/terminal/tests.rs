@@ -12,6 +12,15 @@ mod backpressure {
         TerminalSessionInfo, TerminalSnapshot, TerminalStatus, TerminalStreamEvent,
     };
 
+    impl ReaderBackpressure {
+        /// Returns whether the backpressure gate is currently throttling PTY reads.
+        fn is_throttled(&self) -> bool {
+            let (lock, _) = &*self.state;
+            let guard = lock.lock().expect("lock poisoned");
+            guard.throttled && !guard.closed
+        }
+    }
+
     /// Builds a dummy terminal snapshot for backpressure unit tests.
     fn sample_snapshot(terminal_id: Uuid) -> TerminalSnapshot {
         TerminalSnapshot {

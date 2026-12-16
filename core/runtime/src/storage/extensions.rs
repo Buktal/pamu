@@ -119,7 +119,6 @@ impl Store {
         }
 
         tx.commit()?;
-        self.record_write_tx();
         self.list_workspace_extension_trusts(workspace_id)
     }
 
@@ -157,7 +156,6 @@ impl Store {
             )?,
         };
         tx.commit()?;
-        self.record_write_tx();
         Ok(deleted)
     }
 
@@ -210,7 +208,6 @@ impl Store {
             params![workspace_id, extension_kind.as_str(), key, i64::from(enabled), now_ms],
         )?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(WorkspaceExtensionOverride {
             workspace_id,
             extension_kind,

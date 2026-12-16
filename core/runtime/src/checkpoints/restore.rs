@@ -51,6 +51,18 @@ impl CheckpointService {
         &self,
         request: RestoreCheckpointRequest,
     ) -> Result<RestoreCheckpointResult, RuntimeError> {
+        self.restore_checkpoint_with(request, |_| Ok(())).await
+    }
+
+    /// Core transactional restore entry accepting a post-apply step before post-write verification.
+    pub(super) async fn restore_checkpoint_with<F>(
+        &self,
+        request: RestoreCheckpointRequest,
+        post_apply: F,
+    ) -> Result<RestoreCheckpointResult, RuntimeError>
+    where
+        F: FnOnce(&Path) -> Result<(), RuntimeError> + Send + 'static,
+    {
         self.inner.runtime.ensure_not_shutting_down().await?;
         let selected_normalized = normalize_selected_paths(&request.selected_paths)?;
 
@@ -76,7 +88,13 @@ impl CheckpointService {
             .await?;
 
         let result = self
-            .execute_restore_under_lease(tx_id, &request, &selected_normalized, &execution_root)
+            .execute_restore_under_lease(
+                tx_id,
+                &request,
+                &selected_normalized,
+                &execution_root,
+                post_apply,
+            )
             .await;
         lease_guard.release().await;
         result
@@ -105,13 +123,17 @@ impl CheckpointService {
 
     /// Runs TOCTOU verification, `pre-restore` capture, file writes, verification, and commit/rollback
     /// while holding the execution root's exclusive external write lease.
-    async fn execute_restore_under_lease(
+    async fn execute_restore_under_lease<F>(
         &self,
         tx_id: Uuid,
         request: &RestoreCheckpointRequest,
         selected_normalized: &[String],
         execution_root: &Path,
-    ) -> Result<RestoreCheckpointResult, RuntimeError> {
+        post_apply: F,
+    ) -> Result<RestoreCheckpointResult, RuntimeError>
+    where
+        F: FnOnce(&Path) -> Result<(), RuntimeError> + Send + 'static,
+    {
         let guards = self
             .inner
             .runtime
@@ -136,7 +158,7 @@ impl CheckpointService {
             .await?;
 
         let apply_result = self
-            .apply_and_verify_ops(&plan.repo_root, execution_root, &ops)
+            .apply_and_verify_ops(&plan.repo_root, execution_root, &ops, post_apply)
             .await;
 
         match apply_result {
@@ -188,26 +210,23 @@ impl CheckpointService {
         }
     }
 
-    /// Applies worktree-only `git restore`, safe deletions, optional test fault hook, and post-write verification.
-    async fn apply_and_verify_ops(
+    /// Applies worktree-only `git restore`, safe deletions, `post_apply` step, and post-write verification.
+    async fn apply_and_verify_ops<F>(
         &self,
         repo_root: &Path,
         execution_root: &Path,
         ops: &ConcreteRestoreOps,
-    ) -> Result<(), RuntimeError> {
+        post_apply: F,
+    ) -> Result<(), RuntimeError>
+    where
+        F: FnOnce(&Path) -> Result<(), RuntimeError> + Send + 'static,
+    {
         let cli = Arc::clone(&self.inner.cli);
         let repo = repo_root.to_path_buf();
         let exec = execution_root.to_path_buf();
         let restore_groups = ops.restore_by_commit.clone();
         let delete_paths = ops.delete_paths.clone();
         let timeout = self.inner.policy.git_op_timeout;
-        #[cfg(test)]
-        let fault_hook = self
-            .inner
-            .restore_fault_hook
-            .lock()
-            .expect("lock poisoned")
-            .clone();
 
         self.run_blocking("checkpoint restore apply failed", move || {
             // Delete paths created after the checkpoint BEFORE restoring so file<->directory swaps never collide.
@@ -218,10 +237,7 @@ impl CheckpointService {
                 let paths: Vec<String> = entries.iter().map(|(p, _)| p.clone()).collect();
                 run_git_restore_worktree(&cli, &repo, before_commit, &paths, timeout)?;
             }
-            #[cfg(test)]
-            if let Some(hook) = fault_hook {
-                hook(&repo)?;
-            }
+            post_apply(&repo)?;
             verify_restored_worktree(&cli, &repo, &restore_groups, &delete_paths, timeout)
         })
         .await

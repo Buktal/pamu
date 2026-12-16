@@ -7,8 +7,6 @@ pub mod roots;
 mod tests;
 pub mod worktree_roots;
 
-#[cfg(test)]
-pub(crate) use canonical::WorkspaceProbe;
 pub use canonical::normalize_identity_key;
 pub(crate) use canonical::{
     CanonicalWorkspace, GitHeadState, canonicalize_local_workspace, find_git_dir,

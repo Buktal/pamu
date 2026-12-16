@@ -22,5 +22,3 @@ mod tests;
 
 pub(crate) use entry::HostResult;
 pub use entry::{HostCommandError, MainWindow};
-#[cfg(test)]
-pub(crate) use entry::{MAIN_WINDOW_REQUIRED_MESSAGE, ensure_main_window_label};

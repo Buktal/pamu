@@ -419,7 +419,7 @@ mod nsis_hooks_tests {
 mod security_and_ipc_permissions_tests {
     use std::{collections::HashSet, fs, path::PathBuf};
 
-    use crate::commands::shell::validate_external_url;
+    use crate::commands::shell::system_ops::validate_external_url;
 
     /// Verifies `tauri.conf.json` enforces a strict Content Security Policy without `unsafe-eval`,
     /// wildcard origins, or remote script sources.

@@ -235,7 +235,6 @@ impl Store {
         upsert_turn_doc_index(&tx, thread_id, turn.id, DOC_KIND_PROMPT, &turn.prompt)?;
         advance_thread_seq(&tx, thread_id, seq, now_ms)?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 
@@ -336,7 +335,6 @@ impl Store {
         )?;
         advance_thread_seq(&tx, thread_id, seq, now_ms)?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 
@@ -350,7 +348,6 @@ impl Store {
         let tx = self.write_tx()?;
         advance_thread_seq(&tx, thread_id, seq, now_ms)?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 
@@ -437,7 +434,6 @@ impl Store {
         )?;
         advance_thread_seq(&tx, thread_id, seq, now_ms)?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 }

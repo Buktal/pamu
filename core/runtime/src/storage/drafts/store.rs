@@ -127,7 +127,6 @@ impl Store {
 
         evict_excess_composer_drafts(&tx)?;
         tx.commit()?;
-        self.record_write_tx();
 
         Ok(StoredComposerDraft {
             thread_id,
@@ -147,7 +146,6 @@ impl Store {
             stmt.execute([thread_id])?
         };
         tx.commit()?;
-        self.record_write_tx();
         Ok(removed > 0)
     }
 }

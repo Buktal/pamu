@@ -15,6 +15,7 @@ mod entry_tests {
 
     use uuid::Uuid;
 
+    use super::super::entry::{MAIN_WINDOW_REQUIRED_MESSAGE, ensure_main_window_label};
     use super::super::*;
     use crate::host_store::settings::SettingsError;
 
@@ -93,7 +94,10 @@ mod entry_tests {
         for rejected in ["", "popup", "settings", "MAIN", "main-2"] {
             let error = ensure_main_window_label(rejected)
                 .expect_err(&format!("expected label {rejected:?} to be rejected"));
-            assert_eq!(error.code(), CommandFailureCode::MainWindowRequired);
+            assert_eq!(
+                error.envelope().code,
+                CommandFailureCode::MainWindowRequired
+            );
             let wire = serde_json::to_value(&error).unwrap();
             assert_eq!(wire["code"], "main_window_required");
             assert_eq!(wire["errorId"], error.error_id().to_string());
@@ -129,7 +133,7 @@ mod entry_tests {
         assert_eq!(logged_terminal.summary, TerminalError::NotFound.summary());
 
         let busy = HostCommandError::from(RuntimeError::Git(GitError::WriteLeaseBusy));
-        assert_eq!(busy.code(), CommandFailureCode::GitWriteLeaseBusy);
+        assert_eq!(busy.envelope().code, CommandFailureCode::GitWriteLeaseBusy);
         assert_eq!(
             serde_json::to_value(&busy).unwrap()["code"],
             "git_write_lease_busy"
@@ -277,9 +281,26 @@ mod entry_tests {
 }
 
 mod shell_tests {
-    use pamu_agent_runtime::model::PermissionMode;
+    use pamu_agent_runtime::{
+        host_contracts::{DesktopSettingsPatch, ProviderPathPatch},
+        model::PermissionMode,
+    };
 
-    use super::super::shell::*;
+    #[cfg(windows)]
+    use super::super::shell::external_editor::{
+        build_external_editor_command, external_editor_entry,
+    };
+    use super::super::shell::{
+        external_editor::{
+            build_external_editor_args, is_macos_app_bundle,
+            resolve_allowlisted_user_extension_path, resolve_external_editor,
+            resolve_macos_app_bundle_cli,
+        },
+        settings_ops::{
+            apply_desktop_settings_patch, apply_provider_defaults_patch, apply_provider_path_patch,
+        },
+        system_ops::{allowlisted_provider_docs_url, validate_external_url},
+    };
     use crate::host_store::settings::DesktopSettings;
 
     /// Verifies provider path patches strip quotes, persist non-empty paths, and clear paths on the instance.
@@ -716,7 +737,10 @@ mod terminal_tests {
         let dup_err = registry
             .insert(sub_a, dup_tx, term_id, Uuid::new_v4())
             .expect_err("duplicate subscription ID must fail");
-        assert_eq!(dup_err.code(), CommandFailureCode::SubscriptionConflict);
+        assert_eq!(
+            dup_err.envelope().code,
+            CommandFailureCode::SubscriptionConflict
+        );
         assert!(!dup_err.envelope().error_id.is_empty());
 
         // Shutdown cancels every remaining terminal stream subscription.
@@ -886,11 +910,10 @@ mod ipc_glue_and_state_injection_tests {
         pull_requests::pr_list_thread_links,
         runtime::{attachments::agent_get_attachment_preview, threads::agent_export_thread},
         shell::{
-            allowlisted_provider_docs_url,
             settings_ops::{resolve_openable_log_dir, shell_open_log_dir},
             system_ops::{
-                shell_open_provider_docs, shell_request_unfocused_attention,
-                shell_reveal_workspace_path,
+                allowlisted_provider_docs_url, shell_open_provider_docs,
+                shell_request_unfocused_attention, shell_reveal_workspace_path,
             },
         },
         worktrees::agent_list_worktree_start_refs,
@@ -1075,7 +1098,10 @@ mod ipc_glue_and_state_injection_tests {
             log_failure_id: Some(Uuid::new_v4()),
         };
         assert_eq!(
-            resolve_openable_log_dir(&degraded_logs).unwrap_err().code(),
+            resolve_openable_log_dir(&degraded_logs)
+                .unwrap_err()
+                .envelope()
+                .code,
             CommandFailureCode::HostOpenFailed
         );
 
@@ -1218,7 +1244,7 @@ mod ipc_glue_and_state_injection_tests {
             .await
             .unwrap_err();
         assert_eq!(
-            HostCommandError::from(missing_export).code(),
+            HostCommandError::from(missing_export).envelope().code,
             CommandFailureCode::ThreadNotFound
         );
 
@@ -1273,7 +1299,7 @@ mod ipc_glue_and_state_injection_tests {
             .await
             .unwrap_err();
         assert_eq!(
-            HostCommandError::from(escape_err).code(),
+            HostCommandError::from(escape_err).envelope().code,
             CommandFailureCode::InvalidWorkspacePath
         );
 
@@ -1292,7 +1318,7 @@ mod ipc_glue_and_state_injection_tests {
             .await
             .unwrap_err();
         assert_eq!(
-            HostCommandError::from(pr_missing).code(),
+            HostCommandError::from(pr_missing).envelope().code,
             CommandFailureCode::ThreadNotFound
         );
 

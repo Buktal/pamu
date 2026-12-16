@@ -172,11 +172,6 @@ impl ActiveRestoreRegistry {
     }
 }
 
-/// Optional test-only fault hook invoked mid-restore to exercise automatic `pre-restore` rollback.
-#[cfg(test)]
-pub(crate) type RestoreFaultHook =
-    Arc<dyn Fn(&std::path::Path) -> Result<(), RuntimeError> + Send + Sync>;
-
 /// Shared interior state backing cloned `CheckpointService` handles.
 pub(super) struct CheckpointServiceInner {
     pub(super) policy: CheckpointPolicy,
@@ -186,8 +181,6 @@ pub(super) struct CheckpointServiceInner {
     pub(super) removal_gate: Arc<WorktreeRemovalGate>,
     pub(super) active_restores: Arc<ActiveRestoreRegistry>,
     pub(super) consecutive_timeouts: StdMutex<HashMap<String, u32>>,
-    #[cfg(test)]
-    pub(super) restore_fault_hook: StdMutex<Option<RestoreFaultHook>>,
 }
 
 /// Host-independent sibling service owning automatic workspace checkpoint capture,
@@ -346,16 +339,8 @@ impl CheckpointService {
                 removal_gate,
                 active_restores: Arc::new(ActiveRestoreRegistry::default()),
                 consecutive_timeouts: StdMutex::new(HashMap::new()),
-                #[cfg(test)]
-                restore_fault_hook: StdMutex::new(None),
             }),
         }
-    }
-
-    /// Installs a test-only fault hook invoked after restore writes and before verification/commit.
-    #[cfg(test)]
-    pub(crate) fn set_restore_fault_hook(&self, hook: Option<RestoreFaultHook>) {
-        *self.inner.restore_fault_hook.lock().expect("lock poisoned") = hook;
     }
 
     /// Returns a weak exit-summary provider reporting in-flight restores to `AgentRuntime::exit_summary`.

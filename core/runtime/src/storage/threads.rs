@@ -112,7 +112,6 @@ impl Store {
         }
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
-        self.record_write_tx();
         self.thread(thread_id)
     }
 
@@ -136,7 +135,6 @@ impl Store {
         upsert_title_index(&tx, thread_id, Some(title))?;
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
-        self.record_write_tx();
         self.thread(thread_id)
     }
 
@@ -171,7 +169,6 @@ impl Store {
         )?;
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
-        self.record_write_tx();
         self.thread(thread_id)
     }
 
@@ -194,7 +191,6 @@ impl Store {
         }
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
-        self.record_write_tx();
         self.thread(thread_id)
     }
 
@@ -212,7 +208,6 @@ impl Store {
         }
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
-        self.record_write_tx();
         self.thread(thread_id)
     }
 
@@ -312,7 +307,6 @@ impl Store {
         // Delete FTS5 mapping rows and cascade all thread child rows in one write transaction.
         delete_thread_rows_in_tx(&tx, thread_id)?;
         tx.commit()?;
-        self.record_write_tx();
 
         self.reclaim_freed_pages(
             DEFAULT_INCREMENTAL_VACUUM_PAGES,
@@ -330,7 +324,6 @@ impl Store {
             delete_thread_rows_in_tx(&tx, thread_id)?;
         }
         tx.commit()?;
-        self.record_write_tx();
 
         self.reclaim_freed_pages(
             DEFAULT_INCREMENTAL_VACUUM_PAGES,
@@ -373,28 +366,5 @@ impl Store {
             }
         }
         Ok(total_reclaimed)
-    }
-
-    /// Reads the current SQLite `PRAGMA auto_vacuum` mode value for storage tests.
-    #[cfg(test)]
-    pub(super) fn auto_vacuum_mode(&self) -> Result<i64, RuntimeError> {
-        Ok(self
-            .connection
-            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))?)
-    }
-
-    /// Queries the FTS5 index for matching thread IDs (storage test helper verifying backfill and cleanup).
-    #[cfg(test)]
-    pub(super) fn search_fts_thread_ids(&self, query: &str) -> Result<Vec<Uuid>, RuntimeError> {
-        let escaped = format!("\"{}\"", query.replace('"', "\"\""));
-        let mut stmt = self.connection.prepare(
-            "SELECT DISTINCT d.thread_id
-             FROM thread_search_fts f
-             JOIN thread_search_docs d ON d.doc_id = f.rowid
-             WHERE thread_search_fts MATCH ?",
-        )?;
-        Ok(stmt
-            .query_map([escaped], |row| row.get(0))?
-            .collect::<Result<_, _>>()?)
     }
 }

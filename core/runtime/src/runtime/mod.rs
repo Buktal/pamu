@@ -364,17 +364,6 @@ impl AgentRuntime {
         self.inner.thread_activity_tx.subscribe()
     }
 
-    /// Returns the number of committed SQLite write transactions executed by this runtime.
-    #[cfg(test)]
-    pub(crate) async fn store_write_tx_count(&self) -> usize {
-        let store = self.inner.store.clone();
-        tokio::task::spawn_blocking(move || store.with_writer_sync(|s| Ok(s.write_tx_count())))
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or(0)
-    }
-
     /// Returns turns reconciled from unfinished states to `interrupted` when this runtime opened SQLite.
     pub fn reconciled_turns(&self) -> Vec<ReconciledTurn> {
         self.inner.reconciled_turns.clone()

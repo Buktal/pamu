@@ -2,4 +2,5 @@ too-many-lines-threshold = 100
 disallowed-methods = [
     { path = "std::process::Command::new", reason = "Use pamu_adapter_support::process facade so all subprocesses inherit process-wrap supervision and Windows CREATE_NO_WINDOW." },
     { path = "tokio::process::Command::new", reason = "Use pamu_adapter_support::process facade so all subprocesses inherit process-wrap supervision and Windows CREATE_NO_WINDOW." },
+    { path = "std::sync::PoisonError::into_inner", reason = "Do not silently recover poisoned locks; fail fast with expect(\"lock poisoned\") or use a non-poisoning atomic primitive." },
 ]

@@ -6,9 +6,9 @@ use std::path::PathBuf;
 
 use super::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_WORKTREE_DIRECTORY_CHARS, WORKTREE_CREATE_TIMEOUT_SECS,
-    WorkspaceProbe, canonicalize_local_workspace, inspect_workspace, is_managed_worktree_layout,
-    managed_worktree_roots_union, normalize_and_validate_worktrees_directory,
-    verify_linked_git_worktree,
+    canonical::WorkspaceProbe, canonicalize_local_workspace, inspect_workspace,
+    is_managed_worktree_layout, managed_worktree_roots_union,
+    normalize_and_validate_worktrees_directory, verify_linked_git_worktree,
 };
 
 /// Verifies ordinary non-Git directories report available without a Git branch.

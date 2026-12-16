@@ -96,7 +96,6 @@ pub(in crate::commands) fn external_editor_entry(path: &Path) -> Option<PathBuf>
 }
 
 /// Returns whether `path` points to a macOS `.app` application bundle directory.
-#[cfg(any(target_os = "macos", test))]
 pub(in crate::commands) fn is_macos_app_bundle(path: &Path) -> bool {
     path.is_dir()
         && path
@@ -105,7 +104,6 @@ pub(in crate::commands) fn is_macos_app_bundle(path: &Path) -> bool {
 }
 
 /// Resolves known CLI helper binaries bundled inside a macOS `.app` application directory.
-#[cfg(any(target_os = "macos", test))]
 pub(in crate::commands) fn resolve_macos_app_bundle_cli(bundle: &Path) -> Option<PathBuf> {
     if !is_macos_app_bundle(bundle) {
         return None;
@@ -153,14 +151,7 @@ pub(in crate::commands) fn resolve_macos_app_bundle_cli(bundle: &Path) -> Option
 
 /// Returns whether an explicitly configured candidate path can be executed directly as an external editor.
 fn is_direct_editor_target(candidate: &Path) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        candidate.is_file() || is_macos_app_bundle(candidate)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        candidate.is_file()
-    }
+    candidate.is_file() || (cfg!(target_os = "macos") && is_macos_app_bundle(candidate))
 }
 
 /// Resolves the user's explicitly configured external editor, returning an error when configured but invalid.
@@ -268,8 +259,7 @@ pub(in crate::commands) fn build_external_editor_command(
     editor_path: &Path,
     args: &[String],
 ) -> Result<std::process::Command, &'static str> {
-    #[cfg(target_os = "macos")]
-    if is_macos_app_bundle(editor_path) {
+    if cfg!(target_os = "macos") && is_macos_app_bundle(editor_path) {
         let mut cmd = if let Some(cli) = resolve_macos_app_bundle_cli(editor_path) {
             let mut direct = pamu_adapter_support::process::std_command(&cli);
             direct.args(args);

@@ -184,9 +184,7 @@ mod crash_tests {
     /// Records a caught host panic through the installed hook without persisting the secret payload.
     #[test]
     fn panic_hook_records_location_and_stack_without_payload() {
-        let _guard = CRASH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = CRASH_TEST_LOCK.lock().expect("crash test lock poisoned");
         let directory = tempfile::tempdir().unwrap();
         // A blocked ordinary sink must not prevent independent crash output.
         fs::create_dir(directory.path().join("pamu.log")).unwrap();
@@ -211,9 +209,7 @@ mod crash_tests {
     #[test]
     fn crash_output_rotates_at_the_exact_file_budget_and_keeps_two_files() {
         use super::super::crash::append;
-        let _guard = CRASH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = CRASH_TEST_LOCK.lock().expect("crash test lock poisoned");
         let directory = tempfile::tempdir().unwrap();
         let active = directory.path().join("crash.log");
         let previous = directory.path().join("crash.previous.log");
@@ -250,9 +246,7 @@ mod crash_tests {
     #[test]
     fn oversized_crash_record_preserves_the_existing_output() {
         use super::super::crash::append;
-        let _guard = CRASH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = CRASH_TEST_LOCK.lock().expect("crash test lock poisoned");
         let directory = tempfile::tempdir().unwrap();
         append(directory.path(), b"retained").unwrap();
         let error = append(directory.path(), &vec![b'x'; 5 * 1024 * 1024 + 1]).unwrap_err();
@@ -268,9 +262,7 @@ mod crash_tests {
     #[test]
     fn append_creates_missing_crash_directory_independently() {
         use super::super::crash::append;
-        let _guard = CRASH_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = CRASH_TEST_LOCK.lock().expect("crash test lock poisoned");
         let directory = tempfile::tempdir().unwrap();
         let nested = directory.path().join("missing-logs").join("nested");
         append(&nested, b"{\"stage\":\"host\"}\n").unwrap();

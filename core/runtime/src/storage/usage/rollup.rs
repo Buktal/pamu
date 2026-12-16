@@ -299,7 +299,6 @@ impl Store {
         let rolled_up_records = ids_to_delete.len() as u64;
         let upserted_rollup_buckets = buckets.len() as u64;
         tx.commit()?;
-        self.record_write_tx();
         Ok(UsageRollupOutcome {
             rolled_up_records,
             pruned_records,

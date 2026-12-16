@@ -1,5 +1,26 @@
 //! Unit tests for host-side provider support (`instances`, `antigravity_auth`, and `codex_auth_watcher`).
 
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
+
+use super::instances::DesktopInstanceResolver;
+use crate::host_store::{secrets::InstanceSecretStore, settings::SettingsStore};
+
+impl DesktopInstanceResolver {
+    /// Creates an immediately ready resolver backed by a populated `OnceLock` for standalone tests.
+    pub(crate) fn new_ready(
+        data_dir: PathBuf,
+        settings: Arc<SettingsStore>,
+        secrets: Arc<InstanceSecretStore>,
+    ) -> Self {
+        let slot = Arc::new(OnceLock::new());
+        let _ = slot.set(settings);
+        Self::new_deferred(data_dir, slot, secrets)
+    }
+}
+
 mod instances_tests {
     use std::fs;
 
@@ -626,7 +647,7 @@ mod instances_tests {
         let create_msg = create_err.to_string();
         assert!(create_msg.contains("服务器密码"), "got: {create_msg}");
         assert_eq!(
-            HostCommandError::from(create_err).code(),
+            HostCommandError::from(create_err).envelope().code,
             CommandFailureCode::ProviderAuthFailed
         );
 
@@ -648,13 +669,13 @@ mod instances_tests {
         let turn_msg = turn_err.to_string();
         assert!(turn_msg.contains("服务器密码"), "got: {turn_msg}");
         assert_eq!(
-            HostCommandError::from(turn_err).code(),
+            HostCommandError::from(turn_err).envelope().code,
             CommandFailureCode::ProviderAuthFailed
         );
 
         let probe_err = runtime.probe_instance(&oc.id).await.unwrap_err();
         assert_eq!(
-            HostCommandError::from(probe_err).code(),
+            HostCommandError::from(probe_err).envelope().code,
             CommandFailureCode::ProviderAuthFailed
         );
         runtime.shutdown().await;
@@ -758,11 +779,15 @@ mod antigravity_auth_tests {
         assert!(err.contains("Google Antigravity"));
 
         assert_eq!(
-            map_antigravity_resolve_error(&resolver, "antigravity", "missing secret".into()).code(),
+            map_antigravity_resolve_error(&resolver, "antigravity", "missing secret".into())
+                .envelope()
+                .code,
             pamu_agent_runtime::CommandFailureCode::ProviderAuthFailed
         );
         assert_eq!(
-            map_antigravity_resolve_error(&resolver, "missing-id", "not found".into()).code(),
+            map_antigravity_resolve_error(&resolver, "missing-id", "not found".into())
+                .envelope()
+                .code,
             pamu_agent_runtime::CommandFailureCode::ProviderInstanceNotFound
         );
     }

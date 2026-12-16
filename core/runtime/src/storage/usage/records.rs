@@ -85,7 +85,6 @@ impl Store {
             params![trimmed, thread_id, turn_id],
         )?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 
@@ -153,7 +152,6 @@ impl Store {
             ],
         )?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(!existed)
     }
 
@@ -164,7 +162,6 @@ impl Store {
         let deleted_raw_records = tx.execute("DELETE FROM usage_records", [])? as u64;
         let deleted_rollup_rows = tx.execute("DELETE FROM usage_daily_rollups", [])? as u64;
         tx.commit()?;
-        self.record_write_tx();
         Ok(UsageResetResult {
             deleted_raw_records,
             deleted_rollup_rows,

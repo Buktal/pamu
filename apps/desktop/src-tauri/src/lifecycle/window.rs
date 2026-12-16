@@ -61,7 +61,6 @@ const WINDOW_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/128x12
 
 /// Logical work area rectangle of one connected display monitor.
 /// Used to verify saved window coordinates remain reachable after display changes.
-#[cfg(any(not(windows), test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MonitorRect {
     pub x: i32,
@@ -71,7 +70,6 @@ pub struct MonitorRect {
 }
 
 /// Physical work area rectangle paired with its display DPI scale factor for mixed-DPI Windows placement.
-#[cfg(any(windows, test))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PhysicalMonitorRect {
     pub x: i32,
@@ -79,6 +77,12 @@ pub struct PhysicalMonitorRect {
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
+}
+
+/// Platform-appropriate monitor work areas collected from the desktop windowing layer.
+pub(super) enum MonitorWorkAreas {
+    Logical(Vec<MonitorRect>),
+    Physical(Vec<PhysicalMonitorRect>),
 }
 
 /// Validated window placement applied when constructing the primary desktop window.
@@ -396,7 +400,6 @@ pub fn first_frame_theme_script(preference: ThemePreference) -> String {
 }
 
 /// Fits the full window inside a connected work area, centering when its saved display is unavailable.
-#[cfg(any(not(windows), test))]
 pub fn resolve_window_placement(
     saved: Option<WindowState>,
     monitors: &[MonitorRect],
@@ -448,7 +451,6 @@ pub fn resolve_window_placement(
 
 /// Fits the full window inside a mixed-DPI physical work area on Windows without cross-monitor overlap,
 /// returning physical virtual-screen position and logical dimensions clamped to the matched monitor.
-#[cfg(any(windows, test))]
 pub fn resolve_physical_window_placement(
     saved: Option<WindowState>,
     monitors: &[PhysicalMonitorRect],
@@ -503,8 +505,27 @@ pub fn resolve_physical_window_placement(
     placement
 }
 
+/// Resolves window placement against either logical (macOS/Linux) or mixed-DPI physical (Windows) work areas.
+pub(super) fn resolve_monitor_work_area_placement(
+    saved: Option<WindowState>,
+    areas: &MonitorWorkAreas,
+) -> WindowPlacement {
+    match areas {
+        MonitorWorkAreas::Logical(monitors) => resolve_window_placement(saved, monitors),
+        MonitorWorkAreas::Physical(monitors) => resolve_physical_window_placement(saved, monitors),
+    }
+}
+
+/// Collects monitor work areas in the coordinate space used by the active OS.
+pub(super) fn available_monitor_work_areas(app: &AppHandle) -> MonitorWorkAreas {
+    if cfg!(windows) {
+        MonitorWorkAreas::Physical(available_physical_monitor_rects(app))
+    } else {
+        MonitorWorkAreas::Logical(available_monitor_rects(app))
+    }
+}
+
 /// Converts a Tauri `Monitor` into its physical work-area rectangle plus scale factor.
-#[cfg(windows)]
 fn monitor_to_physical_rect(monitor: &tauri::Monitor) -> PhysicalMonitorRect {
     let area = monitor.work_area();
     PhysicalMonitorRect {
@@ -517,7 +538,6 @@ fn monitor_to_physical_rect(monitor: &tauri::Monitor) -> PhysicalMonitorRect {
 }
 
 /// Collects physical work areas for all monitors on Windows, placing the primary monitor first.
-#[cfg(windows)]
 pub fn available_physical_monitor_rects(app: &AppHandle) -> Vec<PhysicalMonitorRect> {
     let primary = app
         .primary_monitor()
@@ -528,29 +548,10 @@ pub fn available_physical_monitor_rects(app: &AppHandle) -> Vec<PhysicalMonitorR
         .available_monitors()
         .map(|monitors| monitors.iter().map(monitor_to_physical_rect).collect())
         .unwrap_or_default();
-    let Some(primary) = primary else {
-        return available;
-    };
-    let mut ordered = Vec::with_capacity(available.len() + 1);
-    ordered.push(primary);
-    let mut skipped_primary = false;
-    for rect in available {
-        if !skipped_primary
-            && rect.x == primary.x
-            && rect.y == primary.y
-            && rect.width == primary.width
-            && rect.height == primary.height
-        {
-            skipped_primary = true;
-            continue;
-        }
-        ordered.push(rect);
-    }
-    ordered
+    order_monitor_rects(primary, available)
 }
 
 /// Converts a Tauri `Monitor` into its logical work-area rectangle.
-#[cfg(not(windows))]
 fn monitor_to_rect(monitor: &tauri::Monitor) -> MonitorRect {
     let scale = monitor.scale_factor().max(1.0);
     let area = monitor.work_area();
@@ -563,16 +564,11 @@ fn monitor_to_rect(monitor: &tauri::Monitor) -> MonitorRect {
 }
 
 /// Orders connected work areas so the primary monitor leads fallback centering without duplicates.
-#[cfg(any(not(windows), test))]
-pub(super) fn order_monitor_rects(
-    primary: Option<MonitorRect>,
-    available: Vec<MonitorRect>,
-) -> Vec<MonitorRect> {
+pub(super) fn order_monitor_rects<T: PartialEq>(primary: Option<T>, available: Vec<T>) -> Vec<T> {
     let Some(primary) = primary else {
         return available;
     };
     let mut ordered = Vec::with_capacity(available.len() + 1);
-    ordered.push(primary);
     let mut skipped_primary = false;
     for rect in available {
         if !skipped_primary && rect == primary {
@@ -581,12 +577,12 @@ pub(super) fn order_monitor_rects(
         }
         ordered.push(rect);
     }
+    ordered.insert(0, primary);
     ordered
 }
 
 /// Collects logical work areas for all monitors currently reported by the host windowing layer,
 /// placing the primary monitor first so first launch and disconnected-display fallback center on it.
-#[cfg(not(windows))]
 pub fn available_monitor_rects(app: &AppHandle) -> Vec<MonitorRect> {
     let primary = app
         .primary_monitor()
@@ -744,7 +740,6 @@ pub(crate) fn persist_current_window_state(window: &WebviewWindow) {
 }
 
 /// Checks whether a scaled draggable strip near the top-left of the saved window sits on a physical monitor.
-#[cfg(any(windows, test))]
 fn is_physical_titlebar_reachable(x: i32, y: i32, monitor: &PhysicalMonitorRect) -> bool {
     let scale = monitor.scale_factor.max(1.0);
     let probe_w = (f64::from(TITLEBAR_PROBE_WIDTH) * scale).round() as i64;
@@ -761,7 +756,6 @@ fn is_physical_titlebar_reachable(x: i32, y: i32, monitor: &PhysicalMonitorRect)
 }
 
 /// Checks whether a draggable strip near the top-left of the saved window sits on any monitor.
-#[cfg(any(not(windows), test))]
 fn is_titlebar_reachable(x: i32, y: i32, monitor: &MonitorRect) -> bool {
     let x = i64::from(x);
     let y = i64::from(y);

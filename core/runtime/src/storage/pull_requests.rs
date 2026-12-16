@@ -77,7 +77,6 @@ impl Store {
         };
 
         tx.commit()?;
-        self.record_write_tx();
 
         Ok(ThreadPullRequestLink {
             thread_id: record.thread_id,

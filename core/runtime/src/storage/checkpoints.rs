@@ -146,7 +146,6 @@ impl Store {
             record.updated_at,
         ])?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 
@@ -248,7 +247,6 @@ impl Store {
             }
         }
         tx.commit()?;
-        self.record_write_tx();
         Ok(updated_turn_ids)
     }
 
@@ -274,7 +272,6 @@ impl Store {
             }
         }
         tx.commit()?;
-        self.record_write_tx();
         Ok(total)
     }
 

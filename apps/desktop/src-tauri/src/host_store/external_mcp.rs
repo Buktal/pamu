@@ -73,17 +73,6 @@ impl DesktopExternalMcpResolver {
         Self { settings, secrets }
     }
 
-    /// Creates an immediately ready resolver for unit tests.
-    #[cfg(test)]
-    pub fn new_ready(settings: Arc<SettingsStore>, secrets: Arc<InstanceSecretStore>) -> Self {
-        let slot = Arc::new(OnceLock::new());
-        let _ = slot.set(settings);
-        Self {
-            settings: slot,
-            secrets,
-        }
-    }
-
     /// Returns the committed `SettingsStore` reference once startup has finished.
     fn store(&self) -> Result<&Arc<SettingsStore>, String> {
         self.settings

@@ -310,26 +310,34 @@ mod repo_cache {
             cli.resolve_repository(&sub_dir).unwrap_err(),
             GitUnavailableReason::NotRepository
         );
-        assert_eq!(cli.rev_parse_count(), 1);
+        assert!(cli.repo_cache.lock().unwrap().entries.is_empty());
 
-        // Initializing the enclosing repository immediately resolves on next lookup.
+        // Initializing the enclosing repository immediately resolves and populates the cache.
         init_repo(&repo_dir);
         let first = cli.resolve_repository(&sub_dir).unwrap();
         assert_eq!(first.workspace_prefix.as_deref(), Some("packages/app"));
-        assert_eq!(cli.rev_parse_count(), 2);
+        let canonical_sub = dunce::canonicalize(&sub_dir).unwrap();
+        {
+            let mut cache = cli.repo_cache.lock().unwrap();
+            let entry = cache
+                .entries
+                .get_mut(&canonical_sub)
+                .expect("resolved repository should be cached");
+            entry.repo_root_str = "cached-sentinel".into();
+        }
 
-        // Repeated lookups hit cache with zero additional `git rev-parse` spawns.
+        // Repeated lookups hit cache directly (returning the sentinel without spawning `git rev-parse`).
         let second = cli.resolve_repository(&sub_dir).unwrap();
         assert_eq!(second.repo_root, first.repo_root);
         assert_eq!(second.git_dir, first.git_dir);
-        assert_eq!(cli.rev_parse_count(), 2);
+        assert_eq!(second.repo_root_str, "cached-sentinel");
 
         // Initializing a nested repo inside `sub_dir` changes live `find_git_dir` -> invalidates cache.
         init_repo(&sub_dir);
         let nested = cli.resolve_repository(&sub_dir).unwrap();
         assert_eq!(nested.workspace_prefix, None);
-        assert_eq!(nested.repo_root, dunce::canonicalize(&sub_dir).unwrap());
-        assert_eq!(cli.rev_parse_count(), 3);
+        assert_eq!(nested.repo_root, canonical_sub);
+        assert_ne!(nested.repo_root_str, "cached-sentinel");
 
         // Deleting both `.git` directories invalidates cache and returns NotRepository.
         fs::remove_dir_all(sub_dir.join(".git")).unwrap();

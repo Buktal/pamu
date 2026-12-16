@@ -163,17 +163,8 @@ pub(crate) fn remove_worktree_directory_git_last(worktree_root: &Path) -> Result
     remove_worktree_directory_git_last_with(worktree_root, remove_dir_with_transient_retry)
 }
 
-/// Test-only seam exercising `.git` restoration when removing the outer worktree directory fails.
-#[cfg(test)]
-pub(crate) fn remove_worktree_directory_git_last_with_rmdir(
-    worktree_root: &Path,
-    rmdir: impl FnOnce(&Path) -> io::Result<()>,
-) -> Result<(), RuntimeError> {
-    remove_worktree_directory_git_last_with(worktree_root, rmdir)
-}
-
 /// Core `.git`-last directory removal accepting a pluggable outer-directory remover.
-fn remove_worktree_directory_git_last_with(
+pub(super) fn remove_worktree_directory_git_last_with(
     worktree_root: &Path,
     rmdir: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), RuntimeError> {

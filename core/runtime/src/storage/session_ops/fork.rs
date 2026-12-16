@@ -293,7 +293,6 @@ impl Store {
             read_thread,
         )?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(hydrated)
     }
 }

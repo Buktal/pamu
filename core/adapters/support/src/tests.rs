@@ -317,7 +317,7 @@ mod process_tree {
         for _ in 0..MAX_MANAGED_PROCESSES {
             let owner = Arc::new(ProcessOwner {
                 reaped: AtomicBool::new(false),
-                platform: PlatformOwner::empty_for_test(),
+                platform: PlatformOwner::default(),
             });
             let id = registry.register(Arc::clone(&owner)).unwrap();
             owners.push((id, owner));
@@ -325,7 +325,7 @@ mod process_tree {
 
         let overflow_owner = Arc::new(ProcessOwner {
             reaped: AtomicBool::new(false),
-            platform: PlatformOwner::empty_for_test(),
+            platform: PlatformOwner::default(),
         });
         assert!(registry.register(Arc::clone(&overflow_owner)).is_err());
 

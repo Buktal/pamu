@@ -1360,29 +1360,28 @@ mod service_tests {
         wait_for_checkpoint_event(&mut sub.events, turn_id).await;
 
         // Inject a failure right after restore writes have already mutated disk.
-        services
-            .checkpoints
-            .set_restore_fault_hook(Some(Arc::new(|repo: &Path| {
-                // Confirm files were actually mutated before the injected fault fires.
-                assert_eq!(
-                    fs::read_to_string(repo.join("base.txt")).unwrap(),
-                    "line1\nline2\n"
-                );
-                assert!(!repo.join("added.txt").exists());
-                Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
-                    "injected mid-write I/O error".into(),
-                )))
-            })));
-
         let err = services
             .checkpoints
-            .restore_checkpoint(RestoreCheckpointRequest {
-                thread_id,
-                turn_id,
-                scope: CheckpointRestoreScope::Turn,
-                selected_paths: vec!["base.txt".into(), "added.txt".into()],
-                allow_overwrite_conflicts: false,
-            })
+            .restore_checkpoint_with(
+                RestoreCheckpointRequest {
+                    thread_id,
+                    turn_id,
+                    scope: CheckpointRestoreScope::Turn,
+                    selected_paths: vec!["base.txt".into(), "added.txt".into()],
+                    allow_overwrite_conflicts: false,
+                },
+                |repo: &Path| {
+                    // Confirm files were actually mutated before the injected fault fires.
+                    assert_eq!(
+                        fs::read_to_string(repo.join("base.txt")).unwrap(),
+                        "line1\nline2\n"
+                    );
+                    assert!(!repo.join("added.txt").exists());
+                    Err(RuntimeError::Checkpoint(CheckpointError::RestoreFailed(
+                        "injected mid-write I/O error".into(),
+                    )))
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(
@@ -1435,30 +1434,23 @@ mod service_tests {
 
         let (entered_tx, entered_rx) = oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let entered_slot = Arc::new(Mutex::new(Some(entered_tx)));
-        let release_slot = Arc::new(Mutex::new(Some(release_rx)));
-        services
-            .checkpoints
-            .set_restore_fault_hook(Some(Arc::new(move |_| {
-                if let Some(tx) = entered_slot.lock().unwrap().take() {
-                    let _ = tx.send(());
-                }
-                if let Some(rx) = release_slot.lock().unwrap().take() {
-                    let _ = rx.recv_timeout(Duration::from_secs(5));
-                }
-                Ok(())
-            })));
-
         let cp_clone = services.checkpoints.clone();
         let restore_task = tokio::spawn(async move {
             cp_clone
-                .restore_checkpoint(RestoreCheckpointRequest {
-                    thread_id,
-                    turn_id,
-                    scope: CheckpointRestoreScope::Turn,
-                    selected_paths: vec!["base.txt".into()],
-                    allow_overwrite_conflicts: false,
-                })
+                .restore_checkpoint_with(
+                    RestoreCheckpointRequest {
+                        thread_id,
+                        turn_id,
+                        scope: CheckpointRestoreScope::Turn,
+                        selected_paths: vec!["base.txt".into()],
+                        allow_overwrite_conflicts: false,
+                    },
+                    move |_| {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                        Ok(())
+                    },
+                )
                 .await
         });
 

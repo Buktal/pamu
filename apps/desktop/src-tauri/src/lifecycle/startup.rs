@@ -26,8 +26,7 @@ use pamu_agent_runtime::{
 use tauri::{AppHandle, Emitter, Manager, RunEvent, path::BaseDirectory};
 use uuid::Uuid;
 
-#[cfg(not(windows))]
-use super::window::{available_monitor_rects, resolve_window_placement};
+use super::window::{available_monitor_work_areas, resolve_monitor_work_area_placement};
 use super::{
     exit::{self, ExitCoordinator},
     local_logs::{self, LocalLogs},
@@ -320,16 +319,8 @@ fn create_main_window(
     services: RuntimeServices,
 ) {
     let initial = settings.current();
-    #[cfg(windows)]
-    let placement = {
-        let monitors = super::window::available_physical_monitor_rects(app);
-        super::window::resolve_physical_window_placement(initial.window, &monitors)
-    };
-    #[cfg(not(windows))]
-    let placement = {
-        let monitors = available_monitor_rects(app);
-        resolve_window_placement(initial.window, &monitors)
-    };
+    let monitors = available_monitor_work_areas(app);
+    let placement = resolve_monitor_work_area_placement(initial.window, &monitors);
     spawn_workspace_dirs_forwarder(app.clone(), services.workspace_files.clone());
     spawn_git_changed_forwarder(app.clone(), services.git.clone());
     spawn_worktree_creation_progress_forwarder(app.clone(), services.worktrees.clone());

@@ -273,7 +273,6 @@ pub(super) fn spawn_reader_thread(
         .name(format!("pamu-pty-read-{short_id}"))
         .spawn(move || {
             let mut buf = [0u8; PTY_READ_CHUNK_BYTES];
-            #[cfg(windows)]
             let mut dsr_filter = ConptyInitialDsrFilter::default();
             loop {
                 if !live.is_stop_requested() {
@@ -281,8 +280,7 @@ pub(super) fn spawn_reader_thread(
                 }
                 match reader.read(&mut buf) {
                     Ok(0) => {
-                        #[cfg(windows)]
-                        {
+                        if cfg!(windows) {
                             let trailing = dsr_filter.flush();
                             if !trailing.is_empty() {
                                 let _ = raw_tx.send(trailing);
@@ -291,16 +289,13 @@ pub(super) fn spawn_reader_thread(
                         break;
                     }
                     Ok(n) => {
-                        #[cfg(windows)]
-                        let chunk = {
+                        let chunk = if cfg!(windows) {
                             let (bytes, matched_dsr) = dsr_filter.feed(&buf[..n]);
                             if matched_dsr {
                                 let _ = live.write_all(b"\x1b[1;1R");
                             }
                             bytes
-                        };
-                        #[cfg(not(windows))]
-                        let chunk = {
+                        } else {
                             let _ = &live;
                             buf[..n].to_vec()
                         };
@@ -317,14 +312,12 @@ pub(super) fn spawn_reader_thread(
 
 /// Incremental byte filter answering ConPTY's initial `ESC[6n]` cursor-position probe once,
 /// holding back any trailing partial `ESC[6n` prefix (up to 3 bytes) across read boundaries.
-#[cfg(any(windows, test))]
 #[derive(Default)]
 pub(super) struct ConptyInitialDsrFilter {
     tail: Vec<u8>,
     answered: bool,
 }
 
-#[cfg(any(windows, test))]
 impl ConptyInitialDsrFilter {
     const DSR_PROBE: &'static [u8] = b"\x1b[6n";
 
@@ -365,7 +358,6 @@ impl ConptyInitialDsrFilter {
 }
 
 /// Finds the first byte offset of `needle` inside `haystack`.
-#[cfg(any(windows, test))]
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > haystack.len() {
         return None;

@@ -1,13 +1,32 @@
 //! Unit tests for desktop host persistent storage (`settings` and `secrets`).
 
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
-use super::settings::{PendingSettings, SettingsError, SettingsStore};
+use super::{
+    external_mcp::DesktopExternalMcpResolver,
+    secrets::InstanceSecretStore,
+    settings::{PendingSettings, SettingsError, SettingsStore},
+};
 
 impl SettingsStore {
     /// Inspects and commits `settings.json` in one step for crate-internal unit tests.
     pub(crate) fn load(data_directory: &Path) -> Result<Self, SettingsError> {
         PendingSettings::inspect(data_directory)?.commit()
+    }
+}
+
+impl DesktopExternalMcpResolver {
+    /// Creates an immediately ready resolver backed by a populated `OnceLock` for unit tests.
+    pub(crate) fn new_ready(
+        settings: Arc<SettingsStore>,
+        secrets: Arc<InstanceSecretStore>,
+    ) -> Self {
+        let slot = Arc::new(OnceLock::new());
+        let _ = slot.set(settings);
+        Self::new_deferred(slot, secrets)
     }
 }
 

@@ -151,7 +151,6 @@ impl Store {
             stmt.query_row([workspace_id], read_workspace)?
         };
         tx.commit()?;
-        self.record_write_tx();
         Ok(stored)
     }
 
@@ -164,7 +163,6 @@ impl Store {
         let tx = self.write_tx()?;
         let stored = upsert_workspace_in_tx(&tx, canonical, now_ms)?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(stored)
     }
 
@@ -224,7 +222,6 @@ impl Store {
             stmt.query_row([surviving_id], read_workspace)?
         };
         tx.commit()?;
-        self.record_write_tx();
         Ok(stored)
     }
 
@@ -248,7 +245,6 @@ impl Store {
             ));
         }
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 }

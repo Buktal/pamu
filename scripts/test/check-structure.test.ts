@@ -107,7 +107,7 @@ describe("check-structure.mjs", () => {
     }
   });
 
-  test("enforces Rust test physical isolation: allows mod tests; + sibling tests.rs + crate-root tests/, rejects inline mod blocks, nested src/**/tests/, and *_tests.rs", () => {
+  test("enforces Rust test physical isolation: allows out-of-line mod declarations in mod.rs/lib.rs, rejects cfg(test) helpers, inline mod blocks, nested src/**/tests/, and *_tests.rs", () => {
     const passRoot = makeTempDir("pamu-struct-rust-isolation-pass-");
     writeFixture(
       passRoot,
@@ -117,9 +117,6 @@ describe("check-structure.mjs", () => {
         "mod tests;",
         "#[cfg(test)]",
         "mod contracts_export;",
-        "",
-        "#[cfg(test)]",
-        "pub(crate) fn test_helper() -> usize { 1 }",
         "",
         "pub fn prod_line() {}",
         "",
@@ -184,13 +181,33 @@ describe("check-structure.mjs", () => {
       "apps/desktop/src-tauri/src/updater/service_tests.rs",
       "#[test]\nfn split() {}\n",
     );
+    writeFixture(
+      failRoot,
+      "core/runtime/src/helper_leak.rs",
+      "#[cfg(test)]\npub(crate) fn test_helper() -> usize { 1 }\n",
+    );
+    writeFixture(
+      failRoot,
+      "core/runtime/src/platform_test_gate.rs",
+      "#[cfg(any(windows, test))]\npub(crate) fn win_only() {}\n",
+    );
 
     const failResult = validateStructure(failRoot);
     expect(failResult.ok).toBe(false);
-    expect(failResult.violations).toHaveLength(6);
+    expect(failResult.violations).toHaveLength(8);
     for (const violation of failResult.violations) {
       expect(violation).toContain("[test-isolation]");
     }
+    expect(
+      failResult.violations.some((v) =>
+        v.includes("core/runtime/src/helper_leak.rs:1"),
+      ),
+    ).toBe(true);
+    expect(
+      failResult.violations.some((v) =>
+        v.includes("core/runtime/src/platform_test_gate.rs:1"),
+      ),
+    ).toBe(true);
     expect(
       failResult.violations.some((v) =>
         v.includes("core/runtime/src/inline_multiline.rs:3"),

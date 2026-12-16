@@ -6,16 +6,36 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::atomic::{AtomicBool, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use pamu_agent_runtime::diagnostics::{self, stage};
 use uuid::Uuid;
 
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
+static WRITE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_TRACE_BYTES: usize = 64 * 1024;
+
+/// Non-poisoning RAII guard serializing independent panic-hook writes to `crash.log`.
+struct CrashWriteGuard;
+
+impl CrashWriteGuard {
+    /// Acquires the non-blocking crash-log write flag or returns `None` when another panic holds it.
+    fn try_acquire() -> Option<Self> {
+        WRITE_IN_PROGRESS
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| Self)
+    }
+}
+
+impl Drop for CrashWriteGuard {
+    /// Releases the crash-log write flag unconditionally, including during unwind.
+    fn drop(&mut self) {
+        WRITE_IN_PROGRESS.store(false, Ordering::Release);
+    }
+}
 
 /// Installs independent panic reporting without exposing arbitrary panic payloads.
 pub(super) fn install(directory: Option<PathBuf>, version: String, run_id: Uuid) {
@@ -81,12 +101,8 @@ impl fmt::Write for BoundedTrace {
 
 /// Appends a crash record through an independent writer without waiting on another panic.
 pub(super) fn append(directory: &Path, record: &[u8]) -> io::Result<()> {
-    let _guard = match WRITE_LOCK.try_lock() {
-        Ok(guard) => guard,
-        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => {
-            return Err(io::Error::other("Crash output is already in use"));
-        }
+    let Some(_guard) = CrashWriteGuard::try_acquire() else {
+        return Err(io::Error::other("Crash output is already in use"));
     };
     if record.len() as u64 > MAX_FILE_BYTES {
         return Err(io::Error::new(

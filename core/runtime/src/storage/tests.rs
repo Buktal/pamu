@@ -2,6 +2,29 @@
 //! `STRICT` / `WITHOUT ROWID`, composer draft bounds/LRU, startup reconciliation, worktree lookups,
 //! checkpoints, pull requests, and FTS5 triggers.
 
+impl super::Store {
+    /// Reads the current SQLite `PRAGMA auto_vacuum` mode value for storage tests.
+    fn auto_vacuum_mode(&self) -> Result<i64, crate::RuntimeError> {
+        Ok(self
+            .connection
+            .pragma_query_value(None, "auto_vacuum", |row| row.get(0))?)
+    }
+
+    /// Queries the FTS5 index for matching thread IDs (storage test helper verifying backfill and cleanup).
+    fn search_fts_thread_ids(&self, query: &str) -> Result<Vec<uuid::Uuid>, crate::RuntimeError> {
+        let escaped = format!("\"{}\"", query.replace('"', "\"\""));
+        let mut stmt = self.connection.prepare(
+            "SELECT DISTINCT d.thread_id
+             FROM thread_search_fts f
+             JOIN thread_search_docs d ON d.doc_id = f.rowid
+             WHERE thread_search_fts MATCH ?",
+        )?;
+        Ok(stmt
+            .query_map([escaped], |row| row.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+}
+
 /// Rejects asynchronous reads and writes after the disk store has released its handles.
 #[tokio::test]
 async fn closed_storage_handles_refuse_async_access() {
@@ -1780,7 +1803,6 @@ fn context_handoffs_persist_verbatim_text_and_status() {
             super::session_ops::handoffs::insert_context_handoff_in_tx(&tx, &handoff_input)
                 .unwrap();
         tx.commit().unwrap();
-        store.record_write_tx();
         record
     };
     assert_eq!(inserted.id, handoff_id);

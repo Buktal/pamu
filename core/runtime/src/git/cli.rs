@@ -1,8 +1,6 @@
 //! Local `git` CLI discovery, hardened subprocess execution, streaming bounded output capture,
 //! repository/worktree resolution, and path boundary enforcement.
 
-#[cfg(test)]
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     env,
     io::{ErrorKind, Read, Write},
@@ -113,9 +111,7 @@ pub enum GitBinaryPolicy {
 pub(crate) struct GitCli {
     policy: GitBinaryPolicy,
     cached_binary: Mutex<Option<PathBuf>>,
-    repo_cache: Mutex<RepoResolutionCache>,
-    #[cfg(test)]
-    rev_parse_count: AtomicU64,
+    pub(super) repo_cache: Mutex<RepoResolutionCache>,
 }
 
 /// Resolved repository geometry for a local workspace directory (including subdirectories and linked worktrees).
@@ -174,15 +170,7 @@ impl GitCli {
             policy,
             cached_binary: Mutex::new(None),
             repo_cache: Mutex::new(RepoResolutionCache::default()),
-            #[cfg(test)]
-            rev_parse_count: AtomicU64::new(0),
         }
-    }
-
-    /// Returns the number of `git rev-parse` invocations executed by this runner in tests.
-    #[cfg(test)]
-    pub(super) fn rev_parse_count(&self) -> u64 {
-        self.rev_parse_count.load(Ordering::Relaxed)
     }
 
     /// Resolves and caches an existing local `git` executable without permanently caching missing probes.
@@ -254,8 +242,6 @@ impl GitCli {
                 .remove(&canonical_ws);
         }
 
-        #[cfg(test)]
-        self.rev_parse_count.fetch_add(1, Ordering::Relaxed);
         let output = self
             .run(
                 &canonical_ws,

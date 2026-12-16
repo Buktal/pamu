@@ -41,9 +41,11 @@ const EXCLUDED_REL_DIRS = new Set([
 const PROD_EXTENSIONS = new Set([".ts", ".tsx", ".rs", ".js", ".mjs", ".css"]);
 const FORBIDDEN_TS_TEST_FILE =
   /(?:\.(?:test|spec)\.(?:ts|tsx|js|mjs)|^testing\.(?:ts|tsx|js|mjs))$/;
-const RUST_CFG_TEST_ATTR = /^\s*#\[cfg\((?:test|all\(\s*test\b[^)]*\))\)\]/;
-const INLINE_RUST_TEST_MOD =
-  /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[a-zA-Z_][a-zA-Z0-9_]*\s*\{/;
+const RUST_ANY_CFG_TEST_ATTR = /^\s*#\[cfg\([^\]]*\btest\b[^\]]*\)\]/;
+const RUST_EXACT_CFG_TEST_ATTR = /^\s*#\[cfg\(\s*test\s*\)\]/;
+const OUT_OF_LINE_RUST_MOD =
+  /^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[a-zA-Z_][a-zA-Z0-9_]*\s*;/;
+const RUST_ENTRY_FILES = new Set(["mod.rs", "lib.rs"]);
 
 // Converts an absolute path to a POSIX-style path relative to `rootDir`.
 function toPosixRel(rootDir, fullPath) {
@@ -107,39 +109,42 @@ export function countProductionLines(content) {
   return content.replace(/\r?\n$/, "").split(/\r?\n/).length;
 }
 
-// Returns the 1-based line number of the first inline Rust `#[cfg(test)] mod <name> {` block, or null.
-export function findInlineRustTestModLine(content) {
-  if (content.length === 0) return null;
+// Returns 1-based line numbers of disallowed `#[cfg(...test...)]` attributes in a production Rust file.
+// Only exact `#[cfg(test)]` attached to an out-of-line `mod <name>;` inside `mod.rs` or `lib.rs` is allowed.
+export function findDisallowedRustCfgTestLines(fileName, content) {
+  if (content.length === 0) return [];
   const lines = content.replace(/\r?\n$/, "").split(/\r?\n/);
+  const violations = [];
+  const isEntryFile = RUST_ENTRY_FILES.has(fileName);
 
   for (let i = 0; i < lines.length; i += 1) {
-    const attrMatch = lines[i].match(RUST_CFG_TEST_ATTR);
+    const attrMatch = lines[i].match(RUST_ANY_CFG_TEST_ATTR);
     if (!attrMatch) continue;
 
-    // Detect single-line forms such as `#[cfg(test)] mod tests {`.
-    const remainder = lines[i].slice(attrMatch[0].length);
-    if (INLINE_RUST_TEST_MOD.test(remainder)) {
-      return i + 1;
+    const exactMatch = lines[i].match(RUST_EXACT_CFG_TEST_ATTR);
+    if (isEntryFile && exactMatch) {
+      const remainder = lines[i].slice(exactMatch[0].length);
+      if (OUT_OF_LINE_RUST_MOD.test(remainder)) continue;
+
+      let j = i + 1;
+      while (j < lines.length) {
+        const trimmed = lines[j].trim();
+        if (
+          trimmed === "" ||
+          trimmed.startsWith("//") ||
+          trimmed.startsWith("#[")
+        ) {
+          j += 1;
+          continue;
+        }
+        break;
+      }
+      if (j < lines.length && OUT_OF_LINE_RUST_MOD.test(lines[j])) continue;
     }
 
-    let j = i + 1;
-    while (j < lines.length) {
-      const trimmed = lines[j].trim();
-      if (
-        trimmed === "" ||
-        trimmed.startsWith("//") ||
-        trimmed.startsWith("#[")
-      ) {
-        j += 1;
-        continue;
-      }
-      break;
-    }
-    if (j < lines.length && INLINE_RUST_TEST_MOD.test(lines[j])) {
-      return i + 1;
-    }
+    violations.push(i + 1);
   }
-  return null;
+  return violations;
 }
 
 // Extracts module import/export specifiers with 1-based line numbers using the TypeScript compiler AST.
@@ -330,10 +335,9 @@ function inspectProductionFile(
   const content = fs.readFileSync(fullPath, "utf8");
   const isRust = fileName.endsWith(".rs");
   if (isRust && isRustSrcPath(relDir)) {
-    const inlineTestLine = findInlineRustTestModLine(content);
-    if (inlineTestLine !== null) {
+    for (const line of findDisallowedRustCfgTestLines(fileName, content)) {
       violations.push(
-        `${relPath}:${inlineTestLine} [test-isolation] inline Rust #[cfg(test)] mod block is forbidden; move unit tests to sibling tests.rs`,
+        `${relPath}:${line} [test-isolation] #[cfg(...test...)] is forbidden in production Rust source (only out-of-line #[cfg(test)] mod <name>; in mod.rs/lib.rs is allowed)`,
       );
     }
   }

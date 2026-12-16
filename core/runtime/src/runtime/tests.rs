@@ -597,8 +597,29 @@ mod streaming {
     async fn batches_high_frequency_streaming_and_serves_full_item_details_on_demand() {
         let dir = tempfile::tempdir().unwrap();
         let (adapter, _, _) = StructuredReplayAdapter::new();
+        /// Counts committed SQLite write transactions recorded in a WAL file (`db_size_pages > 0` frames).
+        fn count_wal_commit_frames(db_path: &std::path::Path) -> usize {
+            let wal_path = std::path::PathBuf::from(format!("{}-wal", db_path.display()));
+            let Ok(bytes) = std::fs::read(&wal_path) else {
+                return 0;
+            };
+            if bytes.len() < 32 {
+                return 0;
+            }
+            let page_size = u32::from_be_bytes(bytes[8..12].try_into().unwrap()) as usize;
+            let frame_size = 24 + page_size;
+            if page_size == 0 || frame_size == 24 {
+                return 0;
+            }
+            bytes[32..]
+                .chunks_exact(frame_size)
+                .filter(|frame| u32::from_be_bytes(frame[4..8].try_into().unwrap()) > 0)
+                .count()
+        }
+
+        let db_path = dir.path().join("batch.sqlite3");
         let runtime = AgentRuntime::open_with_options(
-            &dir.path().join("batch.sqlite3"),
+            &db_path,
             [Arc::new(adapter) as _],
             RuntimeOptions {
                 streaming: StreamingConfig {
@@ -611,7 +632,7 @@ mod streaming {
         .unwrap();
 
         let thread_id = new_thread(&runtime, dir.path(), "structured").await;
-        let tx_before = runtime.store_write_tx_count().await;
+        let tx_before = count_wal_commit_frames(&db_path);
         let mut sub = runtime.subscribe(thread_id).await.unwrap();
         let turn_id = Uuid::new_v4();
         runtime
@@ -641,7 +662,7 @@ mod streaming {
         .await
         .unwrap();
 
-        let tx_after = runtime.store_write_tx_count().await;
+        let tx_after = count_wal_commit_frames(&db_path);
         let total_tx = tx_after - tx_before;
         // 360+ streaming chunks must coalesce into a tiny handful of broadcast events and SQLite commits.
         assert!(

@@ -407,6 +407,7 @@ mod platform {
     }
 
     /// Windows ownership handle backed by a `KILL_ON_JOB_CLOSE` Job Object with a duplicated process-handle fallback.
+    #[derive(Default)]
     pub(crate) struct PlatformOwner {
         pid: Option<u32>,
         handle: Mutex<Option<WindowsHandle>>,
@@ -535,15 +536,6 @@ mod platform {
                 None => false,
             }
         }
-
-        #[cfg(test)]
-        // Constructs an inert Windows owner handle for deterministic registry cap tests.
-        pub(crate) fn empty_for_test() -> Self {
-            Self {
-                pid: None,
-                handle: Mutex::new(None),
-            }
-        }
     }
 
     // Creates a KILL_ON_JOB_CLOSE Job Object and assigns the child process handle to it.
@@ -600,6 +592,7 @@ mod platform {
     use process_wrap::tokio::ChildWrapper;
 
     /// Unix ownership handle backed by the child's isolated process group ID (`pgid == pid`).
+    #[derive(Default)]
     pub(crate) struct PlatformOwner {
         pgid: Option<libc::pid_t>,
     }
@@ -671,12 +664,6 @@ mod platform {
             };
             // SAFETY: `pgid` was created via `process_group(0)` and `ProcessOwner` ensures it is unreaped.
             unsafe { libc::killpg(pgid, libc::SIGKILL) == 0 }
-        }
-
-        #[cfg(test)]
-        // Constructs an inert Unix owner handle for deterministic registry cap tests.
-        pub(crate) fn empty_for_test() -> Self {
-            Self { pgid: None }
         }
     }
 }

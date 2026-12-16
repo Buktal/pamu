@@ -55,22 +55,6 @@ impl DesktopInstanceResolver {
         }
     }
 
-    /// Creates an immediately ready resolver for standalone tests.
-    #[cfg(test)]
-    pub fn new_ready(
-        data_dir: PathBuf,
-        settings: Arc<SettingsStore>,
-        secrets: Arc<InstanceSecretStore>,
-    ) -> Self {
-        let slot = Arc::new(OnceLock::new());
-        let _ = slot.set(settings);
-        Self {
-            data_dir,
-            settings: slot,
-            secrets,
-        }
-    }
-
     /// Returns the bound `SettingsStore` once startup has committed.
     fn store(&self) -> Result<&Arc<SettingsStore>, String> {
         self.settings

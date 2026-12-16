@@ -161,7 +161,6 @@ impl Store {
             thread.updated_at,
         ])?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 
@@ -238,7 +237,6 @@ impl Store {
         }
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
-        self.record_write_tx();
         self.thread(thread_id)
     }
 
@@ -265,7 +263,6 @@ impl Store {
             )?;
         }
         tx.commit()?;
-        self.record_write_tx();
         Ok(updated)
     }
 
@@ -345,7 +342,6 @@ impl Store {
             params![native_session, thread_id],
         )?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 }

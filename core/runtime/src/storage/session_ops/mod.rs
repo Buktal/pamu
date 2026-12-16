@@ -161,7 +161,6 @@ impl Store {
         handoffs::fail_pending_context_handoffs_in_tx(&tx, input.thread_id, handoff.created_at)?;
         let handoff_record = handoffs::insert_context_handoff_in_tx(&tx, handoff)?;
         tx.commit()?;
-        self.record_write_tx();
         let thread = self.thread(input.thread_id)?;
         Ok((thread, handoff_record))
     }
@@ -189,7 +188,6 @@ impl Store {
         }
         advance_thread_seq_preserving_recency(&tx, thread_id, seq)?;
         tx.commit()?;
-        self.record_write_tx();
         Ok(())
     }
 }

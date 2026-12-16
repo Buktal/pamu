@@ -109,12 +109,6 @@ impl HostCommandError {
         self.error_id
     }
 
-    /// Returns the stable `CommandFailureCode` attached to this error.
-    #[cfg(test)]
-    pub(crate) fn code(&self) -> CommandFailureCode {
-        self.code
-    }
-
     /// Builds the structured wire `CommandFailureEnvelope` serialized across Tauri IPC.
     pub(crate) fn envelope(&self) -> CommandFailureEnvelope {
         CommandFailureEnvelope {
