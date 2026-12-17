@@ -1,26 +1,25 @@
 /**
- * Composer footer context-usage ring popover and compact icon button positioned to the left of the
- * model picker. Displays reported `used / max` token progress, post-compaction `pending` state, and
- * one-click compaction trigger; falls back to a minimal compact button when usage is unreported, or
- * hides completely when the Provider neither reports usage nor supports compaction.
+ * Composer footer context-usage ring hover preview card and compact icon button positioned to the
+ * left of the model picker. Displays a 14px SVG progress ring with 0ms hover / touch-open detail card
+ * showing reported `used / max` occupancy, token buckets, cache hit rate, honest cost confidence,
+ * and compaction CTA.
  */
 
 import type { ContextUsage, ThreadUsageSummary } from "@pamu/contracts";
-import { cn } from "cn";
 import { BarChart3, Minimize2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadUsageSummary } from "@/agent/usage";
 import { Button, Pressable } from "@/components/Button";
-import { AppPopoverContent } from "@/components/Overlays";
-import { StatusBadge } from "@/components/StatusBadge";
-import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { Progress } from "@/components/ui/progress";
+import { AppHoverCardContent } from "@/components/Overlays";
+import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Spinner } from "@/components/ui/spinner";
-import { ThreadUsagePopoverSection } from "./ThreadUsagePopoverSection";
+import {
+  ContextUsagePopoverBody,
+  ContextUsageRingIcon,
+} from "./context/ContextUsageCardBody";
 
-const RING_RADIUS = 6;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+export { ContextUsagePopoverBody, ContextUsageRingIcon };
 
 /** Confirmed context occupancy threshold (~85%) that triggers the gentle inline compaction reminder. */
 export const CONTEXT_COMPACTION_REMINDER_THRESHOLD = 0.85;
@@ -166,7 +165,7 @@ export function ContextCompactionReminderBanner({
     <div
       role="status"
       data-testid="context-compaction-reminder"
-      className="mx-auto mb-2 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2.5 rounded-xl border border-warning bg-warning-surface px-3.5 py-2 text-xs text-warning-surface-foreground"
+      className="mx-auto mb-2 flex w-full max-w-6xl flex-wrap items-center justify-between gap-2.5 rounded-xl border border-warning bg-warning-surface px-3.5 py-2 text-xs text-warning-surface-foreground"
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Minimize2 className="size-3.5 shrink-0 text-warning" />
@@ -207,226 +206,6 @@ export function ContextCompactionReminderBanner({
   );
 }
 
-// Maps semantic context ring tone to a foreground text class inherited by SVG stroke-current.
-function ringToneClass(tone: ContextUsageRingModel["tone"]): string {
-  if (tone === "critical") return "text-destructive";
-  if (tone === "warning") return "text-warning";
-  if (tone === "pending") return "text-subtle-foreground";
-  return "text-info";
-}
-
-// Maps semantic context ring tone to a Progress indicator fill class from App.css tokens.
-function barToneIndicatorClass(tone: ContextUsageRingModel["tone"]): string {
-  if (tone === "critical")
-    return "[&_[data-slot=progress-indicator]]:bg-destructive";
-  if (tone === "warning")
-    return "[&_[data-slot=progress-indicator]]:bg-warning";
-  if (tone === "pending")
-    return "[&_[data-slot=progress-indicator]]:bg-subtle-foreground";
-  return "[&_[data-slot=progress-indicator]]:bg-info";
-}
-
-// Renders the 16px circular SVG progress ring representing reported context window occupancy.
-function ContextUsageRingIcon({
-  model,
-  running,
-}: {
-  model: ContextUsageRingModel;
-  running: boolean;
-}) {
-  if (running) {
-    return <Spinner className="size-3.5 text-muted-foreground" />;
-  }
-  const fillFraction = model.ratio ?? 0.25;
-  const dashOffset = RING_CIRCUMFERENCE * (1 - fillFraction);
-
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      className="size-4 -rotate-90"
-      data-testid="context-usage-ring-svg"
-    >
-      <circle
-        cx="8"
-        cy="8"
-        r={RING_RADIUS}
-        fill="none"
-        strokeWidth="1.75"
-        className="stroke-current text-border"
-      />
-      <circle
-        cx="8"
-        cy="8"
-        r={RING_RADIUS}
-        fill="none"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        strokeDasharray={
-          model.tone === "pending" ? "2.5 2.5" : String(RING_CIRCUMFERENCE)
-        }
-        strokeDashoffset={model.tone === "pending" ? 0 : dashOffset}
-        className={cn(
-          "stroke-current transition-[stroke-dashoffset]",
-          ringToneClass(model.tone),
-        )}
-      />
-    </svg>
-  );
-}
-
-// Renders the interactive popover interior showing token usage, pending notice, and compaction CTA.
-export function ContextUsagePopoverBody({
-  usage,
-  pending,
-  model,
-  compactSupported,
-  hasCompletedTurns,
-  activeTurnRunning,
-  compactionState,
-  disabled,
-  busy,
-  onCompact,
-  onCancelCompaction,
-  threadUsage,
-  threadUsageLoading = false,
-  onOpenFullStats,
-}: Omit<ContextUsageButtonProps, "usage" | "threadId"> & {
-  usage: ContextUsage | null;
-  model: ContextUsageRingModel | null;
-  threadUsage?: ThreadUsageSummary | null;
-  threadUsageLoading?: boolean;
-}) {
-  const { t } = useTranslation();
-  const usedLabel = usage ? formatCompactTokenCount(usage.usedTokens) : null;
-  const maxLabel =
-    usage && usage.maxTokens !== null
-      ? formatCompactTokenCount(usage.maxTokens)
-      : null;
-  const canCompactHistory = hasCompletedTurns || activeTurnRunning;
-  const canTriggerCompact =
-    compactSupported &&
-    !disabled &&
-    !busy &&
-    canCompactHistory &&
-    compactionState === "idle";
-
-  return (
-    <div
-      data-testid="context-usage-popover"
-      className="flex w-64 flex-col gap-2.5 p-3"
-    >
-      {usage !== null && model !== null && usedLabel !== null && (
-        <>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">
-              {t("composer.contextUsageTitle")}
-            </span>
-            {pending && (
-              <StatusBadge
-                tone="neutral"
-                data-testid="context-usage-pending-badge"
-                className="font-normal"
-              >
-                {t("composer.contextUsagePendingBadge")}
-              </StatusBadge>
-            )}
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <span
-              data-testid="context-usage-summary"
-              className="font-mono text-xs text-muted-foreground tabular-nums"
-            >
-              {maxLabel !== null && model.percent !== null
-                ? t("composer.contextUsageTokensRatio", {
-                    used: usedLabel,
-                    max: maxLabel,
-                    percent: model.percent,
-                  })
-                : t("composer.contextUsageTokensOnly", { used: usedLabel })}
-            </span>
-            {model.ratio !== null && (
-              <Progress
-                value={Math.round(model.ratio * 100)}
-                aria-label={t("composer.contextUsageTitle")}
-                className={cn(
-                  "w-full gap-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-surface [&_[data-slot=progress-indicator]]:transition-[width]",
-                  barToneIndicatorClass(model.tone),
-                )}
-              />
-            )}
-            {pending && (
-              <p className="text-xs leading-snug text-subtle-foreground">
-                {t("composer.contextUsagePendingHint")}
-              </p>
-            )}
-          </div>
-        </>
-      )}
-
-      {compactSupported && (
-        <div className="flex flex-col gap-1.5 border-t border-border-subtle pt-2.5">
-          {compactionState === "idle" ? (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                data-testid="context-popover-compact-button"
-                disabled={!canTriggerCompact}
-                onClick={onCompact}
-                className="w-full justify-center gap-1.5"
-              >
-                {busy ? <Spinner /> : <Minimize2 />}
-                <span>
-                  {activeTurnRunning
-                    ? t("composer.contextCompactQueueAction")
-                    : t("composer.contextCompactAction")}
-                </span>
-              </Button>
-              {!canCompactHistory && (
-                <p className="text-xs leading-snug text-subtle-foreground">
-                  {t("composer.contextCompactEmptyHint")}
-                </p>
-              )}
-            </>
-          ) : (
-            <div className="flex flex-col gap-1.5">
-              <p className="text-xs leading-snug text-muted-foreground">
-                {compactionState === "queued"
-                  ? t("composer.contextCompactQueuedHint")
-                  : t("composer.contextCompactRunningHint")}
-              </p>
-              {onCancelCompaction && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-testid="context-popover-cancel-button"
-                  disabled={disabled || busy}
-                  onClick={onCancelCompaction}
-                  className="w-full justify-center gap-1.5"
-                >
-                  {busy ? <Spinner /> : <X />}
-                  <span>{t("composer.contextCompactCancelAction")}</span>
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-      {(threadUsage !== undefined || onOpenFullStats !== undefined) && (
-        <ThreadUsagePopoverSection
-          summary={threadUsage ?? null}
-          loading={threadUsageLoading}
-          onOpenFullStats={onOpenFullStats}
-        />
-      )}
-    </div>
-  );
-}
-
 // Resolves cached cumulative thread usage only when its tagged threadId matches the active thread.
 export function resolveScopedThreadUsageSummary(
   state: { threadId: string; summary: ThreadUsageSummary | null } | null,
@@ -435,7 +214,7 @@ export function resolveScopedThreadUsageSummary(
   return threadId && state?.threadId === threadId ? state.summary : null;
 }
 
-// Renders either the context-usage ring popover, a bare compact icon button, or nothing when unsupported.
+// Renders either the 14px context-usage ring hover card (`delay=0`, touch-accessible), a bare compact button, or nothing.
 export function ContextUsageButton({
   threadId,
   usage,
@@ -458,7 +237,7 @@ export function ContextUsageButton({
   } | null>(null);
   const [threadUsageLoading, setThreadUsageLoading] = useState(false);
 
-  // Lazily loads cumulative thread usage strictly when the popover opens and tags results by threadId.
+  // Lazily loads cumulative thread usage strictly when the hover preview card opens and tags results by threadId.
   useEffect(() => {
     if (!open || !threadId) return;
     let cancelled = false;
@@ -539,15 +318,24 @@ export function ContextUsageButton({
       : t("usage.popoverThreadUsageTitle");
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
+    <HoverCard open={open} onOpenChange={setOpen}>
+      <HoverCardTrigger
+        delay={0}
+        closeDelay={120}
         render={
           <Pressable
             type="button"
             data-testid="context-usage-trigger"
             data-context-pending={pending ? "true" : undefined}
             aria-label={triggerLabel}
+            aria-expanded={open}
             title={triggerLabel}
+            onPointerDown={(event) => {
+              if (event.pointerType === "touch") {
+                setOpen((prev) => !prev);
+              }
+            }}
+            onClick={() => setOpen((prev) => !prev)}
             className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
@@ -562,8 +350,13 @@ export function ContextUsageButton({
         ) : (
           <BarChart3 className="size-3.5" />
         )}
-      </PopoverTrigger>
-      <AppPopoverContent align="end" side="top" sideOffset={8} className="p-0">
+      </HoverCardTrigger>
+      <AppHoverCardContent
+        align="end"
+        side="top"
+        sideOffset={8}
+        className="w-80 p-0 shadow-composer-soft"
+      >
         <ContextUsagePopoverBody
           usage={usage}
           pending={pending}
@@ -597,7 +390,7 @@ export function ContextUsageButton({
               : undefined
           }
         />
-      </AppPopoverContent>
-    </Popover>
+      </AppHoverCardContent>
+    </HoverCard>
   );
 }

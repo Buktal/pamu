@@ -55,7 +55,7 @@ function SlashCommandChip({
       data-testid="slash-command-chip"
       data-slash-command={name}
       data-slash-source={source}
-      className="mr-0.5 inline-flex max-w-full select-none items-center rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 align-baseline font-mono text-sm leading-5 font-medium text-foreground"
+      className="mr-0.5 inline-flex max-w-full select-none items-center rounded-md border border-transparent bg-ref-command px-1.5 py-0.5 align-baseline font-mono text-sm leading-5 font-medium text-ref-command-foreground hover:bg-ref-command-hover"
     >
       /{name}
     </span>

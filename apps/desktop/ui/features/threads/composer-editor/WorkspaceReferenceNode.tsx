@@ -106,15 +106,15 @@ function WorkspaceReferenceChip({
         "mx-0.5 inline-flex max-w-full select-none items-center gap-1 rounded-md border px-1.5 py-0.5 align-baseline text-sm leading-5 font-medium transition-colors",
         isInvalid
           ? "border-destructive bg-destructive-surface text-destructive-surface-foreground"
-          : "border-border-subtle bg-surface text-foreground",
+          : "border-transparent bg-ref-file text-ref-file-foreground hover:bg-ref-file-hover",
       )}
     >
       {isInvalid ? (
         <AlertCircle className="size-3.5 shrink-0 text-destructive" />
       ) : kind === "directory" ? (
-        <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+        <Folder className="size-3.5 shrink-0 text-ref-file-foreground" />
       ) : (
-        <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+        <FileText className="size-3.5 shrink-0 text-ref-file-foreground" />
       )}
       <span className="truncate">{label}</span>
       {isInvalid && reasonText && (

@@ -14,6 +14,7 @@ import { ChevronDown, Cpu } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { RollingTriggerLabel } from "@/components/motion";
 import { AppPopoverContent } from "@/components/Overlays";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import {
@@ -83,8 +84,59 @@ export function ModelPickerContent({
   const [activeView, setActiveView] = useState<"models" | "instances">(
     initialView,
   );
+  const [submenuOpen, setSubmenuOpen] = useState(false);
+  const [submenuSide, setSubmenuSide] = useState<"left" | "right">("right");
+  const submenuCloseTimerRef = useRef<number | null>(null);
+  const contentRootRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (submenuCloseTimerRef.current !== null) {
+        window.clearTimeout(submenuCloseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const cancelSubmenuClose = useCallback(() => {
+    if (submenuCloseTimerRef.current !== null) {
+      window.clearTimeout(submenuCloseTimerRef.current);
+      submenuCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleSubmenuClose = useCallback(() => {
+    cancelSubmenuClose();
+    submenuCloseTimerRef.current = window.setTimeout(() => {
+      setSubmenuOpen(false);
+    }, 140);
+  }, [cancelSubmenuClose]);
+
+  const handleHeaderHoverOpenSubmenu = useCallback(() => {
+    if (
+      !providerSwitcher ||
+      providerSwitcher.disabled ||
+      providerSwitcher.options.length === 0
+    ) {
+      return;
+    }
+    if (typeof window === "undefined") return;
+    const rect = contentRootRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const submenuWidth = 248;
+    const rightSpace = window.innerWidth - rect.right;
+    const leftSpace = rect.left;
+    if (rightSpace >= submenuWidth + 12) {
+      cancelSubmenuClose();
+      setSubmenuSide("right");
+      setSubmenuOpen(true);
+    } else if (leftSpace >= submenuWidth + 12) {
+      cancelSubmenuClose();
+      setSubmenuSide("left");
+      setSubmenuOpen(true);
+    }
+  }, [cancelSubmenuClose, providerSwitcher]);
 
   const defaultTitle = t("composer.modelPickerDefaultTitle");
   const filteredModels = useMemo(
@@ -132,8 +184,9 @@ export function ModelPickerContent({
   if (activeView === "instances" && providerSwitcher) {
     return (
       <div
+        ref={contentRootRef}
         data-testid="model-picker-content"
-        className="flex w-76 flex-col overflow-hidden"
+        className="flex w-72 flex-col overflow-hidden"
       >
         <ModelPickerInstanceList
           switcher={providerSwitcher}
@@ -146,8 +199,9 @@ export function ModelPickerContent({
 
   return (
     <div
+      ref={contentRootRef}
       data-testid="model-picker-content"
-      className="flex w-76 flex-col overflow-hidden"
+      className="relative flex w-72 flex-col"
     >
       <ModelPickerHeader
         providerLabel={providerLabel}
@@ -160,10 +214,40 @@ export function ModelPickerContent({
         )}
         switchDisabled={Boolean(providerSwitcher?.disabled)}
         switchDisabledReason={providerSwitcher?.disabledReason ?? null}
+        onProviderSwitcherMouseEnter={handleHeaderHoverOpenSubmenu}
+        onProviderSwitcherMouseLeave={scheduleSubmenuClose}
         onOpenProviderSwitcher={
-          providerSwitcher ? () => setActiveView("instances") : undefined
+          providerSwitcher
+            ? () => {
+                setSubmenuOpen(false);
+                setActiveView("instances");
+              }
+            : undefined
         }
       />
+
+      {submenuOpen && providerSwitcher && (
+        <div
+          role="menu"
+          data-testid="model-picker-provider-submenu"
+          onMouseEnter={cancelSubmenuClose}
+          onMouseLeave={scheduleSubmenuClose}
+          className={
+            submenuSide === "right"
+              ? "absolute top-0 left-full z-30 pl-1.5"
+              : "absolute top-0 right-full z-30 pr-1.5"
+          }
+        >
+          <div className="w-60 overflow-hidden rounded-xl border border-border bg-popover shadow-composer-soft">
+            <ModelPickerInstanceList
+              switcher={providerSwitcher}
+              compactSubmenu
+              onBack={() => setSubmenuOpen(false)}
+              onOpenProviderSettings={onOpenProviderSettings}
+            />
+          </div>
+        </div>
+      )}
 
       <ModelPickerSearchBar
         searchQuery={searchQuery}
@@ -198,6 +282,7 @@ export function ModelPickerContent({
           activeEffortIndex={activeEffortIndex}
           activeEffortLabel={activeEffortLabel}
           effortShortcutLabel={effortShortcutLabel}
+          disabled={busy}
           onSelectEffort={onSelectEffort}
         />
       )}
@@ -452,16 +537,21 @@ export function ModelPickerPopover({
           aria-hidden="true"
           className="hidden size-3.5 shrink-0 text-foreground group-data-[composer-compact=true]/model:inline-block"
         />
-        <span className="truncate font-medium text-foreground group-data-[composer-compact=true]/model:hidden">
-          {triggerLabel}
-        </span>
+        <RollingTriggerLabel
+          labelKey={modelId ?? "default"}
+          label={triggerLabel}
+          className="font-medium text-foreground group-data-[composer-compact=true]/model:hidden"
+        />
         {activeEffortLabel && (
           <span
             data-testid="model-picker-trigger-effort"
             data-composer-collapse-priority="1"
             className="shrink-0 whitespace-nowrap text-xs text-muted-foreground data-[composer-compact=true]:hidden group-data-[composer-compact=true]/model:hidden"
           >
-            {activeEffortLabel}
+            <RollingTriggerLabel
+              labelKey={`${modelId ?? "default"}:${activeEffort ?? ""}`}
+              label={activeEffortLabel}
+            />
           </span>
         )}
         <ChevronDown className="size-3 shrink-0 text-subtle-foreground group-data-[composer-compact=true]/model:hidden" />

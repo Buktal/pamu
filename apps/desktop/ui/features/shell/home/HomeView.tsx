@@ -30,6 +30,7 @@ import {
   type ComposerRichDraftPayload,
   ComposerTray,
   HOME_ATTACHMENT_SCOPE,
+  type ProviderInstanceSwitchControl,
   resolveProviderSeedExecutionSettings,
   useComposerAttachments,
 } from "@/features/threads/composer";
@@ -46,23 +47,15 @@ import {
   useHomeWorktreeState,
   WorktreeCreationStage,
 } from "@/features/workspace/worktree-creation";
-import type { TranslationKey } from "@/i18n";
 import { appToast, useNavigationStore, useSettingsStore } from "@/state";
 import { HomeHeaderControls } from "./HomeHeaderControls";
-import { HomeProviderSwitcher } from "./HomeProviderSwitcher";
 import { HomeStarterChips } from "./HomeStarterChips";
+import { greetingKeyForHour, useAdaptiveGreeting } from "./useAdaptiveGreeting";
 import { useHomeSubmission } from "./useHomeSubmission";
 
 interface HomeExecutionOverride {
   modelId: string | null;
   reasoningEffort: string | null;
-}
-
-// Picks a natural time-of-day greeting translation key based on local wall-clock hour.
-function greetingKeyForHour(hour: number): TranslationKey {
-  if (hour < 12) return "home.greetingMorning";
-  if (hour < 18) return "home.greetingAfternoon";
-  return "home.greetingEvening";
 }
 
 // Primary workspace home stage hosting the greeting, layered composer, and quick starter pills.
@@ -234,7 +227,9 @@ export function HomeView() {
     (richDraft?.references.length ?? 0) > 0 ||
     attachments.readyMetas.length > 0;
   const busy = isBusy || isSubmitting;
-  const greetingKey = greetingKeyForHour(new Date().getHours());
+  const fallbackGreetingKey = greetingKeyForHour(new Date().getHours());
+  const adaptiveGreeting = useAdaptiveGreeting(t(fallbackGreetingKey));
+  const greetingText = t(adaptiveGreeting.greetingKey);
   const activeBadge = readinessBadgeSpec(resolvedActiveInstance.readiness.kind);
   const switcherDisplay = resolveInstanceSwitcherLabel(
     resolvedActiveInstance.instance,
@@ -242,6 +237,49 @@ export function HomeView() {
     t(resolvedActiveInstance.meta.shortNameKey),
   );
   const activeShortName = switcherDisplay.label;
+  const providerSwitcher = useMemo<ProviderInstanceSwitchControl>(() => {
+    const allEnabled = enabledInstances.map((entry) => entry.instance);
+    return {
+      currentInstanceId: activeInstanceId,
+      options: enabledInstances.map((entry) => {
+        const display = resolveInstanceSwitcherLabel(
+          entry.instance,
+          allEnabled,
+          t(entry.meta.shortNameKey),
+        );
+        return {
+          instanceId: entry.instance.id,
+          displayName: display.label,
+          provider: t(entry.meta.shortNameKey),
+          dotClass: readinessBadgeSpec(entry.readiness.kind).dotClass,
+          defaultModelId: entry.instance.lastModelId,
+        };
+      }),
+      disabled: busy,
+      onSelectInstance: (option) => {
+        if (activeWorkspace) {
+          setWorkspaceInstanceOverrides((prev) => ({
+            ...prev,
+            [activeWorkspace.id]: option.instanceId,
+          }));
+          persistWorkspacePreset({
+            instanceId: option.instanceId,
+            modelId: null,
+          });
+        } else {
+          void selectDefaultInstance(option.instanceId);
+        }
+      },
+    };
+  }, [
+    activeInstanceId,
+    activeWorkspace,
+    busy,
+    enabledInstances,
+    persistWorkspacePreset,
+    selectDefaultInstance,
+    t,
+  ]);
   const workspaceMissing =
     activeWorkspace !== null && !activeWorkspace.available;
   const needsSetup =
@@ -302,15 +340,27 @@ export function HomeView() {
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-6 pb-14">
-      <BrandWatermark className="pointer-events-none absolute top-12 size-64" />
+    <div
+      data-testid="home-view"
+      className="relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6"
+    >
+      <BrandWatermark className="pointer-events-none absolute top-1/2 left-1/2 w-[300px] -translate-x-1/2 -translate-y-[calc(50%+40px)]" />
 
-      <div className="relative z-10 flex w-full max-w-2xl flex-col items-center gap-7">
-        <h1 className="text-center text-xl font-semibold tracking-tight text-foreground">
-          {t(greetingKey)}
+      <div aria-hidden="true" className="min-h-[52px] shrink-0 basis-[29dvh]" />
+
+      <div
+        ref={adaptiveGreeting.containerRef}
+        className="relative z-10 flex w-full max-w-2xl flex-col items-center gap-6"
+      >
+        <h1
+          ref={adaptiveGreeting.headingRef}
+          data-testid="home-greeting"
+          className="pamu-home-greeting w-full truncate text-center font-semibold tracking-tight text-foreground"
+        >
+          {greetingText}
         </h1>
 
-        <div className="flex w-full flex-col rounded-2xl border border-border bg-composer-tray p-1.5 shadow-composer-soft transition-colors focus-within:border-border-hover">
+        <div className="flex w-full flex-col rounded-2xl border border-border bg-surface p-1.5 shadow-composer-soft transition-colors focus-within:border-border-hover">
           <HomeHeaderControls
             workspaces={workspaces}
             activeWorkspace={activeWorkspace}
@@ -362,7 +412,8 @@ export function HomeView() {
             permissionDisabled={busy}
             modelDisabled={busy}
             attachments={attachments}
-            className="relative flex flex-col rounded-xl border border-border-subtle bg-card"
+            providerSwitcher={providerSwitcher}
+            className="relative flex flex-col rounded-xl border-[0.5px] border-border bg-input"
             toolbarClassName="px-2.5 pb-2.5"
             topNotices={
               noticeVisible && needsSetup ? (
@@ -419,26 +470,6 @@ export function HomeView() {
                 disabled={busy}
               />
             }
-            trailingExtra={
-              <HomeProviderSwitcher
-                instances={enabledInstances}
-                activeInstance={resolvedActiveInstance}
-                activeLabel={activeShortName}
-                showActiveAccentDot={switcherDisplay.showAccentDot}
-                onSelectInstance={(id) => {
-                  if (activeWorkspace) {
-                    setWorkspaceInstanceOverrides((prev) => ({
-                      ...prev,
-                      [activeWorkspace.id]: id,
-                    }));
-                    persistWorkspacePreset({ instanceId: id, modelId: null });
-                  } else {
-                    void selectDefaultInstance(id);
-                  }
-                }}
-                onManageProviders={openProviderSettings}
-              />
-            }
             submitControl={
               <Button
                 type="button"
@@ -470,6 +501,8 @@ export function HomeView() {
           onOpenSettings={() => setActiveView("settings")}
         />
       </div>
+
+      <div aria-hidden="true" className="min-h-[16px] flex-1 shrink-0" />
     </div>
   );
 }

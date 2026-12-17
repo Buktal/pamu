@@ -14,7 +14,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { type RefObject, useId } from "react";
+import type { RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
@@ -22,13 +22,16 @@ import {
   AppInputGroupInput,
   InputGroupAddon,
   InputGroupButton,
-  ShortcutKbd,
 } from "@/components/FormField";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
-import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { isImeComposing } from "@/lib/shortcuts";
+
+export {
+  ReasoningEffortSlider,
+  type ReasoningEffortSliderProps,
+} from "./ReasoningEffortSlider";
 
 export interface ProviderInstanceSwitchOption {
   instanceId: string;
@@ -57,6 +60,8 @@ export function ModelPickerHeader({
   switchDisabled = false,
   switchDisabledReason = null,
   onOpenProviderSwitcher,
+  onProviderSwitcherMouseEnter,
+  onProviderSwitcherMouseLeave,
 }: {
   providerLabel: string;
   providerDotClass: string;
@@ -67,6 +72,8 @@ export function ModelPickerHeader({
   switchDisabled?: boolean;
   switchDisabledReason?: string | null;
   onOpenProviderSwitcher?: () => void;
+  onProviderSwitcherMouseEnter?: () => void;
+  onProviderSwitcherMouseLeave?: () => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -82,6 +89,8 @@ export function ModelPickerHeader({
                 t("providerSwitch.switchBlockedActiveTurn"))
               : t("providerSwitch.switchProviderHeading")
           }
+          onMouseEnter={onProviderSwitcherMouseEnter}
+          onMouseLeave={onProviderSwitcherMouseLeave}
           onClick={onOpenProviderSwitcher}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
         >
@@ -136,13 +145,15 @@ export function ModelPickerHeader({
   );
 }
 
-// Renders the cascading inline provider instance switcher list inside `ModelPickerContent`.
+// Renders the cascading inline or floating-submenu provider instance switcher list inside `ModelPickerContent`.
 export function ModelPickerInstanceList({
   switcher,
+  compactSubmenu = false,
   onBack,
   onOpenProviderSettings,
 }: {
   switcher: ProviderInstanceSwitchControl;
+  compactSubmenu?: boolean;
   onBack: () => void;
   onOpenProviderSettings?: () => void;
 }) {
@@ -153,17 +164,23 @@ export function ModelPickerInstanceList({
       className="flex flex-col overflow-hidden"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle px-2.5 py-2">
-        <Pressable
-          type="button"
-          data-testid="model-picker-instance-back"
-          onClick={onBack}
-          className="inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <ChevronLeft className="size-3.5 shrink-0" />
-          <span className="truncate">
+        {compactSubmenu ? (
+          <span className="truncate px-1 text-sm font-medium text-muted-foreground">
             {t("providerSwitch.switchProviderHeading")}
           </span>
-        </Pressable>
+        ) : (
+          <Pressable
+            type="button"
+            data-testid="model-picker-instance-back"
+            onClick={onBack}
+            className="inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-sm font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronLeft className="size-3.5 shrink-0" />
+            <span className="truncate">
+              {t("providerSwitch.switchProviderHeading")}
+            </span>
+          </Pressable>
+        )}
         {onOpenProviderSettings && (
           <Button
             type="button"
@@ -179,7 +196,7 @@ export function ModelPickerInstanceList({
       <div
         role="listbox"
         aria-label={t("providerSwitch.switchProviderHeading")}
-        className="max-h-64 overflow-y-auto p-1.5"
+        className="max-h-60 overflow-y-auto p-1.5"
       >
         {switcher.options.map((option) => {
           const isCurrent = option.instanceId === switcher.currentInstanceId;
@@ -192,7 +209,7 @@ export function ModelPickerInstanceList({
               data-testid={`provider-switch-option-${option.instanceId}`}
               onClick={() => switcher.onSelectInstance(option)}
               className={cn(
-                "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 isCurrent
                   ? "bg-selected text-foreground"
                   : "text-popover-foreground hover:bg-surface-hover",
@@ -356,7 +373,7 @@ export function ModelOptionList({
       role="listbox"
       aria-label={t("composer.modelPickerHeading")}
       data-testid="model-picker-list"
-      className="max-h-56 overflow-y-auto px-1.5 pb-1.5"
+      className="max-h-60 overflow-y-auto px-1.5 pb-1.5"
     >
       {showDefaultOption && (
         <Pressable
@@ -366,13 +383,13 @@ export function ModelOptionList({
           data-testid="model-option-default"
           onClick={() => onChooseModel(null)}
           className={cn(
-            "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             modelId === null
               ? "bg-selected text-foreground"
               : "text-popover-foreground hover:bg-surface-hover",
           )}
         >
-          <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex min-w-0 flex-col">
             <span className="truncate text-sm font-medium text-foreground">
               {defaultTitle}
             </span>
@@ -398,7 +415,7 @@ export function ModelOptionList({
             data-testid={`model-option-${model.id}`}
             onClick={() => onChooseModel(model)}
             className={cn(
-              "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               isSelected
                 ? "bg-selected text-foreground"
                 : "text-popover-foreground hover:bg-surface-hover",
@@ -451,101 +468,6 @@ export function ModelOptionList({
           {t("composer.modelPickerEmptySearch")}
         </div>
       )}
-    </div>
-  );
-}
-
-// Renders the discrete reasoning effort shadcn Slider section when the active model exposes >= 2 effort levels.
-export function ReasoningEffortSlider({
-  effortLevels,
-  activeEffort,
-  activeEffortIndex,
-  activeEffortLabel,
-  effortShortcutLabel,
-  onSelectEffort,
-}: {
-  effortLevels: readonly string[];
-  activeEffort: string | null;
-  activeEffortIndex: number;
-  activeEffortLabel: string;
-  effortShortcutLabel: string;
-  onSelectEffort: (nextEffort: string) => void;
-}) {
-  const { t } = useTranslation();
-  const headingId = useId();
-  const maxIndex = Math.max(0, effortLevels.length - 1);
-
-  return (
-    <div
-      data-testid="reasoning-effort-section"
-      className="border-t border-border-subtle px-3 py-2.5"
-    >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span id={headingId} className="text-sm text-muted-foreground">
-            {t("composer.effortHeading")}
-          </span>
-          <StatusBadge
-            tone="neutral"
-            data-testid="reasoning-effort-active-label"
-            className="text-foreground"
-          >
-            {activeEffortLabel}
-          </StatusBadge>
-        </div>
-        <ShortcutKbd
-          data-testid="reasoning-effort-shortcut"
-          className="shrink-0"
-        >
-          {effortShortcutLabel}
-        </ShortcutKbd>
-      </div>
-
-      <div className="relative isolate flex h-7 w-full items-center">
-        {/* Pass a 1-element array value so shadcn Slider renders a single thumb with edge alignment. */}
-        <Slider
-          min={0}
-          max={maxIndex}
-          step={1}
-          value={[activeEffortIndex]}
-          aria-labelledby={headingId}
-          aria-label={t("composer.effortHeading")}
-          aria-valuetext={activeEffortLabel}
-          data-testid="reasoning-effort-slider"
-          onValueChange={(nextValue) => {
-            const nextIndex = Array.isArray(nextValue)
-              ? nextValue[0]
-              : nextValue;
-            if (typeof nextIndex !== "number") return;
-            const nextLevel = effortLevels[nextIndex];
-            if (nextLevel && nextLevel !== activeEffort) {
-              onSelectEffort(nextLevel);
-            }
-          }}
-          className={cn(
-            "w-full",
-            "[&_[data-slot=slider-track]]:h-5 [&_[data-slot=slider-track]]:border [&_[data-slot=slider-track]]:border-border [&_[data-slot=slider-track]]:bg-surface",
-            "[&_[data-slot=slider-range]]:rounded-full [&_[data-slot=slider-range]]:bg-linear-to-r [&_[data-slot=slider-range]]:from-success [&_[data-slot=slider-range]]:to-info",
-            "[&_[data-slot=slider-thumb]]:z-10 [&_[data-slot=slider-thumb]]:size-6 [&_[data-slot=slider-thumb]]:border-border [&_[data-slot=slider-thumb]]:bg-card [&_[data-slot=slider-thumb]]:shadow-composer-soft [&_[data-slot=slider-thumb]]:ring-ring",
-          )}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-3 inset-y-0 flex items-center justify-between"
-        >
-          {effortLevels.map((level, index) => (
-            <span
-              key={level}
-              className={cn(
-                "size-1 rounded-full",
-                index <= activeEffortIndex
-                  ? "bg-primary-foreground"
-                  : "bg-subtle-foreground",
-              )}
-            />
-          ))}
-        </div>
-      </div>
     </div>
   );
 }

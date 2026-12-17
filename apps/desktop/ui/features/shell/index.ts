@@ -8,7 +8,7 @@ export {
   DiagnosticBundleDialog,
   openBugReport,
 } from "./diagnostics";
-export { HomeProviderSwitcher, HomeView } from "./home";
+export { HomeView } from "./home";
 export {
   DesktopHostRequiredNotice,
   ExitConfirmDialog,

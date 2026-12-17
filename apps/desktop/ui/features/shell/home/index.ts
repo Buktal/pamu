@@ -1,8 +1,12 @@
 /**
- * Narrow facade for the new-thread home view and its provider switcher.
+ * Narrow facade for the new-thread home view.
  */
-export {
-  HomeProviderSwitcher,
-  type HomeProviderSwitcherProps,
-} from "./HomeProviderSwitcher";
 export { HomeView } from "./HomeView";
+export {
+  computeAdaptiveGreetingFontSize,
+  GREETING_MAX_FONT_PX,
+  GREETING_MIN_FONT_PX,
+  greetingKeyForHour,
+  type HomeGreetingKey,
+  msUntilNextGreetingBoundary,
+} from "./useAdaptiveGreeting";

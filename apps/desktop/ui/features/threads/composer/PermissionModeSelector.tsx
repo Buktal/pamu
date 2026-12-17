@@ -16,6 +16,7 @@ import {
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { RollingTriggerLabel } from "@/components/motion";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuRadioItem,
@@ -39,6 +40,7 @@ import {
 export interface PermissionModeSelectorProps {
   value: PermissionMode;
   disabled?: boolean;
+  unsupportedModes?: readonly PermissionMode[];
   shortcutEnabled?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -69,6 +71,7 @@ function PermissionModeIcon({
 export function PermissionModeSelector({
   value,
   disabled = false,
+  unsupportedModes = [],
   shortcutEnabled = true,
   open,
   onOpenChange,
@@ -78,27 +81,41 @@ export function PermissionModeSelector({
   const [confirmFullAccessOpen, setConfirmFullAccessOpen] = useState(false);
 
   const activeSpec = getPermissionModeSpec(value);
+  const unsupportedSet = new Set(unsupportedModes);
 
   // Intercepts transitions into full_access so explicit risk confirmation is always required.
   const requestModeChange = useCallback(
     (nextMode: PermissionMode) => {
-      if (disabled || nextMode === value) return;
+      if (
+        disabled ||
+        nextMode === value ||
+        unsupportedModes.includes(nextMode)
+      ) {
+        return;
+      }
       if (nextMode === "full_access") {
         setConfirmFullAccessOpen(true);
         return;
       }
       onChange(nextMode);
     },
-    [disabled, onChange, value],
+    [disabled, onChange, unsupportedModes, value],
   );
 
-  // Registers scoped Ctrl+Shift+M (Cmd+Shift+M on macOS) via `appShortcutRegistry`, yielding to open modals.
+  // Registers scoped Ctrl+Shift+M (Cmd+Shift+M on macOS) via `appShortcutRegistry`, skipping unsupported modes.
   useShortcut(
     "cycle-permission-mode",
     () => {
       if (confirmFullAccessOpen) return false;
-      requestModeChange(getNextPermissionMode(value));
-      return true;
+      let candidate = getNextPermissionMode(value);
+      for (let step = 0; step < 4; step += 1) {
+        if (!unsupportedModes.includes(candidate)) {
+          requestModeChange(candidate);
+          return true;
+        }
+        candidate = getNextPermissionMode(candidate);
+      }
+      return false;
     },
     {
       scope: "composer",
@@ -108,27 +125,31 @@ export function PermissionModeSelector({
   );
 
   // Renders a single accessible radio option with icon, localized title, and description.
-  const renderOption = (spec: PermissionModeSpec) => (
-    <AppDropdownMenuRadioItem
-      key={spec.id}
-      value={spec.id}
-      data-testid={`permission-option-${spec.id}`}
-      className="items-start gap-2.5 rounded-lg py-2 pr-8 pl-2.5"
-    >
-      <PermissionModeIcon
-        mode={spec.id}
-        className={cn("mt-0.5 size-4 shrink-0", spec.iconClassName)}
-      />
-      <div className="flex min-w-0 flex-col gap-0.5">
-        <span className={cn("font-medium", spec.titleClassName)}>
-          {t(spec.titleKey)}
-        </span>
-        <span className="text-xs leading-snug text-muted-foreground">
-          {t(spec.descriptionKey)}
-        </span>
-      </div>
-    </AppDropdownMenuRadioItem>
-  );
+  const renderOption = (spec: PermissionModeSpec) => {
+    const modeUnsupported = unsupportedSet.has(spec.id);
+    return (
+      <AppDropdownMenuRadioItem
+        key={spec.id}
+        value={spec.id}
+        disabled={modeUnsupported}
+        data-testid={`permission-option-${spec.id}`}
+        className="min-h-[52px] items-start gap-2.5 rounded-lg py-2 pr-8 pl-2.5"
+      >
+        <PermissionModeIcon
+          mode={spec.id}
+          className={cn("mt-0.5 size-4 shrink-0", spec.iconClassName)}
+        />
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className={cn("font-medium", spec.titleClassName)}>
+            {t(spec.titleKey)}
+          </span>
+          <span className="text-xs leading-snug text-muted-foreground">
+            {t(spec.descriptionKey)}
+          </span>
+        </div>
+      </AppDropdownMenuRadioItem>
+    );
+  };
 
   return (
     <>
@@ -152,9 +173,11 @@ export function PermissionModeSelector({
           }
         >
           <PermissionModeIcon mode={value} className="size-3.5 shrink-0" />
-          <span className="whitespace-nowrap group-data-[composer-compact=true]/perm:hidden">
-            {t(activeSpec.titleKey)}
-          </span>
+          <RollingTriggerLabel
+            labelKey={value}
+            label={t(activeSpec.titleKey)}
+            className="whitespace-nowrap group-data-[composer-compact=true]/perm:hidden"
+          />
           <ChevronDown className="size-3 shrink-0 text-subtle-foreground group-data-[composer-compact=true]/perm:hidden" />
         </DropdownMenuTrigger>
 
@@ -163,7 +186,7 @@ export function PermissionModeSelector({
           side="top"
           sideOffset={6}
           data-testid="permission-mode-popover"
-          className="w-72 rounded-xl p-1.5"
+          className="w-64 rounded-xl p-1.5"
         >
           <DropdownMenuRadioGroup
             value={value}

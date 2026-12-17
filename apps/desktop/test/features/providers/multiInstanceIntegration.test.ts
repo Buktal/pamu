@@ -1,7 +1,7 @@
 /**
  * Integration tests for provider onboarding and home switcher multi-instance behavior:
  * - OnboardingView surfaces all 5 built-in providers (no hardcoded 3-provider array) with one-click install.
- * - HomeProviderSwitcher dynamically reflects enabled instances, single-default vs multi-instance displayName + accent color dot.
+ * - Unified model picker provider switcher dynamically reflects enabled instances, single-default vs multi-instance displayName + accent color dot.
  * - New threads bind strictly to the selected `instanceId`, and `useProviderCatalog` isolates caches by `instanceId`.
  * - ComposerToolbar honors live/instance capabilities; ThreadComposerArea renders deleted-instance read-only notice.
  */
@@ -21,44 +21,16 @@ import { OnboardingView } from "@/features/providers/OnboardingView";
 import {
   buildInstanceProviderSettings,
   createDefaultDriverConfig,
-  PROVIDER_DRIVER_CATALOG,
   resolveInstanceSwitcherLabel,
 } from "@/features/providers/providerDrivers";
 import { DEFAULT_DRIVER_CAPABILITIES } from "@/features/providers/status/providerCapabilitiesModel";
-import { deriveProviderReadiness } from "@/features/providers/status/providerReadiness";
-import type { ProviderInstanceState } from "@/features/providers/status/useProviderInstances";
-import { HomeProviderSwitcher } from "@/features/shell/home/HomeProviderSwitcher";
 import { ComposerToolbar } from "@/features/threads/composer/ComposerToolbar";
+import { ModelPickerContent } from "@/features/threads/composer-catalog/ModelPickerPopover";
 import { buildProviderCatalogQueryKey } from "@/features/threads/composer-catalog/useProviderCatalog";
 import { deriveThreadActivity } from "@/features/threads/submission/threadActivityModel";
 import { ThreadComposerArea } from "@/features/threads/ThreadComposerArea";
 import { resetAppStateForTests } from "../../support/resetAppState";
 import { installTestTransports } from "../../support/transportHarness";
-
-function makeReadyState(
-  instance: ProviderInstanceConfig,
-): ProviderInstanceState {
-  return {
-    instance,
-    meta: PROVIDER_DRIVER_CATALOG[instance.driver],
-    configuredPath: null,
-    readiness: deriveProviderReadiness({
-      status: {
-        status: "available",
-        version: "2.0.0",
-        executablePath: "/usr/bin/agent",
-        auth: { status: "authenticated", label: "Pro", account: "dev@co.io" },
-      },
-      isFetching: false,
-      configuredPath: null,
-      probeError: null,
-    }),
-    capabilities: DEFAULT_DRIVER_CAPABILITIES[instance.driver],
-    capabilitiesNegotiated: false,
-    isProbing: false,
-    isDefault: false,
-  };
-}
 
 afterEach(() => {
   resetAppStateForTests();
@@ -86,31 +58,52 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
     expect(html).toContain("onboarding-enter-workbench");
   });
 
-  test("HomeProviderSwitcher reflects enabled instances, shows clean name for single default, and custom displayName + semantic accent dot for multi-instance", () => {
+  test("unified model picker provider switcher reflects enabled instances, single default name, and custom displayName + semantic accent dot", () => {
     const defaults = Object.values(createDefaultBuiltinInstances());
     const claudeDefault = defaults.find((i) => i.id === "claude");
     if (!claudeDefault) throw new Error("expected default claude instance");
-    const singleStates = defaults.map(makeReadyState);
-    const firstState = singleStates[0];
-    if (!firstState) throw new Error("expected first provider state");
     const singleDisplay = resolveInstanceSwitcherLabel(
       claudeDefault,
       defaults,
       "Claude Code",
     );
+    const emptySnapshot = {
+      models: [],
+      slashCommands: [],
+      fetchedAt: null,
+      error: null,
+    };
 
     const singleHtml = renderToStaticMarkup(
-      createElement(HomeProviderSwitcher, {
-        instances: singleStates,
-        activeInstance: firstState,
-        activeLabel: singleDisplay.label,
-        showActiveAccentDot: singleDisplay.showAccentDot,
-        onSelectInstance: () => {},
-        onManageProviders: () => {},
+      createElement(ModelPickerContent, {
+        providerLabel: singleDisplay.label,
+        snapshot: emptySnapshot,
+        isLoading: false,
+        isRefreshing: false,
+        modelId: null,
+        reasoningEffort: null,
+        effortShortcutLabel: "Ctrl+T",
+        onSelectModel: () => {},
+        onSelectEffort: () => {},
+        onRefresh: () => {},
+        initialView: "instances",
+        providerSwitcher: {
+          currentInstanceId: claudeDefault.id,
+          options: defaults.map((inst) => ({
+            instanceId: inst.id,
+            displayName: resolveInstanceSwitcherLabel(
+              inst,
+              defaults,
+              inst.displayName,
+            ).label,
+            provider: inst.driver,
+          })),
+          onSelectInstance: () => {},
+        },
       }),
     );
     expect(singleHtml).toContain("Claude Code");
-    expect(singleHtml).toContain('data-active-instance-id="claude"');
+    expect(singleHtml).toContain('data-testid="provider-switch-option-claude"');
 
     // Add a second Claude instance with custom displayName + violet accent color
     const claudeWork: ProviderInstanceConfig = {
@@ -127,9 +120,6 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
       lastReasoningEffort: null,
     };
     const multiPool = [...defaults, claudeWork];
-    const multiStates = multiPool.map(makeReadyState);
-    const workState = multiStates.find((s) => s.instance.id === "claude-work");
-    if (!workState) throw new Error("expected work claude state");
     const workDisplay = resolveInstanceSwitcherLabel(
       claudeWork,
       multiPool,
@@ -139,17 +129,38 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
     expect(workDisplay.showAccentDot).toBe(true);
 
     const multiHtml = renderToStaticMarkup(
-      createElement(HomeProviderSwitcher, {
-        instances: multiStates,
-        activeInstance: workState,
-        activeLabel: workDisplay.label,
-        showActiveAccentDot: workDisplay.showAccentDot,
-        onSelectInstance: () => {},
-        onManageProviders: () => {},
+      createElement(ModelPickerContent, {
+        providerLabel: workDisplay.label,
+        providerDotClass: "bg-provider-accent-violet",
+        snapshot: emptySnapshot,
+        isLoading: false,
+        isRefreshing: false,
+        modelId: null,
+        reasoningEffort: null,
+        effortShortcutLabel: "Ctrl+T",
+        onSelectModel: () => {},
+        onSelectEffort: () => {},
+        onRefresh: () => {},
+        providerSwitcher: {
+          currentInstanceId: claudeWork.id,
+          options: multiPool.map((inst) => ({
+            instanceId: inst.id,
+            displayName: resolveInstanceSwitcherLabel(
+              inst,
+              multiPool,
+              inst.displayName,
+            ).label,
+            provider: inst.driver,
+            dotClass:
+              inst.id === "claude-work"
+                ? "bg-provider-accent-violet"
+                : undefined,
+          })),
+          onSelectInstance: () => {},
+        },
       }),
     );
     expect(multiHtml).toContain("Claude Work");
-    expect(multiHtml).toContain('data-active-instance-id="claude-work"');
     expect(multiHtml).toContain("bg-provider-accent-violet");
   });
 

@@ -642,7 +642,7 @@ export const ComposerEditor = forwardRef<
     };
   }, [disabled, onPasteFiles]);
 
-  const minHeightClass = minRows === 3 ? "min-h-20" : "min-h-14";
+  const minHeightClass = minRows === 3 ? "min-h-14" : "min-h-10";
 
   return (
     <div
@@ -672,12 +672,12 @@ export const ComposerEditor = forwardRef<
                 aria-placeholder={placeholder}
                 data-testid="composer-lexical-input"
                 placeholder={
-                  <div className="pointer-events-none absolute top-0 left-0 right-0 select-none truncate px-4 pt-3 text-base text-subtle-foreground">
+                  <div className="pointer-events-none absolute top-0 left-0 right-0 select-none truncate px-3.5 pt-2.5 text-base text-subtle-foreground">
                     {placeholder}
                   </div>
                 }
                 className={cn(
-                  "max-h-48 w-full overflow-y-auto bg-transparent px-4 pt-3 pb-2 text-base text-foreground break-words focus:outline-none",
+                  "max-h-40 w-full overflow-y-auto bg-transparent px-3.5 pt-2.5 pb-2 text-base text-foreground break-words focus:outline-none",
                   minHeightClass,
                   disabled && "cursor-not-allowed opacity-60",
                 )}
