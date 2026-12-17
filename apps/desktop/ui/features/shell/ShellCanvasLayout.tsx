@@ -4,9 +4,11 @@
  * - `ShellHorizontalCanvas`: pairs the floating main sheet beside the sibling `WorkspaceSidePane`.
  */
 import type { Workspace } from "@pamu/contracts";
+import { cn } from "cn";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DiffWorkerPoolProvider } from "@/components/code-view";
+import { useAnimatedResizablePanel } from "@/components/motion";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -139,6 +141,20 @@ export function ShellWorkspaceBody({
     activeView === "settings" || showOnboarding
       ? terminalDrawerOpen
       : showTerminalDrawer;
+  const [terminalMounted, setTerminalMounted] = useState(showBottomTerminal);
+  useEffect(() => {
+    if (showBottomTerminal) {
+      setTerminalMounted(true);
+    }
+  }, [showBottomTerminal]);
+
+  const terminalAnimated = useAnimatedResizablePanel({
+    open: showBottomTerminal,
+    expandedSize: `${terminalDrawerSize}%`,
+    orientation: "vertical",
+    animate: !isDraggingTerminalResize,
+  });
+
   const drawerExecutionRoot = resolveShellTerminalExecutionRoot({
     activeView,
     showOnboarding,
@@ -187,20 +203,17 @@ export function ShellWorkspaceBody({
       </div>
     );
   }
-  if (!showBottomTerminal) {
-    return primaryContent;
-  }
 
   return (
     <ResizablePanelGroup
       orientation="vertical"
       defaultLayout={{
-        "workspace-stage": 100 - terminalDrawerSize,
-        "workspace-terminal": terminalDrawerSize,
+        "workspace-stage": showBottomTerminal ? 100 - terminalDrawerSize : 100,
+        "workspace-terminal": showBottomTerminal ? terminalDrawerSize : 0,
       }}
       onLayoutChanged={(layout, meta) => {
         const next = layout["workspace-terminal"];
-        if (meta.isUserInteraction && typeof next === "number") {
+        if (meta.isUserInteraction && typeof next === "number" && next > 0) {
           setTerminalDrawerSize(next);
         }
       }}
@@ -208,7 +221,9 @@ export function ShellWorkspaceBody({
     >
       <ResizablePanel
         id="workspace-stage"
-        defaultSize={`${100 - terminalDrawerSize}%`}
+        defaultSize={
+          showBottomTerminal ? `${100 - terminalDrawerSize}%` : "100%"
+        }
         minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minStageHeight}
         className="flex min-h-0 min-w-0 flex-col"
       >
@@ -217,23 +232,43 @@ export function ShellWorkspaceBody({
 
       <ResizableHandle
         aria-label={t("terminal.resizeHandleLabel")}
+        disabled={!showBottomTerminal}
         onPointerDown={() => setIsDraggingTerminalResize(true)}
-        className="group h-1.5 w-full bg-transparent after:h-2 hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring"
+        className={cn(
+          "group w-full bg-transparent hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring",
+          showBottomTerminal
+            ? "h-1.5 after:h-2"
+            : "pointer-events-none h-0 overflow-hidden opacity-0 after:h-0",
+        )}
       >
         <div className="h-0.5 w-8 rounded-full bg-transparent transition-colors group-hover:bg-border-hover group-data-[separator=active]:bg-ring" />
       </ResizableHandle>
 
       <ResizablePanel
         id="workspace-terminal"
-        defaultSize={`${terminalDrawerSize}%`}
+        panelRef={terminalAnimated.panelRef}
+        elementRef={terminalAnimated.elementRef}
+        collapsible
+        collapsedSize={0}
+        defaultSize={showBottomTerminal ? `${terminalDrawerSize}%` : "0%"}
         minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minTerminalHeight}
         maxSize={`${MAX_TERMINAL_DRAWER_SIZE}%`}
-        className="flex min-h-0 min-w-0 flex-col"
+        className={cn(
+          "flex min-h-0 min-w-0 flex-col overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none",
+          showBottomTerminal ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
       >
-        <TerminalDrawer
-          executionRoot={drawerExecutionRoot}
-          isResizing={isDraggingTerminalResize}
-        />
+        {terminalMounted && (
+          <div
+            aria-hidden={!showBottomTerminal}
+            className="flex min-h-0 min-w-0 flex-1 flex-col"
+          >
+            <TerminalDrawer
+              executionRoot={drawerExecutionRoot}
+              isResizing={isDraggingTerminalResize || !showBottomTerminal}
+            />
+          </div>
+        )}
       </ResizablePanel>
     </ResizablePanelGroup>
   );
@@ -246,7 +281,7 @@ export interface ShellHorizontalCanvasProps {
   mainSheet: ReactNode;
 }
 
-// Renders the floating main sheet optionally paired horizontally beside the sibling WorkspaceSidePane.
+// Renders the floating main sheet optionally paired horizontally beside the sibling WorkspaceSidePane with 200ms smooth open/close.
 export function ShellHorizontalCanvas({
   showRightSidePane,
   activeExecutionRoot,
@@ -256,21 +291,44 @@ export function ShellHorizontalCanvas({
   const { t } = useTranslation();
   const sidePaneSize = useLayoutStore((state) => state.sidePaneSize);
   const setSidePaneSize = useLayoutStore((state) => state.setSidePaneSize);
+  const [isDraggingSidePaneResize, setIsDraggingSidePaneResize] =
+    useState(false);
+  const [sidePaneMounted, setSidePaneMounted] = useState(showRightSidePane);
 
-  if (!showRightSidePane) {
-    return mainSheet;
-  }
+  useEffect(() => {
+    if (showRightSidePane) {
+      setSidePaneMounted(true);
+    }
+  }, [showRightSidePane]);
+
+  useEffect(() => {
+    if (!isDraggingSidePaneResize) return;
+    const handlePointerUp = () => setIsDraggingSidePaneResize(false);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [isDraggingSidePaneResize]);
+
+  const sidePaneAnimated = useAnimatedResizablePanel({
+    open: showRightSidePane,
+    expandedSize: `${sidePaneSize}%`,
+    orientation: "horizontal",
+    animate: !isDraggingSidePaneResize,
+  });
 
   return (
     <ResizablePanelGroup
       orientation="horizontal"
       defaultLayout={{
-        "workspace-main": 100 - sidePaneSize,
-        "workspace-side-pane": sidePaneSize,
+        "workspace-main": showRightSidePane ? 100 - sidePaneSize : 100,
+        "workspace-side-pane": showRightSidePane ? sidePaneSize : 0,
       }}
       onLayoutChanged={(layout, meta) => {
         const next = layout["workspace-side-pane"];
-        if (meta.isUserInteraction && typeof next === "number") {
+        if (meta.isUserInteraction && typeof next === "number" && next > 0) {
           setSidePaneSize(next);
         }
       }}
@@ -278,7 +336,7 @@ export function ShellHorizontalCanvas({
     >
       <ResizablePanel
         id="workspace-main"
-        defaultSize={`${100 - sidePaneSize}%`}
+        defaultSize={showRightSidePane ? `${100 - sidePaneSize}%` : "100%"}
         minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minMainWidth}
         className="flex min-h-0 min-w-0"
       >
@@ -287,32 +345,54 @@ export function ShellHorizontalCanvas({
 
       <ResizableHandle
         aria-label={t("sidePane.resizeHandleLabel")}
-        className="group w-1.5 bg-transparent after:w-2 hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring"
+        disabled={!showRightSidePane}
+        onPointerDown={() => setIsDraggingSidePaneResize(true)}
+        className={cn(
+          "group bg-transparent hover:bg-transparent focus-visible:ring-1 focus-visible:ring-ring",
+          showRightSidePane
+            ? "w-1.5 after:w-2"
+            : "pointer-events-none w-0 overflow-hidden opacity-0 after:w-0",
+        )}
       >
         <div className="h-7 w-0.5 rounded-full bg-transparent transition-colors group-hover:bg-border-hover group-data-[separator=active]:bg-ring" />
       </ResizableHandle>
 
       <ResizablePanel
         id="workspace-side-pane"
-        defaultSize={`${sidePaneSize}%`}
+        panelRef={sidePaneAnimated.panelRef}
+        elementRef={sidePaneAnimated.elementRef}
+        collapsible
+        collapsedSize={0}
+        defaultSize={showRightSidePane ? `${sidePaneSize}%` : "0%"}
         minSize={WORKSPACE_LAYOUT_CONSTRAINTS.minSidePaneWidth}
         maxSize="65%"
-        className="flex min-h-0 min-w-0"
+        className={cn(
+          "flex min-h-0 min-w-0 overflow-hidden transition-opacity duration-200 ease-out motion-reduce:transition-none",
+          showRightSidePane ? "opacity-100" : "pointer-events-none opacity-0",
+        )}
       >
-        <DiffWorkerPoolProvider>
-          <WorkspaceSidePane
-            executionRoot={activeExecutionRoot}
-            filesSlot={
-              <WorkspaceFilesPane
+        {sidePaneMounted && (
+          <div
+            aria-hidden={!showRightSidePane}
+            style={{ minWidth: "var(--pamu-pane-locked-width, 0px)" }}
+            className="flex min-h-0 min-w-0 flex-1"
+          >
+            <DiffWorkerPoolProvider>
+              <WorkspaceSidePane
                 executionRoot={activeExecutionRoot}
-                gitStatusByPath={gitStatusByPath}
+                filesSlot={
+                  <WorkspaceFilesPane
+                    executionRoot={activeExecutionRoot}
+                    gitStatusByPath={gitStatusByPath}
+                  />
+                }
+                changesSlot={
+                  <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
+                }
               />
-            }
-            changesSlot={
-              <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
-            }
-          />
-        </DiffWorkerPoolProvider>
+            </DiffWorkerPoolProvider>
+          </div>
+        )}
       </ResizablePanel>
     </ResizablePanelGroup>
   );

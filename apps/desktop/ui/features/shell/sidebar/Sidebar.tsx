@@ -203,27 +203,27 @@ export function Sidebar() {
   return (
     <aside
       aria-label={t("sidebar.threadListHeading")}
-      className="flex h-full w-64 shrink-0 flex-col bg-sidebar text-sidebar-foreground select-none"
+      className="flex h-full w-full min-w-0 flex-1 flex-col bg-transparent text-sidebar-foreground select-none"
     >
       <div
         data-tauri-drag-region
         className={cn(
-          "flex h-12 shrink-0 items-center gap-2 px-3.5",
+          "flex h-12 shrink-0 items-center gap-2 px-3.5 transition-opacity duration-150 motion-reduce:transition-none",
           isMac && "pl-20",
         )}
       >
         <BrandBadge />
       </div>
 
-      <div className="flex flex-col gap-0.5 px-2.5 pb-3">
+      <div className="flex flex-col gap-0.5 px-2.5 pb-2.5">
         <div className="flex items-center gap-1">
           <Button
             type="button"
             variant="ghost"
             onClick={() => startNewTask()}
-            className="h-9 min-w-0 flex-1 justify-between rounded-lg px-2.5 font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            className="h-8 min-w-0 flex-1 justify-between rounded-lg px-2.5 font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
           >
-            <span className="flex min-w-0 items-center gap-2.5">
+            <span className="flex min-w-0 items-center gap-2">
               <PlusCircle className="size-4 shrink-0 text-muted-foreground" />
               <span className="truncate">{t("sidebar.newTask")}</span>
             </span>
@@ -268,9 +268,9 @@ export function Sidebar() {
           variant="ghost"
           data-testid="sidebar-search-button"
           onClick={() => setSearchDialogOpen(true)}
-          className="h-9 w-full justify-between rounded-lg px-2.5 font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          className="h-8 w-full justify-between rounded-lg px-2.5 font-normal text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
         >
-          <span className="flex items-center gap-2.5">
+          <span className="flex items-center gap-2">
             <Search className="size-4 text-muted-foreground" />
             <span>{t("sidebar.searchButton")}</span>
           </span>
@@ -427,7 +427,7 @@ export function Sidebar() {
       <div className="flex items-center justify-between gap-2 px-3 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-medium text-muted-foreground">
-            D
+            P
           </span>
           <span className="truncate text-sm font-medium text-sidebar-foreground">
             {t("sidebar.localLabel")}

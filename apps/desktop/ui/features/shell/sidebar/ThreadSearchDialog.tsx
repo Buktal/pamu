@@ -579,7 +579,7 @@ export function ThreadSearchDialog() {
       <AppDialogContent
         showCloseButton={false}
         data-testid="thread-search-dialog"
-        className="gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        className="top-16 w-[512px] max-w-[calc(100vw-2rem)] translate-y-0 gap-0 overflow-hidden p-0 sm:top-20 sm:max-w-[512px]"
       >
         <AppDialogTitle className="sr-only">
           {t("threadSearch.title")}
@@ -588,47 +588,49 @@ export function ThreadSearchDialog() {
           {t("threadSearch.description")}
         </AppDialogDescription>
 
-        <AppInputGroup className="h-auto rounded-none border-0 border-b border-border-subtle bg-transparent px-4 py-2 has-[[data-slot=input-group-control]:focus-visible]:border-border-subtle has-[[data-slot=input-group-control]:focus-visible]:ring-0">
-          <InputGroupAddon align="inline-start" className="pl-0">
-            <Search className="size-4 text-subtle-foreground" />
-          </InputGroupAddon>
-          <AppInputGroupInput
-            ref={inputRef}
-            type="text"
-            role="combobox"
-            aria-expanded={open}
-            aria-controls={listboxId}
-            aria-autocomplete="list"
-            aria-activedescendant={activeOptionId}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={handleInputKeyDown}
-            placeholder={t("threadSearch.inputPlaceholder")}
-            aria-label={t("threadSearch.inputLabel")}
-            data-testid="thread-search-input"
-            className="text-base"
-          />
-          {(loading || hasAnyQueryText) && (
-            <InputGroupAddon align="inline-end" className="pr-0">
-              {loading && (
-                <Spinner className="size-3.5 shrink-0 text-muted-foreground" />
-              )}
-              {hasAnyQueryText && (
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label={t("threadSearch.clearQuery")}
-                  onClick={() => {
-                    setQuery("");
-                    inputRef.current?.focus();
-                  }}
-                  className="text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                >
-                  <X className="size-3.5" />
-                </InputGroupButton>
-              )}
+        <div className="border-b border-border-subtle px-3 py-2.5">
+          <AppInputGroup className="h-8 rounded-full border-input-border bg-input px-3">
+            <InputGroupAddon align="inline-start" className="pl-0">
+              <Search className="size-3.5 text-subtle-foreground" />
             </InputGroupAddon>
-          )}
-        </AppInputGroup>
+            <AppInputGroupInput
+              ref={inputRef}
+              type="text"
+              role="combobox"
+              aria-expanded={open}
+              aria-controls={listboxId}
+              aria-autocomplete="list"
+              aria-activedescendant={activeOptionId}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={handleInputKeyDown}
+              placeholder={t("threadSearch.inputPlaceholder")}
+              aria-label={t("threadSearch.inputLabel")}
+              data-testid="thread-search-input"
+              className="text-base"
+            />
+            {(loading || hasAnyQueryText) && (
+              <InputGroupAddon align="inline-end" className="pr-0">
+                {loading && (
+                  <Spinner className="size-3.5 shrink-0 text-muted-foreground" />
+                )}
+                {hasAnyQueryText && (
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("threadSearch.clearQuery")}
+                    onClick={() => {
+                      setQuery("");
+                      inputRef.current?.focus();
+                    }}
+                    className="rounded-full text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </InputGroupButton>
+                )}
+              </InputGroupAddon>
+            )}
+          </AppInputGroup>
+        </div>
 
         {!parsedQuery.commandOnly && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface px-4 py-2">
@@ -717,7 +719,7 @@ export function ThreadSearchDialog() {
           role="listbox"
           aria-label={t("threadSearch.title")}
           data-testid="thread-search-results"
-          className="max-h-96 min-h-40 overflow-y-auto px-2 py-2"
+          className="max-h-[min(440px,calc(100dvh-240px))] min-h-36 overflow-y-auto px-2 py-2"
         >
           {searchError ? (
             <StatusAlert

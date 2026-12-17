@@ -4,19 +4,20 @@
  * owns Win/Linux window caption buttons while open, and uses SegmentedControl + EmptyState compositions.
  */
 
+import { cn } from "cn";
 import {
   ExternalLink,
   FolderOpen,
   FolderTree,
   GitBranch,
   GitCompareArrows,
-  PanelRightClose,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { openInExternalEditor } from "@/agent/shell";
 import { Button } from "@/components/Button";
 import { EmptyState } from "@/components/EmptyState";
+import { PanelRightExpandedIcon } from "@/components/icons";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -29,6 +30,7 @@ import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
 import {
   appToast,
+  resolvePlatformShellChrome,
   type SidePaneTab,
   useLayoutStore,
   useSettingsStore,
@@ -145,13 +147,18 @@ export function WorkspaceSidePane({
     },
   ];
 
+  const shellChrome = resolvePlatformShellChrome(platform);
+
   return (
     <aside
       data-testid="workspace-side-pane"
       aria-label={t("titlebar.toggleSidePane")}
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-background text-foreground"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-border-subtle bg-background text-foreground",
+        shellChrome.sheetRadiusClass,
+      )}
     >
-      <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 select-none">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 select-none">
         <SegmentedControl<SidePaneTab>
           value={sidePaneTab}
           onValueChange={setSidePaneTab}
@@ -212,7 +219,7 @@ export function WorkspaceSidePane({
                 />
               }
             >
-              <PanelRightClose />
+              <PanelRightExpandedIcon />
             </TooltipTrigger>
             <TooltipContent side="bottom">
               <span className="text-sm">

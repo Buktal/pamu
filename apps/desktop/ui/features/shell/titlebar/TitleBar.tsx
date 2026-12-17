@@ -8,17 +8,22 @@ import { cn } from "cn";
 import {
   FolderGit2,
   FolderOpen,
-  PanelLeft,
-  PanelRight,
   PlusCircle,
   Search,
   SquareTerminal,
 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost } from "@/agent/shell";
 import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
+import {
+  PanelLeftCollapsedIcon,
+  PanelLeftExpandedIcon,
+  PanelRightCollapsedIcon,
+  PanelRightExpandedIcon,
+} from "@/components/icons";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -91,7 +96,7 @@ function SidebarToggleButton({
           />
         }
       >
-        <PanelLeft />
+        {sidebarOpen ? <PanelLeftExpandedIcon /> : <PanelLeftCollapsedIcon />}
       </TooltipTrigger>
       <TooltipContent side="bottom">
         <span className="text-sm">
@@ -102,7 +107,7 @@ function SidebarToggleButton({
   );
 }
 
-// Single canvas-integrated h-11 top bar unifying window dragging, thread header, utilities, and native-feel controls.
+// Single canvas-integrated h-12 (48px) top bar unifying window dragging, thread header, utilities, and native-feel controls.
 export function TitleBar({
   threadChrome = null,
   showSidePaneToggle = false,
@@ -137,43 +142,52 @@ export function TitleBar({
   ).join("+");
 
   return (
-    <header className="flex h-11 shrink-0 items-center justify-between gap-2 px-3 select-none">
+    <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-3 select-none">
       <div
         className={cn(
           "flex min-w-0 items-center gap-2",
           !sidebarOpen && isMac && "pl-18",
         )}
       >
-        {!sidebarOpen && (
-          <div className="flex shrink-0 items-center gap-1">
-            <BrandBadge />
-            <SidebarToggleButton
-              sidebarOpen={sidebarOpen}
-              shortcutLabel={sidebarShortcutLabel}
-              onToggle={toggleSidebar}
-            />
+        <AnimatePresence initial={false} mode="popLayout">
+          {!sidebarOpen && (
+            <motion.div
+              key="collapsed-brand-controls"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.15, ease: "easeOut" }}
+              className="flex shrink-0 items-center gap-1"
+            >
+              <BrandBadge />
+              <SidebarToggleButton
+                sidebarOpen={sidebarOpen}
+                shortcutLabel={sidebarShortcutLabel}
+                onToggle={toggleSidebar}
+              />
 
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={t("sidebar.newTask")}
-                    onClick={() => startNewTask()}
-                    className="text-muted-foreground"
-                  />
-                }
-              >
-                <PlusCircle />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                <span className="text-sm">{t("sidebar.newTask")}</span>
-              </TooltipContent>
-            </Tooltip>
-          </div>
-        )}
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t("sidebar.newTask")}
+                      onClick={() => startNewTask()}
+                      className="text-muted-foreground"
+                    />
+                  }
+                >
+                  <PlusCircle />
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  <span className="text-sm">{t("sidebar.newTask")}</span>
+                </TooltipContent>
+              </Tooltip>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {threadChrome && (
           <div className="flex min-w-0 items-center gap-2 pl-1">
@@ -312,7 +326,11 @@ export function TitleBar({
                 />
               }
             >
-              <PanelRight />
+              {sidePaneOpen ? (
+                <PanelRightExpandedIcon />
+              ) : (
+                <PanelRightCollapsedIcon />
+              )}
             </TooltipTrigger>
             <TooltipContent side="bottom">
               <span className="text-sm">

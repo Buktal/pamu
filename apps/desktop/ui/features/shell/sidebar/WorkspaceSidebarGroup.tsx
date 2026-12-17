@@ -26,14 +26,14 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import {
+  Collapsible,
+  CollapsibleTrigger,
+  SmoothCollapsibleContent,
+} from "@/components/motion";
+import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuGroup,
@@ -270,7 +270,7 @@ export function WorkspaceSidebarGroup({
         </div>
       </div>
 
-      <CollapsibleContent className="flex flex-col gap-0.5 pl-5">
+      <SmoothCollapsibleContent innerClassName="flex flex-col gap-0.5 pl-5">
         {visible.length === 0 ? (
           <span className="px-2 py-1 text-xs text-subtle-foreground">
             {t("sidebar.noThreadsInWorkspace")}
@@ -313,7 +313,7 @@ export function WorkspaceSidebarGroup({
             )}
           </>
         )}
-      </CollapsibleContent>
+      </SmoothCollapsibleContent>
     </Collapsible>
   );
 }

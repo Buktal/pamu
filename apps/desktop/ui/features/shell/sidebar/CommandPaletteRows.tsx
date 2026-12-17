@@ -22,6 +22,7 @@ import {
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { ShortcutKbd } from "@/components/FormField";
 import { StatusBadge } from "@/components/StatusBadge";
 import { formatRelativeTime } from "@/lib/format";
 import type {
@@ -129,7 +130,7 @@ export function CommandPaletteEntryRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={entry.execute}
       className={cn(
-        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
           ? "bg-selected text-foreground"
           : "text-foreground hover:bg-surface-hover",
@@ -148,7 +149,7 @@ export function CommandPaletteEntryRow({
       <div className="flex shrink-0 items-center gap-2 text-xs text-subtle-foreground">
         {entry.kind === "workspace" && (
           <>
-            <span className="max-w-44 truncate font-mono">{entry.path}</span>
+            <span className="max-w-40 truncate font-mono">{entry.path}</span>
             {entry.isActive && (
               <StatusBadge tone="info">
                 {t("threadSearch.activeBadge")}
@@ -157,9 +158,7 @@ export function CommandPaletteEntryRow({
           </>
         )}
         {entry.kind === "action" && entry.shortcutHint && (
-          <kbd className="rounded-sm border border-border-subtle bg-surface px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-            {entry.shortcutHint}
-          </kbd>
+          <ShortcutKbd>{entry.shortcutHint}</ShortcutKbd>
         )}
       </div>
     </Pressable>
@@ -206,7 +205,7 @@ export function ThreadSearchHitRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={() => onSelect(hit)}
       className={cn(
-        "flex w-full flex-col gap-1 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full flex-col justify-center gap-0.5 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
           ? "bg-selected text-foreground"
           : "text-foreground hover:bg-surface-hover",
@@ -269,7 +268,7 @@ export function WorkspaceFileHitRow({
       onMouseEnter={() => onHover(linearIndex)}
       onClick={() => onSelect(entry)}
       className={cn(
-        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "flex min-h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isSelected
           ? "bg-selected text-foreground"
           : "text-foreground hover:bg-surface-hover",
