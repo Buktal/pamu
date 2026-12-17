@@ -21,10 +21,8 @@
     "check:contracts": "node scripts/check-contracts-symmetry.mjs",
     "check:fast": "node scripts/check-fast.mjs",
     "check:design": "node scripts/check-design-tokens.mjs",
-    "check:licenses": "node scripts/check-licenses.mjs --check",
     "check:structure": "node scripts/check-structure.mjs",
     "hooks:install": "lefthook install",
-    "licenses:generate": "node scripts/check-licenses.mjs --write",
     "lint": "biome check",
     "lint:fix": "biome check --write",
     "test": "bun test",
@@ -38,7 +36,6 @@
     "lefthook": "^2.3.3",
     "semver": "^7.8.6",
     "smol-toml": "^1.9.1",
-    "spdx-satisfies": "^6.0.1",
     "typescript": "~6.0.3"
   }
 }

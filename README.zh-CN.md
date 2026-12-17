@@ -76,7 +76,7 @@ bun run tauri dev
 ### 测试与校验
 
 ```sh
-# 运行本地全量 CI 门禁（代码检查、设计令牌、结构门禁、契约同步、许可校验与 TS/Rust 测试）
+# 运行本地全量 CI 门禁（代码检查、设计令牌、结构门禁、契约同步与 TS/Rust 测试）
 bun run check:ci
 
 # 或按需分项执行：
@@ -98,7 +98,7 @@ bun run build
 
 ## 开源协议
 
-本仓库源码基于 [MIT License](./LICENSE) 开源。
+本仓库源码基于 [Apache License 2.0](./LICENSE) 开源。
 
 ## 致谢
 

@@ -4,7 +4,7 @@
  * symmetry, and rustfmt.
  * Stage 2 (sequential): Claude bridge build (required by `pamu` Tauri resources), TypeScript
  * contract generation, and clean-diff verification.
- * Stage 3 (parallel DAG): license check, 3-way TypeScript type-checks, TypeScript tests, and
+ * Stage 3 (parallel DAG): 3-way TypeScript type-checks, TypeScript tests, and
  * Rust Clippy + workspace/doc tests.
  */
 import { spawn, spawnSync } from "node:child_process";
@@ -73,7 +73,7 @@ export function hasCargoNextest(env = process.env) {
 export function buildRustClippySteps(targetFlags = ["--workspace"]) {
   return [
     {
-      index: 14,
+      index: 13,
       name: "Check Rust lints",
       command: "cargo",
       args: [
@@ -88,7 +88,7 @@ export function buildRustClippySteps(targetFlags = ["--workspace"]) {
       ],
     },
     {
-      index: 15,
+      index: 14,
       name: "Check Rust 100-line function limit",
       command: "cargo",
       args: [
@@ -117,7 +117,7 @@ export function buildRustTestSteps(
   if (useNextest) {
     const steps = [
       {
-        index: 16,
+        index: 15,
         name: "Run Rust workspace tests (cargo-nextest)",
         command: "cargo",
         args: ["nextest", "run", "--locked", ...targetFlags, "--no-fail-fast"],
@@ -125,7 +125,7 @@ export function buildRustTestSteps(
     ];
     if (includeDocTests) {
       steps.push({
-        index: 16,
+        index: 15,
         name: "Run Rust doc tests",
         command: "cargo",
         args: ["test", "--locked", ...targetFlags, "--doc"],
@@ -135,7 +135,7 @@ export function buildRustTestSteps(
   }
   return [
     {
-      index: 16,
+      index: 15,
       name: "Run Rust workspace tests",
       command: "cargo",
       args: ["test", "--locked", ...targetFlags, "--no-fail-fast"],
@@ -204,28 +204,21 @@ export const STAGE2_CONTRACT_STEPS = [
   CONTRACTS_CLEAN_STEP,
 ];
 
-const STAGE3_LICENSES_STEP = {
-  index: 9,
-  name: "Check third-party licenses and notices",
-  command: "bun",
-  args: ["run", "check:licenses"],
-};
-
 export const STAGE3_TYPECHECK_STEPS = [
   {
-    index: 10,
+    index: 9,
     name: "Type-check the app",
     command: "bunx",
     args: ["--no-install", "tsc", "-b"],
   },
   {
-    index: 11,
+    index: 10,
     name: "Type-check app tests",
     command: "bunx",
     args: ["--no-install", "tsc", "-p", "apps/desktop/tsconfig.test.json"],
   },
   {
-    index: 12,
+    index: 11,
     name: "Type-check scripts and tests",
     command: "bunx",
     args: ["--no-install", "tsc", "-p", "scripts/tsconfig.json"],
@@ -233,7 +226,7 @@ export const STAGE3_TYPECHECK_STEPS = [
 ];
 
 export const STAGE3_TS_TEST_STEP = {
-  index: 13,
+  index: 12,
   name: "Run TypeScript tests",
   command: "bun",
   args: ["test"],
@@ -243,7 +236,7 @@ const [RUST_CLIPPY_STEP, RUST_CLIPPY_PROD_STEP] = buildRustClippySteps();
 
 export { RUST_CLIPPY_PROD_STEP };
 
-const TOTAL_LOGICAL_STEPS = 16;
+const TOTAL_LOGICAL_STEPS = 15;
 
 // Runs a single CI step asynchronously, optionally buffering output when running in parallel with another track.
 export function runStepAsync(step, { bufferOutput = true } = {}) {
@@ -426,12 +419,9 @@ async function runCli() {
 
   const useNextest = hasCargoNextest();
   console.log(
-    `\nStage 3/3: Running Licenses, 3-way type-checks, TS tests, and Rust track (${useNextest ? "cargo-nextest" : "cargo test"}) in parallel...`,
+    `\nStage 3/3: Running 3-way type-checks, TS tests, and Rust track (${useNextest ? "cargo-nextest" : "cargo test"}) in parallel...`,
   );
 
-  const licensesPromise = runStepAsync(STAGE3_LICENSES_STEP, {
-    bufferOutput: true,
-  });
   const tsTestPromise = runStepAsync(STAGE3_TS_TEST_STEP, {
     bufferOutput: true,
   });
@@ -442,17 +432,14 @@ async function runCli() {
   );
   const rustOutcomePromise = runRustTrack(useNextest);
 
-  const [licensesResult, typecheckResults, tsTestResult, rustOutcome] =
-    await Promise.all([
-      licensesPromise,
-      typecheckResultsPromise,
-      tsTestPromise,
-      rustOutcomePromise,
-    ]);
+  const [typecheckResults, tsTestResult, rustOutcome] = await Promise.all([
+    typecheckResultsPromise,
+    tsTestPromise,
+    rustOutcomePromise,
+  ]);
 
-  console.log("\nFrontend & license summary:");
+  console.log("\nFrontend summary:");
   const frontendFailure = printBufferedResults([
-    licensesResult,
     ...typecheckResults,
     tsTestResult,
   ]);

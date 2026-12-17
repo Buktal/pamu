@@ -9,14 +9,6 @@ import type { DesktopUpdatePackagingKind, HostPlatform } from "@pamu/contracts";
 export const PAMU_INSTALL_GUIDE_URL =
   "https://github.com/Buktal/pamu/blob/main/docs/user/guide.md";
 
-/** Canonical privacy, local data ownership, and execution safety disclosure URL. */
-export const PAMU_PRIVACY_DOC_URL =
-  "https://github.com/Buktal/pamu/blob/main/PRIVACY.md";
-
-/** Canonical generated third-party open-source license notices URL. */
-export const PAMU_THIRD_PARTY_NOTICES_URL =
-  "https://github.com/Buktal/pamu/blob/main/THIRD-PARTY-NOTICES.md";
-
 /** Canonical GitHub new-issue entry point used with the structured bug report form. */
 export const PAMU_BUG_REPORT_BASE_URL =
   "https://github.com/Buktal/pamu/issues/new";

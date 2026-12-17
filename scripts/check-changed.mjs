@@ -69,7 +69,6 @@ const RUST_GLOBAL_FILES = new Set([
   "Cargo.lock",
   "rust-toolchain.toml",
   "clippy.toml",
-  "deny.toml",
 ]);
 
 const FRONTEND_GLOBAL_FILES = new Set([
@@ -80,18 +79,6 @@ const FRONTEND_GLOBAL_FILES = new Set([
   "tsconfig.json",
   "tsconfig.base.json",
   "tsconfig.node.json",
-]);
-
-const LICENSE_FILES = new Set([
-  "Cargo.toml",
-  "Cargo.lock",
-  "deny.toml",
-  "package.json",
-  "bun.lock",
-  "apps/desktop/package.json",
-  "core/adapters/claude/bridge/package.json",
-  "core/adapters/claude/bridge/bun.lock",
-  "THIRD-PARTY-NOTICES.md",
 ]);
 
 // Normalizes raw Git file paths to POSIX-style unique sorted strings.
@@ -210,9 +197,6 @@ function isFrontendPath(file) {
 
 // Updates `scopes` in place for one normalized repository path.
 function applyChangedFile(scopes, file) {
-  if (LICENSE_FILES.has(file)) {
-    scopes.licenses = true;
-  }
   if (file.startsWith("core/adapters/claude/bridge/")) {
     scopes.buildClaudeBridge = true;
     scopes.bridgeTests = true;
@@ -287,7 +271,6 @@ export function classifyChangedScopes(changedFiles) {
     scriptsTests: false,
     docsTests: false,
     buildClaudeBridge: false,
-    licenses: false,
     rustFmt: false,
     contractsSync: false,
     rustFullWorkspace: false,
@@ -385,12 +368,6 @@ export function planChangedChecks(changedFiles, { useNextest = true } = {}) {
 
   if (scopes.fastStatic) {
     pushStep(parallelSteps, "Fast static gates", "bun", ["run", "check:fast"]);
-  }
-  if (scopes.licenses) {
-    pushStep(parallelSteps, "Check third-party licenses", "bun", [
-      "run",
-      "check:licenses",
-    ]);
   }
   appendTypeScriptSteps(scopes, (name, cmd, args) =>
     pushStep(parallelSteps, name, cmd, args),

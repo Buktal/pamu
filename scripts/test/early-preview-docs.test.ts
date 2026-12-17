@@ -325,7 +325,7 @@ describe("Early Preview documentation alignment", () => {
       }
     }
 
-    for (const standaloneRoot of ["GLOSSARY.md", "PRIVACY.md"]) {
+    for (const standaloneRoot of ["GLOSSARY.md"]) {
       const content = readFileSync(join(REPO_ROOT, standaloneRoot), "utf8");
       const withoutUrls = content.replace(/https?:\/\/\S+/g, "");
       expect(withoutUrls).not.toMatch(leakPattern);

@@ -21,7 +21,7 @@
 
 ## 依赖与复用
 
-- **写通用代码前先查主流库（硬约束）**：凡非 Pamu 私有业务的通用能力（工具函数 `es-toolkit`、类名合并 `cn`、图表 `recharts`、时间 `jiff`、UI 组件/原语、解析器、数据结构/缓存、压缩/加密、平台系统调用等），写代码前先查仓内既有库与生态高星主流库（npm / crates.io / `shadcn`），有成熟库则直接引入（增改依赖后跑 `bun run licenses:generate` 与 `bun run check:licenses`）。
+- **写通用代码前先查主流库（硬约束）**：凡非 Pamu 私有业务的通用能力（工具函数 `es-toolkit`、类名合并 `cn`、图表 `recharts`、时间 `jiff`、UI 组件/原语、解析器、数据结构/缓存、压缩/加密、平台系统调用等），写代码前先查仓内既有库与生态高星主流库（npm / crates.io / `shadcn`），有成熟库则直接引入。
 - **严禁以手写替代成熟库（硬约束）**：无论理由为少装包、减体积、仅用一两个函数或代码更短，均不得删除成熟库改手写，也不得自造简化版轮子（如手写 `debounce`、`<svg>` 图表、日期/YAML 解析、shell 调 `mklink`）；仅允许以更优主流库替代旧库，或确认生态无成熟标准件/属 Pamu 私有业务逻辑后才手写。
 - **同类单库与业务单源**：同一能力域全仓唯一主流库，不并存竞品；业务通用逻辑单源维护，同语言入既有共享模块，跨包抽共享包。
 - **单向依赖**：跨层与模块自上而下单向依赖；底层共享模块（`ui/lib/`、`ui/state/`、`core/provider-api/`）零业务层导入。
@@ -64,6 +64,6 @@
 
 ## 门禁与提交
 
-- 开发迭代跑 `bun run check:fast`（Biome、设计令牌与零裸 `<button>`、结构门禁、双向契约门禁）与增量门禁 `bun run check:changed`；本地提交/推送经 `lefthook.yml` 自动拦截；推送或合入主分支前须通过 `bun run check:ci`（含 Fail-Closed `cargo-deny` 许可检查）。
+- 开发迭代跑 `bun run check:fast`（Biome、设计令牌与零裸 `<button>`、结构门禁、双向契约门禁）与增量门禁 `bun run check:changed`；本地提交/推送经 `lefthook.yml` 自动拦截；推送或合入主分支前须通过 `bun run check:ci`。
 - 可静态判定的约束固化为 `scripts/` 门禁并纳入 `bun run check:ci`。
 - 提交信息：单行正式英文 Conventional Commits（`type: <summary>`）。

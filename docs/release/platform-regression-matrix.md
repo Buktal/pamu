@@ -6,7 +6,7 @@
 
 在开始实机手测前，先确认以下仓库自动化与 CI 门禁全部通过：
 
-1. 本地与 CI 全量检查：`bun run check:ci`（覆盖 Biome、设计令牌、结构门禁含前端业务域防互引、Rustfmt、`@pamu/contracts` 同步、Claude 桥构建、基于 `cargo-deny` 与 `spdx-satisfies` 的 `bun run check:licenses` 许可与第三方开源声明校验、TS 类型检查与单测、Clippy `-D warnings` 含禁裸 `Command::new` 规则与全量 Rust 测试含 `soak_and_regression`）。
+1. 本地与 CI 全量检查：`bun run check:ci`（覆盖 Biome、设计令牌、结构门禁含前端业务域防互引、Rustfmt、`@pamu/contracts` 同步、Claude 桥构建、TS 类型检查与单测、Clippy `-D warnings` 含禁裸 `Command::new` 规则与全量 Rust 测试含 `soak_and_regression`）。
 2. 四平台打包与安装边界冒烟：[.github/workflows/desktop-packages.yml](../../.github/workflows/desktop-packages.yml) 通过（含空白安装、自选中文空格路径、覆盖安装、完整当前数据库基线启动、高版本及损坏库拒开与原件字节保护，以及 Windows `/DELETEAPPDATA` 卸载保留 `worktrees\`）。各次启动使用独立日志或清除前次活跃日志，不以旧的 `ready` 记录判定成功；原生弹窗中的显式隔离动作由实机回归验收。
 3. 正式签名与公证验收（开启 OS 签名时）：Windows `Get-AuthenticodeSignature` 为 `Valid`，macOS 通过 [doctor-macos-release.sh](../../scripts/release/doctor-macos-release.sh)。
 
@@ -28,7 +28,7 @@
 | **R10** | **离线启动与动态源降级**           | 断开全部网络连接后冷启 Pamu：历史线程、FTS5（含可选归档）、Grep、文件只读预览与外部 IDE 打开、本地 Git 与快照备份均可用                           | 设置内 Provider / ACP 目录平滑回退本地缓存；用量定价未曾联网时诚实显示 `unknown`，曾联网则回退本地 `models.dev` 缓存且 20 万行查询不卡顿实时流               | [ ]         | [ ]               | [ ]                  |
 | **R11** | **系统休眠、KeepAwake 与唤醒恢复** | 活跃轮次执行期间 KeepAwake 阻止系统空闲休眠（终态后 60 秒释放）；手动合盖/休眠 5 分钟以上唤醒后界面与新轮次正常                                   | 唤醒后若原流式连接断开或内置终端异常，确认展示明确错误与重试/恢复入口，绝不静默丢消息或重复计费                                                              | [ ]         | [ ]               | [ ]                  |
 | **R12** | **长线程、流式诊断包与容量上界**   | 200+ 轮长历史 `@tanstack/react-virtual` 滚动、单轮一键复制 Markdown 流畅；双 Worktree（含 `.worktreeinclude`）并行；超原 1 GiB 仍可正常写入       | 触发单文件只读预览（> 8 MiB）256 KiB 截断与外部 IDE 打开提示、附件超 50 MiB 拒收、受管快照超 5 份淘汰留最新，以及流式直写诊断包 `.zip`（超 10 MiB 截旧日志） | [ ]         | [ ]               | [ ]                  |
-| **R13** | **合规文档与关于页入口**           | 「设置 → 关于与诊断」可打开隐私说明与由 `cargo-deny` / `spdx-satisfies` 校验生成的第三方开源许可声明                                              | 导出离线流式诊断包 `.zip` 并直接在文件管理器定位，抽检确认零凭据、零源码、零 `agent.sqlite3` 与零 `secrets.enc` 泄露                                         | [ ]         | [ ]               | [ ]                  |
+| **R13** | **关于页入口与诊断包抽检**         | 「设置 → 关于与诊断」可正常查看版本、检查更新、打开 GitHub Releases、反馈问题与本地日志目录                                                       | 导出离线流式诊断包 `.zip` 并直接在文件管理器定位，抽检确认零凭据、零源码、零 `agent.sqlite3` 与零 `secrets.enc` 泄露                                         | [ ]         | [ ]               | [ ]                  |
 
 ## 3. 回归执行留档模板
 

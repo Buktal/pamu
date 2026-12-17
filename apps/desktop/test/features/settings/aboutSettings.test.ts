@@ -11,12 +11,7 @@ import type {
   HostInfo,
 } from "@pamu/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  createElement,
-  isValidElement,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { I18nextProvider } from "react-i18next";
 import {
@@ -29,10 +24,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AboutSettingsSectionView } from "@/features/settings/AboutSettingsSection";
 import { filterSettingsNavItems } from "@/features/settings/SettingsSidebar";
 import { SettingsView } from "@/features/settings/SettingsView";
-import {
-  PAMU_PRIVACY_DOC_URL,
-  PAMU_THIRD_PARTY_NOTICES_URL,
-} from "@/features/shell/diagnostics";
 import { AboutDialogBody } from "@/features/shell/titlebar/AboutDialog";
 import i18n from "@/i18n";
 import {
@@ -91,40 +82,6 @@ async function renderInLocale(
 ): Promise<string> {
   await i18n.changeLanguage(locale);
   return renderToStaticMarkup(createElement(I18nextProvider, { i18n }, node));
-}
-
-// Recursively expands React function components in a rendered tree to locate an element by `data-testid`.
-function findByTestId(
-  node: ReactNode,
-  testId: string,
-): ReactElement<Record<string, unknown>> | null {
-  if (!node) return null;
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = findByTestId(child, testId);
-      if (found) return found;
-    }
-    return null;
-  }
-  if (!isValidElement(node)) return null;
-  const el = node as ReactElement<Record<string, unknown>>;
-  if (el.props["data-testid"] === testId) return el;
-  if (typeof el.type === "function") {
-    const fn = el.type as (props: Record<string, unknown>) => ReactNode;
-    let expanded: ReactNode = null;
-    renderToStaticMarkup(
-      createElement(
-        I18nextProvider,
-        { i18n },
-        createElement(() => {
-          expanded = fn(el.props);
-          return null;
-        }),
-      ),
-    );
-    return findByTestId(expanded, testId);
-  }
-  return findByTestId(el.props.children as ReactNode, testId);
 }
 
 afterEach(() => {
@@ -225,10 +182,6 @@ describe("AboutSettingsSectionView rendering across updater states", () => {
     expect(html).toContain("反馈问题");
     expect(html).toContain("about-auto-check-updates-switch");
     expect(html).toContain('aria-checked="true"');
-    expect(html).toContain("about-privacy-doc-button");
-    expect(html).toContain("查看隐私说明");
-    expect(html).toContain("about-third-party-licenses-button");
-    expect(html).toContain("查看许可清单");
     expect(html).toContain("检查更新");
     expect(html).toContain("打开日志目录");
     expect(html).toContain("diagnostic-slot-probe");
@@ -348,38 +301,6 @@ describe("AboutSettingsSectionView rendering across updater states", () => {
     expect(debHtml).toContain("about-deb-manual-guidance");
     expect(debHtml).toContain("前往下载安装包");
   });
-
-  test("invokes onOpenExternalUrl with PRIVACY.md and THIRD-PARTY-NOTICES.md URLs when compliance buttons are clicked", async () => {
-    await i18n.changeLanguage("en-US");
-    const openedUrls: string[] = [];
-    const tree = createElement(AboutSettingsSectionView, {
-      hostInfo: makeHostInfo(),
-      autoCheckUpdates: true,
-      updateState: makeUpdateState(),
-      actionPending: false,
-      desktopHost: true,
-      onToggleAutoCheckUpdates: noopBool,
-      onCheckForUpdates: noop,
-      onOpenUpdateDialog: noop,
-      onOpenExternalUrl: (url) => openedUrls.push(url),
-      onReportBug: noop,
-      onReportUpdateError: noop,
-      onOpenLogDir: noop,
-    });
-
-    const privacyBtn = findByTestId(tree, "about-privacy-doc-button");
-    const noticesBtn = findByTestId(tree, "about-third-party-licenses-button");
-    expect(privacyBtn).not.toBeNull();
-    expect(noticesBtn).not.toBeNull();
-    if (!privacyBtn || !noticesBtn) return;
-    (privacyBtn.props.onClick as () => void)();
-    (noticesBtn.props.onClick as () => void)();
-
-    expect(openedUrls).toEqual([
-      PAMU_PRIVACY_DOC_URL,
-      PAMU_THIRD_PARTY_NOTICES_URL,
-    ]);
-  });
 });
 
 describe("SettingsView integrated About acceptance & SettingsSidebar About keywords", () => {
@@ -461,16 +382,9 @@ describe("SettingsView integrated About acceptance & SettingsSidebar About keywo
     expect(html).toContain("前往设置");
   });
 
-  test("matches update, diagnostic bundle, privacy, and license keywords to the about settings section", async () => {
+  test("matches update and diagnostic bundle keywords to the about settings section", async () => {
     await i18n.changeLanguage("en-US");
-    for (const query of [
-      "update",
-      "release",
-      "bundle",
-      "diagnostics",
-      "privacy",
-      "license",
-    ]) {
+    for (const query of ["update", "release", "bundle", "diagnostics"]) {
       const ids = filterSettingsNavItems(query, (key) => i18n.t(key)).map(
         (item) => item.id,
       );
@@ -478,7 +392,7 @@ describe("SettingsView integrated About acceptance & SettingsSidebar About keywo
     }
 
     await i18n.changeLanguage("zh-CN");
-    for (const query of ["更新", "版本", "诊断包", "导出", "隐私", "许可"]) {
+    for (const query of ["更新", "版本", "诊断包", "导出"]) {
       const ids = filterSettingsNavItems(query, (key) => i18n.t(key)).map(
         (item) => item.id,
       );

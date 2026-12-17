@@ -38,10 +38,6 @@ import {
   UpdaterErrorBanner,
   useUpdaterStore,
 } from "@/features/settings/updater";
-import {
-  PAMU_PRIVACY_DOC_URL,
-  PAMU_THIRD_PARTY_NOTICES_URL,
-} from "@/lib/feedbackLinks";
 import { appToast, openBugReport, useSettingsStore } from "@/state";
 
 export interface AboutSettingsSectionViewProps {
@@ -419,63 +415,6 @@ function AboutLinksAndPreferencesRows({
   );
 }
 
-const COMPLIANCE_ROWS = [
-  {
-    labelKey: "settings.privacyLabel",
-    summaryKey: "settings.privacySummary",
-    actionKey: "settings.viewPrivacyAction",
-    testId: "about-privacy-doc-button",
-    url: PAMU_PRIVACY_DOC_URL,
-  },
-  {
-    labelKey: "settings.thirdPartyLicensesLabel",
-    summaryKey: "settings.thirdPartyLicensesSummary",
-    actionKey: "settings.viewThirdPartyLicensesAction",
-    testId: "about-third-party-licenses-button",
-    url: PAMU_THIRD_PARTY_NOTICES_URL,
-  },
-] as const;
-
-// Renders Privacy & Data Ownership and Third-Party Open-Source Notices rows inside the About panel.
-function AboutComplianceRows({
-  onOpenExternalUrl,
-}: {
-  onOpenExternalUrl: (url: string) => void;
-}) {
-  const { t } = useTranslation();
-
-  return (
-    <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
-      {COMPLIANCE_ROWS.map((row) => (
-        <div
-          key={row.testId}
-          className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
-        >
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-base font-medium text-foreground">
-              {t(row.labelKey)}
-            </span>
-            <span className="text-sm text-muted-foreground">
-              {t(row.summaryKey)}
-            </span>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid={row.testId}
-            onClick={() => onOpenExternalUrl(row.url)}
-            className="shrink-0"
-          >
-            <ExternalLink data-icon="inline-start" />
-            {t(row.actionKey)}
-          </Button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 // Stateless Settings -> About view organized into grouped panels.
 export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
   const {
@@ -535,8 +474,6 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
           onToggleAutoCheckUpdates={onToggleAutoCheckUpdates}
         />
       </div>
-
-      <AboutComplianceRows onOpenExternalUrl={onOpenExternalUrl} />
 
       <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
         <div className="flex flex-col gap-1 px-5 py-4">

@@ -160,14 +160,6 @@ export const settingsLocale = defineLocaleBundle({
       autoCheckUpdatesLabel: "自动检查更新",
       autoCheckUpdatesHint:
         "应用启动 15 秒后及每 6 小时静默检查一次新版本，仅提示状态，绝不静默后台下载或打断当前工作。",
-      privacyLabel: "隐私与数据说明",
-      privacySummary:
-        "了解本地优先存储、零遥测边界、外网请求清单、脱敏诊断包规则与执行安全边界。",
-      viewPrivacyAction: "查看隐私说明",
-      thirdPartyLicensesLabel: "第三方开源许可",
-      thirdPartyLicensesSummary:
-        "查看全部 Rust 与 JavaScript 生产依赖的开源许可及第三方组件声明。",
-      viewThirdPartyLicensesAction: "查看许可清单",
       logDirLabel: "本地日志目录",
       logDirUnavailable: "仅在桌面宿主内可用",
       openLogDir: "打开日志目录",
@@ -375,14 +367,6 @@ export const settingsLocale = defineLocaleBundle({
       autoCheckUpdatesLabel: "Automatically check for updates",
       autoCheckUpdatesHint:
         "Runs a quiet update check 15 seconds after launch and every 6 hours in the background. Never auto-downloads or interrupts active work.",
-      privacyLabel: "Privacy & data ownership",
-      privacySummary:
-        "Review Pamu's local-first storage, zero-telemetry guarantee, explicit network requests, diagnostic redaction, and execution boundaries.",
-      viewPrivacyAction: "View privacy notice",
-      thirdPartyLicensesLabel: "Third-party open-source licenses",
-      thirdPartyLicensesSummary:
-        "Inspect license attributions for all Rust and JavaScript production dependencies shipped with Pamu.",
-      viewThirdPartyLicensesAction: "View license notices",
       logDirLabel: "Local log directory",
       logDirUnavailable: "Available inside the desktop host",
       openLogDir: "Open log folder",

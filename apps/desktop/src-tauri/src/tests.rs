@@ -523,8 +523,8 @@ mod security_and_ipc_permissions_tests {
     #[test]
     fn validate_external_url_enforces_strict_scheme_and_format_allowlist() {
         assert_eq!(
-            validate_external_url("https://github.com/Buktal/pamu/blob/main/PRIVACY.md").unwrap(),
-            "https://github.com/Buktal/pamu/blob/main/PRIVACY.md"
+            validate_external_url("https://github.com/Buktal/pamu/blob/main/LICENSE").unwrap(),
+            "https://github.com/Buktal/pamu/blob/main/LICENSE"
         );
         assert_eq!(
             validate_external_url("  http://localhost:3000/docs  ").unwrap(),

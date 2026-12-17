@@ -76,7 +76,7 @@ bun run tauri dev
 ### Testing & Verification
 
 ```sh
-# Run the full local CI verification suite (lint, design tokens, structure rules, contracts, licenses, TS/Rust tests)
+# Run the full local CI verification suite (lint, design tokens, structure rules, contracts, TS/Rust tests)
 bun run check:ci
 
 # Or run individual verification commands:
@@ -98,7 +98,7 @@ bun run build
 
 ## License
 
-The source code in this repository is licensed under the [MIT License](./LICENSE).
+The source code in this repository is licensed under the [Apache License 2.0](./LICENSE).
 
 ## Acknowledgments
 

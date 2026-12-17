@@ -72,7 +72,6 @@ describe("check-changed.mjs", () => {
 
     const lockPlan = planChangedChecks(["Cargo.lock"]);
     expect(lockPlan.scopes.rustFullWorkspace).toBe(true);
-    expect(lockPlan.scopes.licenses).toBe(true);
     const nextest = lockPlan.cargoSteps.find((s) =>
       s.name.includes("cargo-nextest"),
     );

@@ -54,15 +54,12 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - 'clippy.toml'
-              - 'deny.toml'
               - '.cargo/**'
               - '.config/**'
               - 'package.json'
               - 'apps/desktop/package.json'
               - 'bun.lock'
               - 'scripts/build-claude-bridge.mjs'
-              - 'scripts/check-licenses.mjs'
-              - 'THIRD-PARTY-NOTICES.md'
               - 'docker/ci.Dockerfile'
               - '.github/workflows/ci.yml'
             docs:
@@ -170,7 +167,7 @@ jobs:
           exit "$failed"
 
   rust-lint:
-    name: Rust Format, Clippy, Contracts & Licenses
+    name: Rust Format, Clippy & Contracts
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
@@ -211,10 +208,6 @@ jobs:
             git diff -- packages/contracts
             exit 1
           fi
-      - name: Check third-party licenses and notices
-        id: licenses
-        continue-on-error: true
-        run: bun run check:licenses
       - name: Check Rust lints
         id: clippy
         continue-on-error: true
@@ -235,7 +228,6 @@ jobs:
           }
           check "Rust formatting" "${{ steps.fmt.outcome }}"
           check "Generated TypeScript contracts" "${{ steps.contracts.outcome }}"
-          check "Third-party licenses and notices" "${{ steps.licenses.outcome }}"
           check "Rust lints (all targets)" "${{ steps.clippy.outcome }}"
           check "Rust 100-line function limit" "${{ steps.clippy_lines.outcome }}"
           exit "$failed"
