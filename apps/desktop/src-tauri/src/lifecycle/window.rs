@@ -40,9 +40,9 @@ pub(crate) fn resolve_is_english_with_locale(
 /// Label identifying the desktop host's primary WebView window.
 pub(crate) const MAIN_WINDOW: &str = "main";
 /// Default window width in logical pixels on first launch.
-pub const DEFAULT_WIDTH: u32 = 1120;
+pub const DEFAULT_WIDTH: u32 = 1200;
 /// Default window height in logical pixels on first launch.
-pub const DEFAULT_HEIGHT: u32 = 740;
+pub const DEFAULT_HEIGHT: u32 = 800;
 /// Minimum allowed window width in logical pixels.
 pub const MIN_WIDTH: u32 = 800;
 /// Minimum allowed window height in logical pixels.
@@ -52,9 +52,9 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(300);
 // Require a reachable titlebar strip inside an available monitor before reusing saved coordinates.
 const TITLEBAR_PROBE_WIDTH: i32 = 100;
 const TITLEBAR_PROBE_HEIGHT: i32 = 24;
-// Matches --sidebar tokens in apps/desktop/ui/App.css (#f0f0f0 light / #202020 dark) for zero-flash window creation.
-const LIGHT_SHELL_BG: Color = Color(240, 240, 240, 255);
-const DARK_SHELL_BG: Color = Color(32, 32, 32, 255);
+// Matches --sidebar tokens in apps/desktop/ui/App.css (#ececee light / #2b2b2b dark) for zero-flash window creation.
+const LIGHT_SHELL_BG: Color = Color(236, 236, 238, 255);
+const DARK_SHELL_BG: Color = Color(43, 43, 43, 255);
 // Overrides Tauri's default Windows window icon, which decodes entry 0 (16x16) of icon.ico and blurs on HiDPI taskbars.
 #[cfg(not(target_os = "macos"))]
 const WINDOW_ICON: tauri::image::Image<'_> = tauri::include_image!("icons/128x128.png");
@@ -104,7 +104,11 @@ pub(super) fn build_main_window(
 ) -> Option<WebviewWindow> {
     let mut builder = WebviewWindowBuilder::from_config(app, config)
         .ok()?
-        .initialization_script(first_frame_theme_script(initial.theme))
+        .initialization_script(first_frame_appearance_script(
+            initial.theme,
+            initial.ui_font_size,
+            initial.code_font_size,
+        ))
         .on_navigation(|url| is_allowed_webview_navigation(url, cfg!(debug_assertions)))
         .theme(to_tauri_theme(initial.theme))
         .inner_size(placement.width as f64, placement.height as f64)
@@ -387,16 +391,27 @@ pub fn window_background_color(preference: ThemePreference) -> Option<Color> {
     }
 }
 
-/// Builds a pre-paint initialization script that safely applies `.dark` even if `documentElement` is not yet parsed.
-pub fn first_frame_theme_script(preference: ThemePreference) -> String {
+/// Builds a pre-paint initialization script applying `.dark` and persisted typography CSS variables.
+pub fn first_frame_appearance_script(
+    preference: ThemePreference,
+    ui_font_size: u16,
+    code_font_size: u16,
+) -> String {
     let mode = match preference {
         ThemePreference::System => "system",
         ThemePreference::Light => "light",
         ThemePreference::Dark => "dark",
     };
+    let code_lh = code_font_size.saturating_add(7);
     format!(
-        "(function(){{var m='{mode}';function a(){{var r=document.documentElement;if(!r)return false;var d=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';return true;}}if(!a()){{document.addEventListener('DOMContentLoaded',a,{{once:true}});}}}})();"
+        "(function(){{var m='{mode}';function a(){{var r=document.documentElement;if(!r)return false;var d=m==='dark'||(m==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';r.style.setProperty('--ui-font-size','{ui_font_size}px');r.style.setProperty('--code-font-size','{code_font_size}px');r.style.setProperty('--code-line-height','{code_lh}px');return true;}}if(!a()){{document.addEventListener('DOMContentLoaded',a,{{once:true}});}}}})();"
     )
+}
+
+/// Builds a pre-paint initialization script using default typography sizes.
+pub fn first_frame_theme_script(preference: ThemePreference) -> String {
+    use crate::host_store::settings::{DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE};
+    first_frame_appearance_script(preference, DEFAULT_UI_FONT_SIZE, DEFAULT_CODE_FONT_SIZE)
 }
 
 /// Fits the full window inside a connected work area, centering when its saved display is unavailable.

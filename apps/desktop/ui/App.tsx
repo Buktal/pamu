@@ -7,14 +7,19 @@
 import "./App.css";
 import type { Thread, Workspace } from "@pamu/contracts";
 import { cn } from "cn";
+import { LucideProvider } from "lucide-react";
+import { MotionConfig } from "motion/react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AppToaster } from "@/components/AppToaster";
+import { DEFAULT_LUCIDE_STROKE_WIDTH } from "@/components/icons";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ComposerExtensionsButton } from "@/features/extensions";
 import { SettingsSidebar } from "@/features/settings";
 import {
   HomeView,
+  ResizableSidebarFrame,
+  resolvePlatformShellChrome,
   ShellDialogsHost,
   ShellHorizontalCanvas,
   ShellWorkspaceBody,
@@ -182,8 +187,15 @@ function App() {
     <HomeView />
   );
 
+  const shellChrome = resolvePlatformShellChrome(stage.platform);
+
   const mainWorkspaceSheet = (
-    <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border-subtle bg-background text-foreground">
+    <main
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border border-border-subtle bg-background text-foreground",
+        shellChrome.sheetRadiusClass,
+      )}
+    >
       <TitleBar
         threadChrome={titleBarThreadChrome}
         showSidePaneToggle={stage.canShowSidePane}
@@ -205,37 +217,47 @@ function App() {
   );
 
   return (
-    <AppToaster>
-      <TooltipProvider delay={300}>
-        <div className="flex h-screen w-screen overflow-hidden bg-sidebar text-foreground">
-          {stage.sidebarOpen &&
-            (stage.activeView === "settings" ? (
-              <SettingsSidebar />
-            ) : (
-              <Sidebar />
-            ))}
+    <MotionConfig reducedMotion="user">
+      <LucideProvider strokeWidth={DEFAULT_LUCIDE_STROKE_WIDTH}>
+        <AppToaster>
+          <TooltipProvider delay={0}>
+            <div className="flex h-screen w-screen overflow-hidden bg-sidebar text-foreground">
+              <ResizableSidebarFrame
+                open={stage.sidebarOpen}
+                resizable={stage.activeView !== "settings"}
+                platform={stage.platform}
+              >
+                {stage.activeView === "settings" ? (
+                  <SettingsSidebar />
+                ) : (
+                  <Sidebar />
+                )}
+              </ResizableSidebarFrame>
 
-          <div
-            className={cn(
-              "flex min-h-0 min-w-0 flex-1 p-1.5",
-              stage.sidebarOpen && "pl-0",
-            )}
-          >
-            <ShellHorizontalCanvas
-              showRightSidePane={stage.showRightSidePane}
-              activeExecutionRoot={stage.activeExecutionRoot}
-              gitStatusByPath={stage.gitStatusByPath}
-              mainSheet={mainWorkspaceSheet}
-            />
-          </div>
+              <div
+                className={cn(
+                  "flex min-h-0 min-w-0 flex-1",
+                  shellChrome.outerPaddingClass,
+                  stage.sidebarOpen && "pl-0",
+                )}
+              >
+                <ShellHorizontalCanvas
+                  showRightSidePane={stage.showRightSidePane}
+                  activeExecutionRoot={stage.activeExecutionRoot}
+                  gitStatusByPath={stage.gitStatusByPath}
+                  mainSheet={mainWorkspaceSheet}
+                />
+              </div>
 
-          <ShellDialogsHost
-            pendingBannerDelete={pendingBannerDelete}
-            onCloseBannerDelete={() => setPendingBannerDelete(null)}
-          />
-        </div>
-      </TooltipProvider>
-    </AppToaster>
+              <ShellDialogsHost
+                pendingBannerDelete={pendingBannerDelete}
+                onCloseBannerDelete={() => setPendingBannerDelete(null)}
+              />
+            </div>
+          </TooltipProvider>
+        </AppToaster>
+      </LucideProvider>
+    </MotionConfig>
   );
 }
 

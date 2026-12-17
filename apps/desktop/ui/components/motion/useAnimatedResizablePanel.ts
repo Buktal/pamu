@@ -1,0 +1,125 @@
+/**
+ * Reusable animated open/close controller for horizontal or vertical `react-resizable-panels` panes.
+ * Applies temporary 200ms flex-grow transitions solely during programmatic open/close toggles while
+ * locking inner content width to prevent transient text reflow and keeping pointer drags un-animated.
+ */
+
+import { useEffect, useRef } from "react";
+import type { PanelImperativeHandle } from "react-resizable-panels";
+import { prefersReducedMotion } from "./SmoothCollapsible";
+
+export interface AnimatedResizablePanelOptions {
+  open: boolean;
+  expandedSize: string;
+  orientation?: "horizontal" | "vertical";
+  animate?: boolean;
+}
+
+const TRANSITION_CLASSES = [
+  "transition-[flex-grow]",
+  "duration-200",
+  "ease-out",
+  "motion-reduce:transition-none",
+];
+
+// Attaches temporary flex-grow transition classes and removes them once the CSS transition settles.
+function startPanelFlexTransition(element: HTMLElement) {
+  let active = true;
+  let frame = 0;
+  element.classList.add(...TRANSITION_CLASSES);
+  const dispose = () => {
+    if (!active) return;
+    active = false;
+    window.cancelAnimationFrame(frame);
+    element.classList.remove(...TRANSITION_CLASSES);
+    element.style.removeProperty("--pamu-pane-locked-width");
+  };
+  return {
+    dispose,
+    settle() {
+      frame = window.requestAnimationFrame(() => {
+        const transitions =
+          typeof element.getAnimations === "function"
+            ? element
+                .getAnimations()
+                .filter(
+                  (animation) =>
+                    typeof CSSTransition !== "undefined" &&
+                    animation instanceof CSSTransition &&
+                    animation.transitionProperty === "flex-grow",
+                )
+            : [];
+        if (transitions.length === 0) {
+          window.setTimeout(dispose, 220);
+          return;
+        }
+        void Promise.allSettled(
+          transitions.map((animation) => animation.finished),
+        ).then(dispose);
+      });
+    },
+  };
+}
+
+// Coordinates smooth 200ms expand/collapse transitions for a collapsible ResizablePanel.
+export function useAnimatedResizablePanel({
+  open,
+  expandedSize,
+  orientation = "horizontal",
+  animate = true,
+}: AnimatedResizablePanelOptions) {
+  const panelRef = useRef<PanelImperativeHandle | null>(null);
+  const elementRef = useRef<HTMLDivElement | null>(null);
+  const expandedSizeRef = useRef(expandedSize);
+  const mountedRef = useRef(false);
+
+  useEffect(() => {
+    expandedSizeRef.current = expandedSize;
+  }, [expandedSize]);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const isInitial = !mountedRef.current;
+    mountedRef.current = true;
+
+    const element = elementRef.current;
+    const shouldAnimate =
+      !isInitial && animate && Boolean(element) && !prefersReducedMotion();
+    const transition =
+      shouldAnimate && element ? startPanelFlexTransition(element) : null;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const parent = element?.parentElement;
+      const groupWidth =
+        transition && orientation === "horizontal" && parent
+          ? Array.from(
+              parent.querySelectorAll<HTMLElement>(":scope > [data-panel]"),
+            ).reduce((sum, node) => sum + node.offsetWidth, 0)
+          : 0;
+      const prevPct = panel.getSize().asPercentage;
+      if (open) {
+        panel.resize(expandedSizeRef.current);
+      } else {
+        panel.collapse();
+      }
+      if (transition && element) {
+        if (orientation === "horizontal" && groupWidth > 0) {
+          const targetPct = open ? panel.getSize().asPercentage : prevPct;
+          element.style.setProperty(
+            "--pamu-pane-locked-width",
+            `${Math.max(0, (groupWidth * targetPct) / 100)}px`,
+          );
+        }
+        transition.settle();
+      }
+    });
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      transition?.dispose();
+    };
+  }, [animate, open, orientation]);
+
+  return { panelRef, elementRef };
+}

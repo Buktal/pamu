@@ -105,13 +105,13 @@ export type DatabaseRestoreResult = { restored: boolean, restarting: boolean, pr
  * Versioned desktop shell preferences stored in `settings.json` (schema v5).
  * Never stores plaintext secrets; sensitive instance and external MCP fields carry only opaque `sec_*` references.
  */
-export type DesktopSettings = { version: number, theme: ThemePreference, language: LanguagePreference, window: WindowState | null, providerInstances: { [key in string]: ProviderInstanceConfig }, defaultProviderInstanceId: string | null, onboardingDismissed: boolean, terminalShell: string | null, autoCheckUpdates: boolean, worktreesDirectory: string | null, previousWorktreesDirectories: Array<string>, externalMcpServers: { [key in string]: ExternalMcpServerConfig }, closeToTray: boolean, uiZoomPercent: number, preferredExternalEditor: string | null, outboundProxy: OutboundProxySettings, disabledUserSkills: Array<string>, };
+export type DesktopSettings = { version: number, theme: ThemePreference, language: LanguagePreference, window: WindowState | null, providerInstances: { [key in string]: ProviderInstanceConfig }, defaultProviderInstanceId: string | null, onboardingDismissed: boolean, terminalShell: string | null, autoCheckUpdates: boolean, worktreesDirectory: string | null, previousWorktreesDirectories: Array<string>, externalMcpServers: { [key in string]: ExternalMcpServerConfig }, closeToTray: boolean, uiZoomPercent: number, uiFontSize: number, codeFontSize: number, preferredExternalEditor: string | null, outboundProxy: OutboundProxySettings, disabledUserSkills: Array<string>, };
 
 /**
  * Partial update sent by the UI when the user changes preferences or provider CLI overrides.
  * Only desktop shell fields are accepted; window geometry is tracked exclusively by the host.
  */
-export type DesktopSettingsPatch = { theme?: ThemePreference, language?: LanguagePreference, providerPath?: ProviderPathPatch, providerDefaults?: ProviderDefaultsPatch, defaultProviderInstanceId?: string, onboardingDismissed?: boolean, terminalShell?: string | null, autoCheckUpdates?: boolean, worktreesDirectory?: string | null, closeToTray?: boolean, uiZoomPercent?: number, preferredExternalEditor?: string | null, outboundProxy?: OutboundProxySettings, disabledUserSkills?: Array<string>, };
+export type DesktopSettingsPatch = { theme?: ThemePreference, language?: LanguagePreference, providerPath?: ProviderPathPatch, providerDefaults?: ProviderDefaultsPatch, defaultProviderInstanceId?: string, onboardingDismissed?: boolean, terminalShell?: string | null, autoCheckUpdates?: boolean, worktreesDirectory?: string | null, closeToTray?: boolean, uiZoomPercent?: number, uiFontSize?: number, codeFontSize?: number, preferredExternalEditor?: string | null, outboundProxy?: OutboundProxySettings, disabledUserSkills?: Array<string>, };
 
 /**
  * Read-only host diagnostics metadata surfaced in Settings and the About dialog.

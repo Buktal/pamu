@@ -21,10 +21,14 @@ export {
   ShellWorkspaceBody,
   type ShellWorkspaceBodyProps,
 } from "./ShellCanvasLayout";
+export { ShellDialogsHost } from "./ShellDialogsHost";
 export {
-  ShellDialogsHost,
-  type ShellDialogsHostProps,
-} from "./ShellDialogsHost";
+  type PlatformShellChrome,
+  ResizableSidebarFrame,
+  type ResizableSidebarFrameProps,
+  resolvePlatformShellChrome,
+  useNarrowViewportAutoCollapse,
+} from "./ShellSidebarFrame";
 export {
   type BatchDeleteTarget,
   BatchThreadDeleteDialog,

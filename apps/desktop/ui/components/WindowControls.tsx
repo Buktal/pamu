@@ -2,7 +2,7 @@
  * Renders Windows/Linux desktop window controls (minimize, maximize/restore, close)
  * pinned to the top-right corner of whichever floating sheet sits on the rightmost edge.
  */
-import { Copy, Minus, Square, X } from "lucide-react";
+import { Minus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -13,6 +13,7 @@ import {
   toggleMaximizeWindow,
 } from "@/agent/shell";
 import { Button } from "@/components/Button";
+import { WindowMaximizeIcon, WindowRestoreIcon } from "@/components/icons";
 import { appToast, useDraftStore, useSettingsStore } from "@/state";
 
 // Renders custom Win/Linux window caption buttons synchronized with native maximize state.
@@ -68,7 +69,7 @@ export function WindowControls() {
         }
         className="text-muted-foreground"
       >
-        <Minus className="size-3.5" />
+        <Minus className="size-4" />
       </Button>
       <Button
         type="button"
@@ -85,9 +86,9 @@ export function WindowControls() {
         className="text-muted-foreground"
       >
         {maximized ? (
-          <Copy className="size-3" />
+          <WindowRestoreIcon className="size-4" />
         ) : (
-          <Square className="size-3" />
+          <WindowMaximizeIcon className="size-4" />
         )}
       </Button>
       <Button
@@ -107,7 +108,7 @@ export function WindowControls() {
         }}
         className="text-muted-foreground hover:bg-destructive hover:text-destructive-foreground"
       >
-        <X className="size-3.5" />
+        <X className="size-4" />
       </Button>
     </div>
   );

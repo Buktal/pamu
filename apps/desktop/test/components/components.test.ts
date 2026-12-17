@@ -23,13 +23,34 @@ import {
   InputGroupAddon,
   ShortcutKbd,
 } from "@/components/FormField";
-import { AppAlertDialogContent, AppDialogContent } from "@/components/Overlays";
+import {
+  DEFAULT_LUCIDE_STROKE_WIDTH,
+  PanelLeftCollapsedIcon,
+  PanelLeftExpandedIcon,
+  PanelRightCollapsedIcon,
+  PanelRightExpandedIcon,
+  WindowMaximizeIcon,
+  WindowRestoreIcon,
+} from "@/components/icons";
+import {
+  Collapsible,
+  RollingTriggerLabel,
+  SmoothCollapsibleContent,
+} from "@/components/motion";
+import {
+  AppAlertDialogContent,
+  AppDialogContent,
+  AppHoverCardContent,
+  AppTooltipContent,
+} from "@/components/Overlays";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import { AlertDialog } from "@/components/ui/alert-dialog";
 import { Dialog } from "@/components/ui/dialog";
+import { HoverCard } from "@/components/ui/hover-card";
+import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { isBlockingModalOpen } from "@/state";
 
 function PortalChildProbe({ onRender }: { onRender: () => void }) {
@@ -42,8 +63,11 @@ describe("components/ composition layer", () => {
     const primary = renderToStaticMarkup(
       createElement(Button, { type: "button" }, "Save"),
     );
-    expect(primary).toContain("text-sm");
+    expect(primary).toContain("text-base");
+    expect(primary).toContain("h-7");
     expect(primary).toContain("bg-primary");
+    expect(primary).toContain("transition-colors");
+    expect(primary).toContain("active:not-aria-[haspopup]:translate-y-0");
 
     const destructiveOutline = renderToStaticMarkup(
       createElement(
@@ -53,6 +77,7 @@ describe("components/ composition layer", () => {
       ),
     );
     expect(destructiveOutline).toContain("text-sm");
+    expect(destructiveOutline).toContain("h-6");
     expect(destructiveOutline).toContain("bg-destructive-surface");
   });
 
@@ -280,5 +305,80 @@ describe("components/ composition layer", () => {
     );
     expect(closedConfirmHtml).toBe("");
     expect(isBlockingModalOpen()).toBe(false);
+  });
+
+  test("shell icons, SmoothCollapsible, RollingTriggerLabel, ToggleSwitch sizing, and arrowless overlays render cleanly", () => {
+    expect(DEFAULT_LUCIDE_STROKE_WIDTH).toBe(1.5);
+    const iconsHtml = renderToStaticMarkup(
+      createElement(
+        "div",
+        null,
+        createElement(WindowMaximizeIcon),
+        createElement(WindowRestoreIcon),
+        createElement(PanelLeftExpandedIcon),
+        createElement(PanelLeftCollapsedIcon),
+        createElement(PanelRightExpandedIcon),
+        createElement(PanelRightCollapsedIcon),
+      ),
+    );
+    expect(iconsHtml).toContain("<svg");
+    expect(iconsHtml).toContain("M7 21H17");
+
+    const collapsibleHtml = renderToStaticMarkup(
+      createElement(
+        Collapsible,
+        { defaultOpen: true },
+        createElement(
+          SmoothCollapsibleContent,
+          null,
+          createElement("span", null, "Smooth Body"),
+        ),
+      ),
+    );
+    expect(collapsibleHtml).toContain("pamu-collapsible-panel");
+    expect(collapsibleHtml).toContain("pamu-collapsible-inner");
+    expect(collapsibleHtml).toContain("Smooth Body");
+
+    const rollingHtml = renderToStaticMarkup(
+      createElement(RollingTriggerLabel, {
+        labelKey: "model-1",
+        label: "Claude Sonnet",
+      }),
+    );
+    expect(rollingHtml).toContain("Claude Sonnet");
+
+    const compactToggleHtml = renderToStaticMarkup(
+      createElement(ToggleSwitch, {
+        checked: false,
+        size: "sm",
+        onCheckedChange: () => {},
+        ariaLabel: "Compact switch",
+      }),
+    );
+    expect(compactToggleHtml).toContain("data-[size=sm]:w-7");
+    expect(compactToggleHtml).toContain("data-[size=sm]:h-4");
+    expect(compactToggleHtml).toContain("data-unchecked:bg-primary/30");
+
+    const tooltipHtml = renderToStaticMarkup(
+      createElement(
+        TooltipProvider,
+        { delay: 0 },
+        createElement(
+          Tooltip,
+          { open: false },
+          createElement(AppTooltipContent, null, "Hint"),
+        ),
+      ),
+    );
+    expect(tooltipHtml).toBe("");
+
+    const hoverCardHtml = renderToStaticMarkup(
+      createElement(
+        HoverCard,
+        { open: false },
+        createElement(AppHoverCardContent, null, "Preview"),
+      ),
+    );
+    expect(hoverCardHtml).toBe("");
   });
 });

@@ -6,7 +6,9 @@
 
 import {
   CURRENT_SETTINGS_VERSION,
+  DEFAULT_CODE_FONT_SIZE,
   DEFAULT_DRIVER_ACCENT_COLOR,
+  DEFAULT_UI_FONT_SIZE,
   DEFAULT_UI_ZOOM_PERCENT,
   type DesktopSettings,
   type DesktopSettingsPatch,
@@ -122,6 +124,8 @@ export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   externalMcpServers: {},
   closeToTray: false,
   uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
+  uiFontSize: DEFAULT_UI_FONT_SIZE,
+  codeFontSize: DEFAULT_CODE_FONT_SIZE,
   preferredExternalEditor: null,
   outboundProxy: {
     mode: "system",
@@ -285,6 +289,8 @@ export function applySettingsPatch(
     providerInstances,
     closeToTray: patch.closeToTray ?? current.closeToTray,
     uiZoomPercent: patch.uiZoomPercent ?? current.uiZoomPercent,
+    uiFontSize: patch.uiFontSize ?? current.uiFontSize,
+    codeFontSize: patch.codeFontSize ?? current.codeFontSize,
     preferredExternalEditor:
       patch.preferredExternalEditor !== undefined
         ? patch.preferredExternalEditor !== null

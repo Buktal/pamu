@@ -46,7 +46,7 @@ export function FormFieldLabel({
 }: React.ComponentProps<typeof FieldLabel>) {
   return (
     <FieldLabel
-      className={cn("text-sm font-medium text-foreground", className)}
+      className={cn("text-base font-medium text-foreground", className)}
       {...props}
     />
   );
@@ -99,7 +99,7 @@ export function AppInputGroup({
   return (
     <InputGroup
       className={cn(
-        "border-input-border bg-input text-sm text-foreground",
+        "h-8 rounded-lg border-input-border bg-input text-base text-foreground hover:border-border-hover focus-within:border-border-hover",
         className,
       )}
       {...props}
@@ -115,7 +115,7 @@ export function AppInputGroupInput({
   return (
     <InputGroupInput
       className={cn(
-        "text-sm text-foreground placeholder:text-subtle-foreground",
+        "text-base text-foreground placeholder:text-subtle-foreground",
         className,
       )}
       {...props}
@@ -131,7 +131,7 @@ export function ShortcutKbd({
   return (
     <Kbd
       className={cn(
-        "border border-border-subtle bg-surface font-mono text-xs text-muted-foreground",
+        "border border-border-subtle bg-surface font-mono text-sm text-muted-foreground",
         className,
       )}
       {...props}

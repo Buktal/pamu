@@ -32,6 +32,7 @@ import {
   useThreadNavigationStore,
 } from "@/state";
 import { useShellRuntime } from "./lifecycle";
+import { useNarrowViewportAutoCollapse } from "./ShellSidebarFrame";
 
 // Derives first-launch onboarding engagement state from hydrated settings and provider readiness.
 function useShellOnboardingState(
@@ -103,6 +104,7 @@ function useProjectedStageThread(
 // Resolves active workspace, pane visibility, runtime subscriptions, and thread projection for `App`.
 export function useAppShellStage() {
   const hydrated = useSettingsStore((state) => state.hydrated);
+  const platform = useSettingsStore((state) => state.hostInfo.platform);
   const onboardingDismissed = useSettingsStore(
     (state) => state.settings.onboardingDismissed,
   );
@@ -199,10 +201,12 @@ export function useAppShellStage() {
     activeExecutionRoot,
     canShowTerminal: canShowSidePane,
   });
+  useNarrowViewportAutoCollapse();
   const { gitStatusByPath } = useWorkspaceGitSync(activeExecutionRoot);
   useWorkspaceFileExternalSync(activeExecutionRoot);
 
   return {
+    platform,
     activeView,
     sidebarOpen,
     initialProbing,

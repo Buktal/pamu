@@ -8,7 +8,7 @@ import type { CommandFailureEnvelope } from "@pamu/contracts";
 import { isCommandFailure, isCommandFailureEnvelope } from "@/agent/errors";
 
 /** Default auto-dismiss duration (ms) for success and informational toasts. */
-export const TOAST_DEFAULT_TIMEOUT_MS = 5_000;
+export const TOAST_DEFAULT_TIMEOUT_MS = 3_000;
 
 /** Auto-dismiss duration (ms) for recoverable error toasts. */
 export const TOAST_ERROR_TIMEOUT_MS = 8_000;

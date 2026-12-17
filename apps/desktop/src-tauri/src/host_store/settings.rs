@@ -14,9 +14,11 @@ use std::{
 use pamu_agent_runtime::fs_atomic::{rename_with_retry, write_bytes_atomic};
 
 pub use pamu_agent_runtime::host_contracts::{
-    CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference,
-    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_ZOOM_PERCENT, MIN_UI_ZOOM_PERCENT,
-    ManagedWorktreeRootsInfo, ThemePreference, WindowState,
+    CURRENT_SETTINGS_VERSION, DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE,
+    DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, LanguagePreference, MAX_CODE_FONT_SIZE,
+    MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE, MAX_UI_ZOOM_PERCENT,
+    MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo,
+    ThemePreference, WindowState,
 };
 use pamu_agent_runtime::{
     MAX_PREVIOUS_WORKTREE_DIRS, MAX_USER_EXTERNAL_MCP_SERVERS, default_worktrees_directory,
@@ -402,6 +404,12 @@ pub(crate) fn validate_settings(settings: &DesktopSettings) -> Result<(), Settin
         return Err(SettingsError::InvalidWorktreeDirectory);
     }
     if !(MIN_UI_ZOOM_PERCENT..=MAX_UI_ZOOM_PERCENT).contains(&settings.ui_zoom_percent) {
+        return Err(SettingsError::InvalidSettings);
+    }
+    if !(MIN_UI_FONT_SIZE..=MAX_UI_FONT_SIZE).contains(&settings.ui_font_size) {
+        return Err(SettingsError::InvalidSettings);
+    }
+    if !(MIN_CODE_FONT_SIZE..=MAX_CODE_FONT_SIZE).contains(&settings.code_font_size) {
         return Err(SettingsError::InvalidSettings);
     }
     if let Some(editor) = settings.preferred_external_editor.as_deref() {

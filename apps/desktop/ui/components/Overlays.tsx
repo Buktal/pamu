@@ -21,7 +21,9 @@ import {
   DropdownMenuSubContent as UiDropdownMenuSubContent,
   DropdownMenuSubTrigger as UiDropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
+import { HoverCardContent as UiHoverCardContent } from "@/components/ui/hover-card";
 import { PopoverContent as UiPopoverContent } from "@/components/ui/popover";
+import { TooltipContent as UiTooltipContent } from "@/components/ui/tooltip";
 import { useModalScope } from "@/state";
 
 // Registers an active modal scope strictly while mounted inside an open Base UI dialog portal.
@@ -105,7 +107,45 @@ export function AppPopoverContent({
   return (
     <UiPopoverContent
       className={cn(
-        "rounded-xl border border-border bg-popover text-sm text-popover-foreground ring-0",
+        "rounded-xl border border-border bg-popover text-base text-popover-foreground ring-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a HoverCardContent styled with DESIGN.md popover tokens and 0ms trigger ergonomics.
+export function AppHoverCardContent({
+  className,
+  side = "top",
+  sideOffset = 2,
+  ...props
+}: React.ComponentProps<typeof UiHoverCardContent>) {
+  return (
+    <UiHoverCardContent
+      side={side}
+      sideOffset={sideOffset}
+      className={cn(
+        "w-80 rounded-xl border border-border bg-popover p-3 text-base text-popover-foreground shadow-md ring-0",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+// Renders a same-theme neutral TooltipContent without an arrow node.
+export function AppTooltipContent({
+  className,
+  sideOffset = 2,
+  ...props
+}: React.ComponentProps<typeof UiTooltipContent>) {
+  return (
+    <UiTooltipContent
+      sideOffset={sideOffset}
+      className={cn(
+        "rounded-lg border border-border bg-tooltip px-2.5 py-1 text-sm text-tooltip-foreground shadow-sm [&>[data-side]]:hidden [&_svg]:hidden",
         className,
       )}
       {...props}
@@ -121,7 +161,7 @@ export function AppDropdownMenuContent({
   return (
     <UiDropdownMenuContent
       className={cn(
-        "rounded-lg border border-border bg-popover p-1 text-sm text-popover-foreground ring-0",
+        "rounded-lg border border-border bg-menu p-1 text-base text-popover-foreground ring-0",
         className,
       )}
       {...props}
@@ -136,7 +176,7 @@ export function AppDropdownMenuLabel({
 }: React.ComponentProps<typeof UiDropdownMenuLabel>) {
   return (
     <UiDropdownMenuLabel
-      className={cn("text-xs font-medium text-muted-foreground", className)}
+      className={cn("text-sm font-medium text-muted-foreground", className)}
       {...props}
     />
   );
@@ -150,7 +190,7 @@ export function AppDropdownMenuItem({
   return (
     <UiDropdownMenuItem
       className={cn(
-        "rounded-md text-sm focus:bg-surface-hover focus:text-foreground",
+        "min-h-7 rounded-md px-2 py-1 text-base focus:bg-menu-hover focus:text-foreground",
         className,
       )}
       {...props}

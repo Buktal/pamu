@@ -1,0 +1,326 @@
+/**
+ * Pure motion keyframes, interactive micro-transition utilities, and reduced-motion fallbacks.
+ * Declares zero custom CSS variables (`--*`); all design tokens live exclusively in `App.css`.
+ */
+
+/* Animated 4s linear shimmer sweep for active tool calls, reasoning summaries, and live status labels. */
+@keyframes pamu-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  50% {
+    background-position: 0% 0;
+  }
+  100% {
+    background-position: 0% 0;
+  }
+}
+
+.pamu-shimmer-text {
+  display: inline-block;
+  background-image: linear-gradient(
+    90deg,
+    var(--shimmer-strong) 0%,
+    var(--shimmer-strong) 34%,
+    var(--shimmer-soft) 50%,
+    var(--shimmer-strong) 66%,
+    var(--shimmer-strong) 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: pamu-shimmer 4s linear infinite;
+  will-change: background-position;
+}
+
+/* Indeterminate thin tool-progress bar sweep. */
+@keyframes pamu-tool-progress-indeterminate {
+  0% {
+    left: -33%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
+.pamu-tool-progress-indeterminate {
+  animation: pamu-tool-progress-indeterminate 1.2s ease-in-out infinite;
+}
+
+/* Staggered Home starter chip entrance with clip reveal. */
+@keyframes pamu-starter-waterfall {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+    transform: translateY(-12px);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    transform: translateY(0);
+  }
+}
+
+.pamu-starter-waterfall {
+  animation: pamu-starter-waterfall 260ms cubic-bezier(0.22, 1, 0.36, 1)
+    var(--pamu-starter-delay, 0ms) both;
+}
+
+/* Turn navigator rail bar entrance. */
+@keyframes pamu-turn-nav-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pamu-turn-nav-enter {
+    animation: pamu-turn-nav-enter 180ms ease-out;
+  }
+}
+
+/* Smooth incremental reveal for streaming assistant prose without shifting text layout or selection. */
+.pamu-stream-reveal-chunk {
+  transition: opacity 300ms ease-out var(--pamu-reveal-delay, 0ms);
+}
+
+@starting-style {
+  .pamu-stream-reveal-chunk[data-reveal-state="new"] {
+    opacity: 0;
+  }
+}
+
+/* Smooth collapsible height and direct-child opacity transitions backed by Base UI panel height variables. */
+.pamu-collapsible-panel {
+  overflow: hidden;
+  transition: height 300ms ease-in-out;
+  height: var(--collapsible-panel-height);
+}
+
+.pamu-collapsible-panel[data-starting-style],
+.pamu-collapsible-panel[data-ending-style] {
+  height: 0;
+}
+
+.pamu-collapsible-panel > .pamu-collapsible-inner {
+  transition: opacity 300ms ease-in-out;
+  opacity: 1;
+}
+
+.pamu-collapsible-panel[data-starting-style] > .pamu-collapsible-inner,
+.pamu-collapsible-panel[data-ending-style] > .pamu-collapsible-inner {
+  opacity: 0;
+}
+
+/* Long user prompt bubble soft bottom fade mask when collapsed to 120px. */
+.pamu-user-bubble-collapsed-mask {
+  mask-image: linear-gradient(to bottom, black 0%, black 70%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    black 0%,
+    black 70%,
+    transparent 100%
+  );
+}
+
+/* Soft vertical fade mask on expanded scrollable activity group lists. */
+.pamu-activity-scroll-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 10px,
+    black calc(100% - 10px),
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 10px,
+    black calc(100% - 10px),
+    transparent 100%
+  );
+}
+
+/* Responsive Home greeting typography driven by measured container width variable (20–30px). */
+.pamu-home-greeting {
+  font-size: var(--home-greeting-size, 30px);
+  line-height: 1.2;
+}
+
+/* Conversation left/right inset interpolation when Turn Navigator appears or hides. */
+@media (prefers-reduced-motion: no-preference) {
+  .pamu-conversation-inset {
+    transition: padding-inline 150ms ease-out;
+  }
+}
+
+/* Frosted toast transition curve (200ms cubic-bezier(.77, 0, .175, 1), scale 0.98, y ±4px). */
+.pamu-toast-root {
+  transition:
+    transform 200ms cubic-bezier(0.77, 0, 0.175, 1),
+    opacity 200ms cubic-bezier(0.77, 0, 0.175, 1);
+}
+
+.pamu-toast-root[data-starting-style],
+.pamu-toast-root[data-ending-style] {
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+}
+
+/* Discrete reasoning effort slider transitions, max-tier gradient overlay, and floating particles. */
+.pamu-effort-slider[data-disabled="true"] {
+  opacity: 0.5;
+}
+
+.pamu-effort-slider-thumb {
+  background: var(--effort-slider-thumb);
+  transition: left 120ms ease-out;
+}
+
+.pamu-effort-slider-fill {
+  background: var(--success);
+  transition: width 120ms ease-out;
+}
+
+.pamu-effort-slider-fill::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+  background: linear-gradient(
+    270deg in oklch shorter hue,
+    var(--info) 0%,
+    var(--success) 100%
+  );
+}
+
+.pamu-effort-slider-fill[data-max="true"]::before {
+  opacity: 1;
+}
+
+@keyframes pamu-effort-particle-flow {
+  0% {
+    transform: translateX(104%);
+    opacity: 0;
+  }
+  15%,
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(-4%);
+    opacity: 0;
+  }
+}
+
+.pamu-effort-particle {
+  opacity: 0;
+  animation: pamu-effort-particle-flow linear infinite;
+}
+
+.pamu-effort-slider-stop {
+  background: var(--subtle-foreground);
+  scale: 1;
+  transition:
+    scale 120ms ease-out,
+    opacity 120ms ease-out;
+}
+
+.pamu-effort-slider-stop[data-filled="true"] {
+  background: var(--effort-slider-thumb);
+  opacity: 0.35;
+}
+
+.pamu-effort-slider-stop[data-hovered="true"] {
+  scale: 1.75;
+  opacity: 1;
+}
+
+.pamu-effort-slider-range::-webkit-slider-runnable-track {
+  height: 32px;
+  background: transparent;
+}
+
+.pamu-effort-slider-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.pamu-effort-slider-range::-moz-range-track {
+  height: 32px;
+  background: transparent;
+}
+
+.pamu-effort-slider-range::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Reduced-motion safety net across all keyframes, reveals, shimmer, progress, particles, and transitions. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+
+  .pamu-shimmer-text {
+    animation: none;
+    background-image: none;
+    color: var(--muted-foreground);
+    -webkit-text-fill-color: var(--muted-foreground);
+  }
+
+  .pamu-tool-progress-indeterminate {
+    animation: none;
+    left: 0;
+    width: 100%;
+  }
+
+  .pamu-starter-waterfall,
+  .pamu-effort-particle {
+    animation: none;
+  }
+
+  .pamu-effort-particles {
+    display: none;
+  }
+
+  .pamu-stream-reveal-chunk,
+  .pamu-collapsible-panel,
+  .pamu-collapsible-panel > .pamu-collapsible-inner,
+  .pamu-effort-slider-thumb,
+  .pamu-effort-slider-fill,
+  .pamu-effort-slider-fill::before,
+  .pamu-effort-slider-stop {
+    transition: none;
+  }
+
+  .pamu-toast-root[data-starting-style],
+  .pamu-toast-root[data-ending-style] {
+    transform: none;
+  }
+}

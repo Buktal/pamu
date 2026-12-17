@@ -77,10 +77,12 @@ describe("desktop settings extensions", () => {
     expect(bubbled.has("zoom-reset")).toBe(true);
   });
 
-  test("optimistically patches proxy, zoom, tray, editor, and deduplicated disabled skills", () => {
+  test("optimistically patches proxy, zoom, dual-track font sizes, tray, editor, and deduplicated disabled skills", () => {
     const updated = applySettingsPatch(DEFAULT_DESKTOP_SETTINGS, {
       closeToTray: true,
       uiZoomPercent: 120,
+      uiFontSize: 16,
+      codeFontSize: 15,
       preferredExternalEditor: ' "code" ',
       outboundProxy: {
         mode: "custom",
@@ -91,6 +93,8 @@ describe("desktop settings extensions", () => {
     });
     expect(updated.closeToTray).toBe(true);
     expect(updated.uiZoomPercent).toBe(120);
+    expect(updated.uiFontSize).toBe(16);
+    expect(updated.codeFontSize).toBe(15);
     expect(updated.preferredExternalEditor).toBe("code");
     expect(updated.outboundProxy).toEqual({
       mode: "custom",

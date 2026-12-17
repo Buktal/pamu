@@ -23,6 +23,24 @@ pub const MIN_UI_ZOOM_PERCENT: u16 = 80;
 /// Maximum allowed WebView UI zoom percentage (150% = 1.5x).
 pub const MAX_UI_ZOOM_PERCENT: u16 = 150;
 
+/// Default UI typography base size in CSS pixels (`--ui-font-size`).
+pub const DEFAULT_UI_FONT_SIZE: u16 = 14;
+
+/// Minimum allowed UI typography base size in CSS pixels.
+pub const MIN_UI_FONT_SIZE: u16 = 12;
+
+/// Maximum allowed UI typography base size in CSS pixels.
+pub const MAX_UI_FONT_SIZE: u16 = 20;
+
+/// Default code/diff typography size in CSS pixels (`--code-font-size`).
+pub const DEFAULT_CODE_FONT_SIZE: u16 = 13;
+
+/// Minimum allowed code/diff typography size in CSS pixels.
+pub const MIN_CODE_FONT_SIZE: u16 = 12;
+
+/// Maximum allowed code/diff typography size in CSS pixels.
+pub const MAX_CODE_FONT_SIZE: u16 = 20;
+
 /// Maximum number of globally disabled user-level skill names persisted in `settings.json`.
 pub const MAX_DISABLED_USER_SKILLS: usize = 256;
 
@@ -32,6 +50,16 @@ pub const MAX_EXTERNAL_EDITOR_CHARS: usize = 512;
 /// Returns the default UI zoom percentage for `serde(default)` deserialization.
 const fn default_ui_zoom_percent() -> u16 {
     DEFAULT_UI_ZOOM_PERCENT
+}
+
+/// Returns the default UI font size in CSS pixels for `serde(default)` deserialization.
+const fn default_ui_font_size() -> u16 {
+    DEFAULT_UI_FONT_SIZE
+}
+
+/// Returns the default code font size in CSS pixels for `serde(default)` deserialization.
+const fn default_code_font_size() -> u16 {
+    DEFAULT_CODE_FONT_SIZE
 }
 
 /// Outbound network proxy policy persisted in `settings.json` and mirrored to `@pamu/contracts`.
@@ -156,6 +184,10 @@ pub struct DesktopSettings {
     pub close_to_tray: bool,
     #[serde(default = "default_ui_zoom_percent")]
     pub ui_zoom_percent: u16,
+    #[serde(default = "default_ui_font_size")]
+    pub ui_font_size: u16,
+    #[serde(default = "default_code_font_size")]
+    pub code_font_size: u16,
     #[serde(default)]
     pub preferred_external_editor: Option<String>,
     #[serde(default)]
@@ -182,6 +214,8 @@ impl Default for DesktopSettings {
             external_mcp_servers: BTreeMap::new(),
             close_to_tray: false,
             ui_zoom_percent: DEFAULT_UI_ZOOM_PERCENT,
+            ui_font_size: DEFAULT_UI_FONT_SIZE,
+            code_font_size: DEFAULT_CODE_FONT_SIZE,
             preferred_external_editor: None,
             outbound_proxy: OutboundProxySettings::default(),
             disabled_user_skills: Vec::new(),
@@ -273,6 +307,12 @@ pub struct DesktopSettingsPatch {
     #[serde(default)]
     #[ts(optional)]
     pub ui_zoom_percent: Option<u16>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub ui_font_size: Option<u16>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub code_font_size: Option<u16>,
     #[serde(default, with = "double_option")]
     #[ts(optional, type = "string | null")]
     pub preferred_external_editor: Option<Option<String>>,

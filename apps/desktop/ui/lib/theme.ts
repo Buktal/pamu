@@ -3,7 +3,16 @@
  * Keeps system theme synchronized with prefers-color-scheme changes and exposes a reactive hook for components.
  */
 
-import type { ThemePreference } from "@pamu/contracts";
+import {
+  DEFAULT_CODE_FONT_SIZE,
+  DEFAULT_UI_FONT_SIZE,
+  MAX_CODE_FONT_SIZE,
+  MAX_UI_FONT_SIZE,
+  MIN_CODE_FONT_SIZE,
+  MIN_UI_FONT_SIZE,
+  type ThemePreference,
+} from "@pamu/contracts";
+import { clamp } from "es-toolkit";
 import { useEffect, useState } from "react";
 
 export type ResolvedThemeMode = "light" | "dark";
@@ -39,6 +48,32 @@ export function applyThemePreference(preference: ThemePreference): void {
   const isDark = resolveIsDark(preference);
   document.documentElement.classList.toggle("dark", isDark);
   document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+}
+
+// Clamps an integer UI font size in CSS pixels to the contract range [12, 20].
+export function normalizeUiFontSize(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_UI_FONT_SIZE;
+  return clamp(Math.round(value), MIN_UI_FONT_SIZE, MAX_UI_FONT_SIZE);
+}
+
+// Clamps an integer code/diff font size in CSS pixels to the contract range [12, 20].
+export function normalizeCodeFontSize(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_CODE_FONT_SIZE;
+  return clamp(Math.round(value), MIN_CODE_FONT_SIZE, MAX_CODE_FONT_SIZE);
+}
+
+// Applies UI and code typography CSS custom properties on <html> without modifying root rem geometry.
+export function applyTypographyPreferences(params: {
+  uiFontSize: number;
+  codeFontSize: number;
+}): void {
+  if (typeof document === "undefined") return;
+  const uiPx = normalizeUiFontSize(params.uiFontSize);
+  const codePx = normalizeCodeFontSize(params.codeFontSize);
+  const rootStyle = document.documentElement.style;
+  rootStyle.setProperty("--ui-font-size", `${uiPx}px`);
+  rootStyle.setProperty("--code-font-size", `${codePx}px`);
+  rootStyle.setProperty("--code-line-height", `${codePx + 7}px`);
 }
 
 // Subscribes to OS color-scheme changes while the user has "system" selected.

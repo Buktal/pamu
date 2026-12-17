@@ -1,7 +1,8 @@
 /**
  * Unit tests for `scripts/check-design-tokens.mjs` verifying DESIGN.md rules:
- * native `text-{xs,sm,base,lg,xl}` allowance with out-of-scale / legacy `text-ui-*` rejection,
+ * controlled `text-{xs..3xl}` allowance with out-of-scale (`text-4xl..9xl`) / legacy `text-ui-*` rejection,
  * semantic token opacity allowance with raw palette / white / black rejection,
+ * button press-shift (`active:translate-y-*`) rejection,
  * AST-backed TS/JSX comment exemption, CSS comment handling, and App.css / components/ui/ exclusions.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -49,7 +50,7 @@ describe("check-design-tokens.mjs", () => {
       "apps/desktop/ui/features/BadView.tsx",
       [
         "export function BadView() {",
-        '  return <div className="text-2xl text-2xl/tight text-ui-sm text-[13px] text-[15px]/6 bg-red-500 fill-blue-500 stroke-slate-400 from-zinc-900 bg-white/10 shadow-black/20" style={{ color: "#ff00ff" }} />;',
+        '  return <div className="text-4xl text-5xl/tight text-ui-sm text-[13px] text-[15px]/6 bg-red-500 fill-blue-500 stroke-slate-400 from-zinc-900 bg-white/10 shadow-black/20 active:translate-y-px active:translate-y-0.5 active:-translate-y-0.5" style={{ color: "#ff00ff" }} />;',
         "}",
       ].join("\n"),
     );
@@ -63,8 +64,8 @@ describe("check-design-tokens.mjs", () => {
     expect(result.ok).toBe(false);
     expect(result.stats.scannedFiles).toBe(3);
     expect(result.violations).toEqual([
-      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-2xl",
-      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-2xl/tight",
+      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-4xl",
+      "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-5xl/tight",
       "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-ui-sm",
       "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-[13px]",
       "apps/desktop/ui/features/BadView.tsx:2 [text-scale-only] text-[15px]/6",
@@ -74,6 +75,9 @@ describe("check-design-tokens.mjs", () => {
       "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] from-zinc-900",
       "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] bg-white/10",
       "apps/desktop/ui/features/BadView.tsx:2 [semantic-token-only] shadow-black/20",
+      "apps/desktop/ui/features/BadView.tsx:2 [no-press-shift] active:translate-y-px",
+      "apps/desktop/ui/features/BadView.tsx:2 [no-press-shift] active:translate-y-0.5",
+      "apps/desktop/ui/features/BadView.tsx:2 [no-press-shift] active:-translate-y-0.5",
       "apps/desktop/ui/features/BadView.tsx:2 [no-raw-color] #ff00ff",
       "apps/desktop/ui/features/extra.css:2 [single-token-source] --custom-token",
     ]);
@@ -85,7 +89,7 @@ describe("check-design-tokens.mjs", () => {
       root,
       "apps/desktop/ui/features/CommentAndProse.tsx",
       [
-        "// Avoid text-2xl or #123456 in code",
+        "// Avoid text-4xl or #123456 in code",
         "/*",
         " * Multi-line comment mentioning bg-blue-500 and rgba(0, 0, 0, 0.5)",
         " */",
@@ -94,7 +98,7 @@ describe("check-design-tokens.mjs", () => {
         "    <section>",
         "      {/* Avoid bg-black/50 or text-ui-lg here */}",
         "      <p>User's workspace uses oklch semantic tokens</p>",
-        '      <span className="text-3xl" />',
+        '      <span className="text-4xl" />',
         "    </section>",
         "  );",
         "}",
@@ -104,11 +108,11 @@ describe("check-design-tokens.mjs", () => {
     const result = validateDesignTokens(root);
     expect(result.ok).toBe(false);
     expect(result.violations).toEqual([
-      "apps/desktop/ui/features/CommentAndProse.tsx:10 [text-scale-only] text-3xl",
+      "apps/desktop/ui/features/CommentAndProse.tsx:10 [text-scale-only] text-4xl",
     ]);
   });
 
-  test("allows native text-{xs..xl}, semantic token opacity modifiers, App.css, and generated components/ui/", () => {
+  test("allows controlled text-{xs..3xl}, semantic token opacity modifiers, App.css, and generated components/ui/", () => {
     const root = makeTempWorkspace();
     writeFile(
       root,
@@ -118,7 +122,7 @@ describe("check-design-tokens.mjs", () => {
     writeFile(
       root,
       "apps/desktop/ui/components/ui/button.tsx",
-      'export const Button = () => <button className="text-2xl bg-red-500" />;',
+      'export const Button = () => <button className="text-4xl bg-red-500" />;',
     );
     writeFile(
       root,
@@ -133,7 +137,7 @@ describe("check-design-tokens.mjs", () => {
     writeFile(
       root,
       "apps/desktop/ui/features/CleanView.tsx",
-      'export const CleanView = () => <div className="text-xs text-sm text-base text-lg text-xl bg-surface bg-primary/10 border-border/50 text-foreground" />;',
+      'export const CleanView = () => <div className="text-xs text-sm text-base text-lg text-xl text-2xl text-3xl bg-surface bg-primary/10 border-border/50 text-foreground" />;',
     );
 
     const result = validateDesignTokens(root);

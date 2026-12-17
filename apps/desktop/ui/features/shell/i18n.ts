@@ -87,6 +87,7 @@ export const shellLocale = defineLocaleBundle({
       localLabel: "本地工作台",
       settings: "全局设置",
       quickTheme: "切换外观主题",
+      resizeHandle: "调整侧栏宽度",
     },
     home: {
       greetingMorning: "早上好呀，今天准备推进什么",
@@ -397,6 +398,7 @@ export const shellLocale = defineLocaleBundle({
       localLabel: "Local workbench",
       settings: "Settings",
       quickTheme: "Cycle theme",
+      resizeHandle: "Resize sidebar",
     },
     home: {
       greetingMorning: "Good morning — what shall we build?",

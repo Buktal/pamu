@@ -8,8 +8,7 @@ import { isDesktopHost } from "./agent/bridge";
 import { reportUiFailure, watchUiFailures } from "./agent/startup";
 import "./i18n";
 import { appQueryClient } from "./lib/queryClient";
-// Local variable fonts for UI body, monospace code, and brand wordmark; Chinese falls back to system fonts.
-import "@fontsource-variable/inter";
+// Local variable fonts for monospace code and brand wordmark; UI sans uses OS native sans-serif stack.
 import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/source-serif-4";
 import "katex/dist/katex.min.css";

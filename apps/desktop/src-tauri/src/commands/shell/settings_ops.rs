@@ -105,6 +105,12 @@ pub(in crate::commands) fn apply_desktop_settings_patch(
     if let Some(ui_zoom_percent) = patch.ui_zoom_percent {
         settings.ui_zoom_percent = ui_zoom_percent;
     }
+    if let Some(ui_font_size) = patch.ui_font_size {
+        settings.ui_font_size = ui_font_size;
+    }
+    if let Some(code_font_size) = patch.code_font_size {
+        settings.code_font_size = code_font_size;
+    }
     if let Some(editor_update) = patch.preferred_external_editor {
         settings.preferred_external_editor = editor_update
             .as_deref()

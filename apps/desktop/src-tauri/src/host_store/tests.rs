@@ -673,6 +673,33 @@ mod settings_tests {
             assert_eq!(err, SettingsError::InvalidSettings);
         }
 
+        // UI and code font sizes persist independently within 12–20px and reject out-of-range values.
+        let sized = store
+            .update(|settings| {
+                settings.ui_font_size = MIN_UI_FONT_SIZE;
+                settings.code_font_size = MAX_CODE_FONT_SIZE;
+            })
+            .unwrap();
+        assert_eq!(sized.ui_font_size, MIN_UI_FONT_SIZE);
+        assert_eq!(sized.code_font_size, MAX_CODE_FONT_SIZE);
+        assert_eq!(sized.ui_zoom_percent, MAX_UI_ZOOM_PERCENT);
+        let reloaded_sizes = SettingsStore::load(dir.path()).unwrap();
+        assert_eq!(reloaded_sizes.current().ui_font_size, MIN_UI_FONT_SIZE);
+        assert_eq!(reloaded_sizes.current().code_font_size, MAX_CODE_FONT_SIZE);
+
+        for bad_ui_font in [MIN_UI_FONT_SIZE - 1, MAX_UI_FONT_SIZE + 1] {
+            let err = store
+                .update(|settings| settings.ui_font_size = bad_ui_font)
+                .unwrap_err();
+            assert_eq!(err, SettingsError::InvalidSettings);
+        }
+        for bad_code_font in [MIN_CODE_FONT_SIZE - 1, MAX_CODE_FONT_SIZE + 1] {
+            let err = store
+                .update(|settings| settings.code_font_size = bad_code_font)
+                .unwrap_err();
+            assert_eq!(err, SettingsError::InvalidSettings);
+        }
+
         // Custom proxy with missing or non-proxy URL is rejected.
         for bad_url in [None, Some("ftp://127.0.0.1:7890".into())] {
             let err = store

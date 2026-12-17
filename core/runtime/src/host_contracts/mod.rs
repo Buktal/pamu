@@ -29,10 +29,12 @@ pub use marketplace::{
     MarketplaceAgentEntry, MarketplaceCatalogSnapshot, MarketplaceOrigin, MarketplaceVersionState,
 };
 pub use settings::{
-    CURRENT_SETTINGS_VERSION, DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, DesktopSettingsPatch,
-    LanguagePreference, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_ZOOM_PERCENT,
-    MIN_UI_ZOOM_PERCENT, ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings,
-    ProviderDefaultsPatch, ProviderPathPatch, ThemePreference, WindowState,
+    CURRENT_SETTINGS_VERSION, DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE,
+    DEFAULT_UI_ZOOM_PERCENT, DesktopSettings, DesktopSettingsPatch, LanguagePreference,
+    MAX_CODE_FONT_SIZE, MAX_DISABLED_USER_SKILLS, MAX_EXTERNAL_EDITOR_CHARS, MAX_UI_FONT_SIZE,
+    MAX_UI_ZOOM_PERCENT, MIN_CODE_FONT_SIZE, MIN_UI_FONT_SIZE, MIN_UI_ZOOM_PERCENT,
+    ManagedWorktreeRootsInfo, OutboundProxyMode, OutboundProxySettings, ProviderDefaultsPatch,
+    ProviderPathPatch, ThemePreference, WindowState,
 };
 pub use shell::{
     HostInfo, HostPlatform, MenuAction, NotificationClickedEvent, ProviderAuthChangedEvent,

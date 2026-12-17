@@ -32,7 +32,13 @@ import {
   updateDesktopSettings,
   updateProviderInstance as updateHostProviderInstance,
 } from "@/agent/shell";
-import { applyThemePreference, watchSystemTheme } from "@/lib/theme";
+import {
+  applyThemePreference,
+  applyTypographyPreferences,
+  normalizeCodeFontSize,
+  normalizeUiFontSize,
+  watchSystemTheme,
+} from "@/lib/theme";
 import { useNavigationStore } from "./navigationStore";
 import { appToast } from "./toast";
 
@@ -54,6 +60,8 @@ export interface SettingsStoreState {
   setUiZoomPercent: (uiZoomPercent: number) => Promise<boolean>;
   adjustUiZoom: (deltaPercent: number) => Promise<boolean>;
   resetUiZoom: () => Promise<boolean>;
+  setUiFontSize: (uiFontSize: number) => Promise<boolean>;
+  setCodeFontSize: (codeFontSize: number) => Promise<boolean>;
   setPreferredExternalEditor: (editor: string | null) => Promise<boolean>;
   setOutboundProxy: (outboundProxy: OutboundProxySettings) => Promise<boolean>;
   setDisabledUserSkills: (disabledUserSkills: string[]) => Promise<boolean>;
@@ -131,15 +139,18 @@ async function runSettingsPatch(
   const previous = get().settings;
   const optimistic = applySettingsPatch(previous, patch);
   applyThemePreference(optimistic.theme);
+  applyTypographyPreferences(optimistic);
   set({ settings: optimistic });
 
   try {
     const saved = await updateDesktopSettings(patch);
     applyThemePreference(saved.theme);
+    applyTypographyPreferences(saved);
     set({ settings: saved });
     return true;
   } catch (error) {
     applyThemePreference(previous.theme);
+    applyTypographyPreferences(previous);
     set({ settings: previous });
     appToast.errorFromUnknown(error, "errors.saveSettingsFailed");
     return false;
@@ -169,6 +180,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         getHostInfo(),
       ]);
       applyThemePreference(settings.theme);
+      applyTypographyPreferences(settings);
       set({
         hydrated: true,
         settings,
@@ -176,6 +188,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       });
     } catch (error) {
       applyThemePreference(DEFAULT_DESKTOP_SETTINGS.theme);
+      applyTypographyPreferences(DEFAULT_DESKTOP_SETTINGS);
       set({ hydrated: true });
       appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
     }
@@ -187,6 +200,7 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
       try {
         const settings = await getDesktopSettings();
         applyThemePreference(settings.theme);
+        applyTypographyPreferences(settings);
         set({ hydrated: true, settings });
       } catch (error) {
         appToast.errorFromUnknown(error, "errors.loadSettingsFailed");
@@ -260,6 +274,20 @@ export const useSettingsStore = create<SettingsStoreState>((set, get) => ({
         uiZoomPercent: DEFAULT_UI_ZOOM_PERCENT,
       });
     }),
+
+  // Persists an independent clamped UI font size (12–20px) and updates `--ui-font-size` without altering zoom.
+  setUiFontSize: async (uiFontSize) => {
+    const clamped = normalizeUiFontSize(uiFontSize);
+    if (get().settings.uiFontSize === clamped) return true;
+    return commitSettingsPatch(get, set, { uiFontSize: clamped });
+  },
+
+  // Persists an independent clamped code/diff font size (12–20px) and updates `--code-font-size`.
+  setCodeFontSize: async (codeFontSize) => {
+    const clamped = normalizeCodeFontSize(codeFontSize);
+    if (get().settings.codeFontSize === clamped) return true;
+    return commitSettingsPatch(get, set, { codeFontSize: clamped });
+  },
 
   // Persists or clears the preferred external editor command/path.
   setPreferredExternalEditor: async (preferredExternalEditor) =>

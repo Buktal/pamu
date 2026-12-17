@@ -11,37 +11,42 @@ import { cn } from "cn";
 import type * as React from "react";
 import { Button as UiButton } from "@/components/ui/button";
 
-export const appButtonVariants = cva("", {
-  variants: {
-    variant: {
-      default: "bg-primary text-primary-foreground hover:bg-primary-hover",
-      outline:
-        "border-border bg-background text-foreground hover:bg-surface-hover",
-      secondary:
-        "bg-secondary text-secondary-foreground hover:bg-surface-hover",
-      ghost: "hover:bg-surface-hover hover:text-foreground",
-      destructive:
-        "bg-destructive text-destructive-foreground hover:bg-destructive-hover focus-visible:border-destructive focus-visible:ring-ring",
-      "destructive-outline":
-        "border-destructive bg-destructive-surface text-destructive-surface-foreground hover:bg-surface-hover",
-      link: "text-primary underline-offset-4 hover:underline",
+export const appButtonVariants = cva(
+  "transition-colors active:not-aria-[haspopup]:translate-y-0 text-base",
+  {
+    variants: {
+      variant: {
+        default: "bg-primary text-primary-foreground hover:bg-primary-hover",
+        outline:
+          "border-border bg-background text-foreground hover:border-border-hover hover:bg-input/50 aria-expanded:bg-input/50",
+        secondary:
+          "bg-secondary text-secondary-foreground hover:bg-secondary/80 aria-expanded:bg-secondary",
+        ghost:
+          "hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground",
+        destructive:
+          "bg-destructive text-destructive-foreground hover:bg-destructive-hover focus-visible:border-destructive focus-visible:ring-ring",
+        "destructive-outline":
+          "border-destructive bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface/80",
+        link: "text-primary underline-offset-4 hover:underline",
+      },
+      size: {
+        default:
+          "h-7 rounded-md px-2.5 text-base [&_svg:not([class*='size-'])]:size-4",
+        xs: "h-5 rounded-md px-1.5 text-sm [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-6 rounded-md px-2 text-sm [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-8 rounded-lg px-3 text-base [&_svg:not([class*='size-'])]:size-4",
+        icon: "size-7 rounded-md [&_svg:not([class*='size-'])]:size-4",
+        "icon-xs": "size-5 rounded-md [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3.5",
+        "icon-lg": "size-8 rounded-lg [&_svg:not([class*='size-'])]:size-4",
+      },
     },
-    size: {
-      default: "[&_svg:not([class*='size-'])]:size-3.5",
-      xs: "",
-      sm: "text-sm",
-      lg: "text-base",
-      icon: "",
-      "icon-xs": "",
-      "icon-sm": "[&_svg:not([class*='size-'])]:size-3.5",
-      "icon-lg": "",
+    defaultVariants: {
+      variant: "default",
+      size: "default",
     },
   },
-  defaultVariants: {
-    variant: "default",
-    size: "default",
-  },
-});
+);
 
 type UiButtonProps = React.ComponentProps<typeof UiButton>;
 export type AppButtonVariant = NonNullable<

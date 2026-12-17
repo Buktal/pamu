@@ -11,9 +11,11 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const DISALLOWED_TEXT_SIZE =
-  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*text-(?:[2-9]xl|\[[^\]]+\]|ui-[a-z-]+)(?:\/[^\s"'`]+)?(?=[\s"'`]|$)/g;
+  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*text-(?:[4-9]xl|\[[^\]]+\]|ui-[a-z-]+)(?:\/[^\s"'`]+)?(?=[\s"'`]|$)/g;
 const RAW_PALETTE_CLASS =
   /(?:^|[\s"'`])(?:[a-z0-9-]+:)*(?:bg|text|border(?:-[tblrxyse])?|ring(?:-offset)?|outline|divide|fill|stroke|from|via|to|shadow|accent|caret|decoration)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d+|white|black)(?:\/\d+)?(?=[\s"'`]|$)/g;
+const DISALLOWED_PRESS_SHIFT =
+  /(?:^|[\s"'`])(?:[a-z0-9-]+:)*active:(?:[a-z0-9-[\]]+:)*-?translate-y-(?:px|0?\.[0-9]+|[1-9][0-9.]*|\[[^\]]+\])(?=[\s"'`]|$)/g;
 const RAW_COLOR_LITERAL =
   /#[0-9a-fA-F]{3,8}\b|\b(?:oklch|rgb|rgba|hsl|hsla)\(/g;
 const CSS_TOKEN_DECL = /^\s*(--[a-z0-9-]+)\s*:/gm;
@@ -21,6 +23,7 @@ const CSS_TOKEN_DECL = /^\s*(--[a-z0-9-]+)\s*:/gm;
 const SCRIPT_RULES = [
   ["text-scale-only", DISALLOWED_TEXT_SIZE],
   ["semantic-token-only", RAW_PALETTE_CLASS],
+  ["no-press-shift", DISALLOWED_PRESS_SHIFT],
   ["no-raw-color", RAW_COLOR_LITERAL],
 ];
 
