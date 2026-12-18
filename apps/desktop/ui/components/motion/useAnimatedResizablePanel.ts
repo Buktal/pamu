@@ -4,7 +4,7 @@
  * locking inner content width to prevent transient text reflow and keeping pointer drags un-animated.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PanelImperativeHandle } from "react-resizable-panels";
 import { prefersReducedMotion } from "./SmoothCollapsible";
 
@@ -23,16 +23,22 @@ const TRANSITION_CLASSES = [
 ];
 
 // Attaches temporary flex-grow transition classes and removes them once the CSS transition settles.
-function startPanelFlexTransition(element: HTMLElement) {
+function startPanelFlexTransition(element: HTMLElement, onSettled: () => void) {
   let active = true;
   let frame = 0;
+  let fallbackTimer: number | null = null;
   element.classList.add(...TRANSITION_CLASSES);
   const dispose = () => {
     if (!active) return;
     active = false;
     window.cancelAnimationFrame(frame);
+    if (fallbackTimer !== null) {
+      window.clearTimeout(fallbackTimer);
+      fallbackTimer = null;
+    }
     element.classList.remove(...TRANSITION_CLASSES);
     element.style.removeProperty("--pamu-pane-locked-width");
+    onSettled();
   };
   return {
     dispose,
@@ -50,7 +56,7 @@ function startPanelFlexTransition(element: HTMLElement) {
                 )
             : [];
         if (transitions.length === 0) {
-          window.setTimeout(dispose, 220);
+          fallbackTimer = window.setTimeout(dispose, 220);
           return;
         }
         void Promise.allSettled(
@@ -73,6 +79,7 @@ export function useAnimatedResizablePanel({
   const expandedSizeRef = useRef(expandedSize);
   const animateRef = useRef(animate);
   const mountedRef = useRef(false);
+  const [isAnimating, setIsAnimating] = useState(false);
 
   useEffect(() => {
     expandedSizeRef.current = expandedSize;
@@ -94,8 +101,13 @@ export function useAnimatedResizablePanel({
       animateRef.current &&
       Boolean(element) &&
       !prefersReducedMotion();
+    if (shouldAnimate) {
+      setIsAnimating(true);
+    }
     const transition =
-      shouldAnimate && element ? startPanelFlexTransition(element) : null;
+      shouldAnimate && element
+        ? startPanelFlexTransition(element, () => setIsAnimating(false))
+        : null;
 
     const rafId = window.requestAnimationFrame(() => {
       const parent = element?.parentElement;
@@ -129,5 +141,5 @@ export function useAnimatedResizablePanel({
     };
   }, [open, orientation]);
 
-  return { panelRef, elementRef };
+  return { panelRef, elementRef, isAnimating };
 }

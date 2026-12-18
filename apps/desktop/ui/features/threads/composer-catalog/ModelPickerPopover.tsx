@@ -83,9 +83,17 @@ export function ModelPickerContent({
 }: ModelPickerContentProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeView, setActiveView] = useState<"models" | "instances">(
+  const [requestedView, setRequestedView] = useState<"models" | "instances">(
     modelCatalogDisabled && providerSwitcher ? "instances" : initialView,
   );
+  // Clamps the active view so capability or provider updates never strand the popover on a disabled view.
+  const activeView: "models" | "instances" =
+    modelCatalogDisabled && providerSwitcher
+      ? "instances"
+      : !providerSwitcher
+        ? "models"
+        : requestedView;
+  const setActiveView = setRequestedView;
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [submenuSide, setSubmenuSide] = useState<"left" | "right">("right");
   const submenuCloseTimerRef = useRef<number | null>(null);
@@ -419,12 +427,12 @@ export function ModelPickerPopover({
     [controlledOpen, onOpenChange],
   );
 
-  // Strictly on demand: fetch catalog only when the popover opens, refreshes, or Mod+T needs model effort metadata.
+  // Strictly on demand: fetch catalog only when supported and the popover opens, refreshes, or Mod+T needs metadata.
   const { snapshot, isLoading, isRefreshing, refresh, ensureLoaded } =
     useProviderCatalog({
       settings: providerSettings,
       workspacePath,
-      enabled: isOpen,
+      enabled: isOpen && !modelCatalogDisabled,
     });
 
   const mountedRef = useRef(true);
@@ -571,6 +579,7 @@ export function ModelPickerPopover({
         className="w-auto p-0 shadow-composer-soft"
       >
         <ModelPickerContent
+          key={`${providerSettings.instanceId ?? providerSettings.provider}:${modelCatalogDisabled ? "disabled" : "enabled"}`}
           providerLabel={providerLabel}
           providerDotClass={providerDotClass}
           modelCatalogDisabled={modelCatalogDisabled}

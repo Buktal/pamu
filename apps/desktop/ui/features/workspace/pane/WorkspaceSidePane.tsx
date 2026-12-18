@@ -17,12 +17,15 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { openInExternalEditor } from "@/agent/shell";
 import { Button } from "@/components/Button";
-import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
+import {
+  ClosableTabItem,
+  ClosableTabs,
+  StaticTabItem,
+} from "@/components/ClosableTabs";
 import { EmptyState } from "@/components/EmptyState";
 import { PanelRightExpandedIcon } from "@/components/icons";
 import { AppTooltipContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
-import { TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { WindowControls } from "@/components/WindowControls";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
@@ -178,33 +181,23 @@ export function WorkspaceSidePaneView({
             className="min-w-0"
             listClassName="flex-nowrap gap-1"
           >
-            <TabsTrigger
+            <StaticTabItem
               value="files"
-              data-testid="side-pane-tab-files"
-              className={cn(
-                "h-7 shrink-0 cursor-pointer gap-1.5 rounded-md border-0 px-2.5 text-sm font-medium shadow-none transition-colors after:hidden focus-visible:ring-1 focus-visible:ring-ring data-active:shadow-none",
-                resolvedTabId === "files"
-                  ? "bg-selected text-foreground"
-                  : "bg-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-              )}
+              selected={resolvedTabId === "files"}
+              tabTestId="side-pane-tab-files"
             >
               <FolderTree className="size-3.5 shrink-0" />
               <span>{t("sidePane.tabFiles")}</span>
-            </TabsTrigger>
+            </StaticTabItem>
 
-            <TabsTrigger
+            <StaticTabItem
               value="changes"
-              data-testid="side-pane-tab-changes"
-              className={cn(
-                "h-7 shrink-0 cursor-pointer gap-1.5 rounded-md border-0 px-2.5 text-sm font-medium shadow-none transition-colors after:hidden focus-visible:ring-1 focus-visible:ring-ring data-active:shadow-none",
-                resolvedTabId === "changes"
-                  ? "bg-selected text-foreground"
-                  : "bg-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-              )}
+              selected={resolvedTabId === "changes"}
+              tabTestId="side-pane-tab-changes"
             >
               <GitCompareArrows className="size-3.5 shrink-0" />
               <span>{t("sidePane.tabChanges")}</span>
-            </TabsTrigger>
+            </StaticTabItem>
 
             {subagentTabs.map((tab) => (
               <ClosableTabItem

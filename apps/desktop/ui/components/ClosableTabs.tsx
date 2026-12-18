@@ -4,6 +4,7 @@
  * DESIGN.md `bg-selected` / `bg-surface-hover` tab-chip styling across terminal and file tab bars.
  */
 
+import { Tabs as TabsPrimitive } from "@base-ui/react/tabs";
 import { cn } from "cn";
 import { X } from "lucide-react";
 import type * as React from "react";
@@ -61,6 +62,43 @@ export function ClosableTabs({
         {children}
       </TabsList>
     </Tabs>
+  );
+}
+
+export interface StaticTabItemProps {
+  value: string;
+  selected: boolean;
+  title?: string;
+  tabTestId?: string;
+  children?: React.ReactNode;
+  className?: string;
+}
+
+// Renders a permanent non-closable tab trigger directly over Base UI Tab with clean semantic highlight tokens.
+export function StaticTabItem({
+  value,
+  selected,
+  title,
+  tabTestId,
+  children,
+  className,
+}: StaticTabItemProps) {
+  return (
+    <TabsPrimitive.Tab
+      value={value}
+      title={title}
+      data-slot="tabs-trigger"
+      data-testid={tabTestId}
+      className={cn(
+        "relative inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-md border-0 px-2.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+        selected
+          ? "bg-selected text-foreground"
+          : "bg-transparent text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+        className,
+      )}
+    >
+      {children}
+    </TabsPrimitive.Tab>
   );
 }
 

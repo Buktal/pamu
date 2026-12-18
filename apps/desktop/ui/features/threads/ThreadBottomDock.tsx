@@ -6,6 +6,7 @@
  */
 
 import type { ExecutionPlan, InteractionRequest, Turn } from "@pamu/contracts";
+import { Info, X } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   type ReactNode,
@@ -14,6 +15,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/Button";
+import { StatusAlert } from "@/components/StatusAlert";
 import {
   QueuedFollowupsStrip,
   QueuedTurnBanner,
@@ -23,6 +27,7 @@ import {
   type PendingProviderSwitchDraft,
 } from "@/features/threads/provider-switch";
 import { InteractionDock } from "./interactions/InteractionDock";
+import { useQuestionDraftStore } from "./interactions/questionDraftStore";
 import {
   ThreadComposerArea,
   type ThreadComposerAreaProps,
@@ -65,12 +70,18 @@ export function ThreadBottomDock({
   sourceProviderLabel,
   composerProps,
 }: ThreadBottomDockProps) {
+  const { t } = useTranslation();
   const prefersReducedMotion = useReducedMotion();
   const { activity, exitSettling, followupQueue, composerEditorRef } =
     composerProps;
   const showingInteraction = activity.composerMode === "hidden_by_interaction";
   const wasShowingInteractionRef = useRef(showingInteraction);
   const pendingFocusRestoreRef = useRef(false);
+  const focusFrameRef = useRef<number | null>(null);
+  const pruneThreadClosedDrafts = useQuestionDraftStore(
+    (state) => state.pruneThreadClosedDrafts,
+  );
+  const [expiredNoticeVisible, setExpiredNoticeVisible] = useState(false);
   const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
     string[]
   >([]);
@@ -78,31 +89,73 @@ export function ThreadBottomDock({
     string | null
   >(null);
 
+  const cancelPendingFocusFrame = useCallback(() => {
+    if (focusFrameRef.current !== null) {
+      cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = null;
+    }
+  }, []);
+
   const restoreComposerFocus = useCallback(() => {
     if (!pendingFocusRestoreRef.current) return;
+    if (showingInteraction || !activity.composerEditable) {
+      pendingFocusRestoreRef.current = false;
+      cancelPendingFocusFrame();
+      return;
+    }
+    const editor = composerEditorRef?.current;
+    if (!editor) return;
     pendingFocusRestoreRef.current = false;
-    requestAnimationFrame(() => {
+    cancelPendingFocusFrame();
+    focusFrameRef.current = requestAnimationFrame(() => {
+      focusFrameRef.current = null;
       composerEditorRef?.current?.focus();
     });
-  }, [composerEditorRef]);
+  }, [
+    activity.composerEditable,
+    cancelPendingFocusFrame,
+    composerEditorRef,
+    showingInteraction,
+  ]);
 
-  // Arms composer focus restoration whenever a blocking interaction settles back into editable input.
+  // Cancels any queued focus frame on unmount.
+  useEffect(() => cancelPendingFocusFrame, [cancelPendingFocusFrame]);
+
+  // Prunes stale question drafts whenever the authoritative thread snapshot confirms requests closed.
+  useEffect(() => {
+    if (!activity.showInteractionDock || !snapshotHydrated) return;
+    pruneThreadClosedDrafts(
+      threadId,
+      pendingRequests.map((request) => request.id),
+    );
+  }, [
+    activity.showInteractionDock,
+    pendingRequests,
+    pruneThreadClosedDrafts,
+    snapshotHydrated,
+    threadId,
+  ]);
+
+  // Auto-clears the transient 5s expired-interaction notice even after InteractionDock unmounts.
+  useEffect(() => {
+    if (!expiredNoticeVisible) return;
+    const timer = window.setTimeout(() => setExpiredNoticeVisible(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [expiredNoticeVisible]);
+
+  // Arms composer focus restoration when leaving interaction mode and disarms it on re-entry or disable.
   useEffect(() => {
     const wasShowing = wasShowingInteractionRef.current;
     wasShowingInteractionRef.current = showingInteraction;
-    if (!wasShowing || showingInteraction || !activity.composerEditable) {
+    if (showingInteraction || !activity.composerEditable) {
+      pendingFocusRestoreRef.current = false;
+      cancelPendingFocusFrame();
       return;
     }
-    pendingFocusRestoreRef.current = true;
-    if (prefersReducedMotion) {
-      restoreComposerFocus();
+    if (wasShowing) {
+      pendingFocusRestoreRef.current = true;
     }
-  }, [
-    activity.composerEditable,
-    prefersReducedMotion,
-    restoreComposerFocus,
-    showingInteraction,
-  ]);
+  }, [activity.composerEditable, cancelPendingFocusFrame, showingInteraction]);
 
   const showCapsules =
     showExecutionPlanCapsule ||
@@ -153,6 +206,33 @@ export function ThreadBottomDock({
         />
       )}
 
+      {activity.showInteractionDock && expiredNoticeVisible && (
+        <div className="shrink-0 px-6 pb-2">
+          <div className="mx-auto w-full max-w-6xl">
+            <StatusAlert
+              tone="neutral"
+              density="compact"
+              data-testid="interaction-expired-notice"
+              icon={<Info className="text-info" />}
+              description={t("thread.interactionExpiredNotice")}
+              className="rounded-xl text-muted-foreground"
+              action={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("errors.dismiss")}
+                  onClick={() => setExpiredNoticeVisible(false)}
+                  className="size-5 text-muted-foreground"
+                >
+                  <X />
+                </Button>
+              }
+            />
+          </div>
+        </div>
+      )}
+
       {hasQueuedFollowups && followupQueue && (
         <div className="shrink-0 px-6">
           <QueuedFollowupsStrip
@@ -197,6 +277,7 @@ export function ThreadBottomDock({
                 threadId={threadId}
                 requests={pendingRequests}
                 snapshotHydrated={snapshotHydrated}
+                onInteractionExpired={() => setExpiredNoticeVisible(true)}
               />
             </motion.div>
           ) : (
@@ -204,6 +285,7 @@ export function ThreadBottomDock({
               key="composer"
               initial={motionInitial}
               animate={{ opacity: 1, y: 0, scale: 1 }}
+              onAnimationComplete={restoreComposerFocus}
               exit={{
                 ...motionExit,
                 transition: {

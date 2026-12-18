@@ -282,7 +282,11 @@ export function ShellWorkspaceBody({
           >
             <TerminalDrawer
               executionRoot={drawerExecutionRoot}
-              isResizing={isDraggingTerminalResize || !showBottomTerminal}
+              isResizing={
+                isDraggingTerminalResize ||
+                !showBottomTerminal ||
+                terminalAnimated.isAnimating
+              }
             />
           </div>
         )}

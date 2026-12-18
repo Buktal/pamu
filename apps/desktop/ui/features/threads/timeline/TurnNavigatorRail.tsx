@@ -6,7 +6,7 @@
  */
 
 import { cn } from "cn";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import type { TimelineRow } from "./timelineModel";
@@ -113,15 +113,35 @@ export function TurnNavigatorRail({
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
 
+  const clampedActive =
+    items.length > 0 ? Math.max(0, Math.min(items.length - 1, activeIndex)) : 0;
+  // Keep the visible window anchored to the active turn so hovering edge ticks never shifts ticks under the pointer.
+  const { start, end } = computeNavWindowSlice(items.length, clampedActive);
+
+  // Clears stale hover/focus indices whenever the active window or item list moves them out of view.
+  useEffect(() => {
+    setHoveredIndex((current) =>
+      current !== null && current >= start && current < end ? current : null,
+    );
+    setFocusedIndex((current) =>
+      current !== null && current >= start && current < end ? current : null,
+    );
+  }, [end, start]);
+
   if (items.length < TURN_NAVIGATOR_MIN_TURNS) {
     return null;
   }
 
-  const clampedActive = Math.max(0, Math.min(items.length - 1, activeIndex));
-  const previewIndex = hoveredIndex ?? focusedIndex;
+  const boundedHovered =
+    hoveredIndex !== null && hoveredIndex >= start && hoveredIndex < end
+      ? hoveredIndex
+      : null;
+  const boundedFocused =
+    focusedIndex !== null && focusedIndex >= start && focusedIndex < end
+      ? focusedIndex
+      : null;
+  const previewIndex = boundedHovered ?? boundedFocused;
   const weightAnchor = previewIndex ?? clampedActive;
-  // Keep the visible window anchored to the active turn so hovering edge ticks never shifts ticks under the pointer.
-  const { start, end } = computeNavWindowSlice(items.length, clampedActive);
   const visibleSlice = items.slice(start, end);
   const previewItem =
     previewIndex !== null ? (items[previewIndex] ?? null) : null;

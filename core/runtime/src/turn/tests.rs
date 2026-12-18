@@ -464,13 +464,56 @@ mod subagent_trace_bounds_tests {
         {
             assert!(*trace_omitted_count > 0);
             assert!(
-                trace_items.iter().any(|entry| entry
-                    .text
+                trace_items
+                    .last()
+                    .and_then(|entry| entry.text.as_deref())
+                    .unwrap_or("")
+                    .starts_with("Hello world!"),
+                "just-updated trace_items[0] must be promoted to tail before leading FIFO eviction"
+            );
+        } else {
+            panic!("expected SubagentSummary");
+        }
+    }
+
+    /// Verifies completion metadata frames for earlier items do not revert summary and
+    /// trailing failure text beyond 512 bytes is preserved in both summary and error.
+    #[test]
+    fn preserves_live_summary_across_completion_frames_and_long_failure_tails() {
+        let turn_id = Uuid::new_v4();
+        let mut msg = make_delta("msg-1", Some(&"p".repeat(600)), None);
+        msg.title = None;
+        let mut item = merge_subagent_delta_item(None, turn_id, &msg, 1_000);
+
+        let mut tool = make_delta("tool-1", None, None);
+        tool.kind = SubagentItemKind::ToolCall;
+        tool.title = Some("Run cargo test".into());
+        item = merge_subagent_delta_item(Some(&item), turn_id, &tool, 1_100);
+
+        // Completion frame for earlier msg-1 with no title/tool_name/text_delta must preserve summary.
+        let mut msg_done = make_delta("msg-1", None, None);
+        msg_done.title = None;
+        msg_done.completed = true;
+        item = merge_subagent_delta_item(Some(&item), turn_id, &msg_done, 1_200);
+        if let TurnItem::SubagentSummary { summary, .. } = &item {
+            assert_eq!(summary.as_deref(), Some("Run cargo test"));
+        } else {
+            panic!("expected SubagentSummary");
+        }
+
+        // Failure appended after >512 bytes of prose must surface in both summary and error.
+        let mut failure = make_delta("msg-1", Some("Tool timed out after 30s"), None);
+        failure.kind = SubagentItemKind::Failure;
+        failure.title = None;
+        item = merge_subagent_delta_item(Some(&item), turn_id, &failure, 1_300);
+        if let TurnItem::SubagentSummary { summary, error, .. } = &item {
+            assert!(
+                summary
                     .as_deref()
                     .unwrap_or("")
-                    .starts_with("Hello world!")),
-                "just-updated trace_items[0] must survive 64 KiB eviction"
+                    .contains("Tool timed out after 30s")
             );
+            assert_eq!(error.as_deref(), Some("Tool timed out after 30s"));
         } else {
             panic!("expected SubagentSummary");
         }

@@ -33,12 +33,25 @@ pub(super) fn find_subagent_item<'a>(
     index_by_id.get(&item_id).and_then(|&idx| items.get(idx))
 }
 
-/// Truncates an optional string field to `max_bytes` on a UTF-8 char boundary.
+/// Truncates an optional string field to `max_bytes` on a UTF-8 char boundary from the start.
 fn cap_optional_utf8(value: Option<&str>, max_bytes: usize) -> Option<String> {
     value
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| truncate_utf8_head_str(s, max_bytes).0)
+}
+
+/// Truncates an optional string field to its trailing `max_bytes` on a UTF-8 char boundary.
+fn cap_optional_utf8_tail(value: Option<&str>, max_bytes: usize) -> Option<String> {
+    let trimmed = value.map(str::trim).filter(|s| !s.is_empty())?;
+    if trimmed.len() <= max_bytes {
+        return Some(trimmed.to_string());
+    }
+    let mut start = trimmed.len().saturating_sub(max_bytes);
+    while start < trimmed.len() && !trimmed.is_char_boundary(start) {
+        start += 1;
+    }
+    Some(trimmed[start..].to_string())
 }
 
 /// Truncates an optional string preserving whitespace and reporting whether bytes were omitted.
@@ -146,27 +159,26 @@ fn upsert_trace_entry(
     idx
 }
 
-/// Enforces both item-count (128) and aggregate-byte (64 KiB) upper bounds by evicting oldest
-/// non-protected trace entries and incrementing `omitted_count`.
+/// Enforces both item-count (128) and aggregate-byte (64 KiB) upper bounds via leading FIFO eviction,
+/// relocating an updated leading entry to the tail before evicting so `omitted_count` always matches
+/// entries omitted ahead of `trace_items[0]`.
 fn enforce_trace_bounds(
     trace_items: &mut Vec<SubagentTraceEntry>,
     omitted_count: &mut u32,
     mut protected_idx: usize,
 ) {
-    let mut evict_oldest = |items: &mut Vec<SubagentTraceEntry>| -> usize {
-        let remove_idx = if protected_idx == 0 && items.len() > 1 {
-            1
-        } else {
-            0
-        };
-        if remove_idx < protected_idx {
-            protected_idx = protected_idx.saturating_sub(1);
+    let mut evict_leading = |items: &mut Vec<SubagentTraceEntry>| -> usize {
+        if protected_idx == 0 && items.len() > 1 {
+            let promoted = items.remove(0);
+            items.push(promoted);
+            protected_idx = items.len() - 1;
         }
-        items.remove(remove_idx).payload_bytes()
+        protected_idx = protected_idx.saturating_sub(1);
+        items.remove(0).payload_bytes()
     };
 
     while trace_items.len() > MAX_SUBAGENT_TRACE_ITEMS {
-        let _ = evict_oldest(trace_items);
+        let _ = evict_leading(trace_items);
         *omitted_count = omitted_count.saturating_add(1);
     }
 
@@ -175,7 +187,7 @@ fn enforce_trace_bounds(
         .map(SubagentTraceEntry::payload_bytes)
         .sum();
     while total_bytes > MAX_SUBAGENT_TRACE_TOTAL_BYTES && trace_items.len() > 1 {
-        let removed_bytes = evict_oldest(trace_items);
+        let removed_bytes = evict_leading(trace_items);
         total_bytes = total_bytes.saturating_sub(removed_bytes);
         *omitted_count = omitted_count.saturating_add(1);
     }
@@ -272,17 +284,25 @@ fn apply_trace_delta_and_summarize(
     delta: &SubagentItemDelta,
 ) -> (Option<String>, Option<String>) {
     let updated_idx = upsert_trace_entry(trace_items, delta);
-    let step_text = cap_optional_utf8(
-        delta
-            .title
-            .as_deref()
-            .or(delta.tool_name.as_deref())
-            .or(trace_items[updated_idx].text.as_deref())
-            .or(delta.text_delta.as_deref()),
-        512,
-    );
+    let has_text_delta = delta
+        .text_delta
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let step_text = cap_optional_utf8(delta.title.as_deref().or(delta.tool_name.as_deref()), 512)
+        .or_else(|| {
+            has_text_delta.then(|| {
+                cap_optional_utf8_tail(
+                    trace_items[updated_idx]
+                        .text
+                        .as_deref()
+                        .or(delta.text_delta.as_deref()),
+                    512,
+                )
+            })?
+        });
     let failure_text = (delta.kind == SubagentItemKind::Failure)
-        .then(|| step_text.clone())
+        .then(|| cap_optional_utf8(delta.text_delta.as_deref(), 4096).or_else(|| step_text.clone()))
         .flatten();
     enforce_trace_bounds(trace_items, omitted_count, updated_idx);
     (step_text, failure_text)

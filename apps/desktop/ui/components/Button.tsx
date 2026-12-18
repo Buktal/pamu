@@ -1,40 +1,37 @@
 /**
- * Pamu design-system Button and Pressable compositions over CLI-owned `@/components/ui/button`
- * and `@base-ui/react/button`.
- * Centralizes CTA button variants/sizing and unstyled interactive triggers (rows, cards, disclosures)
- * so feature code never writes raw `<button>` elements or duplicates focus-ring and transition chrome.
+ * Pamu design-system Button and Pressable compositions directly over `@base-ui/react/button`.
+ * Centralizes semantic-token CTA button variants/sizing and unstyled interactive triggers (rows, cards,
+ * disclosures) without layered `dark:*` overrides so caller semantic utility overrides always win cleanly.
  */
 
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
-import type * as React from "react";
-import { Button as UiButton } from "@/components/ui/button";
 
 export const appButtonVariants = cva(
-  "transition-colors active:not-aria-[haspopup]:translate-y-0 text-base",
+  "group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding font-medium whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 [&_svg]:pointer-events-none [&_svg]:shrink-0 text-base",
   {
     variants: {
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary-hover",
         outline:
-          "border-border bg-background text-foreground hover:border-border-hover hover:bg-input/50 aria-expanded:bg-input/50 dark:border-border dark:bg-background dark:hover:border-border-hover dark:hover:bg-input/50",
+          "border-border bg-background text-foreground hover:border-border-hover hover:bg-input/50 aria-expanded:bg-input/50",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary/80 aria-expanded:bg-secondary",
         ghost:
-          "hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground dark:hover:bg-hover",
+          "hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground",
         destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive-hover focus-visible:border-destructive focus-visible:ring-ring dark:bg-destructive dark:text-destructive-foreground dark:hover:bg-destructive-hover",
+          "bg-destructive text-destructive-foreground hover:bg-destructive-hover focus-visible:border-destructive focus-visible:ring-ring",
         "destructive-outline":
-          "border-destructive bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface/80 dark:border-destructive dark:bg-destructive-surface dark:text-destructive-surface-foreground dark:hover:bg-destructive-surface/80",
+          "border-destructive bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface/80",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
         default:
-          "h-7 rounded-md px-2.5 text-base [&_svg:not([class*='size-'])]:size-4",
-        xs: "h-5 rounded-md px-1.5 text-sm [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-6 rounded-md px-2 text-sm [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-8 rounded-lg px-3 text-base [&_svg:not([class*='size-'])]:size-4",
+          "h-7 gap-1.5 rounded-md px-2.5 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
+        xs: "h-5 gap-1 rounded-md px-1.5 text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-6 gap-1 rounded-md px-2 text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-8 gap-1.5 rounded-lg px-3 text-base has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-4",
         icon: "size-7 rounded-md [&_svg:not([class*='size-'])]:size-4",
         "icon-xs": "size-5 rounded-md [&_svg:not([class*='size-'])]:size-3",
         "icon-sm": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3.5",
@@ -48,7 +45,6 @@ export const appButtonVariants = cva(
   },
 );
 
-type UiButtonProps = React.ComponentProps<typeof UiButton>;
 export type AppButtonVariant = NonNullable<
   VariantProps<typeof appButtonVariants>["variant"]
 >;
@@ -56,31 +52,28 @@ export type AppButtonSize = NonNullable<
   VariantProps<typeof appButtonVariants>["size"]
 >;
 
-export interface ButtonProps extends Omit<UiButtonProps, "variant" | "size"> {
+export interface ButtonProps extends ButtonPrimitive.Props {
   variant?: AppButtonVariant;
   size?: AppButtonSize;
 }
 
-// Maps Pamu semantic button variants to their closest CLI-owned primitive variant.
-function mapToPrimitiveVariant(
-  variant: AppButtonVariant,
-): UiButtonProps["variant"] {
-  if (variant === "destructive-outline") return "outline";
-  return variant;
-}
-
-// Renders a DESIGN.md-aligned button with consistent UI font scale and icon sizing.
+// Renders a DESIGN.md-aligned button directly over Base UI Button with pure semantic tokens.
 export function Button({
   variant = "default",
   size = "default",
   className,
   ...props
 }: ButtonProps) {
+  const resolvedClassName =
+    typeof className === "function"
+      ? (state: ButtonPrimitive.State) =>
+          cn(appButtonVariants({ variant, size }), className(state))
+      : cn(appButtonVariants({ variant, size }), className);
+
   return (
-    <UiButton
-      variant={mapToPrimitiveVariant(variant)}
-      size={size}
-      className={cn(appButtonVariants({ variant, size }), className)}
+    <ButtonPrimitive
+      data-slot="button"
+      className={resolvedClassName}
       {...props}
     />
   );

@@ -25,6 +25,8 @@ interface InteractionDockProps {
   threadId: string;
   requests: readonly InteractionRequest[];
   snapshotHydrated: boolean;
+  /** Optional lifted expired-request handler so 5s notices survive dock unmount on request settlement. */
+  onInteractionExpired?: () => void;
 }
 
 const EMPTY_QUESTION_DRAFT: QuestionRequestDraft = {};
@@ -34,6 +36,7 @@ export function InteractionDock({
   threadId,
   requests,
   snapshotHydrated,
+  onInteractionExpired,
 }: InteractionDockProps) {
   const { t } = useTranslation();
   const activeRequest = requests[0] ?? null;
@@ -93,7 +96,11 @@ export function InteractionDock({
     } catch (error) {
       if (isStaleInteractionError(error)) {
         clearQuestionDraft(requestId);
-        setExpiredNoticeVisible(true);
+        if (onInteractionExpired) {
+          onInteractionExpired();
+        } else {
+          setExpiredNoticeVisible(true);
+        }
         void threadProjectionStore.getState().syncActiveThreadSnapshot();
       } else {
         setResponseError({

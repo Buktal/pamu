@@ -800,4 +800,74 @@ describe("TimelineViewportController", () => {
     });
     expect(memory.getScroll("thread-cancel")?.scrollTop).toBe(401);
   });
+
+  test("runManualNavigationScroll keeps short viewports pinned and suppresses autoload/re-pinning across smooth jumps", () => {
+    // 1) Short non-scrollable viewport stays pinned to bottom so scroll-to-bottom CTA does not appear.
+    const shortFake = createFakeTimelineViewportPort({
+      clientHeight: 600,
+      scrollHeight: 420,
+      scrollTop: 0,
+    });
+    const shortController = new TimelineViewportController({
+      port: shortFake.port,
+      memory: new ThreadViewMemory(),
+      heightCache: new TimelineRowHeightCache(),
+      initialThreadId: "thread-short",
+    });
+    let shortJumpCalls = 0;
+    shortController.runManualNavigationScroll(() => {
+      shortJumpCalls += 1;
+    }, true);
+    expect(shortJumpCalls).toBe(0);
+    expect(shortController.getPinnedToBottom()).toBe(true);
+
+    // 2) Tall scrollable viewport suppresses top autoload & downward re-pinning until smooth jump settles.
+    const tallFake = createFakeTimelineViewportPort({
+      clientHeight: 500,
+      scrollHeight: 4500,
+      scrollTop: 4000,
+    });
+    let autoloadCalls = 0;
+    const tallController = new TimelineViewportController({
+      port: tallFake.port,
+      memory: new ThreadViewMemory(),
+      heightCache: new TimelineRowHeightCache(),
+      initialThreadId: "thread-tall",
+      onLoadOlderHistory: () => {
+        autoloadCalls += 1;
+      },
+    });
+    tallController.syncLayout({
+      threadId: "thread-tall",
+      frozenRowKeys: ["t-1:user", "t-2:user"],
+      totalSize: 4500,
+      rowCount: 2,
+      tailSignature: "t-2:user:10",
+    });
+    tallFake.flushAnimationFrames();
+
+    tallController.runManualNavigationScroll(() => {}, true);
+    tallFake.flushAnimationFrames();
+    expect(tallController.getPinnedToBottom()).toBe(false);
+
+    // Mid-scroll near top must not trigger older-history autoload.
+    tallFake.setMetrics({ scrollTop: 40 });
+    tallController.handleScroll({
+      hasMoreHistory: true,
+      loadingOlder: false,
+      hasAnchoredTurn: false,
+    });
+    expect(autoloadCalls).toBe(0);
+    expect(tallController.getPinnedToBottom()).toBe(false);
+
+    // Once scrollend completes the jump, deliberate scrolling near top resumes autoload.
+    tallController.completeManualNavigationScroll();
+    tallFake.setMetrics({ scrollTop: 30 });
+    tallController.handleScroll({
+      hasMoreHistory: true,
+      loadingOlder: false,
+      hasAnchoredTurn: false,
+    });
+    expect(autoloadCalls).toBe(1);
+  });
 });

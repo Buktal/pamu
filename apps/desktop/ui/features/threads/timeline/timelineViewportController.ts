@@ -27,6 +27,10 @@ export const UPWARD_SCROLL_KEYS = new Set(["PageUp", "ArrowUp", "Home"]);
 /** Default duration in milliseconds before an anchored-turn highlight ring clears automatically. */
 export const ANCHOR_HIGHLIGHT_CLEAR_MS = 2_400;
 
+/** Fallback window in milliseconds to suppress top autoload and re-pinning during smooth turn jumps. */
+const MANUAL_NAV_SMOOTH_SUPPRESS_MS = 650;
+const MANUAL_NAV_INSTANT_SUPPRESS_MS = 80;
+
 export interface LiveTailRowMeasurement {
   key: string;
   height: number;
@@ -122,6 +126,7 @@ export class TimelineViewportController {
   private inProgrammaticAction = false;
   private pendingRestoreTop: number | null = null;
   private suppressAutoload = false;
+  private manualNavJumpActive = false;
 
   private prevFrozenKeys: readonly string[] = [];
   private prevTotalSize = 0;
@@ -134,6 +139,7 @@ export class TimelineViewportController {
   private autoloadFrame: number | null = null;
   private searchJumpFrame: number | null = null;
   private anchorClearTimer: ReturnType<typeof setTimeout> | null = null;
+  private manualNavTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Initializes controller bindings and default pinned-to-bottom anchor state for the active thread.
   constructor(options: TimelineViewportControllerOptions) {
@@ -237,11 +243,13 @@ export class TimelineViewportController {
       }
     }
 
-    const next = computeNextAnchorOnScroll(
-      this.anchor,
-      metrics,
-      this.expectedProgrammaticTop,
-    );
+    const next = this.manualNavJumpActive
+      ? { pinnedToBottom: false, scrollTop: metrics.scrollTop }
+      : computeNextAnchorOnScroll(
+          this.anchor,
+          metrics,
+          this.expectedProgrammaticTop,
+        );
     if (!next.pinnedToBottom) {
       this.expectedProgrammaticTop = null;
     }
@@ -254,6 +262,7 @@ export class TimelineViewportController {
     if (
       !isProgrammatic &&
       !this.suppressAutoload &&
+      !this.manualNavJumpActive &&
       shouldAutoloadOlderHistory(
         metrics,
         context.hasMoreHistory,
@@ -266,6 +275,7 @@ export class TimelineViewportController {
 
   // Unpins immediately on upward wheel gestures so streaming deltas never pull the user back down.
   public handleWheel(deltaY: number): void {
+    this.completeManualNavigationScroll();
     if (deltaY < 0) {
       this.unpinImmediately();
     }
@@ -275,6 +285,7 @@ export class TimelineViewportController {
   public handleKeyDown(key: string, isComposing: boolean): void {
     if (isComposing) return;
     if (UPWARD_SCROLL_KEYS.has(key)) {
+      this.completeManualNavigationScroll();
       this.unpinImmediately();
     }
   }
@@ -292,19 +303,47 @@ export class TimelineViewportController {
     this.memory.saveScroll(this.activeThreadId, this.anchor);
   }
 
-  // Unpins from bottom and suppresses top autoload while executing a user-initiated turn jump.
-  public runManualNavigationScroll(scrollAction: () => void): void {
+  // Ends manual turn-navigation autoload/re-pin suppression once smooth scrolling settles or user input arrives.
+  public completeManualNavigationScroll(): void {
+    if (this.manualNavTimer !== null) {
+      this.port.clearTimeout(this.manualNavTimer);
+      this.manualNavTimer = null;
+    }
+    if (this.manualNavJumpActive) {
+      this.manualNavJumpActive = false;
+      this.suppressAutoload = false;
+    }
+  }
+
+  // Unpins from bottom and suppresses top autoload across smooth turn jumps without unpinning non-scrollable views.
+  public runManualNavigationScroll(
+    scrollAction: () => void,
+    smooth = true,
+  ): void {
     if (this.disposed) return;
+    const metrics = this.port.getScrollMetrics();
+    if (!metrics || metrics.scrollHeight <= metrics.clientHeight) {
+      return;
+    }
+    this.completeManualNavigationScroll();
+    this.clearAutoloadFrame();
     this.pendingRestoreTop = null;
     this.unpinImmediately();
+    this.suppressAutoload = true;
+    this.manualNavJumpActive = true;
     this.runProgrammaticScroll(() => {
       scrollAction();
     }, false);
+    this.manualNavTimer = this.port.setTimeout(
+      () => this.completeManualNavigationScroll(),
+      smooth ? MANUAL_NAV_SMOOTH_SUPPRESS_MS : MANUAL_NAV_INSTANT_SUPPRESS_MS,
+    );
   }
 
   // Scrolls immediately to the bottom edge and re-pins automatic following.
   public scrollToBottom(): void {
     if (this.disposed) return;
+    this.completeManualNavigationScroll();
     this.pendingRestoreTop = null;
     this.runProgrammaticScroll((metrics) => {
       this.port.setScrollTop(metrics.scrollHeight);
@@ -438,6 +477,7 @@ export class TimelineViewportController {
     this.clearAutoloadFrame();
     this.clearSearchJumpFrame();
     this.clearAnchorTimer();
+    this.completeManualNavigationScroll();
     this.suppressAutoload = false;
   }
 
@@ -465,6 +505,7 @@ export class TimelineViewportController {
     this.clearSearchJumpFrame();
     this.clearAnchorTimer();
     this.clearAutoloadFrame();
+    this.completeManualNavigationScroll();
     this.suppressAutoload = false;
 
     this.initialized = true;

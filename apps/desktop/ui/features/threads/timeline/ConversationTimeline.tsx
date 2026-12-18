@@ -284,7 +284,11 @@ export function ConversationTimeline({
     const onKeyDown = (event: KeyboardEvent) => {
       controller.handleKeyDown(event.key, isImeComposing(event));
     };
+    const onScrollEnd = () => {
+      controller.completeManualNavigationScroll();
+    };
     node.addEventListener("keydown", onKeyDown);
+    node.addEventListener("scrollend", onScrollEnd);
 
     const syncWidth = (width: number) => {
       controller.handleViewportResize(width);
@@ -303,6 +307,7 @@ export function ConversationTimeline({
 
     return () => {
       node.removeEventListener("keydown", onKeyDown);
+      node.removeEventListener("scrollend", onScrollEnd);
       observer?.disconnect();
       controller.cancelPendingWork();
     };
@@ -364,7 +369,7 @@ export function ConversationTimeline({
           `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
         );
         targetEl?.scrollIntoView({ block: "start", behavior });
-      });
+      }, behavior === "smooth");
     },
     [controller, frozenRows.length, virtualizer],
   );

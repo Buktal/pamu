@@ -9,7 +9,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BrandBadge, BrandWatermark } from "@/components/BrandMark";
 import { Button, Pressable } from "@/components/Button";
-import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
+import {
+  ClosableTabItem,
+  ClosableTabs,
+  StaticTabItem,
+} from "@/components/ClosableTabs";
 import { ConfirmDialog, ConfirmDialogBody } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import {
@@ -67,7 +71,7 @@ describe("components/ composition layer", () => {
     expect(primary).toContain("h-7");
     expect(primary).toContain("bg-primary");
     expect(primary).toContain("transition-colors");
-    expect(primary).toContain("active:not-aria-[haspopup]:translate-y-0");
+    expect(primary).not.toContain("translate-y-px");
 
     const destructiveOutline = renderToStaticMarkup(
       createElement(
@@ -355,9 +359,59 @@ describe("components/ composition layer", () => {
         ariaLabel: "Compact switch",
       }),
     );
-    expect(compactToggleHtml).toContain("data-[size=sm]:w-7");
-    expect(compactToggleHtml).toContain("data-[size=sm]:h-4");
+    expect(compactToggleHtml).toContain("w-7");
+    expect(compactToggleHtml).toContain("h-4");
     expect(compactToggleHtml).toContain("data-unchecked:bg-primary/30");
+    expect(compactToggleHtml).not.toContain(
+      "dark:data-unchecked:bg-foreground",
+    );
+
+    const closeBtnHtml = renderToStaticMarkup(
+      createElement(
+        Button,
+        {
+          variant: "ghost",
+          className: "hover:bg-destructive hover:text-destructive-foreground",
+        },
+        "Close",
+      ),
+    );
+    expect(closeBtnHtml).toContain("hover:bg-destructive");
+    expect(closeBtnHtml).not.toContain("dark:hover:bg-");
+
+    const destructiveBtnHtml = renderToStaticMarkup(
+      createElement(Button, { variant: "destructive" }, "Delete"),
+    );
+    expect(destructiveBtnHtml).toContain("focus-visible:ring-ring");
+    expect(destructiveBtnHtml).not.toContain(
+      "dark:focus-visible:ring-destructive",
+    );
+
+    const staticTabHtml = renderToStaticMarkup(
+      createElement(
+        ClosableTabs,
+        {
+          value: "files",
+          onValueChange: () => {},
+          ariaLabel: "Workspace pane",
+        },
+        createElement(
+          StaticTabItem,
+          { value: "files", selected: true, tabTestId: "static-tab-files" },
+          "Files",
+        ),
+      ),
+    );
+    expect(staticTabHtml).toContain("bg-selected");
+    expect(staticTabHtml).not.toContain(
+      "group-data-[variant=line]/tabs-list:data-active:bg-transparent",
+    );
+
+    const searchGroupHtml = renderToStaticMarkup(
+      createElement(AppInputGroup, { className: "bg-transparent" }, "Search"),
+    );
+    expect(searchGroupHtml).toContain("bg-transparent");
+    expect(searchGroupHtml).not.toContain("dark:bg-input/30");
 
     const tooltipHtml = renderToStaticMarkup(
       createElement(

@@ -1,10 +1,11 @@
 /**
- * Accessible semantic-token toggle switch backed by CLI-owned `@/components/ui/switch`.
- * Preserves Pamu's concise `ToggleSwitchProps` interface and stops click propagation when nested inside clickable rows.
+ * Accessible semantic-token toggle switch built directly on `@base-ui/react/switch`.
+ * Preserves Pamu's concise `ToggleSwitchProps` interface, avoids conflicting dark-mode thumb overrides,
+ * and stops click propagation when nested inside clickable rows.
  */
 
+import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 import { cn } from "cn";
-import { Switch } from "@/components/ui/switch";
 
 export interface ToggleSwitchProps {
   checked: boolean;
@@ -17,7 +18,7 @@ export interface ToggleSwitchProps {
   className?: string;
 }
 
-// Renders a keyboard-accessible switch backed by Base UI Switch with DESIGN.md semantic tokens.
+// Renders a keyboard-accessible switch backed directly by Base UI Switch with pure DESIGN.md semantic tokens.
 export function ToggleSwitch({
   checked,
   onCheckedChange,
@@ -29,9 +30,10 @@ export function ToggleSwitch({
   className,
 }: ToggleSwitchProps) {
   return (
-    <Switch
+    <SwitchPrimitive.Root
       id={id}
-      size={size}
+      data-slot="switch"
+      data-size={size}
       checked={checked}
       disabled={disabled}
       aria-label={ariaLabel}
@@ -43,12 +45,20 @@ export function ToggleSwitch({
         if (!disabled) onCheckedChange(nextChecked);
       }}
       className={cn(
-        "cursor-pointer border-0 p-px data-checked:bg-primary data-unchecked:bg-primary/30 dark:data-checked:bg-primary dark:data-unchecked:bg-primary/30",
-        size === "sm"
-          ? "data-[size=sm]:h-4 data-[size=sm]:w-7 [&_[data-slot=switch-thumb]]:size-3.5 [&_[data-slot=switch-thumb]]:bg-primary-foreground [&_[data-slot=switch-thumb]]:data-checked:translate-x-[calc(100%-2px)]"
-          : "data-[size=default]:h-[18px] data-[size=default]:w-8 [&_[data-slot=switch-thumb]]:size-4 [&_[data-slot=switch-thumb]]:bg-primary-foreground [&_[data-slot=switch-thumb]]:data-checked:translate-x-[calc(100%-2px)]",
+        "peer group/switch relative inline-flex shrink-0 cursor-pointer items-center rounded-full border-0 p-px transition-colors outline-none after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:ring-2 focus-visible:ring-ring data-checked:bg-primary data-unchecked:bg-primary/30 data-disabled:cursor-not-allowed data-disabled:opacity-50",
+        size === "sm" ? "h-4 w-7" : "h-[18px] w-8",
         className,
       )}
-    />
+    >
+      <SwitchPrimitive.Thumb
+        data-slot="switch-thumb"
+        className={cn(
+          "pointer-events-none block rounded-full bg-primary-foreground ring-0 transition-transform motion-reduce:transition-none data-unchecked:translate-x-0",
+          size === "sm"
+            ? "size-3.5 data-checked:translate-x-[calc(100%-2px)]"
+            : "size-4 data-checked:translate-x-[calc(100%-2px)]",
+        )}
+      />
+    </SwitchPrimitive.Root>
   );
 }
