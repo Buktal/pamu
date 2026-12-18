@@ -88,6 +88,7 @@ function useProjectedStageThread(
     useThreadNavigationStore
       .getState()
       .syncStageThread(subscribedThreadId, { forceClear: stageForceClear });
+    useLayoutStore.getState().pruneSubagentTabsForThread(subscribedThreadId);
   }, [stageForceClear, subscribedThreadId]);
 
   const activeThreadProjection = useThreadProjection(subscribedThreadId);

@@ -491,6 +491,8 @@ export function TurnSegmentsList({
           return (
             <SubagentSummaryRow
               key={segment.id}
+              threadId={threadId}
+              turnId={turnId}
               item={segment.item}
               canCancel={subagentControls?.canCancel}
               cancelling={subagentControls?.cancellingIds.has(nativeId)}

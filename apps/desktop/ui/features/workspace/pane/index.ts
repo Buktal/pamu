@@ -39,4 +39,6 @@ export {
 export {
   WorkspaceSidePane,
   type WorkspaceSidePaneProps,
+  WorkspaceSidePaneView,
+  type WorkspaceSidePaneViewProps,
 } from "./WorkspaceSidePane";

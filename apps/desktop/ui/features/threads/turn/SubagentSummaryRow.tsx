@@ -1,17 +1,17 @@
 /**
  * Compact single-line Subagent summary row rendered inside the parent conversation timeline.
- * Expands inline via local state to show prompt preview, current step summary, and failure detail
- * without external subagent stores or side panes.
+ * Displays status avatar, name, role/task title, running shimmer step, and terminal/error badge;
+ * clicking opens or focuses the corresponding read-only subagent detail tab in the right side pane.
  */
 
 import type { SubagentStatus, TurnItem } from "@pamu/contracts";
 import { cn } from "cn";
 import { Bot, ChevronRight, Square } from "lucide-react";
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey } from "@/i18n";
+import { useLayoutStore } from "@/state";
 
 export type SubagentSummaryRowItem = Extract<
   TurnItem,
@@ -25,13 +25,16 @@ export interface SubagentRowControls {
 }
 
 export interface SubagentSummaryRowProps {
+  threadId?: string;
+  turnId?: string;
   item: SubagentSummaryRowItem;
   canCancel?: boolean;
   cancelling?: boolean;
   onCancel?: () => void;
+  onOpenDetail?: (item: SubagentSummaryRowItem) => void;
 }
 
-const STATUS_DOT_CLASSES: Record<SubagentStatus, string> = {
+export const SUBAGENT_STATUS_DOT_CLASSES: Record<SubagentStatus, string> = {
   pending: "bg-info",
   running: "bg-info",
   waiting: "bg-warning",
@@ -42,7 +45,10 @@ const STATUS_DOT_CLASSES: Record<SubagentStatus, string> = {
   interrupted: "bg-warning",
 };
 
-const STATUS_LABEL_KEYS: Record<SubagentStatus, TranslationKey> = {
+export const SUBAGENT_STATUS_LABEL_KEYS: Record<
+  SubagentStatus,
+  TranslationKey
+> = {
   pending: "subagents.statusPending",
   running: "subagents.statusRunning",
   waiting: "subagents.statusWaiting",
@@ -56,6 +62,16 @@ const STATUS_LABEL_KEYS: Record<SubagentStatus, TranslationKey> = {
 // Returns true while a subagent is pending, actively running, or waiting on user approval.
 export function isSubagentActiveStatus(status: SubagentStatus): boolean {
   return status === "pending" || status === "running" || status === "waiting";
+}
+
+// Resolves a compact tab title for one subagent detail tab.
+export function resolveSubagentTabTitle(item: SubagentSummaryRowItem): string {
+  const name = item.name.trim();
+  const title = item.taskTitle?.trim();
+  if (name && title && title !== name) {
+    return `${name} · ${title}`;
+  }
+  return name || title || item.nativeSubagentId;
 }
 
 // Compact square bot avatar with a corner status dot indicating live or terminal subagent state.
@@ -78,7 +94,7 @@ export function SubagentStatusAvatar({
         data-status={status}
         className={cn(
           "absolute -right-0.5 -bottom-0.5 size-2 rounded-full border border-background",
-          STATUS_DOT_CLASSES[status],
+          SUBAGENT_STATUS_DOT_CLASSES[status],
           isSubagentActiveStatus(status) && "animate-pulse",
         )}
       />
@@ -86,131 +102,110 @@ export function SubagentStatusAvatar({
   );
 }
 
-// Renders one collapsible single-line subagent summary card inline in the parent thread timeline.
+// Renders one single-line subagent summary row that opens/focuses a read-only detail tab in the side pane.
 export function SubagentSummaryRow({
+  threadId = "",
+  turnId = "",
   item,
   canCancel = false,
   cancelling = false,
   onCancel,
+  onOpenDetail,
 }: SubagentSummaryRowProps) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
 
   const isActive = isSubagentActiveStatus(item.status);
-  const statusLabel = t(STATUS_LABEL_KEYS[item.status]);
-  const hasDetails = Boolean(item.promptPreview || item.summary || item.error);
+  const statusLabel = t(SUBAGENT_STATUS_LABEL_KEYS[item.status]);
   const showCancelButton =
     isActive && item.canCancel && Boolean(canCancel && onCancel);
+
+  const handleOpenDetail = () => {
+    if (onOpenDetail) {
+      onOpenDetail(item);
+      return;
+    }
+    if (!threadId) return;
+    useLayoutStore.getState().openSubagentTab({
+      threadId,
+      turnId,
+      itemId: item.id,
+      subagentId: item.subagentId,
+      nativeSubagentId: item.nativeSubagentId,
+      title: resolveSubagentTabTitle(item),
+    });
+  };
 
   return (
     <div
       data-testid="subagent-summary-row"
       data-subagent-id={item.subagentId}
       data-subagent-status={item.status}
-      className="flex flex-col gap-1"
+      className="flex min-w-0 items-center gap-1.5"
     >
-      <div className="flex min-w-0 items-center gap-1.5">
-        <Pressable
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
-          aria-label={`${item.name} ${item.taskTitle ?? ""} ${statusLabel}`.trim()}
-          className="group/subagent flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <SubagentStatusAvatar status={item.status} />
-          <span className="shrink-0 font-medium text-info">{item.name}</span>
-          {item.role && (
-            <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0 text-xs text-muted-foreground">
-              {item.role}
-            </span>
-          )}
-          {item.taskTitle && (
-            <span className="min-w-0 truncate text-muted-foreground">
-              {item.taskTitle}
-            </span>
-          )}
-          {isActive && item.summary && item.summary !== item.taskTitle && (
-            <span
-              data-testid="subagent-live-step"
-              className="min-w-0 truncate text-sm text-subtle-foreground pamu-shimmer-text"
-            >
-              · {item.summary}
-            </span>
-          )}
-          {!isActive && (
-            <span className="ml-auto shrink-0 text-xs text-subtle-foreground">
-              {statusLabel}
-            </span>
-          )}
-          <ChevronRight
-            className={cn(
-              "size-3.5 shrink-0 text-subtle-foreground transition-[opacity,transform]",
-              expanded
-                ? "rotate-90 opacity-100"
-                : "opacity-0 group-hover/subagent:opacity-100 group-focus-visible/subagent:opacity-100",
-            )}
-          />
-        </Pressable>
-
-        {showCancelButton && (
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-testid={`subagent-cancel-${item.nativeSubagentId}`}
-            aria-label={t("subagents.stopActionAria", { name: item.name })}
-            disabled={cancelling}
-            onClick={onCancel}
-            className="shrink-0 gap-1 text-muted-foreground hover:text-foreground"
-          >
-            {cancelling ? (
-              <Spinner className="size-3" />
-            ) : (
-              <Square className="size-2.5 fill-current" />
-            )}
-            <span>
-              {cancelling
-                ? t("subagents.stoppingStatus")
-                : t("subagents.stopAction")}
-            </span>
-          </Button>
+      <Pressable
+        type="button"
+        data-testid="subagent-summary-open-button"
+        onClick={handleOpenDetail}
+        aria-label={t("subagents.openDetailAria", { name: item.name })}
+        className="group/subagent flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-1.5 py-1 text-left text-sm transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <SubagentStatusAvatar status={item.status} />
+        <span className="shrink-0 font-medium text-info">{item.name}</span>
+        {item.role && (
+          <span className="shrink-0 rounded-sm bg-panel px-1.5 py-0 text-xs text-muted-foreground">
+            {item.role}
+          </span>
         )}
-      </div>
+        {item.taskTitle && (
+          <span className="min-w-0 truncate text-muted-foreground">
+            {item.taskTitle}
+          </span>
+        )}
+        {isActive && item.summary && item.summary !== item.taskTitle && (
+          <span
+            data-testid="subagent-live-step"
+            className="min-w-0 truncate text-sm text-subtle-foreground pamu-shimmer-text"
+          >
+            · {item.summary}
+          </span>
+        )}
+        {!isActive && (
+          <span
+            className={cn(
+              "ml-auto shrink-0 text-xs",
+              item.status === "failed"
+                ? "font-medium text-destructive"
+                : "text-subtle-foreground",
+            )}
+          >
+            {statusLabel}
+          </span>
+        )}
+        <ChevronRight className="size-3.5 shrink-0 text-subtle-foreground opacity-0 transition-opacity group-hover/subagent:opacity-100 group-focus-visible/subagent:opacity-100" />
+      </Pressable>
 
-      {expanded && (
-        <div
-          data-testid="subagent-inline-detail"
-          className="ml-7 flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-sm"
+      {showCancelButton && (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          data-testid={`subagent-cancel-${item.nativeSubagentId}`}
+          aria-label={t("subagents.stopActionAria", { name: item.name })}
+          disabled={cancelling}
+          onClick={onCancel}
+          className="shrink-0 gap-1 text-muted-foreground hover:text-foreground"
         >
-          {item.promptPreview && (
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs font-medium text-muted-foreground">
-                {t("subagents.promptLabel")}
-              </span>
-              <p className="whitespace-pre-wrap break-words text-foreground">
-                {item.promptPreview}
-              </p>
-            </div>
+          {cancelling ? (
+            <Spinner className="size-3" />
+          ) : (
+            <Square className="size-2.5 fill-current" />
           )}
-          {item.summary && (
-            <p className="whitespace-pre-wrap break-words text-muted-foreground">
-              {item.summary}
-            </p>
-          )}
-          {item.error && (
-            <div className="flex flex-col gap-0.5 text-destructive">
-              <span className="text-xs font-medium">
-                {t("subagents.failureLabel")}
-              </span>
-              <p className="whitespace-pre-wrap break-words">{item.error}</p>
-            </div>
-          )}
-          {!hasDetails && (
-            <span className="text-xs text-subtle-foreground">
-              {t("subagents.noDetailsHint")}
-            </span>
-          )}
-        </div>
+          <span>
+            {cancelling
+              ? t("subagents.stoppingStatus")
+              : t("subagents.stopAction")}
+          </span>
+        </Button>
       )}
     </div>
   );

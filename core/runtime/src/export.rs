@@ -408,8 +408,12 @@ fn append_session_ops_item_markdown(out: &mut String, item: &TurnItem) {
             name,
             role,
             task_title,
+            prompt_preview,
             status,
             summary,
+            error,
+            trace_items,
+            trace_omitted_count,
             ..
         } => {
             let role_suffix = role
@@ -428,8 +432,53 @@ fn append_session_ops_item_markdown(out: &mut String, item: &TurnItem) {
             {
                 let _ = writeln!(out, "- Task: {task}");
             }
+            if let Some(prompt) = prompt_preview
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+            {
+                let _ = writeln!(out, "- Prompt: {prompt}");
+            }
             if let Some(text) = summary.as_deref().filter(|value| !value.trim().is_empty()) {
                 let _ = writeln!(out, "\n{text}");
+            }
+            if *trace_omitted_count > 0 {
+                let _ = writeln!(
+                    out,
+                    "\n> *({trace_omitted_count} earlier subagent trace entries omitted to stay within retention bounds.)*"
+                );
+            }
+            for entry in trace_items {
+                let heading = entry
+                    .title
+                    .as_deref()
+                    .or(entry.tool_name.as_deref())
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or(entry.kind.as_str());
+                let _ = writeln!(out, "\n- **[{}]**: {heading}", entry.kind.as_str());
+                if let Some(text) = entry
+                    .text
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    let _ = writeln!(out, "  {text}");
+                }
+                if let Some(output) = entry
+                    .output
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    let _ = writeln!(out, "  Output: {output}");
+                }
+                if let Some(entry_err) = entry
+                    .error
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    let _ = writeln!(out, "  Error: {entry_err}");
+                }
+            }
+            if let Some(err) = error.as_deref().filter(|value| !value.trim().is_empty()) {
+                let _ = writeln!(out, "\n> **Subagent Error**: {err}");
             }
             out.push('\n');
         }

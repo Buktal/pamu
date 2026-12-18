@@ -42,6 +42,7 @@ export {
 } from "./submission";
 export { ThreadExportMenu, useThreadExport } from "./ThreadExportMenu";
 export { ThreadView } from "./ThreadView";
+export { SubagentDetailPane } from "./turn/SubagentDetailPane";
 export { dispatchIdempotentTurn, TurnSubmitGuard, threadSubmitRegistry };
 
 // Purges all renderer-local UI state owned by features/threads (scroll/disclosure memory, question drafts, submit guard).

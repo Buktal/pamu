@@ -35,6 +35,8 @@ export {
   utf8ByteLength,
 } from "./draftStore";
 export {
+  type BuiltinSidePaneTab,
+  buildSubagentTabId,
   clampSidebarWidth,
   clampSidePaneSize,
   computeShellPaneVisibility,
@@ -42,10 +44,12 @@ export {
   DEFAULT_SIDEBAR_WIDTH,
   evaluateNarrowViewportCollapse,
   type LayoutStoreState,
+  MAX_OPEN_SUBAGENT_TABS,
   MAX_SIDE_PANE_SIZE,
   MIN_SIDE_PANE_SIZE,
   MIN_SIDEBAR_WIDTH,
   type NarrowCollapseDecision,
+  type OpenSubagentTabInput,
   type PlatformShellChrome,
   resolveMaxSidebarWidth,
   resolvePlatformShellChrome,
@@ -53,6 +57,7 @@ export {
   SIDEBAR_KEYBOARD_STEP,
   SIDEBAR_MAX_WIDTH_RATIO,
   type SidePaneTab,
+  type SubagentSidePaneTab,
   useLayoutStore,
   WORKSPACE_LAYOUT_CONSTRAINTS,
 } from "./layoutStore";

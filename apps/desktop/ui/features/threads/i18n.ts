@@ -313,6 +313,22 @@ export const threadsLocale = defineLocaleBundle({
       stopAction: "停止",
       stopActionAria: "停止子 Agent：{{name}}",
       stoppingStatus: "停止中",
+      openDetailAria: "在右侧栏查看子 Agent「{{name}}」详情",
+      closeTabAria: "关闭子 Agent 页签：{{title}}",
+      activeCapsuleLabel: "{{count}} 个活跃子 Agent",
+      activeCapsuleAria: "查看 {{count}} 个活跃子 Agent",
+      activePopoverTitle: "活跃子 Agent",
+      detailReadOnlyBadge: "只读",
+      detailSummaryOnlyNotice:
+        "当前 Provider 仅上报子 Agent 状态与摘要，未提供细粒度执行轨迹流。",
+      detailTraceOmittedNotice:
+        "已省略较早的 {{count}} 条执行轨迹以保持单轮内存与持久化在安全上界内。",
+      detailTruncatedNotice: "单条内容超出 4 KiB 上界，已截断保留头部。",
+      detailTraceSectionTitle: "执行轨迹",
+      detailEmptyTraceHint: "正在等待子 Agent 输出或暂无轨迹记录。",
+      detailUnavailableTitle: "子 Agent 记录已不可用",
+      detailUnavailableDescription:
+        "当前会话窗口未找到该子 Agent 项，可能已切换到其他会话或历史窗口。",
     },
   },
   "en-US": {
@@ -641,6 +657,24 @@ export const threadsLocale = defineLocaleBundle({
       stopAction: "Stop",
       stopActionAria: "Stop subagent: {{name}}",
       stoppingStatus: "Stopping",
+      openDetailAria: "Inspect subagent {{name}} in side pane",
+      closeTabAria: "Close subagent tab: {{title}}",
+      activeCapsuleLabel: "{{count}} active subagent(s)",
+      activeCapsuleAria: "View {{count}} active subagent(s)",
+      activePopoverTitle: "Active Subagents",
+      detailReadOnlyBadge: "Read-only",
+      detailSummaryOnlyNotice:
+        "This Provider reports lifecycle summaries only and does not expose a fine-grained subagent trace stream.",
+      detailTraceOmittedNotice:
+        "{{count}} earlier trace entries were omitted to stay within retention bounds.",
+      detailTruncatedNotice:
+        "This entry exceeded the 4 KiB field limit and was truncated.",
+      detailTraceSectionTitle: "Execution Trace",
+      detailEmptyTraceHint:
+        "Waiting for subagent output or no trace entries yet.",
+      detailUnavailableTitle: "Subagent record unavailable",
+      detailUnavailableDescription:
+        "This subagent item is not present in the active thread window.",
     },
   },
 });

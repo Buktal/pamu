@@ -8,7 +8,10 @@ use pamu_provider_api::{
 };
 use uuid::Uuid;
 
-use crate::model::TurnItem;
+use crate::model::{
+    MAX_SUBAGENT_TRACE_ITEM_BYTES, MAX_SUBAGENT_TRACE_ITEMS, MAX_SUBAGENT_TRACE_TOTAL_BYTES,
+    SubagentTraceEntry, TurnItem,
+};
 
 use super::truncate_utf8_head_str;
 
@@ -38,6 +41,127 @@ fn cap_optional_utf8(value: Option<&str>, max_bytes: usize) -> Option<String> {
         .map(|s| truncate_utf8_head_str(s, max_bytes).0)
 }
 
+/// Truncates an optional string preserving whitespace and reporting whether bytes were omitted.
+fn cap_field_utf8(value: Option<&str>, max_bytes: usize) -> (Option<String>, bool) {
+    let Some(raw) = value.filter(|s| !s.is_empty()) else {
+        return (None, false);
+    };
+    let (capped, truncated) = truncate_utf8_head_str(raw, max_bytes);
+    (Some(capped), truncated)
+}
+
+/// Appends `chunk` onto an optional bounded UTF-8 buffer capped at `MAX_SUBAGENT_TRACE_ITEM_BYTES`.
+fn append_capped_utf8(target: &mut Option<String>, chunk: Option<&str>, truncated: &mut bool) {
+    let Some(extra) = chunk.filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let current = target.get_or_insert_with(String::new);
+    if current.len() >= MAX_SUBAGENT_TRACE_ITEM_BYTES {
+        *truncated = true;
+        return;
+    }
+    let remaining = MAX_SUBAGENT_TRACE_ITEM_BYTES - current.len();
+    let (piece, was_cut) = truncate_utf8_head_str(extra, remaining);
+    current.push_str(&piece);
+    if was_cut {
+        *truncated = true;
+    }
+}
+
+/// Merges one incoming `SubagentItemDelta` into an existing or newly appended `SubagentTraceEntry`.
+fn upsert_trace_entry(trace_items: &mut Vec<SubagentTraceEntry>, delta: &SubagentItemDelta) {
+    let entry = if let Some(existing) = trace_items
+        .iter_mut()
+        .find(|item| item.item_id == delta.item_id)
+    {
+        existing
+    } else {
+        let (capped_id, id_cut) =
+            truncate_utf8_head_str(&delta.item_id, MAX_SUBAGENT_TRACE_ITEM_BYTES);
+        trace_items.push(SubagentTraceEntry {
+            item_id: capped_id,
+            kind: delta.kind,
+            title: None,
+            tool_name: None,
+            tool_kind: delta.tool_kind,
+            status: delta.status,
+            text: None,
+            input_preview: None,
+            output: None,
+            error: None,
+            truncated: id_cut,
+            completed: delta.completed,
+        });
+        trace_items
+            .last_mut()
+            .expect("just pushed SubagentTraceEntry")
+    };
+
+    entry.kind = delta.kind;
+    if let Some(kind) = delta.tool_kind {
+        entry.tool_kind = Some(kind);
+    }
+    if let Some(status) = delta.status {
+        entry.status = Some(status);
+    }
+    if let (Some(title), cut) =
+        cap_field_utf8(delta.title.as_deref(), MAX_SUBAGENT_TRACE_ITEM_BYTES)
+    {
+        entry.title = Some(title);
+        entry.truncated |= cut;
+    }
+    if let (Some(tool_name), cut) =
+        cap_field_utf8(delta.tool_name.as_deref(), MAX_SUBAGENT_TRACE_ITEM_BYTES)
+    {
+        entry.tool_name = Some(tool_name);
+        entry.truncated |= cut;
+    }
+    if let (Some(input_preview), cut) = cap_field_utf8(
+        delta.input_preview.as_deref(),
+        MAX_SUBAGENT_TRACE_ITEM_BYTES,
+    ) {
+        entry.input_preview = Some(input_preview);
+        entry.truncated |= cut;
+    }
+    if let (Some(err), cut) = cap_field_utf8(delta.error.as_deref(), MAX_SUBAGENT_TRACE_ITEM_BYTES)
+    {
+        entry.error = Some(err);
+        entry.truncated |= cut;
+    }
+    append_capped_utf8(
+        &mut entry.text,
+        delta.text_delta.as_deref(),
+        &mut entry.truncated,
+    );
+    append_capped_utf8(
+        &mut entry.output,
+        delta.output_delta.as_deref(),
+        &mut entry.truncated,
+    );
+    if delta.completed {
+        entry.completed = true;
+    }
+}
+
+/// Enforces both item-count (128) and aggregate-byte (64 KiB) upper bounds by evicting oldest
+/// non-latest trace entries and incrementing `omitted_count`.
+fn enforce_trace_bounds(trace_items: &mut Vec<SubagentTraceEntry>, omitted_count: &mut u32) {
+    while trace_items.len() > MAX_SUBAGENT_TRACE_ITEMS {
+        trace_items.remove(0);
+        *omitted_count = omitted_count.saturating_add(1);
+    }
+
+    let mut total_bytes: usize = trace_items
+        .iter()
+        .map(SubagentTraceEntry::payload_bytes)
+        .sum();
+    while total_bytes > MAX_SUBAGENT_TRACE_TOTAL_BYTES && trace_items.len() > 1 {
+        let removed = trace_items.remove(0);
+        total_bytes = total_bytes.saturating_sub(removed.payload_bytes());
+        *omitted_count = omitted_count.saturating_add(1);
+    }
+}
+
 /// Builds or merges one `TurnItem::SubagentSummary` from an incoming `SubagentLifecycleUpdate`.
 pub(crate) fn merge_subagent_lifecycle_item(
     existing: Option<&TurnItem>,
@@ -47,28 +171,55 @@ pub(crate) fn merge_subagent_lifecycle_item(
 ) -> TurnItem {
     const MAX_PREVIEW_BYTES: usize = 4096;
     let (subagent_id, item_id) = subagent_item_identity(turn_id, &update.native_subagent_id);
-    let (prev_role, prev_title, prev_prompt, prev_summary, prev_error, prev_started, prev_ended) =
-        match existing {
-            Some(TurnItem::SubagentSummary {
-                role,
-                task_title,
-                prompt_preview,
-                summary,
-                error,
-                started_at,
-                ended_at,
-                ..
-            }) => (
-                role.clone(),
-                task_title.clone(),
-                prompt_preview.clone(),
-                summary.clone(),
-                error.clone(),
-                *started_at,
-                *ended_at,
-            ),
-            _ => (None, None, None, None, None, now_ms, None),
-        };
+    let (
+        prev_role,
+        prev_title,
+        prev_prompt,
+        prev_has_stream,
+        prev_summary,
+        prev_error,
+        prev_trace_items,
+        prev_omitted_count,
+        prev_started,
+        prev_ended,
+    ) = match existing {
+        Some(TurnItem::SubagentSummary {
+            role,
+            task_title,
+            prompt_preview,
+            has_detailed_stream,
+            summary,
+            error,
+            trace_items,
+            trace_omitted_count,
+            started_at,
+            ended_at,
+            ..
+        }) => (
+            role.clone(),
+            task_title.clone(),
+            prompt_preview.clone(),
+            *has_detailed_stream,
+            summary.clone(),
+            error.clone(),
+            trace_items.clone(),
+            *trace_omitted_count,
+            *started_at,
+            *ended_at,
+        ),
+        _ => (
+            None,
+            None,
+            None,
+            false,
+            None,
+            None,
+            Vec::new(),
+            0,
+            now_ms,
+            None,
+        ),
+    };
     let ended_at = if update.status.is_terminal() {
         Some(prev_ended.unwrap_or(now_ms))
     } else {
@@ -85,14 +236,17 @@ pub(crate) fn merge_subagent_lifecycle_item(
             .or(prev_prompt),
         status: update.status,
         can_cancel: update.status.is_active() && update.can_cancel,
+        has_detailed_stream: prev_has_stream || update.has_detailed_stream,
         summary: cap_optional_utf8(update.current_step_summary.as_deref(), 512).or(prev_summary),
         error: cap_optional_utf8(update.error.as_deref(), MAX_PREVIEW_BYTES).or(prev_error),
+        trace_items: prev_trace_items,
+        trace_omitted_count: prev_omitted_count,
         started_at: prev_started,
         ended_at,
     }
 }
 
-/// Updates one `TurnItem::SubagentSummary` with a concise live step/failure delta preview.
+/// Updates one `TurnItem::SubagentSummary` with a live step preview and bounded trace entry merge.
 pub(crate) fn merge_subagent_delta_item(
     existing: Option<&TurnItem>,
     turn_id: Uuid,
@@ -121,12 +275,19 @@ pub(crate) fn merge_subagent_delta_item(
         prompt_preview,
         status,
         can_cancel,
+        has_detailed_stream: _,
         summary,
         error,
+        trace_items,
+        trace_omitted_count,
         started_at,
         ended_at,
     }) = existing
     {
+        let mut next_trace = trace_items.clone();
+        let mut next_omitted = *trace_omitted_count;
+        upsert_trace_entry(&mut next_trace, delta);
+        enforce_trace_bounds(&mut next_trace, &mut next_omitted);
         return TurnItem::SubagentSummary {
             id: id.clone(),
             subagent_id: *subagent_id,
@@ -137,13 +298,20 @@ pub(crate) fn merge_subagent_delta_item(
             prompt_preview: prompt_preview.clone(),
             status: *status,
             can_cancel: *can_cancel && status.is_active(),
+            has_detailed_stream: true,
             summary: step_text.or_else(|| summary.clone()),
             error: err_text.or(failure_text).or_else(|| error.clone()),
+            trace_items: next_trace,
+            trace_omitted_count: next_omitted,
             started_at: *started_at,
             ended_at: *ended_at,
         };
     }
     let (subagent_id, item_id) = subagent_item_identity(turn_id, &delta.native_subagent_id);
+    let mut trace_items = Vec::new();
+    let mut trace_omitted_count = 0;
+    upsert_trace_entry(&mut trace_items, delta);
+    enforce_trace_bounds(&mut trace_items, &mut trace_omitted_count);
     TurnItem::SubagentSummary {
         id: item_id,
         subagent_id,
@@ -154,8 +322,11 @@ pub(crate) fn merge_subagent_delta_item(
         prompt_preview: None,
         status: SubagentStatus::Running,
         can_cancel: false,
+        has_detailed_stream: true,
         summary: step_text,
         error: err_text.or(failure_text),
+        trace_items,
+        trace_omitted_count,
         started_at: now_ms,
         ended_at: None,
     }

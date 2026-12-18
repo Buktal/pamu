@@ -250,3 +250,172 @@ mod terminal {
         assert!(cjk.output().len() <= 10);
     }
 }
+
+mod subagent_trace_bounds_tests {
+    use pamu_provider_api::{
+        SubagentItemDelta, SubagentItemKind, SubagentLifecycleUpdate, SubagentStatus, ToolKind,
+    };
+    use uuid::Uuid;
+
+    use crate::{
+        model::{
+            MAX_SUBAGENT_TRACE_ITEM_BYTES, MAX_SUBAGENT_TRACE_ITEMS,
+            MAX_SUBAGENT_TRACE_TOTAL_BYTES, SubagentTraceEntry, TurnItem,
+        },
+        turn::subagent::{merge_subagent_delta_item, merge_subagent_lifecycle_item},
+    };
+
+    fn make_delta(item_id: &str, text: Option<&str>, output: Option<&str>) -> SubagentItemDelta {
+        SubagentItemDelta {
+            native_subagent_id: "sub-1".into(),
+            item_id: item_id.into(),
+            kind: SubagentItemKind::AssistantText,
+            title: Some(format!("Step {item_id}")),
+            tool_name: None,
+            tool_kind: None,
+            status: None,
+            text_delta: text.map(String::from),
+            input_preview: None,
+            output_delta: output.map(String::from),
+            error: None,
+            completed: false,
+        }
+    }
+
+    /// Verifies summary-only providers keep `has_detailed_stream = false` without synthesizing trace entries.
+    #[test]
+    fn summary_only_lifecycle_preserves_false_detailed_stream_flag() {
+        let turn_id = Uuid::new_v4();
+        let item = merge_subagent_lifecycle_item(
+            None,
+            turn_id,
+            &SubagentLifecycleUpdate {
+                native_subagent_id: "sub-summary".into(),
+                parent_tool_call_id: None,
+                name: "Summary Agent".into(),
+                role: Some("research".into()),
+                task_title: Some("Summarize files".into()),
+                prompt_preview: Some("Inspect README".into()),
+                status: SubagentStatus::Running,
+                can_cancel: false,
+                has_detailed_stream: false,
+                current_step_summary: Some("Reading files".into()),
+                error: None,
+            },
+            1_000,
+        );
+        match item {
+            TurnItem::SubagentSummary {
+                has_detailed_stream,
+                trace_items,
+                trace_omitted_count,
+                ..
+            } => {
+                assert!(!has_detailed_stream);
+                assert!(trace_items.is_empty());
+                assert_eq!(trace_omitted_count, 0);
+            }
+            other => panic!("expected SubagentSummary, got {other:?}"),
+        }
+    }
+
+    /// Verifies incremental merging by item_id, UTF-8 safe 4 KiB field truncation, 128-item cap, and 64 KiB total cap.
+    #[test]
+    fn enforces_per_field_4kib_128_items_and_64kib_total_trace_bounds() {
+        let turn_id = Uuid::new_v4();
+        let mut current = merge_subagent_lifecycle_item(
+            None,
+            turn_id,
+            &SubagentLifecycleUpdate {
+                native_subagent_id: "sub-1".into(),
+                parent_tool_call_id: None,
+                name: "Worker".into(),
+                role: Some("implement".into()),
+                task_title: Some("Run suite".into()),
+                prompt_preview: None,
+                status: SubagentStatus::Running,
+                can_cancel: true,
+                has_detailed_stream: true,
+                current_step_summary: None,
+                error: None,
+            },
+            1_000,
+        );
+
+        // Incremental merge into the same item_id with multibyte UTF-8 exceeding 4 KiB.
+        let cjk_chunk = "汉".repeat(1_000); // 3000 bytes
+        let mut tool_delta = make_delta("tool-1", Some(&cjk_chunk), Some(&cjk_chunk));
+        tool_delta.kind = SubagentItemKind::ToolCall;
+        tool_delta.tool_name = Some("shell".into());
+        tool_delta.tool_kind = Some(ToolKind::Command);
+        current = merge_subagent_delta_item(Some(&current), turn_id, &tool_delta, 1_100);
+        current = merge_subagent_delta_item(Some(&current), turn_id, &tool_delta, 1_200);
+
+        if let TurnItem::SubagentSummary {
+            has_detailed_stream,
+            trace_items,
+            ..
+        } = &current
+        {
+            assert!(*has_detailed_stream);
+            assert_eq!(trace_items.len(), 1);
+            let entry = &trace_items[0];
+            assert!(entry.truncated);
+            assert!(entry.text.as_deref().unwrap_or("").len() <= MAX_SUBAGENT_TRACE_ITEM_BYTES);
+            assert!(entry.output.as_deref().unwrap_or("").len() <= MAX_SUBAGENT_TRACE_ITEM_BYTES);
+        } else {
+            panic!("expected SubagentSummary");
+        }
+
+        // Exceed 128 items (push 135 small items) and confirm eviction increments trace_omitted_count.
+        let mut count_bounded = current.clone();
+        for idx in 0..135 {
+            let delta = make_delta(&format!("small-{idx}"), Some("ok"), None);
+            count_bounded =
+                merge_subagent_delta_item(Some(&count_bounded), turn_id, &delta, 2_000 + idx);
+        }
+        if let TurnItem::SubagentSummary {
+            trace_items,
+            trace_omitted_count,
+            ..
+        } = &count_bounded
+        {
+            assert_eq!(trace_items.len(), MAX_SUBAGENT_TRACE_ITEMS);
+            assert_eq!(*trace_omitted_count, 8);
+            assert_eq!(
+                trace_items.last().map(|entry| entry.item_id.as_str()),
+                Some("small-134")
+            );
+        } else {
+            panic!("expected SubagentSummary");
+        }
+
+        // Exceed 64 KiB aggregate byte cap with 30 x 3 KiB items (~90 KiB).
+        let big_text = "x".repeat(3 * 1024);
+        let mut byte_bounded = current;
+        for idx in 0..30 {
+            let delta = make_delta(&format!("big-{idx}"), Some(&big_text), None);
+            byte_bounded =
+                merge_subagent_delta_item(Some(&byte_bounded), turn_id, &delta, 3_000 + idx);
+        }
+        if let TurnItem::SubagentSummary {
+            trace_items,
+            trace_omitted_count,
+            ..
+        } = &byte_bounded
+        {
+            let total_bytes: usize = trace_items
+                .iter()
+                .map(SubagentTraceEntry::payload_bytes)
+                .sum();
+            assert!(total_bytes <= MAX_SUBAGENT_TRACE_TOTAL_BYTES);
+            assert!(*trace_omitted_count > 0);
+            assert_eq!(
+                trace_items.last().map(|entry| entry.item_id.as_str()),
+                Some("big-29")
+            );
+        } else {
+            panic!("expected SubagentSummary");
+        }
+    }
+}

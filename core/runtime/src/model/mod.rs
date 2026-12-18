@@ -2,11 +2,16 @@
 //! and TypeScript contract exports shared with `@pamu/contracts`.
 
 mod exit;
+mod subagent;
 
 pub use exit::{
     ActiveLocalGitWriteSummary, ActiveMcpToolCallSummary, ActiveTerminalSummary, ActiveTurnSummary,
     LocalGitWriteKind, PendingInteractionKind, PendingInteractionSummary, ReconciledTurn,
     RuntimeExitSummary,
+};
+pub use subagent::{
+    MAX_OPEN_SUBAGENT_TABS, MAX_SUBAGENT_TRACE_ITEM_BYTES, MAX_SUBAGENT_TRACE_ITEMS,
+    MAX_SUBAGENT_TRACE_TOTAL_BYTES, SubagentTraceEntry,
 };
 
 use std::path::PathBuf;
@@ -435,9 +440,15 @@ pub enum TurnItem {
         status: SubagentStatus,
         #[serde(default)]
         can_cancel: bool,
+        #[serde(default)]
+        has_detailed_stream: bool,
         summary: Option<String>,
         #[serde(default)]
         error: Option<String>,
+        #[serde(default)]
+        trace_items: Vec<SubagentTraceEntry>,
+        #[serde(default)]
+        trace_omitted_count: u32,
         #[ts(type = "number")]
         started_at: i64,
         #[ts(type = "number | null")]

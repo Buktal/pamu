@@ -28,7 +28,7 @@ import {
   TerminalDrawer,
   useTerminalStore,
 } from "@/features/terminal";
-import { ThreadExportMenu } from "@/features/threads";
+import { SubagentDetailPane, ThreadExportMenu } from "@/features/threads";
 import { UsageStatsSection } from "@/features/usage";
 import {
   deleteArchivedWorkspaceThreads,
@@ -389,6 +389,9 @@ export function ShellHorizontalCanvas({
                 changesSlot={
                   <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
                 }
+                renderSubagentDetailPane={(tab) => (
+                  <SubagentDetailPane tab={tab} />
+                )}
               />
             </DiffWorkerPoolProvider>
           </div>

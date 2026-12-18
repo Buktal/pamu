@@ -1,0 +1,301 @@
+/**
+ * Regression suite for read-only subagent side-pane tabs, 8-tab LRU eviction, thread-switch pruning,
+ * single-line timeline SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and
+ * WorkspaceSidePane multi-tab header rendering.
+ */
+
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  MAX_OPEN_SUBAGENT_TABS,
+  MAX_SUBAGENT_TRACE_ITEM_BYTES,
+  MAX_SUBAGENT_TRACE_ITEMS,
+  MAX_SUBAGENT_TRACE_TOTAL_BYTES,
+  type Turn,
+} from "@pamu/contracts";
+import { renderToStaticMarkup } from "react-dom/server";
+import { I18nextProvider } from "react-i18next";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  ActiveSubagentsCapsule,
+  collectActiveSubagents,
+} from "@/features/threads/turn/ActiveSubagentsCapsule";
+import { SubagentDetailPaneContent } from "@/features/threads/turn/SubagentDetailPane";
+import {
+  resolveSubagentTabTitle,
+  SubagentSummaryRow,
+  type SubagentSummaryRowItem,
+} from "@/features/threads/turn/SubagentSummaryRow";
+import { WorkspaceSidePaneView } from "@/features/workspace/pane";
+import i18n from "@/i18n";
+import { buildSubagentTabId, useLayoutStore } from "@/state";
+
+function renderHtml(element: React.ReactElement): string {
+  return renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <TooltipProvider>{element}</TooltipProvider>
+    </I18nextProvider>,
+  );
+}
+
+function makeSubagentItem(
+  overrides: Partial<SubagentSummaryRowItem> = {},
+): SubagentSummaryRowItem {
+  return {
+    kind: "subagent_summary",
+    id: "subagent-uuid-1",
+    subagentId: "uuid-1",
+    nativeSubagentId: "native-1",
+    name: "Code Scout",
+    role: "explore",
+    taskTitle: "Inspect authentication guards",
+    promptPreview: "Find all token verification branches.",
+    status: "running",
+    canCancel: true,
+    hasDetailedStream: true,
+    summary: "Reading middleware.ts",
+    error: null,
+    traceItems: [
+      {
+        itemId: "trace-1",
+        kind: "assistant_text",
+        title: null,
+        toolName: null,
+        toolKind: null,
+        status: null,
+        text: "Located 3 middleware entry points.",
+        inputPreview: null,
+        output: null,
+        error: null,
+        truncated: false,
+        completed: true,
+      },
+      {
+        itemId: "trace-2",
+        kind: "tool_call",
+        title: "rg verifyToken",
+        toolName: "search",
+        toolKind: "search",
+        status: "running",
+        text: null,
+        inputPreview: "pattern: verifyToken",
+        output: "src/auth.ts:42",
+        error: null,
+        truncated: false,
+        completed: false,
+      },
+    ],
+    traceOmittedCount: 0,
+    startedAt: 1_000,
+    endedAt: null,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  useLayoutStore.setState({
+    sidePaneOpen: false,
+    sidePaneTab: "files",
+    activeSidePaneTabId: "files",
+    subagentTabs: [],
+  });
+});
+
+describe("Single-source subagent capacity contracts and LRU side-pane tab management", () => {
+  test("exports Rust single-source capacity constants to @pamu/contracts", () => {
+    expect(MAX_SUBAGENT_TRACE_ITEMS).toBe(128);
+    expect(MAX_SUBAGENT_TRACE_ITEM_BYTES).toBe(4096);
+    expect(MAX_SUBAGENT_TRACE_TOTAL_BYTES).toBe(65536);
+    expect(MAX_OPEN_SUBAGENT_TABS).toBe(8);
+  });
+
+  test("opens, deduplicates, enforces 8-tab LRU eviction, closes with neighbor fallback, and prunes on thread switch", () => {
+    const store = useLayoutStore.getState();
+
+    // Open 8 distinct tabs on thread-1.
+    for (let i = 1; i <= MAX_OPEN_SUBAGENT_TABS; i += 1) {
+      store.openSubagentTab({
+        threadId: "thread-1",
+        turnId: "turn-1",
+        itemId: `subagent-id-${i}`,
+        subagentId: `id-${i}`,
+        nativeSubagentId: `native-${i}`,
+        title: `Worker ${i}`,
+      });
+    }
+
+    let state = useLayoutStore.getState();
+    expect(state.sidePaneOpen).toBe(true);
+    expect(state.subagentTabs).toHaveLength(MAX_OPEN_SUBAGENT_TABS);
+    expect(state.activeSidePaneTabId).toBe(
+      buildSubagentTabId("thread-1", "id-8"),
+    );
+
+    // Touch id-1 so id-2 becomes least-recently-accessed.
+    state.setActiveSidePaneTabId(buildSubagentTabId("thread-1", "id-1"));
+
+    // Opening a 9th tab must evict id-2 (not id-1 which is active/most recent).
+    state.openSubagentTab({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "subagent-id-9",
+      subagentId: "id-9",
+      nativeSubagentId: "native-9",
+      title: "Worker 9",
+    });
+
+    state = useLayoutStore.getState();
+    expect(state.subagentTabs).toHaveLength(MAX_OPEN_SUBAGENT_TABS);
+    expect(state.subagentTabs.some((t) => t.subagentId === "id-2")).toBe(false);
+    expect(state.subagentTabs.some((t) => t.subagentId === "id-1")).toBe(true);
+    expect(state.subagentTabs.some((t) => t.subagentId === "id-9")).toBe(true);
+    expect(state.activeSidePaneTabId).toBe(
+      buildSubagentTabId("thread-1", "id-9"),
+    );
+
+    // Closing active tab id-9 falls back to previous neighbor (id-8).
+    state.closeSubagentTab(buildSubagentTabId("thread-1", "id-9"));
+    state = useLayoutStore.getState();
+    expect(state.activeSidePaneTabId).toBe(
+      buildSubagentTabId("thread-1", "id-8"),
+    );
+
+    // Switching to another thread prunes all thread-1 subagent tabs and restores built-in tab.
+    state.pruneSubagentTabsForThread("thread-2");
+    state = useLayoutStore.getState();
+    expect(state.subagentTabs).toHaveLength(0);
+    expect(state.activeSidePaneTabId).toBe("files");
+  });
+});
+
+describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and WorkspaceSidePane multi-tab bar", () => {
+  test("renders single-line SubagentSummaryRow without inline expansion box", () => {
+    const item = makeSubagentItem();
+    expect(resolveSubagentTabTitle(item)).toBe(
+      "Code Scout · Inspect authentication guards",
+    );
+
+    const html = renderHtml(
+      <SubagentSummaryRow
+        threadId="thread-1"
+        turnId="turn-1"
+        item={item}
+        canCancel
+        onCancel={() => {}}
+      />,
+    );
+    expect(html).toContain('data-testid="subagent-summary-row"');
+    expect(html).toContain('data-testid="subagent-summary-open-button"');
+    expect(html).toContain('data-testid="subagent-cancel-native-1"');
+    expect(html).not.toContain('data-testid="subagent-inline-detail"');
+  });
+
+  test("collects active subagents and renders 32px frosted ActiveSubagentsCapsule", () => {
+    const activeItem = makeSubagentItem({ status: "running" });
+    const doneItem = makeSubagentItem({
+      id: "subagent-uuid-done",
+      subagentId: "uuid-done",
+      nativeSubagentId: "native-done",
+      status: "completed",
+      canCancel: false,
+    });
+    const turns = [
+      {
+        id: "turn-1",
+        items: [activeItem, doneItem],
+      },
+    ] as unknown as Turn[];
+
+    const active = collectActiveSubagents(turns);
+    expect(active).toHaveLength(1);
+    expect(active[0]?.item.subagentId).toBe("uuid-1");
+
+    const html = renderHtml(
+      <ActiveSubagentsCapsule
+        threadId="thread-1"
+        entries={active}
+        controls={{
+          canCancel: true,
+          cancellingIds: new Set(),
+          onCancel: () => {},
+        }}
+      />,
+    );
+    expect(html).toContain('data-testid="active-subagents-capsule"');
+    expect(html).toContain("h-8");
+    expect(html).toContain("backdrop-blur-md");
+  });
+
+  test("renders SubagentDetailPaneContent with detailed trace + omission notice and honest summary-only fallback", () => {
+    const detailedHtml = renderHtml(
+      <SubagentDetailPaneContent
+        threadId="thread-1"
+        item={makeSubagentItem({ traceOmittedCount: 5 })}
+        canCancel
+        onCancel={() => {}}
+      />,
+    );
+    expect(detailedHtml).toContain('data-testid="subagent-detail-pane"');
+    expect(detailedHtml).toContain('data-detailed-stream="true"');
+    expect(detailedHtml).toContain('data-testid="subagent-detail-stop-button"');
+    expect(detailedHtml).toContain(
+      'data-testid="subagent-trace-omitted-notice"',
+    );
+    expect(detailedHtml).toContain('data-trace-kind="assistant_text"');
+    expect(detailedHtml).toContain('data-trace-kind="tool_call"');
+    expect(detailedHtml).toContain(
+      'data-testid="subagent-trace-tool-progress"',
+    );
+
+    const summaryOnlyHtml = renderHtml(
+      <SubagentDetailPaneContent
+        threadId="thread-1"
+        item={makeSubagentItem({
+          status: "completed",
+          canCancel: false,
+          hasDetailedStream: false,
+          traceItems: [],
+          summary: "Summarized auth module.",
+        })}
+      />,
+    );
+    expect(summaryOnlyHtml).toContain('data-detailed-stream="false"');
+    expect(summaryOnlyHtml).toContain(
+      'data-testid="subagent-summary-only-notice"',
+    );
+    expect(summaryOnlyHtml).toContain("Summarized auth module.");
+  });
+
+  test("renders WorkspaceSidePaneView with permanent Files/Changes tabs and closable subagent tab slot", () => {
+    const tabId = useLayoutStore.getState().openSubagentTab({
+      threadId: "thread-1",
+      turnId: "turn-1",
+      itemId: "subagent-uuid-1",
+      subagentId: "uuid-1",
+      nativeSubagentId: "native-1",
+      title: "Code Scout",
+    });
+    const state = useLayoutStore.getState();
+
+    const html = renderHtml(
+      <WorkspaceSidePaneView
+        executionRoot={null}
+        sidePaneTab={state.sidePaneTab}
+        activeSidePaneTabId={tabId}
+        subagentTabs={state.subagentTabs}
+        platform="windows"
+        onSelectTab={() => {}}
+        onCloseSubagentTab={() => {}}
+        onClosePane={() => {}}
+        renderSubagentDetailPane={(tab) => (
+          <div data-testid="injected-subagent-slot">{tab.title}</div>
+        )}
+      />,
+    );
+
+    expect(html).toContain('data-testid="side-pane-tab-files"');
+    expect(html).toContain('data-testid="side-pane-tab-changes"');
+    expect(html).toContain('data-testid="side-pane-tab-subagent-uuid-1"');
+    expect(html).toContain('data-testid="side-pane-close-subagent-uuid-1"');
+    expect(html).toContain('data-testid="injected-subagent-slot"');
+  });
+});

@@ -73,6 +73,10 @@ import {
 import { ConversationTimeline } from "./timeline/ConversationTimeline";
 import { ThreadSearchBar } from "./timeline/ThreadSearchBar";
 import { buildTimelineRows } from "./timeline/timelineModel";
+import {
+  ActiveSubagentsCapsule,
+  collectActiveSubagents,
+} from "./turn/ActiveSubagentsCapsule";
 import { useThreadActions } from "./useThreadActions";
 import { useThreadSearch } from "./useThreadSearch";
 
@@ -490,6 +494,7 @@ export function ThreadView({
     composerGitSlot !== null;
   const showExecutionPlanCapsule =
     executionPlan !== null && executionPlan.steps.length > 0;
+  const activeSubagents = useMemo(() => collectActiveSubagents(turns), [turns]);
   const hasUnsentDraft =
     draft.trim().length > 0 ||
     (richDraft?.references.length ?? 0) > 0 ||
@@ -649,6 +654,15 @@ export function ThreadView({
         showExecutionPlanCapsule={showExecutionPlanCapsule}
         showComposerGitPill={showComposerGitPill}
         composerGitSlot={composerGitSlot}
+        activeSubagentsSlot={
+          activeSubagents.length > 0 ? (
+            <ActiveSubagentsCapsule
+              threadId={thread.id}
+              entries={activeSubagents}
+              controls={actions.subagentControls}
+            />
+          ) : null
+        }
         activeTurn={activeTurn}
         pendingSwitchDraft={providerSwitch.draft}
         sourceProviderLabel={providerLabel}
