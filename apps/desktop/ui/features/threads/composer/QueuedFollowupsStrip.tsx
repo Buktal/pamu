@@ -34,7 +34,7 @@ export function QueuedFollowupsStrip({
   return (
     <div
       data-testid="queued-followups-strip"
-      className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel px-3.5 py-2.5"
+      className="mx-auto mb-2 flex w-full max-w-6xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel px-3.5 py-2"
     >
       <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
         <span>

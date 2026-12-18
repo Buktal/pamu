@@ -7,6 +7,9 @@ export { cn } from "cn";
 /** Shared LRU upper bound for per-thread renderer caches (projections, scroll positions, send errors, submit guards). */
 export const MAX_CACHED_THREADS = 20;
 
+/** Unified wide content axis (1152px) shared across formal thread timeline, banners, docks, and composer trays. */
+export const THREAD_CONTENT_AXIS_CLASS = "mx-auto w-full max-w-6xl";
+
 const utf8Encoder = new TextEncoder();
 
 // Returns the exact UTF-8 byte length of a JavaScript string without mutating input.

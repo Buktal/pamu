@@ -138,35 +138,37 @@ export function ProviderNoticeBanner({
 
   return (
     <div
-      className="flex shrink-0 flex-col gap-2 px-6 pt-3"
+      className="flex shrink-0 flex-col px-6 pt-3"
       data-testid="provider-notice-banner"
     >
-      {visibleNotices.map((notice) => {
-        const key = providerNoticeKey(notice);
-        const { title, description } = formatProviderNotice(notice, t);
-        return (
-          <StatusAlert
-            key={key}
-            tone="warning"
-            density="compact"
-            icon={<AlertTriangle />}
-            title={title}
-            description={description}
-            data-testid={`provider-notice-${notice.kind}`}
-            action={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("thread.providerNoticeDismissAction")}
-                onClick={() => dismissProviderNotice(threadId, key)}
-              >
-                <X />
-              </Button>
-            }
-          />
-        );
-      })}
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-2">
+        {visibleNotices.map((notice) => {
+          const key = providerNoticeKey(notice);
+          const { title, description } = formatProviderNotice(notice, t);
+          return (
+            <StatusAlert
+              key={key}
+              tone="warning"
+              density="compact"
+              icon={<AlertTriangle />}
+              title={title}
+              description={description}
+              data-testid={`provider-notice-${notice.kind}`}
+              action={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("thread.providerNoticeDismissAction")}
+                  onClick={() => dismissProviderNotice(threadId, key)}
+                >
+                  <X />
+                </Button>
+              }
+            />
+          );
+        })}
+      </div>
     </div>
   );
 }

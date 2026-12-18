@@ -17,6 +17,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { prefersReducedMotion } from "@/components/motion";
 import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import { isImeComposing } from "@/lib/shortcuts";
 import type { ThreadForkContext } from "../fork";
@@ -28,7 +29,14 @@ import {
   ThreadHistoryTopBar,
 } from "./ThreadHistoryControls";
 import {
+  buildTurnNavigatorItems,
+  shouldShowTurnNavigator,
+  type TurnNavigatorItem,
+  TurnNavigatorRail,
+} from "./TurnNavigatorRail";
+import {
   createDomTimelineViewportPort,
+  escapeAttrValue,
   TIMELINE_ROW_KEY_ATTR,
 } from "./timelineDomPort";
 import {
@@ -139,10 +147,17 @@ export function ConversationTimeline({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const liveTailRef = useRef<HTMLDivElement | null>(null);
   const [pinnedToBottom, setPinnedToBottom] = useState(true);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [activeNavIndex, setActiveNavIndex] = useState(0);
 
   const { frozenRows, liveTailRows } = useMemo(
     () => partitionTimelineRows(rows),
     [rows],
+  );
+  const navItems = useMemo(() => buildTurnNavigatorItems(rows), [rows]);
+  const showTurnNavigator = shouldShowTurnNavigator(
+    navItems.length,
+    containerWidth,
   );
 
   // Index search matches by global rowIndex so both frozen and live-tail rows render highlights in O(matches-in-row).
@@ -271,10 +286,17 @@ export function ConversationTimeline({
     };
     node.addEventListener("keydown", onKeyDown);
 
+    const syncWidth = (width: number) => {
+      controller.handleViewportResize(width);
+      const rounded = Math.round(width);
+      setContainerWidth((prev) => (prev === rounded ? prev : rounded));
+    };
+    syncWidth(node.clientWidth);
+
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver((entries) => {
-        controller.handleViewportResize(entries[0]?.contentRect.width ?? 0);
+        syncWidth(entries[0]?.contentRect.width ?? node.clientWidth);
       });
       observer.observe(node);
     }
@@ -315,6 +337,36 @@ export function ConversationTimeline({
     controller.handleWheel(event.deltaY);
   };
 
+  // Keeps active turn indicator anchored on the latest turn when pinned to bottom.
+  useEffect(() => {
+    if (pinnedToBottom && navItems.length > 0) {
+      setActiveNavIndex(navItems.length - 1);
+    }
+  }, [navItems.length, pinnedToBottom]);
+
+  // Jumps smoothly (or instantly when reduced motion is preferred) to a user turn from the navigator rail.
+  const handleSelectNavTurn = useCallback(
+    (item: TurnNavigatorItem, navIndex: number) => {
+      setActiveNavIndex(navIndex);
+      const behavior: ScrollBehavior = prefersReducedMotion()
+        ? "instant"
+        : "smooth";
+      if (item.rowIndex < frozenRows.length) {
+        virtualizer.scrollToIndex(item.rowIndex, {
+          align: "start",
+          behavior: behavior === "smooth" ? "smooth" : "auto",
+        });
+        return;
+      }
+      const container = scrollContainerRef.current;
+      const targetEl = container?.querySelector<HTMLElement>(
+        `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
+      );
+      targetEl?.scrollIntoView({ block: "start", behavior });
+    },
+    [frozenRows.length, virtualizer],
+  );
+
   // Forwards scroll events to the controller for pin tracking, persistence, and top history autoload.
   const handleScroll = () => {
     controller.handleScroll({
@@ -322,6 +374,28 @@ export function ConversationTimeline({
       loadingOlder,
       hasAnchoredTurn: anchoredTurnId !== null,
     });
+    if (navItems.length < 2) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const containerTop = container.getBoundingClientRect().top + 96;
+    let bestIndex = -1;
+    for (let index = 0; index < navItems.length; index += 1) {
+      const item = navItems[index];
+      if (!item) continue;
+      const rowEl = container.querySelector<HTMLElement>(
+        `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
+      );
+      if (!rowEl) continue;
+      if (rowEl.getBoundingClientRect().top <= containerTop) {
+        bestIndex = index;
+      } else if (bestIndex === -1) {
+        bestIndex = index;
+        break;
+      }
+    }
+    if (bestIndex >= 0) {
+      setActiveNavIndex((prev) => (prev === bestIndex ? prev : bestIndex));
+    }
   };
 
   // Renders one complete turn (optional user bubble + assistant response) as a single virtualized row.
@@ -373,13 +447,25 @@ export function ConversationTimeline({
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="@container/conversation relative flex min-h-0 flex-1 flex-col">
+      {showTurnNavigator && (
+        <TurnNavigatorRail
+          items={navItems}
+          activeIndex={activeNavIndex}
+          onSelectTurn={handleSelectNavTurn}
+        />
+      )}
+
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
         onWheel={handleWheel}
         data-testid="conversation-timeline"
-        className="pamu-timeline-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5"
+        data-turn-navigator-visible={showTurnNavigator ? "true" : "false"}
+        className={cn(
+          "pamu-timeline-scroll pamu-conversation-inset min-h-0 flex-1 overflow-y-auto py-5",
+          showTurnNavigator ? "pr-6 pl-12" : "px-6",
+        )}
       >
         {onLoadOlderHistory && (
           <ThreadHistoryTopBar
@@ -395,7 +481,7 @@ export function ConversationTimeline({
         {frozenRows.length > 0 && (
           <div
             data-testid="timeline-frozen-history"
-            className="relative mx-auto w-full max-w-3xl"
+            className="relative mx-auto w-full max-w-6xl"
             style={{ height: `${totalSize}px` }}
           >
             {virtualItems.map((virtualRow) => {
@@ -429,7 +515,7 @@ export function ConversationTimeline({
           <div
             ref={liveTailRef}
             data-testid="timeline-live-tail"
-            className="mx-auto flex w-full max-w-3xl flex-col"
+            className="mx-auto flex w-full max-w-6xl flex-col"
           >
             {liveTailRows.map(({ row, rowIndex }) => {
               const isAnchored =

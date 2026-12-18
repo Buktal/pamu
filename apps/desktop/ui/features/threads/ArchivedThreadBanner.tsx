@@ -34,7 +34,7 @@ export function ArchivedThreadBanner({
 
   return (
     <div data-testid="archived-thread-banner" className="shrink-0 px-6 pt-3">
-      <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-4 py-2.5">
+      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-panel px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
             <Archive className="size-3.5" />

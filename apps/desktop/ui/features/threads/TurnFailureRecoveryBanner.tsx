@@ -145,7 +145,7 @@ export function TurnFailureRecoveryBanner({
       data-testid="turn-failure-recovery-banner"
       data-failure-category={failure.category}
       className={cn(
-        "mx-auto mb-2.5 flex w-full max-w-3xl flex-col gap-2 rounded-2xl border px-4 py-3",
+        "mx-auto mb-2.5 flex w-full max-w-6xl flex-col gap-2 rounded-2xl border px-4 py-3",
         isRateLimit
           ? "border-warning bg-warning-surface text-warning-surface-foreground"
           : "border-destructive bg-destructive-surface text-destructive-surface-foreground",

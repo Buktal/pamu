@@ -11,6 +11,7 @@ import { AlertCircle, Ban, ChevronRight, Clock, Minimize2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
+import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { Spinner } from "@/components/ui/spinner";
 import { formatCompactTokenCount } from "@/features/threads/composer";
 import type { TranslationKey } from "@/i18n";
@@ -179,7 +180,13 @@ export function CompactionDivider({
   );
 
   return (
-    <div
+    <Collapsible
+      open={hasExpandableSummary && expanded}
+      onOpenChange={(nextOpen) => {
+        if (hasExpandableSummary && nextOpen !== expanded) {
+          toggleExpanded();
+        }
+      }}
       data-testid="compaction-divider"
       data-compaction-status={item.status}
       data-compaction-trigger={item.trigger}
@@ -227,23 +234,25 @@ export function CompactionDivider({
         <div className="h-px flex-1 bg-border" />
       </div>
 
-      {hasExpandableSummary && expanded && (
-        <div
-          data-testid="compaction-summary-panel"
-          className="w-full max-w-2xl rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-sm text-muted-foreground"
-        >
-          <MarkdownContent content={trimmedSummary} streaming={false} />
-        </div>
+      {hasExpandableSummary && (
+        <SmoothCollapsibleContent className="w-full">
+          <div
+            data-testid="compaction-summary-panel"
+            className="mx-auto w-full max-w-4xl rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-sm text-muted-foreground"
+          >
+            <MarkdownContent content={trimmedSummary} streaming={false} />
+          </div>
+        </SmoothCollapsibleContent>
       )}
 
       {item.status === "failed" && item.error && (
         <p
           data-testid="compaction-error-detail"
-          className="max-w-2xl text-center text-xs whitespace-pre-wrap break-words text-destructive"
+          className="max-w-4xl text-center text-xs whitespace-pre-wrap break-words text-destructive"
         >
           {item.error}
         </p>
       )}
-    </div>
+    </Collapsible>
   );
 }

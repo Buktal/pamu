@@ -9,11 +9,20 @@ import type {
   WorkspaceReference,
 } from "@pamu/contracts";
 import { cn } from "cn";
-import { Ban, Check, Copy, FileText, Folder, Pencil } from "lucide-react";
-import { useMemo } from "react";
+import {
+  Ban,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  FileText,
+  Folder,
+  Pencil,
+} from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { isTurnStatusActive } from "@/agent/projection";
-import { Button } from "@/components/Button";
+import { Button, Pressable } from "@/components/Button";
 import {
   findCaseInsensitiveSpans,
   normalizeSearchNeedle,
@@ -157,7 +166,13 @@ function buildReferenceLabelMatches(
   }));
 }
 
-// Renders one right-aligned user prompt bubble with attachment thumbnails/chips, workspace reference chips, and Mod+F highlights.
+/** Height threshold above which long user prompts collapse to a faded preview. */
+export const USER_BUBBLE_COLLAPSE_THRESHOLD_PX = 121;
+
+/** Collapsed preview height in pixels for long user prompt bubbles. */
+export const USER_BUBBLE_COLLAPSED_HEIGHT_PX = 120;
+
+// Renders one right-aligned user prompt bubble with adaptive width, long-prompt collapse, and Mod+F highlights.
 export function UserMessageRow({
   threadId = "",
   turnId,
@@ -170,62 +185,138 @@ export function UserMessageRow({
   onEditAndResend,
 }: UserMessageRowProps) {
   const { t } = useTranslation();
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [measuredHeight, setMeasuredHeight] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+
+  // Measures natural prompt content height to collapse prompts taller than 121px cleanly.
+  useLayoutEffect(() => {
+    const node = bodyRef.current;
+    if (!node) return;
+    const measure = () => {
+      const nextHeight = node.scrollHeight;
+      setMeasuredHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const isCollapsible = measuredHeight > USER_BUBBLE_COLLAPSE_THRESHOLD_PX;
+  const effectiveExpanded = expanded || matches.length > 0;
+  const isCollapsed = isCollapsible && !effectiveExpanded;
+  const maxHeightStyle = isCollapsible
+    ? {
+        maxHeight: `${isCollapsed ? USER_BUBBLE_COLLAPSED_HEIGHT_PX : measuredHeight}px`,
+      }
+    : undefined;
+
   return (
     <div
       className="group/user-turn flex flex-col items-end gap-1"
       data-search-target-id={turnId ? userPromptTargetId(turnId) : undefined}
     >
-      <div className="max-w-2xl rounded-2xl bg-message-user px-4 py-2.5 text-base whitespace-pre-wrap break-words text-message-user-foreground">
-        {attachments.length > 0 && (
-          <TurnAttachmentsList threadId={threadId} attachments={attachments} />
-        )}
-        {references && references.length > 0 && (
-          <div
-            data-testid="user-message-references"
-            className="mb-1.5 flex flex-wrap gap-1.5"
-          >
-            {references.map((ref) => {
-              const labelMatches = buildReferenceLabelMatches(
-                ref.label,
-                searchQuery,
-              );
-              return (
-                <span
-                  key={`${ref.kind}:${ref.relativePath}`}
-                  title={ref.relativePath}
-                  data-testid="user-message-reference-chip"
-                  data-workspace-ref={ref.relativePath}
-                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 text-xs font-medium text-foreground"
-                >
-                  {ref.kind === "directory" ? (
-                    <Folder className="size-3 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <FileText className="size-3 shrink-0 text-muted-foreground" />
-                  )}
-                  <span className="truncate">
-                    <HighlightedText
-                      text={ref.label}
-                      matches={labelMatches}
-                      activeMatchIndex={-2}
-                    />
+      <div
+        data-testid="user-message-bubble"
+        data-collapsed={isCollapsed ? "true" : "false"}
+        className="relative max-w-full rounded-xl rounded-tr-xs border border-border-subtle bg-surface px-4 py-2.5 text-base whitespace-pre-wrap break-words text-foreground @[624px]/conversation:max-w-xl"
+      >
+        <div
+          ref={bodyRef}
+          style={maxHeightStyle}
+          className={cn(
+            isCollapsible &&
+              "overflow-hidden transition-[max-height] duration-300 ease-out motion-reduce:transition-none",
+            isCollapsed && "pamu-user-bubble-collapsed-mask",
+          )}
+        >
+          {attachments.length > 0 && (
+            <TurnAttachmentsList
+              threadId={threadId}
+              attachments={attachments}
+            />
+          )}
+          {references && references.length > 0 && (
+            <div
+              data-testid="user-message-references"
+              className="mb-1.5 flex flex-wrap gap-1.5"
+            >
+              {references.map((ref) => {
+                const labelMatches = buildReferenceLabelMatches(
+                  ref.label,
+                  searchQuery,
+                );
+                return (
+                  <span
+                    key={`${ref.kind}:${ref.relativePath}`}
+                    title={ref.relativePath}
+                    data-testid="user-message-reference-chip"
+                    data-workspace-ref={ref.relativePath}
+                    className="inline-flex max-w-full items-center gap-1 rounded-md border border-border-subtle bg-panel px-1.5 py-0.5 text-xs font-medium text-foreground"
+                  >
+                    {ref.kind === "directory" ? (
+                      <Folder className="size-3 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <FileText className="size-3 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="truncate">
+                      <HighlightedText
+                        text={ref.label}
+                        matches={labelMatches}
+                        activeMatchIndex={-2}
+                      />
+                    </span>
                   </span>
-                </span>
-              );
-            })}
+                );
+              })}
+            </div>
+          )}
+          {text.length > 0 && (
+            <HighlightedText
+              text={text}
+              matches={matches}
+              activeMatchIndex={activeMatchIndex}
+            />
+          )}
+        </div>
+
+        {isCollapsible && (
+          <div className="pointer-events-none absolute right-0 -bottom-3 left-0 flex justify-center">
+            <Pressable
+              type="button"
+              data-testid="user-bubble-collapse-toggle"
+              aria-expanded={effectiveExpanded}
+              aria-label={
+                effectiveExpanded
+                  ? t("thread.collapseUserMessage")
+                  : t("thread.expandUserMessage")
+              }
+              title={
+                effectiveExpanded
+                  ? t("thread.collapseUserMessage")
+                  : t("thread.expandUserMessage")
+              }
+              onClick={() => setExpanded((value) => !value)}
+              className="pointer-events-auto inline-flex size-6 cursor-pointer items-center justify-center rounded-full border border-border bg-panel text-muted-foreground shadow-sm transition-colors hover:border-border-hover hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {effectiveExpanded ? (
+                <ChevronUp className="size-3.5" />
+              ) : (
+                <ChevronDown className="size-3.5" />
+              )}
+            </Pressable>
           </div>
-        )}
-        {text.length > 0 && (
-          <HighlightedText
-            text={text}
-            matches={matches}
-            activeMatchIndex={activeMatchIndex}
-          />
         )}
       </div>
       {text.trim().length > 0 && (
         <div
           data-testid="user-turn-hover-actions"
-          className="flex items-center gap-1 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100"
+          className={cn(
+            "flex items-center gap-1 opacity-0 transition-opacity group-hover/user-turn:opacity-100 group-focus-within/user-turn:opacity-100",
+            isCollapsible && "mt-2.5",
+          )}
         >
           <CopyMarkdownActionButton
             text={text}

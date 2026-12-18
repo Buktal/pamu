@@ -116,6 +116,8 @@ export interface ThreadComposerAreaProps {
   workspaceMissing?: boolean;
   hasPendingRecovery?: boolean;
   isConfirmingRecovery?: boolean;
+  /** Renders QueuedFollowupsStrip inline when mounted standalone outside ThreadBottomDock. */
+  showFollowupsInline?: boolean;
 }
 
 // Renders the active thread's bottom footer in archived, deleted-instance, interactive mode.
@@ -171,6 +173,7 @@ export function ThreadComposerArea({
   workspaceMissing = false,
   hasPendingRecovery = false,
   isConfirmingRecovery = false,
+  showFollowupsInline = true,
 }: ThreadComposerAreaProps) {
   const { t } = useTranslation();
   const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
@@ -321,7 +324,7 @@ export function ThreadComposerArea({
       {activity.composerMode === "archived" ? (
         <div
           data-testid="archived-composer-readonly"
-          className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-panel px-4 py-3"
+          className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-panel px-4 py-3"
         >
           <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
             <Archive className="size-4 shrink-0 text-subtle-foreground" />
@@ -344,7 +347,7 @@ export function ThreadComposerArea({
       ) : activity.composerMode === "instance_deleted" ? (
         <div
           data-testid="deleted-instance-composer-readonly"
-          className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground"
+          className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground"
         >
           <div className="flex min-w-0 items-center gap-2 text-sm">
             <AlertTriangle className="size-4 shrink-0 text-warning" />
@@ -383,7 +386,7 @@ export function ThreadComposerArea({
       ) : activity.composerMode === "worktree_missing" ? (
         <div
           data-testid="missing-worktree-composer-readonly"
-          className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground"
+          className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
             <FolderGit2 className="size-4 shrink-0 text-warning" />
@@ -469,7 +472,7 @@ export function ThreadComposerArea({
               onDismiss={() => setDismissedReminderThreadId(thread.id)}
             />
           )}
-          {followupQueue && (
+          {showFollowupsInline && followupQueue && (
             <QueuedFollowupsStrip
               controls={followupQueue}
               disabled={exitSettling}
@@ -516,7 +519,7 @@ export function ThreadComposerArea({
             shortcutsEnabled={!isHiddenByInteraction && !activity.isArchived}
             attachments={attachments}
             providerSwitcher={providerSwitcher}
-            className="relative mx-auto flex w-full max-w-3xl flex-col rounded-2xl border border-border bg-panel shadow-composer-soft transition-colors focus-within:border-border-hover"
+            className="relative mx-auto flex w-full max-w-6xl flex-col rounded-2xl border border-border bg-panel shadow-composer-soft transition-colors focus-within:border-border-hover"
             topNotices={
               draftTruncated || draftError ? (
                 <>

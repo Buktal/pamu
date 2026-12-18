@@ -15,12 +15,12 @@ import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { WorkspaceFileIcon } from "@/components/file-icon";
-import { StatusBadge } from "@/components/StatusBadge";
 import {
   Collapsible,
-  CollapsibleContent,
   CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+  SmoothCollapsibleContent,
+} from "@/components/motion";
+import { StatusBadge } from "@/components/StatusBadge";
 import {
   Tooltip,
   TooltipContent,
@@ -452,14 +452,12 @@ export function TurnCheckpointCard({
           />
         </div>
 
-        <CollapsibleContent>
-          {open && (
-            <CheckpointExpandedBody
-              checkpoint={checkpoint}
-              onReviewFile={setReviewFile}
-            />
-          )}
-        </CollapsibleContent>
+        <SmoothCollapsibleContent>
+          <CheckpointExpandedBody
+            checkpoint={checkpoint}
+            onReviewFile={setReviewFile}
+          />
+        </SmoothCollapsibleContent>
       </Collapsible>
 
       <CheckpointDiffDialog

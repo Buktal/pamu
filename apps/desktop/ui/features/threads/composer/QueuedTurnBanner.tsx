@@ -36,7 +36,7 @@ export function QueuedTurnBanner({
       <div
         role="status"
         data-testid="queued-turn-banner"
-        className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-2.5 text-warning-surface-foreground"
+        className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 rounded-2xl border border-warning bg-warning-surface px-4 py-2.5 text-warning-surface-foreground"
       >
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <Clock className="mt-0.5 size-4 shrink-0 text-warning" />

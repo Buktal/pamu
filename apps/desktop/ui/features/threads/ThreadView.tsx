@@ -30,14 +30,12 @@ import type { CheckpointRestoreContext } from "@/features/threads/checkpoints";
 import {
   type ComposerCompactionState,
   type ComposerEditorHandle,
-  QueuedTurnBanner,
   toTurnAttachmentMetas,
   useComposerAttachmentStore,
   useComposerAttachments,
   useProviderCapabilitiesMap,
 } from "@/features/threads/composer";
 import {
-  PendingHandoffPreviewDivider,
   type PendingProviderSwitchDraft,
   useThreadProviderSwitch,
 } from "@/features/threads/provider-switch";
@@ -58,7 +56,6 @@ import {
 import { ArchivedThreadBanner } from "./ArchivedThreadBanner";
 import { EmptyThreadOverview } from "./EmptyThreadOverview";
 import { useThreadForkContext } from "./fork";
-import { InteractionDock } from "./interactions/InteractionDock";
 import { ProviderNoticeBanner } from "./ProviderNoticeBanner";
 import { useThreadDailyDriver } from "./submission/followupQueue";
 import {
@@ -67,7 +64,7 @@ import {
 } from "./submission/followupQueueStore";
 import { findPendingThreadRecovery } from "./submission/recoveryModel";
 import { isThreadComposerAttachmentsDisabled } from "./submission/threadActivityModel";
-import { ThreadComposerArea } from "./ThreadComposerArea";
+import { ThreadBottomDock } from "./ThreadBottomDock";
 import {
   ImportedThreadOriginBanner,
   ThreadRecoveryBanner,
@@ -76,7 +73,6 @@ import {
 import { ConversationTimeline } from "./timeline/ConversationTimeline";
 import { ThreadSearchBar } from "./timeline/ThreadSearchBar";
 import { buildTimelineRows } from "./timeline/timelineModel";
-import { ExecutionPlanCapsule } from "./turn/ExecutionPlanCapsule";
 import { useThreadActions } from "./useThreadActions";
 import { useThreadSearch } from "./useThreadSearch";
 
@@ -645,144 +641,114 @@ export function ThreadView({
         />
       )}
 
-      {activity.showInteractionDock && (
-        <InteractionDock
-          threadId={thread.id}
-          requests={pendingRequests}
-          snapshotHydrated={snapshot !== null}
-        />
-      )}
-
-      {(showExecutionPlanCapsule || showComposerGitPill) && (
-        <div
-          data-testid="execution-plan-dock"
-          className="@container/plan-dock shrink-0 px-6 pb-2"
-        >
-          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-center gap-2">
-            {showExecutionPlanCapsule && (
-              <ExecutionPlanCapsule plan={executionPlan} inline />
-            )}
-            {showComposerGitPill && composerGitSlot}
-          </div>
-        </div>
-      )}
-
-      {activity.showQueuedBanner && activeTurn && (
-        <QueuedTurnBanner
-          turn={activeTurn}
-          cancelling={activity.isStopping}
-          disabled={exitSettling}
-          onCancel={() => void actions.handleInterrupt()}
-        />
-      )}
-
-      {providerSwitch.draft && (
-        <PendingHandoffPreviewDivider
-          sourceLabel={providerLabel}
-          draft={providerSwitch.draft}
-        />
-      )}
-
-      <ThreadComposerArea
-        thread={projectedThread}
-        workspacePath={resolvedExecutionPath}
-        workspaceId={threadWorkspaceId}
-        worktreePath={threadWorktreePath}
-        providerLabel={providerSwitch.effectiveProviderLabel}
-        providerCapabilities={resolvedCapabilities}
-        providerSwitch={providerSwitch}
+      <ThreadBottomDock
+        threadId={thread.id}
+        pendingRequests={pendingRequests}
+        snapshotHydrated={snapshot !== null}
+        executionPlan={executionPlan}
+        showExecutionPlanCapsule={showExecutionPlanCapsule}
+        showComposerGitPill={showComposerGitPill}
+        composerGitSlot={composerGitSlot}
+        activeTurn={activeTurn}
+        pendingSwitchDraft={providerSwitch.draft}
         sourceProviderLabel={providerLabel}
-        activity={activity}
-        isRestoringArchive={actions.isRestoringArchive}
-        isRebuildingWorktree={isRebuildingWorktree}
-        canRebuildWorktree={canRebuildWorktree}
-        exitSettling={exitSettling}
-        isSubmitting={
-          actions.isSubmitting || Boolean(providerSwitch.draft?.committing)
-        }
-        permissionModeUpdating={actions.isUpdatingPermissionMode}
-        executionSettingsUpdating={actions.isUpdatingExecutionSettings}
-        draft={editingQueuedSession ? editingQueuedSession.draftText : draft}
-        richDraft={
-          editingQueuedSession ? editingQueuedSession.draftRichDraft : richDraft
-        }
-        draftTruncated={draftTruncated}
-        draftError={draftError}
-        sendError={sendError}
-        attachments={attachments}
-        canRestoreArchived={Boolean(onRestoreThread)}
-        composerEditorRef={composerEditorRef}
-        onRestoreArchived={() => void actions.handleRestoreArchived()}
-        onRebuildWorktree={() => void handleRebuildWorktree()}
-        onOpenProviderSettings={() => {
-          openProviderSettings(providerSwitch.effectiveInstanceId);
-        }}
-        onPermissionModeChange={(mode) =>
-          void actions.handleChangePermissionMode(mode)
-        }
-        onExecutionSettingsChange={(next) => {
-          if (!providerSwitch.handleExecutionSettingsOverride(next)) {
-            void actions.handleChangeExecutionSettings(next);
-          }
-        }}
-        onDraftChange={(change) => {
-          const nextRichDraft = {
-            editorStateJson: change.editorStateJson,
-            references: change.references,
-          };
-          if (useFollowupQueueStore.getState().editingByThread[thread.id]) {
-            useFollowupQueueStore
-              .getState()
-              .updateEditingDraft(thread.id, change.text, nextRichDraft);
-          } else {
-            setThreadDraft(thread.id, change.text, nextRichDraft);
-            actions.submitGuard.onDraftChanged(change.text);
-          }
-          if (sendError && !change.hasInvalidReferences) {
-            setThreadSendError(thread.id, null);
-          }
-        }}
-        onDismissDraftTruncated={() => dismissThreadDraftTruncated(thread.id)}
-        onDismissDraftError={() => clearThreadDraftError(thread.id)}
-        onFlushDraft={() => {
-          if (useFollowupQueueStore.getState().editingByThread[thread.id]) {
-            return;
-          }
-          void useDraftStore.getState().flushThreadDraft(thread.id);
-        }}
-        onDismissSendError={() => setThreadSendError(thread.id, null)}
-        onInterrupt={() => void actions.handleInterrupt()}
-        onSend={() =>
-          void providerSwitch.runWithCommittedSwitch(actions.handleSend)
-        }
-        hasCompletedTurns={hasCompletedTurns}
-        compactionState={compactionState}
-        compactionBusy={actions.isCompacting || actions.isCancellingCompaction}
-        onCompact={() => void actions.handleCompact()}
-        onCancelCompaction={() => void actions.handleCancelCompaction()}
-        latestTurn={turns[turns.length - 1] ?? null}
-        onRetryTurn={(turnId, prompt) =>
-          void actions.handleRetryTurn(turnId, prompt)
-        }
-        onOpenFullUsageStats={() =>
-          useNavigationStore.getState().openUsageSettings("app-usage")
-        }
-        promptHistory={promptHistory}
-        followupQueue={followupQueue}
-        hasPendingInteraction={pendingRequests.length > 0}
-        workspaceMissing={workspaceMissing}
-        hasPendingRecovery={pendingRecovery !== null}
-        isConfirmingRecovery={actions.isConfirmingRecovery}
-        extensionsControl={renderComposerExtensions?.({
+        composerProps={{
+          thread: projectedThread,
+          workspacePath: resolvedExecutionPath,
           workspaceId: threadWorkspaceId,
           worktreePath: threadWorktreePath,
-          providerInstanceId: providerSwitch.draft
-            ? providerSwitch.effectiveInstanceId
-            : (projectedThread.provider.instanceId ??
-              projectedThread.provider.provider),
-          providerDriver: providerSwitch.effectiveProviderSettings.provider,
-          disabled: activity.composerPlusDisabled,
-        })}
+          providerLabel: providerSwitch.effectiveProviderLabel,
+          providerCapabilities: resolvedCapabilities,
+          providerSwitch,
+          sourceProviderLabel: providerLabel,
+          activity,
+          isRestoringArchive: actions.isRestoringArchive,
+          isRebuildingWorktree,
+          canRebuildWorktree,
+          exitSettling,
+          isSubmitting:
+            actions.isSubmitting || Boolean(providerSwitch.draft?.committing),
+          permissionModeUpdating: actions.isUpdatingPermissionMode,
+          executionSettingsUpdating: actions.isUpdatingExecutionSettings,
+          draft: editingQueuedSession ? editingQueuedSession.draftText : draft,
+          richDraft: editingQueuedSession
+            ? editingQueuedSession.draftRichDraft
+            : richDraft,
+          draftTruncated,
+          draftError,
+          sendError,
+          attachments,
+          canRestoreArchived: Boolean(onRestoreThread),
+          composerEditorRef,
+          onRestoreArchived: () => void actions.handleRestoreArchived(),
+          onRebuildWorktree: () => void handleRebuildWorktree(),
+          onOpenProviderSettings: () => {
+            openProviderSettings(providerSwitch.effectiveInstanceId);
+          },
+          onPermissionModeChange: (mode) =>
+            void actions.handleChangePermissionMode(mode),
+          onExecutionSettingsChange: (next) => {
+            if (!providerSwitch.handleExecutionSettingsOverride(next)) {
+              void actions.handleChangeExecutionSettings(next);
+            }
+          },
+          onDraftChange: (change) => {
+            const nextRichDraft = {
+              editorStateJson: change.editorStateJson,
+              references: change.references,
+            };
+            if (useFollowupQueueStore.getState().editingByThread[thread.id]) {
+              useFollowupQueueStore
+                .getState()
+                .updateEditingDraft(thread.id, change.text, nextRichDraft);
+            } else {
+              setThreadDraft(thread.id, change.text, nextRichDraft);
+              actions.submitGuard.onDraftChanged(change.text);
+            }
+            if (sendError && !change.hasInvalidReferences) {
+              setThreadSendError(thread.id, null);
+            }
+          },
+          onDismissDraftTruncated: () => dismissThreadDraftTruncated(thread.id),
+          onDismissDraftError: () => clearThreadDraftError(thread.id),
+          onFlushDraft: () => {
+            if (useFollowupQueueStore.getState().editingByThread[thread.id]) {
+              return;
+            }
+            void useDraftStore.getState().flushThreadDraft(thread.id);
+          },
+          onDismissSendError: () => setThreadSendError(thread.id, null),
+          onInterrupt: () => void actions.handleInterrupt(),
+          onSend: () =>
+            void providerSwitch.runWithCommittedSwitch(actions.handleSend),
+          hasCompletedTurns,
+          compactionState,
+          compactionBusy:
+            actions.isCompacting || actions.isCancellingCompaction,
+          onCompact: () => void actions.handleCompact(),
+          onCancelCompaction: () => void actions.handleCancelCompaction(),
+          latestTurn: turns[turns.length - 1] ?? null,
+          onRetryTurn: (turnId, prompt) =>
+            void actions.handleRetryTurn(turnId, prompt),
+          onOpenFullUsageStats: () =>
+            useNavigationStore.getState().openUsageSettings("app-usage"),
+          promptHistory,
+          followupQueue,
+          hasPendingInteraction: pendingRequests.length > 0,
+          workspaceMissing,
+          hasPendingRecovery: pendingRecovery !== null,
+          isConfirmingRecovery: actions.isConfirmingRecovery,
+          extensionsControl: renderComposerExtensions?.({
+            workspaceId: threadWorkspaceId,
+            worktreePath: threadWorktreePath,
+            providerInstanceId: providerSwitch.draft
+              ? providerSwitch.effectiveInstanceId
+              : (projectedThread.provider.instanceId ??
+                projectedThread.provider.provider),
+            providerDriver: providerSwitch.effectiveProviderSettings.provider,
+            disabled: activity.composerPlusDisabled,
+          }),
+        }}
       />
     </div>
   );

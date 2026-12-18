@@ -51,7 +51,7 @@ export function SwitchStrip({
   return (
     <div
       data-testid="provider-switch-strip"
-      className="mx-auto mb-2 flex w-full max-w-3xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs"
+      className="mx-auto mb-2 flex w-full max-w-6xl flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">

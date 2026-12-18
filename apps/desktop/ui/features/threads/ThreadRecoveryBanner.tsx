@@ -41,7 +41,7 @@ export function ThreadRecoveryBanner({
 
   return (
     <div className="shrink-0 px-6 pb-3">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2.5 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-2.5 rounded-2xl border border-warning bg-warning-surface px-4 py-3 text-warning-surface-foreground">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-2.5">
             <History className="mt-0.5 size-4 shrink-0 text-warning" />
@@ -135,7 +135,7 @@ export function ImportedThreadOriginBanner({
       data-testid="imported-thread-origin-banner"
       className="shrink-0 border-b border-border-subtle bg-surface px-6 py-2 text-xs text-muted-foreground"
     >
-      <div className="mx-auto flex max-w-3xl items-center gap-2">
+      <div className="mx-auto flex w-full max-w-6xl items-center gap-2">
         <Download className="size-3.5 shrink-0 text-subtle-foreground" />
         <span>
           {t("sessionImport.threadOriginBanner", {

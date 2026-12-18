@@ -65,7 +65,7 @@ export function PendingHandoffPreviewDivider({
   return (
     <div
       data-testid="handoff-pending-preview"
-      className="mx-auto my-2 flex w-full max-w-3xl items-center gap-3 px-6 text-xs text-muted-foreground"
+      className="mx-auto my-2 flex w-full max-w-6xl items-center gap-3 px-6 text-xs text-muted-foreground"
     >
       <div className="h-px flex-1 bg-border-subtle" />
       <div className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-dashed border-border px-2.5 py-0.5">

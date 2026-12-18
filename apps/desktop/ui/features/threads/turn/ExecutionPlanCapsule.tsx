@@ -98,7 +98,7 @@ export function ExecutionPlanCapsule({
               completed: summary.completedCount,
               total: summary.totalCount,
             })}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-panel px-2.5 text-sm text-foreground transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border-[0.5px] border-border bg-input/90 px-3 text-sm text-foreground backdrop-blur-md transition-colors hover:border-border-hover hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }
       >
@@ -120,7 +120,7 @@ export function ExecutionPlanCapsule({
         align="center"
         sideOffset={8}
         data-testid="execution-plan-popover"
-        className="w-96 max-w-[calc(100vw-2rem)] gap-1.5 p-2.5 shadow-composer-soft"
+        className="w-80 max-w-[calc(100vw-2rem)] gap-1.5 p-2.5 shadow-composer-soft"
       >
         <div className="flex items-center justify-between gap-2 px-1.5 pb-1">
           <span className="text-sm font-medium text-foreground">
@@ -186,7 +186,7 @@ export function ExecutionPlanCapsule({
       data-testid="execution-plan-dock"
       className="@container/plan-dock shrink-0 px-6 pb-2"
     >
-      <div className="mx-auto flex w-full max-w-3xl justify-center">
+      <div className="mx-auto flex w-full max-w-6xl justify-center">
         {capsulePopover}
       </div>
     </div>

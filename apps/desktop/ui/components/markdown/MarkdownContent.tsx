@@ -6,7 +6,14 @@ import { cjk } from "@streamdown/cjk";
 import { createMathPlugin } from "@streamdown/math";
 import { cn } from "cn";
 import type { ComponentProps, ReactNode } from "react";
-import { Component, createContext, memo, useContext, useMemo } from "react";
+import {
+  Component,
+  createContext,
+  memo,
+  useContext,
+  useMemo,
+  useRef,
+} from "react";
 import remarkBreaks from "remark-breaks";
 import {
   type Components,
@@ -36,6 +43,7 @@ import {
   classifyMarkdownImageSource,
   escapeRawHtmlRemarkPlugin,
 } from "./markdownSafety";
+import { useStreamingTextReveal } from "./reveal/useStreamingTextReveal";
 import type { CodeThemeMode } from "./shikiHighlighter";
 
 export interface MarkdownContentProps {
@@ -245,13 +253,19 @@ function MarkdownCodeRenderer({
 const MARKDOWN_COMPONENTS: Components = {
   h1: ({ className: c, node: _node, ...props }) => (
     <h1
-      className={cn("mt-5 mb-3 text-xl font-semibold text-foreground", c)}
+      className={cn(
+        "mt-6 mb-3 text-xl font-semibold tracking-tight text-foreground",
+        c,
+      )}
       {...props}
     />
   ),
   h2: ({ className: c, node: _node, ...props }) => (
     <h2
-      className={cn("mt-5 mb-2.5 text-lg font-semibold text-foreground", c)}
+      className={cn(
+        "mt-5 mb-2.5 text-lg font-semibold tracking-tight text-foreground",
+        c,
+      )}
       {...props}
     />
   ),
@@ -263,13 +277,13 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   h4: ({ className: c, node: _node, ...props }) => (
     <h4
-      className={cn("mt-4 mb-1.5 text-base font-semibold text-foreground", c)}
+      className={cn("mt-3.5 mb-1.5 text-sm font-semibold text-foreground", c)}
       {...props}
     />
   ),
   h5: ({ className: c, node: _node, ...props }) => (
     <h5
-      className={cn("mt-3 mb-1.5 text-base font-medium text-foreground", c)}
+      className={cn("mt-3 mb-1.5 text-sm font-medium text-foreground", c)}
       {...props}
     />
   ),
@@ -280,7 +294,13 @@ const MARKDOWN_COMPONENTS: Components = {
     />
   ),
   p: ({ className: c, node: _node, ...props }) => (
-    <p className={cn("my-2.5 text-base text-foreground", c)} {...props} />
+    <p
+      className={cn(
+        "my-2.5 text-base leading-[1.75] tracking-[0.005em] text-foreground",
+        c,
+      )}
+      {...props}
+    />
   ),
   strong: ({ className: c, node: _node, ...props }) => (
     <strong className={cn("font-semibold text-foreground", c)} {...props} />
@@ -305,7 +325,10 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   li: ({ className: c, node: _node, ...props }) => (
     <li
-      className={cn("pl-1 text-base [&>p]:my-0 [&>p]:inline", c)}
+      className={cn(
+        "pl-1 text-base leading-[1.75] tracking-[0.005em] [&>p]:my-0 [&>p]:inline",
+        c,
+      )}
       {...props}
     />
   ),
@@ -350,6 +373,7 @@ export const MarkdownContent = memo(function MarkdownContent({
   streaming = false,
   className,
 }: MarkdownContentProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const themeMode = useResolvedThemeMode();
   const normalizedMarkdown = useMemo(
     () => normalizeSingleDollarMath(content),
@@ -360,13 +384,16 @@ export const MarkdownContent = memo(function MarkdownContent({
     [streaming, themeMode],
   );
 
+  useStreamingTextReveal(containerRef, streaming, normalizedMarkdown);
+
   return (
     <MarkdownErrorBoundary fallbackText={content} className={className}>
       <MarkdownRenderContext.Provider value={renderContext}>
         <div
+          ref={containerRef}
           data-markdown-content=""
           className={cn(
-            "pamu-markdown min-w-0 max-w-full break-words text-base text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+            "pamu-markdown min-w-0 max-w-full break-words text-base leading-[1.75] tracking-[0.005em] text-foreground [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
             className,
           )}
         >

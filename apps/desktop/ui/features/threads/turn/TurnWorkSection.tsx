@@ -16,6 +16,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
 import { MarkdownContent } from "@/components/markdown";
+import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { HandoffDivider } from "@/features/threads/provider-switch";
 import type { TranslationKey } from "@/i18n";
 import { ForkNoticeDivider } from "../fork";
@@ -29,7 +30,12 @@ import {
   type SubagentRowControls,
   SubagentSummaryRow,
 } from "./SubagentSummaryRow";
-import { TOOL_KIND_LABEL_KEYS, ToolCallRow, ToolKindIcon } from "./ToolCallRow";
+import {
+  TOOL_KIND_LABEL_KEYS,
+  ToolCallRow,
+  ToolKindIcon,
+  ToolProgressBar,
+} from "./ToolCallRow";
 import {
   type CompletedWorkFold,
   deriveToolDisplaySummary,
@@ -131,7 +137,14 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
   const previewLine = firstNonEmptyLine(effectiveText) ?? "";
 
   return (
-    <div data-testid="reasoning-row" className="flex flex-col gap-1.5">
+    <Collapsible
+      open={expanded}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen !== expanded) toggleExpanded();
+      }}
+      data-testid="reasoning-row"
+      className="flex flex-col gap-1.5"
+    >
       <Pressable
         type="button"
         aria-expanded={expanded}
@@ -169,7 +182,7 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
         />
       </Pressable>
 
-      {expanded && (
+      <SmoothCollapsibleContent>
         <div className="ml-5 flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-surface px-3 py-2">
           {detailEntry?.status === "loading" && (
             <span className="text-xs text-muted-foreground">
@@ -203,8 +216,8 @@ export function ReasoningRow({ threadId, turnId, item }: ReasoningRowProps) {
             {effectiveText || t("thread.toolEmptyDetail")}
           </div>
         </div>
-      )}
-    </div>
+      </SmoothCollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -301,7 +314,11 @@ function ActivityGroupRow({
     );
 
   return (
-    <div
+    <Collapsible
+      open={expanded}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen !== expanded) toggleExpanded();
+      }}
       data-testid="activity-group"
       data-disclosure-key={segment.id}
       className="flex flex-col gap-1"
@@ -332,7 +349,11 @@ function ActivityGroupRow({
         />
       </Pressable>
 
-      {expanded && (
+      {segment.isRunning && !expanded && (
+        <ToolProgressBar testId="activity-group-progress" />
+      )}
+
+      <SmoothCollapsibleContent>
         <div
           data-testid="activity-group-list"
           className="ml-2 border-l border-border pl-3"
@@ -350,8 +371,8 @@ function ActivityGroupRow({
             ))}
           </div>
         </div>
-      )}
-    </div>
+      </SmoothCollapsibleContent>
+    </Collapsible>
   );
 }
 
@@ -518,7 +539,11 @@ export function CompletedWorkFoldRow({
       : t("thread.workedSeconds", { seconds });
 
   return (
-    <div
+    <Collapsible
+      open={expanded}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen !== expanded) toggleExpanded();
+      }}
       data-testid="completed-work-fold"
       data-disclosure-key={fold.id}
       className="flex flex-col gap-1.5"
@@ -539,7 +564,7 @@ export function CompletedWorkFoldRow({
         />
       </Pressable>
 
-      {expanded && (
+      <SmoothCollapsibleContent>
         <div className="ml-1.5 border-l border-border-subtle pl-3">
           <TurnSegmentsList
             threadId={threadId}
@@ -551,7 +576,7 @@ export function CompletedWorkFoldRow({
             subagentControls={subagentControls}
           />
         </div>
-      )}
-    </div>
+      </SmoothCollapsibleContent>
+    </Collapsible>
   );
 }

@@ -23,6 +23,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { TurnItemDetailEntry } from "@/agent/projection";
 import { Button, Pressable } from "@/components/Button";
+import { Collapsible, SmoothCollapsibleContent } from "@/components/motion";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   Tooltip,
@@ -104,6 +105,36 @@ interface ToolCallRowProps {
   searchHighlight?: SearchTargetHighlight;
 }
 
+/** Shared thin progress track rendered beneath active tool calls and running activity groups. */
+export function ToolProgressBar({
+  progress = null,
+  testId = "tool-call-progress",
+}: {
+  progress?: number | null;
+  testId?: string;
+}) {
+  const determinate = typeof progress === "number" && Number.isFinite(progress);
+  const clamped = determinate ? Math.max(0, Math.min(100, progress)) : null;
+
+  return (
+    <div
+      data-testid={testId}
+      data-progress-mode={determinate ? "determinate" : "indeterminate"}
+      aria-hidden="true"
+      className="relative mx-1 h-0.5 overflow-hidden rounded-full bg-border-subtle"
+    >
+      {determinate && clamped !== null ? (
+        <div
+          className="h-full rounded-full bg-info transition-[width] duration-200 ease-out motion-reduce:transition-none"
+          style={{ width: `${clamped}%` }}
+        />
+      ) : (
+        <div className="pamu-tool-progress-indeterminate absolute inset-y-0 w-1/3 rounded-full bg-info" />
+      )}
+    </div>
+  );
+}
+
 // Renders one compact tool call row and toggles its expandable command or per-kind detail panel.
 export function ToolCallRow({
   threadId,
@@ -168,7 +199,13 @@ export function ToolCallRow({
     item.exitCode !== null;
 
   return (
-    <div
+    <Collapsible
+      open={hasExpandableDetail && expanded}
+      onOpenChange={(nextOpen) => {
+        if (hasExpandableDetail && nextOpen !== expanded) {
+          toggleExpanded();
+        }
+      }}
       data-testid="tool-call-row"
       data-search-target-id={item.id}
       data-tool-kind={item.toolKind}
@@ -282,23 +319,27 @@ export function ToolCallRow({
         )}
       </div>
 
-      {expanded && (
-        <ToolCallDetailPanel
-          item={item}
-          commandText={commandText}
-          detailEntry={detailEntry}
-          effectiveInput={effectiveInput}
-          effectiveInputTruncated={effectiveInputTruncated}
-          effectiveOutput={effectiveOutput}
-          effectiveOutputSpans={effectiveOutputSpans}
-          effectiveOutputTruncated={effectiveOutputTruncated}
-          effectiveResult={effectiveResult}
-          effectiveResultTruncated={effectiveResultTruncated}
-          effectiveError={effectiveError}
-          onRetryDetail={handleRetryDetail}
-        />
+      {isRunning && <ToolProgressBar />}
+
+      {hasExpandableDetail && (
+        <SmoothCollapsibleContent>
+          <ToolCallDetailPanel
+            item={item}
+            commandText={commandText}
+            detailEntry={detailEntry}
+            effectiveInput={effectiveInput}
+            effectiveInputTruncated={effectiveInputTruncated}
+            effectiveOutput={effectiveOutput}
+            effectiveOutputSpans={effectiveOutputSpans}
+            effectiveOutputTruncated={effectiveOutputTruncated}
+            effectiveResult={effectiveResult}
+            effectiveResultTruncated={effectiveResultTruncated}
+            effectiveError={effectiveError}
+            onRetryDetail={handleRetryDetail}
+          />
+        </SmoothCollapsibleContent>
       )}
-    </div>
+    </Collapsible>
   );
 }
 

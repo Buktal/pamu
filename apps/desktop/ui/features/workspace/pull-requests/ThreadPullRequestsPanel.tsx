@@ -210,7 +210,7 @@ export function ThreadPullRequestsPanelBody({
 
   return (
     <div data-testid="thread-linked-prs-panel" className="shrink-0 px-6 pt-3">
-      <div className="mx-auto w-full max-w-3xl">
+      <div className="mx-auto w-full max-w-6xl">
         {error && links.length === 0 ? (
           <StatusAlert
             tone="destructive"
