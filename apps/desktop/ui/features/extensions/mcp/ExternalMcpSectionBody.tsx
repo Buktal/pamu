@@ -36,6 +36,7 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   DropdownMenu,
@@ -133,28 +134,23 @@ export function ExternalMcpSectionBody({
 
   return (
     <div data-testid="external-mcp-section" className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1.5">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("extensions.mcp.title")}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("extensions.mcp.description")}
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          size="sm"
-          disabled={busy}
-          data-testid="mcp-add-server-btn"
-          onClick={onAddServer}
-          className="gap-1.5"
-        >
-          <Plus className="size-3.5" />
-          <span>{t("extensions.mcp.addServer")}</span>
-        </Button>
-      </div>
+      <SettingsPageHeader
+        title={t("extensions.mcp.title")}
+        description={t("extensions.mcp.description")}
+        actions={
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy}
+            data-testid="mcp-add-server-btn"
+            onClick={onAddServer}
+            className="gap-1.5"
+          >
+            <Plus className="size-3.5" />
+            <span>{t("extensions.mcp.addServer")}</span>
+          </Button>
+        }
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -265,71 +261,68 @@ export function ExternalMcpSectionBody({
       />
 
       {snapshot.isManagedWorktree && (
-        <div
+        <StatusAlert
+          tone="info"
+          density="compact"
           data-testid="mcp-worktree-shared-banner"
-          className="flex items-start gap-2 rounded-xl border border-border-subtle bg-info-surface px-4 py-2.5 text-xs text-info-surface-foreground"
-        >
-          <GitBranch className="mt-0.5 size-3.5 shrink-0" />
-          <span>{t("extensions.mcp.worktreeSharedTrustBanner")}</span>
-        </div>
+          icon={<GitBranch />}
+          title={t("extensions.mcp.worktreeSharedTrustBanner")}
+        />
       )}
 
       {untrustedWorkspaceServers.length > 0 && (
-        <div
+        <StatusAlert
+          tone="warning"
           data-testid="mcp-untrusted-banner"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-warning-surface px-4 py-3 text-warning-surface-foreground"
-        >
-          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-            <ShieldAlert className="mt-0.5 size-4 shrink-0" />
-            <div className="flex flex-col gap-0.5">
-              <span className="text-sm font-medium">
-                {t("extensions.mcp.untrustedBannerTitle", {
-                  count: untrustedWorkspaceServers.length,
-                })}
-              </span>
-              {hasStaleWorkspaceServers && (
-                <span className="text-xs">
-                  {t("extensions.mcp.untrustedBannerStaleHint")}
-                </span>
-              )}
-            </div>
-          </div>
-          <Button
-            type="button"
-            size="xs"
-            disabled={busy}
-            data-testid="mcp-review-all-btn"
-            onClick={() => onOpenReview(workspaceServersAll)}
-          >
-            {t("extensions.mcp.reviewAll")}
-          </Button>
-        </div>
+          icon={<ShieldAlert />}
+          title={t("extensions.mcp.untrustedBannerTitle", {
+            count: untrustedWorkspaceServers.length,
+          })}
+          description={
+            hasStaleWorkspaceServers
+              ? t("extensions.mcp.untrustedBannerStaleHint")
+              : undefined
+          }
+          action={
+            <Button
+              type="button"
+              size="xs"
+              disabled={busy}
+              data-testid="mcp-review-all-btn"
+              onClick={() => onOpenReview(workspaceServersAll)}
+            >
+              {t("extensions.mcp.reviewAll")}
+            </Button>
+          }
+        />
       )}
 
       {snapshot.nativeConfigNotices.length > 0 && (
-        <div
+        <StatusAlert
+          tone="warning"
+          density="compact"
           data-testid="mcp-native-config-notices"
-          className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-warning-surface px-4 py-3 text-xs text-warning-surface-foreground"
-        >
-          <div className="flex items-center gap-1.5 font-medium">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            <span>{t("extensions.mcp.nativeConfigNoticeTitle")}</span>
-          </div>
-          <p>{t("extensions.mcp.nativeConfigNoticeSubtitle")}</p>
-          <ul className="flex flex-col gap-1 pl-4">
-            {snapshot.nativeConfigNotices.map((notice) => (
-              <li
-                key={`${notice.provider}-${notice.relativePath}`}
-                className="list-disc"
-              >
-                <span className="font-mono font-medium">
-                  {notice.relativePath}
-                </span>{" "}
-                ({notice.provider}): {notice.summary}
-              </li>
-            ))}
-          </ul>
-        </div>
+          icon={<AlertTriangle />}
+          title={t("extensions.mcp.nativeConfigNoticeTitle")}
+          description={
+            <div className="flex flex-col gap-1">
+              <p>{t("extensions.mcp.nativeConfigNoticeSubtitle")}</p>
+              <ul className="flex flex-col gap-1 pl-4">
+                {snapshot.nativeConfigNotices.map((notice) => (
+                  <li
+                    key={`${notice.provider}-${notice.relativePath}`}
+                    className="list-disc"
+                  >
+                    <span className="font-mono font-medium">
+                      {notice.relativePath}
+                    </span>{" "}
+                    ({notice.provider}): {notice.summary}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          }
+        />
       )}
 
       {/* Section 1: Pamu User External MCP */}
@@ -342,10 +335,7 @@ export function ExternalMcpSectionBody({
             {grouped.userPamu.length}
           </span>
         </div>
-        <div
-          data-testid="mcp-user-section"
-          className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel"
-        >
+        <SettingsCard testId="mcp-user-section">
           {grouped.userPamu.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionUserEmpty")}
@@ -365,7 +355,7 @@ export function ExternalMcpSectionBody({
               />
             ))
           )}
-        </div>
+        </SettingsCard>
       </section>
 
       {/* Section 2: Workspace Discovered MCP (.mcp.json) */}
@@ -395,14 +385,13 @@ export function ExternalMcpSectionBody({
           )}
         </div>
         {snapshot.workspaceMcpTruncated && (
-          <p className="rounded-lg bg-warning-surface px-3 py-1.5 text-xs text-warning-surface-foreground">
-            {t("extensions.mcp.workspaceTruncatedHint")}
-          </p>
+          <StatusAlert
+            tone="warning"
+            density="compact"
+            title={t("extensions.mcp.workspaceTruncatedHint")}
+          />
         )}
-        <div
-          data-testid="mcp-workspace-section"
-          className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel"
-        >
+        <SettingsCard testId="mcp-workspace-section">
           {!selectedWorkspaceId ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionWorkspaceGlobalHint")}
@@ -425,7 +414,7 @@ export function ExternalMcpSectionBody({
               />
             ))
           )}
-        </div>
+        </SettingsCard>
       </section>
 
       {/* Section 3: Provider Native MCP (Read-only with one-click import) */}
@@ -438,10 +427,7 @@ export function ExternalMcpSectionBody({
             {grouped.providerNative.length}
           </span>
         </div>
-        <div
-          data-testid="mcp-native-section"
-          className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel"
-        >
+        <SettingsCard testId="mcp-native-section">
           {grouped.providerNative.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.mcp.sectionNativeEmpty")}
@@ -456,7 +442,7 @@ export function ExternalMcpSectionBody({
               />
             ))
           )}
-        </div>
+        </SettingsCard>
       </section>
     </div>
   );

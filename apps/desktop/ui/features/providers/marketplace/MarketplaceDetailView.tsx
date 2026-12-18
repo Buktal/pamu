@@ -33,6 +33,7 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { SettingsCard } from "@/components/SettingsLayout";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -134,7 +135,7 @@ function MarketplaceDetailHeaderCard({
           : t(badge.labelKey);
 
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-border-subtle bg-panel p-5">
+    <SettingsCard divided={false} className="gap-4 p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-1 items-start gap-4">
           <AgentBrandIcon
@@ -320,7 +321,7 @@ function MarketplaceDetailHeaderCard({
           </dd>
         </div>
       </dl>
-    </div>
+    </SettingsCard>
   );
 }
 
@@ -369,14 +370,17 @@ export function MarketplaceDetailView({
           <ArrowLeft data-icon="inline-start" />
           {t("marketplace.backToStore")}
         </Button>
-        <div className="flex flex-col items-center gap-2 rounded-xl border border-border-subtle bg-panel px-6 py-14 text-center">
+        <SettingsCard
+          divided={false}
+          className="items-center gap-2 px-6 py-14 text-center"
+        >
           <h2 className="text-base font-semibold text-foreground">
             {t("marketplace.detailNotFoundTitle")}
           </h2>
           <p className="text-sm text-muted-foreground">
             {t("marketplace.detailNotFoundDescription")}
           </p>
-        </div>
+        </SettingsCard>
       </div>
     );
   }
@@ -446,9 +450,10 @@ export function MarketplaceDetailView({
       />
 
       {/* Embedded Pamu instances & ACP 3-way auth workbench */}
-      <section
-        data-testid="marketplace-detail-instances-section"
-        className="flex flex-col gap-4 rounded-xl border border-border-subtle bg-panel p-5"
+      <SettingsCard
+        divided={false}
+        testId="marketplace-detail-instances-section"
+        className="gap-4 p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-semibold text-foreground">
@@ -538,7 +543,7 @@ export function MarketplaceDetailView({
             )}
           </>
         )}
-      </section>
+      </SettingsCard>
     </div>
   );
 }

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import { StatusBadge } from "@/components/StatusBadge";
 import { Spinner } from "@/components/ui/spinner";
 import { PROVIDER_DRIVER_CATALOG } from "@/features/providers";
 import { AgentBrandIcon } from "./AgentBrandIcon";
@@ -94,7 +95,7 @@ export function MarketplaceCard({
       data-origin={entry.origin}
       data-version-state={entry.versionState}
       data-busy={busy ? "true" : "false"}
-      className="group flex flex-col justify-between gap-3 rounded-xl border border-border-subtle bg-panel p-4 transition-colors hover:border-border-hover"
+      className="group flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:border-border-hover"
     >
       <Pressable
         type="button"
@@ -115,21 +116,22 @@ export function MarketplaceCard({
               {entry.name}
             </h3>
             {entry.origin === "builtin" ? (
-              <span
+              <StatusBadge
+                tone="info"
                 data-testid={`marketplace-native-badge-${entry.id}`}
-                className="inline-flex shrink-0 items-center rounded-md bg-info-surface px-1.5 py-0.5 text-xs font-medium text-info-surface-foreground"
+                className="shrink-0"
               >
                 {t("marketplace.badgeNative")}
-              </span>
+              </StatusBadge>
             ) : (
-              <span className="inline-flex shrink-0 items-center rounded-md bg-surface px-1.5 py-0.5 text-xs text-muted-foreground">
+              <StatusBadge tone="neutral" className="shrink-0 font-normal">
                 {t("marketplace.badgeExternal")}
-              </span>
+              </StatusBadge>
             )}
             {isAdded && (
-              <span className="inline-flex shrink-0 items-center rounded-md bg-success-surface px-1.5 py-0.5 text-xs font-medium text-success-surface-foreground">
+              <StatusBadge tone="success" className="shrink-0">
                 {t("marketplace.badgeAdded")}
-              </span>
+              </StatusBadge>
             )}
           </div>
 

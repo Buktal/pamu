@@ -36,11 +36,15 @@ import {
   AppInputGroupInput,
   InputGroupAddon,
 } from "@/components/FormField";
+import { SmoothCollapsibleContent } from "@/components/motion/SmoothCollapsible";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
+import { Collapsible } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuGroup,
@@ -88,36 +92,6 @@ export async function openWorkspaceExtensionFile(
   }
 }
 
-// Renders one semantic pill badge for scope, effectiveness, or shadowing status.
-function ExtensionBadge({
-  tone = "neutral",
-  children,
-}: {
-  tone?: "neutral" | "success" | "warning" | "destructive" | "info";
-  children: React.ReactNode;
-}) {
-  const toneClass =
-    tone === "success"
-      ? "bg-success-surface text-success-surface-foreground"
-      : tone === "warning"
-        ? "bg-warning-surface text-warning-surface-foreground"
-        : tone === "destructive"
-          ? "bg-destructive-surface text-destructive-surface-foreground"
-          : tone === "info"
-            ? "bg-info-surface text-info-surface-foreground"
-            : "bg-surface text-muted-foreground";
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium",
-        toneClass,
-      )}
-    >
-      {children}
-    </span>
-  );
-}
-
 // Collapsible amber banner surfacing isolated rule/skill read or Frontmatter parse diagnostics.
 function DiagnosticsCollapsibleBanner({
   diagnostics,
@@ -153,21 +127,23 @@ function DiagnosticsCollapsibleBanner({
           })}
         </span>
       </Pressable>
-      {expanded && (
-        <ul className="flex flex-col gap-1.5 border-t border-border-subtle px-4 py-3 text-xs">
-          {diagnostics.map((item, index) => (
-            <li
-              key={`${item.code}-${item.path ?? index}`}
-              className="flex flex-wrap items-baseline gap-2"
-            >
-              <span className="font-mono font-medium">
-                {item.path ?? item.code}
-              </span>
-              <span className="text-muted-foreground">{item.message}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Collapsible open={expanded}>
+        <SmoothCollapsibleContent>
+          <ul className="flex flex-col gap-1.5 border-t border-border-subtle px-4 py-3 text-xs">
+            {diagnostics.map((item, index) => (
+              <li
+                key={`${item.code}-${item.path ?? index}`}
+                className="flex flex-wrap items-baseline gap-2"
+              >
+                <span className="font-mono font-medium">
+                  {item.path ?? item.code}
+                </span>
+                <span className="text-muted-foreground">{item.message}</span>
+              </li>
+            ))}
+          </ul>
+        </SmoothCollapsibleContent>
+      </Collapsible>
     </div>
   );
 }
@@ -216,7 +192,7 @@ function ProjectRuleRow({
 
   const content = (
     <div className="flex min-w-0 flex-1 items-start gap-3">
-      <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
+      <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
         <FileText className="size-4" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -224,16 +200,16 @@ function ProjectRuleRow({
           <span className="truncate text-base font-medium text-foreground">
             {rule.title}
           </span>
-          <ExtensionBadge tone="neutral">
+          <StatusBadge tone="neutral">
             {t(`extensions.scopeBadge.${rule.scope}`)}
-          </ExtensionBadge>
-          <ExtensionBadge tone={effectivenessTone}>
+          </StatusBadge>
+          <StatusBadge tone={effectivenessTone}>
             {t(`extensions.effectivenessBadge.${rule.effectiveness}`)}
-          </ExtensionBadge>
+          </StatusBadge>
           {rule.truncated && (
-            <ExtensionBadge tone="warning">
+            <StatusBadge tone="warning">
               {t("extensions.rulePreviewTruncated")}
-            </ExtensionBadge>
+            </StatusBadge>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -318,7 +294,7 @@ function SkillRow({
       className="flex w-full items-center gap-3 px-4 py-3"
     >
       <div className="flex min-w-0 flex-1 items-start gap-3">
-        <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
+        <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface text-muted-foreground">
           <Sparkles className="size-4" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -333,23 +309,23 @@ function SkillRow({
             >
               {skill.name}
             </span>
-            <ExtensionBadge tone="neutral">
+            <StatusBadge tone="neutral">
               {t(`extensions.scopeBadge.${skill.scope}`)}
-            </ExtensionBadge>
+            </StatusBadge>
             {disabled && (
-              <ExtensionBadge tone="warning">
+              <StatusBadge tone="warning">
                 {t("extensions.skillDisabledBadge")}
-              </ExtensionBadge>
+              </StatusBadge>
             )}
             {skill.shadowsUserGlobal && (
-              <ExtensionBadge tone="info">
+              <StatusBadge tone="info">
                 {t("extensions.shadowsUserGlobal")}
-              </ExtensionBadge>
+              </StatusBadge>
             )}
             {skill.shadowedByWorkspace && (
-              <ExtensionBadge tone="warning">
+              <StatusBadge tone="warning">
                 {t("extensions.shadowedByWorkspace")}
-              </ExtensionBadge>
+              </StatusBadge>
             )}
           </div>
           {skill.description && (
@@ -443,14 +419,10 @@ export function RulesAndSkillsSectionBody({
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-1.5">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("extensions.rulesAndSkillsTitle")}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {t("extensions.rulesAndSkillsDescription")}
-        </p>
-      </div>
+      <SettingsPageHeader
+        title={t("extensions.rulesAndSkillsTitle")}
+        description={t("extensions.rulesAndSkillsDescription")}
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -573,7 +545,7 @@ export function RulesAndSkillsSectionBody({
             </span>
           )}
         </div>
-        <div className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
+        <SettingsCard className="overflow-hidden">
           {filtered.rules.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.rulesEmpty")}
@@ -587,7 +559,7 @@ export function RulesAndSkillsSectionBody({
               />
             ))
           )}
-        </div>
+        </SettingsCard>
       </section>
 
       <section className="flex flex-col gap-2">
@@ -601,7 +573,7 @@ export function RulesAndSkillsSectionBody({
             </span>
           )}
         </div>
-        <div className="flex flex-col divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel">
+        <SettingsCard className="overflow-hidden">
           {filtered.skills.length === 0 ? (
             <p className="px-4 py-5 text-sm text-muted-foreground">
               {t("extensions.skillsEmpty")}
@@ -623,7 +595,7 @@ export function RulesAndSkillsSectionBody({
               />
             ))
           )}
-        </div>
+        </SettingsCard>
       </section>
     </div>
   );

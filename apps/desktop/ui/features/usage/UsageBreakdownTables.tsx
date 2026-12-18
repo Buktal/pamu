@@ -9,18 +9,24 @@ import type {
   UsageThreadBreakdown,
 } from "@pamu/contracts";
 import { USAGE_THREAD_RANKING_LIMIT } from "@pamu/contracts";
-import { cn } from "cn";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
+import { SettingsCard } from "@/components/SettingsLayout";
+import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
 import {
-  confidenceBadgeClass,
   formatCompactTokens,
   formatPercent,
   formatUsageUsd,
 } from "@/lib/format";
 
-// Renders a compact semantic confidence pill (`Known` / `Estimated` / `Unknown`).
+const CONFIDENCE_TONE: Record<CostConfidence, StatusBadgeTone> = {
+  known: "success",
+  estimated: "info",
+  unknown: "neutral",
+};
+
+// Renders a compact semantic confidence badge (`Known` / `Estimated` / `Unknown`).
 export function CostConfidenceBadge({
   confidence,
 }: {
@@ -35,15 +41,12 @@ export function CostConfidenceBadge({
         : t("usage.confidenceUnknown");
 
   return (
-    <span
+    <StatusBadge
+      tone={CONFIDENCE_TONE[confidence]}
       data-confidence={confidence}
-      className={cn(
-        "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
-        confidenceBadgeClass(confidence),
-      )}
     >
       {label}
-    </span>
+    </StatusBadge>
   );
 }
 
@@ -57,8 +60,8 @@ export function ProviderBreakdownTable({
   const unknownLabel = t("usage.confidenceUnknown");
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
-      <h2 className="text-base font-medium text-foreground">
+    <SettingsCard divided={false} className="gap-3 p-4">
+      <h2 className="text-base font-semibold text-foreground">
         {t("usage.tableProvidersTitle")}
       </h2>
       {providers.length === 0 ? (
@@ -129,7 +132,7 @@ export function ProviderBreakdownTable({
           </table>
         </div>
       )}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -143,8 +146,8 @@ export function ModelBreakdownTable({
   const unknownLabel = t("usage.confidenceUnknown");
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
-      <h2 className="text-base font-medium text-foreground">
+    <SettingsCard divided={false} className="gap-3 p-4">
+      <h2 className="text-base font-semibold text-foreground">
         {t("usage.tableModelsTitle")}
       </h2>
       {models.length === 0 ? (
@@ -216,7 +219,7 @@ export function ModelBreakdownTable({
           </table>
         </div>
       )}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -252,12 +255,13 @@ function ThreadBreakdownRow({
             </span>
           )}
           {row.threadDeleted && (
-            <span
+            <StatusBadge
+              tone="neutral"
               data-testid="usage-thread-deleted-badge"
-              className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-xs text-subtle-foreground"
+              className="shrink-0 font-normal"
             >
               {t("usage.threadDeletedBadge")}
-            </span>
+            </StatusBadge>
           )}
         </div>
       </td>
@@ -295,8 +299,8 @@ export function ThreadBreakdownTable({
   const unknownLabel = t("usage.confidenceUnknown");
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
-      <h2 className="text-base font-medium text-foreground">
+    <SettingsCard divided={false} className="gap-3 p-4">
+      <h2 className="text-base font-semibold text-foreground">
         {t("usage.tableThreadsTitle", { limit: USAGE_THREAD_RANKING_LIMIT })}
       </h2>
       {threads.length === 0 ? (
@@ -335,6 +339,6 @@ export function ThreadBreakdownTable({
           </table>
         </div>
       )}
-    </section>
+    </SettingsCard>
   );
 }

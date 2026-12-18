@@ -33,12 +33,15 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import { StatusAlert } from "@/components/StatusAlert";
+import { StatusBadge } from "@/components/StatusBadge";
 import {
   DropdownMenu,
   DropdownMenuGroup,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   resolveExistingWorkspaceId,
   type UsageSettingsTab,
@@ -76,17 +79,10 @@ function UsageStatsHeader({
 
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("usage.pageTitle")}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("usage.pageDescription")}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <SettingsPageHeader
+        title={t("usage.pageTitle")}
+        description={t("usage.pageDescription")}
+        actions={
           <Button
             type="button"
             variant="outline"
@@ -102,12 +98,12 @@ function UsageStatsHeader({
               ? t("usage.syncingPricing")
               : t("usage.syncPricing")}
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {pricingStatus && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="rounded-full bg-surface px-2.5 py-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge tone="neutral" className="font-normal">
             {pricingStatus.modelCount > 0
               ? t("usage.pricingSyncedModels", {
                   count: pricingStatus.modelCount,
@@ -116,7 +112,7 @@ function UsageStatsHeader({
             {pricingStatus.usingCachedFallback
               ? ` · ${t("usage.pricingCachedFallback")}`
               : ""}
-          </span>
+          </StatusBadge>
         </div>
       )}
     </>
@@ -143,29 +139,16 @@ function UsageTabToolbar({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle pb-3">
-      <Tabs
+      <SegmentedControl<UsageSettingsTab>
         value={activeTab}
-        onValueChange={(next) => {
-          if (typeof next === "string") {
-            onTabChange(next as UsageSettingsTab);
-          }
-        }}
-      >
-        <TabsList className="h-auto gap-1 rounded-lg bg-surface p-1">
-          <TabsTrigger
-            value="app-usage"
-            className="flex-none rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground data-active:bg-panel data-active:text-foreground data-active:shadow-xs"
-          >
-            {t("usage.tabAppUsage")}
-          </TabsTrigger>
-          <TabsTrigger
-            value="runtime-status"
-            className="flex-none rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:text-foreground data-active:bg-panel data-active:text-foreground data-active:shadow-xs"
-          >
-            {t("usage.tabRuntimeStatus")}
-          </TabsTrigger>
-        </TabsList>
-      </Tabs>
+        onValueChange={onTabChange}
+        ariaLabel={t("usage.pageTitle")}
+        size="sm"
+        options={[
+          { value: "app-usage", label: t("usage.tabAppUsage") },
+          { value: "runtime-status", label: t("usage.tabRuntimeStatus") },
+        ]}
+      />
 
       {activeTab === "app-usage" && workspaces.length > 0 && (
         <DropdownMenu>
@@ -375,32 +358,37 @@ export function UsageStatsSection() {
       />
 
       {actionError && (
-        <div className="rounded-xl border border-destructive bg-destructive-surface px-4 py-2.5 text-sm text-destructive-surface-foreground">
-          {actionError}
-        </div>
+        <StatusAlert tone="destructive" role="alert" title={actionError} />
       )}
 
       {queryError ? (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel p-4 text-sm text-destructive">
-          <span>{queryError}</span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => void invalidateAllUsage()}
-          >
-            {t("usage.retry")}
-          </Button>
-        </div>
+        <StatusAlert
+          tone="destructive"
+          role="alert"
+          title={queryError}
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void invalidateAllUsage()}
+            >
+              {t("usage.retry")}
+            </Button>
+          }
+        />
       ) : shouldShowUsageTabLoading({
           activeTab,
           loading,
           hasDashboard: dashboard !== null,
           hasRuntimeStatus: runtimeStatus !== null,
         }) ? (
-        <div className="rounded-xl border border-border-subtle bg-panel p-8 text-center text-sm text-muted-foreground">
+        <SettingsCard
+          divided={false}
+          className="items-center justify-center p-8 text-center text-sm text-muted-foreground"
+        >
           {t("usage.loading")}
-        </div>
+        </SettingsCard>
       ) : activeTab === "app-usage" && dashboard ? (
         <AppUsageBody
           snapshot={dashboard}

@@ -278,7 +278,9 @@ export default function UsageTrendChart({ points }: UsageTrendChartProps) {
           />
           <ChartLegend
             verticalAlign="top"
-            content={<ChartLegendContent className="justify-end pb-2 pt-0" />}
+            content={
+              <ChartLegendContent className="justify-end pb-2 pt-0 text-xs" />
+            }
           />
           {activeSeries.map((spec) => (
             <Bar

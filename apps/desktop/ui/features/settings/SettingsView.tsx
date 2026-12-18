@@ -3,28 +3,12 @@
  * paired with SettingsSidebar on the left.
  */
 
-import {
-  DEFAULT_UI_ZOOM_PERCENT,
-  type DeleteThreadOptions,
-  type LanguagePreference,
-  MAX_UI_ZOOM_PERCENT,
-  MIN_UI_ZOOM_PERCENT,
-  type ThemePreference,
-  type Thread,
+import type {
+  DeleteThreadOptions,
+  LanguagePreference,
+  Thread,
 } from "@pamu/contracts";
-import { cn } from "cn";
-import {
-  Check,
-  ChevronDown,
-  FileArchive,
-  Minus,
-  Monitor,
-  Moon,
-  Plus,
-  RotateCcw,
-  Save,
-  Sun,
-} from "lucide-react";
+import { Check, ChevronDown, FileArchive, Save } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
@@ -40,6 +24,11 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import {
+  SettingsCard,
+  SettingsPageContainer,
+  SettingsPageHeader,
+} from "@/components/SettingsLayout";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
 import {
   DropdownMenu,
@@ -57,6 +46,7 @@ import {
   useSettingsStore,
 } from "@/state";
 import { AboutSettingsSection } from "./AboutSettingsSection";
+import { AppearanceSettingsSection } from "./AppearanceSettingsSection";
 import { ArchiveManagementSection } from "./ArchiveManagementSection";
 import { OutboundProxySettingRow } from "./OutboundProxySettingRow";
 import { TerminalShellSettingRow } from "./TerminalShellSettingRow";
@@ -65,7 +55,6 @@ import { WorktreesDirectorySettingRow } from "./WorktreesDirectorySettingRow";
 interface SelectOption<T extends string> {
   value: T;
   labelKey: TranslationKey;
-  icon?: typeof Monitor;
 }
 
 const LANGUAGE_OPTIONS: readonly SelectOption<LanguagePreference>[] = [
@@ -74,13 +63,7 @@ const LANGUAGE_OPTIONS: readonly SelectOption<LanguagePreference>[] = [
   { value: "en-us", labelKey: "settings.languageEn" },
 ];
 
-const THEME_OPTIONS: readonly SelectOption<ThemePreference>[] = [
-  { value: "system", labelKey: "settings.themeSystem", icon: Monitor },
-  { value: "dark", labelKey: "settings.themeDark", icon: Moon },
-  { value: "light", labelKey: "settings.themeLight", icon: Sun },
-];
-
-// Reusable settings dropdown selector supporting optional leading icons and active checkmark.
+// Reusable settings dropdown selector with active checkmark.
 function SettingsSelectDropdown<T extends string>({
   ariaLabel,
   value,
@@ -95,7 +78,6 @@ function SettingsSelectDropdown<T extends string>({
   const { t } = useTranslation();
   const activeOption =
     options.find((item) => item.value === value) ?? options[0];
-  const ActiveIcon = activeOption?.icon;
 
   return (
     <DropdownMenu>
@@ -109,12 +91,7 @@ function SettingsSelectDropdown<T extends string>({
           />
         }
       >
-        <span className="inline-flex items-center gap-2">
-          {ActiveIcon && (
-            <ActiveIcon className="size-3.5 text-muted-foreground" />
-          )}
-          <span>{activeOption ? t(activeOption.labelKey) : ""}</span>
-        </span>
+        <span>{activeOption ? t(activeOption.labelKey) : ""}</span>
         <ChevronDown className="size-3.5 text-subtle-foreground" />
       </DropdownMenuTrigger>
 
@@ -125,26 +102,18 @@ function SettingsSelectDropdown<T extends string>({
         className="w-44 rounded-xl p-1.5"
       >
         <DropdownMenuGroup>
-          {options.map((option) => {
-            const OptionIcon = option.icon;
-            return (
-              <AppDropdownMenuItem
-                key={option.value}
-                onClick={() => onSelect(option.value)}
-                className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
-              >
-                <span className="inline-flex items-center gap-2">
-                  {OptionIcon && (
-                    <OptionIcon className="size-3.5 text-muted-foreground" />
-                  )}
-                  <span>{t(option.labelKey)}</span>
-                </span>
-                {option.value === value && (
-                  <Check className="size-3.5 shrink-0 text-foreground" />
-                )}
-              </AppDropdownMenuItem>
-            );
-          })}
+          {options.map((option) => (
+            <AppDropdownMenuItem
+              key={option.value}
+              onClick={() => onSelect(option.value)}
+              className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+            >
+              <span>{t(option.labelKey)}</span>
+              {option.value === value && (
+                <Check className="size-3.5 shrink-0 text-foreground" />
+              )}
+            </AppDropdownMenuItem>
+          ))}
         </DropdownMenuGroup>
       </AppDropdownMenuContent>
     </DropdownMenu>
@@ -254,19 +223,15 @@ export function GeneralSettingsSection() {
 
   return (
     <>
-      <div className="flex flex-col gap-1.5">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("settings.generalTitle")}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {t("settings.generalDescription")}
-        </p>
-      </div>
+      <SettingsPageHeader
+        title={t("settings.generalTitle")}
+        description={t("settings.generalDescription")}
+      />
 
-      <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
+      <SettingsCard>
         <FormField
           orientation="horizontal"
-          className="flex-wrap items-center justify-between gap-4 px-5 py-4 has-[>[data-slot=field-content]]:items-center"
+          className="flex-wrap items-center justify-between gap-4 px-4 py-3 has-[>[data-slot=field-content]]:items-center"
         >
           <FieldContent>
             <FormFieldTitle>{t("settings.languageLabel")}</FormFieldTitle>
@@ -287,7 +252,7 @@ export function GeneralSettingsSection() {
           <FormField
             orientation="horizontal"
             data-testid="close-to-tray-setting-row"
-            className="flex-wrap items-center justify-between gap-4 px-5 py-4 has-[>[data-slot=field-content]]:items-center"
+            className="flex-wrap items-center justify-between gap-4 px-4 py-3 has-[>[data-slot=field-content]]:items-center"
           >
             <FieldContent>
               <FormFieldTitle>
@@ -311,7 +276,7 @@ export function GeneralSettingsSection() {
         <ExternalEditorSettingRow />
         <TerminalShellSettingRow />
         <WorktreesDirectorySettingRow />
-      </div>
+      </SettingsCard>
     </>
   );
 }
@@ -349,11 +314,7 @@ export function SettingsView({
   const { t } = useTranslation();
   const storeSection = useNavigationStore((state) => state.settingsSection);
   const section = sectionOverride ?? storeSection;
-  const settings = useSettingsStore((state) => state.settings);
   const hostInfo = useSettingsStore((state) => state.hostInfo);
-  const setTheme = useSettingsStore((state) => state.setTheme);
-  const adjustUiZoom = useSettingsStore((state) => state.adjustUiZoom);
-  const resetUiZoom = useSettingsStore((state) => state.resetUiZoom);
   const setDiagnosticBundleOpen = useDialogStore(
     (state) => state.setDiagnosticBundleOpen,
   );
@@ -370,123 +331,26 @@ export function SettingsView({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-10 pt-4 pb-12">
-      <div
-        className={cn(
-          "mx-auto flex w-full flex-col gap-6",
-          section === "usage" ? "max-w-5xl" : "max-w-3xl",
-        )}
-      >
+    <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-12">
+      <SettingsPageContainer>
         {section === "general" && <GeneralSettingsSection />}
 
-        {section === "appearance" && (
-          <>
-            <div className="flex flex-col gap-1.5">
-              <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                {t("settings.appearanceTitle")}
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                {t("settings.appearanceDescription")}
-              </p>
-            </div>
-
-            <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
-              <FormField
-                orientation="horizontal"
-                className="flex-wrap items-center justify-between gap-4 px-5 py-4 has-[>[data-slot=field-content]]:items-center"
-              >
-                <FieldContent>
-                  <FormFieldTitle>{t("settings.themeLabel")}</FormFieldTitle>
-                  <FormFieldDescription>
-                    {t("settings.themeHint")}
-                  </FormFieldDescription>
-                </FieldContent>
-
-                <SettingsSelectDropdown
-                  ariaLabel={t("settings.themeLabel")}
-                  value={settings.theme}
-                  options={THEME_OPTIONS}
-                  onSelect={(next) => void setTheme(next)}
-                />
-              </FormField>
-
-              <FormField
-                orientation="horizontal"
-                data-testid="ui-zoom-setting-row"
-                className="flex-wrap items-center justify-between gap-4 px-5 py-4 has-[>[data-slot=field-content]]:items-center"
-              >
-                <FieldContent>
-                  <FormFieldTitle>{t("settings.uiZoomLabel")}</FormFieldTitle>
-                  <FormFieldDescription>
-                    {t("settings.uiZoomHint")}
-                  </FormFieldDescription>
-                </FieldContent>
-
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    aria-label={t("settings.uiZoomDecreaseAria")}
-                    data-testid="ui-zoom-decrease-button"
-                    disabled={settings.uiZoomPercent <= MIN_UI_ZOOM_PERCENT}
-                    onClick={() => void adjustUiZoom(-10)}
-                  >
-                    <Minus />
-                  </Button>
-                  <span
-                    data-testid="ui-zoom-value"
-                    className="min-w-14 text-center font-mono text-sm tabular-nums text-foreground"
-                  >
-                    {settings.uiZoomPercent}%
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon-sm"
-                    aria-label={t("settings.uiZoomIncreaseAria")}
-                    data-testid="ui-zoom-increase-button"
-                    disabled={settings.uiZoomPercent >= MAX_UI_ZOOM_PERCENT}
-                    onClick={() => void adjustUiZoom(10)}
-                  >
-                    <Plus />
-                  </Button>
-                  {settings.uiZoomPercent !== DEFAULT_UI_ZOOM_PERCENT && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      data-testid="ui-zoom-reset-button"
-                      onClick={() => void resetUiZoom()}
-                    >
-                      <RotateCcw data-icon="inline-start" />
-                      {t("settings.uiZoomReset")}
-                    </Button>
-                  )}
-                </div>
-              </FormField>
-            </div>
-          </>
-        )}
+        {section === "appearance" && <AppearanceSettingsSection />}
 
         {section === "shortcuts" && (
           <>
-            <div className="flex flex-col gap-1.5">
-              <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                {t("settings.shortcutsTitle")}
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                {t("settings.shortcutsDescription")}
-              </p>
-            </div>
+            <SettingsPageHeader
+              title={t("settings.shortcutsTitle")}
+              description={t("settings.shortcutsDescription")}
+            />
 
-            <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
+            <SettingsCard>
               {APP_SHORTCUTS.map((spec) => (
                 <div
                   key={spec.id}
-                  className="flex items-center justify-between gap-4 px-5 py-3.5"
+                  className="flex items-center justify-between gap-4 px-4 py-3"
                 >
-                  <span className="text-base text-foreground">
+                  <span className="text-sm text-foreground">
                     {t(spec.labelKey)}
                   </span>
                   <div className="flex items-center gap-1">
@@ -496,7 +360,7 @@ export function SettingsView({
                   </div>
                 </div>
               ))}
-            </div>
+            </SettingsCard>
           </>
         )}
 
@@ -532,7 +396,7 @@ export function SettingsView({
             }
           />
         )}
-      </div>
+      </SettingsPageContainer>
     </div>
   );
 }

@@ -8,7 +8,6 @@ import type {
   MarketplaceCatalogSnapshot,
   ProviderInstanceConfig,
 } from "@pamu/contracts";
-import { cn } from "cn";
 import {
   AlertTriangle,
   RefreshCw,
@@ -26,6 +25,8 @@ import {
   InputGroupAddon,
   InputGroupButton,
 } from "@/components/FormField";
+import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
+import { StatusAlert } from "@/components/StatusAlert";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { TranslationKey } from "@/i18n";
@@ -150,133 +151,115 @@ export function MarketplaceStoreView({
       className="mx-auto flex w-full max-w-5xl flex-col gap-5"
     >
       {/* Marketplace header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("marketplace.title")}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("marketplace.subtitle")}
-          </p>
-        </div>
+      <SettingsPageHeader
+        title={t("marketplace.title")}
+        description={t("marketplace.subtitle")}
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isCheckingUpdates || isLoading}
+              data-testid="marketplace-check-updates-button"
+              onClick={onCheckUpdates}
+            >
+              {isCheckingUpdates ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCw data-icon="inline-start" />
+              )}
+              <span>
+                {isCheckingUpdates
+                  ? t("marketplace.checkingUpdates")
+                  : t("marketplace.checkUpdates")}
+              </span>
+            </Button>
 
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={isCheckingUpdates || isLoading}
-            data-testid="marketplace-check-updates-button"
-            onClick={onCheckUpdates}
-          >
-            {isCheckingUpdates ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <RefreshCw data-icon="inline-start" />
-            )}
-            <span>
-              {isCheckingUpdates
-                ? t("marketplace.checkingUpdates")
-                : t("marketplace.checkUpdates")}
-            </span>
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            data-testid="marketplace-open-manage-button"
-            onClick={onOpenManage}
-          >
-            <SlidersHorizontal data-icon="inline-start" />
-            <span>{t("marketplace.viewManage")}</span>
-          </Button>
-        </div>
-      </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="marketplace-open-manage-button"
+              onClick={onOpenManage}
+            >
+              <SlidersHorizontal data-icon="inline-start" />
+              <span>{t("marketplace.viewManage")}</span>
+            </Button>
+          </>
+        }
+      />
 
       {/* Offline cache / unreachable registry notice */}
       {showOfflineBanner && (
-        <div
+        <StatusAlert
+          tone="warning"
           role="status"
           data-testid="marketplace-offline-banner"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-warning-surface px-4 py-3 text-warning-surface-foreground"
-        >
-          <div className="flex min-w-0 items-start gap-2.5">
-            <WifiOff className="mt-0.5 size-4 shrink-0" />
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium">
-                {t("marketplace.offlineBannerTitle")}
-              </span>
-              <span className="text-xs opacity-90">
-                {cachedTimeLabel
-                  ? t("marketplace.offlineBannerCachedAt", {
-                      time: cachedTimeLabel,
-                    })
-                  : t("marketplace.offlineBannerFallback")}
-              </span>
-            </div>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={isCheckingUpdates}
-            onClick={onCheckUpdates}
-          >
-            {t("marketplace.retry")}
-          </Button>
-        </div>
+          icon={<WifiOff />}
+          title={t("marketplace.offlineBannerTitle")}
+          description={
+            cachedTimeLabel
+              ? t("marketplace.offlineBannerCachedAt", {
+                  time: cachedTimeLabel,
+                })
+              : t("marketplace.offlineBannerFallback")
+          }
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={isCheckingUpdates}
+              onClick={onCheckUpdates}
+            >
+              {t("marketplace.retry")}
+            </Button>
+          }
+        />
       )}
 
       {/* Action outcome banner (e.g. added to Pamu or 64-instance cap reached) */}
       {statusBanner && (
-        <div
+        <StatusAlert
+          tone={
+            statusBanner.tone === "warning"
+              ? "warning"
+              : statusBanner.tone === "error"
+                ? "destructive"
+                : "success"
+          }
           role="status"
           data-testid="marketplace-status-banner"
-          className={cn(
-            "flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle px-4 py-3",
-            statusBanner.tone === "warning"
-              ? "bg-warning-surface text-warning-surface-foreground"
-              : statusBanner.tone === "error"
-                ? "bg-destructive-surface text-destructive-surface-foreground"
-                : "bg-success-surface text-success-surface-foreground",
-          )}
-        >
-          <div className="flex min-w-0 items-start gap-2.5">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-medium">{statusBanner.title}</span>
-              {statusBanner.description && (
-                <span className="text-xs opacity-90">
-                  {statusBanner.description}
-                </span>
+          icon={<AlertTriangle />}
+          title={statusBanner.title}
+          description={statusBanner.description}
+          action={
+            <div className="flex items-center gap-1.5">
+              {statusBanner.showManageLink && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={onOpenManage}
+                >
+                  {t("marketplace.goToManageInstances")}
+                </Button>
+              )}
+              {onDismissStatusBanner && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={t("marketplace.dismissBanner")}
+                  onClick={onDismissStatusBanner}
+                >
+                  <X className="size-3.5" />
+                </Button>
               )}
             </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {statusBanner.showManageLink && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={onOpenManage}
-              >
-                {t("marketplace.goToManageInstances")}
-              </Button>
-            )}
-            {onDismissStatusBanner && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("marketplace.dismissBanner")}
-                onClick={onDismissStatusBanner}
-              >
-                <X className="size-3.5" />
-              </Button>
-            )}
-          </div>
-        </div>
+          }
+        />
       )}
 
       {/* Single-row filter pills + right-aligned search bar */}
@@ -310,7 +293,7 @@ export function MarketplaceStoreView({
           </TabsList>
         </Tabs>
 
-        <AppInputGroup className="w-full max-w-xs border-border bg-panel hover:border-border-hover">
+        <AppInputGroup className="w-full max-w-xs border-input-border bg-input hover:border-border-hover">
           <InputGroupAddon align="inline-start">
             <Search className="size-3.5 text-subtle-foreground" />
           </InputGroupAddon>
@@ -338,17 +321,19 @@ export function MarketplaceStoreView({
 
       {/* Main content states */}
       {isLoading ? (
-        <div
-          data-testid="marketplace-loading"
-          className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-panel py-16 text-muted-foreground"
+        <SettingsCard
+          divided={false}
+          testId="marketplace-loading"
+          className="items-center justify-center gap-3 py-16 text-muted-foreground"
         >
           <Spinner className="size-5" />
           <span className="text-sm">{t("marketplace.loadingCatalog")}</span>
-        </div>
+        </SettingsCard>
       ) : isError && entries.length === 0 ? (
-        <div
-          data-testid="marketplace-error"
-          className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-panel py-14 text-center"
+        <SettingsCard
+          divided={false}
+          testId="marketplace-error"
+          className="items-center justify-center gap-3 py-14 text-center"
         >
           <p className="text-sm text-muted-foreground">
             {t("marketplace.loadFailed")}
@@ -356,11 +341,12 @@ export function MarketplaceStoreView({
           <Button type="button" variant="outline" size="sm" onClick={onRetry}>
             {t("marketplace.retry")}
           </Button>
-        </div>
+        </SettingsCard>
       ) : filteredEntries.length === 0 ? (
-        <div
-          data-testid="marketplace-empty"
-          className="flex flex-col items-center justify-center gap-2 rounded-xl border border-border-subtle bg-panel px-6 py-14 text-center"
+        <SettingsCard
+          divided={false}
+          testId="marketplace-empty"
+          className="items-center justify-center gap-2 px-6 py-14 text-center"
         >
           <h2 className="text-base font-medium text-foreground">
             {t("marketplace.emptyResultsTitle")}
@@ -368,7 +354,7 @@ export function MarketplaceStoreView({
           <p className="max-w-md text-sm text-muted-foreground">
             {t("marketplace.emptyResultsDescription")}
           </p>
-        </div>
+        </SettingsCard>
       ) : (
         <div className="@container flex flex-col gap-6">
           {grouped.builtin.length > 0 && (

@@ -14,6 +14,9 @@ import { Check, Copy, RefreshCw, Store } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import { SettingsCard } from "@/components/SettingsLayout";
+import { StatusAlert } from "@/components/StatusAlert";
+import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { Progress } from "@/components/ui/progress";
 import { formatCountdownMs, resolveRemainingRateLimitMs } from "@/lib/format";
 import { useCopyFeedback } from "@/lib/useCopyFeedback";
@@ -30,41 +33,23 @@ export interface RuntimeStatusBodyProps {
 function resolveInstanceStatusBadge(
   item: ProviderRuntimeStatusItem,
   t: (key: string) => string,
-): { tone: string; label: string } {
+): { tone: StatusBadgeTone; label: string } {
   if (!item.enabled) {
-    return {
-      tone: "bg-surface text-subtle-foreground",
-      label: t("usage.runtimeDisabled"),
-    };
+    return { tone: "neutral", label: t("usage.runtimeDisabled") };
   }
   if (item.lastFailure?.category === "rate_limit") {
-    return {
-      tone: "bg-warning-surface text-warning-surface-foreground",
-      label: t("usage.runtimeStatusRateLimited"),
-    };
+    return { tone: "warning", label: t("usage.runtimeStatusRateLimited") };
   }
   if (item.lastFailure) {
-    return {
-      tone: "bg-destructive-surface text-destructive-surface-foreground",
-      label: t("usage.runtimeStatusError"),
-    };
+    return { tone: "destructive", label: t("usage.runtimeStatusError") };
   }
   if (item.lastProbeAtMs === null) {
-    return {
-      tone: "bg-surface text-subtle-foreground",
-      label: t("usage.runtimeStatusNotProbed"),
-    };
+    return { tone: "neutral", label: t("usage.runtimeStatusNotProbed") };
   }
   if (!item.available) {
-    return {
-      tone: "bg-destructive-surface text-destructive-surface-foreground",
-      label: t("usage.runtimeUnavailable"),
-    };
+    return { tone: "destructive", label: t("usage.runtimeUnavailable") };
   }
-  return {
-    tone: "bg-success-surface text-success-surface-foreground",
-    label: t("usage.runtimeHealthy"),
-  };
+  return { tone: "success", label: t("usage.runtimeHealthy") };
 }
 
 // Renders the latest failure strip for an instance with rate-limit countdown and copyable Pamu Error ID.
@@ -89,44 +74,39 @@ function InstanceFailureAlert({
       : null;
 
   return (
-    <div
-      className={cn(
-        "flex flex-col gap-2 rounded-lg px-3 py-2.5 text-sm",
-        failure.category === "rate_limit"
-          ? "bg-warning-surface text-warning-surface-foreground"
-          : "bg-destructive-surface text-destructive-surface-foreground",
-      )}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">{failure.summary}</span>
-        {remainingMs !== null && remainingMs > 0 && (
-          <span className="font-mono text-xs tabular-nums">
-            {t("usage.runtimeResetIn", {
-              countdown: formatCountdownMs(remainingMs),
-            })}
-          </span>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="font-mono">
-          {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
-        </span>
-        <Pressable
-          type="button"
-          onClick={() => void copyText(failure.errorId)}
-          className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
-        >
-          {copiedErrorId ? (
-            <Check className="size-3" />
-          ) : (
-            <Copy className="size-3" />
+    <StatusAlert
+      tone={failure.category === "rate_limit" ? "warning" : "destructive"}
+      density="compact"
+      title={failure.summary}
+      description={
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {remainingMs !== null && remainingMs > 0 && (
+            <span className="font-mono tabular-nums">
+              {t("usage.runtimeResetIn", {
+                countdown: formatCountdownMs(remainingMs),
+              })}
+            </span>
           )}
-          {copiedErrorId
-            ? t("usage.runtimeCopied")
-            : t("usage.runtimeCopyErrorId")}
-        </Pressable>
-      </div>
-    </div>
+          <span className="font-mono">
+            {t("usage.runtimeErrorIdLabel")}: {failure.errorId}
+          </span>
+          <Pressable
+            type="button"
+            onClick={() => void copyText(failure.errorId)}
+            className="inline-flex items-center gap-1 underline-offset-2 hover:underline"
+          >
+            {copiedErrorId ? (
+              <Check className="size-3" />
+            ) : (
+              <Copy className="size-3" />
+            )}
+            {copiedErrorId
+              ? t("usage.runtimeCopied")
+              : t("usage.runtimeCopyErrorId")}
+          </Pressable>
+        </div>
+      }
+    />
   );
 }
 
@@ -225,9 +205,10 @@ function InstanceStatusCard({
   const badge = resolveInstanceStatusBadge(item, (k) => t(k as never));
 
   return (
-    <div
-      data-testid={`runtime-status-card-${item.instanceId}`}
-      className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4"
+    <SettingsCard
+      divided={false}
+      testId={`runtime-status-card-${item.instanceId}`}
+      className="gap-3 p-4"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
@@ -238,15 +219,12 @@ function InstanceStatusCard({
             <span className="font-mono text-xs text-subtle-foreground">
               {item.provider}
             </span>
-            <span
+            <StatusBadge
+              tone={badge.tone}
               data-testid={`runtime-status-badge-${item.instanceId}`}
-              className={cn(
-                "rounded-full px-2 py-0.5 text-xs font-medium",
-                badge.tone,
-              )}
             >
               {badge.label}
-            </span>
+            </StatusBadge>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             {item.latestModelId && (
@@ -303,7 +281,7 @@ function InstanceStatusCard({
       {item.lastFailure && (
         <InstanceFailureAlert failure={item.lastFailure} nowMs={nowMs} />
       )}
-    </div>
+    </SettingsCard>
   );
 }
 

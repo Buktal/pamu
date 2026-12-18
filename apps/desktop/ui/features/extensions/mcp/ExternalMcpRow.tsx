@@ -25,7 +25,10 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { SmoothCollapsibleContent } from "@/components/motion/SmoothCollapsible";
+import { StatusBadge, type StatusBadgeTone } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
+import { Collapsible } from "@/components/ui/collapsible";
 import { McpFailureDiagnosticPopover } from "./McpFailureDiagnosticPopover";
 
 export interface McpToolsListPanelProps {
@@ -105,19 +108,18 @@ function statusDotClass(status: McpServerStatus): string {
   }
 }
 
-// Maps conflict governance state to its DESIGN.md pill tone.
-function conflictToneClass(conflict: McpConflictState): string {
+// Maps conflict governance state to its semantic StatusBadge tone.
+function conflictBadgeTone(conflict: McpConflictState): StatusBadgeTone {
   switch (conflict) {
     case "overriding_native":
-      return "bg-info-surface text-info-surface-foreground";
+      return "info";
     case "deduped_identical":
-      return "bg-surface text-muted-foreground";
+    case "none":
+      return "neutral";
     case "coexists_with_native":
     case "shadowed_by_user":
     case "shadowed_by_pamu":
-      return "bg-warning-surface text-warning-surface-foreground";
-    case "none":
-      return "";
+      return "warning";
   }
 }
 
@@ -180,35 +182,32 @@ export function ExternalMcpRow({
               <span className="truncate text-base font-medium text-foreground">
                 {server.name}
               </span>
-              <span className="rounded-md bg-surface px-2 py-0.5 text-xs text-muted-foreground">
+              <StatusBadge tone="neutral" className="font-normal">
                 {t(`extensions.mcp.transportLabel.${server.transportKind}`)}
-              </span>
-              <span className="rounded-md bg-surface px-2 py-0.5 text-xs text-muted-foreground">
+              </StatusBadge>
+              <StatusBadge tone="neutral" className="font-normal">
                 {server.sourceLabel}
-              </span>
+              </StatusBadge>
               {isNative && (
-                <span className="rounded-md bg-surface px-2 py-0.5 text-xs font-medium text-subtle-foreground">
+                <StatusBadge tone="neutral">
                   {t("extensions.mcp.nativeReadonlyBadge")}
-                </span>
+                </StatusBadge>
               )}
               {server.conflictState !== "none" && (
-                <span
+                <StatusBadge
+                  tone={conflictBadgeTone(server.conflictState)}
                   data-testid={`mcp-conflict-badge-${server.id}`}
-                  className={cn(
-                    "rounded-md px-2 py-0.5 text-xs font-medium",
-                    conflictToneClass(server.conflictState),
-                  )}
                 >
                   {t(`extensions.mcp.conflictBadge.${server.conflictState}`)}
-                </span>
+                </StatusBadge>
               )}
               {isStale && (
-                <span
+                <StatusBadge
+                  tone="warning"
                   data-testid={`mcp-stale-badge-${server.id}`}
-                  className="rounded-md bg-warning-surface px-2 py-0.5 text-xs font-medium text-warning-surface-foreground"
                 >
                   {t("extensions.mcp.staleDigestBadge")}
-                </span>
+                </StatusBadge>
               )}
               {effectiveStatus === "connected" && server.toolCount !== null && (
                 <Button
@@ -387,11 +386,13 @@ export function ExternalMcpRow({
         </div>
       </div>
 
-      {effectiveStatus === "connected" &&
-        server.toolCount !== null &&
-        toolsExpanded && (
-          <McpToolsListPanel serverId={server.id} tools={server.tools} />
-        )}
+      {effectiveStatus === "connected" && server.toolCount !== null && (
+        <Collapsible open={toolsExpanded}>
+          <SmoothCollapsibleContent>
+            <McpToolsListPanel serverId={server.id} tools={server.tools} />
+          </SmoothCollapsibleContent>
+        </Collapsible>
+      )}
     </div>
   );
 }

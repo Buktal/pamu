@@ -16,7 +16,12 @@ import {
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import { SmoothCollapsibleContent } from "@/components/motion/SmoothCollapsible";
+import { SettingsCard } from "@/components/SettingsLayout";
+import { StatusAlert } from "@/components/StatusAlert";
+import { Collapsible } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
+import { THREAD_CONTENT_AXIS_CLASS } from "@/lib/utils";
 import type { PendingWorktreeCreationState } from "./worktreeCreationModel";
 
 export interface WorktreeCreationStageProps {
@@ -131,11 +136,13 @@ function WorktreeCreationOutputSection({
             : t("worktreeFlow.creationShowOutput")}
         </span>
       </Pressable>
-      {expanded && (
-        <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-foreground">
-          {output}
-        </pre>
-      )}
+      <Collapsible open={expanded}>
+        <SmoothCollapsibleContent>
+          <pre className="max-h-56 overflow-auto rounded-lg border border-border-subtle bg-surface px-3 py-2 font-mono text-xs whitespace-pre-wrap break-all text-foreground">
+            {output}
+          </pre>
+        </SmoothCollapsibleContent>
+      </Collapsible>
     </div>
   );
 }
@@ -158,16 +165,20 @@ function WorktreeCreationRecoveryFooter({
   return (
     <div className="flex flex-col gap-3 border-t border-border-subtle pt-3">
       {creation.errorMessage && (
-        <div className="flex flex-col gap-1 rounded-lg border border-destructive bg-destructive-surface px-3 py-2 text-sm text-destructive-surface-foreground">
-          <span>{creation.errorMessage}</span>
-          {creation.errorId && (
-            <span className="font-mono text-xs">
-              {t("worktreeFlow.creationErrorIdLabel", {
-                errorId: creation.errorId,
-              })}
-            </span>
-          )}
-        </div>
+        <StatusAlert
+          tone="destructive"
+          density="compact"
+          title={creation.errorMessage}
+          description={
+            creation.errorId ? (
+              <span className="font-mono text-xs">
+                {t("worktreeFlow.creationErrorIdLabel", {
+                  errorId: creation.errorId,
+                })}
+              </span>
+            ) : undefined
+          }
+        />
       )}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -236,16 +247,21 @@ export function WorktreeCreationStage({
       data-phase={creation.phase}
       className="flex min-h-0 flex-1 flex-col overflow-y-auto"
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-6 py-8">
+      <div
+        className={cn(
+          THREAD_CONTENT_AXIS_CLASS,
+          "flex flex-col gap-6 px-6 py-8",
+        )}
+      >
         {creation.promptText.trim().length > 0 && (
           <div className="flex justify-end">
-            <div className="max-w-xl rounded-2xl bg-message-user px-4 py-2.5 text-base whitespace-pre-wrap break-words text-message-user-foreground">
+            <div className="max-w-xl rounded-xl rounded-tr-xs border border-border-subtle bg-surface px-4 py-2.5 text-base whitespace-pre-wrap break-words text-foreground">
               {creation.promptText}
             </div>
           </div>
         )}
 
-        <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
+        <SettingsCard divided={false} className="gap-3 p-4">
           <WorktreeCreationHeader
             creation={creation}
             isTerminalFailure={isTerminalFailure}
@@ -289,7 +305,7 @@ export function WorktreeCreationStage({
               onDiscardDraft={onDiscardDraft}
             />
           )}
-        </div>
+        </SettingsCard>
       </div>
     </div>
   );

@@ -115,14 +115,22 @@ export const settingsLocale = defineLocaleBundle({
       languageEn: "English",
       appearanceTitle: "外观",
       appearanceDescription:
-        "切换浅色、深色或跟随系统，并调整界面整体缩放比例。",
+        "切换浅色、深色或跟随系统，并分别配置界面字号、代码字号与原生整页缩放。",
       themeLabel: "主题模式",
       themeHint: "采用中性舒适灰黑与纯净浅色，适合长时间阅读与编码。",
       themeSystem: "跟随系统",
       themeLight: "浅色",
       themeDark: "深色",
-      uiZoomLabel: "界面缩放",
-      uiZoomHint: "按 80%–150% 缩放整个应用界面，也可随时使用快捷缩放键调整。",
+      uiFontSizeLabel: "界面字号",
+      uiFontSizeHint:
+        "独立调整主界面文本基础字号（12–20px，默认 14px），按 Enter 或失焦提交，Esc 还原。",
+      codeFontSizeLabel: "代码字号",
+      codeFontSizeHint:
+        "独立调整代码块、Diff 与预览正文等宽字号（12–20px，默认 13px），按 Enter 或失焦提交，Esc 还原。",
+      fontSizeResetAction: "重置",
+      uiZoomLabel: "原生整页缩放",
+      uiZoomHint:
+        "按 80%–150% 对整个 WebView 进行原生整页缩放（与界面/代码字号独立），也可随时使用快捷键调整。",
       uiZoomReset: "重置 100%",
       uiZoomDecreaseAria: "缩小界面",
       uiZoomIncreaseAria: "放大界面",
@@ -320,16 +328,23 @@ export const settingsLocale = defineLocaleBundle({
       languageEn: "English",
       appearanceTitle: "Appearance",
       appearanceDescription:
-        "Switch light, dark, or system mode and adjust overall interface zoom.",
+        "Switch light, dark, or system mode, and independently configure UI font size, code font size, and native page zoom.",
       themeLabel: "Theme mode",
       themeHint:
         "Comfortable matte neutral charcoal and crisp light surfaces for long sessions.",
       themeSystem: "System",
       themeLight: "Light",
       themeDark: "Dark",
-      uiZoomLabel: "Interface zoom",
+      uiFontSizeLabel: "UI font size",
+      uiFontSizeHint:
+        "Independently scale base interface text (12–20px, default 14px). Press Enter or blur to commit, Esc to revert.",
+      codeFontSizeLabel: "Code font size",
+      codeFontSizeHint:
+        "Independently scale monospace code blocks, diffs, and previews (12–20px, default 13px). Press Enter or blur to commit, Esc to revert.",
+      fontSizeResetAction: "Reset",
+      uiZoomLabel: "Native page zoom",
       uiZoomHint:
-        "Scale the entire interface between 80% and 150%, or use zoom shortcuts anytime.",
+        "Scale the entire WebView natively between 80% and 150% independently of UI/code font sizes, or use zoom shortcuts anytime.",
       uiZoomReset: "Reset 100%",
       uiZoomDecreaseAria: "Zoom out",
       uiZoomIncreaseAria: "Zoom in",

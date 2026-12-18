@@ -10,7 +10,8 @@ import type {
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SegmentedControl } from "@/components/SegmentedControl";
+import { SettingsCard } from "@/components/SettingsLayout";
 import {
   formatCompactTokens,
   formatPercent,
@@ -49,7 +50,7 @@ const DATE_RANGES: readonly {
   { value: "all", labelKey: "usage.rangeAll" },
 ];
 
-// Renders the 5-card top KPI strip summarizing tokens, 3-state cost, active turns/days, cache hit rate, and models.
+// Renders the borderless `bg-surface` compact horizontal KPI strip summarizing tokens, 3-state cost, turns/days, cache hit rate, and models.
 function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
   const { t } = useTranslation();
   const totalCostText = formatUsageUsd(
@@ -66,15 +67,18 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
   ].join(" · ");
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+    <div
+      data-testid="usage-summary-strip"
+      className="grid grid-cols-2 divide-y divide-border-subtle rounded-xl bg-surface sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0"
+    >
       <div
-        className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4"
+        className="flex flex-col gap-1 px-4 py-3"
         title={tokenBreakdownTitle}
       >
         <span className="text-xs text-muted-foreground">
           {t("usage.cardTotalTokens")}
         </span>
-        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
           {formatCompactTokens(summary.tokens.totalTokens)}
         </span>
         <span className="truncate text-xs text-subtle-foreground">
@@ -85,7 +89,7 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
         </span>
       </div>
 
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4">
+      <div className="flex flex-col gap-1 px-4 py-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">
             {t("usage.cardTotalCost")}
@@ -94,7 +98,7 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
         </div>
         <span
           data-testid="usage-summary-cost-value"
-          className="font-mono text-xl font-semibold tabular-nums text-foreground"
+          className="font-mono text-lg font-semibold text-foreground tabular-nums"
         >
           {totalCostText}
         </span>
@@ -115,11 +119,11 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
         </span>
       </div>
 
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4">
+      <div className="flex flex-col gap-1 px-4 py-3">
         <span className="text-xs text-muted-foreground">
           {t("usage.cardActiveDaysTurns")}
         </span>
-        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
           {summary.totalTurns.toLocaleString()}
         </span>
         <span className="text-xs text-subtle-foreground">
@@ -127,11 +131,11 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
         </span>
       </div>
 
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4">
+      <div className="flex flex-col gap-1 px-4 py-3">
         <span className="text-xs text-muted-foreground">
           {t("usage.cardCacheHitRate")}
         </span>
-        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
           {formatPercent(summary.cacheHitRate)}
         </span>
         <span className="truncate text-xs text-subtle-foreground">
@@ -141,11 +145,11 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
         </span>
       </div>
 
-      <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-panel p-4">
+      <div className="flex flex-col gap-1 px-4 py-3">
         <span className="text-xs text-muted-foreground">
           {t("usage.cardActiveModelsProviders")}
         </span>
-        <span className="font-mono text-xl font-semibold tabular-nums text-foreground">
+        <span className="font-mono text-lg font-semibold text-foreground tabular-nums">
           {summary.activeModels}
         </span>
         <span className="truncate text-xs text-subtle-foreground">
@@ -159,7 +163,7 @@ function UsageSummaryStrip({ summary }: { summary: UsageSummary }) {
   );
 }
 
-// Renders the date-range tablist header and lazy daily trend chart card.
+// Renders the date-range segmented header and lazy daily trend chart card.
 function UsageTrendCard({
   snapshot,
   dateRange,
@@ -172,37 +176,24 @@ function UsageTrendCard({
   const { t } = useTranslation();
 
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
+    <SettingsCard divided={false} className="gap-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-medium text-foreground">
+        <h2 className="text-base font-semibold text-foreground">
           {t("usage.trendTitle")}
         </h2>
-        <Tabs
+        <SegmentedControl<UsageDateRange>
           value={dateRange}
-          onValueChange={(next) => {
-            if (typeof next === "string") {
-              onDateRangeChange(next as UsageDateRange);
-            }
-          }}
-        >
-          <TabsList
-            aria-label={t("usage.trendTitle")}
-            className="h-auto gap-1 rounded-lg bg-surface p-1"
-          >
-            {DATE_RANGES.map((opt) => (
-              <TabsTrigger
-                key={opt.value}
-                value={opt.value}
-                className="flex-none rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground data-active:bg-panel data-active:text-foreground data-active:shadow-xs"
-              >
-                {t(opt.labelKey)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+          onValueChange={onDateRangeChange}
+          ariaLabel={t("usage.trendTitle")}
+          size="xs"
+          options={DATE_RANGES.map((opt) => ({
+            value: opt.value,
+            label: t(opt.labelKey),
+          }))}
+        />
       </div>
       <UsageTrendChartSlot points={snapshot.dailySeries} />
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -239,7 +230,10 @@ export function AppUsageBody({
         onOpenThread={onOpenThread}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-panel px-4 py-3">
+      <SettingsCard
+        divided={false}
+        className="flex-row flex-wrap items-center justify-between gap-3 px-4 py-3"
+      >
         <span className="text-xs text-muted-foreground">
           {t("usage.storageStatsFooter", {
             raw: snapshot.rawRecordCount.toLocaleString(),
@@ -257,7 +251,7 @@ export function AppUsageBody({
           <Trash2 data-icon="inline-start" />
           {t("usage.resetButton")}
         </Button>
-      </div>
+      </SettingsCard>
     </div>
   );
 }

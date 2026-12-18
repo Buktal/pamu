@@ -15,16 +15,14 @@ import {
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Pressable } from "@/components/Button";
+import { SmoothCollapsibleContent } from "@/components/motion/SmoothCollapsible";
 import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { SettingsCard } from "@/components/SettingsLayout";
 import { StatusBadge } from "@/components/StatusBadge";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { Collapsible, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuGroup,
@@ -177,8 +175,8 @@ export function ArchiveGroupCard({
           </DropdownMenu>
         </div>
 
-        <CollapsibleContent className="pt-2">
-          <div className="divide-y divide-border-subtle overflow-hidden rounded-xl border border-border-subtle bg-panel px-4">
+        <SmoothCollapsibleContent className="pt-2">
+          <SettingsCard className="overflow-hidden px-4">
             {group.threads.slice(0, limit).map((thread) => {
               const providerLabel = providerDisplayLabel(
                 thread.provider.provider,
@@ -274,8 +272,8 @@ export function ArchiveGroupCard({
                 </Button>
               </div>
             )}
-          </div>
-        </CollapsibleContent>
+          </SettingsCard>
+        </SmoothCollapsibleContent>
       </Collapsible>
     </section>
   );

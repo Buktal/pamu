@@ -24,6 +24,7 @@ import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isDesktopHost, openExternalUrl } from "@/agent/shell";
 import { Button } from "@/components/Button";
+import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { StatusBadge } from "@/components/StatusBadge";
 import { ToggleSwitch } from "@/components/ToggleSwitch";
@@ -430,32 +431,27 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
 
   return (
     <>
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            {t("settings.aboutTitle")}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t("settings.aboutDescription")}
-          </p>
-        </div>
+      <SettingsPageHeader
+        title={t("settings.aboutTitle")}
+        description={t("settings.aboutDescription")}
+        actions={
+          <>
+            {diagnosticActionsSlot}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!hostInfo.logDir}
+              onClick={onOpenLogDir}
+            >
+              <FolderOpen data-icon="inline-start" />
+              {t("settings.openLogDir")}
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap items-center gap-2">
-          {diagnosticActionsSlot}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!hostInfo.logDir}
-            onClick={onOpenLogDir}
-          >
-            <FolderOpen data-icon="inline-start" />
-            {t("settings.openLogDir")}
-          </Button>
-        </div>
-      </div>
-
-      <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
+      <SettingsCard>
         <AboutVersionAndUpdateRow
           hostInfo={props.hostInfo}
           updateState={props.updateState}
@@ -473,21 +469,21 @@ export function AboutSettingsSectionView(props: AboutSettingsSectionViewProps) {
           onReportBug={onReportBug}
           onToggleAutoCheckUpdates={onToggleAutoCheckUpdates}
         />
-      </div>
+      </SettingsCard>
 
-      <div className="flex flex-col divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
-        <div className="flex flex-col gap-1 px-5 py-4">
-          <span className="text-base font-medium text-foreground">
+      <SettingsCard>
+        <div className="flex flex-col gap-1 px-4 py-3">
+          <span className="text-sm font-medium text-foreground">
             {t("settings.logDirLabel")}
           </span>
           <span
             title={hostInfo.logDir ?? undefined}
-            className="truncate font-mono text-sm text-muted-foreground"
+            className="truncate font-mono text-xs text-muted-foreground"
           >
             {hostInfo.logDir ?? t("settings.logDirUnavailable")}
           </span>
         </div>
-      </div>
+      </SettingsCard>
     </>
   );
 }

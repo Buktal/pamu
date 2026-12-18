@@ -13,6 +13,7 @@ import { ArrowLeft, Download, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/Button";
+import { SettingsPageHeader } from "@/components/SettingsLayout";
 import { Spinner } from "@/components/ui/spinner";
 import {
   DeleteProviderInstanceDialog,
@@ -77,54 +78,49 @@ export function MarketplaceManageView({
           {t("marketplace.backToStore")}
         </Button>
 
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="flex flex-col gap-1">
-            <h1 className="text-xl font-semibold tracking-tight text-foreground">
-              {t("marketplace.manageTitle")}
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              {t("marketplace.manageDescription")}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {onOpenNativeSessionImport && (
+        <SettingsPageHeader
+          title={t("marketplace.manageTitle")}
+          description={t("marketplace.manageDescription")}
+          actions={
+            <>
+              {onOpenNativeSessionImport && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="marketplace-import-native-sessions-button"
+                  onClick={onOpenNativeSessionImport}
+                >
+                  <Download data-icon="inline-start" />
+                  {t("sessionImport.entryAction")}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                data-testid="marketplace-import-native-sessions-button"
-                onClick={onOpenNativeSessionImport}
+                disabled={anyProbing}
+                onClick={() => void recheckAll()}
               >
-                <Download data-icon="inline-start" />
-                {t("sessionImport.entryAction")}
+                {anyProbing ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <RefreshCw data-icon="inline-start" />
+                )}
+                {t("provider.recheckAll")}
               </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={anyProbing}
-              onClick={() => void recheckAll()}
-            >
-              {anyProbing ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <RefreshCw data-icon="inline-start" />
-              )}
-              {t("provider.recheckAll")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              data-testid="marketplace-add-instance-button"
-              onClick={() => setAddInstanceOpen(true)}
-            >
-              <Plus data-icon="inline-start" />
-              {t("marketplace.addCustomAcpAction")}
-            </Button>
-          </div>
-        </div>
+              <Button
+                type="button"
+                size="sm"
+                data-testid="marketplace-add-instance-button"
+                onClick={() => setAddInstanceOpen(true)}
+              >
+                <Plus data-icon="inline-start" />
+                {t("marketplace.addCustomAcpAction")}
+              </Button>
+            </>
+          }
+        />
       </div>
 
       <ProviderSetupPanel
@@ -271,7 +267,7 @@ export function MarketplacePage({
     <div
       data-testid="marketplace-page"
       data-marketplace-view={activeView}
-      className="min-h-0 flex-1 overflow-y-auto px-8 pt-4 pb-12"
+      className="min-h-0 flex-1 overflow-y-auto px-8 pt-6 pb-12"
     >
       {activeView === "store" && (
         <MarketplaceStoreView

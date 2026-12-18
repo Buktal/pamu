@@ -37,6 +37,7 @@ import {
   AppDropdownMenuContent,
   AppDropdownMenuItem,
 } from "@/components/Overlays";
+import { SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import {
   type BatchDeleteTarget,
@@ -239,14 +240,10 @@ export function ArchiveManagementSection({
       data-testid="archive-management"
       className="flex min-w-0 flex-col gap-6"
     >
-      <div className="flex flex-col gap-1.5">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("settings.archiveTitle")}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {t("settings.archiveDescription")}
-        </p>
-      </div>
+      <SettingsPageHeader
+        title={t("settings.archiveTitle")}
+        description={t("settings.archiveDescription")}
+      />
 
       {headerSlot}
 

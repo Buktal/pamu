@@ -100,7 +100,7 @@ export function OnboardingView() {
 
       <div className="relative z-10 flex w-full max-w-3xl flex-col gap-6">
         <div className="flex flex-col gap-1.5 text-center">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
             {t("onboarding.title")}
           </h1>
           <p className="text-sm text-muted-foreground">
@@ -127,7 +127,7 @@ export function OnboardingView() {
                   "flex flex-col gap-2 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   isSelected
                     ? "border-border-hover bg-selected"
-                    : "border-border-subtle bg-panel hover:border-border-hover hover:bg-surface-hover",
+                    : "border-border bg-card hover:border-border-hover hover:bg-surface-hover",
                 )}
               >
                 <div className="flex items-center justify-between gap-1.5">

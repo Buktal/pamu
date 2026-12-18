@@ -84,10 +84,10 @@ export function ProviderSetupPanelView({
   return (
     <div
       data-testid="provider-setup-panel"
-      className="flex w-full flex-col overflow-hidden rounded-xl border border-border-subtle bg-panel md:flex-row"
+      className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-card md:flex-row"
     >
       {/* Left Instance Rail */}
-      <div className="flex w-full shrink-0 flex-col gap-4 border-b border-border-subtle p-3 md:w-64 md:border-r md:border-b-0">
+      <div className="flex w-full shrink-0 flex-col gap-4 border-b border-border-subtle bg-surface/40 p-3 md:w-56 md:border-r md:border-b-0">
         {/* Group 1: Built-in 5 + multi-account clones */}
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between px-2 py-1">

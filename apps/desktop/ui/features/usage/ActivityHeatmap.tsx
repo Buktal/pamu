@@ -1,10 +1,12 @@
 /**
- * Pure semantic-token 52-week annual activity heatmap rendered without chart library overhead.
+ * Single-screen adaptive 52-column annual activity heatmap styled with 5-tier blue `--usage-heatmap-0..4`
+ * semantic tokens, rounded-sm square cells, and subtle hover scaling (static under reduced motion).
  */
 import type { UsageHeatmapDay } from "@pamu/contracts";
 import { cn } from "cn";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { SettingsCard } from "@/components/SettingsLayout";
 import { formatCompactTokens, formatUsageUsd } from "@/lib/format";
 import { buildHeatmapGrid, type HeatmapCell } from "./format";
 
@@ -13,15 +15,15 @@ export interface ActivityHeatmapProps {
   anchorDate?: Date;
 }
 
-const LEVEL_CLASSES: Record<HeatmapCell["level"], string> = {
-  0: "bg-surface",
-  1: "bg-success-surface",
-  2: "bg-success opacity-45",
-  3: "bg-success opacity-75",
-  4: "bg-success",
+export const HEATMAP_LEVEL_CLASSES: Record<HeatmapCell["level"], string> = {
+  0: "bg-usage-heatmap-0",
+  1: "bg-usage-heatmap-1",
+  2: "bg-usage-heatmap-2",
+  3: "bg-usage-heatmap-3",
+  4: "bg-usage-heatmap-4",
 };
 
-// Renders the 52-week contribution heatmap with hover tooltips and a Less/More legend.
+// Renders the single-screen 52-column blue contribution heatmap with tooltips and Less/More legend.
 export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
   const { t } = useTranslation();
   const weeks = useMemo(
@@ -31,13 +33,17 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
   const unknownLabel = t("usage.confidenceUnknown");
 
   return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-panel p-4">
+    <SettingsCard
+      divided={false}
+      testId="usage-activity-heatmap"
+      className="gap-3 p-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <h2 className="text-base font-medium text-foreground">
+          <h2 className="text-base font-semibold text-foreground">
             {t("usage.heatmapTitle")}
           </h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="m-0 text-xs text-muted-foreground">
             {t("usage.heatmapSubtitle")}
           </p>
         </div>
@@ -47,8 +53,8 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
             <span
               key={lvl}
               className={cn(
-                "inline-block size-2.5 rounded-sm border border-border-subtle",
-                LEVEL_CLASSES[lvl],
+                "inline-block size-2.5 rounded-sm",
+                HEATMAP_LEVEL_CLASSES[lvl],
               )}
             />
           ))}
@@ -61,38 +67,43 @@ export function ActivityHeatmap({ days, anchorDate }: ActivityHeatmapProps) {
           {t("usage.heatmapEmpty")}
         </p>
       ) : (
-        <div className="overflow-x-auto pb-1">
-          <div
-            className="inline-flex gap-1"
-            role="img"
-            aria-label={t("usage.heatmapTitle")}
-          >
-            {weeks.map((week) => (
-              <div key={week[0]?.date ?? "w"} className="flex flex-col gap-1">
-                {week.map((cell) => {
-                  const costLabel = formatUsageUsd(
-                    cell.totalPricedCostNanodollars,
-                    cell.costConfidence,
-                    unknownLabel,
-                  );
-                  const title = `${cell.date} · ${cell.turns} ${t("usage.colTurns")} · ${formatCompactTokens(cell.totalTokens)} ${t("usage.heatmapTokensUnit")} · ${costLabel}`;
-                  return (
-                    <span
-                      key={cell.date}
-                      title={title}
-                      data-level={cell.level}
-                      className={cn(
-                        "inline-block size-2.5 rounded-sm border border-border-subtle",
-                        LEVEL_CLASSES[cell.level],
-                      )}
-                    />
-                  );
-                })}
-              </div>
-            ))}
-          </div>
+        <div
+          data-testid="usage-heatmap-grid"
+          role="img"
+          aria-label={t("usage.heatmapTitle")}
+          className="grid w-full gap-[3px]"
+          style={{
+            gridTemplateColumns: `repeat(${Math.max(weeks.length, 52)}, minmax(0, 1fr))`,
+          }}
+        >
+          {weeks.map((week, weekIdx) => (
+            <div
+              key={week[0]?.date ?? `w-${weekIdx}`}
+              className="flex flex-col gap-[3px]"
+            >
+              {week.map((cell) => {
+                const costLabel = formatUsageUsd(
+                  cell.totalPricedCostNanodollars,
+                  cell.costConfidence,
+                  unknownLabel,
+                );
+                const title = `${cell.date} · ${cell.turns} ${t("usage.colTurns")} · ${formatCompactTokens(cell.totalTokens)} ${t("usage.heatmapTokensUnit")} · ${costLabel}`;
+                return (
+                  <span
+                    key={cell.date}
+                    title={title}
+                    data-level={cell.level}
+                    className={cn(
+                      "block aspect-square w-full rounded-sm transition-transform duration-150 hover:scale-125 motion-reduce:transition-none motion-reduce:hover:scale-100",
+                      HEATMAP_LEVEL_CLASSES[cell.level],
+                    )}
+                  />
+                );
+              })}
+            </div>
+          ))}
         </div>
       )}
-    </div>
+    </SettingsCard>
   );
 }

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { Button } from "@/components/Button";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { SettingsCard, SettingsPageHeader } from "@/components/SettingsLayout";
 import { StatusAlert } from "@/components/StatusAlert";
 import { TaskConfirmationDialog } from "@/components/task-confirmation";
 import { extractErrorMessage } from "@/i18n";
@@ -27,10 +28,10 @@ function DataActionRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 p-5">
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <h2 className="text-base font-medium text-foreground">{title}</h2>
-        <p className="text-sm text-muted-foreground">{description}</p>
+    <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <h2 className="text-sm font-medium text-foreground">{title}</h2>
+        <p className="text-xs text-muted-foreground">{description}</p>
       </div>
       {children}
     </div>
@@ -59,7 +60,7 @@ function DataStorageNoticeAlert({ notice }: { notice: DataStorageNotice }) {
 function DataStorageActions({ state }: { state: DataStorageState }) {
   const { t } = useTranslation();
   return (
-    <section className="divide-y divide-border-subtle rounded-xl border border-border-subtle bg-panel">
+    <SettingsCard>
       <DataActionRow
         title={t("dataStorage.exportTitle")}
         description={t("dataStorage.exportDescription")}
@@ -120,7 +121,7 @@ function DataStorageActions({ state }: { state: DataStorageState }) {
           {t("dataStorage.resetAction")}
         </Button>
       </DataActionRow>
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -144,14 +145,10 @@ export function DataStorageSection() {
 
   return (
     <div data-testid="data-storage-section" className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1.5">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {t("dataStorage.pageTitle")}
-        </h1>
-        <p className="text-sm text-muted-foreground">
-          {t("dataStorage.pageDescription")}
-        </p>
-      </div>
+      <SettingsPageHeader
+        title={t("dataStorage.pageTitle")}
+        description={t("dataStorage.pageDescription")}
+      />
 
       {state.notice && <DataStorageNoticeAlert notice={state.notice} />}
       {errorText && state.pending === null && (
