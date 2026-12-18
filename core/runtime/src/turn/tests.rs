@@ -418,4 +418,61 @@ mod subagent_trace_bounds_tests {
             panic!("expected SubagentSummary");
         }
     }
+
+    /// Verifies oversized item_ids deduplicate by truncated key, updated index 0 is protected
+    /// during 64 KiB eviction, and accumulated text drives summary instead of single-token deltas.
+    #[test]
+    fn preserves_truncated_item_id_lookup_protected_eviction_and_accumulated_summary() {
+        let turn_id = Uuid::new_v4();
+        let long_id = format!("id-{}", "a".repeat(MAX_SUBAGENT_TRACE_ITEM_BYTES + 256));
+        let mut first = make_delta(&long_id, Some("Hello "), None);
+        first.title = None;
+        let mut second = make_delta(&long_id, Some("world!"), None);
+        second.title = None;
+
+        let mut item = merge_subagent_delta_item(None, turn_id, &first, 1_000);
+        item = merge_subagent_delta_item(Some(&item), turn_id, &second, 1_100);
+        if let TurnItem::SubagentSummary {
+            summary,
+            trace_items,
+            ..
+        } = &item
+        {
+            assert_eq!(trace_items.len(), 1);
+            assert_eq!(trace_items[0].text.as_deref(), Some("Hello world!"));
+            assert_eq!(summary.as_deref(), Some("Hello world!"));
+        } else {
+            panic!("expected SubagentSummary");
+        }
+
+        // Fill just below the 64 KiB cap while trace_items[0] is still present, then grow
+        // trace_items[0] past the cap so eviction removes older non-protected entries instead of index 0.
+        let chunk = "b".repeat(3 * 1024);
+        for idx in 0..19 {
+            let mut delta = make_delta(&format!("filler-{idx}"), Some(&chunk), None);
+            delta.title = None;
+            item = merge_subagent_delta_item(Some(&item), turn_id, &delta, 2_000 + idx);
+        }
+        let mut grow_first = make_delta(&long_id, Some(&chunk), None);
+        grow_first.title = None;
+        item = merge_subagent_delta_item(Some(&item), turn_id, &grow_first, 3_000);
+        if let TurnItem::SubagentSummary {
+            trace_items,
+            trace_omitted_count,
+            ..
+        } = &item
+        {
+            assert!(*trace_omitted_count > 0);
+            assert!(
+                trace_items.iter().any(|entry| entry
+                    .text
+                    .as_deref()
+                    .unwrap_or("")
+                    .starts_with("Hello world!")),
+                "just-updated trace_items[0] must survive 64 KiB eviction"
+            );
+        } else {
+            panic!("expected SubagentSummary");
+        }
+    }
 }

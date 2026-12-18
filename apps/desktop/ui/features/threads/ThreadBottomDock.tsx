@@ -7,7 +7,13 @@
 
 import type { ExecutionPlan, InteractionRequest, Turn } from "@pamu/contracts";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useEffect, useRef } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   QueuedFollowupsStrip,
   QueuedTurnBanner,
@@ -62,21 +68,41 @@ export function ThreadBottomDock({
   const prefersReducedMotion = useReducedMotion();
   const { activity, exitSettling, followupQueue, composerEditorRef } =
     composerProps;
-  const showingInteraction = activity.showInteractionDock;
+  const showingInteraction = activity.composerMode === "hidden_by_interaction";
   const wasShowingInteractionRef = useRef(showingInteraction);
+  const pendingFocusRestoreRef = useRef(false);
+  const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
+    string[]
+  >([]);
+  const [dismissedReminderThreadId, setDismissedReminderThreadId] = useState<
+    string | null
+  >(null);
 
-  // Restores composer focus cleanly whenever a blocking interaction settles back into editable input.
+  const restoreComposerFocus = useCallback(() => {
+    if (!pendingFocusRestoreRef.current) return;
+    pendingFocusRestoreRef.current = false;
+    requestAnimationFrame(() => {
+      composerEditorRef?.current?.focus();
+    });
+  }, [composerEditorRef]);
+
+  // Arms composer focus restoration whenever a blocking interaction settles back into editable input.
   useEffect(() => {
     const wasShowing = wasShowingInteractionRef.current;
     wasShowingInteractionRef.current = showingInteraction;
     if (!wasShowing || showingInteraction || !activity.composerEditable) {
       return;
     }
-    const frame = requestAnimationFrame(() => {
-      composerEditorRef?.current?.focus();
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [activity.composerEditable, composerEditorRef, showingInteraction]);
+    pendingFocusRestoreRef.current = true;
+    if (prefersReducedMotion) {
+      restoreComposerFocus();
+    }
+  }, [
+    activity.composerEditable,
+    prefersReducedMotion,
+    restoreComposerFocus,
+    showingInteraction,
+  ]);
 
   const showCapsules =
     showExecutionPlanCapsule ||
@@ -131,7 +157,7 @@ export function ThreadBottomDock({
         <div className="shrink-0 px-6">
           <QueuedFollowupsStrip
             controls={followupQueue}
-            disabled={exitSettling}
+            disabled={exitSettling || showingInteraction}
           />
         </div>
       )}
@@ -140,7 +166,11 @@ export function ThreadBottomDock({
         data-testid="thread-bottom-dock-slot"
         data-dock-mode={showingInteraction ? "interaction" : "composer"}
       >
-        <AnimatePresence mode="wait" initial={false}>
+        <AnimatePresence
+          mode="wait"
+          initial={false}
+          onExitComplete={restoreComposerFocus}
+        >
           {showingInteraction ? (
             <motion.div
               key="interaction"
@@ -193,6 +223,14 @@ export function ThreadBottomDock({
               <ThreadComposerArea
                 {...composerProps}
                 showFollowupsInline={false}
+                dismissedFailureTurnIds={dismissedFailureTurnIds}
+                onDismissFailureTurnId={(turnId) =>
+                  setDismissedFailureTurnIds((prev) =>
+                    prev.includes(turnId) ? prev : [...prev, turnId],
+                  )
+                }
+                dismissedReminderThreadId={dismissedReminderThreadId}
+                onDismissedReminderThreadIdChange={setDismissedReminderThreadId}
               />
             </motion.div>
           )}

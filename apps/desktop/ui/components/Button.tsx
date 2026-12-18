@@ -18,15 +18,15 @@ export const appButtonVariants = cva(
       variant: {
         default: "bg-primary text-primary-foreground hover:bg-primary-hover",
         outline:
-          "border-border bg-background text-foreground hover:border-border-hover hover:bg-input/50 aria-expanded:bg-input/50",
+          "border-border bg-background text-foreground hover:border-border-hover hover:bg-input/50 aria-expanded:bg-input/50 dark:border-border dark:bg-background dark:hover:border-border-hover dark:hover:bg-input/50",
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-secondary/80 aria-expanded:bg-secondary",
         ghost:
-          "hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground",
+          "hover:bg-hover hover:text-foreground aria-expanded:bg-hover aria-expanded:text-foreground dark:hover:bg-hover",
         destructive:
-          "bg-destructive text-destructive-foreground hover:bg-destructive-hover focus-visible:border-destructive focus-visible:ring-ring",
+          "bg-destructive text-destructive-foreground hover:bg-destructive-hover focus-visible:border-destructive focus-visible:ring-ring dark:bg-destructive dark:text-destructive-foreground dark:hover:bg-destructive-hover",
         "destructive-outline":
-          "border-destructive bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface/80",
+          "border-destructive bg-destructive-surface text-destructive-surface-foreground hover:bg-destructive-surface/80 dark:border-destructive dark:bg-destructive-surface dark:text-destructive-surface-foreground dark:hover:bg-destructive-surface/80",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

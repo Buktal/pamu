@@ -81,15 +81,19 @@ function useProjectedStageThread(
   activeThread: Thread | null,
 ) {
   const stageForceClear = activeView !== "home" || showOnboarding;
-  const subscribedThreadId =
-    !stageForceClear && activeThread ? activeThread.id : null;
+  const activeThreadId = activeThread ? activeThread.id : null;
+  const subscribedThreadId = !stageForceClear ? activeThreadId : null;
 
   useEffect(() => {
     useThreadNavigationStore
       .getState()
       .syncStageThread(subscribedThreadId, { forceClear: stageForceClear });
-    useLayoutStore.getState().pruneSubagentTabsForThread(subscribedThreadId);
   }, [stageForceClear, subscribedThreadId]);
+
+  // Prunes stale subagent tabs only when the active thread itself changes, preserving tabs across Settings visits.
+  useEffect(() => {
+    useLayoutStore.getState().pruneSubagentTabsForThread(activeThreadId);
+  }, [activeThreadId]);
 
   const activeThreadProjection = useThreadProjection(subscribedThreadId);
   const projectedActiveThread =

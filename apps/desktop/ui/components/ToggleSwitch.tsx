@@ -43,7 +43,7 @@ export function ToggleSwitch({
         if (!disabled) onCheckedChange(nextChecked);
       }}
       className={cn(
-        "cursor-pointer border-0 p-px data-checked:bg-primary data-unchecked:bg-primary/30",
+        "cursor-pointer border-0 p-px data-checked:bg-primary data-unchecked:bg-primary/30 dark:data-checked:bg-primary dark:data-unchecked:bg-primary/30",
         size === "sm"
           ? "data-[size=sm]:h-4 data-[size=sm]:w-7 [&_[data-slot=switch-thumb]]:size-3.5 [&_[data-slot=switch-thumb]]:bg-primary-foreground [&_[data-slot=switch-thumb]]:data-checked:translate-x-[calc(100%-2px)]"
           : "data-[size=default]:h-[18px] data-[size=default]:w-8 [&_[data-slot=switch-thumb]]:size-4 [&_[data-slot=switch-thumb]]:bg-primary-foreground [&_[data-slot=switch-thumb]]:data-checked:translate-x-[calc(100%-2px)]",

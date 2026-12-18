@@ -14,6 +14,7 @@ import {
   msUntilNextGreetingBoundary,
 } from "@/features/shell/home";
 import { HomeStarterChips } from "@/features/shell/home/HomeStarterChips";
+import { ComposerToolbar } from "@/features/threads/composer/ComposerToolbar";
 import {
   ContextUsageButton,
   ContextUsagePopoverBody,
@@ -186,5 +187,56 @@ describe("Home adaptive greeting, waterfall chips, and unified composer popovers
     expect(bodyHtml).toContain("w-80");
     expect(bodyHtml).toContain("64k");
     expect(bodyHtml).toContain("200k");
+  });
+
+  test("ComposerToolbar keeps merged model/provider picker interactive when modelCatalog is unsupported but providerSwitcher is available", () => {
+    const html = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <ComposerToolbar
+          workspacePath="/repo"
+          workspaceAvailable
+          providerSettings={{ provider: "acp", instanceId: "acp-1" } as never}
+          providerCapabilities={
+            {
+              modelCatalog: false,
+              reasoningEffort: false,
+              permissionModes: ["auto_edit"],
+            } as never
+          }
+          providerLabel="ACP Custom"
+          permissionMode="auto_edit"
+          modelId={null}
+          reasoningEffort={null}
+          providerSwitcher={{
+            currentInstanceId: "acp-1",
+            options: [
+              {
+                instanceId: "acp-1",
+                provider: "acp",
+                displayName: "ACP Custom",
+              },
+              {
+                instanceId: "codex-1",
+                provider: "codex",
+                displayName: "Codex",
+              },
+            ],
+            onSelectInstance: () => {},
+          }}
+          onPickAttachments={() => {}}
+          onInsertMention={() => {}}
+          onInsertSlash={() => {}}
+          onPermissionModeChange={() => {}}
+          onExecutionSettingsChange={() => {}}
+          submitControl={<span />}
+        />
+      </I18nextProvider>,
+    );
+
+    const triggerMatch = html.match(
+      /<button[^>]*data-testid="model-picker-trigger"[^>]*>/,
+    );
+    expect(triggerMatch).not.toBeNull();
+    expect(triggerMatch?.[0]).not.toMatch(/\sdisabled(?:=|\s|>)/);
   });
 });

@@ -7,12 +7,12 @@
 
 import type { ContextUsage, ThreadUsageSummary } from "@pamu/contracts";
 import { BarChart3, Minimize2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getThreadUsageSummary } from "@/agent/usage";
 import { Button, Pressable } from "@/components/Button";
-import { AppHoverCardContent } from "@/components/Overlays";
-import { HoverCard, HoverCardTrigger } from "@/components/ui/hover-card";
+import { AppPopoverContent } from "@/components/Overlays";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
 import {
   ContextUsagePopoverBody,
@@ -231,11 +231,39 @@ export function ContextUsageButton({
 }: ContextUsageButtonProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const [pinnedByClick, setPinnedByClick] = useState(false);
+  const touchHandledRef = useRef(false);
+  const hoverCloseTimerRef = useRef<number | null>(null);
   const [threadUsageState, setThreadUsageState] = useState<{
     threadId: string;
     summary: ThreadUsageSummary | null;
   } | null>(null);
   const [threadUsageLoading, setThreadUsageLoading] = useState(false);
+
+  const clearHoverCloseTimer = () => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  };
+
+  useEffect(
+    () => () => {
+      if (hoverCloseTimerRef.current !== null) {
+        window.clearTimeout(hoverCloseTimerRef.current);
+        hoverCloseTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const scheduleHoverClose = () => {
+    if (pinnedByClick) return;
+    clearHoverCloseTimer();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setOpen(false);
+    }, 120);
+  };
 
   // Lazily loads cumulative thread usage strictly when the hover preview card opens and tags results by threadId.
   useEffect(() => {
@@ -318,10 +346,17 @@ export function ContextUsageButton({
       : t("usage.popoverThreadUsageTitle");
 
   return (
-    <HoverCard open={open} onOpenChange={setOpen}>
-      <HoverCardTrigger
-        delay={0}
-        closeDelay={120}
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        clearHoverCloseTimer();
+        setOpen(nextOpen);
+        if (!nextOpen) {
+          setPinnedByClick(false);
+        }
+      }}
+    >
+      <PopoverTrigger
         render={
           <Pressable
             type="button"
@@ -330,19 +365,38 @@ export function ContextUsageButton({
             aria-label={triggerLabel}
             aria-expanded={open}
             title={triggerLabel}
+            onMouseEnter={() => {
+              clearHoverCloseTimer();
+              setOpen(true);
+            }}
+            onMouseLeave={scheduleHoverClose}
             onPointerDown={(event) => {
               if (event.pointerType === "touch") {
-                event.preventDefault();
-                setOpen((prev) => !prev);
+                touchHandledRef.current = true;
+                clearHoverCloseTimer();
+                setOpen((prev) => {
+                  const next = !prev;
+                  setPinnedByClick(next);
+                  return next;
+                });
               }
             }}
             onClick={(event) => {
-              // Touch taps already toggled in onPointerDown; only handle mouse/keyboard clicks here.
-              if (event.detail === 0 || open) {
-                setOpen((prev) => !prev);
-              } else {
-                setOpen(true);
+              if (touchHandledRef.current) {
+                touchHandledRef.current = false;
+                event.preventDefault();
+                return;
               }
+              clearHoverCloseTimer();
+              if (open && !pinnedByClick) {
+                // First desktop click after 0ms hover pins the popover open instead of dismissing it.
+                event.preventDefault();
+                setPinnedByClick(true);
+                return;
+              }
+              const next = !open;
+              setPinnedByClick(next);
+              setOpen(next);
             }}
             className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
@@ -358,11 +412,13 @@ export function ContextUsageButton({
         ) : (
           <BarChart3 className="size-3.5" />
         )}
-      </HoverCardTrigger>
-      <AppHoverCardContent
+      </PopoverTrigger>
+      <AppPopoverContent
         align="end"
         side="top"
         sideOffset={8}
+        onMouseEnter={clearHoverCloseTimer}
+        onMouseLeave={scheduleHoverClose}
         className="w-80 p-0 shadow-composer-soft"
       >
         <ContextUsagePopoverBody
@@ -376,12 +432,14 @@ export function ContextUsageButton({
           disabled={disabled}
           busy={busy}
           onCompact={() => {
+            setPinnedByClick(false);
             setOpen(false);
             onCompact();
           }}
           onCancelCompaction={
             onCancelCompaction
               ? () => {
+                  setPinnedByClick(false);
                   setOpen(false);
                   onCancelCompaction();
                 }
@@ -392,13 +450,14 @@ export function ContextUsageButton({
           onOpenFullStats={
             onOpenFullStats
               ? () => {
+                  setPinnedByClick(false);
                   setOpen(false);
                   onOpenFullStats();
                 }
               : undefined
           }
         />
-      </AppHoverCardContent>
-    </HoverCard>
+      </AppPopoverContent>
+    </Popover>
   );
 }

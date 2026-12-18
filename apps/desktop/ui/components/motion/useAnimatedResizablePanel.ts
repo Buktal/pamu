@@ -71,11 +71,16 @@ export function useAnimatedResizablePanel({
   const panelRef = useRef<PanelImperativeHandle | null>(null);
   const elementRef = useRef<HTMLDivElement | null>(null);
   const expandedSizeRef = useRef(expandedSize);
+  const animateRef = useRef(animate);
   const mountedRef = useRef(false);
 
   useEffect(() => {
     expandedSizeRef.current = expandedSize;
   }, [expandedSize]);
+
+  useEffect(() => {
+    animateRef.current = animate;
+  }, [animate]);
 
   useEffect(() => {
     const panel = panelRef.current;
@@ -85,7 +90,10 @@ export function useAnimatedResizablePanel({
 
     const element = elementRef.current;
     const shouldAnimate =
-      !isInitial && animate && Boolean(element) && !prefersReducedMotion();
+      !isInitial &&
+      animateRef.current &&
+      Boolean(element) &&
+      !prefersReducedMotion();
     const transition =
       shouldAnimate && element ? startPanelFlexTransition(element) : null;
 
@@ -119,7 +127,7 @@ export function useAnimatedResizablePanel({
       window.cancelAnimationFrame(rafId);
       transition?.dispose();
     };
-  }, [animate, open, orientation]);
+  }, [open, orientation]);
 
   return { panelRef, elementRef };
 }

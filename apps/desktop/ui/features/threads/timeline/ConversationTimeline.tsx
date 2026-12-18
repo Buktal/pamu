@@ -351,20 +351,22 @@ export function ConversationTimeline({
       const behavior: ScrollBehavior = prefersReducedMotion()
         ? "instant"
         : "smooth";
-      if (item.rowIndex < frozenRows.length) {
-        virtualizer.scrollToIndex(item.rowIndex, {
-          align: "start",
-          behavior: behavior === "smooth" ? "smooth" : "auto",
-        });
-        return;
-      }
-      const container = scrollContainerRef.current;
-      const targetEl = container?.querySelector<HTMLElement>(
-        `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
-      );
-      targetEl?.scrollIntoView({ block: "start", behavior });
+      controller.runManualNavigationScroll(() => {
+        if (item.rowIndex < frozenRows.length) {
+          virtualizer.scrollToIndex(item.rowIndex, {
+            align: "start",
+            behavior: behavior === "smooth" ? "smooth" : "auto",
+          });
+          return;
+        }
+        const container = scrollContainerRef.current;
+        const targetEl = container?.querySelector<HTMLElement>(
+          `[${TIMELINE_ROW_KEY_ATTR}="${escapeAttrValue(item.rowKey)}"]`,
+        );
+        targetEl?.scrollIntoView({ block: "start", behavior });
+      });
     },
-    [frozenRows.length, virtualizer],
+    [controller, frozenRows.length, virtualizer],
   );
 
   // Forwards scroll events to the controller for pin tracking, persistence, and top history autoload.

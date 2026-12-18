@@ -94,11 +94,17 @@ export function ComposerToolbar({
   const toolbarRef = useComposerToolbarFit();
   const hasCustomModels =
     (providerSettings.driverConfig?.customModels.length ?? 0) > 0;
+  const modelCatalogUnavailable =
+    providerCapabilities !== null &&
+    !providerCapabilities.modelCatalog &&
+    !hasCustomModels;
+  const hasAvailableProviderSwitcher = Boolean(
+    providerSwitcher &&
+      providerSwitcher.options.length > 0 &&
+      !providerSwitcher.disabled,
+  );
   const effectiveModelDisabled =
-    modelDisabled ||
-    (providerCapabilities !== null &&
-      !providerCapabilities.modelCatalog &&
-      !hasCustomModels);
+    modelDisabled || (modelCatalogUnavailable && !hasAvailableProviderSwitcher);
 
   return (
     <div
@@ -153,6 +159,7 @@ export function ComposerToolbar({
           open={modelPickerOpen}
           onOpenChange={onModelPickerOpenChange}
           disabled={effectiveModelDisabled}
+          modelCatalogDisabled={modelCatalogUnavailable}
           shortcutEnabled={shortcutsEnabled}
           onChange={onExecutionSettingsChange}
           onOpenProviderSettings={onOpenProviderSettings}

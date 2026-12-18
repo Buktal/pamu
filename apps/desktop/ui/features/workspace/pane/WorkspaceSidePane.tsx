@@ -43,6 +43,7 @@ export interface WorkspaceSidePaneProps {
   filesSlot?: ReactNode;
   changesSlot?: ReactNode;
   renderSubagentDetailPane?: (tab: SubagentSidePaneTab) => ReactNode;
+  showWindowControls?: boolean;
 }
 
 // Placeholder empty body rendered for Files / Changes tabs when no workspace or slot view is mounted.
@@ -132,6 +133,7 @@ export function WorkspaceSidePaneView({
   filesSlot,
   changesSlot,
   renderSubagentDetailPane,
+  showWindowControls = true,
   sidePaneTab,
   activeSidePaneTabId,
   subagentTabs,
@@ -286,7 +288,7 @@ export function WorkspaceSidePaneView({
             </AppTooltipContent>
           </Tooltip>
 
-          <WindowControls />
+          {showWindowControls && <WindowControls />}
         </div>
       </header>
 

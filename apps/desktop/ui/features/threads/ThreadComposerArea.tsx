@@ -118,6 +118,12 @@ export interface ThreadComposerAreaProps {
   isConfirmingRecovery?: boolean;
   /** Renders QueuedFollowupsStrip inline when mounted standalone outside ThreadBottomDock. */
   showFollowupsInline?: boolean;
+  /** Optional lifted failure-banner dismissals surviving interaction-dock unmount transitions. */
+  dismissedFailureTurnIds?: readonly string[];
+  onDismissFailureTurnId?: (turnId: string) => void;
+  /** Optional lifted compaction-reminder dismissal surviving interaction-dock unmount transitions. */
+  dismissedReminderThreadId?: string | null;
+  onDismissedReminderThreadIdChange?: (threadId: string | null) => void;
 }
 
 // Renders the active thread's bottom footer in archived, deleted-instance, interactive mode.
@@ -174,14 +180,35 @@ export function ThreadComposerArea({
   hasPendingRecovery = false,
   isConfirmingRecovery = false,
   showFollowupsInline = true,
+  dismissedFailureTurnIds: controlledDismissedFailureTurnIds,
+  onDismissFailureTurnId,
+  dismissedReminderThreadId: controlledDismissedReminderThreadId,
+  onDismissedReminderThreadIdChange,
 }: ThreadComposerAreaProps) {
   const { t } = useTranslation();
-  const [dismissedFailureTurnIds, setDismissedFailureTurnIds] = useState<
-    string[]
-  >([]);
-  const [dismissedReminderThreadId, setDismissedReminderThreadId] = useState<
-    string | null
-  >(null);
+  const [internalDismissedFailureTurnIds, setInternalDismissedFailureTurnIds] =
+    useState<string[]>([]);
+  const [
+    internalDismissedReminderThreadId,
+    setInternalDismissedReminderThreadId,
+  ] = useState<string | null>(null);
+  const dismissedFailureTurnIds =
+    controlledDismissedFailureTurnIds ?? internalDismissedFailureTurnIds;
+  const dismissedReminderThreadId =
+    controlledDismissedReminderThreadId !== undefined
+      ? controlledDismissedReminderThreadId
+      : internalDismissedReminderThreadId;
+  const setDismissedReminderThreadId =
+    onDismissedReminderThreadIdChange ?? setInternalDismissedReminderThreadId;
+  const dismissFailureTurnId = (turnId: string) => {
+    if (onDismissFailureTurnId) {
+      onDismissFailureTurnId(turnId);
+    } else {
+      setInternalDismissedFailureTurnIds((prev) =>
+        prev.includes(turnId) ? prev : [...prev, turnId],
+      );
+    }
+  };
   const contextUsageRatio =
     thread.contextUsage &&
     thread.contextUsage.maxTokens !== null &&
@@ -202,6 +229,7 @@ export function ThreadComposerArea({
   }, [
     contextUsageRatio,
     dismissedReminderThreadId,
+    setDismissedReminderThreadId,
     thread.contextUsagePending,
     thread.id,
   ]);
@@ -447,13 +475,7 @@ export function ThreadComposerArea({
                   : undefined
               }
               onOpenMarketplace={() => onOpenProviderSettings?.()}
-              onDismiss={() =>
-                setDismissedFailureTurnIds((prev) =>
-                  prev.includes(recoverableFailure.turn.id)
-                    ? prev
-                    : [...prev, recoverableFailure.turn.id],
-                )
-              }
+              onDismiss={() => dismissFailureTurnId(recoverableFailure.turn.id)}
             />
           )}
           {pendingSwitchDraft && onToggleSwitchCarryContext && onUndoSwitch && (

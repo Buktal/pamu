@@ -292,6 +292,16 @@ export class TimelineViewportController {
     this.memory.saveScroll(this.activeThreadId, this.anchor);
   }
 
+  // Unpins from bottom and suppresses top autoload while executing a user-initiated turn jump.
+  public runManualNavigationScroll(scrollAction: () => void): void {
+    if (this.disposed) return;
+    this.pendingRestoreTop = null;
+    this.unpinImmediately();
+    this.runProgrammaticScroll(() => {
+      scrollAction();
+    }, false);
+  }
+
   // Scrolls immediately to the bottom edge and re-pins automatic following.
   public scrollToBottom(): void {
     if (this.disposed) return;

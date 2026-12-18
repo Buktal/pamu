@@ -85,6 +85,19 @@ describe("terminalTheme semantic token resolution", () => {
     expect(darkTheme.brightWhite).toBe(
       darkTokens["--terminal-ansi-bright-white"],
     );
+
+    const searchDecorationTokens = [
+      "--terminal-search-match-bg",
+      "--terminal-search-match-border",
+      "--terminal-search-active-bg",
+      "--terminal-search-active-border",
+    ] as const;
+    for (const token of searchDecorationTokens) {
+      expect(lightTokens[token]).toBeDefined();
+      expect(lightTokens[token]?.length).toBeGreaterThan(0);
+      expect(darkTokens[token]).toBeDefined();
+      expect(darkTokens[token]?.length).toBeGreaterThan(0);
+    }
   });
 
   test("resolves typography metrics from App.css tokens with safe fallbacks", () => {

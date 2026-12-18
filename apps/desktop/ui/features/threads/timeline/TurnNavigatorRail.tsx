@@ -120,7 +120,8 @@ export function TurnNavigatorRail({
   const clampedActive = Math.max(0, Math.min(items.length - 1, activeIndex));
   const previewIndex = hoveredIndex ?? focusedIndex;
   const weightAnchor = previewIndex ?? clampedActive;
-  const { start, end } = computeNavWindowSlice(items.length, weightAnchor);
+  // Keep the visible window anchored to the active turn so hovering edge ticks never shifts ticks under the pointer.
+  const { start, end } = computeNavWindowSlice(items.length, clampedActive);
   const visibleSlice = items.slice(start, end);
   const previewItem =
     previewIndex !== null ? (items[previewIndex] ?? null) : null;

@@ -147,6 +147,7 @@ export function ResizableSidebarFrame({
         <div
           ref={innerRef}
           aria-hidden={!open}
+          inert={!open || undefined}
           className="flex h-full min-w-0 flex-1 overflow-hidden"
           style={
             resizable

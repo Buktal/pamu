@@ -60,6 +60,7 @@ export interface ModelPickerContentProps {
   onOpenProviderSettings?: () => void;
   providerSwitcher?: ProviderInstanceSwitchControl;
   initialView?: "models" | "instances";
+  modelCatalogDisabled?: boolean;
 }
 
 // Renders the interactive popover interior composing header, search, error banner, option list, and effort slider.
@@ -78,11 +79,12 @@ export function ModelPickerContent({
   onOpenProviderSettings,
   providerSwitcher,
   initialView = "models",
+  modelCatalogDisabled = false,
 }: ModelPickerContentProps) {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
   const [activeView, setActiveView] = useState<"models" | "instances">(
-    initialView,
+    modelCatalogDisabled && providerSwitcher ? "instances" : initialView,
   );
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [submenuSide, setSubmenuSide] = useState<"left" | "right">("right");
@@ -190,6 +192,7 @@ export function ModelPickerContent({
       >
         <ModelPickerInstanceList
           switcher={providerSwitcher}
+          compactSubmenu={modelCatalogDisabled}
           onBack={() => setActiveView("models")}
           onOpenProviderSettings={onOpenProviderSettings}
         />
@@ -308,6 +311,8 @@ export interface ModelPickerPopoverProps {
   onOpenProviderSettings?: () => void;
   onCatalogChange?: (snapshot: ProviderCatalogSnapshot) => void;
   providerSwitcher?: ProviderInstanceSwitchControl;
+  /** Disables model/effort selection when the active provider has no catalog while still allowing provider switching. */
+  modelCatalogDisabled?: boolean;
 }
 
 // Cycles reasoning effort synchronously when the selected model is loaded, or lazily loads the catalog once on demand.
@@ -397,6 +402,7 @@ export function ModelPickerPopover({
   onOpenProviderSettings,
   onCatalogChange,
   providerSwitcher,
+  modelCatalogDisabled = false,
 }: ModelPickerPopoverProps) {
   const { t } = useTranslation();
   const platform = useSettingsStore((state) => state.hostInfo.platform);
@@ -501,7 +507,7 @@ export function ModelPickerPopover({
       }),
     {
       scope: "composer",
-      enabled: shortcutEnabled && !disabled,
+      enabled: shortcutEnabled && !disabled && !modelCatalogDisabled,
       allowWhenModalOpen: false,
     },
   );
@@ -567,6 +573,7 @@ export function ModelPickerPopover({
         <ModelPickerContent
           providerLabel={providerLabel}
           providerDotClass={providerDotClass}
+          modelCatalogDisabled={modelCatalogDisabled}
           snapshot={snapshot}
           isLoading={isLoading}
           isRefreshing={isRefreshing}

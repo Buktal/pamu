@@ -68,16 +68,19 @@ fn append_capped_utf8(target: &mut Option<String>, chunk: Option<&str>, truncate
     }
 }
 
-/// Merges one incoming `SubagentItemDelta` into an existing or newly appended `SubagentTraceEntry`.
-fn upsert_trace_entry(trace_items: &mut Vec<SubagentTraceEntry>, delta: &SubagentItemDelta) {
-    let entry = if let Some(existing) = trace_items
-        .iter_mut()
-        .find(|item| item.item_id == delta.item_id)
+/// Merges one incoming `SubagentItemDelta` into an existing or newly appended `SubagentTraceEntry`
+/// and returns its index in `trace_items`.
+fn upsert_trace_entry(
+    trace_items: &mut Vec<SubagentTraceEntry>,
+    delta: &SubagentItemDelta,
+) -> usize {
+    let (capped_id, id_cut) = truncate_utf8_head_str(&delta.item_id, MAX_SUBAGENT_TRACE_ITEM_BYTES);
+    let idx = if let Some(existing_idx) = trace_items
+        .iter()
+        .position(|item| item.item_id == capped_id)
     {
-        existing
+        existing_idx
     } else {
-        let (capped_id, id_cut) =
-            truncate_utf8_head_str(&delta.item_id, MAX_SUBAGENT_TRACE_ITEM_BYTES);
         trace_items.push(SubagentTraceEntry {
             item_id: capped_id,
             kind: delta.kind,
@@ -92,10 +95,9 @@ fn upsert_trace_entry(trace_items: &mut Vec<SubagentTraceEntry>, delta: &Subagen
             truncated: id_cut,
             completed: delta.completed,
         });
-        trace_items
-            .last_mut()
-            .expect("just pushed SubagentTraceEntry")
+        trace_items.len() - 1
     };
+    let entry = &mut trace_items[idx];
 
     entry.kind = delta.kind;
     if let Some(kind) = delta.tool_kind {
@@ -141,13 +143,30 @@ fn upsert_trace_entry(trace_items: &mut Vec<SubagentTraceEntry>, delta: &Subagen
     if delta.completed {
         entry.completed = true;
     }
+    idx
 }
 
 /// Enforces both item-count (128) and aggregate-byte (64 KiB) upper bounds by evicting oldest
-/// non-latest trace entries and incrementing `omitted_count`.
-fn enforce_trace_bounds(trace_items: &mut Vec<SubagentTraceEntry>, omitted_count: &mut u32) {
+/// non-protected trace entries and incrementing `omitted_count`.
+fn enforce_trace_bounds(
+    trace_items: &mut Vec<SubagentTraceEntry>,
+    omitted_count: &mut u32,
+    mut protected_idx: usize,
+) {
+    let mut evict_oldest = |items: &mut Vec<SubagentTraceEntry>| -> usize {
+        let remove_idx = if protected_idx == 0 && items.len() > 1 {
+            1
+        } else {
+            0
+        };
+        if remove_idx < protected_idx {
+            protected_idx = protected_idx.saturating_sub(1);
+        }
+        items.remove(remove_idx).payload_bytes()
+    };
+
     while trace_items.len() > MAX_SUBAGENT_TRACE_ITEMS {
-        trace_items.remove(0);
+        let _ = evict_oldest(trace_items);
         *omitted_count = omitted_count.saturating_add(1);
     }
 
@@ -156,8 +175,8 @@ fn enforce_trace_bounds(trace_items: &mut Vec<SubagentTraceEntry>, omitted_count
         .map(SubagentTraceEntry::payload_bytes)
         .sum();
     while total_bytes > MAX_SUBAGENT_TRACE_TOTAL_BYTES && trace_items.len() > 1 {
-        let removed = trace_items.remove(0);
-        total_bytes = total_bytes.saturating_sub(removed.payload_bytes());
+        let removed_bytes = evict_oldest(trace_items);
+        total_bytes = total_bytes.saturating_sub(removed_bytes);
         *omitted_count = omitted_count.saturating_add(1);
     }
 }
@@ -246,6 +265,29 @@ pub(crate) fn merge_subagent_lifecycle_item(
     }
 }
 
+/// Applies one `SubagentItemDelta` into `trace_items`, derives step/failure preview text, and enforces bounds.
+fn apply_trace_delta_and_summarize(
+    trace_items: &mut Vec<SubagentTraceEntry>,
+    omitted_count: &mut u32,
+    delta: &SubagentItemDelta,
+) -> (Option<String>, Option<String>) {
+    let updated_idx = upsert_trace_entry(trace_items, delta);
+    let step_text = cap_optional_utf8(
+        delta
+            .title
+            .as_deref()
+            .or(delta.tool_name.as_deref())
+            .or(trace_items[updated_idx].text.as_deref())
+            .or(delta.text_delta.as_deref()),
+        512,
+    );
+    let failure_text = (delta.kind == SubagentItemKind::Failure)
+        .then(|| step_text.clone())
+        .flatten();
+    enforce_trace_bounds(trace_items, omitted_count, updated_idx);
+    (step_text, failure_text)
+}
+
 /// Updates one `TurnItem::SubagentSummary` with a live step preview and bounded trace entry merge.
 pub(crate) fn merge_subagent_delta_item(
     existing: Option<&TurnItem>,
@@ -253,18 +295,7 @@ pub(crate) fn merge_subagent_delta_item(
     delta: &SubagentItemDelta,
     now_ms: i64,
 ) -> TurnItem {
-    let step_text = cap_optional_utf8(
-        delta
-            .title
-            .as_deref()
-            .or(delta.tool_name.as_deref())
-            .or(delta.text_delta.as_deref()),
-        512,
-    );
     let err_text = cap_optional_utf8(delta.error.as_deref(), 4096);
-    let failure_text = (delta.kind == SubagentItemKind::Failure)
-        .then(|| step_text.clone())
-        .flatten();
     if let Some(TurnItem::SubagentSummary {
         id,
         subagent_id,
@@ -286,8 +317,8 @@ pub(crate) fn merge_subagent_delta_item(
     {
         let mut next_trace = trace_items.clone();
         let mut next_omitted = *trace_omitted_count;
-        upsert_trace_entry(&mut next_trace, delta);
-        enforce_trace_bounds(&mut next_trace, &mut next_omitted);
+        let (step_text, failure_text) =
+            apply_trace_delta_and_summarize(&mut next_trace, &mut next_omitted, delta);
         return TurnItem::SubagentSummary {
             id: id.clone(),
             subagent_id: *subagent_id,
@@ -310,8 +341,8 @@ pub(crate) fn merge_subagent_delta_item(
     let (subagent_id, item_id) = subagent_item_identity(turn_id, &delta.native_subagent_id);
     let mut trace_items = Vec::new();
     let mut trace_omitted_count = 0;
-    upsert_trace_entry(&mut trace_items, delta);
-    enforce_trace_bounds(&mut trace_items, &mut trace_omitted_count);
+    let (step_text, failure_text) =
+        apply_trace_delta_and_summarize(&mut trace_items, &mut trace_omitted_count, delta);
     TurnItem::SubagentSummary {
         id: item_id,
         subagent_id,

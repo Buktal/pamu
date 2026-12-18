@@ -569,8 +569,9 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
         sourceProviderLabel="Codex"
         composerProps={{
           ...baseComposerProps,
+          // Active non-archived threads always have showInteractionDock=true even when no blocking request is pending.
           activity: makeActivity({
-            showInteractionDock: false,
+            showInteractionDock: true,
             composerMode: "interactive",
             composerEditable: true,
           }),

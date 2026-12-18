@@ -5,6 +5,7 @@
  */
 import type { Workspace } from "@pamu/contracts";
 import { cn } from "cn";
+import { useReducedMotion } from "motion/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { DiffWorkerPoolProvider } from "@/components/code-view";
@@ -102,6 +103,9 @@ export function ShellWorkspaceBody({
   const { workspaces } = useWorkspacesQuery();
   const terminalDrawerOpen = useTerminalStore((state) => state.drawerOpen);
   const terminalDrawerSize = useTerminalStore((state) => state.drawerSize);
+  const setTerminalDrawerOpen = useTerminalStore(
+    (state) => state.setDrawerOpen,
+  );
   const commandTargetRoot = useTerminalStore(
     (state) => state.commandTargetRoot,
   );
@@ -111,6 +115,7 @@ export function ShellWorkspaceBody({
   const setTerminalDrawerSize = useTerminalStore(
     (state) => state.setDrawerSize,
   );
+  const prefersReducedMotion = useReducedMotion();
   const [isDraggingTerminalResize, setIsDraggingTerminalResize] =
     useState(false);
 
@@ -142,11 +147,19 @@ export function ShellWorkspaceBody({
       ? terminalDrawerOpen
       : showTerminalDrawer;
   const [terminalMounted, setTerminalMounted] = useState(showBottomTerminal);
+  // Mounts immediately when opening and unmounts once the 200ms close transition settles.
   useEffect(() => {
     if (showBottomTerminal) {
       setTerminalMounted(true);
+      return;
     }
-  }, [showBottomTerminal]);
+    if (prefersReducedMotion) {
+      setTerminalMounted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setTerminalMounted(false), 220);
+    return () => window.clearTimeout(timer);
+  }, [prefersReducedMotion, showBottomTerminal]);
 
   const terminalAnimated = useAnimatedResizablePanel({
     open: showBottomTerminal,
@@ -213,7 +226,10 @@ export function ShellWorkspaceBody({
       }}
       onLayoutChanged={(layout, meta) => {
         const next = layout["workspace-terminal"];
-        if (meta.isUserInteraction && typeof next === "number" && next > 0) {
+        if (!meta.isUserInteraction || typeof next !== "number") return;
+        if (next <= 0) {
+          setTerminalDrawerOpen(false);
+        } else {
           setTerminalDrawerSize(next);
         }
       }}
@@ -261,6 +277,7 @@ export function ShellWorkspaceBody({
         {terminalMounted && (
           <div
             aria-hidden={!showBottomTerminal}
+            inert={!showBottomTerminal || undefined}
             className="flex min-h-0 min-w-0 flex-1 flex-col"
           >
             <TerminalDrawer
@@ -291,15 +308,25 @@ export function ShellHorizontalCanvas({
   const { t } = useTranslation();
   const sidePaneSize = useLayoutStore((state) => state.sidePaneSize);
   const setSidePaneSize = useLayoutStore((state) => state.setSidePaneSize);
+  const setSidePaneOpen = useLayoutStore((state) => state.setSidePaneOpen);
+  const prefersReducedMotion = useReducedMotion();
   const [isDraggingSidePaneResize, setIsDraggingSidePaneResize] =
     useState(false);
   const [sidePaneMounted, setSidePaneMounted] = useState(showRightSidePane);
 
+  // Mounts immediately when opening and tears down watchers/workers once the 200ms close finishes.
   useEffect(() => {
     if (showRightSidePane) {
       setSidePaneMounted(true);
+      return;
     }
-  }, [showRightSidePane]);
+    if (prefersReducedMotion) {
+      setSidePaneMounted(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSidePaneMounted(false), 220);
+    return () => window.clearTimeout(timer);
+  }, [prefersReducedMotion, showRightSidePane]);
 
   useEffect(() => {
     if (!isDraggingSidePaneResize) return;
@@ -328,7 +355,10 @@ export function ShellHorizontalCanvas({
       }}
       onLayoutChanged={(layout, meta) => {
         const next = layout["workspace-side-pane"];
-        if (meta.isUserInteraction && typeof next === "number" && next > 0) {
+        if (!meta.isUserInteraction || typeof next !== "number") return;
+        if (next <= 0) {
+          setSidePaneOpen(false);
+        } else {
           setSidePaneSize(next);
         }
       }}
@@ -374,12 +404,14 @@ export function ShellHorizontalCanvas({
         {sidePaneMounted && (
           <div
             aria-hidden={!showRightSidePane}
+            inert={!showRightSidePane || undefined}
             style={{ minWidth: "var(--pamu-pane-locked-width, 0px)" }}
             className="flex min-h-0 min-w-0 flex-1"
           >
             <DiffWorkerPoolProvider>
               <WorkspaceSidePane
                 executionRoot={activeExecutionRoot}
+                showWindowControls={showRightSidePane}
                 filesSlot={
                   <WorkspaceFilesPane
                     executionRoot={activeExecutionRoot}
@@ -390,7 +422,7 @@ export function ShellHorizontalCanvas({
                   <WorkspaceChangesPane executionRoot={activeExecutionRoot} />
                 }
                 renderSubagentDetailPane={(tab) => (
-                  <SubagentDetailPane tab={tab} />
+                  <SubagentDetailPane key={tab.tabId} tab={tab} />
                 )}
               />
             </DiffWorkerPoolProvider>

@@ -14,7 +14,7 @@ import {
   Square,
   Wrench,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cancelSubagent } from "@/agent/client";
 import { useThreadProjection } from "@/agent/projection";
@@ -392,6 +392,14 @@ export function SubagentDetailPane({ tab }: { tab: SubagentSidePaneTab }) {
   const { t } = useTranslation();
   const projection = useThreadProjection(tab.threadId);
   const [cancelling, setCancelling] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const item = findSubagentSummaryInSnapshot(projection?.snapshot, tab);
   if (!item) {
@@ -421,7 +429,9 @@ export function SubagentDetailPane({ tab }: { tab: SubagentSidePaneTab }) {
         appToast.errorFromUnknown(error, "errors.cancelSubagentFailed");
       })
       .finally(() => {
-        setCancelling(false);
+        if (mountedRef.current) {
+          setCancelling(false);
+        }
       });
   };
 

@@ -20,6 +20,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BrandBadge } from "@/components/BrandMark";
 import { Button } from "@/components/Button";
@@ -340,10 +341,35 @@ export function SettingsSidebar() {
     (state) => state.setSettingsSearch,
   );
   const setActiveView = useNavigationStore((state) => state.setActiveView);
+  const [isWideRail, setIsWideRail] = useState(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return true;
+    }
+    return window.matchMedia("(min-width: 1024px)").matches;
+  });
+
+  // Tracks the `lg` rail breakpoint so the 68px icon rail ignores hidden search filters.
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const media = window.matchMedia("(min-width: 1024px)");
+    const update = () => setIsWideRail(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
 
   const isMac = platform === "macos";
-  const query = settingsSearch.trim().toLowerCase();
-  const filtered = filterSettingsNavItems(settingsSearch, t);
+  const effectiveSearch = isWideRail ? settingsSearch : "";
+  const query = effectiveSearch.trim().toLowerCase();
+  const filtered = filterSettingsNavItems(effectiveSearch, t);
   const basicItems = filtered.filter((item) => item.group === "basic");
   const extensionItems = filtered.filter((item) => item.group === "extensions");
   const dataItems = filtered.filter((item) => item.group === "data");
