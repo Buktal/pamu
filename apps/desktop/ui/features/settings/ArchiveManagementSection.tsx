@@ -444,7 +444,7 @@ export function ArchiveManagementSection({
                 ? t("archive.noMatches")
                 : t("archive.empty")
             }
-            className="rounded-xl border border-border-subtle bg-panel py-12"
+            className="rounded-xl border border-border bg-card py-12"
           />
         ) : (
           <div className="flex flex-col gap-3">

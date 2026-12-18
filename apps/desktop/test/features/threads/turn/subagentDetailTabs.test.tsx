@@ -228,7 +228,6 @@ describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and Wo
   test("renders SubagentDetailPaneContent with detailed trace + omission notice and honest summary-only fallback", () => {
     const detailedHtml = renderHtml(
       <SubagentDetailPaneContent
-        threadId="thread-1"
         item={makeSubagentItem({ traceOmittedCount: 5 })}
         canCancel
         onCancel={() => {}}
@@ -248,7 +247,6 @@ describe("SubagentSummaryRow, ActiveSubagentsCapsule, SubagentDetailPane, and Wo
 
     const summaryOnlyHtml = renderHtml(
       <SubagentDetailPaneContent
-        threadId="thread-1"
         item={makeSubagentItem({
           status: "completed",
           canCancel: false,

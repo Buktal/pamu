@@ -95,7 +95,7 @@ export function SettingsSectionGroup({
               </h2>
             )}
             {description && (
-              <p className="m-0 text-xs text-muted-foreground">{description}</p>
+              <p className="m-0 text-sm text-muted-foreground">{description}</p>
             )}
           </div>
           {actions && (
@@ -170,7 +170,7 @@ export function SettingsRow({
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="text-sm font-medium text-foreground">{label}</div>
         {description && (
-          <div className="text-xs leading-relaxed text-muted-foreground">
+          <div className="text-sm leading-relaxed text-muted-foreground">
             {description}
           </div>
         )}

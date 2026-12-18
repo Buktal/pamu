@@ -145,7 +145,7 @@ export function TerminalShellSettingRowView({
     <FormField
       data-testid="settings-terminal-shell-row"
       data-invalid={errorMessage !== null}
-      className="gap-3 px-5 py-4"
+      className="gap-3 px-4 py-3"
     >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <FieldContent className="min-w-0">

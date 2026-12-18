@@ -146,7 +146,15 @@ export function ThreadBottomDock({
               key="interaction"
               initial={motionInitial}
               animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={motionExit}
+              exit={{
+                ...motionExit,
+                transition: {
+                  duration: prefersReducedMotion
+                    ? 0
+                    : THREAD_BOTTOM_DOCK_EXIT_SEC,
+                  ease: DOCK_EASE,
+                },
+              }}
               transition={{
                 duration: prefersReducedMotion
                   ? 0

@@ -46,7 +46,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import type { TranslationKey } from "@/i18n";
-import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
+import {
+  formatShortcutKeys,
+  getShortcutSpec,
+  isImeComposing,
+} from "@/lib/shortcuts";
 import { useSettingsStore } from "@/state";
 
 const THEME_OPTIONS: readonly {
@@ -132,6 +136,7 @@ export function FontSizeNumberControl({
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commitDraft}
           onKeyDown={(event) => {
+            if (isImeComposing(event.nativeEvent)) return;
             if (event.key === "Enter") {
               event.preventDefault();
               commitDraft();
@@ -204,7 +209,7 @@ export function AppearanceSettingsSection() {
                     type="button"
                     variant="outline"
                     aria-label={t("settings.themeLabel")}
-                    className="h-9 w-full justify-between gap-2 bg-surface px-3 font-normal hover:border-border-hover"
+                    className="h-8 w-full justify-between gap-2 bg-surface px-3 font-normal hover:border-border-hover"
                   />
                 }
               >
@@ -219,7 +224,7 @@ export function AppearanceSettingsSection() {
                 align="end"
                 side="bottom"
                 sideOffset={6}
-                className="w-48 rounded-xl p-1.5"
+                className="w-48 rounded-lg p-1"
               >
                 <DropdownMenuGroup>
                   {THEME_OPTIONS.map((option) => {
@@ -228,7 +233,7 @@ export function AppearanceSettingsSection() {
                       <AppDropdownMenuItem
                         key={option.value}
                         onClick={() => void setTheme(option.value)}
-                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2"
+                        className="flex items-center justify-between gap-2 rounded-md px-2.5 py-2"
                       >
                         <span className="inline-flex items-center gap-2">
                           <OptionIcon className="size-3.5 text-muted-foreground" />

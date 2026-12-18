@@ -24,13 +24,10 @@ import {
   PanelRightCollapsedIcon,
   PanelRightExpandedIcon,
 } from "@/components/icons";
+import { AppTooltipContent } from "@/components/Overlays";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { WindowControls } from "@/components/WindowControls";
 import { UpdateStatusButton } from "@/features/settings/updater";
 import { TitleBarHelpMenu } from "@/features/shell/titlebar/TitleBarHelpMenu";
@@ -98,11 +95,11 @@ function SidebarToggleButton({
       >
         {sidebarOpen ? <PanelLeftExpandedIcon /> : <PanelLeftCollapsedIcon />}
       </TooltipTrigger>
-      <TooltipContent side="bottom">
+      <AppTooltipContent side="bottom">
         <span className="text-sm">
           {t("titlebar.toggleSidebar")} ({shortcutLabel})
         </span>
-      </TooltipContent>
+      </AppTooltipContent>
     </Tooltip>
   );
 }
@@ -181,9 +178,9 @@ export function TitleBar({
                 >
                   <PlusCircle />
                 </TooltipTrigger>
-                <TooltipContent side="bottom">
+                <AppTooltipContent side="bottom">
                   <span className="text-sm">{t("sidebar.newTask")}</span>
-                </TooltipContent>
+                </AppTooltipContent>
               </Tooltip>
             </motion.div>
           )}
@@ -257,9 +254,9 @@ export function TitleBar({
               >
                 <Search />
               </TooltipTrigger>
-              <TooltipContent side="bottom">
+              <AppTooltipContent side="bottom">
                 <span className="text-sm">{t("thread.searchToggle")}</span>
-              </TooltipContent>
+              </AppTooltipContent>
             </Tooltip>
 
             {threadChrome.extraActions}
@@ -299,11 +296,11 @@ export function TitleBar({
             >
               <SquareTerminal />
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <AppTooltipContent side="bottom">
               <span className="text-sm">
                 {t("titlebar.toggleTerminal")} ({terminalShortcutLabel})
               </span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         )}
 
@@ -332,11 +329,11 @@ export function TitleBar({
                 <PanelRightCollapsedIcon />
               )}
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <AppTooltipContent side="bottom">
               <span className="text-sm">
                 {t("titlebar.toggleSidePane")} ({sidePaneShortcutLabel})
               </span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
         )}
 

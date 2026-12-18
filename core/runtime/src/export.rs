@@ -352,6 +352,50 @@ fn append_turn_item_markdown(out: &mut String, item: &TurnItem, wrote_text: &mut
     }
 }
 
+/// Appends bounded read-only subagent trace entries and omission notice to Markdown output.
+fn append_subagent_trace_markdown(
+    out: &mut String,
+    trace_items: &[crate::model::SubagentTraceEntry],
+    trace_omitted_count: u32,
+) {
+    if trace_omitted_count > 0 {
+        let _ = writeln!(
+            out,
+            "\n> *({trace_omitted_count} earlier subagent trace entries omitted to stay within retention bounds.)*"
+        );
+    }
+    for entry in trace_items {
+        let heading = entry
+            .title
+            .as_deref()
+            .or(entry.tool_name.as_deref())
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or(entry.kind.as_str());
+        let _ = writeln!(out, "\n- **[{}]**: {heading}", entry.kind.as_str());
+        if let Some(text) = entry
+            .text
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            let _ = writeln!(out, "  {text}");
+        }
+        if let Some(output) = entry
+            .output
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            let _ = writeln!(out, "  Output: {output}");
+        }
+        if let Some(entry_err) = entry
+            .error
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+        {
+            let _ = writeln!(out, "  Error: {entry_err}");
+        }
+    }
+}
+
 /// Appends session-operation timeline items (`compaction`, `handoff`, `fork_notice`,
 /// `subagent_summary`) to a Markdown export.
 fn append_session_ops_item_markdown(out: &mut String, item: &TurnItem) {
@@ -441,42 +485,7 @@ fn append_session_ops_item_markdown(out: &mut String, item: &TurnItem) {
             if let Some(text) = summary.as_deref().filter(|value| !value.trim().is_empty()) {
                 let _ = writeln!(out, "\n{text}");
             }
-            if *trace_omitted_count > 0 {
-                let _ = writeln!(
-                    out,
-                    "\n> *({trace_omitted_count} earlier subagent trace entries omitted to stay within retention bounds.)*"
-                );
-            }
-            for entry in trace_items {
-                let heading = entry
-                    .title
-                    .as_deref()
-                    .or(entry.tool_name.as_deref())
-                    .filter(|value| !value.trim().is_empty())
-                    .unwrap_or(entry.kind.as_str());
-                let _ = writeln!(out, "\n- **[{}]**: {heading}", entry.kind.as_str());
-                if let Some(text) = entry
-                    .text
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                {
-                    let _ = writeln!(out, "  {text}");
-                }
-                if let Some(output) = entry
-                    .output
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                {
-                    let _ = writeln!(out, "  Output: {output}");
-                }
-                if let Some(entry_err) = entry
-                    .error
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                {
-                    let _ = writeln!(out, "  Error: {entry_err}");
-                }
-            }
+            append_subagent_trace_markdown(out, trace_items, *trace_omitted_count);
             if let Some(err) = error.as_deref().filter(|value| !value.trim().is_empty()) {
                 let _ = writeln!(out, "\n> **Subagent Error**: {err}");
             }

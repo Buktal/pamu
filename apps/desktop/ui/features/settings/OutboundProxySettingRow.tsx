@@ -161,7 +161,7 @@ export function OutboundProxySettingRow() {
     <FormField
       orientation="vertical"
       data-testid="outbound-proxy-setting-row"
-      className="gap-3 px-5 py-4"
+      className="gap-3 px-4 py-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
         <FieldContent>

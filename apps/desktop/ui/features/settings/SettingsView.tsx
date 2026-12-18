@@ -152,7 +152,7 @@ function ExternalEditorSettingRow() {
     <FormField
       orientation="vertical"
       data-testid="external-editor-setting-row"
-      className="gap-2.5 px-5 py-4"
+      className="gap-2.5 px-4 py-3"
     >
       <FieldContent>
         <FormFieldLabel htmlFor={inputId}>

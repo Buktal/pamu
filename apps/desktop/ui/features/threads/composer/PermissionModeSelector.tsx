@@ -133,7 +133,7 @@ export function PermissionModeSelector({
         value={spec.id}
         disabled={modeUnsupported}
         data-testid={`permission-option-${spec.id}`}
-        className="min-h-[52px] items-start gap-2.5 rounded-lg py-2 pr-8 pl-2.5"
+        className="min-h-[52px] items-start gap-2.5 rounded-md py-2 pr-8 pl-2.5"
       >
         <PermissionModeIcon
           mode={spec.id}
@@ -186,7 +186,7 @@ export function PermissionModeSelector({
           side="top"
           sideOffset={6}
           data-testid="permission-mode-popover"
-          className="w-64 rounded-xl p-1.5"
+          className="w-64 rounded-lg p-1.5"
         >
           <DropdownMenuRadioGroup
             value={value}

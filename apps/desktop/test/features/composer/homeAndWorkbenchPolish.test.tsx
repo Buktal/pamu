@@ -89,6 +89,7 @@ describe("Home adaptive greeting, waterfall chips, and unified composer popovers
                 displayName: "Claude Sonnet 5.5",
                 description: "Balanced reasoning",
                 supportsVision: true,
+                contextWindow: 200_000,
                 effortLevels: ["low", "medium", "high"],
                 defaultEffort: "medium",
               },
@@ -96,6 +97,7 @@ describe("Home adaptive greeting, waterfall chips, and unified composer popovers
             slashCommands: [],
             fetchedAt: 1_700_000_000_000,
             error: null,
+            stale: false,
           }}
           isLoading={false}
           isRefreshing={false}

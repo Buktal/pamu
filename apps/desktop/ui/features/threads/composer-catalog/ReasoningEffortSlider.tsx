@@ -141,7 +141,7 @@ export function ReasoningEffortSlider({
                         animationDelay: `${particle.delaySec}s`,
                       } as CSSProperties
                     }
-                    className="pamu-effort-particle absolute inset-x-0 rounded-full bg-primary-foreground"
+                    className="pamu-effort-particle absolute rounded-full bg-primary-foreground"
                   />
                 ))}
               </div>
@@ -172,11 +172,11 @@ export function ReasoningEffortSlider({
             }
           }}
           className={cn(
-            "relative z-10 h-8 w-full",
+            "pamu-effort-slider-root relative z-10 h-8 w-full",
             disabled && "cursor-not-allowed",
             "[&_[data-slot=slider-track]]:h-6 [&_[data-slot=slider-track]]:bg-transparent",
             "[&_[data-slot=slider-range]]:bg-transparent",
-            "[&_[data-slot=slider-thumb]]:pamu-effort-slider-thumb [&_[data-slot=slider-thumb]]:z-20 [&_[data-slot=slider-thumb]]:size-7 [&_[data-slot=slider-thumb]]:border [&_[data-slot=slider-thumb]]:border-border [&_[data-slot=slider-thumb]]:shadow-composer-soft [&_[data-slot=slider-thumb]]:ring-ring",
+            "[&_[data-slot=slider-thumb]]:z-20 [&_[data-slot=slider-thumb]]:size-7 [&_[data-slot=slider-thumb]]:border [&_[data-slot=slider-thumb]]:border-border [&_[data-slot=slider-thumb]]:shadow-composer-soft [&_[data-slot=slider-thumb]]:ring-ring",
           )}
         />
 

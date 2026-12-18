@@ -54,6 +54,8 @@ function makeUsageSnapshot(): UsageDashboardSnapshot {
         totalTokens: 20800,
       },
       cost: {
+        knownCostNanodollars: 0,
+        estimatedCostNanodollars: 0,
         totalPricedCostNanodollars: null,
         cacheSavingsNanodollars: 0,
         knownCostTurns: 0,
@@ -66,14 +68,15 @@ function makeUsageSnapshot(): UsageDashboardSnapshot {
       cacheHitRate: 0.25,
       activeModels: 1,
       activeProviders: 1,
+      durationMsSum: 1500,
     },
     heatmapDays: [
       {
         date: "2026-12-18",
         totalTokens: 20800,
         turns: 3,
-        costNanodollars: null,
-        confidence: "unknown",
+        totalPricedCostNanodollars: null,
+        costConfidence: "unknown",
       },
     ],
     dailySeries: [
@@ -89,6 +92,8 @@ function makeUsageSnapshot(): UsageDashboardSnapshot {
         },
         turns: 3,
         cost: {
+          knownCostNanodollars: 0,
+          estimatedCostNanodollars: 0,
           totalPricedCostNanodollars: null,
           cacheSavingsNanodollars: 0,
           knownCostTurns: 0,
@@ -103,7 +108,9 @@ function makeUsageSnapshot(): UsageDashboardSnapshot {
     threads: [],
     pricingStatus: {
       modelCount: 0,
-      lastSyncedAtMs: null,
+      syncedAtMs: null,
+      sourceUrl: "",
+      cooldownUntilMs: null,
       lastError: null,
       usingCachedFallback: false,
     },
@@ -224,7 +231,11 @@ describe("Usage Stats refactored layout, heatmap, and reduced-motion stillness",
   });
 
   test("disables Recharts bar animation when prefers-reduced-motion matches", () => {
-    const originalWindow = globalThis.window;
+    const originalWindow = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "window",
+    );
+    const hadWindow = originalWindow !== undefined;
     Object.defineProperty(globalThis, "window", {
       value: {
         matchMedia: () => ({
@@ -234,6 +245,7 @@ describe("Usage Stats refactored layout, heatmap, and reduced-motion stillness",
         }),
       },
       configurable: true,
+      writable: true,
     });
     try {
       const html = renderWithProviders(
@@ -241,10 +253,11 @@ describe("Usage Stats refactored layout, heatmap, and reduced-motion stillness",
       );
       expect(html).toContain('data-testid="usage-trend-chart-canvas"');
     } finally {
-      Object.defineProperty(globalThis, "window", {
-        value: originalWindow,
-        configurable: true,
-      });
+      if (hadWindow && originalWindow) {
+        Object.defineProperty(globalThis, "window", originalWindow);
+      } else {
+        delete (globalThis as { window?: unknown }).window;
+      }
     }
   });
 });

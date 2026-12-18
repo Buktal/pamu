@@ -163,7 +163,10 @@ interface FakeElement extends FakeNode {
   styles: Map<string, string>;
   childNodes: FakeNode[];
   ownerDocument: FakeDocument;
-  classList: { contains: (cls: string) => boolean };
+  classList: {
+    contains: (cls: string) => boolean;
+    add: (cls: string) => void;
+  };
   hasAttribute(name: string): boolean;
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
@@ -194,6 +197,13 @@ function createFakeDom() {
       classList: {
         contains: (cls: string) =>
           el.className.split(/\s+/).filter(Boolean).includes(cls),
+        add: (cls: string) => {
+          const tokens = el.className.split(/\s+/).filter(Boolean);
+          if (!tokens.includes(cls)) {
+            tokens.push(cls);
+            el.className = tokens.join(" ");
+          }
+        },
       },
       hasAttribute: (name: string) => attrs.has(name),
       setAttribute: (name: string, value: string) => {
@@ -350,20 +360,23 @@ describe("Selection-safe streaming Markdown text reveal", () => {
       true,
     );
 
-    const seen = new WeakMap<Text, number>();
+    const seen = new WeakSet<HTMLElement>();
     markExistingTextNodesSeen(rootEl, seen);
 
-    proseText.data = "Hello streaming world";
-    const spans = applyIncrementalTextReveal(rootEl, seen);
-    expect(spans).toHaveLength(1);
-    const createdSpan = spans[0] as unknown as FakeElement;
-    expect(createdSpan.className).toBe("pamu-stream-reveal-chunk");
-    expect(createdSpan.attributes.get("data-reveal-state")).toBe("new");
-    expect(proseText.data).toBe("Hello ");
-    expect((createdSpan.childNodes[0] as FakeText | undefined)?.data).toBe(
-      "streaming world",
+    const newParagraph = createElement("p");
+    newParagraph.appendChild(createTextNode("Newly streamed paragraph"));
+    root.appendChild(newParagraph);
+
+    const revealed = applyIncrementalTextReveal(rootEl, seen);
+    expect(revealed).toHaveLength(1);
+    const revealedEl = revealed[0] as unknown as FakeElement;
+    expect(revealedEl).toBe(newParagraph);
+    expect(revealedEl.classList.contains("pamu-stream-reveal-chunk")).toBe(
+      true,
     );
-    // Excluded blocks remain untouched.
+    expect(revealedEl.attributes.get("data-reveal-state")).toBe("new");
+    // Pre-existing prose and excluded blocks remain untouched without DOM reparenting.
+    expect(paragraph.attributes.get("data-reveal-state")).toBeUndefined();
     expect(code.childNodes).toHaveLength(1);
     expect(katex.childNodes).toHaveLength(1);
   });
@@ -374,26 +387,34 @@ describe("Selection-safe streaming Markdown text reveal", () => {
     const text = createTextNode("Selectable text");
     root.appendChild(text);
 
-    const originalWindow = (globalThis as { window?: unknown }).window;
-    (globalThis as { window?: unknown }).window = {
-      getSelection: () => ({
-        isCollapsed: false,
-        rangeCount: 1,
-        anchorNode: text,
-        focusNode: text,
-        getRangeAt: () => ({ startContainer: text, endContainer: text }),
-      }),
-    };
+    const originalWindow = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "window",
+    );
+    const hadWindow = originalWindow !== undefined;
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        getSelection: () => ({
+          isCollapsed: false,
+          rangeCount: 1,
+          anchorNode: text,
+          focusNode: text,
+          getRangeAt: () => ({ startContainer: text, endContainer: text }),
+        }),
+      },
+      configurable: true,
+      writable: true,
+    });
 
     try {
       expect(hasActiveSelectionInside(root as unknown as HTMLElement)).toBe(
         true,
       );
     } finally {
-      if (originalWindow === undefined) {
-        delete (globalThis as { window?: unknown }).window;
+      if (hadWindow && originalWindow) {
+        Object.defineProperty(globalThis, "window", originalWindow);
       } else {
-        (globalThis as { window?: unknown }).window = originalWindow;
+        delete (globalThis as { window?: unknown }).window;
       }
     }
   });
@@ -438,6 +459,7 @@ describe("Running tool progress bar and 32px frosted plan capsule", () => {
         { id: "s1", content: "Inspect files", status: "completed" },
         { id: "s2", content: "Verify build", status: "in_progress" },
       ],
+      updatedAt: 1_700_000_000_000,
     };
     const html = renderHtml(<ExecutionPlanCapsule plan={plan} inline />);
     expect(html).toContain('data-testid="execution-plan-capsule"');
@@ -549,7 +571,7 @@ describe("ThreadBottomDock shared slot and persistent follow-up queue", () => {
           ...baseComposerProps,
           activity: makeActivity({
             showInteractionDock: false,
-            composerMode: "editable",
+            composerMode: "interactive",
             composerEditable: true,
           }),
         }}

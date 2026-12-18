@@ -770,12 +770,20 @@ mod window_tests {
         assert_eq!(placement.position, Some((360, 160)));
     }
 
-    /// Verifies each theme preference generates a deterministic pre-paint initialization script.
+    /// Verifies each theme preference and font size generates a deterministic pre-paint initialization script.
     #[test]
     fn builds_first_frame_theme_script_for_each_mode() {
-        assert!(first_frame_theme_script(ThemePreference::Dark).contains("var m='dark'"));
-        assert!(first_frame_theme_script(ThemePreference::Light).contains("var m='light'"));
-        assert!(first_frame_theme_script(ThemePreference::System).contains("var m='system'"));
+        assert!(
+            first_frame_appearance_script(ThemePreference::Dark, 14, 13).contains("var m='dark'")
+        );
+        assert!(
+            first_frame_appearance_script(ThemePreference::Light, 16, 14)
+                .contains("--ui-font-size','16px'")
+        );
+        assert!(
+            first_frame_appearance_script(ThemePreference::System, 14, 15)
+                .contains("--code-font-size','15px'")
+        );
     }
 
     /// Ignores zero-sized monitor entries and avoids signed clamp overflow on extreme dimensions.

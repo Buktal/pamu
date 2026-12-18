@@ -7,6 +7,7 @@
 
 import type { HostPlatform } from "@pamu/contracts";
 import { cn } from "cn";
+import { debounce } from "es-toolkit";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -29,16 +30,12 @@ export function useNarrowViewportAutoCollapse(): void {
   );
   useEffect(() => {
     if (typeof window === "undefined") return;
-    let timer = 0;
-    const schedule = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        applyNarrowViewportCollapse(window.innerWidth);
-      }, 300);
-    };
+    const schedule = debounce(() => {
+      applyNarrowViewportCollapse(window.innerWidth);
+    }, 300);
     window.addEventListener("resize", schedule);
     return () => {
-      window.clearTimeout(timer);
+      schedule.cancel();
       window.removeEventListener("resize", schedule);
     };
   }, [applyNarrowViewportCollapse]);

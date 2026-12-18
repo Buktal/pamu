@@ -408,12 +408,6 @@ pub fn first_frame_appearance_script(
     )
 }
 
-/// Builds a pre-paint initialization script using default typography sizes.
-pub fn first_frame_theme_script(preference: ThemePreference) -> String {
-    use crate::host_store::settings::{DEFAULT_CODE_FONT_SIZE, DEFAULT_UI_FONT_SIZE};
-    first_frame_appearance_script(preference, DEFAULT_UI_FONT_SIZE, DEFAULT_CODE_FONT_SIZE)
-}
-
 /// Fits the full window inside a connected work area, centering when its saved display is unavailable.
 pub fn resolve_window_placement(
     saved: Option<WindowState>,

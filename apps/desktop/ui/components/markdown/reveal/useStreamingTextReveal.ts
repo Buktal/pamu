@@ -1,23 +1,33 @@
 /**
  * Selection-safe incremental prose reveal for streaming Markdown responses.
- * Wraps only newly appended text tails in `.pamu-stream-reveal-chunk[data-reveal-state="new"]`
- * while skipping code blocks, tables, SVG diagrams, KaTeX math, reduced-motion environments,
- * and containers that currently hold an active user text selection.
+ * Applies `.pamu-stream-reveal-chunk[data-reveal-state="new"]` directly to newly mounted
+ * prose block elements (`p`, `li`, `blockquote`, headings) without splitting or reparenting
+ * React-owned DOM nodes, while skipping code blocks, tables, SVG diagrams, KaTeX math,
+ * reduced-motion environments, and containers holding an active user text selection.
  */
 
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import { prefersReducedMotion } from "@/components/motion";
 
 const EXCLUDED_TAG_NAMES = new Set(["PRE", "CODE", "TABLE", "SVG"]);
-const SHOW_TEXT_FILTER =
-  typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 4;
+const PROSE_BLOCK_TAGS = new Set([
+  "P",
+  "LI",
+  "BLOCKQUOTE",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+]);
 const REVEAL_SETTLE_MS = 340;
 const STAGGER_STEP_MS = 28;
 const MAX_STAGGER_MS = 112;
 
-// Returns true when a text node sits inside an excluded block (code, table, SVG, KaTeX, or existing chunk).
+// Returns true when an element or any ancestor inside `root` is excluded (code, table, SVG, KaTeX, or opt-out).
 export function isRevealExcludedNode(node: Node, root: HTMLElement): boolean {
-  let current: Node | null = node.parentNode;
+  let current: Node | null = node;
   while (current && current !== root) {
     if (current.nodeType === 1) {
       const element = current as HTMLElement;
@@ -26,7 +36,6 @@ export function isRevealExcludedNode(node: Node, root: HTMLElement): boolean {
       }
       if (
         element.classList.contains("katex") ||
-        element.classList.contains("pamu-stream-reveal-chunk") ||
         element.hasAttribute("data-stream-reveal-skip")
       ) {
         return true;
@@ -67,91 +76,80 @@ export function hasActiveSelectionInside(root: HTMLElement): boolean {
   return false;
 }
 
-// Snapshots current eligible text node lengths so pre-existing prose does not flash on first stream tick.
+// Walks descendant elements under `root` and collects eligible prose block elements.
+function collectEligibleProseBlocks(root: HTMLElement): HTMLElement[] {
+  const result: HTMLElement[] = [];
+  const stack: Node[] = [];
+  for (let i = root.childNodes.length - 1; i >= 0; i -= 1) {
+    const child = root.childNodes[i];
+    if (child) stack.push(child);
+  }
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node?.nodeType !== 1) continue;
+    const el = node as HTMLElement;
+    const tag = el.tagName.toUpperCase();
+    if (
+      EXCLUDED_TAG_NAMES.has(tag) ||
+      el.classList.contains("katex") ||
+      el.hasAttribute("data-stream-reveal-skip")
+    ) {
+      continue;
+    }
+    if (PROSE_BLOCK_TAGS.has(tag)) {
+      result.push(el);
+    }
+    for (let i = el.childNodes.length - 1; i >= 0; i -= 1) {
+      const child = el.childNodes[i];
+      if (child) stack.push(child);
+    }
+  }
+  return result;
+}
+
+// Marks all existing prose blocks inside `root` as seen so initial content never flashes.
 export function markExistingTextNodesSeen(
   root: HTMLElement,
-  seenTextLengths: WeakMap<Text, number>,
+  seenBlocks: WeakSet<HTMLElement>,
 ): void {
-  const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, SHOW_TEXT_FILTER);
-  let node = walker.nextNode();
-  while (node) {
-    const textNode = node as Text;
-    if (!isRevealExcludedNode(textNode, root)) {
-      seenTextLengths.set(textNode, textNode.data.length);
-    }
-    node = walker.nextNode();
+  for (const el of collectEligibleProseBlocks(root)) {
+    seenBlocks.add(el);
   }
 }
 
-// Wraps newly appended eligible text tails inside reveal spans without touching settled text nodes.
+// Tags newly mounted prose blocks with reveal attributes without altering React-owned DOM structure.
 export function applyIncrementalTextReveal(
   root: HTMLElement,
-  seenTextLengths: WeakMap<Text, number>,
-): HTMLSpanElement[] {
-  const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, SHOW_TEXT_FILTER);
-  const targets: { node: Text; offset: number }[] = [];
-
-  let current = walker.nextNode();
-  while (current) {
-    const textNode = current as Text;
-    if (!isRevealExcludedNode(textNode, root)) {
-      const length = textNode.data.length;
-      const prevLength = seenTextLengths.get(textNode);
-      if (prevLength === undefined) {
-        if (textNode.data.trim().length > 0) {
-          targets.push({ node: textNode, offset: 0 });
-        } else {
-          seenTextLengths.set(textNode, length);
-        }
-      } else if (length > prevLength) {
-        const addedTail = textNode.data.slice(prevLength);
-        if (addedTail.trim().length > 0) {
-          targets.push({ node: textNode, offset: prevLength });
-        } else {
-          seenTextLengths.set(textNode, length);
-        }
-      }
-    }
-    current = walker.nextNode();
+  seenBlocks: WeakSet<HTMLElement>,
+): HTMLElement[] {
+  const newlyMounted: HTMLElement[] = [];
+  for (const el of collectEligibleProseBlocks(root)) {
+    if (seenBlocks.has(el)) continue;
+    seenBlocks.add(el);
+    newlyMounted.push(el);
   }
 
-  const createdSpans: HTMLSpanElement[] = [];
-  for (let index = 0; index < targets.length; index += 1) {
-    const target = targets[index];
-    if (!target?.node.parentNode) continue;
-
-    let revealNode = target.node;
-    if (target.offset > 0 && target.offset < target.node.data.length) {
-      revealNode = target.node.splitText(target.offset);
-      seenTextLengths.set(target.node, target.offset);
-    }
-
-    const span = doc.createElement("span");
-    span.className = "pamu-stream-reveal-chunk";
-    span.setAttribute("data-reveal-state", "new");
+  for (let index = 0; index < newlyMounted.length; index += 1) {
+    const el = newlyMounted[index];
+    if (!el) continue;
+    el.classList.add("pamu-stream-reveal-chunk");
+    el.setAttribute("data-reveal-state", "new");
     const delayMs = Math.min(index * STAGGER_STEP_MS, MAX_STAGGER_MS);
     if (delayMs > 0) {
-      span.style.setProperty("--pamu-reveal-delay", `${delayMs}ms`);
+      el.style.setProperty("--pamu-reveal-delay", `${delayMs}ms`);
     }
-
-    revealNode.parentNode?.insertBefore(span, revealNode);
-    span.appendChild(revealNode);
-    seenTextLengths.set(revealNode, revealNode.data.length);
-    createdSpans.push(span);
   }
 
-  return createdSpans;
+  return newlyMounted;
 }
 
-// Applies 300ms opacity reveal to newly streamed prose chunks while preserving text selection and reduced motion.
+// Applies 300ms opacity reveal to newly mounted streaming prose blocks while preserving React reconciliation and text selection.
 export function useStreamingTextReveal(
   containerRef: RefObject<HTMLDivElement | null>,
   streaming: boolean,
   content: string,
 ): void {
-  const seenTextLengthsRef = useRef<WeakMap<Text, number>>(new WeakMap());
+  const seenBlocksRef = useRef<WeakSet<HTMLElement>>(new WeakSet());
   const initializedRef = useRef(false);
   const settleTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
@@ -160,15 +158,15 @@ export function useStreamingTextReveal(
     if (!root) return;
 
     if (!streaming || prefersReducedMotion()) {
-      markExistingTextNodesSeen(root, seenTextLengthsRef.current);
+      markExistingTextNodesSeen(root, seenBlocksRef.current);
       initializedRef.current = true;
       return;
     }
 
-    // Snapshot pre-populated text on first mount so historical content loaded mid-stream does not flash.
+    // Snapshot pre-populated blocks on first mount so historical content loaded mid-stream does not flash.
     if (!initializedRef.current && content.length > 0) {
       initializedRef.current = true;
-      markExistingTextNodesSeen(root, seenTextLengthsRef.current);
+      markExistingTextNodesSeen(root, seenBlocksRef.current);
       return;
     }
     initializedRef.current = true;
@@ -177,13 +175,13 @@ export function useStreamingTextReveal(
       return;
     }
 
-    const spans = applyIncrementalTextReveal(root, seenTextLengthsRef.current);
-    if (spans.length === 0) return;
+    const revealed = applyIncrementalTextReveal(root, seenBlocksRef.current);
+    if (revealed.length === 0) return;
 
     const timer = globalThis.setTimeout(() => {
       settleTimersRef.current.delete(timer);
-      for (const span of spans) {
-        span.removeAttribute("data-reveal-state");
+      for (const el of revealed) {
+        el.removeAttribute("data-reveal-state");
       }
     }, REVEAL_SETTLE_MS);
     settleTimersRef.current.add(timer);

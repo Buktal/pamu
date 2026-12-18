@@ -153,7 +153,13 @@ function SubagentTraceEntryCard({
                     : "neutral"
               }
             >
-              {entry.status}
+              {entry.status === "failed"
+                ? t("thread.toolStatusFailed")
+                : entry.status === "interrupted"
+                  ? t("thread.toolStatusInterrupted")
+                  : entry.status === "completed"
+                    ? t("thread.planCapsuleCompleted")
+                    : t("thread.planCapsuleRunning")}
             </StatusBadge>
           )}
         </div>
@@ -210,7 +216,6 @@ function SubagentTraceEntryCard({
 }
 
 export interface SubagentDetailPaneContentProps {
-  threadId: string;
   item: SubagentSummaryRowItem;
   canCancel?: boolean;
   cancelling?: boolean;
@@ -422,7 +427,6 @@ export function SubagentDetailPane({ tab }: { tab: SubagentSidePaneTab }) {
 
   return (
     <SubagentDetailPaneContent
-      threadId={tab.threadId}
       item={item}
       canCancel={canCancel}
       cancelling={cancelling}

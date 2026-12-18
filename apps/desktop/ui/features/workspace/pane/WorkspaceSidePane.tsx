@@ -20,13 +20,10 @@ import { Button } from "@/components/Button";
 import { ClosableTabItem, ClosableTabs } from "@/components/ClosableTabs";
 import { EmptyState } from "@/components/EmptyState";
 import { PanelRightExpandedIcon } from "@/components/icons";
+import { AppTooltipContent } from "@/components/Overlays";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipTrigger } from "@/components/ui/tooltip";
 import { WindowControls } from "@/components/WindowControls";
 import type { ExecutionRootContext } from "@/lib/executionRoot";
 import { formatShortcutKeys, getShortcutSpec } from "@/lib/shortcuts";
@@ -259,11 +256,11 @@ export function WorkspaceSidePaneView({
               >
                 <ExternalLink />
               </TooltipTrigger>
-              <TooltipContent side="bottom">
+              <AppTooltipContent side="bottom">
                 <span className="text-sm">
                   {t("sidePane.openInExternalEditor")}
                 </span>
-              </TooltipContent>
+              </AppTooltipContent>
             </Tooltip>
           )}
           <Tooltip>
@@ -282,11 +279,11 @@ export function WorkspaceSidePaneView({
             >
               <PanelRightExpandedIcon />
             </TooltipTrigger>
-            <TooltipContent side="bottom">
+            <AppTooltipContent side="bottom">
               <span className="text-sm">
                 {t("sidePane.close")} ({shortcutLabel})
               </span>
-            </TooltipContent>
+            </AppTooltipContent>
           </Tooltip>
 
           <WindowControls />

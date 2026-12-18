@@ -6,7 +6,7 @@
  */
 
 import { cn } from "cn";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable } from "@/components/Button";
 import type { TimelineRow } from "./timelineModel";
@@ -109,6 +109,7 @@ export function TurnNavigatorRail({
   onSelectTurn,
 }: TurnNavigatorRailProps) {
   const { t } = useTranslation();
+  const previewTooltipId = useId();
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
 
@@ -151,6 +152,7 @@ export function TurnNavigatorRail({
               data-turn-id={item.turnId}
               data-active={isActive ? "true" : undefined}
               aria-current={isActive ? "step" : undefined}
+              aria-describedby={isPreviewed ? previewTooltipId : undefined}
               aria-label={t("thread.turnNavigatorItemAria", {
                 index: item.userTurnNumber,
                 preview: previewLabel,
@@ -184,6 +186,7 @@ export function TurnNavigatorRail({
 
         {previewItem && (
           <div
+            id={previewTooltipId}
             role="tooltip"
             data-testid="turn-navigator-preview"
             className="pointer-events-none absolute top-1/2 left-9 z-20 w-60 -translate-y-1/2 rounded-xl border border-border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-composer-soft"

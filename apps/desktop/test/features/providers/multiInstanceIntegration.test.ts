@@ -72,6 +72,7 @@ describe("Onboarding, Home Switcher, Thread instanceId Binding & Composer Capabi
       slashCommands: [],
       fetchedAt: null,
       error: null,
+      stale: false,
     };
 
     const singleHtml = renderToStaticMarkup(

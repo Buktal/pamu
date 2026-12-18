@@ -332,10 +332,18 @@ export function ContextUsageButton({
             title={triggerLabel}
             onPointerDown={(event) => {
               if (event.pointerType === "touch") {
+                event.preventDefault();
                 setOpen((prev) => !prev);
               }
             }}
-            onClick={() => setOpen((prev) => !prev)}
+            onClick={(event) => {
+              // Touch taps already toggled in onPointerDown; only handle mouse/keyboard clicks here.
+              if (event.detail === 0 || open) {
+                setOpen((prev) => !prev);
+              } else {
+                setOpen(true);
+              }
+            }}
             className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         }

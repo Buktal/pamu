@@ -207,7 +207,7 @@ export function WorktreesDirectorySettingRowView({
     <FormField
       data-testid="settings-worktrees-directory-row"
       data-invalid={errorMessage !== null}
-      className="gap-3 px-5 py-4"
+      className="gap-3 px-4 py-3"
     >
       <WorktreesDirectoryHeader
         inputId={inputId}

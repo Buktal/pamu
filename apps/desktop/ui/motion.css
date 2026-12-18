@@ -179,7 +179,8 @@
   opacity: 0.5;
 }
 
-.pamu-effort-slider-thumb {
+.pamu-effort-slider-thumb,
+.pamu-effort-slider-root [data-slot="slider-thumb"] {
   background: var(--effort-slider-thumb);
   transition: left 120ms ease-out;
 }
@@ -209,7 +210,7 @@
 
 @keyframes pamu-effort-particle-flow {
   0% {
-    transform: translateX(104%);
+    left: 102%;
     opacity: 0;
   }
   15%,
@@ -217,7 +218,7 @@
     opacity: 0.45;
   }
   100% {
-    transform: translateX(-4%);
+    left: -4%;
     opacity: 0;
   }
 }
